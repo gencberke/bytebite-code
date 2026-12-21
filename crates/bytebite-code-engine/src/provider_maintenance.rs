@@ -9,14 +9,15 @@ use bytebite_code_provider::{
     maintenance::{FOUND_TTL, MISSING_TTL, ProviderInstallation},
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 
 pub(super) const CHECKS_SETTING: &str = "providers.checkForUpdates";
 const POLL_INTERVAL: Duration = Duration::from_secs(60);
+const FOCUS_CHECK_FLOOR: Duration = Duration::from_secs(10);
 const LAUNCH_GRACE: Duration = Duration::from_secs(45);
 const VERIFY_TIMEOUT: Duration = Duration::from_secs(45);
 
@@ -29,19 +30,61 @@ struct Installation {
 }
 
 #[derive(Clone, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+impl FileStamp {
+    fn read(path: &Path) -> Option<Self> {
+        let metadata = std::fs::metadata(path).ok()?;
+        Some(Self {
+            len: metadata.len(),
+            modified: metadata.modified().ok(),
+        })
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
 struct CheckedExecutable {
     generation: Option<u64>,
+    /// Executable path reported by the last readiness check (canonicalized on Unix).
     path: String,
+    /// Launcher path resolved for installer ownership (e.g. `/opt/homebrew/bin/claude`),
+    /// which may be a symlink that moves when an external upgrade installs a new release.
+    launcher: Option<PathBuf>,
     canonical: Option<PathBuf>,
+    file: Option<FileStamp>,
 }
 
 impl CheckedExecutable {
-    fn new(generation: Option<u64>, path: &str) -> Self {
+    fn inspect(generation: Option<u64>, path: &str, launcher: Option<PathBuf>) -> Self {
+        let probe_path = launcher
+            .as_deref()
+            .filter(|candidate| !candidate.as_os_str().is_empty())
+            .or_else(|| (!path.is_empty()).then(|| Path::new(path)));
+        let canonical = probe_path.and_then(|candidate| {
+            bytebite_code_contracts::path_spelling::canonical(candidate).ok()
+        });
+        let file = canonical
+            .as_deref()
+            .or(probe_path)
+            .and_then(FileStamp::read);
         Self {
             generation,
             path: path.to_owned(),
-            canonical: bytebite_code_contracts::path_spelling::canonical(path).ok(),
+            launcher,
+            canonical,
+            file,
         }
+    }
+
+    fn matches_availability(&self, executable: &str) -> bool {
+        if self.path == executable {
+            return true;
+        }
+        let path = Path::new(executable);
+        self.canonical.as_deref() == Some(path) || self.launcher.as_deref() == Some(path)
     }
 }
 
@@ -49,28 +92,35 @@ impl CheckedExecutable {
 struct ProbeStamp {
     checked: CheckedExecutable,
     refresh_at: tokio::time::Instant,
+    refresh_wall: SystemTime,
     retry: Option<Duration>,
 }
 
 impl ProbeStamp {
     fn new(checked: CheckedExecutable, previous: Option<&Self>, retry_needed: bool) -> Self {
         // A transient outage gets one quick retry. Persistent failures back off
-        // until the same hourly interval as successful lookups.
+        // until the same interval as successful lookups.
         let retry = retry_needed.then(|| {
             previous
                 .filter(|stamp| stamp.checked == checked)
                 .and_then(|stamp| stamp.retry)
                 .map_or(MISSING_TTL, |delay| (delay * 2).min(FOUND_TTL))
         });
+        let ttl = retry.unwrap_or(FOUND_TTL);
         Self {
             checked,
-            refresh_at: tokio::time::Instant::now() + retry.unwrap_or(FOUND_TTL),
+            refresh_at: tokio::time::Instant::now() + ttl,
+            refresh_wall: SystemTime::now() + ttl,
             retry,
         }
     }
 
+    fn is_fresh(&self) -> bool {
+        self.refresh_at > tokio::time::Instant::now() && self.refresh_wall > SystemTime::now()
+    }
+
     fn covers(&self, checked: &CheckedExecutable) -> bool {
-        self.checked == *checked && self.refresh_at > tokio::time::Instant::now()
+        self.checked == *checked && self.is_fresh()
     }
 }
 
@@ -99,6 +149,18 @@ pub(super) struct Maintenance {
     notices: BTreeMap<String, UpdateNotice>,
     probing: HashMap<String, InstallationProbe>,
     probes: HashMap<String, ProbeStamp>,
+    /// Baseline executable metadata observed when automatic release checks are
+    /// disabled, so external CLI replacements still trigger local readiness
+    /// refreshes without contacting release registries or looping.
+    watched_executables: HashMap<String, CheckedExecutable>,
+    /// Last `(canonical_target, version)` for which a release probe triggered a
+    /// readiness recheck, preventing repeated rechecks if an adapter reports a
+    /// different version string or fails to refresh.
+    last_probe_recheck: HashMap<String, (Option<PathBuf>, String)>,
+    /// Check generation started by `provider_maintenance` itself, so completing
+    /// that check advances the existing `ProbeStamp` instead of re-probing.
+    recheck_generations: HashMap<String, u64>,
+    last_focus_check: Option<tokio::time::Instant>,
     finishing_probes: Vec<JoinHandle<()>>,
     refreshing: Option<ReleaseRefresh>,
     last_refresh: Option<ProviderUpdateCheckState>,
@@ -111,6 +173,12 @@ pub(super) struct Maintenance {
     /// One installer runs at a time; an update waits here before its Quit check.
     installs: Arc<tokio::sync::Mutex<()>>,
     published: Option<ProviderUpdates>,
+}
+
+impl Maintenance {
+    pub(super) fn record_maintenance_recheck(&mut self, instance: String, generation: u64) {
+        self.recheck_generations.insert(instance, generation);
+    }
 }
 
 pub(super) struct UpdateTarget {
@@ -431,15 +499,189 @@ impl Engine {
                 tokio::time::sleep(POLL_INTERVAL).await;
                 let Some(inner) = weak.upgrade() else { break };
                 let engine = Engine(inner);
-                let Ok(mut state) = engine.0.lock_state() else {
-                    break;
-                };
-                if state.closing {
-                    break;
+                {
+                    let Ok(state) = engine.0.lock_state() else {
+                        break;
+                    };
+                    if state.closing {
+                        break;
+                    }
                 }
-                engine.probe_installed_providers(&mut state);
+                engine.scan_installed_providers(false).await;
             }
         }));
+    }
+
+    /// Lightweight window-focus trigger: detects externally replaced provider
+    /// CLIs via cheap file metadata and runs expired release lookups (including
+    /// after system sleep) without spawning probes or network calls when fresh
+    /// and unchanged.
+    pub async fn check_provider_updates_on_focus(&self) {
+        self.scan_installed_providers(true).await;
+    }
+
+    async fn scan_installed_providers(&self, focus: bool) {
+        let candidates = {
+            let Ok(mut state) = self.0.lock_state() else {
+                return;
+            };
+            if state.closing || Self::storage_failed(&state) {
+                return;
+            }
+            if focus {
+                let now = tokio::time::Instant::now();
+                if state
+                    .maintenance
+                    .last_focus_check
+                    .is_some_and(|at| now.saturating_duration_since(at) < FOCUS_CHECK_FLOOR)
+                {
+                    return;
+                }
+                state.maintenance.last_focus_check = Some(now);
+            }
+            let checks_enabled = state.update_checks_enabled();
+            state
+                .provider_checks
+                .keys()
+                .filter(|instance| {
+                    state.installed_version(instance).is_some()
+                        && !state.provider_is_updating(instance)
+                        && !state
+                            .maintenance
+                            .probing
+                            .get(*instance)
+                            .is_some_and(|probe| !probe.handle.is_finished())
+                })
+                .map(|instance| {
+                    let generation = state.provider_check_generations.get(instance).copied();
+                    let executable = state.provider_checks[instance]
+                        .availability
+                        .as_ref()
+                        .map(|checked| checked.executable.clone())
+                        .unwrap_or_default();
+                    let stamp = state.maintenance.probes.get(instance).cloned();
+                    let watched = state.maintenance.watched_executables.get(instance).cloned();
+                    let launcher = state
+                        .maintenance
+                        .installations
+                        .get(instance)
+                        .and_then(|install| install.target.executable())
+                        .or_else(|| stamp.as_ref().and_then(|s| s.checked.launcher.clone()))
+                        .or_else(|| watched.as_ref().and_then(|w| w.launcher.clone()));
+                    (
+                        instance.clone(),
+                        generation,
+                        executable,
+                        launcher,
+                        stamp,
+                        watched,
+                        checks_enabled,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        if candidates.is_empty() {
+            return;
+        }
+        enum ScanAction {
+            Probe,
+            Seed(CheckedExecutable),
+            LocalChange(CheckedExecutable),
+        }
+        let mut actions: Vec<(String, ScanAction)> = Vec::new();
+        let mut fs_checks = Vec::new();
+        for (instance, generation, executable, launcher, stamp, watched, checks_enabled) in
+            candidates
+        {
+            let expired = stamp.as_ref().is_none_or(|s| !s.is_fresh());
+            if checks_enabled && expired {
+                actions.push((instance, ScanAction::Probe));
+            } else if !executable.is_empty() || launcher.is_some() {
+                let baseline = stamp.map(|s| s.checked).or(watched);
+                fs_checks.push((instance, generation, executable, launcher, baseline));
+            }
+        }
+        if !fs_checks.is_empty() {
+            let inspected = tokio::task::spawn_blocking(move || {
+                fs_checks
+                    .into_iter()
+                    .filter_map(|(instance, generation, executable, launcher, baseline)| {
+                        let current = CheckedExecutable::inspect(generation, &executable, launcher);
+                        match baseline {
+                            None => Some((instance, ScanAction::Seed(current))),
+                            Some(previous) if previous != current => {
+                                Some((instance, ScanAction::LocalChange(current)))
+                            }
+                            Some(_) => None,
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await
+            .unwrap_or_default();
+            actions.extend(inspected);
+        }
+        if actions.is_empty() {
+            return;
+        }
+        let Ok(mut state) = self.0.lock_state() else {
+            return;
+        };
+        if state.closing || Self::storage_failed(&state) {
+            return;
+        }
+        for (instance, action) in actions {
+            if state.provider_is_updating(&instance) {
+                continue;
+            }
+            match action {
+                ScanAction::Probe => {
+                    if state.update_checks_enabled() {
+                        self.probe_installation(&mut state, &instance);
+                    }
+                }
+                ScanAction::Seed(checked) => {
+                    if state.provider_check_generations.get(&instance).copied()
+                        == checked.generation
+                    {
+                        state
+                            .maintenance
+                            .watched_executables
+                            .insert(instance, checked);
+                    }
+                }
+                ScanAction::LocalChange(checked) => {
+                    if state.update_checks_enabled() {
+                        self.probe_installation(&mut state, &instance);
+                    } else {
+                        // Automatic release checks are off, so do not contact any
+                        // package registry; only refresh the local readiness check
+                        // and model catalog for the replaced executable.
+                        if state.provider_check_generations.get(&instance).copied()
+                            != checked.generation
+                        {
+                            continue;
+                        }
+                        if let Some(probe) = state.maintenance.probes.get_mut(&instance) {
+                            probe.checked = checked.clone();
+                        }
+                        state
+                            .maintenance
+                            .watched_executables
+                            .insert(instance.clone(), checked);
+                        if state
+                            .provider_checks
+                            .get(&instance)
+                            .is_some_and(|check| check.availability.is_some())
+                            && let Some(adapter) = state.providers.adapter(&instance)
+                        {
+                            adapter.refresh_installation();
+                            self.refresh_instance_from_maintenance(&mut state, instance);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fn probe_installed_providers(&self, state: &mut State) {
@@ -472,17 +714,44 @@ impl Engine {
             .is_some_and(|installed| installed.manually_checked);
         // A failed catalog returns a version but no executable path. Never
         // pair that version with the installer from an earlier check.
-        let availability = state
+        let checked_executable = state
             .provider_checks
             .get(instance)
-            .and_then(|check| check.availability.as_ref());
-        let executable_changed = availability
+            .and_then(|check| check.availability.as_ref())
+            .map(|availability| availability.executable.clone());
+        let current_generation = state.provider_check_generations.get(instance).copied();
+        let from_maintenance = state
+            .maintenance
+            .recheck_generations
+            .remove(instance)
+            .is_some_and(|recorded| Some(recorded) == current_generation);
+        let executable_changed = checked_executable
+            .as_deref()
             .zip(state.maintenance.probes.get(instance))
-            .is_some_and(|(availability, probe)| availability.executable != probe.checked.path);
-        if availability.is_none() || (manually_checked && executable_changed) {
+            .is_some_and(|(executable, probe)| !probe.checked.matches_availability(executable));
+        if checked_executable.is_none() || (manually_checked && executable_changed) {
             self.cancel_installation_probe(state, instance);
             state.maintenance.probes.remove(instance);
+            state.maintenance.watched_executables.remove(instance);
             state.maintenance.installations.remove(instance);
+        } else if from_maintenance && let Some(executable) = &checked_executable {
+            // When a maintenance-triggered readiness check catches up to the
+            // executable a release scan already verified, advance the stamp's
+            // generation and path so the post-check probe does not repeat the
+            // same lookup immediately.
+            if let Some(probe) = state.maintenance.probes.get_mut(instance) {
+                probe.checked.generation = current_generation;
+                probe.checked.path.clone_from(executable);
+            }
+            if let Some(watched) = state.maintenance.watched_executables.get_mut(instance) {
+                watched.generation = current_generation;
+                watched.path.clone_from(executable);
+            }
+        } else if !from_maintenance {
+            state.maintenance.watched_executables.remove(instance);
+        }
+        if !from_maintenance && checked_executable.is_some() {
+            state.maintenance.last_probe_recheck.remove(instance);
         }
         if let Some(version) = version {
             if let Some(installation) = state.maintenance.installations.get_mut(instance) {
@@ -519,21 +788,77 @@ impl Engine {
     }
 
     pub(super) fn probe_installation(&self, state: &mut State, instance: &str) {
-        if state.closing
-            || Self::storage_failed(state)
-            || !state.update_checks_enabled()
-            || state.provider_is_updating(instance)
-            || state
-                .maintenance
-                .probing
-                .get(instance)
-                .is_some_and(|probe| !probe.handle.is_finished())
+        if state.closing || Self::storage_failed(state) || state.provider_is_updating(instance) {
+            return;
+        }
+        if !state.update_checks_enabled() {
+            self.record_watched_executable(state, instance);
+            return;
+        }
+        if state
+            .maintenance
+            .probing
+            .get(instance)
+            .is_some_and(|probe| !probe.handle.is_finished())
         {
             return;
         }
         if state.installed_version(instance).is_some() {
             self.start_installation_probe(state, instance, None);
         }
+    }
+
+    fn record_watched_executable(&self, state: &mut State, instance: &str) {
+        let Some(executable) = state
+            .provider_checks
+            .get(instance)
+            .and_then(|check| check.availability.as_ref())
+            .map(|availability| availability.executable.clone())
+            .filter(|path| !path.is_empty())
+        else {
+            return;
+        };
+        let generation = state.provider_check_generations.get(instance).copied();
+        let launcher = state
+            .maintenance
+            .installations
+            .get(instance)
+            .and_then(|install| install.target.executable())
+            .or_else(|| {
+                state
+                    .maintenance
+                    .probes
+                    .get(instance)
+                    .and_then(|stamp| stamp.checked.launcher.clone())
+            })
+            .or_else(|| {
+                state
+                    .maintenance
+                    .watched_executables
+                    .get(instance)
+                    .and_then(|watched| watched.launcher.clone())
+            });
+        let key = instance.to_owned();
+        let weak = Arc::downgrade(&self.0);
+        tokio::spawn(async move {
+            let Ok(checked) = tokio::task::spawn_blocking(move || {
+                CheckedExecutable::inspect(generation, &executable, launcher)
+            })
+            .await
+            else {
+                return;
+            };
+            let Some(inner) = weak.upgrade() else { return };
+            let Ok(mut state) = inner.lock_state() else {
+                return;
+            };
+            if !state.closing
+                && !state.update_checks_enabled()
+                && state.provider_check_generations.get(&key).copied() == generation
+            {
+                state.maintenance.watched_executables.insert(key, checked);
+            }
+        });
     }
 
     pub(super) fn refresh_provider_updates(&self, state: &mut State) {
@@ -595,16 +920,24 @@ impl Engine {
             .map(|checked| checked.executable.clone())
             .unwrap_or_default();
         let previous = state.maintenance.probes.get(instance).cloned();
-        // Plain executables need no filesystem work between scans. Linked
-        // launchers can move to another release before the hourly deadline.
+        let previous_launcher = state
+            .maintenance
+            .installations
+            .get(instance)
+            .and_then(|install| install.target.executable())
+            .or_else(|| {
+                previous
+                    .as_ref()
+                    .and_then(|stamp| stamp.checked.launcher.clone())
+            });
+        // Skip spawning a probe when no file path exists to watch and the cache is fresh.
         if !manual
+            && executable.is_empty()
+            && previous_launcher.is_none()
             && previous.as_ref().is_some_and(|stamp| {
                 stamp.checked.generation == generation
-                    && stamp.checked.path == executable
-                    && (executable.is_empty()
-                        || stamp.checked.canonical.as_deref()
-                            == Some(std::path::Path::new(&executable)))
-                    && stamp.refresh_at > tokio::time::Instant::now()
+                    && stamp.checked.path.is_empty()
+                    && stamp.is_fresh()
             })
         {
             return;
@@ -626,8 +959,10 @@ impl Engine {
             }
             let result = async {
                 // Resolving these paths reads the disk: off the engine lock.
-                let checked = tokio::task::spawn_blocking(move || {
-                    CheckedExecutable::new(generation, &executable)
+                let checked = tokio::task::spawn_blocking({
+                    let executable = executable.clone();
+                    let launcher = previous_launcher.clone();
+                    move || CheckedExecutable::inspect(generation, &executable, launcher)
                 })
                 .await
                 .ok()?;
@@ -639,44 +974,82 @@ impl Engine {
                     return None;
                 }
                 if !folder.unchanged().await {
-                    return Some((checked, None));
+                    return Some((checked, None, None));
                 }
                 // A scheduled scan can outlive the readiness result even if the CLI
-                // was replaced in place. Only reuse a newly checked version.
+                // was replaced in place. Only reuse a newly checked version when
+                // the executable's file stamp also stayed unchanged.
                 let reuse_check = !manual
-                    && previous
-                        .as_ref()
-                        .is_none_or(|stamp| stamp.checked.generation != checked.generation);
+                    && previous.as_ref().is_none_or(|stamp| {
+                        stamp.checked.generation != checked.generation
+                            && stamp.checked.file == checked.file
+                            && stamp.checked.canonical == checked.canonical
+                    });
                 let fresh_since = refresh.or_else(|| {
                     previous
                         .is_some_and(|stamp| stamp.checked != checked)
                         .then(Instant::now)
                 });
-                let installed = match provider.installation(registry.clone()).await {
+                let availability_canonical = tokio::task::spawn_blocking({
+                    let executable = executable.clone();
+                    move || {
+                        (!executable.is_empty())
+                            .then(|| {
+                                bytebite_code_contracts::path_spelling::canonical(&executable).ok()
+                            })
+                            .flatten()
+                    }
+                })
+                .await
+                .ok()
+                .flatten();
+                let (checked, installed) = match provider.installation(registry.clone()).await {
                     Some(target) => {
+                        let resolved_launcher = target.executable();
+                        let updated_checked = if resolved_launcher != checked.launcher {
+                            tokio::task::spawn_blocking({
+                                let executable = executable.clone();
+                                move || {
+                                    CheckedExecutable::inspect(
+                                        generation,
+                                        &executable,
+                                        resolved_launcher,
+                                    )
+                                }
+                            })
+                            .await
+                            .ok()
+                            .unwrap_or(checked)
+                        } else {
+                            checked
+                        };
                         let current = Self::installation_version(
                             provider.clone(),
                             target.as_ref(),
-                            &checked,
+                            &updated_checked,
+                            availability_canonical.as_ref(),
                             reuse_check,
                             &version,
                             registry.clone(),
                         )
                         .await;
                         match current {
-                            Some(current) => Some(Installation {
-                                latest: target.latest(fresh_since, registry).await,
-                                target,
-                                current,
-                                manually_checked: manual,
-                            }),
+                            Some(current) => (
+                                updated_checked,
+                                Some(Installation {
+                                    latest: target.latest(fresh_since, registry).await,
+                                    target,
+                                    current,
+                                    manually_checked: manual,
+                                }),
+                            ),
                             // A version that is not the target's own cannot be compared with its release.
-                            None => None,
+                            None => (updated_checked, None),
                         }
                     }
-                    None => None,
+                    None => (checked, None),
                 };
-                Some((checked, installed))
+                Some((checked, availability_canonical, installed))
             }
             .await;
             let Some(inner) = weak.upgrade() else { return };
@@ -697,7 +1070,8 @@ impl Engine {
                 return;
             }
             let mut found = false;
-            if let Some((checked, installed)) = result
+            let mut recheck_needed: Option<(Option<PathBuf>, String)> = None;
+            if let Some((checked, availability_canonical, installed)) = result
                 && !Self::storage_failed(&state)
                 && (manual || state.update_checks_enabled())
                 && !state.provider_is_updating(&key)
@@ -705,7 +1079,16 @@ impl Engine {
                 && state.provider_check_generations.get(&key).copied() == generation
                 && state.installed_version(&key) == Some(version.as_str())
             {
-                found = engine.record_installation_probe(&mut state, &key, checked, installed);
+                let (probe_found, changed_cli) = engine.record_installation_probe(
+                    &mut state,
+                    &key,
+                    checked,
+                    availability_canonical,
+                    &version,
+                    installed,
+                );
+                found = probe_found;
+                recheck_needed = changed_cli;
                 if !manual {
                     state.maintenance.last_refresh = None;
                 }
@@ -714,6 +1097,25 @@ impl Engine {
                 engine.finish_release_refresh(&mut state, &key, found);
             }
             engine.publish_provider_updates(&mut state);
+            if let Some((target_canonical, observed_version)) = recheck_needed
+                && state
+                    .provider_checks
+                    .get(&key)
+                    .is_some_and(|check| check.availability.is_some())
+                && state.maintenance.last_probe_recheck.get(&key)
+                    != Some(&(target_canonical.clone(), observed_version.clone()))
+                && let Some(adapter) = state.providers.adapter(&key)
+            {
+                state
+                    .maintenance
+                    .last_probe_recheck
+                    .insert(key.clone(), (target_canonical, observed_version.clone()));
+                engine.stale_attachments(&mut state, false, |id, launched| {
+                    id == key && launched.is_some_and(|launched| launched != observed_version)
+                });
+                adapter.refresh_installation();
+                engine.refresh_instance_from_maintenance(&mut state, key);
+            }
         });
         state.maintenance.probing.insert(
             instance.to_owned(),
@@ -734,6 +1136,7 @@ impl Engine {
         provider: Arc<dyn Provider>,
         target: &dyn ProviderInstallation,
         checked: &CheckedExecutable,
+        availability_canonical: Option<&PathBuf>,
         reuse_check: bool,
         checked_version: &str,
         registry: Arc<dyn RuntimeRegistry>,
@@ -742,12 +1145,11 @@ impl Engine {
             return Some(checked_version.to_owned());
         };
         if reuse_check {
-            let located = executable.clone();
-            let same = tokio::task::spawn_blocking(move || std::fs::canonicalize(located).ok())
-                .await
-                .ok()
-                .flatten()
-                .is_some_and(|located| checked.canonical.as_ref() == Some(&located));
+            // Without a readiness catalog there is no verified executable path
+            // to pair the cached version with; read the resolved binary's own version.
+            let same = availability_canonical
+                .zip(checked.canonical.as_ref())
+                .is_some_and(|(a, b)| a == b);
             if same {
                 return Some(checked_version.to_owned());
             }
@@ -767,8 +1169,10 @@ impl Engine {
         state: &mut State,
         instance: &str,
         checked: CheckedExecutable,
+        availability_canonical: Option<PathBuf>,
+        checked_version: &str,
         installed: Option<Installation>,
-    ) -> bool {
+    ) -> (bool, Option<(Option<PathBuf>, String)>) {
         let found = installed.as_ref().is_some_and(|entry| {
             release(&entry.current).is_some() && entry.latest.as_deref().and_then(release).is_some()
         });
@@ -776,9 +1180,12 @@ impl Engine {
             && installed
                 .as_ref()
                 .is_none_or(|entry| entry.target.can_update());
+        let target_canonical = checked.canonical.clone();
+        state.maintenance.watched_executables.remove(instance);
         let probes = &mut state.maintenance.probes;
         let stamp = ProbeStamp::new(checked, probes.get(instance), retry_needed);
         probes.insert(instance.to_owned(), stamp);
+        let mut recheck = None;
         if let Some(mut installed) = installed {
             // A failed manual lookup cannot contradict a release already seen for
             // the same installation. A different owner must prove its own release.
@@ -800,6 +1207,16 @@ impl Engine {
                 state.maintenance.notices.remove(instance);
             }
             let current = installed.current.clone();
+            let version_changed = match (release(&current), release(checked_version)) {
+                (Some(a), Some(b)) => a != b,
+                _ => current != checked_version,
+            };
+            let executable_changed = target_canonical.is_some()
+                && availability_canonical.is_some()
+                && target_canonical != availability_canonical;
+            if version_changed || executable_changed {
+                recheck = Some((target_canonical, current.clone()));
+            }
             state
                 .maintenance
                 .installations
@@ -818,7 +1235,7 @@ impl Engine {
         } else {
             state.maintenance.installations.remove(instance);
         }
-        found
+        (found, recheck)
     }
 
     fn finish_release_refresh(&self, state: &mut State, instance: &str, found: bool) {
@@ -869,6 +1286,8 @@ impl Engine {
     pub(super) fn forget_installation(&self, state: &mut State, instance: &str) {
         self.cancel_installation_probe(state, instance);
         state.maintenance.probes.remove(instance);
+        state.maintenance.last_probe_recheck.remove(instance);
+        state.maintenance.recheck_generations.remove(instance);
         state.maintenance.versions_without_catalog.remove(instance);
         state.maintenance.installations.remove(instance);
         state.maintenance.notices.remove(instance);
@@ -1214,6 +1633,52 @@ impl Engine {
         })
         .await;
 
+        let verified_stamps = {
+            let paths: Vec<_> = {
+                let Ok(state) = engine.0.lock_state() else {
+                    return;
+                };
+                target
+                    .instances
+                    .iter()
+                    .filter_map(|instance| {
+                        let executable = state
+                            .provider_checks
+                            .get(instance)?
+                            .availability
+                            .as_ref()?
+                            .executable
+                            .clone();
+                        let generation = state.provider_check_generations.get(instance).copied();
+                        let launcher = state
+                            .maintenance
+                            .installations
+                            .get(instance)
+                            .and_then(|install| install.target.executable())
+                            .or_else(|| {
+                                state
+                                    .maintenance
+                                    .probes
+                                    .get(instance)
+                                    .and_then(|stamp| stamp.checked.launcher.clone())
+                            });
+                        Some((instance.clone(), generation, executable, launcher))
+                    })
+                    .collect()
+            };
+            tokio::task::spawn_blocking(move || {
+                paths
+                    .into_iter()
+                    .map(|(instance, generation, executable, launcher)| {
+                        let checked = CheckedExecutable::inspect(generation, &executable, launcher);
+                        (instance, checked)
+                    })
+                    .collect::<HashMap<_, _>>()
+            })
+            .await
+            .unwrap_or_default()
+        };
+
         let Ok(mut state) = engine.0.lock_state() else {
             return;
         };
@@ -1223,6 +1688,8 @@ impl Engine {
             if !state.provider_checks.contains_key(&instance) {
                 continue;
             }
+            state.maintenance.last_probe_recheck.remove(&instance);
+            state.maintenance.watched_executables.remove(&instance);
             let current = state
                 .installed_version(&instance)
                 .filter(|version| {
@@ -1238,11 +1705,35 @@ impl Engine {
                 Err(error) => Some(error.clone()),
                 Ok(note) => note.clone(),
             };
-            if let Some(install) = state.maintenance.installations.get_mut(&instance) {
-                if let Some(version) = &current {
-                    install.current.clone_from(version);
+            let reported_latest = match current.as_deref() {
+                Some(current)
+                    if outcome == ProviderUpdateState::Updated && behind(&latest, current) =>
+                {
+                    display_version(current)
                 }
-                install.latest = Some(latest.clone());
+                _ => latest.clone(),
+            };
+            if outcome == ProviderUpdateState::Updated {
+                // Drop the pre-update installer target (which may point at a
+                // removed versioned binary) and stamp the verified post-update
+                // executable so the poller does not re-probe immediately.
+                state.maintenance.installations.remove(&instance);
+                if let Some(checked) = verified_stamps.get(&instance).cloned() {
+                    state
+                        .maintenance
+                        .probes
+                        .insert(instance.clone(), ProbeStamp::new(checked, None, false));
+                } else {
+                    state.maintenance.probes.remove(&instance);
+                }
+            } else {
+                state.maintenance.probes.remove(&instance);
+                if let Some(install) = state.maintenance.installations.get_mut(&instance) {
+                    if let Some(version) = &current {
+                        install.current.clone_from(version);
+                    }
+                    install.latest = Some(latest.clone());
+                }
             }
             state.maintenance.notices.insert(
                 instance.clone(),
@@ -1252,7 +1743,7 @@ impl Engine {
                         provider_instance: instance,
                         state: outcome,
                         current_version: current.as_deref().map(display_version),
-                        latest_version: latest.clone(),
+                        latest_version: reported_latest,
                         output,
                         manual_command: None,
                         fallback_command: fallback

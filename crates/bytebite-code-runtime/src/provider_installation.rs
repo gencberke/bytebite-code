@@ -10,7 +10,7 @@ use std::{
     collections::{BTreeMap, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use tokio::{io::AsyncReadExt, sync::Mutex, task::spawn_blocking, time::timeout};
 
@@ -59,6 +59,7 @@ impl Cli {
 struct Command {
     executable: PathBuf,
     arguments: Vec<String>,
+    environment: Vec<(&'static str, &'static str)>,
     claude_config: Option<PathBuf>,
     codex_install: Option<(PathBuf, PathBuf)>,
 }
@@ -67,10 +68,16 @@ impl Command {
     fn new(executable: PathBuf, arguments: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Self {
             executable,
+            environment: Vec::new(),
             codex_install: None,
             claude_config: None,
             arguments: arguments.into_iter().map(Into::into).collect(),
         }
+    }
+
+    fn with_env(mut self, environment: &[(&'static str, &'static str)]) -> Self {
+        self.environment.extend_from_slice(environment);
+        self
     }
 
     fn identity(&self) -> String {
@@ -201,8 +208,26 @@ impl Installation {
     }
 }
 
-/// When the lookup started, and what it found.
-type VersionEntry = Arc<Mutex<Option<(Instant, Option<String>)>>>;
+/// When the lookup started (monotonic and wall-clock, since macOS monotonic
+/// time pauses during sleep), and what it found.
+struct CachedVersion {
+    started: Instant,
+    started_wall: SystemTime,
+    version: Option<String>,
+}
+
+impl CachedVersion {
+    fn is_fresh(&self) -> bool {
+        let limit = ttl(&self.version);
+        self.started.elapsed() < limit
+            && self
+                .started_wall
+                .elapsed()
+                .is_ok_and(|elapsed| elapsed < limit)
+    }
+}
+
+type VersionEntry = Arc<Mutex<Option<CachedVersion>>>;
 type VersionCache = Mutex<BTreeMap<String, VersionEntry>>;
 static VERSIONS: OnceLock<VersionCache> = OnceLock::new();
 // Package managers can share a prefix or a metadata database. Keep one installer
@@ -240,29 +265,32 @@ impl ProviderInstallation for Installation {
             let mut cache = VERSIONS.get_or_init(VersionCache::default).lock().await;
             cache.retain(|_, entry| {
                 Arc::strong_count(entry) > 1
-                    || entry.try_lock().is_ok_and(|value| {
-                        value
-                            .as_ref()
-                            .is_some_and(|(started, version)| started.elapsed() < ttl(version))
-                    })
+                    || entry
+                        .try_lock()
+                        .is_ok_and(|value| value.as_ref().is_some_and(CachedVersion::is_fresh))
             });
             cache.entry(key).or_default().clone()
         };
         let mut cached = entry.lock().await;
-        if let Some((started, version)) = cached.as_ref() {
+        if let Some(entry) = cached.as_ref() {
             // A lookup already under way when a Refresh began is older than it;
             // one started during the Refresh answers for all of it, found or not.
             let reusable = match fresh_since {
-                Some(since) => *started >= since,
-                None => started.elapsed() < ttl(version),
+                Some(since) => entry.started >= since,
+                None => entry.is_fresh(),
             };
             if reusable {
-                return version.clone();
+                return entry.version.clone();
             }
         }
         let started = Instant::now();
+        let started_wall = SystemTime::now();
         let version = latest.lookup(registry).await;
-        *cached = Some((started, version.clone()));
+        *cached = Some(CachedVersion {
+            started,
+            started_wall,
+            version: version.clone(),
+        });
         version
     }
 
@@ -284,7 +312,7 @@ impl ProviderInstallation for Installation {
             return Err("The installer is no longer executable.".into());
         }
         let args: Vec<_> = command.arguments.iter().map(String::as_str).collect();
-        let mut values = Vec::new();
+        let mut values = command.environment.clone();
         let mut home_environment = command
             .claude_config
             .as_deref()
@@ -405,23 +433,13 @@ fn clean_output(bytes: &[u8]) -> Option<String> {
 
 async fn probe(command: &Command, registry: Arc<dyn RuntimeRegistry>) -> Option<Vec<u8>> {
     let args: Vec<_> = command.arguments.iter().map(String::as_str).collect();
-    let values: &[(&str, &str)] = if command.executable.ends_with("brew") {
-        &[
-            ("HOMEBREW_NO_AUTO_UPDATE", "1"),
-            ("HOMEBREW_NO_ENV_HINTS", "1"),
-        ]
-    } else if command.executable.ends_with("mise") && args.first() == Some(&"latest") {
-        &[("MISE_FETCH_REMOTE_VERSIONS_CACHE", "0s")]
-    } else {
-        &[]
-    };
     let (mut job, input, output) = Job::spawn_captured_probe(
         &command.executable,
         &std::env::temp_dir(),
         &args,
         Some(registry),
         None,
-        values,
+        &command.environment,
     )
     .await
     .ok()?;
@@ -594,7 +612,24 @@ async fn brew(
     if !spawn_blocking(move || executable_file(&brew)).await.ok()? {
         return Some(Installation::manual(brew_command(name, cask)));
     }
-    let reported = probe(&Command::new(executable.clone(), ["--prefix"]), registry).await?;
+    const BREW_PROBE_ENV: &[(&str, &str)] = &[
+        ("HOMEBREW_NO_AUTO_UPDATE", "1"),
+        ("HOMEBREW_NO_ENV_HINTS", "1"),
+    ];
+    // Refresh Homebrew's API/tap metadata before upgrading even when the user's
+    // environment disables auto-updates or the default auto-update window has
+    // not elapsed since a recent brew command.
+    const BREW_UPGRADE_ENV: &[(&str, &str)] = &[
+        ("HOMEBREW_NO_AUTO_UPDATE", ""),
+        ("HOMEBREW_API_AUTO_UPDATE_SECS", "1"),
+        ("HOMEBREW_AUTO_UPDATE_SECS", "1"),
+        ("HOMEBREW_NO_ENV_HINTS", "1"),
+    ];
+    let reported = probe(
+        &Command::new(executable.clone(), ["--prefix"]).with_env(BREW_PROBE_ENV),
+        registry,
+    )
+    .await?;
     let reported = std::str::from_utf8(&reported).ok()?.trim();
     if canonicalize(reported).await.ok()?.as_path() != prefix {
         return None;
@@ -606,7 +641,8 @@ async fn brew(
     };
     let flag = if cask { "--cask" } else { "--formula" };
     let latest = Latest::Brew {
-        command: Command::new(executable.clone(), ["info", "--json=v2", flag, name]),
+        command: Command::new(executable.clone(), ["info", "--json=v2", flag, name])
+            .with_env(BREW_PROBE_ENV),
         cask,
         name: name.into(),
     };
@@ -620,7 +656,7 @@ async fn brew(
     Some(Installation::managed(
         brew_command(name, cask),
         latest,
-        Command::new(executable, ["upgrade", flag, name]),
+        Command::new(executable, ["upgrade", flag, name]).with_env(BREW_UPGRADE_ENV),
         // A custom alias can point straight into a version Brew will remove.
         eligible,
     ))
@@ -644,14 +680,22 @@ async fn brew_version<F: Future<Output = Option<Vec<u8>>>>(
         .find(|entry| entry[key] == name)?;
     // This tap is not in the core API. Read only its literal version,
     // never execute a downloaded formula or use its installation URLs.
-    if !cask && name == "anomalyco/tap/opencode-v2" && local["tap"] == "anomalyco/tap" {
-        let bytes = fetch(
-            "https://raw.githubusercontent.com/anomalyco/homebrew-tap/master/opencode-v2.rb".into(),
-        )
-        .await?;
+    let anomalyco_tap = (!cask && local["tap"] == "anomalyco/tap").then_some(match name {
+        "anomalyco/tap/opencode-v2" => Some((
+            "https://raw.githubusercontent.com/anomalyco/homebrew-tap/master/opencode-v2.rb",
+            "class OpencodeV2 < Formula",
+        )),
+        "opencode" | "anomalyco/tap/opencode" => Some((
+            "https://raw.githubusercontent.com/anomalyco/homebrew-tap/master/opencode.rb",
+            "class Opencode < Formula",
+        )),
+        _ => None,
+    });
+    if let Some(Some((url, class_header))) = anomalyco_tap {
+        let bytes = fetch(url.into()).await?;
         let formula = std::str::from_utf8(&bytes).ok()?;
         let mut lines = formula.lines().map(str::trim);
-        lines.find(|line| *line == "class OpencodeV2 < Formula")?;
+        lines.find(|line| *line == class_header)?;
         let mut versions =
             lines.filter_map(|line| line.strip_prefix("version \"")?.strip_suffix('"'));
         let version = versions.next()?;
@@ -820,8 +864,12 @@ async fn mise(
         }
         Some(Installation::managed(
             display,
-            Latest::Mise(Command::new(tool.clone(), ["latest", name])),
-            Command::new(tool, ["upgrade", name]),
+            Latest::Mise(
+                Command::new(tool.clone(), ["latest", name])
+                    .with_env(&[("MISE_FETCH_REMOTE_VERSIONS_CACHE", "0s")]),
+            ),
+            Command::new(tool, ["upgrade", name])
+                .with_env(&[("MISE_FETCH_REMOTE_VERSIONS_CACHE", "0s")]),
             writable(&installation),
         ))
     })
@@ -879,7 +927,8 @@ async fn package(
                 "--config.fetch-retries=0",
                 "--config.fetch-timeout=4000",
             ])),
-            tool.command(args),
+            tool.command(args)
+                .with_env(&[("npm_config_prefer_online", "true")]),
             spawn_blocking(move || writable(&modules)).await.ok()?,
         ));
     }
@@ -945,7 +994,10 @@ async fn package(
             "--fetch-retries=0",
             "--fetch-timeout=4000",
         ])),
-        tool.command(arguments),
+        tool.command(arguments).with_env(&[
+            ("npm_config_prefer_online", "true"),
+            ("npm_config_update_notifier", "false"),
+        ]),
         spawn_blocking(move || writable(&modules) && writable(&bin))
             .await
             .ok()?,
@@ -1100,6 +1152,8 @@ fn release_command(url: &str) -> Command {
             "=https",
             "--header",
             "Cache-Control: no-cache",
+            "--header",
+            "Pragma: no-cache",
             "--max-time",
             "8",
             "--max-filesize",
@@ -1367,6 +1421,30 @@ mod tests {
         })
         .await;
         assert_eq!(found.as_deref(), Some("2.6.6"));
+        let tap_v1 = br#"{"formulae":[{"full_name":"anomalyco/tap/opencode","tap":"anomalyco/tap","versions":{"stable":"2.6.0"}}]}"#;
+        let found = brew_version(tap_v1, false, "anomalyco/tap/opencode", |url| async move {
+            assert!(url.ends_with("/anomalyco/homebrew-tap/master/opencode.rb"));
+            Some(b"class Opencode < Formula\n  version \"2.7.0\"\nend".to_vec())
+        })
+        .await;
+        assert_eq!(found.as_deref(), Some("2.7.0"));
+    }
+
+    #[test]
+    fn version_cache_expires_when_wall_clock_advances_during_sleep() {
+        let now = Instant::now();
+        let fresh = CachedVersion {
+            started: now,
+            started_wall: SystemTime::now(),
+            version: Some("1.2.3".into()),
+        };
+        assert!(fresh.is_fresh());
+        let slept = CachedVersion {
+            started: now,
+            started_wall: SystemTime::now() - FOUND_TTL - Duration::from_secs(1),
+            version: Some("1.2.3".into()),
+        };
+        assert!(!slept.is_fresh());
     }
 
     #[cfg(unix)]
@@ -1529,6 +1607,84 @@ mod tests {
                 .await
                 .unwrap();
             assert!(!pinned.can_update());
+        }
+
+        #[tokio::test]
+        async fn package_manager_upgrades_bypass_stale_metadata_caches() {
+            // Homebrew: probes disable auto-update, while upgrade forces fresh API/tap metadata.
+            let folder = tempfile::tempdir().unwrap();
+            let prefix = folder.path().canonicalize().unwrap();
+            let binary = prefix.join("Caskroom/claude-code@latest/2.1.330/claude");
+            let env_log = prefix.join("brew-upgrade-env");
+            script(&binary, "exit 0");
+            script(
+                &prefix.join("bin/brew"),
+                &format!(
+                    r#"case "$1" in
+                --prefix)
+                    [ "$HOMEBREW_NO_AUTO_UPDATE" = 1 ] || exit 3
+                    [ "$HOMEBREW_NO_ENV_HINTS" = 1 ] || exit 4
+                    echo '{}' ;;
+                info)
+                    [ "$HOMEBREW_NO_AUTO_UPDATE" = 1 ] || exit 5
+                    [ "$HOMEBREW_NO_ENV_HINTS" = 1 ] || exit 6
+                    echo '{{"casks":[{{"token":"claude-code@latest","version":"2.1.332"}}]}}' ;;
+                upgrade)
+                    printf 'no_auto=%s\napi=%s\nauto=%s\nhints=%s\n' \
+                        "$HOMEBREW_NO_AUTO_UPDATE" \
+                        "$HOMEBREW_API_AUTO_UPDATE_SECS" \
+                        "$HOMEBREW_AUTO_UPDATE_SECS" \
+                        "$HOMEBREW_NO_ENV_HINTS" > '{}'
+                    ;;
+                *) exit 2 ;;
+            esac"#,
+                    prefix.display(),
+                    env_log.display(),
+                ),
+            );
+            let link = prefix.join("bin/claude");
+            std::os::unix::fs::symlink(&binary, &link).unwrap();
+            let brew = resolve(Cli::Claude, &link, registry(false)).await.unwrap();
+            assert!(brew.can_update());
+            brew.update(registry(false), &mut |_| {}).await.unwrap();
+            assert_eq!(
+                fs::read_to_string(&env_log).unwrap(),
+                "no_auto=\napi=1\nauto=1\nhints=1\n"
+            );
+
+            // npm: global upgrade passes prefer-online and disables update notifier.
+            let npm_env = prefix.join("npm-upgrade-env");
+            let npm = npm_prefix(&format!(
+                "printf 'online=%s\\nnotifier=%s\\n' \"$npm_config_prefer_online\" \"$npm_config_update_notifier\" > '{}'",
+                npm_env.display()
+            ))
+            .await;
+            run(&npm.installation, registry(false)).await.unwrap();
+            assert_eq!(
+                fs::read_to_string(&npm_env).unwrap(),
+                "online=true\nnotifier=false\n"
+            );
+
+            // mise: upgrade disables the remote versions cache.
+            let tool = mise_install("latest", "codex", "codex");
+            let mise_env = tool.data.join("mise-upgrade-env");
+            script(
+                &tool.bins[0].join("mise"),
+                &format!(
+                    r#"case "$1" in
+  which) [ "$2" = 'codex' ] || exit 1; printf '%s\n' '{}' ;;
+  ls) cat '{}' ;;
+  upgrade) printf 'cache=%s\n' "$MISE_FETCH_REMOTE_VERSIONS_CACHE" > '{}' ;;
+  *) exit 2 ;;
+esac"#,
+                    tool.real.display(),
+                    tool.data.parent().unwrap().join("listing.json").display(),
+                    mise_env.display(),
+                ),
+            );
+            let mise_target = resolve_mise(&tool, &tool.through_latest).await;
+            run(&mise_target, registry(false)).await.unwrap();
+            assert_eq!(fs::read_to_string(&mise_env).unwrap(), "cache=0s\n");
         }
 
         #[tokio::test]

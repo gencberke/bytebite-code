@@ -309,6 +309,31 @@ impl Engine {
     }
 
     pub(super) fn start_unchecked_instance(&self, state: &mut State, instance: String) {
+        self.start_unchecked_instance_with(state, instance, true);
+    }
+
+    pub(super) fn refresh_instance_from_maintenance(&self, state: &mut State, instance: String) {
+        let before = state
+            .provider_check_generations
+            .get(&instance)
+            .copied()
+            .unwrap_or_default();
+        self.start_unchecked_instance_with(state, instance.clone(), false);
+        if let Some(&after) = state.provider_check_generations.get(&instance)
+            && after != before
+        {
+            state
+                .maintenance
+                .record_maintenance_recheck(instance, after);
+        }
+    }
+
+    fn start_unchecked_instance_with(
+        &self,
+        state: &mut State,
+        instance: String,
+        invalidate_refresh: bool,
+    ) {
         if state
             .draft
             .as_ref()
@@ -326,20 +351,23 @@ impl Engine {
             let folder = draft.workspace.clone();
             self.publish(state, EntityUpdate::DraftChanged { draft: Some(draft) });
             if folder.is_empty() {
-                self.inspect_instance(
+                self.inspect_instance_with(
                     state,
                     instance,
                     Some(generation),
                     None,
                     state.draft_model.clone(),
                     state.draft_effort.clone(),
+                    invalidate_refresh,
                 );
                 return;
             }
             // The draft's folder can sit on a stalled mount: resolve it off the
             // lock. The check counts as running from now, and its job is the
             // instance's check job, so an update, a recheck or shutdown stops it.
-            let Some(check_generation) = self.begin_instance_check(state, &instance) else {
+            let Some(check_generation) =
+                self.begin_instance_check(state, &instance, invalidate_refresh)
+            else {
                 return;
             };
             let weak = Arc::downgrade(&self.0);
@@ -372,7 +400,7 @@ impl Engine {
             });
             state.provider_check_jobs.insert(job_instance, job);
         } else {
-            self.inspect_instance(state, instance, None, None, None, None);
+            self.inspect_instance_with(state, instance, None, None, None, None, invalidate_refresh);
         }
     }
 
@@ -494,7 +522,29 @@ impl Engine {
         model: Option<String>,
         effort: Option<String>,
     ) {
-        if let Some(generation) = self.begin_instance_check(state, &instance) {
+        self.inspect_instance_with(
+            state,
+            instance,
+            draft_generation,
+            workspace,
+            model,
+            effort,
+            true,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn inspect_instance_with(
+        &self,
+        state: &mut State,
+        instance: String,
+        draft_generation: Option<u64>,
+        workspace: Option<PathBuf>,
+        model: Option<String>,
+        effort: Option<String>,
+        invalidate_refresh: bool,
+    ) {
+        if let Some(generation) = self.begin_instance_check(state, &instance, invalidate_refresh) {
             let target = CheckTarget {
                 draft_generation,
                 workspace,
@@ -507,11 +557,18 @@ impl Engine {
 
     /// Marks the instance as checking and fences earlier checks; `None` while an
     /// update defers it.
-    fn begin_instance_check(&self, state: &mut State, instance: &str) -> Option<u64> {
+    fn begin_instance_check(
+        &self,
+        state: &mut State,
+        instance: &str,
+        invalidate_refresh: bool,
+    ) -> Option<u64> {
         if state.defer_provider_inspection(instance) {
             return None;
         }
-        self.invalidate_release_refresh(state);
+        if invalidate_refresh {
+            self.invalidate_release_refresh(state);
+        }
         state.cancel_provider_check(instance);
         state.provider_check_attempted.insert(instance.to_owned());
         let generation = state

@@ -1,7 +1,7 @@
 use bytebite_code_contracts::ModelInfo;
 
 /// Thinking levels in the order they are offered.
-const LEVELS: [&str; 4] = ["low", "medium", "high", "xhigh"];
+const LEVELS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
 /// Read the `agy models` listing: one `id<TAB>name` line per model and thinking
 /// level. Ids ending in a thinking level group under their base model, which
@@ -125,5 +125,22 @@ mod tests {
     fn a_listing_without_a_usable_model_is_refused() {
         assert!(models("Fetching available models...\n").is_err());
         assert!(models("gemini-pro-orchestrator\tOrchestrator (Carbon)\n").is_err());
+    }
+
+    #[test]
+    fn minimal_and_max_thinking_levels_are_grouped_in_order() {
+        let listing = "gemini-4-neon-max\tGemini 4 Neon (Max)\n\
+            gemini-4-neon-minimal\tGemini 4 Neon (Minimal)\n\
+            gemini-4-neon-high\tGemini 4 Neon (High)\n\
+            gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n\
+            gemini-4-neon-low\tGemini 4 Neon (Low)\n\
+            gemini-4-neon-medium\tGemini 4 Neon (Medium)\n";
+        let models = models(listing).unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(
+            models[0].efforts,
+            ["minimal", "low", "medium", "high", "xhigh", "max"]
+        );
+        assert_eq!(models[0].default_effort, "medium");
     }
 }

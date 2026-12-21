@@ -175,10 +175,11 @@ is set after this filter, and an inherited `CLAUDE_CONFIG_DIR` is kept
 ([GEN-298](https://linear.app/gencberke/issue/GEN-298)).
 
 Because every launch passes an effort, the catalog lists only models that
-report effort levels. A model without them (Claude Code 2.1.311 lists Haiku 4.5
-so) is left out rather than failing the check; T3 Code lists such a model with
-no effort choice, which waits on effortless launches. A catalog with no model
-that reports effort levels fails the check.
+report effort levels. A model without them—whether omitted (Claude Code 2.1.311
+lists Haiku 4.5 so) or reported as an empty list—is left out rather than failing
+the check; T3 Code lists such a model with no effort choice, which waits on
+effortless launches. A catalog with no model that reports effort levels fails
+the check.
 
 On a compatible live runtime, a follow-up sends a control request for each
 changed setting before writing the prompt. `set_model` carries the resolved

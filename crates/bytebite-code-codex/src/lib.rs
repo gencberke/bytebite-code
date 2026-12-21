@@ -8,6 +8,7 @@ mod mcp_approval;
 #[cfg(feature = "measure")]
 mod measurement;
 mod model_name;
+mod models_cache;
 mod question;
 pub use bytebite_code_runtime::ExecutableSearch;
 mod command_action;
@@ -301,6 +302,64 @@ fn str_field<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("Codex protocol: missing {key}"))
 }
 
+async fn list_models(runtime: &mut Runtime, id_prefix: &str) -> Result<Vec<ModelInfo>, String> {
+    let mut models = vec![];
+    let mut cursor = Value::Null;
+    for page in 0..4 {
+        let list = runtime
+            .rpc(
+                &format!("{id_prefix}:{page}"),
+                "model/list",
+                json!({"limit":100,"cursor":cursor}),
+            )
+            .await?;
+        for m in list["data"]
+            .as_array()
+            .ok_or("Codex model catalog is invalid")?
+        {
+            if m["hidden"] == true {
+                continue;
+            }
+            let efforts: Vec<String> = m["supportedReasoningEfforts"]
+                .as_array()
+                .ok_or("Codex efforts are invalid")?
+                .iter()
+                .map(|e| str_field(e, "reasoningEffort").map(String::from))
+                .collect::<Result<_, _>>()?;
+            if efforts.is_empty() {
+                continue;
+            }
+            let default_effort = m
+                .get("defaultReasoningEffort")
+                .and_then(Value::as_str)
+                .filter(|effort| !effort.is_empty())
+                .map(String::from)
+                .unwrap_or_else(|| {
+                    if efforts.iter().any(|effort| effort == "medium") {
+                        "medium".into()
+                    } else {
+                        efforts[0].clone()
+                    }
+                });
+            models.push(ModelInfo {
+                id: str_field(m, "model")?.into(),
+                label: model_name::model_name(str_field(m, "displayName")?),
+                efforts,
+                default_effort,
+                is_default: m["isDefault"] == true,
+            });
+        }
+        cursor = list["nextCursor"].clone();
+        if cursor.is_null() {
+            break;
+        }
+    }
+    if !cursor.is_null() || models.is_empty() {
+        return Err("Codex returned an unavailable or oversized model catalog".into());
+    }
+    Ok(models)
+}
+
 #[async_trait]
 impl Provider for CodexProvider {
     /// Inside the tool timeout the app sets on its server entry.
@@ -584,6 +643,9 @@ impl Provider for CodexProvider {
                 models: Vec::new(),
             });
         }
+        let codex_home = self.configuration_directory(&workspace);
+        let cache_before = models_cache::snapshot(codex_home.as_deref()).await;
+        let spawned_at = std::time::SystemTime::now();
         let mut runtime = Runtime::spawn(
             &executable,
             &workspace,
@@ -619,43 +681,17 @@ impl Provider for CodexProvider {
             ModePolicy::for_id("workspace-write")?.verify_config(&config)?;
             let title_unavailable_reason =
                 title_configuration::unavailable_reason(&config).map(str::to_owned);
-            let mut models = vec![];
-            let mut cursor = Value::Null;
-            for page in 0..4 {
-                let list = runtime
-                    .rpc(
-                        &format!("bytebite-code:models:{page}"),
-                        "model/list",
-                        json!({"limit":100,"cursor":cursor}),
-                    )
-                    .await?;
-                for m in list["data"]
-                    .as_array()
-                    .ok_or("Codex model catalog is invalid")?
-                {
-                    if m["hidden"] == true {
-                        continue;
-                    }
-                    models.push(ModelInfo {
-                        id: str_field(m, "model")?.into(),
-                        label: model_name::model_name(str_field(m, "displayName")?),
-                        efforts: m["supportedReasoningEfforts"]
-                            .as_array()
-                            .ok_or("Codex efforts are invalid")?
-                            .iter()
-                            .map(|e| str_field(e, "reasoningEffort").map(String::from))
-                            .collect::<Result<_, _>>()?,
-                        default_effort: str_field(m, "defaultReasoningEffort")?.into(),
-                        is_default: m["isDefault"] == true,
-                    });
-                }
-                cursor = list["nextCursor"].clone();
-                if cursor.is_null() {
-                    break;
-                }
-            }
-            if !cursor.is_null() || models.is_empty() {
-                return Err("Codex returned an unavailable or oversized model catalog".into());
+            let mut models = list_models(&mut runtime, "bytebite-code:models").await?;
+            // App-server refreshes models_cache.json online at startup. Wait briefly
+            // when the cache belongs to an older CLI version or has aged, then list
+            // again so newly released models appear right after an update.
+            let cli_version = models_cache::normalized_cli_version(&version);
+            if let Some(cache_before) = &cache_before
+                && cache_before.wait_for_refresh(cli_version, spawned_at).await
+                && let Ok(refreshed) =
+                    list_models(&mut runtime, "bytebite-code:models-refreshed").await
+            {
+                models = refreshed;
             }
             Ok(ProviderAvailability {
                 executable: executable.to_string_lossy().into(),

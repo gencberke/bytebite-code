@@ -274,8 +274,13 @@ fn models(init: &Value) -> Result<Vec<ModelInfo>, String> {
     let models = raw
         .iter()
         // A model without effort levels (Haiku 4.5 lists none) cannot start: every Claude run
-        // passes an effort. It stays out of the catalog until effortless runs are supported.
-        .filter(|m| !m["supportedEffortLevels"].is_null())
+        // passes an effort. Skip null or empty effort lists instead of failing the catalog.
+        .filter(|m| {
+            !m["supportedEffortLevels"].is_null()
+                && m["supportedEffortLevels"]
+                    .as_array()
+                    .is_none_or(|levels| !levels.is_empty())
+        })
         .map(|m| {
             let id = m["value"].as_str().ok_or("Claude model missing value")?;
             let efforts = m["supportedEffortLevels"]
@@ -2254,12 +2259,15 @@ mod catalog_tests {
 
     #[test]
     fn a_model_without_effort_levels_leaves_the_rest_of_the_catalog_usable() {
-        // Claude Code 2.1.311 lists Haiku 4.5 with neither supportsEffort nor effort levels.
+        // Claude Code 2.1.311 lists Haiku 4.5 with neither supportsEffort nor effort levels,
+        // and newer releases can also emit an empty supportedEffortLevels array.
         let init = json!({"models": [
             {"value": "default", "resolvedModel": "claude-opus-5-5", "displayName": "Default (recommended)",
              "supportsEffort": true, "supportedEffortLevels": ["low", "medium", "high"]},
             {"value": "claude-haiku-4-5-20251001", "resolvedModel": "claude-haiku-4-5-20251001",
-             "displayName": "Haiku 4.5", "supportsThinkingOff": true}
+             "displayName": "Haiku 4.5", "supportsThinkingOff": true},
+            {"value": "claude-effortless-test", "resolvedModel": "claude-effortless-test",
+             "displayName": "Effortless", "supportsEffort": true, "supportedEffortLevels": []}
         ]});
         let catalog = models(&init).expect("the catalog stays usable");
         assert_eq!(

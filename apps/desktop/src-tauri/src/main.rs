@@ -636,6 +636,14 @@ fn main() {
             attachment_commands::on_window_event(window, event);
             window_close::on_window_event(window, event);
             notifications::on_window_event(window, event);
+            if matches!(event, tauri::WindowEvent::Focused(true))
+                && let Some(engine) = window.app_handle().try_state::<Engine>()
+            {
+                let engine = engine.inner().clone();
+                tauri::async_runtime::spawn(async move {
+                    engine.check_provider_updates_on_focus().await;
+                });
+            }
         })
         .setup(move |app| {
             let directory = acceptance::data_directory()

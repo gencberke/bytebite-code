@@ -292,3 +292,119 @@ async fn accepted_turn_keeps_its_executable_when_the_next_draft_inspection_fails
         "ordinary\n"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn inspect_waits_for_online_models_cache_refresh_after_cli_upgrade() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let workspace = root.join("workspace");
+    let home = root.join("codex-home");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    let cache = home.join("models_cache.json");
+    std::fs::write(
+        &cache,
+        r#"{"fetched_at":"2026-12-20T00:00:00Z","client_version":"0.178.0","models":[]}"#,
+    )
+    .unwrap();
+
+    // Scripted Codex binary simulating `codex app-server`: returns the stale on-disk
+    // catalog on the first `model/list`, writes the refreshed `models_cache.json`
+    // asynchronously for the new CLI version, and returns the updated model list on
+    // the subsequent `model/list`.
+    let executable = root.join("codex");
+    let script = format!(
+        r#"#!/usr/bin/python3
+import json, sys, threading, time
+from pathlib import Path
+
+if "--version" in sys.argv:
+    print("codex-cli 0.179.0")
+    sys.exit(0)
+
+cache = Path({cache:?})
+refreshed = threading.Event()
+
+def write_refreshed_cache():
+    time.sleep(0.08)
+    cache.write_text(json.dumps({{
+        "fetched_at": "2026-12-21T21:30:00Z",
+        "client_version": "0.179.0",
+        "models": [],
+    }}))
+    refreshed.set()
+
+for raw in sys.stdin:
+    msg = json.loads(raw)
+    msg_id = msg.get("id")
+    method = msg.get("method")
+    if msg_id is None:
+        continue
+    if method == "initialize":
+        result = {{"userAgent": "codex-scripted"}}
+    elif method == "account/read":
+        result = {{"account": {{"email": "test@example.com"}}}}
+    elif method == "config/read":
+        result = {{"config": {{
+            "approval_policy": "on-request",
+            "approvals_reviewer": "user",
+            "sandbox_mode": "workspace-write",
+        }}}}
+    elif method == "model/list":
+        if not refreshed.is_set():
+            threading.Thread(target=write_refreshed_cache, daemon=True).start()
+            data = [
+                {{
+                    "model": "gpt-old",
+                    "displayName": "GPT Old",
+                    "supportedReasoningEfforts": [{{"reasoningEffort": "medium"}}],
+                    "defaultReasoningEffort": "medium",
+                    "isDefault": True,
+                }},
+                {{
+                    "model": "gpt-no-effort",
+                    "displayName": "GPT No Effort",
+                    "supportedReasoningEfforts": [],
+                    "isDefault": False,
+                }},
+            ]
+        else:
+            data = [
+                {{
+                    "model": "gpt-old",
+                    "displayName": "GPT Old",
+                    "supportedReasoningEfforts": [{{"reasoningEffort": "medium"}}],
+                    "defaultReasoningEffort": "medium",
+                    "isDefault": True,
+                }},
+                {{
+                    "model": "gpt-new",
+                    "displayName": "GPT New",
+                    "supportedReasoningEfforts": [
+                        {{"reasoningEffort": "low"}},
+                        {{"reasoningEffort": "medium"}},
+                        {{"reasoningEffort": "high"}},
+                    ],
+                    "isDefault": False,
+                }},
+            ]
+        result = {{"data": data, "nextCursor": None}}
+    else:
+        result = {{}}
+    sys.stdout.write(json.dumps({{"id": msg_id, "result": result}}) + "\n")
+    sys.stdout.flush()
+"#,
+        cache = cache.to_string_lossy(),
+    );
+    std::fs::write(&executable, script).unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let provider = CodexProvider::new(executable).with_home(home);
+    let availability = timeout(Duration::from_secs(5), provider.inspect(workspace, None))
+        .await
+        .unwrap()
+        .unwrap();
+    let ids: Vec<_> = availability.models.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["gpt-old", "gpt-new"]);
+    assert_eq!(availability.models[1].default_effort, "medium");
+}

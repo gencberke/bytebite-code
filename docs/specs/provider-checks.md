@@ -255,8 +255,10 @@ the version of the executable the installer resolved before comparing releases.
 Checks default to on and
 can be disabled in Providers. Successful release lookups and unchanged
 installer ownership, including manual-only installations, are reused for
-an hour. A failed release lookup retries after one minute, then doubles
-the delay up to an hour while the executable stays unchanged. Offline or malformed answers
+15 minutes, expiring on both monotonic and wall-clock time so system sleep
+does not extend stale results. A failed release lookup retries after one
+minute, then doubles the delay up to 15 minutes while the executable stays
+unchanged. Offline or malformed answers
 produce no update availability. The engine has no network client for this
 feature.
 
@@ -267,10 +269,19 @@ one lookup per scan, found or not. Refresh compares the release with the
 version of the exact executable it resolved, read again, so a CLI switched or
 replaced since the last readiness check is not paired with that check's
 version. An unreadable version leaves no offer. The first automatic scan
-after a readiness check may reuse its version for that same executable.
+after a readiness check may reuse its version for that same executable when
+its file metadata is unchanged.
 Later scheduled scans read it again, including after replacement at the
-same path. Between scans, plain paths need no filesystem probe. Linked
-launchers can change targets sooner. Refresh changes no preference
+same path. Between scans, the 60-second poller and a throttled window-focus
+check (10-second floor) inspect each checked executable's file metadata and
+moving launcher symlink off the engine lock without spawning probes or
+network lookups when unchanged. When a scan (automatic, focus or manual
+Refresh) discovers a changed CLI version or moved executable—or when a file
+change is observed with automatic release checks disabled, without contacting
+release registries—the engine retires idle old-version attachments, clears
+the adapter's cached executable and automatically refreshes that instance's
+readiness check and model catalog (guarded against recheck loops, without
+disturbing a completed Refresh state). Refresh changes no preference
 and starts no installer. The ongoing scan is shared across repeated requests.
 `ProviderUpdates.checkState` distinguishes checking, a completed scan and
 unavailable results. A missing version for a required check or a failed
@@ -279,19 +290,25 @@ A dot marks available releases. During a scan,
 Update all waits for the whole list. A later readiness check invalidates
 obsolete manual offers when an installation changes or disappears.
 
-- Homebrew requires a matching keg or cask (including `claude-code@latest`
-  and `anomalyco/tap/opencode-v2`) and a brew
+- Homebrew requires a matching keg or cask (including `claude-code@latest`,
+  `anomalyco/tap/opencode` and `anomalyco/tap/opencode-v2`) and a brew
   executable which reports that prefix as its own. It reads `brew info
-  --json=v2` to identify the owning formula or cask. For `homebrew/core`
+  --json=v2` with auto-update disabled to identify the owning formula or cask.
+  For `homebrew/core`
   and `homebrew/cask`, each uncached lookup checks the exact package and tap
   against the [Homebrew JSON API](https://formulae.brew.sh/docs/api/).
   A failed lookup leaves the scan incomplete even if local metadata reports
-  the installed version. For `anomalyco/tap/opencode-v2`, read only the
+  the installed version. For `anomalyco/tap/opencode` and
+  `anomalyco/tap/opencode-v2`, read only the
   literal version in the tap’s published formula without executing its code.
   Other taps keep their own `brew info` result.
   For Antigravity, compare the CLI version without the cask’s numeric build ID.
   The action uses `brew upgrade`
-  with the matching type. Only the provider launcher in the prefix’s `bin`
+  with the matching type and fresh metadata revalidation
+  (`HOMEBREW_NO_AUTO_UPDATE=""`, `HOMEBREW_API_AUTO_UPDATE_SECS=1`,
+  `HOMEBREW_AUTO_UPDATE_SECS=1`, `HOMEBREW_NO_ENV_HINTS=1`) so stale local
+  caches cannot hide a newly detected release. Only the provider launcher in
+  the prefix’s `bin`
   directory is eligible. Read-only installs, fixed paths and unverified
   aliases are manual-only.
 - npm requires the provider's global package directory and a matching
@@ -306,9 +323,13 @@ obsolete manual offers when an installation changes or disappears.
   `pnpm view` and `pnpm add -g`; current releases support the package's
   build permission flag. Once ByteBite’s cache expires or Refresh bypasses
   it, npm and pnpm prefer online metadata and mise rechecks its remote
-  version list. Only the lookup process gets these settings.
+  version list; the same cache-bypass settings apply to `npm install -g`
+  (`npm_config_prefer_online=true`, `npm_config_update_notifier=false`),
+  `pnpm add -g` (`npm_config_prefer_online=true`) and `mise upgrade`
+  (`MISE_FETCH_REMOTE_VERSIONS_CACHE=0s`) on those child processes only.
 - For native installs the runtime reads bounded HTTPS release metadata
-  with the system curl. HTTPS lookups request cache revalidation.
+  with the system curl. HTTPS lookups request cache revalidation
+  (`Cache-Control: no-cache`, `Pragma: no-cache`).
   The response supplies a version only. Standalone
   Codex uses the latest channel and `codex update` with the installation's
   own home and bin directory. Only the launcher linked through `current`
@@ -354,7 +375,10 @@ An update that stops unexpectedly is reported as Failed
 and the provider accepts work again.
 Afterwards all instances of that provider are rediscovered and checked again, including if
 the executable moved. A successful installer exit is reported as Updated
-only when the installed version is verified at or above the target. A
+only when the installed version is verified at or above the target; the
+verified post-update executable is stamped fresh so later ticks do not
+re-probe immediately, and if the verified version exceeds the advertised
+target the notice reports that verified version. A
 remaining old or unverified version is Outdated. When verification fails, the
 notice carries a null current version. The status bar and Settings show
 “version unverified” and retain any installer cleanup note. A later successful

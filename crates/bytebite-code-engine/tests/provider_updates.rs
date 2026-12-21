@@ -28,6 +28,10 @@ struct Installed {
     mode: AtomicU32,
     calls: AtomicU32,
     discoveries: AtomicU32,
+    inspect_calls: AtomicU32,
+    models_for_version: AtomicBool,
+    canonicalize_availability: AtomicBool,
+    stuck_inspect_version: Mutex<Option<String>>,
     discovery_gate: Notify,
     held_discoveries: AtomicU32,
     unowned: AtomicBool,
@@ -274,6 +278,7 @@ impl Provider for Peer {
         _: PathBuf,
         _: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<ProviderAvailability, String> {
+        self.installed.inspect_calls.fetch_add(1, SeqCst);
         if self.installed.signed_out.load(SeqCst) {
             return Err("Codex is not signed in.".into());
         }
@@ -285,26 +290,53 @@ impl Provider for Peer {
             self.installed.check_gate.notified().await;
         }
         let active = self.installed.active.lock().unwrap().clone();
-        Ok(ProviderAvailability {
-            executable: if let Some(path) = &active {
-                path.display().to_string()
-            } else if self.installed.moved.load(SeqCst) {
-                format!("elsewhere/{}", self.name)
+        let version = self
+            .installed
+            .stuck_inspect_version
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| {
+                active
+                    .as_deref()
+                    .map_or_else(|| format!("1.0.{}", self.version()), script_version)
+            });
+        let executable = if let Some(path) = &active {
+            if self.installed.canonicalize_availability.load(SeqCst) {
+                bytebite_code_contracts::path_spelling::canonical(path)
+                    .unwrap_or_else(|_| path.clone())
+                    .display()
+                    .to_string()
             } else {
-                self.name.into()
-            },
-            version: active
-                .as_deref()
-                .map_or_else(|| format!("1.0.{}", self.version()), script_version),
+                path.display().to_string()
+            }
+        } else if self.installed.moved.load(SeqCst) {
+            format!("elsewhere/{}", self.name)
+        } else {
+            self.name.into()
+        };
+        let mut models = vec![ModelInfo {
+            id: "test-model".into(),
+            label: "Test model".into(),
+            efforts: vec!["medium".into()],
+            default_effort: "medium".into(),
+            is_default: true,
+        }];
+        if self.installed.models_for_version.load(SeqCst) && version == "1.0.2" {
+            models.push(ModelInfo {
+                id: "new-release-model".into(),
+                label: "New Release Model".into(),
+                efforts: vec!["medium".into(), "high".into()],
+                default_effort: "medium".into(),
+                is_default: false,
+            });
+        }
+        Ok(ProviderAvailability {
+            executable,
+            version,
             compatibility: Default::default(),
             title_unavailable_reason: None,
-            models: vec![ModelInfo {
-                id: "test-model".into(),
-                label: "Test model".into(),
-                efforts: vec!["medium".into()],
-                default_effort: "medium".into(),
-                is_default: true,
-            }],
+            models,
         })
     }
 
@@ -821,7 +853,7 @@ async fn ownership_checks_share_the_latest_lookup_window_and_short_offline_retry
     state(&engine, "codex", ProviderUpdateState::Available).await;
     let discoveries = &codex.installed.discoveries;
     assert_eq!(discoveries.load(SeqCst), 1);
-    tokio::time::advance(Duration::from_secs(60 * 15)).await;
+    tokio::time::advance(Duration::from_secs(60 * 10)).await;
     // The poller has had time to run without calling the installer again.
     sleep(Duration::from_millis(1)).await;
     assert_eq!(discoveries.load(SeqCst), 1);
@@ -2141,16 +2173,23 @@ async fn refresh_reads_the_version_of_the_cli_it_resolves() {
         codex.installed.probed_executables.lock().unwrap().last(),
         Some(&new)
     );
+    // Discovering a different active CLI refreshes readiness and models automatically
+    // without disturbing the completed Refresh state.
+    let updated_availability = wait(|| {
+        let availability = check(&engine, "codex").availability?;
+        (availability.executable == new.display().to_string()).then_some(availability)
+    })
+    .await;
+    assert_eq!(updated_availability.version, "1.0.1");
     assert_eq!(
-        check(&engine, "codex").availability.unwrap().executable,
-        old.display().to_string(),
-        "no readiness check ran in between"
+        engine.subscribe().snapshot.provider_updates.check_state,
+        Some(ProviderUpdateCheckState::Current)
     );
 
     // A passive check once the Refresh's lookup expires keeps the version read.
     // Its recorded result clears the Refresh's check state.
     let discoveries = codex.installed.discoveries.load(SeqCst);
-    tokio::time::advance(Duration::from_secs(61 * 60)).await;
+    tokio::time::advance(Duration::from_secs(16 * 60)).await;
     wait(|| {
         (codex.installed.discoveries.load(SeqCst) > discoveries
             && engine
@@ -2235,5 +2274,258 @@ async fn one_refresh_asks_for_a_shared_cli_release_once() {
         assert_eq!(latest("codex").as_deref(), Some(release));
         assert_eq!(latest("codex-work").as_deref(), Some(release));
     }
+    engine.shutdown().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn in_app_update_lists_new_models_and_skips_redundant_post_update_probe() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    codex.installed.models_for_version.store(true, SeqCst);
+    let engine = open_codex(&codex, &store, &workspace);
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    let before_models: Vec<_> = check(&engine, "codex")
+        .availability
+        .unwrap()
+        .models
+        .into_iter()
+        .map(|m| m.id)
+        .collect();
+    assert_eq!(before_models, ["test-model"]);
+
+    assert!(update(&engine, "update", Some("codex")).accepted);
+    wait(|| (codex.installed.calls.load(SeqCst) == 1).then_some(())).await;
+    codex.installed.hold.notify_one();
+    state(&engine, "codex", ProviderUpdateState::Updated).await;
+    let after = check(&engine, "codex").availability.unwrap();
+    assert_eq!(after.version, "1.0.2");
+    let after_models: Vec<_> = after.models.into_iter().map(|m| m.id).collect();
+    assert_eq!(after_models, ["test-model", "new-release-model"]);
+
+    // The verified post-update executable is already stamped fresh; subsequent
+    // poller ticks and focus checks do not re-probe or re-inspect it.
+    let discoveries = codex.installed.discoveries.load(SeqCst);
+    let inspects = codex.installed.inspect_calls.load(SeqCst);
+    tokio::time::advance(Duration::from_secs(2 * 60 + 5)).await;
+    engine.check_provider_updates_on_focus().await;
+    sleep(Duration::from_millis(50)).await;
+    assert_eq!(codex.installed.discoveries.load(SeqCst), discoveries);
+    assert_eq!(codex.installed.inspect_calls.load(SeqCst), inspects);
+    engine.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn external_symlink_and_in_place_upgrades_refresh_models_on_focus_without_reprobing_when_unchanged()
+ {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let root = bin.path().canonicalize().unwrap();
+    let v1 = root.join("v1/codex");
+    let v2 = root.join("v2/codex");
+    script(&v1, "echo 1.0.1");
+    script(&v2, "echo 1.0.2");
+    let launcher = root.join("bin/codex");
+    std::fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&v1, &launcher).unwrap();
+
+    // Part A: moving launcher symlink when availability.executable is canonicalized.
+    let codex = Peer::new("Codex", false);
+    codex.installed.models_for_version.store(true, SeqCst);
+    codex
+        .installed
+        .canonicalize_availability
+        .store(true, SeqCst);
+    *codex.installed.active.lock().unwrap() = Some(launcher.clone());
+    let engine = open_codex(&codex, &store, &workspace);
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    let initial = check(&engine, "codex").availability.unwrap();
+    assert_eq!(initial.executable, v1.display().to_string());
+    assert_eq!(initial.models.len(), 1);
+
+    // Focus while unchanged triggers neither installation discovery nor readiness inspection.
+    let discoveries = codex.installed.discoveries.load(SeqCst);
+    let inspects = codex.installed.inspect_calls.load(SeqCst);
+    engine.check_provider_updates_on_focus().await;
+    sleep(Duration::from_millis(50)).await;
+    assert_eq!(codex.installed.discoveries.load(SeqCst), discoveries);
+    assert_eq!(codex.installed.inspect_calls.load(SeqCst), inspects);
+
+    // Upgrade externally by repointing the launcher symlink (leaving v1 on disk).
+    std::fs::remove_file(&launcher).unwrap();
+    std::os::unix::fs::symlink(&v2, &launcher).unwrap();
+    tokio::time::advance(Duration::from_secs(11)).await;
+    engine.check_provider_updates_on_focus().await;
+    let upgraded = wait(|| {
+        let availability = check(&engine, "codex").availability?;
+        (availability.version == "1.0.2").then_some(availability)
+    })
+    .await;
+    assert_eq!(upgraded.executable, v2.display().to_string());
+    assert!(
+        upgraded
+            .models
+            .iter()
+            .any(|model| model.id == "new-release-model")
+    );
+    wait(|| entry(&engine, "codex").is_none().then_some(())).await;
+
+    // Repeated focus checks while unchanged stay idle.
+    let settled_discoveries = codex.installed.discoveries.load(SeqCst);
+    let settled_inspects = codex.installed.inspect_calls.load(SeqCst);
+    tokio::time::advance(Duration::from_secs(15)).await;
+    engine.check_provider_updates_on_focus().await;
+    sleep(Duration::from_millis(50)).await;
+    assert_eq!(
+        codex.installed.discoveries.load(SeqCst),
+        settled_discoveries
+    );
+    assert_eq!(codex.installed.inspect_calls.load(SeqCst), settled_inspects);
+    engine.shutdown().await;
+
+    // Part B: in-place binary replacement detected on the next 60s poll tick.
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let plain = root.join("plain/codex");
+    script(&plain, "echo 1.0.1");
+    let codex = Peer::new("Codex", false);
+    codex.installed.models_for_version.store(true, SeqCst);
+    *codex.installed.active.lock().unwrap() = Some(plain.clone());
+    let engine = open_codex(&codex, &store, &workspace);
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+
+    // Replace the file in place (changing size/content) and advance one poll tick (not 15 min).
+    script(&plain, "# upgraded in place\necho 1.0.2");
+    tokio::time::advance(Duration::from_secs(65)).await;
+    let refreshed = wait(|| {
+        let availability = check(&engine, "codex").availability?;
+        (availability.version == "1.0.2").then_some(availability)
+    })
+    .await;
+    assert!(
+        refreshed
+            .models
+            .iter()
+            .any(|model| model.id == "new-release-model")
+    );
+    wait(|| entry(&engine, "codex").is_none().then_some(())).await;
+    engine.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn focus_detects_external_replacement_with_automatic_checks_disabled_without_release_lookups()
+{
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let plain = bin.path().canonicalize().unwrap().join("codex");
+    script(&plain, "echo 1.0.1");
+    let codex = Peer::new("Codex", false);
+    codex.installed.models_for_version.store(true, SeqCst);
+    *codex.installed.active.lock().unwrap() = Some(plain.clone());
+    let engine = Engine::open_with_registry(
+        bytebite_code_contracts::path_spelling::canonical(workspace.path()).unwrap(),
+        ProviderRegistry::new("codex", Arc::new(codex.clone())).unwrap(),
+        store.path().into(),
+    );
+    let disabled = engine.dispatch(Command::SetProviderUpdateChecks {
+        command_id: "disable-checks".into(),
+        enabled: false,
+    });
+    assert!(disabled.accepted, "{:?}", disabled.error);
+    engine.start_provider_checks();
+    let initial = wait(|| check(&engine, "codex").availability).await;
+    assert_eq!(initial.version, "1.0.1");
+    assert_eq!(initial.models.len(), 1);
+    // Let the off-lock baseline watch task record the initial file stamp.
+    sleep(Duration::from_millis(50)).await;
+    assert_eq!(codex.installed.discoveries.load(SeqCst), 0);
+    assert_eq!(codex.installed.fresh_probes.load(SeqCst), 0);
+
+    // Replace in place and focus: refreshes readiness & models with zero release lookups.
+    script(&plain, "# externally upgraded\necho 1.0.2");
+    engine.check_provider_updates_on_focus().await;
+    let upgraded = wait(|| {
+        let availability = check(&engine, "codex").availability?;
+        (availability.version == "1.0.2").then_some(availability)
+    })
+    .await;
+    assert!(
+        upgraded
+            .models
+            .iter()
+            .any(|model| model.id == "new-release-model")
+    );
+    assert_eq!(codex.installed.discoveries.load(SeqCst), 0);
+    assert_eq!(codex.installed.fresh_probes.load(SeqCst), 0);
+
+    // Later polls and focus events do not loop re-checking the settled executable.
+    sleep(Duration::from_millis(50)).await;
+    let inspects = codex.installed.inspect_calls.load(SeqCst);
+    tokio::time::advance(Duration::from_secs(2 * 60 + 5)).await;
+    engine.check_provider_updates_on_focus().await;
+    sleep(Duration::from_millis(50)).await;
+    assert_eq!(codex.installed.inspect_calls.load(SeqCst), inspects);
+    assert_eq!(codex.installed.discoveries.load(SeqCst), 0);
+    engine.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn manual_refresh_skips_readiness_recheck_when_unchanged_and_guards_mismatch_loops() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let plain = bin.path().canonicalize().unwrap().join("codex");
+    script(&plain, "echo 1.0.1");
+    let codex = Peer::new("Codex", false);
+    *codex.installed.active.lock().unwrap() = Some(plain.clone());
+    let engine = open_codex(&codex, &store, &workspace);
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    let inspects_before = codex.installed.inspect_calls.load(SeqCst);
+
+    // Unchanged CLI: manual Refresh does not re-run readiness inspection.
+    refresh_releases(&engine, "refresh-unchanged");
+    wait(|| {
+        (engine.subscribe().snapshot.provider_updates.check_state
+            == Some(ProviderUpdateCheckState::Current))
+        .then_some(())
+    })
+    .await;
+    sleep(Duration::from_millis(50)).await;
+    assert_eq!(codex.installed.inspect_calls.load(SeqCst), inspects_before);
+
+    // Mismatch guard: if inspect stays stuck reporting 1.0.1 while the binary
+    // reports 1.0.2, maintenance attempts only one readiness recheck instead of looping.
+    *codex.installed.stuck_inspect_version.lock().unwrap() = Some("1.0.1".into());
+    script(&plain, "# mismatch binary\necho 1.0.2");
+    refresh_releases(&engine, "refresh-mismatch-1");
+    wait(|| (codex.installed.inspect_calls.load(SeqCst) == inspects_before + 1).then_some(()))
+        .await;
+    wait(|| {
+        (!check(&engine, "codex").checking
+            && engine.subscribe().snapshot.provider_updates.check_state
+                == Some(ProviderUpdateCheckState::Current))
+        .then_some(())
+    })
+    .await;
+
+    // Repeated Refresh and expired poll ticks do not trigger another readiness recheck.
+    refresh_releases(&engine, "refresh-mismatch-2");
+    wait(|| {
+        (engine.subscribe().snapshot.provider_updates.check_state
+            == Some(ProviderUpdateCheckState::Current))
+        .then_some(())
+    })
+    .await;
+    tokio::time::advance(Duration::from_secs(16 * 60)).await;
+    sleep(Duration::from_millis(50)).await;
+    assert_eq!(
+        codex.installed.inspect_calls.load(SeqCst),
+        inspects_before + 1
+    );
     engine.shutdown().await;
 }

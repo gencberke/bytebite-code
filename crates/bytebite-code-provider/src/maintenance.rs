@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const FOUND_TTL: Duration = Duration::from_secs(60 * 60);
+pub const FOUND_TTL: Duration = Duration::from_secs(15 * 60);
 pub const MISSING_TTL: Duration = Duration::from_secs(60);
 
 /// An adapter-proven install target. Update commands are constructed on the host.
