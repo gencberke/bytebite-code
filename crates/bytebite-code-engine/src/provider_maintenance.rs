@@ -595,6 +595,20 @@ impl Engine {
             .map(|checked| checked.executable.clone())
             .unwrap_or_default();
         let previous = state.maintenance.probes.get(instance).cloned();
+        // Plain executables need no filesystem work between scans. Linked
+        // launchers can move to another release before the hourly deadline.
+        if !manual
+            && previous.as_ref().is_some_and(|stamp| {
+                stamp.checked.generation == generation
+                    && stamp.checked.path == executable
+                    && (executable.is_empty()
+                        || stamp.checked.canonical.as_deref()
+                            == Some(std::path::Path::new(&executable)))
+                    && stamp.refresh_at > tokio::time::Instant::now()
+            })
+        {
+            return;
+        }
         // Let the cancelled passive probe clean up its process before starting
         // fresh work. Its handle stays tracked independently for Quit.
         let previous_job = self.cancel_installation_probe(state, instance);
@@ -627,6 +641,12 @@ impl Engine {
                 if !folder.unchanged().await {
                     return Some((checked, None));
                 }
+                // A scheduled scan can outlive the readiness result even if the CLI
+                // was replaced in place. Only reuse a newly checked version.
+                let reuse_check = !manual
+                    && previous
+                        .as_ref()
+                        .is_none_or(|stamp| stamp.checked.generation != checked.generation);
                 let fresh_since = refresh.or_else(|| {
                     previous
                         .is_some_and(|stamp| stamp.checked != checked)
@@ -638,7 +658,7 @@ impl Engine {
                             provider.clone(),
                             target.as_ref(),
                             &checked,
-                            manual,
+                            reuse_check,
                             &version,
                             registry.clone(),
                         )
@@ -708,20 +728,20 @@ impl Engine {
     /// The installed version to compare with `target`'s release. The active CLI
     /// can change after the last readiness check (another one first in PATH, or
     /// one replaced in place), so a manual Refresh reads the version of the exact
-    /// executable the target was resolved from. A passive check reuses the
-    /// checked version only while it belongs to that same executable.
+    /// executable the target was resolved from. Only the first scan following
+    /// a readiness check can reuse its version for that same executable.
     async fn installation_version(
         provider: Arc<dyn Provider>,
         target: &dyn ProviderInstallation,
         checked: &CheckedExecutable,
-        manual: bool,
+        reuse_check: bool,
         checked_version: &str,
         registry: Arc<dyn RuntimeRegistry>,
     ) -> Option<String> {
         let Some(executable) = target.executable() else {
             return Some(checked_version.to_owned());
         };
-        if !manual {
+        if reuse_check {
             let located = executable.clone();
             let same = tokio::task::spawn_blocking(move || std::fs::canonicalize(located).ok())
                 .await

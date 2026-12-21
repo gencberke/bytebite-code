@@ -147,9 +147,9 @@ impl Latest {
 }
 
 fn release(value: &str) -> Option<String> {
-    let value = value.trim().strip_prefix('v').unwrap_or(value.trim());
+    let value = value.trim();
     stable_release(value)?;
-    Some(value.to_owned())
+    Some(value.strip_prefix('v').unwrap_or(value).to_owned())
 }
 
 fn native_version(cli: Cli, output: &[u8]) -> Option<String> {
@@ -410,6 +410,8 @@ async fn probe(command: &Command, registry: Arc<dyn RuntimeRegistry>) -> Option<
             ("HOMEBREW_NO_AUTO_UPDATE", "1"),
             ("HOMEBREW_NO_ENV_HINTS", "1"),
         ]
+    } else if command.executable.ends_with("mise") && args.first() == Some(&"latest") {
+        &[("MISE_FETCH_REMOTE_VERSIONS_CACHE", "0s")]
     } else {
         &[]
     };
@@ -640,6 +642,24 @@ async fn brew_version<F: Future<Output = Option<Vec<u8>>>>(
         .as_array()?
         .iter()
         .find(|entry| entry[key] == name)?;
+    // This tap is not in the core API. Read only its literal version,
+    // never execute a downloaded formula or use its installation URLs.
+    if !cask && name == "anomalyco/tap/opencode-v2" && local["tap"] == "anomalyco/tap" {
+        let bytes = fetch(
+            "https://raw.githubusercontent.com/anomalyco/homebrew-tap/master/opencode-v2.rb".into(),
+        )
+        .await?;
+        let formula = std::str::from_utf8(&bytes).ok()?;
+        let mut lines = formula.lines().map(str::trim);
+        lines.find(|line| *line == "class OpencodeV2 < Formula")?;
+        let mut versions =
+            lines.filter_map(|line| line.strip_prefix("version \"")?.strip_suffix('"'));
+        let version = versions.next()?;
+        if versions.next().is_some() {
+            return None;
+        }
+        return release(version);
+    }
     // brew info can reuse metadata for days. For official packages use it
     // only to establish ownership, never to certify freshness.
     let remote: serde_json::Value;
@@ -714,11 +734,24 @@ async fn mise(
     bins: &[PathBuf],
     registry: Arc<dyn RuntimeRegistry>,
 ) -> Option<Installation> {
-    let name = cli.command();
-    let installation = canonicalize(data.join("installs").join(name)).await.ok()?;
-    if !real.starts_with(&installation) {
-        return None;
-    }
+    // mise names the tool separately from the binary passed to "which".
+    let installs = data.join("installs");
+    let primary = cli.command();
+    let (name, installation) = match canonicalize(installs.join(primary)).await {
+        Ok(path) if real.starts_with(&path) => (primary, path),
+        _ => {
+            let alias = match cli {
+                Cli::Antigravity => "antigravity-cli",
+                Cli::Claude => "claude-code",
+                _ => return None,
+            };
+            let path = canonicalize(installs.join(alias)).await.ok()?;
+            if !real.starts_with(&path) {
+                return None;
+            }
+            (alias, path)
+        }
+    };
     let display = format!("mise upgrade {name}");
     let manual = || Some(Installation::manual(display.clone()));
     let Some(tool) = find_tool(bins, "mise").await else {
@@ -726,7 +759,7 @@ async fn mise(
     };
     // T3 540-546: the binary mise itself resolves for the tool must be this one.
     let which = probe(
-        &Command::new(tool.clone(), ["which", name]),
+        &Command::new(tool.clone(), ["which", cli.command()]),
         registry.clone(),
     )
     .await;
@@ -842,6 +875,7 @@ async fn package(
                 &target,
                 "version",
                 "--json",
+                "--config.prefer-online=true",
                 "--config.fetch-retries=0",
                 "--config.fetch-timeout=4000",
             ])),
@@ -874,7 +908,7 @@ async fn package(
         return Some(Installation::manual(format!("{display} {target}")));
     };
     let proof = probe(
-        &tool.command(["root", "-g", "--prefix", prefix_arg]),
+        &tool.command(["root", "-g", "--prefix", prefix_arg, "--no-update-notifier"]),
         registry.clone(),
     )
     .await?;
@@ -906,6 +940,8 @@ async fn package(
             &target,
             "version",
             "--json",
+            "--no-update-notifier",
+            "--prefer-online",
             "--fetch-retries=0",
             "--fetch-timeout=4000",
         ])),
@@ -1062,6 +1098,8 @@ fn release_command(url: &str) -> Command {
             "--location",
             "--proto",
             "=https",
+            "--header",
+            "Cache-Control: no-cache",
             "--max-time",
             "8",
             "--max-filesize",
@@ -1323,11 +1361,12 @@ mod tests {
         .await;
         assert_eq!(found.as_deref(), Some("2.5.1"));
         let tap = br#"{"formulae":[{"full_name":"anomalyco/tap/opencode-v2","tap":"anomalyco/tap","versions":{"stable":"2.4.1"}}]}"#;
-        let found = brew_version(tap, false, "anomalyco/tap/opencode-v2", |_| async {
-            panic!("third-party tap must not use the Homebrew catalog")
+        let found = brew_version(tap, false, "anomalyco/tap/opencode-v2", |url| async move {
+            assert!(url.ends_with("/anomalyco/homebrew-tap/master/opencode-v2.rb"));
+            Some(b"class OpencodeV2 < Formula\n  version \"2.6.6\"\nend".to_vec())
         })
         .await;
-        assert_eq!(found.as_deref(), Some("2.4.1"));
+        assert_eq!(found.as_deref(), Some("2.6.6"));
     }
 
     #[cfg(unix)]
@@ -1751,16 +1790,17 @@ mod tests {
             through_latest: PathBuf,
         }
 
-        /// A mise data directory with one Codex install and a `latest` link to it,
+        /// A mise data directory with one tool install and a `latest` link to it,
         /// and a scripted mise that lists it as requested.
-        fn mise_install(requested: &str) -> Mise {
+        fn mise_install(requested: &str, name: &str, binary: &str) -> Mise {
             let directory = tempfile::tempdir().unwrap();
             let root = directory.path().canonicalize().unwrap();
             let data = root.join("mise");
-            let install = data.join("installs/codex/0.5.0");
-            let real = install.join("bin/codex");
+            let tools = data.join("installs").join(name);
+            let install = tools.join("0.5.0");
+            let real = install.join("bin").join(binary);
             script(&real, "exit 0");
-            std::os::unix::fs::symlink(&install, data.join("installs/codex/latest")).unwrap();
+            std::os::unix::fs::symlink(&install, tools.join("latest")).unwrap();
             let listing = root.join("listing.json");
             fs::write(
                 &listing,
@@ -1776,14 +1816,21 @@ mod tests {
             script(
                 &bin.join("mise"),
                 &format!(
-                    "case \"$1\" in\n  which) printf '%s\\n' '{}' ;;\n  ls) cat '{}' ;;\n  latest) echo 9.9.9 ;;\n  *) exit 2 ;;\nesac",
+                    r#"case "$1" in
+  which) [ "$2" = '{binary}' ] || exit 1; printf '%s\n' '{}' ;;
+  ls) cat '{}' ;;
+  latest)
+    [ "$2" = '{name}' ] || exit 1
+    if [ "$MISE_FETCH_REMOTE_VERSIONS_CACHE" = 0s ]; then echo 9.9.9; else echo 0.5.0; fi ;;
+  *) exit 2 ;;
+esac"#,
                     real.display(),
                     listing.display(),
                 ),
             );
             Mise {
                 _directory: directory,
-                through_latest: data.join("installs/codex/latest/bin/codex"),
+                through_latest: tools.join("latest/bin").join(binary),
                 data,
                 bins: vec![bin],
                 real,
@@ -1804,8 +1851,28 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn mise_checks_the_owning_tool_when_its_binary_has_a_different_name() {
+            let tool = mise_install("latest", "antigravity-cli", "agy");
+            let installation = mise(
+                Cli::Antigravity,
+                &tool.through_latest,
+                &tool.real,
+                &tool.data,
+                &tool.bins,
+                registry(false),
+            )
+            .await
+            .unwrap();
+            assert_eq!(installation.command(), "mise upgrade antigravity-cli");
+            assert_eq!(
+                installation.latest(None, registry(false)).await.as_deref(),
+                Some("9.9.9")
+            );
+        }
+
+        #[tokio::test]
         async fn a_pinned_mise_version_is_manual_only() {
-            let pinned = mise_install("0.5.0");
+            let pinned = mise_install("0.5.0", "codex", "codex");
             let installation = resolve_mise(&pinned, &pinned.through_latest).await;
             assert!(!installation.can_update());
             assert!(installation.latest.is_none());
@@ -1813,7 +1880,7 @@ mod tests {
 
         #[tokio::test]
         async fn an_unpinned_mise_install_updates_only_through_its_latest_link() {
-            let unpinned = mise_install("latest");
+            let unpinned = mise_install("latest", "codex", "codex");
             let installation = resolve_mise(&unpinned, &unpinned.through_latest).await;
             assert!(installation.can_update());
             assert_eq!(installation.command(), "mise upgrade codex");

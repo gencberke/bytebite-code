@@ -266,8 +266,11 @@ the lookup cache even with automatic checks off. Profiles sharing one CLI share
 one lookup per scan, found or not. Refresh compares the release with the
 version of the exact executable it resolved, read again, so a CLI switched or
 replaced since the last readiness check is not paired with that check's
-version; an unreadable version leaves no offer. Automatic checks reuse the
-checked version only for that same executable. This changes no preference
+version. An unreadable version leaves no offer. The first automatic scan
+after a readiness check may reuse its version for that same executable.
+Later scheduled scans read it again, including after replacement at the
+same path. Between scans, plain paths need no filesystem probe. Linked
+launchers can change targets sooner. Refresh changes no preference
 and starts no installer. The ongoing scan is shared across repeated requests.
 `ProviderUpdates.checkState` distinguishes checking, a completed scan and
 unavailable results. A missing version for a required check or a failed
@@ -283,7 +286,9 @@ obsolete manual offers when an installation changes or disappears.
   and `homebrew/cask`, each uncached lookup checks the exact package and tap
   against the [Homebrew JSON API](https://formulae.brew.sh/docs/api/).
   A failed lookup leaves the scan incomplete even if local metadata reports
-  the installed version. Other taps keep their own `brew info` result.
+  the installed version. For `anomalyco/tap/opencode-v2`, read only the
+  literal version in the tap’s published formula without executing its code.
+  Other taps keep their own `brew info` result.
   For Antigravity, compare the CLI version without the cask’s numeric build ID.
   The action uses `brew upgrade`
   with the matching type. Only the provider launcher in the prefix’s `bin`
@@ -299,9 +304,12 @@ obsolete manual offers when an installation changes or disappears.
   path that the upgrade would leave running the old binary, is manual-only.
   A verifiable pnpm global root uses
   `pnpm view` and `pnpm add -g`; current releases support the package's
-  build permission flag.
+  build permission flag. Once ByteBite’s cache expires or Refresh bypasses
+  it, npm and pnpm prefer online metadata and mise rechecks its remote
+  version list. Only the lookup process gets these settings.
 - For native installs the runtime reads bounded HTTPS release metadata
-  with the system curl. The response supplies a version only. Standalone
+  with the system curl. HTTPS lookups request cache revalidation.
+  The response supplies a version only. Standalone
   Codex uses the latest channel and `codex update` with the installation's
   own home and bin directory. Only the launcher linked through `current`
   is eligible. Native Claude Code uses its configured stable or latest

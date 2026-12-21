@@ -2049,6 +2049,48 @@ async fn a_profile_change_fails_a_turn_parked_for_its_new_worktree() {
     engine.shutdown().await;
 }
 
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn scheduled_scans_notice_a_cli_replaced_at_the_same_path() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let path = workspace.path().canonicalize().unwrap().join("codex");
+    script(&path, "echo 1.0.2");
+    let codex = Peer::new("Codex", false);
+    *codex.installed.active.lock().unwrap() = Some(path.clone());
+    let engine = open_codex(&codex, &store, &workspace);
+    wait(|| check(&engine, "codex").availability).await;
+    refresh_releases(&engine, "current");
+    wait(|| {
+        (engine.subscribe().snapshot.provider_updates.check_state
+            == Some(ProviderUpdateCheckState::Current))
+        .then_some(())
+    })
+    .await;
+    assert!(entry(&engine, "codex").is_none());
+
+    script(&path, "echo 1.0.1");
+    tokio::time::advance(Duration::from_secs(61 * 60)).await;
+    wait(|| {
+        engine
+            .subscribe()
+            .snapshot
+            .provider_updates
+            .check_state
+            .is_none()
+            .then_some(())
+    })
+    .await;
+    let offer = entry(&engine, "codex").expect("the replacement is behind");
+    assert_eq!(offer.current_version.as_deref(), Some("1.0.1"));
+
+    script(&path, "echo 1.0.2");
+    tokio::time::advance(Duration::from_secs(61 * 60)).await;
+    wait(|| entry(&engine, "codex").is_none().then_some(())).await;
+    assert_eq!(codex.installed.calls.load(SeqCst), 0);
+    engine.shutdown().await;
+}
+
 /// The active CLI can change after the last readiness check while the old
 /// binary stays executable on disk. Refresh pairs the release of the CLI it
 /// resolves with that CLI's own version, not the version last checked, and a
