@@ -35,6 +35,27 @@ test('every typed word must start a word of the action, and its label counts bef
   assert.deepEqual(match!.labelMatches, [{ start: 15, end: 18 }])
 })
 
+test('searching for the open session does not list everything it can do', () => {
+  const open = { ...actions, session: { title: 'Fix the reader', stop: nothing, find: nothing } }
+  assert.deepEqual(found('fix', open), [])
+  assert.deepEqual(found('find', open), ['find'])
+})
+
+test('a project is found without typing its accents or its dotted capital', () => {
+  const projects = ['İstanbul', 'Çalışma', 'Ağ'.normalize('NFD')].map((name) => ({
+    id: name,
+    name,
+    newSession: nothing
+  }))
+  const given = { ...actions, projects }
+  assert.deepEqual(found('istanbul', given), ['new-session:İstanbul'])
+  assert.deepEqual(found('calis', given), ['new-session:Çalışma'])
+  assert.deepEqual(found('ÇALIŞ', given), ['new-session:Çalışma'])
+  assert.deepEqual(found('new ag', given), [`new-session:${projects[2]!.id}`])
+  const [match] = matchCommands(appCommands(given), 'calis')
+  assert.deepEqual(match!.labelMatches, [{ start: 15, end: 20 }])
+})
+
 test('the palette offers only what the window can do now', () => {
   assert.ok(!found('>').includes('theme:dark'))
   assert.ok(!found('>').includes('settings:usage'))

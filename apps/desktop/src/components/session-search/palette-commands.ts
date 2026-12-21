@@ -8,7 +8,7 @@ export type PaletteCommand = {
   /** What it does, starting with the verb or the place it opens. */
   label: string
   icon: IconComponent
-  /** What it acts on, when the label does not say, such as the open Session's title. */
+  /** What it acts on, when the label does not say, such as the open Session's title. A query does not look here. */
   detail?: string
   /** Other words a reader may type for it. */
   keywords?: string
@@ -28,7 +28,13 @@ const actionPrefix = '>'
 /** Whether the query asks for actions alone. */
 export const asksForActions = (query: string) => query.trimStart().startsWith(actionPrefix)
 
-const wordsOf = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+/** Without case or accents, so "istanbul" finds "İstanbul" and "calisma" finds "Çalışma". */
+const folded = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replaceAll('ı', 'i')
+
+const wordsOf = (text: string) =>
+  folded(text)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean)
 
 /**
  * The commands whose words start with every word of the query. A command found by its label comes
@@ -40,7 +46,7 @@ export function matchCommands(commands: PaletteCommand[], query: string): Comman
   if (!typed.length) return commands.filter((c) => all || c.suggested).map((command) => ({ command, labelMatches: [] }))
   const found = commands.flatMap((command) => {
     const label = wordsOf(command.label)
-    const words = [...label, ...wordsOf(command.keywords ?? ''), ...wordsOf(command.detail ?? '')]
+    const words = [...label, ...wordsOf(command.keywords ?? '')]
     if (!typed.every((part) => words.some((word) => word.startsWith(part)))) return []
     const labelMatches = labelRanges(command.label, typed)
     return [{ command, labelMatches, byLabel: typed.every((part) => label.some((word) => word.startsWith(part))) }]
@@ -51,7 +57,7 @@ export function matchCommands(commands: PaletteCommand[], query: string): Comman
 function labelRanges(label: string, typed: string[]): MatchRange[] {
   const ranges: MatchRange[] = []
   for (const word of label.matchAll(/[\p{L}\p{N}]+/gu)) {
-    const length = Math.max(0, ...typed.filter((part) => word[0].toLowerCase().startsWith(part)).map((p) => p.length))
+    const length = Math.max(0, ...typed.filter((part) => folded(word[0]).startsWith(part)).map((p) => p.length))
     if (length) ranges.push({ start: word.index, end: word.index + length })
   }
   return ranges

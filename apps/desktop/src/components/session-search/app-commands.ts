@@ -160,7 +160,7 @@ export function appCommands(actions: AppCommandActions): PaletteCommand[] {
         label,
         detail: 'Settings',
         icon,
-        keywords: settingsKeywords[id],
+        keywords: `settings ${settingsKeywords[id] ?? ''}`,
         movesFocus: true,
         run: () => settings!.open(id)
       })),
@@ -186,6 +186,7 @@ export function appCommands(actions: AppCommandActions): PaletteCommand[] {
       label: 'Projects view',
       detail: 'Sidebar',
       icon: FoldersIcon,
+      keywords: 'sidebar',
       shortcut: 'projects-view',
       run: sidebar.showProjects
     },
@@ -194,6 +195,7 @@ export function appCommands(actions: AppCommandActions): PaletteCommand[] {
       label: 'Activity view',
       detail: 'Sidebar',
       icon: PulseIcon,
+      keywords: 'sidebar',
       shortcut: 'activity-view',
       run: sidebar.showActivity
     },

@@ -64,7 +64,9 @@ the same menu as its row. An action the window cannot do is left out.
 
 A blank query lists a few suggested actions under the recent Sessions. A
 query also matches actions whose words start with every typed word, by label
-before keyword. They sit between title and message matches and appear with
+before keyword. Case and accents do not count, so `istanbul` finds a Project
+named `İstanbul`. The open Session's title beside an action is not matched:
+searching for a Session would otherwise list everything it can do. They sit between title and message matches and appear with
 them, so an early action never takes Enter from the Session being typed.
 A query starting with `>` lists actions alone and reads no Sessions.
 
