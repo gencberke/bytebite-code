@@ -278,8 +278,14 @@ obsolete manual offers when an installation changes or disappears.
 
 - Homebrew requires a matching keg or cask (including `claude-code@latest`
   and `anomalyco/tap/opencode-v2`) and a brew
-  executable which reports that prefix as its own. It checks `brew info
-  --json=v2` for the owning formula or cask. The action uses `brew upgrade`
+  executable which reports that prefix as its own. It reads `brew info
+  --json=v2` to identify the owning formula or cask. For `homebrew/core`
+  and `homebrew/cask`, each uncached lookup checks the exact package and tap
+  against the [Homebrew JSON API](https://formulae.brew.sh/docs/api/).
+  A failed lookup leaves the scan incomplete even if local metadata reports
+  the installed version. Other taps keep their own `brew info` result.
+  For Antigravity, compare the CLI version without the cask’s numeric build ID.
+  The action uses `brew upgrade`
   with the matching type. Only the provider launcher in the prefix’s `bin`
   directory is eligible. Read-only installs, fixed paths and unverified
   aliases are manual-only.

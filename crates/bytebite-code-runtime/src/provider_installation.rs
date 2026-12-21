@@ -130,56 +130,40 @@ impl Latest {
         }
     }
 
-    fn version(&self, output: &[u8]) -> Option<String> {
-        let value = match self {
+    async fn lookup(&self, registry: Arc<dyn RuntimeRegistry>) -> Option<String> {
+        let output = probe(self.command(), registry.clone()).await?;
+        match self {
             Self::Brew { cask, name, .. } => {
-                let json: serde_json::Value = serde_json::from_slice(output).ok()?;
-                let entry = json
-                    .get(if *cask { "casks" } else { "formulae" })?
-                    .as_array()?
-                    .iter()
-                    .find(|entry| {
-                        entry
-                            .get(if *cask {
-                                "token"
-                            } else if name.contains('/') {
-                                "full_name"
-                            } else {
-                                "name"
-                            })
-                            .and_then(|v| v.as_str())
-                            == Some(name.as_str())
-                    })?;
-                if *cask {
-                    entry.get("version")?
-                } else {
-                    entry.get("versions")?.get("stable")?
-                }
-                .as_str()?
-                .to_owned()
+                brew_version(&output, *cask, name, |url| async move {
+                    probe(&release_command(&url), registry).await
+                })
+                .await
             }
-            Self::Package(_) => serde_json::from_slice::<String>(output).ok()?,
-            Self::Mise(_) | Self::Native(_, Cli::Claude) => {
-                String::from_utf8(output.to_vec()).ok()?
-            }
-            Self::Native(_, cli) => {
-                let manifest: serde_json::Value = serde_json::from_slice(output).ok()?;
-                match cli {
-                    Cli::Codex => manifest["tag_name"].as_str()?.strip_prefix("rust-v")?,
-                    Cli::OpenCode
-                        if manifest["channel"] != "latest" || manifest["active"] != true =>
-                    {
-                        return None;
-                    }
-                    _ => manifest["version"].as_str()?,
-                }
-                .to_owned()
-            }
-        };
-        let value = value.trim().strip_prefix('v').unwrap_or(value.trim());
-        stable_release(value)?;
-        Some(value.to_owned())
+            Self::Package(_) => release(&serde_json::from_slice::<String>(&output).ok()?),
+            Self::Mise(_) => release(std::str::from_utf8(&output).ok()?),
+            Self::Native(_, cli) => native_version(*cli, &output),
+        }
     }
+}
+
+fn release(value: &str) -> Option<String> {
+    let value = value.trim().strip_prefix('v').unwrap_or(value.trim());
+    stable_release(value)?;
+    Some(value.to_owned())
+}
+
+fn native_version(cli: Cli, output: &[u8]) -> Option<String> {
+    if matches!(cli, Cli::Claude) {
+        return release(std::str::from_utf8(output).ok()?);
+    }
+    let manifest: serde_json::Value = serde_json::from_slice(output).ok()?;
+    release(match cli {
+        Cli::Codex => manifest["tag_name"].as_str()?.strip_prefix("rust-v")?,
+        Cli::OpenCode if manifest["channel"] != "latest" || manifest["active"] != true => {
+            return None;
+        }
+        _ => manifest["version"].as_str()?,
+    })
 }
 
 struct Installation {
@@ -277,10 +261,7 @@ impl ProviderInstallation for Installation {
             }
         }
         let started = Instant::now();
-        let version = match probe(latest.command(), registry).await {
-            Some(output) => latest.version(&output),
-            None => None,
-        };
+        let version = latest.lookup(registry).await;
         *cached = Some((started, version.clone()));
         version
     }
@@ -641,6 +622,51 @@ async fn brew(
         // A custom alias can point straight into a version Brew will remove.
         eligible,
     ))
+}
+
+async fn brew_version<F: Future<Output = Option<Vec<u8>>>>(
+    output: &[u8],
+    cask: bool,
+    name: &str,
+    fetch: impl FnOnce(String) -> F,
+) -> Option<String> {
+    let json: serde_json::Value = serde_json::from_slice(output).ok()?;
+    let (list, key, tap, kind) = match (cask, name.contains('/')) {
+        (true, _) => ("casks", "token", "homebrew/cask", "cask"),
+        (false, false) => ("formulae", "name", "homebrew/core", "formula"),
+        (false, true) => ("formulae", "full_name", "homebrew/core", "formula"),
+    };
+    let local = json[list]
+        .as_array()?
+        .iter()
+        .find(|entry| entry[key] == name)?;
+    // brew info can reuse metadata for days. For official packages use it
+    // only to establish ownership, never to certify freshness.
+    let remote: serde_json::Value;
+    let entry = if local["tap"] == tap && !name.contains('/') {
+        let bytes = fetch(format!("https://formulae.brew.sh/api/{kind}/{name}.json")).await?;
+        remote = serde_json::from_slice(&bytes).ok()?;
+        if remote[key] != name || remote["tap"] != tap || remote["disabled"] == true {
+            return None;
+        }
+        &remote
+    } else {
+        local
+    };
+    if !cask {
+        return release(entry["versions"]["stable"].as_str()?);
+    }
+    let version = entry["version"].as_str()?;
+    // Antigravity's cask appends a numeric build ID omitted by agy --version.
+    if name == "antigravity-cli"
+        && let Some((version, build)) = version.split_once(',')
+    {
+        if build.is_empty() || !build.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        return release(version);
+    }
+    release(version)
 }
 
 fn brew_command(name: &str, cask: bool) -> String {
@@ -1023,24 +1049,25 @@ mod windows_npm {
 // version is read from the vendor's metadata. No URL or command in the
 // response ever reaches the installer.
 fn release_probe(cli: Cli, url: &str) -> Latest {
-    Latest::Native(
-        Command::new(
-            "/usr/bin/curl".into(),
-            [
-                "-q",
-                "--fail",
-                "--silent",
-                "--location",
-                "--proto",
-                "=https",
-                "--max-time",
-                "8",
-                "--max-filesize",
-                "262144",
-                url,
-            ],
-        ),
-        cli,
+    Latest::Native(release_command(url), cli)
+}
+
+fn release_command(url: &str) -> Command {
+    Command::new(
+        "/usr/bin/curl".into(),
+        [
+            "-q",
+            "--fail",
+            "--silent",
+            "--location",
+            "--proto",
+            "=https",
+            "--max-time",
+            "8",
+            "--max-filesize",
+            "262144",
+            url,
+        ],
     )
 }
 
@@ -1242,19 +1269,65 @@ fn quote(value: &str) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn brew_answers_are_scoped_to_the_owned_package_and_release() {
-        let latest = Latest::Brew {
-            command: Command::new(PathBuf::from("/bin/brew"), ["info"]),
-            cask: true,
-            name: "claude-code".into(),
+    #[tokio::test]
+    async fn brew_answers_are_scoped_to_the_owned_package_and_release() {
+        let read = async |bytes: &[u8]| {
+            brew_version(bytes, true, "claude-code", |_| std::future::ready(None)).await
         };
         let unrelated = br#"{"casks":[{"token":"unrelated","version":"2.1.318"}]}"#;
         let expected = br#"{"casks":[{"token":"claude-code","version":"2.1.318"}]}"#;
         let development = br#"{"casks":[{"token":"claude-code","version":"2.1.318-beta"}]}"#;
-        assert_eq!(latest.version(unrelated), None);
-        assert_eq!(latest.version(development), None);
-        assert_eq!(latest.version(expected).as_deref(), Some("2.1.318"));
+        assert_eq!(read(unrelated).await, None);
+        assert_eq!(read(development).await, None);
+        assert_eq!(read(expected).await.as_deref(), Some("2.1.318"));
+    }
+
+    #[tokio::test]
+    async fn stale_brew_info_cannot_hide_a_release_or_mask_a_failed_refresh() {
+        let cached = br#"{"casks":[{"token":"claude-code@latest","tap":"homebrew/cask","version":"2.1.346"}]}"#;
+        let current =
+            br#"{"token":"claude-code@latest","tap":"homebrew/cask","version":"2.1.353"}"#;
+        let other = br#"{"token":"claude-code","tap":"homebrew/cask","version":"2.1.352"}"#;
+        for (response, expected) in [
+            (Some(current.as_slice()), Some("2.1.353")),
+            (Some(other.as_slice()), None),
+            (None, None),
+        ] {
+            let found = brew_version(cached, true, "claude-code@latest", |url| async move {
+                assert_eq!(
+                    url,
+                    "https://formulae.brew.sh/api/cask/claude-code@latest.json"
+                );
+                response.map(<[u8]>::to_vec)
+            })
+            .await;
+            assert_eq!(found.as_deref(), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn brew_compares_cli_versions_and_keeps_third_party_taps_separate() {
+        let cached = br#"{"casks":[{"token":"antigravity-cli","tap":"homebrew/cask"}]}"#;
+        let found = brew_version(cached, true, "antigravity-cli", |_| async {
+            Some(br#"{"token":"antigravity-cli","tap":"homebrew/cask","version":"1.6.1,5833254750781440"}"#.to_vec())
+        }).await;
+        assert_eq!(found.as_deref(), Some("1.6.1"));
+        let formula = br#"{"formulae":[{"name":"opencode","tap":"homebrew/core"}]}"#;
+        let found = brew_version(formula, false, "opencode", |url| async move {
+            assert_eq!(url, "https://formulae.brew.sh/api/formula/opencode.json");
+            Some(
+                br#"{"name":"opencode","tap":"homebrew/core","versions":{"stable":"2.5.1"}}"#
+                    .to_vec(),
+            )
+        })
+        .await;
+        assert_eq!(found.as_deref(), Some("2.5.1"));
+        let tap = br#"{"formulae":[{"full_name":"anomalyco/tap/opencode-v2","tap":"anomalyco/tap","versions":{"stable":"2.4.1"}}]}"#;
+        let found = brew_version(tap, false, "anomalyco/tap/opencode-v2", |_| async {
+            panic!("third-party tap must not use the Homebrew catalog")
+        })
+        .await;
+        assert_eq!(found.as_deref(), Some("2.4.1"));
     }
 
     #[cfg(unix)]
@@ -1912,7 +1985,7 @@ mod tests {
 
     #[test]
     fn vendor_metadata_only_accepts_stable_releases_from_the_expected_channel() {
-        let read = |cli, bytes: &[u8]| release_probe(cli, "https://example.invalid").version(bytes);
+        let read = native_version;
         assert_eq!(
             read(Cli::Codex, br#"{"tag_name":"rust-v0.177.4"}"#).as_deref(),
             Some("0.177.4")
