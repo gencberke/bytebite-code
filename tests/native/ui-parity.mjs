@@ -261,31 +261,38 @@ const regions = {
   statusMenu: '[role="menu"][data-state="open"]'
 }
 
+/**
+ * Finishes finite animations until none is left. A theme change starts color transitions, and ending
+ * a parent's gives its children a new inherited color, which starts theirs a frame later.
+ */
 async function settle(browser) {
   await browser.executeAsync((done) => {
-    document.body.getBoundingClientRect()
-    const animations = document
-      .getAnimations()
-      .filter((animation) => animation.effect?.getTiming().iterations !== Infinity)
-    for (const animation of animations) {
-      try {
-        animation.finish()
-      } catch {
-        /* Detached animation. */
+    const finite = () =>
+      document.getAnimations().filter((animation) => animation.effect?.getTiming().iterations !== Infinity)
+    const frame = (next) => {
+      let called = false
+      const once = () => {
+        if (called) return
+        called = true
+        next()
       }
+      setTimeout(once, 150)
+      requestAnimationFrame(() => requestAnimationFrame(once))
     }
-    if (document.hidden) {
-      done()
-      return
+    const round = (left) => {
+      document.body.getBoundingClientRect()
+      const running = finite()
+      for (const animation of running) {
+        try {
+          animation.finish()
+        } catch {
+          /* Detached animation. */
+        }
+      }
+      if (document.hidden) return done()
+      frame(() => (running.length && left ? round(left - 1) : done()))
     }
-    let finished = false
-    const finish = () => {
-      if (finished) return
-      finished = true
-      done()
-    }
-    setTimeout(finish, 150)
-    requestAnimationFrame(() => requestAnimationFrame(finish))
+    round(20)
   })
 }
 

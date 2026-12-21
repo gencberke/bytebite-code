@@ -195,13 +195,17 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       assert.equal(occurrences(text, chunk.trim()), 1, `streamed chunk shown once: ${chunk}`)
     assert.equal((await app.browser.$$('[data-slot="assistant-message"]')).length, 1)
     const journal = (await peerJournal(app)).slice(journalBefore)
-    const spawned = journal.filter((r) => r.stage === 'spawned')
+    // A usage limits read has its own short process and may start beside the Turn.
+    const usageReads = new Set(journal.filter((r) => r.value?.method === 'account/rateLimits/read').map((r) => r.pid))
+    const spawned = journal.filter((r) => r.stage === 'spawned' && !usageReads.has(r.pid))
     const turns = journal.filter((r) => r.stage === 'turn-started')
     assert.equal(spawned.length, 1, 'one provider process for the Turn')
     assert.equal(turns.length, 1, 'one Turn started')
     assert.equal(turns[0].pid, spawned[0].pid, 'the Turn ran in the process launched for it')
     assert.equal(journal.filter((r) => r.stage === 'conversation-started').length, 1)
-    const spawns = (await app.records()).slice(traceBefore).filter((r) => r.direction === 'spawn')
+    const spawns = (await app.records())
+      .slice(traceBefore)
+      .filter((r) => r.direction === 'spawn' && !usageReads.has(r.message.pid))
     assert.equal(spawns.length, 1, 'the adapter launched one app-server for the Turn')
     app.result.providerLaunches = { peer: spawned.map((r) => r.pid), adapter: spawns.map((r) => r.message.pid) }
     app.result.assertions.push(
