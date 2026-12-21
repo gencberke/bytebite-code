@@ -96,7 +96,7 @@ export function BranchPicker({
           data-slot="composer-checkout"
           title={disabled ? undefined : checkoutTitle(checkout)}
           aria-disabled={disabled || undefined}
-          className={cn('min-w-0 max-w-44', disabled && 'opacity-50 hover:bg-transparent active:scale-100')}
+          className={cn('min-w-0 max-w-44 shrink', disabled && 'opacity-50 hover:bg-transparent active:scale-100')}
         >
           <Icon />
           <span className="truncate">{checkout.label}</span>

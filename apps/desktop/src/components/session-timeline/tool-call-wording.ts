@@ -91,7 +91,7 @@ export function toolRunSummary(calls: Pick<ToolCallView, 'kind' | 'status' | 'ta
   if (only?.status === 'unknown') return `Outcome unconfirmed · ${only.target}`
   const unconfirmed = calls.filter((call) => call.status === 'unknown').length
 
-  // Declines have their own line. Count them in the sentence only when every call was declined.
+  // Declines have their own count. The sentence names them only when every call was declined.
   const allDeclined = calls.every((call) => call.status === 'declined')
   const finished = new Map<Family, number>()
   const active = new Map<Family, number>()
@@ -110,5 +110,7 @@ export function toolRunSummary(calls: Pick<ToolCallView, 'kind' | 'status' | 'ta
       return `${verbs[kind].running.toLowerCase()} ${object}`.trimEnd()
     })
   ])
-  return unconfirmed ? `${text} · ${countLabel(unconfirmed)} outcome unconfirmed` : text
+  return unconfirmed
+    ? `${text} · ${countLabel(unconfirmed)} ${unconfirmed === 1 ? 'outcome' : 'outcomes'} unconfirmed`
+    : text
 }

@@ -80,12 +80,13 @@ export function SessionTabStrip({
   }, [strip, currentId, tabs.length])
   const lone = tabs.length === 1 && tabs[0]?.draft
   return (
-    <nav
-      ref={strip}
-      aria-label="Open sessions"
-      data-tauri-drag-region
-      className="flex min-w-0 flex-1 items-center gap-1 self-stretch overflow-x-auto"
-    >
+    <div data-tauri-drag-region className="flex min-w-0 flex-1 items-center gap-1 self-stretch">
+      <nav
+        ref={strip}
+        aria-label="Open sessions"
+        data-tauri-drag-region
+        className="flex min-w-0 items-center gap-1 self-stretch overflow-x-auto"
+      >
       {tabs.map((tab) => {
         const current = tab.id === currentId
         const Icon = tab.draft ? ComposeEditSquareIcon : ChatIcon
@@ -97,7 +98,7 @@ export function SessionTabStrip({
             data-tab-id={tab.id}
             data-current={current ? 'true' : undefined}
             className={cn(
-              'group/tab relative flex h-control-sm max-w-56 min-w-24 grow basis-56 items-center rounded-md text-sidebar-secondary-foreground transition-control',
+              'group/tab relative flex h-control-sm w-56 min-w-24 items-center rounded-md text-sidebar-secondary-foreground transition-control',
               // The current tab keeps its fill under the pointer; another tab keeps its wash while its menu is open.
               current
                 ? 'bg-sidebar-row-current text-sidebar-foreground work-arrival'
@@ -164,10 +165,16 @@ export function SessionTabStrip({
           </div>
         )
       })}
-      <IconButton label="New session tab" onClick={onNewTab} className="text-sidebar-secondary-foreground">
+      </nav>
+      {/* Outside the scrolling tabs, so a crowded strip never pushes it out of view. */}
+      <IconButton
+        label="New session tab"
+        onClick={onNewTab}
+        className="shrink-0 text-sidebar-secondary-foreground"
+      >
         <PlusIcon />
       </IconButton>
       <div data-tauri-drag-region className="min-w-4 flex-1 self-stretch" />
-    </nav>
+    </div>
   )
 }

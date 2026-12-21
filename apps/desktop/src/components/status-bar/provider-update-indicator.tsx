@@ -102,6 +102,8 @@ export function ProviderUpdateIndicator({
     .join(' · ')
   const runnable = available.filter((entry) => !entry.manualCommand)
   const updating = updates.entries.filter((entry) => entry.state === 'updating')
+  const settled = state === 'failed' || state === 'outdated'
+  const unresolved = updates.entries.filter((entry) => entry.state === 'failed' || entry.state === 'outdated')
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -151,30 +153,31 @@ export function ProviderUpdateIndicator({
         </p>
         {state ? (
           <>
-            <ul className="flex flex-col gap-4 px-3">
-              {updates.entries.map((entry) => (
-                <UpdateEntry key={entry.instanceId ?? entry.provider.name} entry={entry} />
-              ))}
-            </ul>
+            <UpdateEntries entries={settled ? unresolved : updates.entries} />
+            {settled ? (
+              // Directly under what they act on, above any provider that can still update.
+              <SettledActions
+                state={state}
+                quiet={runnable.length > 0}
+                onRetry={
+                  onRetry && (state === 'failed' || unresolved.some((entry) => !entry.manualCommand))
+                    ? onRetry
+                    : undefined
+                }
+                onDismiss={onDismiss}
+                onOpenSettings={onOpenSettings}
+                updatePending={checking || updatePending}
+                dismissPending={dismissPending}
+                hasCommand={unresolved.some((entry) => !!(entry.manualCommand ?? entry.fallbackCommand))}
+              />
+            ) : null}
+            {settled ? <UpdateEntries entries={updates.entries.filter((entry) => !unresolved.includes(entry))} /> : null}
             <Footer
               state={state}
               runnable={runnable}
               updating={updating}
               onUpdate={onUpdate}
-              onRetry={
-                onRetry &&
-                (state === 'failed' ||
-                  updates.entries.some((entry) => entry.state === 'outdated' && !entry.manualCommand))
-                  ? onRetry
-                  : undefined
-              }
-              onDismiss={onDismiss}
-              onOpenSettings={onOpenSettings}
               updatePending={checking || updatePending}
-              dismissPending={dismissPending}
-              hasCommand={updates.entries.some(
-                (entry) => entry.state === 'outdated' && !!(entry.manualCommand ?? entry.fallbackCommand)
-              )}
             />
           </>
         ) : updates.checkState === 'unavailable' && onOpenSettings ? (
@@ -358,15 +361,10 @@ function ManualCommand({ command, provider, fallback }: { command: string; provi
   )
 }
 
-/**
- * The popover's actions and what they do to work. The update action stays whenever a provider
- * can be updated, whatever another provider's state; the state's own actions sit beside it.
- */
-function Footer({
+/** What to do about an update that failed or left the old version. */
+function SettledActions({
   state,
-  runnable,
-  updating,
-  onUpdate,
+  quiet,
   onRetry,
   onDismiss,
   onOpenSettings,
@@ -375,9 +373,8 @@ function Footer({
   hasCommand
 }: {
   state: ProviderUpdateState
-  runnable: ProviderUpdateEntryView[]
-  updating: ProviderUpdateEntryView[]
-  onUpdate: () => void
+  /** Update all below is the popover's one filled action. */
+  quiet: boolean
   /** Offered when a failed or still-outdated update can run again. */
   onRetry?: () => void
   onDismiss: () => void
@@ -387,49 +384,69 @@ function Footer({
   /** Whether a still-outdated provider shows a command to run. */
   hasCommand: boolean
 }) {
-  const update = runnable.length ? (
-    <div className="flex flex-col gap-2">
-      <Button size="sm" className="w-full" disabled={updatePending} onClick={onUpdate}>
-        Update all
-      </Button>
-      <p className="wrap-anywhere text-muted-foreground">
-        {updateImpact(runnable.map((entry) => entry.provider.name))}
-      </p>
-    </div>
-  ) : null
-  const settled = state === 'failed' || state === 'outdated'
   return (
-    <div className="flex flex-col gap-3 px-3">
+    <div className="flex flex-wrap gap-2 px-3">
+      {onRetry ? (
+        <Button size="sm" variant={quiet ? 'outline' : 'default'} disabled={updatePending} onClick={onRetry}>
+          Try again
+        </Button>
+      ) : null}
+      {/* Settings is the way on only when nothing else is offered. */}
+      {onOpenSettings && state === 'outdated' && !hasCommand && !onRetry ? (
+        <Button size="sm" variant="outline" onClick={onOpenSettings}>
+          Provider settings
+        </Button>
+      ) : null}
+      <Button size="sm" variant="ghost" disabled={dismissPending} onClick={onDismiss}>
+        Dismiss
+      </Button>
+    </div>
+  )
+}
+
+function UpdateEntries({ entries }: { entries: ProviderUpdateEntryView[] }) {
+  if (!entries.length) return null
+  return (
+    <ul className="flex flex-col gap-4 px-3">
+      {entries.map((entry) => (
+        <UpdateEntry key={entry.instanceId ?? entry.provider.name} entry={entry} />
+      ))}
+    </ul>
+  )
+}
+
+/** The update action stays whenever a provider can be updated, whatever another provider's state. */
+function Footer({
+  state,
+  runnable,
+  updating,
+  onUpdate,
+  updatePending
+}: {
+  state: ProviderUpdateState
+  runnable: ProviderUpdateEntryView[]
+  updating: ProviderUpdateEntryView[]
+  onUpdate: () => void
+  updatePending: boolean
+}) {
+  return (
+    <div className="flex flex-col gap-3 px-3 empty:hidden">
       {state === 'updating' && !runnable.length ? (
         <p className="wrap-anywhere text-muted-foreground">
           {updateImpact(updating.map((entry) => entry.provider.name))}
         </p>
       ) : null}
       {state === 'updated' ? <p className="text-muted-foreground">New messages use the updated version.</p> : null}
-      {settled ? (
-        <div className="flex flex-wrap gap-2">
-          {onRetry ? (
-            <Button
-              size="sm"
-              variant={runnable.length ? 'outline' : 'default'}
-              disabled={updatePending}
-              onClick={onRetry}
-            >
-              Try again
-            </Button>
-          ) : null}
-          {/* Settings is the way on only when nothing else is offered. */}
-          {onOpenSettings && state === 'outdated' && !hasCommand && !onRetry ? (
-            <Button size="sm" variant="outline" onClick={onOpenSettings}>
-              Provider settings
-            </Button>
-          ) : null}
-          <Button size="sm" variant="ghost" disabled={dismissPending} onClick={onDismiss}>
-            Dismiss
+      {runnable.length ? (
+        <div className="flex flex-col gap-2">
+          <Button size="sm" className="w-full" disabled={updatePending} onClick={onUpdate}>
+            Update all
           </Button>
+          <p className="wrap-anywhere text-muted-foreground">
+            {updateImpact(runnable.map((entry) => entry.provider.name))}
+          </p>
         </div>
       ) : null}
-      {update}
     </div>
   )
 }

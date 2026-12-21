@@ -194,7 +194,7 @@ export function TurnOutcomeNotice({
           }}
         />
       ) : status === 'interrupted' ? (
-        <PlainNotice>Interrupted. Completed messages are saved; unfinished content is not saved.</PlainNotice>
+        <PlainNotice>Completed messages are saved. Unfinished content is not.</PlainNotice>
       ) : null}
     </>
   )

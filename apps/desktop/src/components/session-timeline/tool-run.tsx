@@ -79,9 +79,10 @@ export function ToolRun({
           </span>
           {failed > 0 && <span className="shrink-0 text-xs">· {failed} failed</span>}
           {interrupted > 0 && <span className="shrink-0 text-xs">· {interrupted} interrupted</span>}
+          {/* A run that was declined whole already says so in its sentence. */}
+          {declined > 0 && declined < calls.length && <span className="shrink-0 text-xs">· {declined} declined</span>}
         </DisclosureRow>
       </span>
-      {declined > 0 && <span className="text-xs text-chat-foreground-faint">{declined} declined</span>}
       {renderCalls ? (
         // Rendered folded too: a screen keeps per-call state subscriptions alive under the fold.
         <div className={expanded ? callsClass : undefined}>{renderCalls(expanded, separate?.id)}</div>

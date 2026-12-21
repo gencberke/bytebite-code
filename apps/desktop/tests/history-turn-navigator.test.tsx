@@ -229,6 +229,24 @@ test('reader control of the Turn Navigator and paged scrollbar', async (t) => {
       })
       assert.equal(scroll.scrollTop, 940)
     })
+    await t.test('a conversation shows its marks from the second Turn on', async () => {
+      const marks = async (last: number) => {
+        await React.act(async () =>
+          root.render(
+            <TooltipProvider>
+              <SessionView
+                composer={null}
+                timeline={null}
+                history={{ ...paging!, navigator: { ...paging!.navigator!, last } }}
+              />
+            </TooltipProvider>
+          )
+        )
+        return container.querySelectorAll('[data-slot="turn-navigator"] button').length
+      }
+      assert.equal(await marks(0), 0)
+      assert.equal(await marks(1), 2)
+    })
   } finally {
     await React.act(async () => root.unmount())
     history.close()

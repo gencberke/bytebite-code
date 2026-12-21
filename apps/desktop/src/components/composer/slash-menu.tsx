@@ -129,7 +129,15 @@ export function ComposerMenu({
         ) : null}
       </div>
       {/* Present while empty, so assistive technology announces a status that appears. */}
-      <p role="status" data-slot="slash-menu-status" className="px-3 py-1.5 text-xs text-muted-foreground empty:hidden">
+      <p
+        role="status"
+        data-slot="slash-menu-status"
+        className={cn(
+          'px-3 py-1.5 text-xs text-muted-foreground empty:hidden',
+          // With nothing but Retry in the list, the reason reads before it.
+          retry && !items.length && 'order-first pb-0'
+        )}
+      >
         {status}
       </p>
       {hinted?.hint ? (

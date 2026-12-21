@@ -40,8 +40,10 @@ export function useSessionTabDrag(place?: PlaceTab) {
       }
       const target = (e: PointerEvent) => {
         clear()
+        // The empty bar after the tabs takes a drop too: it places the tab last.
+        const zone = (nav.parentElement ?? nav).getBoundingClientRect()
+        if (e.clientX < zone.left || e.clientX > zone.right || e.clientY < zone.top || e.clientY > zone.bottom) return
         const box = nav.getBoundingClientRect()
-        if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) return
         if (e.clientX < box.left + 20) nav.scrollLeft -= 16
         if (e.clientX > box.right - 20) nav.scrollLeft += 16
         const tabs = [...nav.querySelectorAll<HTMLElement>('[data-tab-id]')].filter((t) => t.dataset.tabId !== id)

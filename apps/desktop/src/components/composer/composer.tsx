@@ -400,6 +400,19 @@ export function Composer({
           >
             Cancel
           </Button>
+          {/* A working Turn keeps Stop in the send slot, so the pointer saves here. */}
+          {turn !== 'idle' ? (
+            <Button
+              size="xs"
+              variant="outline"
+              aria-label="Save the queued message"
+              disabled={!hasDraft || primaryReason !== undefined}
+              onClick={() => onSend(sendMode)}
+              onMouseDown={(event) => event.preventDefault()}
+            >
+              Save
+            </Button>
+          ) : null}
         </div>
       ) : null}
       {draftLead}

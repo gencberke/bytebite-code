@@ -122,7 +122,7 @@ test('unconfirmed outcomes keep a target for single calls and a count for mixed 
   const unknown = call('command', 'Provider work', 'unknown')
   const read = call('read', 'README.md')
   assert.equal(toolRunSummary([unknown], false), 'Outcome unconfirmed · Provider work')
-  assert.equal(toolRunSummary([read, unknown, unknown], false), 'Read 1 file, ran 2 commands · 2 outcome unconfirmed')
+  assert.equal(toolRunSummary([read, unknown, unknown], false), 'Read 1 file, ran 2 commands · 2 outcomes unconfirmed')
   assert.equal(
     toolRunSummary([read, unknown, runningCommand], true),
     'Read 1 file, ran 1 command, running a command · 1 outcome unconfirmed'

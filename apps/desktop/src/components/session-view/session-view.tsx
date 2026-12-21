@@ -114,6 +114,8 @@ export function SessionView({ timeline, dock, composer, history, latestRequest, 
   const chosen = useRef<string | undefined>(undefined)
   const [reading, setReading] = useState<string>()
   const navigator = history?.navigator
+  // One Turn leaves nowhere to go, so its lone mark would only crowd the text.
+  const marks = navigator && navigator.last > 0 ? navigator : undefined
   const paged = navigator && navigator.last >= 3
   const [awayFromEnd, setAwayFromEnd] = useState(false)
   const [dockClearsFade, setDockClearsFade] = useState(false)
@@ -642,10 +644,10 @@ export function SessionView({ timeline, dock, composer, history, latestRequest, 
     <HistoryLayout.Provider value={layout}>
       <div data-slot="session-view" className="@container relative flex min-h-0 flex-1 flex-col text-chat-foreground">
         {findBar}
-        {navigator && (
+        {marks && (
           <TurnNavigator
-            view={navigator}
-            current={navigator.entries.find((turn) => turn.id === reading)?.position ?? navigator.last}
+            view={marks}
+            current={marks.entries.find((turn) => turn.id === reading)?.position ?? marks.last}
           />
         )}
         {navigator?.failed && (
@@ -663,7 +665,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest, 
           }}
           onKeyDown={onKeyDown}
           onWheel={onWheel}
-          className={`${navigator ? '@max-[54rem]:pl-14' : ''} ${paged ? 'history-paged' : 'scrollbar-stable'}${awayFromEnd || !dockClearsFade ? ' history-fade' : ''} min-h-0 flex-1 overflow-y-auto px-3 pt-8 pb-8${history ? ' scroll-anchor-manual' : ''}`}
+          className={`${marks ? '@max-[54rem]:pl-14' : ''} ${paged ? 'history-paged' : 'scrollbar-stable'}${awayFromEnd || !dockClearsFade ? ' history-fade' : ''} min-h-0 flex-1 overflow-y-auto px-3 pt-8 pb-8${history ? ' scroll-anchor-manual' : ''}`}
         >
           <div ref={content} className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-6">
             {history ? <HistoryEdge view={{ ...history, onLoad: loadOlder }} /> : null}

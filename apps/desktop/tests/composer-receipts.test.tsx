@@ -806,6 +806,33 @@ test('Edit loads a queued message into the composer, Enter saves it and the draf
   )
 })
 
+test('Save beside Cancel saves an edit while the send slot holds Stop', async () => {
+  let engine: Engine | undefined
+  await withComposer(
+    'working',
+    async ({ enter, click, type, visible }) => {
+      await enter()
+      await click('Edit in the composer')
+      await type('Check both failing tests')
+      await click('Save the queued message')
+      const dispatched = (engine as unknown as { dispatched: Command[] }).dispatched
+      const [edit] = editCommands({ dispatched })
+      assert.equal(edit?.kind === 'editQueuedMessage' && edit.text, 'Check both failing tests')
+      assert.equal(
+        dispatched.some((command) => command.kind === 'interrupt'),
+        false
+      )
+      assert.doesNotMatch(visible(), /Editing a queued message/)
+    },
+    0,
+    {},
+    (scripted) => {
+      engine = scripted
+      editingEngine()(scripted)
+    }
+  )
+})
+
 test('Escape cancels an edit without stopping the Turn or changing the queued message', async () => {
   let engine: Engine | undefined
   await withComposer(

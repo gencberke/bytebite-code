@@ -163,7 +163,7 @@ export function DiffCommentEditor({ file, trigger, draftAvailable = true, select
           </p>
         )}
         <DialogFooter>
-          <Button variant="outline" onClick={close}>
+          <Button variant="ghost" onClick={close}>
             Cancel
           </Button>
           <Button disabled={!canAdd} onClick={submit}>

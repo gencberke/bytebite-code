@@ -314,7 +314,7 @@ const paletteChoices: ChoiceView<PaletteSetting>[] = [
 ]
 
 const editorChoices: ChoiceView<EditorSetting>[] = [
-  { value: 'system', label: 'System' },
+  { value: 'system', label: 'Default app' },
   { value: 'vscode', label: 'VS Code' },
   { value: 'cursor', label: 'Cursor' }
 ]
