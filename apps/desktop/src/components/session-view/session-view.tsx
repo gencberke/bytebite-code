@@ -86,6 +86,28 @@ function scrollGeometry(element: HTMLElement) {
   return { height, client, maximum: Math.max(0, height - client), top: element.scrollTop }
 }
 
+/** How far the saved anchor is from its place in the viewport; absent when its Turn is not mounted. */
+function anchorDrift(element: HTMLElement, saved: Anchor) {
+  const turn = [...element.querySelectorAll<HTMLElement>('[data-turn-id]')].find(
+    (row) => row.dataset.turnId === saved.turnId
+  )
+  if (!turn) return undefined
+  const item = saved.itemId
+    ? [...turn.querySelectorAll<HTMLElement>('[data-item-id]')].find((row) => row.dataset.itemId === saved.itemId)
+    : undefined
+  const entry = saved.entryId
+    ? [...turn.querySelectorAll<HTMLElement>('[data-history-entry]')].find(
+        (row) => row.dataset.historyEntry === saved.entryId
+      )
+    : undefined
+  const entryBox = entry ? historyEntryBounds(entry) : undefined
+  return (
+    (entryBox ?? (item ?? turn).getBoundingClientRect()).top -
+    element.getBoundingClientRect().top -
+    (entryBox ? saved.entryOffset! : item ? saved.offset : saved.turnOffset)
+  )
+}
+
 /** Shared conversation scroll: live following and stable anchors are independent of page residency. */
 export function SessionView({ timeline, dock, composer, history, latestRequest, findBar, match }: SessionViewProps) {
   const scrollId = useId()
@@ -191,23 +213,8 @@ export function SessionView({ timeline, dock, composer, history, latestRequest, 
       }
     }
     if (!saved) return
-    const turn = [...element.querySelectorAll<HTMLElement>('[data-turn-id]')].find(
-      (row) => row.dataset.turnId === saved.turnId
-    )
-    if (!turn) return
-    const item = saved.itemId
-      ? [...turn.querySelectorAll<HTMLElement>('[data-item-id]')].find((row) => row.dataset.itemId === saved.itemId)
-      : undefined
-    const entry = saved.entryId
-      ? [...turn.querySelectorAll<HTMLElement>('[data-history-entry]')].find(
-          (row) => row.dataset.historyEntry === saved.entryId
-        )
-      : undefined
-    const entryBox = entry ? historyEntryBounds(entry) : undefined
-    const delta =
-      (entryBox ?? (item ?? turn).getBoundingClientRect()).top -
-      element.getBoundingClientRect().top -
-      (entryBox ? saved.entryOffset! : item ? saved.offset : saved.turnOffset)
+    const delta = anchorDrift(element, saved)
+    if (delta === undefined) return
     const previous = element.scrollTop
     traceHistoryLayout('restore', { top: previous, previousTop: previousTop.current, delta, anchor: saved })
     if (Math.abs(delta) > 0.5) element.scrollTop += delta
@@ -436,6 +443,16 @@ export function SessionView({ timeline, dock, composer, history, latestRequest, 
     // to accept in that case. Wheel, keys and pointer presses release the pin.
     const pinned = following.current && automaticTop.current === previousTop.current
     const unprocessedUpward = !pinned && top < Math.min(previousTop.current, maximum)
+    // A replaced page can drop rows above a reader and add others below in one commit. WebKit may
+    // clamp at the short layout in between. The anchor then sits higher in the content, which the
+    // reader's own scroll never causes, so the anchor is restored instead of forgotten.
+    if (!following.current && anchor.current && top < previousTop.current && automaticTop.current !== top) {
+      const drift = anchorDrift(element, anchor.current)
+      if (drift !== undefined && drift + top - previousTop.current < -0.5) {
+        traceHistoryLayout('clamp', { top, maximum })
+        previousTop.current = automaticTop.current = top
+      }
+    }
     // WebKit may commit layout before delivering a native scroll event. Accept
     // that movement first; a height-change clamp is geometry, not reader input.
     if (
