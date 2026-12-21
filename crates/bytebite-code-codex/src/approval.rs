@@ -116,26 +116,26 @@ pub(crate) fn normalize(
                 "Allow for this turn".into(),
                 p.get("grantRoot")
                     .and_then(Value::as_str)
-                    .map(|root| format!("Grant write access under {root} for this Turn."))
-                    .unwrap_or_else(|| "Allow future changes to these files for this Turn.".into()),
+                    .map(|root| format!("Allow writing under {root} until this turn ends."))
+                    .unwrap_or_else(|| "Allow changes to these files until this turn ends.".into()),
                 json!({"decision":"acceptForSession"}),
             );
             add(
-                "Deny".into(),
-                "Do not apply these file changes; Codex may continue.".into(),
+                "Decline".into(),
+                "Do not apply these file changes. Codex may continue.".into(),
                 json!({"decision":"decline"}),
             );
             add(
                 "Cancel turn".into(),
-                "Deny these changes and ask Codex to interrupt the Turn.".into(),
+                "Decline and ask Codex to stop this turn.".into(),
                 json!({"decision":"cancel"}),
             );
             (
-                "File change approval",
-                "Provider-proposed file changes".into(),
+                "Allow edit?",
+                "Proposed file changes".into(),
                 p.get("grantRoot")
                     .and_then(Value::as_str)
-                    .map(|s| format!("Requested write root: {s}; grant lasts at most this Turn"))
+                    .map(|root| format!("Write access: {root}"))
                     .unwrap_or_else(|| "Only the proposed files".into()),
             )
         }
@@ -143,30 +143,28 @@ pub(crate) fn normalize(
             let permissions = p
                 .get("permissions")
                 .ok_or("Codex permission approval lacks requested permissions")?;
+            // Codex can keep a session grant on the thread. This choice ends with
+            // the Turn, so it asks for the Turn's own scope.
             add(
-                "Allow for turn".into(),
-                "Grant exactly the requested permissions for this Turn.".into(),
+                "Allow for this turn".into(),
+                "Grant exactly this access until this turn ends.".into(),
                 json!({"permissions":permissions,"scope":"turn"}),
             );
             add(
-                "Allow for this turn".into(),
-                "Grant exactly the requested permissions for this Turn.".into(),
-                json!({"permissions":permissions,"scope":"session"}),
-            );
-            add(
-                "Deny".into(),
-                "Grant no additional permissions.".into(),
+                "Decline".into(),
+                "Do not grant this access. Codex may continue.".into(),
                 json!({"permissions":{},"scope":"turn"}),
             );
+            let access = access_targets(&permissions["network"], &permissions["fileSystem"]);
             (
-                "Permission approval",
-                format!("Requested permissions: {permissions}"),
-                format!(
-                    "Working directory: {}",
-                    p.get("cwd")
-                        .and_then(Value::as_str)
-                        .unwrap_or("not supplied")
-                ),
+                "Allow more access?",
+                // Details keep the whole request; a shape this list cannot read shows here too.
+                if access.is_empty() {
+                    format!("Requested permissions: {permissions}")
+                } else {
+                    access.join(" · ")
+                },
+                String::new(),
             )
         }
         crate::mcp_approval::METHOD => {
@@ -257,17 +255,36 @@ fn command_access(params: &Value) -> String {
             None => host.into(),
         };
         targets.push(format!("Network access: {target}"));
-    } else if params["additionalPermissions"]["network"]["enabled"].as_bool() == Some(true) {
+    }
+    let additional = &params["additionalPermissions"];
+    // The named host says more than the general network permission.
+    let general = if network["host"].is_string() {
+        &Value::Null
+    } else {
+        &additional["network"]
+    };
+    targets.extend(access_targets(general, &additional["fileSystem"]));
+    targets.join(" · ")
+}
+
+/// The access a Codex permission profile asks for, one readable target each.
+fn access_targets(network: &Value, files: &Value) -> Vec<String> {
+    let mut targets = Vec::new();
+    if network["enabled"].as_bool() == Some(true) {
         targets.push("Network access".into());
     }
-    let files = &params["additionalPermissions"]["fileSystem"];
+    let label = |access: &str| match access {
+        "read" => "Read access".to_owned(),
+        "write" => "Write access".to_owned(),
+        other => format!("{other} access"),
+    };
     for access in ["read", "write"] {
         if let Some(paths) = files[access].as_array() {
             targets.extend(
                 paths
                     .iter()
                     .filter_map(Value::as_str)
-                    .map(|path| format!("{access} access: {path}")),
+                    .map(|path| format!("{}: {path}", label(access))),
             );
         }
     }
@@ -280,12 +297,13 @@ fn command_access(params: &Value) -> String {
                 Some("special") => special_access_path(&path["value"]),
                 _ => None,
             };
-            if let (Some(access), Some(target)) = (entry["access"].as_str(), target) {
-                targets.push(format!("{access} access: {target}"));
-            }
+            // Show a form this list cannot name as it came, never less than was asked.
+            let target = target.unwrap_or_else(|| path.to_string());
+            let access = entry["access"].as_str().unwrap_or("Unspecified");
+            targets.push(format!("{}: {target}", label(access)));
         }
     }
-    targets.join(" · ")
+    targets
 }
 
 fn special_access_path(path: &Value) -> Option<String> {
@@ -318,6 +336,40 @@ mod tests {
             .collect()
     }
 
+    fn approval(method: &str, params: Value) -> (Vec<Value>, ProviderEvent) {
+        let (approval, event) = normalize(method, json!(1), &params).unwrap();
+        let responses = approval.choices.into_iter().map(|(_, r)| r).collect();
+        (responses, event)
+    }
+
+    /// The card says a permission grant ends with the Turn, so Codex is never
+    /// asked to keep it for the thread.
+    #[test]
+    fn a_permission_grant_is_scoped_to_the_turn_and_names_its_access() {
+        let permissions = json!({
+            "network": {"enabled": true},
+            "fileSystem": {"write": ["/w/a.txt"], "entries": [
+                {"access": "read", "path": {"type": "path", "path": "/etc/hosts"}},
+                {"access": "write", "path": {"type": "future", "root": "/x"}}
+            ]}
+        });
+        let (responses, event) = approval(
+            "item/permissions/requestApproval",
+            json!({"permissions": permissions, "cwd": "/w"}),
+        );
+        assert!(responses.iter().all(|response| response["scope"] == "turn"));
+        assert_eq!(responses[0]["permissions"], permissions);
+        let ProviderEvent::Approval { title, subject, .. } = event else {
+            panic!("an approval");
+        };
+        assert_eq!(title, "Allow more access?");
+        assert_eq!(
+            subject,
+            "Network access · Write access: /w/a.txt · Read access: /etc/hosts · \
+             Write access: {\"root\":\"/x\",\"type\":\"future\"}"
+        );
+    }
+
     /// Only the single-use answers name a kind a parent's agent may choose:
     /// a grant for the Turn, a saved rule, a cancel of the Turn and an MCP
     /// server's consent stay the user's.
@@ -348,9 +400,8 @@ mod tests {
         assert_eq!(
             permissions,
             [
-                ("Allow for turn".into(), None),
                 ("Allow for this turn".into(), None),
-                ("Deny".into(), Some(Deny)),
+                ("Decline".into(), Some(Deny)),
             ]
         );
         let files = kinds(
@@ -362,7 +413,7 @@ mod tests {
             [
                 ("Allow once".into(), Some(AllowOnce)),
                 ("Allow for this turn".into(), None),
-                ("Deny".into(), Some(Deny)),
+                ("Decline".into(), Some(Deny)),
                 ("Cancel turn".into(), None),
             ]
         );

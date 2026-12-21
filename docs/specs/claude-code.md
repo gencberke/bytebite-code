@@ -336,16 +336,19 @@ stored headers without this optional field remain readable.
 | `Interrupt` | `interrupt` control request |
 | `Shutdown` | Close stdin, wait briefly, then end the owned process tree |
 
-**Approval options.** The first slice offers "Allow once" and "Deny" only.
+**Approval options.** The first slice offers "Allow once" and "Decline" only.
 Observed suggestions are a persistent allow rule (`localSettings`, writes
 `.claude/settings.local.json`), adding the workspace as a session directory,
 and switching the session to Accept edits. None is offered: the first is a
 persistent rule (off by decision), and the others widen access or change the
 verified mode in the middle of a Turn. Respect `defaultToNo` and
 `suppressAlwaysAllowRule` when present: never preselect or shortcut an approve
-option. Show the command or file path in the approval before the user answers.
-Show a separate access path when `blocked_path` names a different target, and
-keep the provider's `description` in Details.
+option. The title asks the question: "Run this command?", "Allow edit?",
+"Allow this tool?" for an MCP tool, and "Allow *tool*?" for any other. Show the
+command, file path, page, query or `server.tool` in the approval before the user
+answers. Show a separate access path when `blocked_path` names a different
+target. Details keep the provider's `description` and, except for a command,
+the tool's input, cut after 8,000 characters with a line that says so.
 
 **MCP consent.** Claude Code 2.1.311 sends `control_request` with subtype
 `elicitation`, `mcp_server_name`, `message`, an optional `mode` and a

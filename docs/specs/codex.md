@@ -44,6 +44,10 @@ Provider-supplied option ids/order survive normalization; where the wire supplie
 a decision variant rather than an option id, the adapter retains an exact mapping
 from the displayed option reference to its valid native response. Labels are not
 protocol values. A permission grant cannot exceed the requested permission set.
+A permission request asks "Allow more access?" and names each requested target;
+one the list cannot name is shown as Codex sent it. Its only grant is “Allow for
+this turn”, sent with Codex's `turn` scope, so nothing outlives the Turn.
+A file change asks "Allow edit?". Refusing is **Decline** on every card.
 A native session grant submitted for “Allow for this turn” retires the
 attachment for prompting at settlement. Once its existing background tasks
 finish, Codex confirms the thread is unloaded before the next Turn resumes it.

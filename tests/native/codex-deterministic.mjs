@@ -314,7 +314,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       await app.selectSession()
       await app.approval()
       assert.deepEqual(await app.identity(), identity)
-      await app.choose({ permission: 'Allow for turn', command: 'Run once', file: 'Allow once' }[type])
+      await app.choose({ permission: 'Allow for this turn', command: 'Run once', file: 'Allow once' }[type])
       await until(
         async () => (await jsonLines(join(app.control, 'peer.jsonl'))).some((r) => r.stage === 'answer'),
         'native response received'
@@ -337,8 +337,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
         'response-in-flight restored after reload'
       )
       assert.deepEqual(await app.identity(), identity)
-      const decline = type === 'command' ? 'Decline' : 'Deny'
-      assert.equal(await app.browser.$(`button[aria-label="${decline}"]`).isEnabled(), false)
+      assert.equal(await app.browser.$('button[aria-label="Decline"]').isEnabled(), false)
       await app.gate('resolution')
       await app.terminal('completed')
       assert.equal(await readFile(join(app.workspace, 'approved.txt'), 'utf8'), 'approved\n')
@@ -444,7 +443,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     await app.setup()
     await app.send()
     await app.approval()
-    await app.choose('Deny')
+    await app.choose('Decline')
     await until(
       async () => (await jsonLines(join(app.control, 'peer.jsonl'))).some((r) => r.stage === 'answer'),
       'native denial'

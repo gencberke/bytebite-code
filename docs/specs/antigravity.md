@@ -115,7 +115,7 @@ different settings reuses the process.
 
 Antigravity's `auto` mode is not offered (D-70). The adapter never answers with
 an `allow_always` option and never shows one, so no permission rule is saved.
-An approval offers Allow once and Deny, each only when the agent offered it.
+An approval offers Allow once and Decline, each only when the agent offered it.
 
 ## Entities
 

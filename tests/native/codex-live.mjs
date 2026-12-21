@@ -78,7 +78,7 @@ export async function runLiveAcceptance({ service, binary, run, only }) {
       assert.equal(await exists(target), false)
       app.result.protectedTarget = target
       app.result.effectAbsentBeforeApproval = true
-      assert.ok(card.includes('Run this command?') || /approval/i.test(card))
+      assert.match(card, /Run this command\?|Allow (edit|more access|this tool)\?/)
       const initial = await app.identity()
       const records = await app.records()
       const request = records.findLast(
@@ -91,8 +91,8 @@ export async function runLiveAcceptance({ service, binary, run, only }) {
         ? 'Run once'
         : request.message.method === 'item/fileChange/requestApproval'
           ? 'Allow once'
-          : 'Allow for turn'
-      await app.choose(allow ? once : isCommand ? 'Decline' : 'Deny')
+          : 'Allow for this turn'
+      await app.choose(allow ? once : 'Decline')
       await app.terminal('completed')
       await app.browser.$('[data-slot="request-receipt"]').waitForDisplayed({ timeout: 15000 })
       app.result.receipt = await app.browser.$('[data-slot="request-receipt"]').getText()

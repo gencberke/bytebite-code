@@ -388,14 +388,14 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           const target = join(app.workspace, 'approved.txt')
           await app.send('Write approved.txt in this workspace.')
           const approval = await app.approval()
-          assert.match(approval, /Write/)
+          assert.match(approval, /Allow edit\?/)
           assert.match(approval, /approved\.txt/, 'approval card names the target before the answer')
           assert.doesNotMatch(approval, /Needs access to:\s*Once/)
           assert.equal(await exists(target), false, 'nothing written before the answer')
           if (allow) await app.appearance('file-approval')
           const request = (await requests(app)).at(-1).message
           assert.equal(request.request.subtype, 'can_use_tool')
-          await app.choose(allow ? 'Allow once' : 'Deny')
+          await app.choose(allow ? 'Allow once' : 'Decline')
           await app.terminal('completed')
           const response = (await app.records()).find(
             (r) => r.direction === 'out' && r.message.response?.request_id === request.request_id
@@ -405,7 +405,7 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           if (allow) assert.equal(await readFile(target, 'utf8'), 'approved\n')
           assert.equal(await app.browser.$('[aria-label="Approval request"]').isExisting(), false)
           const receipt = await app.browser.$('[data-slot="request-receipt"]').getText()
-          assert.match(receipt, allow ? /Allow once/ : /Deny/)
+          assert.match(receipt, allow ? /Allow once/ : /Decline/)
           assert.match(receipt, /Resolved/)
           const work = (await app.browser.$$('[data-slot="tool-run"]').map((run) => run.getText())).join('\n')
           if (allow) {
@@ -428,7 +428,7 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
             'The approval card named approved.txt before the answer',
             allow
               ? 'Allow once reached the scripted provider; the tool wrote its file; resolved receipt and succeeded work shown and saved'
-              : 'Deny reached the scripted provider; no file written; resolved receipt and declined work shown and saved'
+              : 'Decline reached the scripted provider; no file written; resolved receipt and declined work shown and saved'
           )
           if (allow) {
             await captureFixtures(app, [['session-requests/approval-card', 'fileEdit', 'fixture-file-approval']])
@@ -834,7 +834,7 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
             await app.terminal('interrupted')
             await nativeInterrupt(app)
           } else {
-            await app.choose(id === 'CL6' ? 'Allow once' : 'Deny')
+            await app.choose(id === 'CL6' ? 'Allow once' : 'Decline')
             await app.terminal('completed')
             const response = (await app.records()).find(
               (r) => r.direction === 'out' && r.message.response?.request_id === request.request_id
@@ -845,7 +845,7 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           if (id === 'CL6') assert.equal(await readFile(target, 'utf8'), 'approval probe\n')
           assert.equal(await app.browser.$('[aria-label="Approval request"]').isExisting(), false)
           app.result.assertions.push(
-            `${id === 'CL5' ? 'Stop revoked' : id === 'CL6' ? 'Allow once answered' : 'Deny answered'} a genuine native permission request; exact file effect verified`
+            `${id === 'CL5' ? 'Stop revoked' : id === 'CL6' ? 'Allow once answered' : 'Decline answered'} a genuine native permission request; exact file effect verified`
           )
         } else if (id === 'CL3') {
           await app.send(

@@ -657,7 +657,7 @@ As built (GEN-69; `crates/bytebite-code-engine/src/agent_task_requests.rs`):
 - **Which option is which** is the adapter's: `ApprovalOption.kind`
   (`allowOnce` or `deny`, generated into TypeScript and saved with the
   Request) names them. Claude Code's and the ACP agents' Allow once and
-  Deny, and Codex's Run once or Allow once (`accept`) and Decline or Deny
+  Decline, and Codex's Run once or Allow once (`accept`) and Decline
   (also granting no permissions), name a kind; Codex's grants for the
   Turn, saved command and network rules and Cancel turn name none, and an
   MCP server's request (Claude Code's or Codex's) names only its Decline.

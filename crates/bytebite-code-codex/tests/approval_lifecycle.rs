@@ -404,7 +404,7 @@ async fn native_ids_competing_answers_and_resolution_racing_stop_stay_separate()
             .scope
             .contains("Network access: example.invalid (https)")
     );
-    assert!(first.scope.contains("write access: "));
+    assert!(first.scope.contains("Write access: "));
     assert!(first.scope.contains("first.txt"));
     assert!(first.details.is_empty());
     let amendment = first
@@ -435,7 +435,11 @@ async fn native_ids_competing_answers_and_resolution_racing_stop_stay_separate()
         std::fs::read_to_string(h.dir.path().join("first.txt")).unwrap(),
         "approved"
     );
-    let deny = second.options.iter().find(|o| o.label == "Deny").unwrap();
+    let deny = second
+        .options
+        .iter()
+        .find(|o| o.label == "Decline")
+        .unwrap();
     assert!(h.answer("deny-second", &second.id, &deny.id).accepted);
     h.wait(|s| s.sessions[0].requests[1].response_submitted)
         .await;

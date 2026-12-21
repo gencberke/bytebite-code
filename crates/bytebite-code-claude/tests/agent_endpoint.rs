@@ -474,8 +474,8 @@ async fn plan_allows_the_apps_tool_for_a_child_only_after_the_turn_is_verified()
     let detail = fixture.engine.detail(&session).unwrap().session;
     assert!(
         detail.requests.iter().any(|request| request
-            .title
-            .contains("mcp__bytebite-code__capabilities")
+            .subject
+            .contains("bytebite-code.capabilities")
             && request.child_item_id.is_some()
             && request.status == RequestStatus::Expired),
         "{:?}",

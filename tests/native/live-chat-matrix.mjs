@@ -437,9 +437,7 @@ async function interrupted(app, scenario) {
     const alert = app.browser.$('[role="alert"]')
     await evidence(app, 'provider-exit', { pid: spawn.message.pid, alert: await alert.getText() })
   } else if (scenario === 'decline') {
-    const card = app.browser.$('[aria-label="Approval request"]')
-    const button = (await card.$('button=Deny').isExisting()) ? 'Deny' : 'Decline'
-    await app.choose(button)
+    await app.choose('Decline')
     await end(app, 1)
   } else {
     const visibleReply = () =>

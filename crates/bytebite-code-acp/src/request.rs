@@ -3,7 +3,7 @@
 //! user sees. Shared by the ACP adapters; what differs is in `RequestWording`.
 use crate::{
     FormElicitation, FormFieldKind, elicitation_accepted, elicitation_cancelled,
-    permission_cancelled, permission_selected,
+    permission_cancelled, permission_selected, tool_item,
 };
 use bytebite_code_contracts::{
     ApprovalOption, ApprovalOptionKind, Question, QuestionAnswer, QuestionOption,
@@ -92,12 +92,34 @@ pub fn approval_options(allow: Option<&str>, deny: Option<&str>) -> Vec<Approval
     if deny.is_some() {
         options.push(ApprovalOption {
             id: "deny".into(),
-            label: "Deny".into(),
+            label: "Decline".into(),
             detail: "Do not allow this action.".into(),
             kind: Some(ApprovalOptionKind::Deny),
         });
     }
     options
+}
+
+/// An approval's title and what it is about. Commands and edits ask as every
+/// provider's do; another call on a file keeps the agent's own title, and one
+/// without a file has that title as its subject.
+pub fn approval_text(tool: &Value, is_command: bool) -> (String, String) {
+    let own = tool["title"].as_str().map(str::trim).unwrap_or("");
+    let named = if own.is_empty() { "Tool" } else { own };
+    let path = tool_item::path(tool);
+    let subject = tool_item::command(tool)
+        .or(path.clone())
+        .unwrap_or_else(|| named.into());
+    let title = if is_command {
+        "Run this command?"
+    } else if tool["kind"] == "edit" {
+        "Allow edit?"
+    } else if path.is_some() && !own.is_empty() {
+        own
+    } else {
+        "Allow this tool?"
+    };
+    (title.into(), subject)
 }
 
 /// A form as a question card. `None` when it holds a field the card cannot

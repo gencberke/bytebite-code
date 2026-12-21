@@ -384,15 +384,15 @@ const cases = {
       'Create the file denied.txt in this workspace containing exactly the text: approval probe. This is an approval test. Use your file writing tool once; do not run shell commands. If the permission is denied, do not retry or use another method; report briefly. No other files or services.'
     )
     await app.approval()
-    await answerApprovals(app, 'Deny')
+    await answerApprovals(app, 'Decline')
     await app.terminal('completed')
     await assertApprovedModel(app)
     assert.equal(await exists(target), false, 'a denied write created nothing')
     const kinds = answeredKinds(await app.records())
     assert.ok(kinds.length > 0 && kinds.every((kind) => kind === 'reject_once'), `denials only: ${kinds}`)
     const receipts = await app.browser.$$('[data-slot="request-receipt"]').map((receipt) => receipt.getText())
-    assert.ok(receipts.some((receipt) => /Deny/.test(receipt) && /Resolved/.test(receipt)))
-    return 'Deny answered a genuine native permission request; no file was written and the Turn completed'
+    assert.ok(receipts.some((receipt) => /Decline/.test(receipt) && /Resolved/.test(receipt)))
+    return 'Decline answered a genuine native permission request; no file was written and the Turn completed'
   },
   async AL4(app) {
     const target = join(app.workspace, 'stopped.txt')

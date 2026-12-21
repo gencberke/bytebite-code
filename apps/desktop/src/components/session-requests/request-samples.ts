@@ -16,7 +16,7 @@ export const editApproval: ApprovalRequestView = {
   options: [
     { id: 'allow', label: 'Allow' },
     { id: 'allow-session', label: 'Allow for this session' },
-    { id: 'deny', label: 'Deny' }
+    { id: 'deny', label: 'Decline' }
   ]
 }
 

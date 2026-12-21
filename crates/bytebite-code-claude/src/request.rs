@@ -1,9 +1,10 @@
 use bytebite_code_contracts::{
-    ApprovalOption, ApprovalOptionKind, Question, QuestionAnswer, QuestionOption,
+    ApprovalOption, ApprovalOptionKind, Question, QuestionAnswer, QuestionOption, ToolActionKind,
 };
 use bytebite_code_provider::protocol::ProviderEvent;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 pub enum Pending {
     Approval {
@@ -53,6 +54,19 @@ pub fn mode_transition(request: &Value) -> Result<Option<Option<(String, String)
         _ => Ok(None),
     }
 }
+
+/// Longest tool input an approval shows. A new file's whole text can be the input.
+const SHOWN_INPUT_CHARS: usize = 8_000;
+
+fn shown_input(input: &Value) -> String {
+    let mut text = serde_json::to_string_pretty(input).expect("a JSON value serializes");
+    if let Some((end, _)) = text.char_indices().nth(SHOWN_INPUT_CHARS) {
+        text.truncate(end);
+        text.push_str("\n… The rest is not shown.");
+    }
+    text
+}
+
 pub fn normalize(id: &str, request: &Value) -> Result<(Pending, ProviderEvent), String> {
     let tool = request["tool_name"]
         .as_str()
@@ -152,6 +166,7 @@ pub fn normalize(id: &str, request: &Value) -> Result<(Pending, ProviderEvent), 
             },
         ))
     } else {
+        let (_, action) = crate::tool_action::describe(tool, &input, Path::new(""));
         let command = input["command"].as_str().filter(|s| !s.trim().is_empty());
         let is_command = command.is_some();
         let path = ["file_path", "notebook_path", "path", "filename", "fileName"]
@@ -161,8 +176,30 @@ pub fn normalize(id: &str, request: &Value) -> Result<(Pending, ProviderEvent), 
         let blocked_path = request["blocked_path"]
             .as_str()
             .filter(|s| !s.trim().is_empty());
-        let subject = command.or(path).or(blocked_path).unwrap_or(tool).to_owned();
+        // The page, query or connector a tool without a path acts on.
+        let target = action.as_ref().map(|action| action.target.as_str());
+        let subject = command
+            .or(path)
+            .or(target)
+            .or(blocked_path)
+            .unwrap_or(tool)
+            .to_owned();
         let scope = blocked_path.filter(|p| *p != subject).unwrap_or("").into();
+        let title = match action.as_ref().map(|action| action.kind) {
+            _ if is_command => "Run this command?".into(),
+            Some(ToolActionKind::Edit) => "Allow edit?".into(),
+            // The connector and its tool are the subject.
+            Some(ToolActionKind::Mcp) => "Allow this tool?".into(),
+            _ => format!("Allow {tool}?"),
+        };
+        let mut details = request["description"].as_str().unwrap_or("").to_owned();
+        // A command is shown whole; any other call shows what it was given.
+        if !is_command && input.as_object().is_some_and(|input| !input.is_empty()) {
+            if !details.is_empty() {
+                details.push_str("\n\n");
+            }
+            details.push_str(&shown_input(&input));
+        }
         let options = vec![
             ApprovalOption {
                 id: "allow".into(),
@@ -172,7 +209,7 @@ pub fn normalize(id: &str, request: &Value) -> Result<(Pending, ProviderEvent), 
             },
             ApprovalOption {
                 id: "deny".into(),
-                label: "Deny".into(),
+                label: "Decline".into(),
                 detail: "Do not allow this action.".into(),
                 kind: Some(ApprovalOptionKind::Deny),
             },
@@ -185,12 +222,12 @@ pub fn normalize(id: &str, request: &Value) -> Result<(Pending, ProviderEvent), 
             ProviderEvent::Approval {
                 reference: id.into(),
                 item_reference: item.into(),
-                title: format!("{tool} approval"),
+                title,
                 subject,
                 is_command,
                 reason: request["decision_reason"].as_str().unwrap_or("").into(),
                 scope,
-                details: request["description"].as_str().unwrap_or("").into(),
+                details,
                 options,
             },
         ))
@@ -315,6 +352,56 @@ mod tests {
             .into_iter()
             .map(|option| (option.id, option.kind))
             .collect()
+    }
+
+    /// The card must say what is being allowed, not only which tool asks.
+    #[test]
+    fn an_approval_names_what_the_tool_acts_on() {
+        let shown = |tool: &str, input: Value| {
+            let (_, event) = normalize(
+                "r1",
+                &json!({"tool_name": tool, "tool_use_id": "t1", "input": input}),
+            )
+            .unwrap();
+            let ProviderEvent::Approval {
+                title,
+                subject,
+                details,
+                ..
+            } = event
+            else {
+                panic!("an approval");
+            };
+            (title, subject, details)
+        };
+        let (title, subject, details) = shown("Bash", json!({"command": "cargo test"}));
+        assert_eq!(
+            [title, subject, details],
+            ["Run this command?", "cargo test", ""]
+        );
+        let (title, subject, details) = shown(
+            "Edit",
+            json!({"file_path": "/w/a.ts", "old_string": "1", "new_string": "2"}),
+        );
+        assert_eq!([&*title, &*subject], ["Allow edit?", "/w/a.ts"]);
+        assert!(details.contains("\"new_string\": \"2\""), "{details}");
+        let (title, subject, _) = shown("WebFetch", json!({"url": "https://example.test/a"}));
+        assert_eq!(
+            [&*title, &*subject],
+            ["Allow WebFetch?", "https://example.test/a"]
+        );
+        let (title, subject, details) =
+            shown("mcp__tracker__delete_issue", json!({"issue": "APP-1"}));
+        assert_eq!(
+            [&*title, &*subject],
+            ["Allow this tool?", "tracker.delete_issue"]
+        );
+        assert!(details.contains("APP-1"), "{details}");
+        let (_, _, details) = shown(
+            "Write",
+            json!({"file_path": "/w/a", "content": "é".repeat(SHOWN_INPUT_CHARS)}),
+        );
+        assert!(details.ends_with("The rest is not shown."));
     }
 
     /// Only the single-use answers name a kind an agent answering for its
