@@ -43,8 +43,20 @@ export async function firstRun(app) {
     const onboarding = browser.$('[data-slot="onboarding"]')
     await onboarding.waitForDisplayed({ timeout: 15000 })
     assert.equal(await browser.$('[data-engine-ready]').isExisting(), false, 'the app waits behind the first run')
-    await browser.$('h1=ByteBite Code').waitForDisplayed()
+    await browser.$('h1=Welcome to ByteBite Code').waitForDisplayed()
     await shot('first-run-welcome')
+    // The ocean rests while the window is not focused, as this one may be; told it is, it moves.
+    await browser.$('[data-slot="ocean-scene"]').waitForDisplayed()
+    await browser.execute(() => {
+      document.hasFocus = () => true
+      window.dispatchEvent(new Event('focus'))
+    })
+    const sea = await browser.takeScreenshot()
+    await until(async () => (await browser.takeScreenshot()) !== sea, 'the ocean moves beside the steps')
+    await browser.execute(() => {
+      delete document.hasFocus
+      window.dispatchEvent(new Event('blur'))
+    })
     await browser.$('button*=Get started').click()
 
     // The scripted Codex check runs on the engine's startup checks; its row turns Ready.
@@ -106,6 +118,6 @@ export async function firstRun(app) {
     await app.browser?.execute(() => sessionStorage.removeItem('__BYTEBITE_CODE_FIRST_RUN__')).catch(() => undefined)
   }
   app.result.assertions.push(
-    'An empty store opens the first run before the app. The scripted Codex shows Ready, is removed and added back, Dark and Cursor save from the basics, and finishing opens the app. After a relaunch the app opens directly with Dark and Cursor kept.'
+    'An empty store opens the first run before the app, with the ocean moving beside its steps. The scripted Codex shows Ready, is removed and added back, Dark and Cursor save from the basics, and finishing opens the app. After a relaunch the app opens directly with Dark and Cursor kept.'
   )
 }

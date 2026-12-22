@@ -507,6 +507,11 @@ whose `providerPickerOpen` state now opens the model picker on its rail) drop th
 harness chip. The session composer fixtures show the rail with only their own
 mark. The drafts' fixture `composer/harness-model-picker` is retired. See [GEN-192](https://linear.app/gencberke/issue/GEN-192) for the result.
 
+**First run beside the ocean (GEN-355), layout chosen by the owner on 2026-12-22, built screens pending owner review:**
+every `onboarding/onboarding` state. They replace the first-run pictures this
+page pins elsewhere, with their centered layout and Open Settings button.
+`agentsSmallWindow`, `agentsTrouble`, `withoutOcean` and `withoutOceanNarrow` are new.
+
 **Provider dead ends and Settings tidy (GEN-245), accepted by the owner on 2026-12-05:**
 `session-timeline/plans-and-notices:providerStatus` (new),
 `new-session/launch-connection:missingCli` and `signedOut` (Open Settings),

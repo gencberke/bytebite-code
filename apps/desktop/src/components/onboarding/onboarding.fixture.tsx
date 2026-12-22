@@ -1,9 +1,12 @@
-// Approved design (GEN-82, 2026-11-21): the first run before the app opens. Fixed data; the
+// The first run before the app opens. The owner chose this layout on 2026-12-22 (GEN-355); the built
+// screens are pending owner review. Fixed data; the
 // screen layer wires the real provider checks and settings.
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { defineFixture } from '@/fixtures/define-fixture'
-import { Onboarding, type OnboardingBasicsValue } from './onboarding'
+import { cn } from '@/lib/class-names'
+import { Onboarding, StillSea, type OnboardingBasicsValue } from './onboarding'
 import {
+  agentsAllNeedWork,
   agentsChecking,
   agentsIncompatible,
   agentsNone,
@@ -11,6 +14,7 @@ import {
   agentsPartly,
   agentsReady,
   agentsSigningIn,
+  agentsTroubled,
   defaultBasics,
   removedAgents
 } from './onboarding-samples'
@@ -21,7 +25,8 @@ function OnboardingFixture({
   agents: initialAgents = agentsReady,
   removed: initialRemoved = [],
   basics: initialBasics = defaultBasics,
-  saveError
+  saveError,
+  small = false
 }: {
   step: OnboardingStep
   agents?: OnboardingAgentView[]
@@ -29,6 +34,8 @@ function OnboardingFixture({
   basics?: OnboardingBasicsValue
   /** Finishing cannot be saved, with this reason (GEN-245). */
   saveError?: string
+  /** The smallest window the app allows, 600 px high. */
+  small?: boolean
 }) {
   // Finishing starts the walk over, as a fresh first run.
   const [run, setRun] = useState(0)
@@ -37,8 +44,13 @@ function OnboardingFixture({
   const [basics, setBasics] = useState(initialBasics)
   const patch = (id: string, change: Partial<OnboardingAgentView>) =>
     setAgents((current) => current.map((agent) => (agent.id === id ? { ...agent, ...change } : agent)))
+  // The reason shows once finishing was tried.
+  const frame = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (saveError) frame.current?.querySelector<HTMLButtonElement>('footer button:last-child')?.click()
+  }, [saveError])
   return (
-    <div className="h-170 overflow-hidden rounded-md border">
+    <div ref={frame} className={cn('overflow-hidden rounded-md border', small ? 'h-150' : 'h-170')}>
       <Onboarding
         key={run}
         initialStep={run === 0 ? initialStep : 'welcome'}
@@ -93,12 +105,12 @@ export const agentsNoneReady = defineFixture({
   width: 1100,
   render: () => <OnboardingFixture step="agents" agents={agentsNone} />
 })
-/** GEN-352: a sign-in runs on its own row, and two agents left the list. Pending owner review. */
+/** GEN-352: a sign-in runs on its own row, and two agents left the list. Owner accepted 2026-12-22. */
 export const agentsSigningInHere = defineFixture({
   width: 1100,
   render: () => <OnboardingFixture step="agents" agents={agentsSigningIn} removed={removedAgents} />
 })
-/** GEN-352: every agent was removed. Pending owner review. */
+/** GEN-352: every agent was removed. Owner accepted 2026-12-22. */
 export const agentsAllRemoved = defineFixture({
   width: 1100,
   render: () => <OnboardingFixture step="agents" agents={[]} removed={removedAgents} />
@@ -118,4 +130,32 @@ export const basics = defineFixture({ width: 1100, render: () => <OnboardingFixt
 export const basicsSaveFailed = defineFixture({
   width: 1100,
   render: () => <OnboardingFixture step="basics" saveError="History write failed: disk I/O error" />
+})
+
+/** GEN-355: the smallest window with the most to say; the content scrolls and the way on stays. */
+export const agentsSmallWindow = defineFixture({
+  width: 800,
+  render: () => <OnboardingFixture step="agents" agents={agentsAllNeedWork} small />
+})
+/** GEN-355: a sign-in and a check that failed, and one the provider rejected. */
+export const agentsTrouble = defineFixture({
+  width: 1100,
+  render: () => <OnboardingFixture step="agents" agents={agentsTroubled} />
+})
+/** GEN-355: beside the steps where WebGL 2 is missing, at the default window's width and the smallest one's. */
+export const withoutOcean = defineFixture({
+  width: 752,
+  render: () => (
+    <div className="surface-panel h-170 overflow-hidden">
+      <StillSea />
+    </div>
+  )
+})
+export const withoutOceanNarrow = defineFixture({
+  width: 272,
+  render: () => (
+    <div className="surface-panel h-150 overflow-hidden">
+      <StillSea />
+    </div>
+  )
 })

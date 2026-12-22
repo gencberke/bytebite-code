@@ -83,6 +83,42 @@ export const agentsSigningIn: OnboardingAgentView[] = [
   { ...claude, status: 'ready', version: '2.1.4' }
 ]
 
+/** A sign-in that timed out, a rejected account and a check that failed. */
+export const agentsTroubled: OnboardingAgentView[] = [
+  {
+    ...codex,
+    status: 'signed-out',
+    signIn: { running: false, url: null, error: 'The sign-in timed out. Try again.' }
+  },
+  {
+    ...claude,
+    status: 'failed',
+    signInRejected: true,
+    reason: 'Claude Code rejected its saved sign-in. Sign in again.'
+  },
+  { ...antigravity, status: 'failed', reason: 'Antigravity did not answer its check in time.' }
+]
+
+/** Every agent needs something, more than the smallest window holds. */
+export const agentsAllNeedWork: OnboardingAgentView[] = [
+  {
+    ...codex,
+    status: 'incompatible',
+    version: '0.160.1',
+    reason: 'Codex 0.160.1 is incompatible with ByteBite Code. Install Codex 0.167.0 or newer.',
+    command: 'npm install -g @openai/codex@latest'
+  },
+  {
+    ...claude,
+    status: 'missing',
+    reason: 'claude was not found on this Mac.',
+    command: 'npm install -g @anthropic-ai/claude-code',
+    installGuide: installGuides.Claude
+  },
+  { ...antigravity, status: 'failed', reason: 'Antigravity did not answer its check in time.' },
+  opencodeMissing
+]
+
 export const removedAgents: OnboardingRemovedAgentView[] = [
   { ...antigravity, maker: providerMakers.Antigravity },
   { ...opencode, maker: providerMakers.OpenCode }

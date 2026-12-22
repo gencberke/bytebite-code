@@ -30,7 +30,7 @@ One identity exception to "color is for state":
 
 The hammerhead is monochrome in the app and on its icon.
 
-- New session shows the ocean scene (D-68): the water's light and the swimmers in characters on one canvas, quiet around the greeting and composer, moving at 8 frames a second under the Motion setting and resting while a dialog covers the draft. Where WebGL 2 is missing, the text-colored glow and dot grid stand in. The Turn sketch stays the mark for First run.
+- New session shows the ocean scene (D-68): the water's light and the swimmers in characters on one canvas, quiet around the greeting and composer, moving at 8 frames a second under the Motion setting and resting while a dialog covers the draft. Where WebGL 2 is missing, the text-colored glow and dot grid stand in. First run shows the same scene beside its steps ([D-88](../decisions.md#d-88-the-first-run-opens-beside-the-ocean-scene)); the Turn sketch stands in for it there and on New session.
 - The app icon uses the high-contrast Akıntı artwork ([D-87](../decisions.md#d-87-the-high-contrast-hammerhead-icon)). Keep both eyes inside the tile. The source is `apps/desktop/src-tauri/icons/AppIcon.icon`. On macOS with Xcode, run `node scripts/build-app-icon.mjs` to refresh the catalog, ICNS, window PNG and gallery previews, then `node scripts/build-windows-icon.mjs` to refresh the Windows ICO.
 - A Project is marked by a monochrome folder in a secondary text step, open while its group shows its Sessions (after Codex, owner 2026-11-23); Projects carry no color or initials.
 

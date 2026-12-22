@@ -34,5 +34,5 @@ export const signedOut = defineFixture({
   render: () => <SetupFixture error="Codex is not signed in. Sign in from Settings → Providers, then retry setup." />
 })
 
-/** GEN-352: every provider was removed, so New session leads to adding one. Pending owner review. */
+/** GEN-352: every provider was removed, so New session leads to adding one. Owner accepted 2026-12-22. */
 export const noProvider = defineFixture({ width: 680, render: () => <SetupFixture none /> })

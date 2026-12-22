@@ -9,12 +9,13 @@ import {
   XCircleIcon,
   XIcon
 } from '@/components/ui/icons'
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { WindowControlsInset } from '@/components/app-shell/window-controls-inset'
 import { HammerheadArt } from '@/components/brand/hammerhead-art'
+import { OceanScene } from '@/components/brand/ocean-scene'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { CommandToCopy, RowError, SignInPageLink } from '@/components/settings/provider-parts'
-import { SettingsChoice, SettingsGroup, SettingsRow } from '@/components/settings/settings-rows'
+import { SettingsChoice } from '@/components/settings/settings-rows'
 import type { PaletteSetting, ThemeSetting } from '@/components/settings/settings-sections'
 import type { ChoiceView } from '@/components/settings/settings-view'
 import { Button } from '@/components/ui/button'
@@ -61,6 +62,7 @@ type OnboardingProps = {
 /**
  * The first run, before the app opens: a welcome, the agents on this Mac and a few basics, on the
  * same chrome and inset panel as the app so the move into it changes the content, not the window.
+ * The steps keep to the left; New session's ocean stays open beside them through all three (GEN-355).
  * Settings keeps every choice made here.
  */
 export function Onboarding({
@@ -77,15 +79,20 @@ export function Onboarding({
   const [finishing, setFinishing] = useState(false)
   const [finishError, setFinishError] = useState<string>()
   const index = onboardingSteps.indexOf(step)
+  const main = useRef<HTMLElement>(null)
+  const stepped = useRef(false)
   // A finishing error belongs to the step that tried; another step starts without it.
-  const back = () => {
+  const move = (to: OnboardingStep) => {
     setFinishError(undefined)
-    setStep(onboardingSteps[index - 1] ?? 'welcome')
+    stepped.current = true
+    setStep(to)
   }
-  const next = () => {
-    setFinishError(undefined)
-    setStep(onboardingSteps[index + 1] ?? 'basics')
-  }
+  const back = () => move(onboardingSteps[index - 1] ?? 'welcome')
+  const next = () => move(onboardingSteps[index + 1] ?? 'basics')
+  // The button that changed the step leaves with it, so focus goes to the new step's heading.
+  useEffect(() => {
+    if (stepped.current) main.current?.querySelector('h1')?.focus()
+  }, [step])
   const finish = async () => {
     if (finishing) return
     setFinishing(true)
@@ -101,8 +108,7 @@ export function Onboarding({
         <WindowControlsInset />
       </header>
       <div className="flex min-h-0 flex-1 px-2 pb-2">
-        <main className="surface-panel relative isolate flex min-w-0 flex-1 flex-col overflow-y-auto text-foreground">
-          <div aria-hidden="true" className="new-session-glow pointer-events-none absolute inset-0 -z-10" />
+        <main ref={main} className="surface-panel flex min-w-0 flex-1 overflow-hidden text-foreground">
           {step === 'welcome' ? (
             <WelcomeStep onStart={next} />
           ) : step === 'agents' ? (
@@ -124,43 +130,53 @@ export function Onboarding({
               onFinish={() => void finish()}
             />
           )}
+          <div aria-hidden="true" className="pointer-events-none min-w-0 flex-1">
+            <OceanScene moving fallback={<StillSea />} />
+          </div>
         </main>
       </div>
     </div>
   )
 }
 
+/** What stands beside the steps where the ocean cannot be drawn: the glow, and the hammerhead where it fits whole. */
+export function StillSea() {
+  return (
+    <div className="@container relative flex size-full items-center justify-center overflow-hidden">
+      {/* The glow fades out what it holds, so the hammerhead stands beside it. */}
+      <div className="new-session-glow absolute inset-0" />
+      <HammerheadArt size="hero" className="relative hidden @sm:block" />
+    </div>
+  )
+}
+
 function WelcomeStep({ onStart }: { onStart: () => void }) {
   return (
-    <div className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-center gap-8 px-6 py-12 text-center">
-      <HammerheadArt size="hero" className="-mb-2 max-w-full overflow-hidden" />
-      <div className="flex flex-col items-center gap-2">
-        <p className="text-sm text-muted-foreground">Welcome to</p>
-        <h1 className="text-title font-medium text-foreground">ByteBite Code</h1>
-        <p className="max-w-md text-sm text-muted-foreground">Direct your coding agents from one window.</p>
-      </div>
-      <div className="flex flex-col items-center gap-4">
-        <Button size="lg" onClick={onStart}>
-          Get started
-          <ArrowRightIcon />
-        </Button>
-        <StepDots step="welcome" />
-      </div>
-    </div>
+    <StepPage step="welcome" title="Welcome to ByteBite Code" description="Direct your coding agents from one window.">
+      <Button size="lg" className="w-fit" onClick={onStart}>
+        Get started
+        <ArrowRightIcon />
+      </Button>
+    </StepPage>
   )
 }
 
 /** Finishing could not be saved: the reason, in a row error's words and mark (GEN-245). */
 function FinishError({ error }: { error: string }) {
   return (
-    <p role="alert" className="flex items-start gap-1.5 px-4 text-xs text-foreground">
+    <p role="alert" className="flex items-start gap-1.5 text-xs text-foreground">
       <ExclamationMarkCircleIcon className="mt-px size-3.5 shrink-0 text-destructive" />
       Could not save that setup is finished. {error}
     </p>
   )
 }
 
-/** The page of a step after the welcome: its heading, its content and the way back and on. */
+const stepName: Record<OnboardingStep, string> = { welcome: 'Welcome', agents: 'Agents', basics: 'Basics' }
+
+/**
+ * One step: where the first run stands, the step's heading and content, and the way back and on.
+ * Only the content scrolls, so the way on stays in reach in a small window.
+ */
 function StepPage({
   step,
   title,
@@ -173,23 +189,40 @@ function StepPage({
   title: string
   description: string
   children: ReactNode
-  actions: ReactNode
+  actions?: ReactNode
   /** Why the last way on failed, above the way back and on. */
   notice?: ReactNode
 }) {
   return (
-    <div className="mx-auto flex w-full max-w-xl flex-1 flex-col justify-center gap-6 px-6 py-12">
-      <div className="flex flex-col gap-1 px-4">
-        <h1 className="text-title font-medium text-foreground">{title}</h1>
-        <p className="text-sm text-muted-foreground">{description}</p>
+    <div className="flex w-full max-w-lg min-w-0 shrink-0 flex-col gap-4 py-8">
+      <ol aria-label="Setup steps" className="flex gap-4 px-8 text-xs">
+        {onboardingSteps.map((candidate) => (
+          <li
+            key={candidate}
+            aria-current={candidate === step ? 'step' : undefined}
+            className={candidate === step ? 'font-medium text-foreground' : 'text-muted-foreground'}
+          >
+            {stepName[candidate]}
+          </li>
+        ))}
+      </ol>
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-8">
+        <div className="my-auto flex flex-col gap-6 py-2">
+          <div className="flex flex-col gap-1">
+            <h1
+              tabIndex={-1}
+              // ui-check-ignore bare-outline-none: only a step change focuses the heading, to announce the step
+              className="text-title font-medium text-balance text-foreground outline-none"
+            >
+              {title}
+            </h1>
+            <p className="text-sm text-muted-foreground">{description}</p>
+          </div>
+          {children}
+        </div>
       </div>
-      <div className="flex flex-col gap-6">{children}</div>
-      {notice}
-      <footer className="flex items-center gap-2 px-4 pt-2">
-        <StepDots step={step} />
-        <div className="flex-1" />
-        {actions}
-      </footer>
+      {notice ? <div className="px-8">{notice}</div> : null}
+      {actions ? <footer className="flex items-center justify-between gap-2 px-8">{actions}</footer> : null}
     </div>
   )
 }
@@ -211,6 +244,7 @@ function AgentsStep({
 }) {
   const checking = agents.some((agent) => agent.status === 'checking')
   const ready = agents.some(agentCanStart)
+  const missing = agents.filter((agent) => agent.status === 'missing')
   // A refused action explains itself on its own agent until the next try.
   const [refusals, setRefusals] = useState<Record<string, string | undefined>>({})
   const [busy, setBusy] = useState<string>()
@@ -241,7 +275,7 @@ function AgentsStep({
     <StepPage
       step="agents"
       title="Set up your agents"
-      description="One ready agent is enough to start. Remove the ones you do not use: nothing is uninstalled, and you can add them back."
+      description="One ready agent is enough to start. Removing one uninstalls nothing."
       actions={
         <>
           <Button variant="ghost" onClick={onBack}>
@@ -264,7 +298,7 @@ function AgentsStep({
       </p>
       <section ref={list} aria-label="Agents" tabIndex={-1} className="focus-ring flex flex-col gap-3 rounded-lg">
         {agents.length ? (
-          <ul className="surface-inset flex flex-col py-1">
+          <ul className="surface-card flex flex-col py-1">
             {agents.map((agent) => (
               <AgentRow
                 key={agent.id}
@@ -278,47 +312,44 @@ function AgentsStep({
             ))}
           </ul>
         ) : (
-          <p className="surface-inset px-4 py-3 text-xs text-muted-foreground">
+          <p className="surface-card px-4 py-3 text-xs text-muted-foreground">
             No agents in your list. Add one below, or continue and add it later.
           </p>
         )}
-        <div className="flex items-center gap-3 px-4">
-          <Button variant="outline" size="sm" onClick={onCheckAgain} disabled={checking || !agents.length}>
+        {missing.length ? (
+          <p className="text-xs text-muted-foreground">
+            {missing.some((agent) => agent.command)
+              ? 'Install from the guide, or run the command in a terminal. '
+              : 'Install from the guide. '}
+            Agents are checked again when you come back.
+          </p>
+        ) : null}
+        <div className="flex flex-wrap items-center gap-1">
+          <Button variant="ghost" size="xs" onClick={onCheckAgain} disabled={checking || !agents.length}>
             {checking ? <PendingIcon /> : <ArrowRotateCwIcon />}
             Check again
           </Button>
-          <p className="text-xs text-muted-foreground">Checking never sends a message to a model. You can change this later in Settings → Providers.</p>
+          {removed.length ? (
+            <section aria-label="Removed agents" className="flex flex-wrap gap-1">
+              {removed.map((agent) => (
+                <Button
+                  key={agent.id}
+                  variant="ghost"
+                  size="xs"
+                  aria-label={`Add ${agent.provider.name}`}
+                  title={agent.maker}
+                  disabled={busy === agent.id}
+                  onClick={() => void move(agent.id, actions.onAdd, `${agent.provider.name} added to your list`)}
+                >
+                  <PlusIcon />
+                  {agent.provider.name}
+                </Button>
+              ))}
+            </section>
+          ) : null}
         </div>
+        {removed.map((agent) => (refusals[agent.id] ? <RowError key={agent.id}>{refusals[agent.id]}</RowError> : null))}
       </section>
-      {removed.length ? (
-        <section aria-label="Removed agents" className="flex flex-col gap-2">
-          <h2 className="px-4 text-row font-medium text-foreground">Not in your list</h2>
-          <ul className="surface-inset flex flex-col py-1">
-            {removed.map((agent) => (
-              <li key={agent.id} className="flex flex-col gap-2 px-4 py-2">
-                <div className="flex items-center gap-3">
-                  <ProviderMark provider={agent.provider} className="text-muted-foreground" />
-                  <div className="flex min-w-0 flex-1 flex-col">
-                    <span className="text-row text-foreground">{agent.provider.name}</span>
-                    <span className="text-xs text-muted-foreground">{agent.maker}</span>
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="xs"
-                    aria-label={`Add ${agent.provider.name}`}
-                    disabled={busy === agent.id}
-                    onClick={() => void move(agent.id, actions.onAdd, `${agent.provider.name} added to your list`)}
-                  >
-                    <PlusIcon />
-                    Add
-                  </Button>
-                </div>
-                {refusals[agent.id] ? <RowError>{refusals[agent.id]}</RowError> : null}
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
     </StepPage>
   )
 }
@@ -355,39 +386,47 @@ function AgentRow({
   const modelsListed = agent.provider.mark === 'opencode' && agent.status === 'ready'
   const Icon = signIn?.running ? null : status.icon
   const error = refusal ?? (signIn && !signIn.running ? (signIn.error ?? `${name} sign-in did not finish.`) : undefined)
-  const detail = signIn?.running
-    ? 'Finish in your browser.'
-    : agent.status === 'checking'
-      ? 'Looking for it on this computer'
-      : agent.status === 'signed-out'
-        ? 'Installed. Sign in with your own account to use it.'
-        : agent.status === 'missing'
-          ? 'Install it to use it here. It is checked again when you come back to this window.'
-          : (agent.reason ?? (agent.version ? `Version ${agent.version}` : undefined))
+  // Only what the status and its action leave unsaid: why it cannot start, or what still limits it.
+  const detail = modelsListed
+    ? openCodeCatalog.detail
+    : !signIn?.running && ['unsupported', 'incompatible', 'failed'].includes(agent.status)
+      ? agent.reason
+      : undefined
   return (
-    // The command sits in the text column, so it lines up with the name above it.
-    <li className="flex items-start gap-3 px-4 py-3">
-      <ProviderMark provider={agent.provider} className="pt-0.5 text-foreground" />
-      <div className="flex min-w-0 flex-1 flex-col gap-2">
-        <div className="flex items-start gap-3">
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="text-row text-foreground">{name}</span>
-            {detail ? <span className="text-xs text-muted-foreground">{detail}</span> : null}
-            {modelsListed ? <span className="text-xs text-muted-foreground">{openCodeCatalog.detail}</span> : null}
-          </div>
-          <span
-            role="status"
-            aria-atomic="true"
-            className={cn(
-              'flex min-h-control-xs shrink-0 items-center gap-1.5 text-xs',
-              signIn?.running ? 'text-muted-foreground' : status.className
-            )}
-          >
-            {Icon ? <Icon className="size-3.5" /> : <PendingIcon className="size-3.5" />}
-            <span className="sr-only">{name}: </span>
-            {signIn?.running ? 'Signing in…' : modelsListed ? openCodeCatalog.label : agentStatusLabel[agent.status]}
-          </span>
-          {signIn?.running ? null : (
+    <li className="flex flex-col gap-2 px-4 py-2">
+      <div className="flex min-h-control-md items-center gap-3">
+        <ProviderMark provider={agent.provider} className="text-foreground" />
+        <span className="min-w-0 flex-1 truncate text-row text-foreground">{name}</span>
+        <span
+          role="status"
+          aria-atomic="true"
+          className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
+        >
+          {Icon ? <Icon className={cn('size-3.5', status.className)} /> : <PendingIcon className="size-3.5" />}
+          <span className="sr-only">{name}: </span>
+          {signIn?.running
+            ? 'Finish in your browser'
+            : modelsListed
+              ? openCodeCatalog.label
+              : agentStatusLabel[agent.status]}
+        </span>
+        {signIn?.running ? (
+          <Button variant="outline" size="xs" aria-label={`Cancel ${name} sign-in`} onClick={onCancelSignIn}>
+            Cancel
+          </Button>
+        ) : agent.status === 'signed-out' || agent.signInRejected ? (
+          <Button variant="outline" size="xs" disabled={busy} onClick={onSignIn}>
+            {error ? 'Try again' : 'Sign in'}
+          </Button>
+        ) : agent.installGuide ? (
+          <Button asChild variant="outline" size="xs">
+            <a href={agent.installGuide} aria-label={`Install guide for ${name}`} target="_blank" rel="noreferrer">
+              Install
+              <ExternalLinkIcon />
+            </a>
+          </Button>
+        ) : null}
+        {signIn?.running ? null : (
           <IconButton
             size="xs"
             label={`Remove ${name}`}
@@ -398,30 +437,16 @@ function AgentRow({
           >
             <XIcon />
           </IconButton>
-          )}
-        </div>
-        {agent.command ? <CommandToCopy command={agent.command} label={`Copy the ${name} command`} /> : null}
-        {error ? <RowError>{error}</RowError> : null}
-        {signIn?.running ? (
-          <span className="flex flex-wrap items-center gap-3 text-xs">
-            <SignInPageLink url={signIn.url} />
-            <Button variant="outline" size="xs" onClick={onCancelSignIn}>
-              Cancel sign-in
-            </Button>
-          </span>
-        ) : agent.status === 'signed-out' || agent.signInRejected ? (
-          <Button variant="outline" size="xs" className="w-fit" disabled={busy} onClick={onSignIn}>
-            {error ? 'Try again' : 'Sign in'}
-          </Button>
-        ) : agent.installGuide ? (
-          <Button asChild variant="outline" size="xs" className="w-fit">
-            <a href={agent.installGuide} aria-label={`Install guide for ${name}`} target="_blank" rel="noreferrer">
-              Install guide
-              <ExternalLinkIcon />
-            </a>
-          </Button>
-        ) : null}
+        )}
       </div>
+      {detail ? <p className="text-xs text-muted-foreground">{detail}</p> : null}
+      {signIn?.running && signIn.url ? (
+        <div className="text-xs">
+          <SignInPageLink url={signIn.url} />
+        </div>
+      ) : null}
+      {agent.command ? <CommandToCopy command={agent.command} label={`Copy the ${name} command`} /> : null}
+      {error ? <RowError>{error}</RowError> : null}
     </li>
   )
 }
@@ -463,7 +488,7 @@ function BasicsStep({
       step="basics"
       notice={notice}
       title="Make it yours"
-      description="A few basics to start with. Everything here stays in Settings."
+      description="You can change all of this later in Settings."
       actions={
         <>
           <Button variant="ghost" onClick={onBack}>
@@ -476,52 +501,41 @@ function BasicsStep({
         </>
       }
     >
-      <SettingsGroup title="Appearance">
-        <SettingsRow label="Theme">
+      <div className="surface-card flex flex-col py-1">
+        <BasicRow label="Theme">
           <SettingsChoice
             label="Theme"
             value={value.theme}
             choices={themeChoices}
             onValueChange={(theme) => onValueChange({ ...value, theme })}
           />
-        </SettingsRow>
-        <SettingsRow label="Color theme" description="Tints the neutral surfaces, in light and in dark.">
+        </BasicRow>
+        <BasicRow label="Color theme">
           <SettingsChoice
             label="Color theme"
             value={value.palette}
             choices={paletteChoices}
             onValueChange={(palette) => onValueChange({ ...value, palette })}
           />
-        </SettingsRow>
-      </SettingsGroup>
-      <SettingsGroup title="Editor">
-        <SettingsRow label="Preferred editor" description="Used when opening workspace files in an editor.">
+        </BasicRow>
+        <BasicRow label="Preferred editor">
           <SettingsChoice
             label="Preferred editor"
             value={value.editor}
             choices={editorChoices}
             onValueChange={(editor) => onValueChange({ ...value, editor })}
           />
-        </SettingsRow>
-      </SettingsGroup>
+        </BasicRow>
+      </div>
     </StepPage>
   )
 }
 
-/** Where the first run stands: one dot per step, the current one in the text color. */
-function StepDots({ step }: { step: OnboardingStep }) {
-  const index = onboardingSteps.indexOf(step)
+function BasicRow({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div role="img" aria-label={`Step ${index + 1} of ${onboardingSteps.length}`} className="flex items-center gap-1.5">
-      {onboardingSteps.map((candidate, position) => (
-        <span
-          key={candidate}
-          className={cn(
-            'size-1.5 rounded-full transition-colors',
-            position === index ? 'bg-foreground' : 'bg-muted-foreground/40'
-          )}
-        />
-      ))}
+    <div className="flex min-h-12 items-center gap-4 px-4 py-2">
+      <span className="flex-1 text-row text-foreground">{label}</span>
+      {children}
     </div>
   )
 }

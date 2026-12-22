@@ -1970,4 +1970,15 @@ Use Akıntı, option 2 (high contrast), in place of the Solid icon from D-57.
 The hammerhead turns toward the viewer under broken surface light. The bright
 head and fins keep the animal legible at Dock size. The fine character texture
 echoes the ocean in New session. This choice covers the icon artwork only.
-The First run sketch and the ocean scene keep their own drawing system.
+The Turn sketch and the ocean scene keep their own drawing system.
+
+## D-88: The first run opens beside the ocean scene
+
+Status: accepted
+
+2026-12-22 · Owner, [GEN-355](https://linear.app/gencberke/issue/GEN-355).
+The first run shows New session's ocean scene (D-68) in place of the still
+hammerhead. Of two layouts drawn at `0c951e25`, the owner chose B: the steps in
+a column on the left, the ocean open on the right through all of them. The
+[surface](design/surfaces.md#first-run) holds the details. This chooses the
+layout; the built screens still wait for the owner's review.

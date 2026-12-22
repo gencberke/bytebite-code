@@ -370,9 +370,9 @@ test('the first run signs in, removes and adds an agent in place, and a refusal 
     try {
       await ui.act(async () => button(list(), 'Sign in')!.click())
       await ui.rerender(render([{ ...signedOut, signIn: { running: true, url: null, error: null } }]))
-      assert.match(list().textContent!, /Signing in…/)
+      assert.match(list().textContent!, /Finish in your browser/)
       assert.equal(remove(), null, 'a running sign-in is cancelled first')
-      await ui.act(async () => button(list(), 'Cancel sign-in')!.click())
+      await ui.act(async () => button(list(), 'Cancel')!.click())
 
       // The provider refused the saved account: the way on is the same Sign in, not only another check.
       await ui.rerender(render([{ ...signedOut, status: 'failed', signInRejected: true }]))
@@ -453,7 +453,10 @@ test('the first run continues once an agent is ready and says when finishing was
       // Another step starts without the error of the step that tried (Gemini review, 2026-12-05).
       await ui.act(async () => button(document, 'Back')!.click())
       assert.equal(document.querySelector('[role="alert"]'), null)
+      // The button that was pressed left with its step; focus moves to the new step's heading.
+      assert.equal(document.activeElement?.textContent, 'Set up your agents')
       await ui.act(async () => button(document, 'Continue')!.click())
+      assert.equal(document.activeElement?.textContent, 'Make it yours')
       result = undefined
       await ui.act(async () => button(document, 'Start using ByteBite Code')!.click())
       await ui.act(frame)

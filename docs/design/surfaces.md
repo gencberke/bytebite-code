@@ -69,34 +69,37 @@ Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberk
 ## First run
 
 An empty store opens the first run before the app, on the app's own chrome and
-inset panel with the launch glow, so moving into the app changes the content
-and not the window. Three steps, with dots for where it stands and Back on the
-later two: a welcome with the hammerhead and Get started; the agents on this
-Mac, each with its check (Ready, Not installed, Not signed in, Needs an update,
-Check failed), its version or reason and, when it cannot start, the terminal
-command to install, sign in or update with a Copy button, plus Check again;
-then Theme, Color theme and the preferred editor. One ready agent enables
-Continue; with none, the step offers Continue without an agent. Every choice
-saves at once and stays in Settings. Finishing records the first run in the
-settings store and opens the New session canvas; it never shows again. The
-owner approved the design on 2026-11-21
-([GEN-82](https://linear.app/gencberke/issue/GEN-82)).
+inset panel. The steps keep to a column on the left and New session's ocean
+scene stays open on the right through all of them, moving under the Motion
+setting. Without WebGL 2 the glow stands there, with the still hammerhead where
+it fits whole. The
+owner chose this layout on 2026-12-22 (B, from the pictures at `0c951e25`,
+[GEN-355](https://linear.app/gencberke/issue/GEN-355)); the built screens are
+pending owner review. It replaces the centered design of
+[GEN-82](https://linear.app/gencberke/issue/GEN-82).
 
-Accepted by the owner on 2026-12-05 ([GEN-245](https://linear.app/gencberke/issue/GEN-245)):
-Continue stays enabled while other agents are still checking once one is
-ready. The
-window leaves the first run only once finishing is saved; a failed save stays on
-the step with its reason in a row error's line and the same button tries again
-(`onboarding/onboarding:basicsSaveFailed`). The editor row reads Preferred
-editor, as its control does.
+The three steps are named on top, the current one marked: Welcome with Get
+started; Agents; and Basics with Theme, Color theme and Preferred
+editor. A step change moves focus to the new step's heading. Only the step's content scrolls, so Back and the way on stay in reach in the
+smallest window.
 
-Pending owner review ([GEN-352](https://linear.app/gencberke/issue/GEN-352),
-2026-12-22): the agents step sets agents up in place. A signed-out agent signs
-in from its row, which replaces Open Settings; a missing one shows its install
-command and guide. Each row can be removed, and removed agents wait under "Not
-in your list" with Add, so removal needs no confirmation here. Status words are
-the ones Settings uses (`onboarding/onboarding:agentsSigningInHere`,
-`agentsAllRemoved`).
+The agents step gives each agent one line in one card: its mark, its status in
+the words Settings uses, the one action it needs (Sign in, Cancel, Try again, or
+Install, which opens the maker's guide) and Remove. A line grows only for what
+needs the user: the install or update command with Copy, the sign-in page, or
+the reason a check or sign-in failed. While one is not installed, a line under
+the card says how to install it and that coming back checks again. Check again sits under the card, with a
++ button for each removed agent, so removal needs no confirmation
+([GEN-352](https://linear.app/gencberke/issue/GEN-352), accepted 2026-12-22).
+One ready agent enables Continue, also while others are still checking; with
+none, the step offers Continue without an agent.
+
+Every choice saves at once and stays in Settings. Finishing records the first
+run in the settings store and opens the New session canvas; it never shows
+again. The window leaves the first run only once finishing is saved; a failed
+save stays on the step with its reason in a row error's line and the same button
+tries again (`onboarding/onboarding:basicsSaveFailed`,
+[GEN-245](https://linear.app/gencberke/issue/GEN-245)).
 
 ## Conversation and Requests
 
@@ -440,7 +443,7 @@ expand the implementation scope above.
   Manual"), and Full access adds a caution in the warning text color.
   A row's Sign in the engine refuses shows its reason on the row, as a failed
   sign-in does (`settings/provider-management:signInRefused`).
-  Pending owner review (GEN-352, 2026-12-22): Add provider replaces Add account.
+  Accepted by the owner on 2026-12-22 (GEN-352): Add provider replaces Add account.
   It opens one window that goes from choosing a provider, through naming another
   account, to a setup step that follows the command-line tool and the account
   until it is ready (`addProvider`, `addAccount`, `setupMissing` to

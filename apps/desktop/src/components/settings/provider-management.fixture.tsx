@@ -97,11 +97,11 @@ const namedInput = {
   command: '',
   configDirectory: '/Users/example/.codex-work'
 }
-/** GEN-352: with two providers taken out, they lead the choice and say who makes them. Pending owner review. */
+/** GEN-352: with two providers taken out, they lead the choice and say who makes them. Owner accepted 2026-12-22. */
 export const addProvider = defineFixture({
   render: () => adding({ kind: 'choose' }, providerEntries.slice(0, 2), removedEntries)
 })
-/** GEN-352: every provider is in the list; Codex and Claude Code can still gain an account. Pending owner review. */
+/** GEN-352: every provider is in the list; Codex and Claude Code can still gain an account. Owner accepted 2026-12-22. */
 export const addProviderAllListed = defineFixture({ render: () => adding({ kind: 'choose' }) })
 export const addAccount = defineFixture({ render: () => adding({ kind: 'account', provider: 'Codex' }) })
 /** GEN-223: a Claude account can name its email; paths wait under Advanced. */
@@ -139,7 +139,7 @@ export const signInFailed = defineFixture({
     ])
 })
 
-/** GEN-352: the last step of Add provider, in each state it can stand in. Pending owner review. */
+/** GEN-352: the last step of Add provider, in each state it can stand in. Owner accepted 2026-12-22. */
 const setup = (instance: ProviderEntryView, email?: string) =>
   adding({ kind: 'setup', find: () => true, email }, [instance])
 const codexUnready = { ...providerEntries[0]!, version: undefined, catalog: [] }
@@ -212,7 +212,7 @@ export const profileSaveFailed = defineFixture({
     />
   )
 })
-/** GEN-352: what stays and what stops, for a provider that can come back and an account that cannot. Pending owner review. */
+/** GEN-352: what stays and what stops, for a provider that can come back and an account that cannot. Owner accepted 2026-12-22. */
 export const removeProvider = defineFixture({
   render: () => (
     <RemoveProviderDialog
