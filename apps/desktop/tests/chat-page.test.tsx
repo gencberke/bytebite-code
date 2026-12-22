@@ -3,7 +3,7 @@ import test from 'node:test'
 import { JSDOM } from 'jsdom'
 import type { OpenedPage } from '../src/components/session-timeline/chat-page'
 
-test('a linked page is read only when opened, runs isolated and is released on close', async (t) => {
+test('a linked page runs isolated in the reply, expands in place and is released out of view', async (t) => {
   const dom = new JSDOM('<main></main>', { url: 'http://localhost/', pretendToBeVisual: true })
   const { window } = dom
   const saved = new Map<string, PropertyDescriptor | undefined>()
@@ -29,6 +29,29 @@ test('a linked page is read only when opened, runs isolated and is released on c
     const value = name === 'IS_REACT_ACT_ENVIRONMENT' ? true : Reflect.get(window, name)
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
   }
+  // The parts of the browser jsdom leaves out: what is in view, and a modal dialog.
+  let inView = (_near: boolean) => {}
+  class Observer {
+    constructor(notify: (entries: { isIntersecting: boolean }[]) => void) {
+      inView = (near) => notify([{ isIntersecting: near }])
+    }
+    observe() {}
+    disconnect() {}
+  }
+  saved.set('IntersectionObserver', undefined)
+  Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, value: Observer })
+  saved.set('localStorage', Object.getOwnPropertyDescriptor(globalThis, 'localStorage'))
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: window.localStorage })
+  window.localStorage.setItem('bytebite-code.starting-pages', '["out/froze.html"]')
+  Object.assign(window.HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) {
+      this.setAttribute('open', '')
+    },
+    close(this: HTMLDialogElement) {
+      this.removeAttribute('open')
+      this.dispatchEvent(new window.Event('close'))
+    }
+  })
   const React = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { ChatMarkdown } = await import('../src/components/session-timeline/chat-markdown')
@@ -68,7 +91,6 @@ test('a linked page is read only when opened, runs isolated and is released on c
         .find((button) => (button.getAttribute('aria-label') ?? button.textContent) === label)!
         .click()
     )
-  const open = () => press('Open preview of my page.html')
   const answer = (page: OpenedPage) => React.act(async () => reads.at(-1)!.answer(page))
   const link = '[**Layouts**](out/my%20page.html)'
 
@@ -83,56 +105,59 @@ test('a linked page is read only when opened, runs isolated and is released on c
     assert.ok(!card(), text)
   }
 
+  const near = (value: boolean) => React.act(async () => inView(value))
+  const frame = () => document.querySelector('iframe')
+  const starting = () => window.localStorage.getItem('bytebite-code.starting-pages')
   await render(link)
   await press('Open source of my page.html')
-  assert.deepEqual([sources, reads.length], [['out/my page.html'], 0], 'the source stays one click away')
-  await press('Open out/my page.html as a page')
-  await open()
+  assert.deepEqual([sources, reads.length], [['out/my page.html'], 0], 'nothing is read out of view')
+
+  await near(true)
   assert.deepEqual(
     reads.map(({ path }) => path),
-    ['out/my page.html'],
-    'a second click while reading asks for nothing more'
+    ['out/my page.html']
   )
   await answer({ kind: 'ready', url: 'page-preview://localhost/token' })
-  const frame = document.querySelector<HTMLIFrameElement>('[role="dialog"] iframe')!
-  assert.equal(frame.getAttribute('sandbox'), 'allow-scripts')
-  assert.equal(frame.getAttribute('src'), 'page-preview://localhost/token')
-  await React.act(async () => document.querySelector<HTMLElement>('[data-slot="dialog-close"]')!.click())
-  assert.ok(!document.querySelector('iframe'))
+  assert.equal(frame()!.getAttribute('sandbox'), 'allow-scripts')
+  assert.equal(frame()!.getAttribute('src'), 'page-preview://localhost/token')
+  assert.equal(starting(), '["out/froze.html","out/my page.html"]')
 
-  // Escape inside the frame arrives as a message, and only from the page that is open.
-  await open()
-  await answer({ kind: 'ready', url: 'page-preview://localhost/again' })
-  const escape = (source: Window) =>
+  // Expanding keeps the very same frame, so the page keeps what the reader did in it.
+  const running = frame()
+  await press('Open out/my page.html in a larger view')
+  assert.ok(card()!.querySelector('dialog[open]') && frame() === running)
+  await near(false)
+  assert.ok(frame() === running, 'an expanded page is in view wherever its reply is')
+  const escape = (source: unknown) =>
     React.act(async () =>
       window.dispatchEvent(
         new window.MessageEvent('message', { data: 'page-preview:escape', source: source as typeof window })
       )
     )
-  await escape(globalThis.window)
-  assert.ok(document.querySelector('iframe'))
-  await escape(document.querySelector('iframe')!.contentWindow!)
-  assert.ok(!document.querySelector('iframe'))
+  await escape(window)
+  assert.ok(card()!.querySelector('dialog[open]'), 'only the page itself can close its view')
+  await near(true)
+  await escape(running!.contentWindow)
+  assert.ok(!card()!.querySelector('dialog[open]') && frame() === running)
 
-  await open()
+  await near(false)
+  assert.ok(!frame(), 'out of view releases the page')
+  assert.equal(starting(), '["out/froze.html"]')
+  await near(true)
   await answer({ kind: 'missing' })
   assert.equal(card()!.querySelector('[role="status"]')!.textContent, 'File not found')
-  assert.ok(!document.querySelector('iframe'))
-
-  // Opening a second card while the first is still read shows only the second.
-  await render(link + '\n\n[Other](out/other.html)')
-  await press('Open preview of my page.html')
-  await React.act(async () => main.querySelector<HTMLElement>('[aria-label="Open preview of other.html"]')!.click())
-  await React.act(async () => reads.at(-2)!.answer({ kind: 'ready', url: 'page-preview://localhost/first' }))
-  assert.ok(!document.querySelector('iframe'))
-  await answer({ kind: 'ready', url: 'page-preview://localhost/second' })
-  assert.equal(document.querySelector('iframe')!.getAttribute('src'), 'page-preview://localhost/second')
-  await React.act(async () => document.querySelector<HTMLElement>('[data-slot="dialog-close"]')!.click())
-  await render(link)
+  await press('Retry my page.html')
+  assert.equal(reads.length, 3)
 
   // Leaving the reply before the read ends opens nothing.
-  await open()
   await render('Next reply')
   await answer({ kind: 'ready', url: 'page-preview://localhost/late' })
-  assert.ok(!document.querySelector('iframe'))
+  assert.ok(!frame())
+
+  // A page that was starting when the app last stopped waits for the reader.
+  await render('[Froze](out/froze.html)')
+  await near(true)
+  assert.equal(reads.length, 3)
+  await press('Run froze.html')
+  assert.equal(reads.at(-1)!.path, 'out/froze.html')
 })

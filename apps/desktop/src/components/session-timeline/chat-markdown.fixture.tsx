@@ -125,7 +125,7 @@ export const technicalReply = defineFixture({
   )
 })
 
-/** Proposed card for an HTML page the agent links (GEN-363). Open the first; the second is too large. */
+/** Proposed card for an HTML page the agent links (GEN-363): live in the reply, and one that is too large. */
 export const linkedPage = defineFixture({
   render: () => (
     <OpenFileContext.Provider value={{ destination: 'side-panel', open: () => {} }}>

@@ -26,7 +26,7 @@ const FORMAT: &str = " Prefer text or a table. Only when changing inputs or view
 // The desktop host opens linked pages only where its webview isolates them (visual-replies spec).
 const PAGES: &str = if cfg!(target_os = "macos") {
     " For a mockup or full page, link one self-contained workspace .html (under 1 MB, no network) \
-    alone in a paragraph; it opens in the app."
+    alone in a paragraph; it runs in the chat."
 } else {
     ""
 };

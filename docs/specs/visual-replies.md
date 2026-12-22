@@ -34,25 +34,25 @@ The assistant's Markdown is the saved version and the whole-reply copy source. N
 ### Linked pages
 
 A paragraph in a settled reply that contains only a link to a workspace `.html`
-or `.htm` file becomes a card. The link and **Open preview** open the page.
-**Open source** uses the reader's
+or `.htm` file shows that page live in the reply, without a click. The link and
+**Expand** show it over the window. **Open source** uses the reader's
 [file destination](workspace-files.md#file-links-in-the-conversation). Links
 inside a sentence, with a line number or to a website are unchanged.
 
-Opening reads the file once through the confined workspace reader and runs it
-in a large window. Inline JavaScript and CSS work, as do `data:` images and
-fonts. Escape closes the window, also from inside the page unless the page uses
-the key itself. Closing the window removes the page and stops everything it was running.
-Opening again reads the current file and starts from its initial state. The
-page is not kept in history, and no provider request is involved. A missing
-file, one over the reader's 1 MiB or 20,000 line limit and any other failure
-are named on the card.
+Expanding and closing keep the same running page, with whatever the reader did
+in it. Escape closes the larger view, also from inside the page unless the page
+uses the key itself. Inline JavaScript and CSS work, as do `data:` images and
+fonts. The page has a fixed height in the reply and scrolls inside it, so
+loading never moves the text around it.
 
 The owner's condition is that this stays cheap in performance, resource use
-and model quota ([D-92](../decisions.md#d-92-open-linked-html-pages-in-an-isolated-window)).
-Nothing is read or run before the click, so a page cannot work in the
-background while the reader scrolls. One page is open at a time; the last one
-asked for wins.
+and model quota ([D-92](../decisions.md#d-92-run-linked-html-pages-in-the-reply)).
+A page is read once, through the confined workspace reader, when it comes within
+one screen of view. Further away it is removed with everything it was running,
+and returning reads the current file and starts it again. No provider request is
+involved and the page is not kept in history. A missing file, one over the
+reader's 1 MiB or 20,000 line limit and any other failure are named on the card
+with **Retry**.
 
 The agent is told once, in its introduction, to link a self-contained page
 alone in a paragraph and to say when the chat cannot show something.
@@ -77,8 +77,10 @@ commands, to every frame, and Tauri treats a registered scheme as local. Linux
 has not been exercised. Elsewhere the file link stays. Recheck these facts with
 the `html-page` native case when upgrading Tauri, wry or the supported macOS.
 
-A page shares the webview's process. One that never yields can freeze the
-window; it does not run again after a restart until the reader opens it.
+A page shares the webview's thread, so one that never yields freezes the window.
+The app notes a page before it runs and clears the note once the window still
+answers a second later. A page still noted at the next start does not run until
+the reader chooses **Run**, so a restart always recovers.
 
 The rest of this section covers fences in the reply. Never execute their code, follow links or use the network to render a visual. Parse a bounded fragment as data and construct only known elements with application-controlled attributes. Preserve source if a renderer is unavailable, over budget or cannot interpret its input. User messages, file previews, plans and tool logs do not create active visual replies. Preserve the [history and streaming contract](paged-history-contract.md).
 
@@ -129,7 +131,8 @@ T3 Code at `469edb64a7` (ahead of the historical inventory pin) documents the di
 
 Exercise a streamed reply, re-open the saved result, use a control, copy the original and quote into an existing draft. Verify no new provider turn. Test plain HTML and malformed and hostile fragments, and compare ordinary answer rendering and bundle size.
 
-For linked pages run `pnpm test:native --ui-parity --case html-page`. It opens a
-working page three times, checks that closing stops it, and runs a page that
+For linked pages run `pnpm test:native --ui-parity --case html-page`. It checks
+that a page runs in view, keeps its state when expanded, stops once far away and
+runs again on return, and opens a page that
 tries each forbidden route against local TCP and UDP listeners. DNS prefetching
 is confirmed through WebKit's setting, not observed on the wire.

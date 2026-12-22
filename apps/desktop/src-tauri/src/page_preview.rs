@@ -10,9 +10,12 @@
 
 use bytebite_code_contracts::{PagePreview, ReadWorkspaceFileRequest, WorkspaceFileContent};
 use bytebite_code_engine::Engine;
-use std::sync::{
-    Mutex,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    collections::VecDeque,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use tauri::State;
 
@@ -30,29 +33,34 @@ const ESCAPE: &str = "<script>addEventListener('keydown',(event)=>{\
     if(event.key==='Escape'&&!event.defaultPrevented)parent.postMessage('page-preview:escape','*')\
     })</script>";
 
-/// The page read last, until its frame asks for it. It is handed out once.
+/// Pages wait here only between their read and their frame's request.
+const WAITING: usize = 8;
+
+/// Each page is handed out once.
 #[derive(Default)]
 pub(crate) struct PagePreviews {
     /// The webview confirmed that it opens no connections outside the content policy.
     sealed: AtomicBool,
-    offered: Mutex<Option<(String, String)>>,
-    /// Reads finish in the order they were asked for, so an older one never replaces a newer page.
-    reading: tokio::sync::Mutex<()>,
+    offered: Mutex<VecDeque<(String, String)>>,
 }
 
 impl PagePreviews {
     fn offer(&self, page: String) -> String {
         let token = uuid::Uuid::new_v4().to_string();
-        *self.offered.lock().expect("page preview lock") = Some((token.clone(), page));
+        let mut offered = self.offered.lock().expect("page preview lock");
+        // A frame that left before asking for its page must not keep it.
+        if offered.len() == WAITING {
+            offered.pop_front();
+        }
+        offered.push_back((token.clone(), page));
         token
     }
 
     #[cfg(target_os = "macos")]
     fn take(&self, token: &str) -> Option<String> {
         let mut offered = self.offered.lock().expect("page preview lock");
-        offered
-            .take_if(|(expected, _)| expected == token)
-            .map(|(_, page)| page)
+        let index = offered.iter().position(|(expected, _)| expected == token)?;
+        offered.remove(index).map(|(_, page)| page)
     }
 }
 
@@ -156,7 +164,6 @@ pub(crate) async fn open_page_preview(
     if !previews.sealed.load(Ordering::Relaxed) || !names_page(&path) {
         return Ok(PagePreview::Unavailable);
     }
-    let _turn = previews.reading.lock().await;
     let mut page = String::new();
     let mut cursor = None;
     loop {

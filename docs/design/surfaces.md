@@ -146,8 +146,8 @@ tries again (`onboarding/onboarding:basicsSaveFailed`,
 [Visual replies](../specs/visual-replies.md) use the conversation width and
 the code inset with its source and copy controls. A diagram opens on click.
 A visual has local inputs and a larger view. A [linked page](../specs/visual-replies.md#linked-pages)
-is a card on the same inset whose **Open preview** fills the window (`linkedPage`,
-provisional for [GEN-363](https://linear.app/gencberke/issue/GEN-363)). Tables stay on the canvas with
+runs on the same inset at a fixed height, and **Expand** fills the window with it
+(`linkedPage`, provisional for [GEN-363](https://linear.app/gencberke/issue/GEN-363)). Tables stay on the canvas with
 Expand visible. Reveal Markdown and CSV on hover or keyboard focus. Keep
 them visible on touch devices and in the expanded table. Quote appears over selected answer text. The
 `visualReply` and `technicalReply` examples in `chat-markdown.fixture.tsx`

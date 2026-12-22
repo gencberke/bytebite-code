@@ -14,7 +14,7 @@ export const OpenFileContext = createContext<
 export const fileDestinations = {
   'side-panel': 'in the side panel',
   editor: 'in your editor',
-  preview: 'as a page'
+  preview: 'in a larger view'
 }
 
 const urlScheme = /^[a-z][a-z0-9+.-]*:/i

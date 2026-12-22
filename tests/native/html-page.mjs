@@ -7,17 +7,16 @@ import { join } from 'node:path'
 import { jsonLines, until } from './codex-app.mjs'
 
 const reply = [
-  'I compared the layouts with the same sample data.',
-  '',
-  '[Working page](out/my%20page.html)',
-  '',
-  'The next page tries to leave its frame.',
-  '',
   '[Escaping page](out/escape.html)',
   '',
   '[Oversized page](out/large.html)',
   '',
   '[Missing page](out/missing.html)',
+  '',
+  ...Array.from({ length: 80 }, (_, index) => `Note ${index + 1} keeps the pages more than a screen apart.\n`),
+  'I compared the layouts with the same sample data.',
+  '',
+  '[Working page](out/my%20page.html)',
   '',
   'End of the pages.'
 ].join('\n')
@@ -100,6 +99,18 @@ export async function htmlPage(app, shot) {
       writeFile(join(app.workspace, 'out/escape.html'), escaping(origin, datagrams.address().port)),
       writeFile(join(app.workspace, 'out/large.html'), '<p>x</p>'.repeat(200_000))
     ])
+    await browser.execute(() => {
+      window.pageMessages = []
+      addEventListener('message', (event) => {
+        if (event.data?.kind) window.pageMessages.push({ ...event.data, origin: event.origin, at: performance.now() })
+      })
+    })
+    const messages = (kind) =>
+      browser.execute((kind) => window.pageMessages.filter((message) => message.kind === kind), kind)
+    const forget = () =>
+      browser.execute(() => {
+        window.pageMessages = []
+      })
     await app.send('Show the layouts as a page.')
     await until(
       async () =>
@@ -108,57 +119,41 @@ export async function htmlPage(app, shot) {
     )
     await app.gate('continue')
     await until(async () => (await app.state()) === 'completed', 'reply settled')
-    const cards = '[data-slot="chat-page"]'
-    await until(async () => (await browser.$$(cards).length) === 4, 'every linked page has a card')
-    assert.equal(await browser.$('iframe').isExisting(), false, 'nothing opens by itself')
-    await shot(app, 'page-cards')
-    await browser.execute(() => {
-      window.pageMessages = []
-      addEventListener('message', (event) => {
-        if (event.data?.kind) window.pageMessages.push({ ...event.data, origin: event.origin, at: performance.now() })
-      })
-    })
-    const messages = () => browser.execute(() => window.pageMessages)
-    const click = (index) =>
-      browser.execute(
-        (cards, index) => {
-          window.pageMessages = []
-          window.pageOpenedAt = performance.now()
-          document.querySelectorAll(cards)[index].querySelector('[data-slot="chat-file-link"]').click()
-        },
-        cards,
-        index
-      )
-    const close = async () => {
-      await browser.$('[role="dialog"] [data-slot="dialog-close"]').click()
-      await browser.$('iframe').waitForExist({ reverse: true })
-    }
 
-    const opened = []
-    for (let round = 0; round < 3; round++) {
-      await click(0)
-      await until(async () => (await messages()).some(({ kind }) => kind === 'changed'), 'the page runs its own code')
-      const [ready] = await messages()
-      assert.deepEqual([ready.shown, ready.title, ready.origin], ['A', 'Layouts · çğış', 'null'])
-      opened.push(Math.round(ready.at - (await browser.execute(() => window.pageOpenedAt))))
-      if (!round) await shot(app, 'page-open', { keepFocus: true })
-      if (round) await close()
-      else {
-        await browser.execute(() => document.querySelector('iframe').contentWindow.postMessage('escape', '*'))
-        await browser.$('iframe').waitForExist({ reverse: true })
-      }
-      const count = (await messages()).length
-      await browser.pause(300)
-      assert.equal((await messages()).length, count, 'closing stops the page')
-    }
-    app.result.pageBytes = Buffer.byteLength(working)
-    app.result.pageOpenMs = opened
+    // The reader is at the end of the reply: only the page there runs, without a click.
+    await until(async () => (await messages('changed')).length === 1, 'the page in view runs its own code')
+    const [ready] = await messages('ready')
+    assert.deepEqual([ready.shown, ready.title, ready.origin], ['A', 'Layouts · çğış', 'null'])
+    assert.deepEqual([(await messages('escape')).length, connections], [0, 0], 'a page far from view does not run')
+    await shot(app, 'page-in-reply')
 
-    const before = await browser.getUrl()
-    await click(1)
-    await until(async () => (await messages()).some(({ kind }) => kind === 'escape'), 'the escaping page reported')
-    const { outcome } = (await messages()).find(({ kind }) => kind === 'escape')
+    // Expanding shows the same running page: a reload would announce itself and return to layout A.
+    const expanded = 'dialog[open] iframe'
+    await browser.$('[aria-label="Expand my page.html"]').click()
+    await browser.$(expanded).waitForDisplayed()
+    await browser.pause(300)
+    const larger = await browser.execute(() => document.querySelector('dialog[open]').getBoundingClientRect().width)
+    assert.ok(larger > (await browser.execute(() => innerWidth)) - 40, 'the page fills the window')
+    await shot(app, 'page-expanded', { keepFocus: true })
+    await browser.execute(() => document.querySelector('iframe').contentWindow.postMessage('escape', '*'))
+    await browser.$(expanded).waitForExist({ reverse: true })
+    assert.equal((await messages('ready')).length, 1, 'expanding and closing never reload the page')
+    assert.equal((await messages('alive')).at(-1).shown, 'B')
+
+    const show = (name) =>
+      browser.execute((name) => {
+        const link = [...document.querySelectorAll('[data-slot="chat-page"]')].find((card) =>
+          card.textContent.includes(name)
+        )
+        window.pageShownAt = performance.now()
+        link.scrollIntoView({ block: 'center', behavior: 'instant' })
+      }, name)
+    await show('Escaping page')
+    await until(async () => (await messages('escape')).length === 1, 'the escaping page reported')
+    const [{ outcome }] = await messages('escape')
+    await forget()
     await browser.pause(1000)
+    assert.equal((await messages('alive')).length, 0, 'the page left behind stopped')
     app.result.escape = { ...outcome, connections, packets }
     assert.deepEqual(outcome, {
       commandKeys: '',
@@ -173,31 +168,42 @@ export async function htmlPage(app, shot) {
       peerConnection: 'refused'
     })
     assert.deepEqual([visits, connections, packets], [[], 0, 0], 'nothing left the page')
-    assert.equal(await browser.getUrl(), before)
-    await close()
     await fetch(origin + '/control')
     assert.deepEqual(visits, ['/control'], 'the server would have seen a request')
-
-    for (const [index, words] of [
-      [2, 'Too large to preview'],
-      [3, 'File not found']
-    ]) {
-      await click(index)
-      await until(async () => (await browser.$$(cards)[index].getText()).includes(words), words)
-      assert.equal(await browser.$('iframe').isExisting(), false)
-    }
+    const words = await browser.execute(() =>
+      [...document.querySelectorAll('[data-slot="chat-page"]')].map((card) => card.textContent)
+    )
+    assert.ok(words[1].includes('Too large to preview') && words[2].includes('File not found'), words.join(' | '))
     await shot(app, 'page-failures')
+
+    const opened = []
+    for (let round = 0; round < 3; round++) {
+      await forget()
+      await show('Working page')
+      await until(async () => (await messages('ready')).length === 1, 'the page runs again when it is back in view')
+      const [again] = await messages('ready')
+      opened.push(Math.round(again.at - (await browser.execute(() => window.pageShownAt))))
+      await show('Escaping page')
+      await browser.pause(200)
+    }
+    app.result.pageBytes = Buffer.byteLength(working)
+    app.result.pageOpenMs = opened
+    await show('Working page')
     const size = await browser.getWindowSize()
-    await browser.setWindowSize(820, 840)
-    await shot(app, 'page-cards-narrow')
+    await browser.setWindowSize(820, 700)
+    await show('Working page')
+    await browser.pause(300)
+    await shot(app, 'page-in-reply-narrow')
     await browser.setWindowSize(size.width, size.height)
     assert.equal(
       (await app.records()).filter((entry) => entry.direction === 'out' && entry.message.method === 'turn/start')
         .length,
       1,
-      'opening pages asks the provider for nothing'
+      'showing pages asks the provider for nothing'
     )
-    app.result.assertions.push('Linked pages open on request, stay isolated, stop on close and explain failures.')
+    app.result.assertions.push(
+      'Linked pages run in the reply, expand without reloading, stop out of view, stay isolated and explain failures.'
+    )
   } finally {
     server.close()
     datagrams.close()
