@@ -498,7 +498,7 @@ fn encode(attachment: &MessageAttachment) -> Result<String, String> {
 }
 
 /// An attachment the provider receives as an image; these count toward a message's image limit.
-fn sends_as_image(attachment: &MessageAttachment) -> bool {
+pub(super) fn sends_as_image(attachment: &MessageAttachment) -> bool {
     attachment.kind == MessageAttachmentKind::Image
         && matches!(
             attachment.mime_type.as_str(),
@@ -506,7 +506,26 @@ fn sends_as_image(attachment: &MessageAttachment) -> bool {
         )
 }
 
-pub(super) fn load(
+/// Both queue dispatch and Steer must read the exact saved inputs of this entry.
+pub(super) fn load_queued(
+    state: &State,
+    session_id: &str,
+    entry_id: &str,
+    expected: &[MessageAttachment],
+    text: &str,
+) -> Result<LoadAttachments, String> {
+    let ids = expected
+        .iter()
+        .map(|file| file.id.clone())
+        .collect::<Vec<_>>();
+    let loaded = load(state, Some(session_id), Some(entry_id), &ids, text)?;
+    if loaded.metadata != expected {
+        return Err("The queued attachment metadata changed.".into());
+    }
+    Ok(loaded)
+}
+
+fn load(
     state: &State,
     session: Option<&str>,
     queued_message: Option<&str>,
@@ -730,6 +749,18 @@ pub(super) fn message_operation(
             session_id: session_id.clone(),
             text: text.clone(),
         },
+        AttachedMessageTarget::Steer {
+            session_id,
+            expected_turn_id,
+            expected_provider_instance,
+        } => Command::SteerTurn {
+            command_id: command_id.clone(),
+            session_id: session_id.clone(),
+            expected_turn_id: expected_turn_id.clone(),
+            expected_provider_instance: expected_provider_instance.clone(),
+            text: text.clone(),
+            skills: None,
+        },
         AttachedMessageTarget::Queue {
             session_id,
             model_selection,
@@ -767,7 +798,8 @@ impl Engine {
                         .unwrap_or_else(|| state.providers.primary_id()),
                 ),
             ),
-            AttachedMessageTarget::Session { session_id } => {
+            AttachedMessageTarget::Steer { session_id, .. }
+            | AttachedMessageTarget::Session { session_id } => {
                 let session = state.sessions.get(session_id).ok_or("Session not found.")?;
                 (
                     Some(session_id.as_str()),

@@ -1326,6 +1326,7 @@ async fn push(controls: &Controls, events: &mut Events, text: &str) {
     .await;
     controls
         .send(ProviderControl::Steer {
+            attachments: vec![],
             command_id: "push".into(),
             text: text.into(),
             skills: Default::default(),
@@ -1486,6 +1487,7 @@ async fn a_second_push_can_steer_the_handed_over_prompt_after_the_receipt_deadli
     tokio::time::sleep(Duration::from_millis(5200)).await;
     controls
         .send(ProviderControl::Steer {
+            attachments: vec![],
             command_id: "second".into(),
             text: "Second".into(),
             skills: Default::default(),

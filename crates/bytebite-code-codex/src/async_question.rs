@@ -242,7 +242,7 @@ impl AsyncQuestions {
             lines.push(format!("{}\n{}", q.prompt, value));
         }
         let request = json!({"id":p.rpc,"method":"turn/steer","params":{
-            "threadId":target.0,"expectedTurnId":target.1,"input":steering::steer_input(&lines.join("\n\n"), &[])
+            "threadId":target.0,"expectedTurnId":target.1,"input":steering::steer_input(&lines.join("\n\n"), &[], &[])
         }});
         // The shared host appends @ and a u64 to this request id.
         let reserve = if runtime.shared() { 21 } else { 0 };

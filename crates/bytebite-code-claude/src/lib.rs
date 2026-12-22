@@ -1337,6 +1337,7 @@ async fn read_turn_frames(
                     skills,
                     permit,
                     origin,
+                    ..
                 }) => {
                     if !steering_ready || stopping {
                         steering::reject(events, command_id, "Claude cannot steer this turn now");

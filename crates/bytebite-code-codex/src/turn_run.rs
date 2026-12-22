@@ -719,6 +719,7 @@ impl TurnLoop<'_> {
                 command_id,
                 text,
                 skills,
+                attachments,
                 permit,
                 origin,
             }) => {
@@ -741,7 +742,7 @@ impl TurnLoop<'_> {
                         &self.state.thread_id,
                         &self.state.turn_id,
                         command_id,
-                        steering::steer_input(&text, &skills),
+                        steering::steer_input(&text, &skills, &attachments),
                         permit,
                     )
                     .await?;

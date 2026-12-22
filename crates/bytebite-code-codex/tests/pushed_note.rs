@@ -94,6 +94,7 @@ async fn push(control_files: &[&str], text: &str) -> Pushed {
         }
         control
             .send(ProviderControl::Steer {
+                attachments: vec![],
                 command_id: "push".into(),
                 text: text.into(),
                 skills: Default::default(),

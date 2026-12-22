@@ -12,7 +12,7 @@ import { CompactionNotice, InlineCompaction } from '@/components/session-timelin
 import { SteerMessage } from '@/components/session-timeline/steer-message'
 import type { HistoryPageState } from '@/app/history-page-state'
 import { useHistoryRow } from './history-collection'
-import { LatestSteer, steerMessage } from './steer-mapping'
+import { LatestSteer, SteerAttachments, steerMessage } from './steer-mapping'
 import { SenderLine } from './message-sender'
 import { ChildReportLine } from './subagent-lines'
 import { HistoryText } from './history-text'
@@ -68,6 +68,7 @@ export const HistoryMessage = memo(function HistoryMessage({
 }) {
   const find = useContext(FindSelection)
   const reveal = find?.itemId === item.id && find.turnId === item.turnId
+  const steerAttachments = useContext(SteerAttachments)
   const latestSteer = useContext(LatestSteer)
   // A compaction's notice is drawn from its state, whatever its saved words (GEN-73). A manual
   // one sits in a Turn whose line already says it works.
@@ -130,6 +131,7 @@ export const HistoryMessage = memo(function HistoryMessage({
           if (steer) {
             const message = (
               <SteerMessage
+                attachments={steerAttachments?.(item)}
                 lead={item.senderSessionId ? <SenderLine id={item.senderSessionId} /> : undefined}
                 steer={{
                   ...steer,

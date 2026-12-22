@@ -134,9 +134,9 @@ row says Resume was tried just now and gives the new reason. A message held
 for background tasks says which task is still running. The dock summarizes each entry's captured settings. Enqueue captures the
 next-message model and effort, work modes and any
 [prepared attachments](message-attachments.md). The dock offers
-[Steer](session-continuation.md#steer-an-active-turn) for text-only entries when
+[Steer](session-continuation.md#steer-an-active-turn) for text and supported images when
 the working Turn accepts guidance, on every provider (D-83). While a Turn works, a row that
-cannot steer keeps a disabled Steer whose tooltip says why (attachments,
+cannot steer keeps a disabled Steer whose tooltip says why (unsupported attachments,
 another message still steering the Turn, or a Turn not yet ready); the row
 being steered waits with Steer and Delete disabled until its Steer settles,
 and has no Edit; a provider whose `steering` capability is off (none of the

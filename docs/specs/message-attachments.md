@@ -73,9 +73,11 @@ or queue item. Repeated command IDs return the recorded receipt without
 claiming or sending a second time. A queued entry keeps its inputs until a Turn
 starts, the user removes the entry, or an [edit](queued-messages-draft.md#editing-a-queued-message)
 drops them; an edit can also claim attachments prepared for the Session's draft. A provider unable to send the captured
-attachments holds the queue with a reason. Live Turn steering accepts text
-only. Attempting to steer a queued message with attachments leaves the
-message and its attachments queued. Successful dispatch transfers
+attachments holds the queue with a reason. A provider advertising `imageSteering` (Codex) accepts PNG, JPEG, GIF and WebP
+images in a draft or queued Steer, with or without text. Other attachments
+still queue. Draft images belong to the steering receipt on admission.
+Queued images stay with the entry on rejection and move to the receipt on
+applied or uncertain delivery, including recovery, to prevent replay. Successful dispatch transfers
 attachments to the durable user message. Deleting the owning Session removes
 its stored attachments. Saved reads require the exact Session, item or queue
 entry, and attachment identity.
@@ -184,7 +186,7 @@ the image, application name, window title and any explicitly included text.
 The destination identity and capture time stay local. Apply
 the existing preparation, claim, queue, storage and recovery rules above.
 Inspection shows only included data. Removing the attachment removes its
-metadata. Send or Queue is separate. Text-only Steer cannot take the image.
+metadata. Sending, queuing or steering a supported image is a separate action.
 
 ### Reference and acceptance
 

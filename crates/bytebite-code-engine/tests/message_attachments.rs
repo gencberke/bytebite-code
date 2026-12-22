@@ -71,6 +71,7 @@ impl Provider for Peer {
                 attachments: self.accepts_attachments.load(Ordering::Relaxed),
                 continuation: true,
                 steering: true,
+                image_steering: Some(true),
                 ..Default::default()
             },
         }
@@ -119,7 +120,14 @@ impl Provider for Peer {
                         _ = self.finish.notified() => {
                             let _ = events.send(ProviderEvent::Terminal { outcome: Outcome::Completed });
                         }
-                        _ = controls.recv() => {}
+                        control = controls.recv() => {
+                            if let Some(bytebite_code_provider::ProviderControl::Steer { attachments, permit, .. }) = control {
+                                assert!(matches!(attachments.as_slice(), [PreparedAttachment::Image { bytes, .. }] if bytes == &png()));
+                                assert!(permit.try_submit());
+                                // The provider exits after writing, before acknowledging the image.
+                                let _ = events.send(ProviderEvent::Terminal { outcome: Outcome::Completed });
+                            }
+                        }
                     }
                     Ok(())
                 },
@@ -370,6 +378,68 @@ async fn originals_and_prepared_content_are_claimed_once_and_reopen_with_the_mes
             .as_deref(),
         Some("original conversation")
     );
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn uncertain_image_only_steer_survives_reopen_without_replay() {
+    let folder = TempDir::new().unwrap();
+    let peer = Arc::new(Peer::default());
+    let engine = open(folder.path(), peer.clone());
+    let first = engine.dispatch(Command::StartSession {
+        command_id: "first".into(),
+        text: "first".into(),
+        expected_draft_revision: None,
+    });
+    let session = first.session_id.as_deref().unwrap();
+    let summary = || engine.read_session_control(session).unwrap().summary;
+    wait(|| summary().steerable_turn_id.is_some()).await;
+    let image = attach(&engine, Some(session), "photo.png", &png());
+    let queued = engine.dispatch(attached(
+        "queue",
+        AttachedMessageTarget::Queue {
+            session_id: session.into(),
+            model_selection: summary().latest_model_selection,
+            stopping_turn_id: None,
+        },
+        std::slice::from_ref(&image),
+    ));
+    assert!(queued.accepted, "{queued:?}");
+    let command = Command::SteerQueuedMessage {
+        command_id: "promote".into(),
+        session_id: session.into(),
+        expected_turn_id: first.turn_id.unwrap(),
+        expected_provider_instance: summary().provider_instance,
+        message_id: summary().queue.entries[0].id.clone(),
+    };
+    let receipt = engine.dispatch(command.clone());
+    assert!(receipt.accepted, "{receipt:?}");
+    wait(|| {
+        summary()
+            .latest_steer
+            .is_some_and(|s| s.status == bytebite_code_contracts::SteerStatus::Uncertain)
+    })
+    .await;
+    let item = summary().latest_steer.unwrap().item_id;
+    assert!(summary().queue.entries.is_empty());
+    engine.shutdown().await;
+    drop(engine);
+    let engine = open(folder.path(), peer.clone());
+    assert!(engine.dispatch(command).accepted);
+    let saved = engine
+        .read_message_attachment(session, &item, &image.id)
+        .unwrap();
+    assert_eq!(STANDARD.decode(saved.data_base64).unwrap(), png());
+    assert!(
+        engine
+            .read_session_control(session)
+            .unwrap()
+            .summary
+            .queue
+            .entries
+            .is_empty()
+    );
+    assert_eq!(peer.requests.lock().unwrap().len(), 1);
     engine.shutdown().await;
 }
 

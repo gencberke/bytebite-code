@@ -125,6 +125,7 @@ impl Fixture {
                         steered = true;
                         commands
                             .send(ProviderControl::Steer {
+                                attachments: vec![],
                                 command_id: "steer-1".into(),
                                 text: "Also check the tests.".into(),
                                 skills: vec![],

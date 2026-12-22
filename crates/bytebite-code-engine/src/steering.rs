@@ -1,3 +1,4 @@
+use super::attachments::{self, LoadAttachments};
 use super::command_catalog::SkillResolution;
 use super::{Effect, Engine, State, history_canonical, id, now};
 use bytebite_code_contracts::{
@@ -9,8 +10,8 @@ use bytebite_code_provider::protocol::SteerResult;
 use bytebite_code_provider::{ProviderControl, RuntimeGeneration, SteerOrigin, SteerPermit};
 
 pub(super) enum SteerInput {
-    /// Typed guidance with its resolved Skills.
-    Draft(String, Vec<SkillSelection>),
+    /// Draft guidance with its prepared photos and resolved Skills.
+    Draft(String, Option<LoadAttachments>, Vec<SkillSelection>),
     Queued(String),
     /// A delivery entry's results, pushed by the engine itself (GEN-69,
     /// D-79): the entry `entry_id`, and what the provider receives.
@@ -83,7 +84,7 @@ impl Engine {
             return None;
         }
         // `/compact` never steers: it waits in the queue for the Turn to end.
-        if let SteerInput::Draft(text, skills) = &input
+        if let SteerInput::Draft(text, None, skills) = &input
             && state.is_compaction(&provider_instance, text, skills.is_empty())
         {
             let selection = session
@@ -132,8 +133,29 @@ impl Engine {
         // what it shows.
         let mut pushed: Option<(String, Option<Box<[String]>>)> = None;
         let mut child_request = None;
+        let mut attached = None;
+        let accepts_images = |inputs: &[bytebite_code_contracts::MessageAttachment]| {
+            state
+                .providers
+                .descriptor(&provider_instance)
+                .is_some_and(|provider| {
+                    provider.capabilities.image_steering == Some(true)
+                        && provider.capabilities.attachments
+                })
+                && inputs.iter().all(attachments::sends_as_image)
+        };
         let (text, skills, queue_message_id, sender_session_id) = match input {
-            SteerInput::Draft(text, skills) => (text, skills, None, None),
+            SteerInput::Draft(text, prepared, skills) => {
+                if prepared
+                    .as_ref()
+                    .is_some_and(|files| !accepts_images(&files.metadata))
+                {
+                    receipt.error = Some("These attachments cannot steer this turn.".into());
+                    return None;
+                }
+                attached = prepared;
+                (text, skills, None, None)
+            }
             SteerInput::AgentMessage { text, sender } => (text, vec![], None, Some(sender)),
             SteerInput::ChildRequest { entry_id, text } => {
                 let Some((entry, notice)) = session
@@ -199,16 +221,28 @@ impl Engine {
                         Some("A delegated task's Request notice starts as its own Turn".into());
                     return None;
                 }
-                if entry
+                if let Some(inputs) = entry
                     .attachments
-                    .as_ref()
-                    .is_some_and(|inputs| !inputs.is_empty())
+                    .as_deref()
+                    .filter(|inputs| !inputs.is_empty())
                 {
-                    receipt.error = Some(
-                        "This turn accepts text steering only. The message and attachments remain queued."
-                            .into(),
-                    );
-                    return None;
+                    if !accepts_images(inputs) {
+                        receipt.error = Some("These attachments cannot steer this turn. The message and attachments remain queued.".into());
+                        return None;
+                    }
+                    match attachments::load_queued(
+                        state,
+                        &session_id,
+                        &message_id,
+                        inputs,
+                        &entry.text,
+                    ) {
+                        Ok(files) => attached = Some(files),
+                        Err(error) => {
+                            receipt.error = Some(error);
+                            return None;
+                        }
+                    }
                 }
                 // Its Skills resolve in this Session's own instance and folder now.
                 let skills = match entry.skills.as_deref() {
@@ -240,7 +274,7 @@ impl Engine {
                 )
             }
         };
-        if text.trim().is_empty() && skills.is_empty() {
+        if text.trim().is_empty() && skills.is_empty() && attached.is_none() {
             receipt.error = Some("Enter a message".into());
             return None;
         }
@@ -302,7 +336,12 @@ impl Engine {
                 notice_text(&steer)
             },
             created_at_ms: timestamp,
-            attachments: None,
+            // A queued image stays owned by its entry until delivery settles.
+            attachments: if steer.queue_message_id.is_none() {
+                attached.as_ref().and_then(LoadAttachments::summaries)
+            } else {
+                None
+            },
             provider_reference: None,
             work: None,
             subagent: None,
@@ -314,6 +353,7 @@ impl Engine {
         let control = ProviderControl::Steer {
             command_id: steer.command_id.clone(),
             text: provider_text,
+            attachments: attached.map(|files| files.input).unwrap_or_default(),
             skills,
             permit: SteerPermit::default(),
             origin,
@@ -511,6 +551,9 @@ impl Engine {
             created_at_ms: timestamp,
             kind: ItemKind::UserMessage,
             text: steer.text.clone(),
+            // Only text-only providers can continue a steer in a new Turn.
+            // A saved image remains owned by its original receipt.
+            attachments: None,
             skills: notice.skills.take(),
             sender_session_id: notice.sender_session_id.take(),
             ..notice.clone()
@@ -756,7 +799,14 @@ pub(super) fn settle_item(
     {
         // A possibly delivered message is recoverable in history but cannot be
         // replayed by the ordinary Resume action.
-        summary.queue.entries.retain(|entry| &entry.id != id);
+        if let Some(index) = summary
+            .queue
+            .entries
+            .iter()
+            .position(|entry| &entry.id == id)
+        {
+            item.attachments = summary.queue.entries.remove(index).attachments;
+        }
     }
     // Item positions are immutable. Keep the admission slot as a receipt
     // without duplicating a late message in search or the conversation.

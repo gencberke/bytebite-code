@@ -27,7 +27,7 @@ import { composerBlock, composerTurn } from './composer-mapping'
 import { providerChoice, providerMark } from './provider-mapping'
 import { providerTarget } from './provider-target'
 import { skillPills, skillSelection, slashItems, slashMenuView } from './slash-menu-mapping'
-import { canSteerTurn, planEffectiveLabel, providerWorkModes } from './work-control-mapping'
+import { canSteerAttachments, canSteerTurn, planEffectiveLabel, providerWorkModes } from './work-control-mapping'
 
 /**
  * The send block the composer shows. A working Turn with work control queues instead, and so does
@@ -50,7 +50,7 @@ export function useFollowUpBehavior(settings: SettingsSource | undefined): Follo
 
 /**
  * What Enter and Mod+Enter do. While a Turn works, Enter follows the setting and Mod+Enter does
- * the other; a message that cannot steer (attachments, a Turn that is not steerable) only queues.
+ * the other; a message that cannot steer (unsupported attachments, a Turn that is not steerable) only queues.
  */
 export function followUpModes(
   followUp: FollowUpBehavior,
@@ -168,13 +168,14 @@ export function ComposerPane({
   const draftSkills = edit ? edit.skills : controller.composer.readSkills()
   // Keep a same-Turn retry on its own shortcut, including when Stop temporarily blocks it.
   const retrySteer = turn && controller.composer.steerRetry(turn.id)
+  const restoredSteer = controller.composer.restoredAttachmentCount('steer')
   const restoredQueue = controller.composer.restoredAttachmentCount('queue')
   const restoredSend = controller.composer.restoredAttachmentCount('send')
-  const restoredMode = restoredQueue ? 'queue' : restoredSend ? 'send' : undefined
+  const restoredMode = restoredSteer ? 'steer' : restoredQueue ? 'queue' : restoredSend ? 'send' : undefined
   const attachmentRefusal = restoredMode ? undefined : controller.composer.restoredAttachmentRefusal()
   const steerShortcut =
     !restoredMode &&
-    !attached.length &&
+    canSteerAttachments(control, attached) &&
     !!workSource?.steerCommand &&
     ((!!retrySteer && turnState !== 'idle') || (turnState === 'working' && canSteerTurn(control, turn)))
   const followUpKeys = followUpModes(followUp, queueMode, steerShortcut)
@@ -299,7 +300,7 @@ export function ComposerPane({
       }
       turn={storageError ? 'idle' : turnState}
       sendMode={sendMode}
-      restoredAttachmentCount={sendMode === 'queue' ? restoredQueue : sendMode === 'send' ? restoredSend : 0}
+      restoredAttachmentCount={edit ? 0 : restoredSteer || restoredQueue || restoredSend}
       alternateMode={alternateMode}
       previousMessage={lastSentText(turn)}
       interrupted={turn?.status === 'interrupted' && !queueMode}

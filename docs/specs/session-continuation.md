@@ -155,7 +155,7 @@ works" (`general.followUpBehavior`, `"queue"` or `"steer"`) swaps the two keys,
 as T3 Code's `followUpBehavior` does: with Steer, Enter steers and Mod+Enter
 queues. A missing or unrecognized value queues, which keeps the behavior from
 before the setting (T3 Code defaults to Steer). A draft that cannot steer
-(attachments, a Turn that accepts no guidance, Stop) still only queues. A missing
+(unsupported attachments, a Turn that accepts no guidance, Stop) still only queues. A missing
 next-message model catalog blocks fresh Queue, but either shortcut assigned to Steer
 can still reach a ready Turn. The queue shows Steer on an ordinary accepted
 message during the same window. A Turn in Plan, a compaction and an OpenCode

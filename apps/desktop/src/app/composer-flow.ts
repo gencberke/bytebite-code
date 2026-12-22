@@ -141,6 +141,8 @@ function validAttempt(key: string, pending: UnconfirmedSend) {
       return false
     const target = command.target
     if (target?.kind === 'draft') return draft && pending.mode === 'send'
+    if (target?.kind === 'steer')
+      return session(target.sessionId) && pending.mode === 'steer' && target.expectedTurnId === pending.steerTurnId
     if (target?.kind === 'queue') return session(target.sessionId) && pending.mode === 'queue'
     return target?.kind === 'session' && session(target.sessionId) && pending.mode === 'send'
   }
@@ -785,7 +787,11 @@ export class ComposerFlow {
       fail(previous?.startsWith(refusal) ? previous : refusal)
       return
     }
-    if (this.restoredAttachmentCount('queue') || this.restoredAttachmentCount('send')) {
+    if (
+      this.restoredAttachmentCount('steer') ||
+      this.restoredAttachmentCount('queue') ||
+      this.restoredAttachmentCount('send')
+    ) {
       fail('Retry the previous action with the original attachments, or edit the draft first.')
       return
     }
@@ -809,10 +815,6 @@ export class ComposerFlow {
     const native = this.native
     const attachments = native?.draft(target) ?? []
     const skills = capturedText?.skills ?? []
-    if (attachments.length && mode === 'steer') {
-      fail('Messages with attachments can be queued but cannot steer a turn.')
-      return
-    }
     if (!text.trim() && !attachments.length && !skills.length) return
     beforeSend(mode)
     this.patch(key, { sending: true, error: undefined })
@@ -849,16 +851,34 @@ export class ComposerFlow {
         this.rememberUnconfirmed(key, pending, !!capturedText?.comments?.length)
         return pending
       }
-      // Attachments and Skills ride beside the text through the same first, next and queued
-      // operations; a steer carries its Skills itself.
+      // Capture the original destination before waiting for native preparation.
       if ((native && attachments.length) || (skills.length && mode !== 'steer')) {
-        const modelSelection = selected ? work?.read().sessions[selected]?.next.selection : undefined
-        const submission: AttachedMessageTarget =
+        const control = selected ? work?.read().sessions[selected] : undefined
+        const modelSelection = control?.next.selection
+        let submission: AttachedMessageTarget =
           selected && mode === 'queue' && modelSelection
             ? { kind: 'queue', sessionId: selected, modelSelection, ...(stoppingTurnId && { stoppingTurnId }) }
             : selected
               ? { kind: 'session', sessionId: selected }
               : { kind: 'draft', expectedDraftRevision: draftRevision }
+        if (mode === 'steer') {
+          if (
+            !selected ||
+            !targetTurnId ||
+            !control?.imageSteeringInstance ||
+            !control.canSteer ||
+            control.steerableTurnId !== targetTurnId
+          ) {
+            fail('Image steering is unavailable for this turn.')
+            return
+          }
+          submission = {
+            kind: 'steer',
+            sessionId: selected,
+            expectedTurnId: targetTurnId,
+            expectedProviderInstance: control.imageSteeringInstance
+          }
+        }
         if (mode === 'queue' && submission.kind !== 'queue') {
           fail('The current model is unavailable for queued work.')
           return
@@ -954,7 +974,9 @@ export class ComposerFlow {
   private retryOf(target: AttachmentTarget, mode: ComposerSendMode, steerTurnId?: string) {
     const pending = this.unconfirmed.get(attachmentTargetKey(target))?.get(mode)
     if (!pending || pending.restoredRefused || !this.unchanged(target, pending)) return undefined
-    if (pending.mode === 'steer' && pending.steerTurnId !== steerTurnId) return undefined
+    // A restored image retry only ever replays the saved command with its original Turn and id.
+    if (pending.mode === 'steer' && pending.steerTurnId !== steerTurnId && !this.restoredFiles.has(pending))
+      return undefined
     return pending
   }
 

@@ -45,6 +45,11 @@ pub enum AttachedMessageTarget {
     Session {
         session_id: String,
     },
+    Steer {
+        session_id: String,
+        expected_turn_id: String,
+        expected_provider_instance: String,
+    },
     Queue {
         /// Queue from the Stopping composer waits for Resume, even after this Turn settles.
         #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1656,6 +1656,9 @@ pub struct ProviderCapabilities {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub title_generation: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub image_steering: Option<bool>,
     pub continuation: bool,
     pub interrupt: bool,
     pub approvals: bool,

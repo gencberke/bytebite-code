@@ -15,7 +15,7 @@ import { HistoryTurn } from './history-turn'
 import { limitNoticeChangesAtMs, limitNoticeView } from './limit-notice-mapping'
 import type { ModelLabel } from './model-labels'
 import { awaitingQuestionTitle, awaitingTitle } from './request-mapping'
-import { LatestSteer } from './steer-mapping'
+import { LatestSteer, SteerAttachments } from './steer-mapping'
 import { SubagentNavigation, childWaitingKey, childWaitingOf } from './child-work-mapping'
 import { SessionSubagentsProvider } from './subagent-lines'
 import { SessionArchiveWait } from './session-archive-wait'
@@ -105,97 +105,101 @@ export function OpenSessionTimeline({
   ) : null
   return (
     <SessionBackgroundTasks.Provider value={controller}>
-      <LatestSteer.Provider value={latestSteer}>
-        <SubagentNavigation.Provider value={navigation}>
-          {notices}
-          {session && managed && !session.projectId ? <WorkspaceSessionNotice workspace={session.workspace} /> : null}
-          {timeline ? (
-            <SessionSubagentsProvider history={timeline}>
-              {turns.map((row) => {
-                // Saved status can outlive the runtime after a write fault.
-                const active = (row.status === 'working' || row.status === 'stopping') && !view.workEndedUnsaved
-                const pending = view.workEndedUnsaved
-                  ? []
-                  : (view.control?.pendingRequests.filter(
-                      (request) => request.turnId === row.id && !request.question
-                    ) ?? [])
-                const pendingQuestions = view.workEndedUnsaved
-                  ? []
-                  : questions.filter((request) => request.turnId === row.id && request.status === 'pending')
-                const tasks = turnTaskList(
-                  active ? (view.conversation?.progress[row.id] ?? row.progress)?.tasks : row.progress?.tasks
-                )
-                const recovery = restartContinuation?.turnId === row.id ? restartContinuation : undefined
-                return (
-                  <Fragment key={row.id}>
-                    <HistoryTurn
-                      history={timeline}
-                      turn={row}
-                      onOpenChanges={onOpenChanges}
-                      active={active}
-                      creatingWorktree={active && row.id === latest?.id && session?.worktree?.state === 'provisioning'}
-                      continuedTasks={continuedTasks}
-                      modelLabel={modelLabel}
-                      tokensLabel={turnTokensLabel(row.progress?.usage)}
-                      attachments={row.userMessage ? savedMessageAttachments(row.userMessage) : undefined}
-                      workFooter={
-                        <>
-                          {pending.map((request) => (
-                            <AwaitingRequestRow key={request.id} kind="approval" title={awaitingTitle(request)} />
-                          ))}
-                          {pendingQuestions.map((request) => (
-                            <AwaitingRequestRow
-                              key={request.id}
-                              kind="question"
-                              multiple={request.questions.length > 1}
-                              title={awaitingQuestionTitle(request, questionFallbackTitle)}
-                            />
-                          ))}
-                          {/* A working Turn says so only in its line above the work (owner, 2026-11-27). */}
-                          {active && row.status === 'stopping' && !pending.length && !pendingQuestions.length ? (
-                            <TurnActivityLine label={turnStoppingLabel} />
-                          ) : null}
-                        </>
-                      }
-                      liveTasks={active && tasks ? <LiveTaskList list={tasks} /> : null}
-                      savedTasks={!active && tasks ? <TaskList list={tasks} /> : null}
-                      limit={
-                        row.status === 'failed' && row.limit
-                          ? {
-                              view: (nowMs) => limitNoticeView(row, session, nowMs),
-                              changesAtMs: (nowMs) => limitNoticeChangesAtMs(row, session, nowMs),
-                              onResume: () => void controller.resumeLimited(row.sessionId, row.id),
-                              onArm: () => void controller.setLimitAutoResume(row.sessionId, row.id, true),
-                              onCancel: () => void controller.setLimitAutoResume(row.sessionId, row.id, false)
-                            }
-                          : undefined
-                      }
-                      kept={
-                        <>
-                          {recovery ? (
-                            <RecoveryNotice
-                              view={{
-                                ...recovery,
-                                canContinue: recovery.canContinue && !block,
-                                reason: block?.kind === 'engine' ? block.reason : recovery.reason
-                              }}
-                              onContinue={() => void controller.continueRestart(row.sessionId, row.id)}
-                              onCancel={() => void controller.cancelRestart(row.sessionId, row.id)}
-                            />
-                          ) : null}
-                        </>
-                      }
-                    />
-                    {row.id === archiveWaitAt ? archiveWaitLine : null}
-                  </Fragment>
-                )
-              })}
-              {archiveWaitAt === undefined && archiveWait?.state.kind === 'waiting' ? archiveWaitLine : null}
-            </SessionSubagentsProvider>
-          ) : null}
-          {error ? <ActionErrorNotice error={error} /> : null}
-        </SubagentNavigation.Provider>
-      </LatestSteer.Provider>
+      <SteerAttachments.Provider value={savedMessageAttachments}>
+        <LatestSteer.Provider value={latestSteer}>
+          <SubagentNavigation.Provider value={navigation}>
+            {notices}
+            {session && managed && !session.projectId ? <WorkspaceSessionNotice workspace={session.workspace} /> : null}
+            {timeline ? (
+              <SessionSubagentsProvider history={timeline}>
+                {turns.map((row) => {
+                  // Saved status can outlive the runtime after a write fault.
+                  const active = (row.status === 'working' || row.status === 'stopping') && !view.workEndedUnsaved
+                  const pending = view.workEndedUnsaved
+                    ? []
+                    : (view.control?.pendingRequests.filter(
+                        (request) => request.turnId === row.id && !request.question
+                      ) ?? [])
+                  const pendingQuestions = view.workEndedUnsaved
+                    ? []
+                    : questions.filter((request) => request.turnId === row.id && request.status === 'pending')
+                  const tasks = turnTaskList(
+                    active ? (view.conversation?.progress[row.id] ?? row.progress)?.tasks : row.progress?.tasks
+                  )
+                  const recovery = restartContinuation?.turnId === row.id ? restartContinuation : undefined
+                  return (
+                    <Fragment key={row.id}>
+                      <HistoryTurn
+                        history={timeline}
+                        turn={row}
+                        onOpenChanges={onOpenChanges}
+                        active={active}
+                        creatingWorktree={
+                          active && row.id === latest?.id && session?.worktree?.state === 'provisioning'
+                        }
+                        continuedTasks={continuedTasks}
+                        modelLabel={modelLabel}
+                        tokensLabel={turnTokensLabel(row.progress?.usage)}
+                        attachments={row.userMessage ? savedMessageAttachments(row.userMessage) : undefined}
+                        workFooter={
+                          <>
+                            {pending.map((request) => (
+                              <AwaitingRequestRow key={request.id} kind="approval" title={awaitingTitle(request)} />
+                            ))}
+                            {pendingQuestions.map((request) => (
+                              <AwaitingRequestRow
+                                key={request.id}
+                                kind="question"
+                                multiple={request.questions.length > 1}
+                                title={awaitingQuestionTitle(request, questionFallbackTitle)}
+                              />
+                            ))}
+                            {/* A working Turn says so only in its line above the work (owner, 2026-11-27). */}
+                            {active && row.status === 'stopping' && !pending.length && !pendingQuestions.length ? (
+                              <TurnActivityLine label={turnStoppingLabel} />
+                            ) : null}
+                          </>
+                        }
+                        liveTasks={active && tasks ? <LiveTaskList list={tasks} /> : null}
+                        savedTasks={!active && tasks ? <TaskList list={tasks} /> : null}
+                        limit={
+                          row.status === 'failed' && row.limit
+                            ? {
+                                view: (nowMs) => limitNoticeView(row, session, nowMs),
+                                changesAtMs: (nowMs) => limitNoticeChangesAtMs(row, session, nowMs),
+                                onResume: () => void controller.resumeLimited(row.sessionId, row.id),
+                                onArm: () => void controller.setLimitAutoResume(row.sessionId, row.id, true),
+                                onCancel: () => void controller.setLimitAutoResume(row.sessionId, row.id, false)
+                              }
+                            : undefined
+                        }
+                        kept={
+                          <>
+                            {recovery ? (
+                              <RecoveryNotice
+                                view={{
+                                  ...recovery,
+                                  canContinue: recovery.canContinue && !block,
+                                  reason: block?.kind === 'engine' ? block.reason : recovery.reason
+                                }}
+                                onContinue={() => void controller.continueRestart(row.sessionId, row.id)}
+                                onCancel={() => void controller.cancelRestart(row.sessionId, row.id)}
+                              />
+                            ) : null}
+                          </>
+                        }
+                      />
+                      {row.id === archiveWaitAt ? archiveWaitLine : null}
+                    </Fragment>
+                  )
+                })}
+                {archiveWaitAt === undefined && archiveWait?.state.kind === 'waiting' ? archiveWaitLine : null}
+              </SessionSubagentsProvider>
+            ) : null}
+            {error ? <ActionErrorNotice error={error} /> : null}
+          </SubagentNavigation.Provider>
+        </LatestSteer.Provider>
+      </SteerAttachments.Provider>
     </SessionBackgroundTasks.Provider>
   )
 }

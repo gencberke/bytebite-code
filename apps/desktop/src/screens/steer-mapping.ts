@@ -1,4 +1,4 @@
-import { createContext } from 'react'
+import { createContext, type ReactNode } from 'react'
 import type { HistoryItem } from '@/generated/contracts'
 import type { SteerMessageView } from '@/components/session-timeline/timeline-view'
 
@@ -20,6 +20,8 @@ export function steerMessage(text: string): Pick<SteerMessageView, 'text' | 'sta
   const match = label(text)
   return match ? { text: text.slice(match[0].length), status: match[1] } : undefined
 }
+
+export const SteerAttachments = createContext<((item: HistoryItem) => ReactNode) | undefined>(undefined)
 
 /** The Session's latest steer: only it keeps the provider's reason for a refusal or doubt. */
 export const LatestSteer = createContext<{ itemId: string; reason?: string } | undefined>(undefined)

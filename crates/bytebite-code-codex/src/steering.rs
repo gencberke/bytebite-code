@@ -117,10 +117,11 @@ fn report(events: &mpsc::UnboundedSender<ProviderEvent>, command_id: String, res
 pub(crate) fn steer_input(
     text: &str,
     skills: &[bytebite_code_contracts::SkillSelection],
+    attachments: &[bytebite_code_provider::attached_input::PreparedAttachment],
 ) -> Vec<Value> {
     let mut input = crate::command_catalog::skill_items(skills);
-    if !text.trim().is_empty() || input.is_empty() {
-        input.push(json!({ "type": "text", "text": text, "text_elements": [] }));
+    if !text.trim().is_empty() || input.is_empty() || !attachments.is_empty() {
+        input.extend(crate::attached_input::codex_content(text, attachments));
     }
     input
 }
@@ -291,19 +292,19 @@ mod tests {
             user_invocation_only: false,
         };
         assert_eq!(
-            steer_input("focus on errors", std::slice::from_ref(&skill)),
+            steer_input("focus on errors", std::slice::from_ref(&skill), &[]),
             vec![
                 json!({"type": "skill", "name": "review", "path": "/w/.agents/skills/review/SKILL.md"}),
                 json!({"type": "text", "text": "focus on errors", "text_elements": []}),
             ]
         );
         assert_eq!(
-            steer_input("", &[skill]).len(),
+            steer_input("", &[skill], &[]).len(),
             1,
             "a Skill alone needs no empty text"
         );
         assert_eq!(
-            steer_input("plain", &[]),
+            steer_input("plain", &[], &[]),
             vec![json!({"type": "text", "text": "plain", "text_elements": []})]
         );
     }

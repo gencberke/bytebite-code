@@ -488,6 +488,7 @@ impl Provider for CodexProvider {
             runtime_mode: "workspace-write · on-request · user approvals".into(),
             capabilities: bytebite_code_contracts::ProviderCapabilities {
                 title_generation: Some(true),
+                image_steering: Some(true),
                 attachments: true,
                 continuation: true,
                 interrupt: true,

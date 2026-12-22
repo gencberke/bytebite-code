@@ -43,6 +43,18 @@ export function workOptionsLabel(
     .filter(Boolean)
     .join(' · ')
 }
+export function canSteerAttachments(
+  control: SessionWorkControl | undefined,
+  files: readonly { kind: string; type?: string; mimeType?: string }[] = []
+) {
+  return (
+    !files.length ||
+    (!!control?.imageSteeringInstance &&
+      files.every(
+        (file) => file.kind === 'image' && /^image\/(png|jpeg|gif|webp)$/.test(file.mimeType ?? file.type ?? '')
+      ))
+  )
+}
 export function canSteerTurn(control: SessionWorkControl | undefined, turn?: Pick<Turn, 'id' | 'status'>) {
   return !!control?.canSteer && turn?.status === 'working' && control.steerableTurnId === turn.id
 }
@@ -63,13 +75,13 @@ export function steerObstacle(
   control: SessionWorkControl,
   turn: WorkingTurn | undefined,
   providerName: string,
-  hasAttachments: boolean
+  unsupportedAttachments: boolean
 ): SteerObstacle | undefined {
   if (turn?.status !== 'working') return undefined
   if (compacting(turn)) return { kind: 'compaction' }
   if (control.providerSteers === false) return { kind: 'provider', providerName }
   if (turn.workModes?.interactionMode === 'plan') return { kind: 'plan' }
-  if (hasAttachments) return { kind: 'attachments' }
+  if (unsupportedAttachments) return { kind: 'attachments' }
   // The engine takes one Steer of a Turn at a time; the Turn is ready, a Steer is under way.
   if (control.steer?.status === 'submitting' && control.steer.turnId === turn.id) return { kind: 'steering' }
   return canSteerTurn(control, turn) ? undefined : { kind: 'turn' }
@@ -108,7 +120,9 @@ export function workControlView(
         // Task follow-ups, results and Request notices keep their generated content.
         const fixed = !!(message.backgroundTaskId || message.delegatedTaskResult || message.childRequestId)
         const obstacle =
-          fixed || steering ? undefined : steerObstacle(control, turn, providerName, !!message.attachments?.length)
+          fixed || steering
+            ? undefined
+            : steerObstacle(control, turn, providerName, !canSteerAttachments(control, message.attachments))
         return {
           id: message.id,
           ...(message.senderSessionId && !fixed && sender ? { sender: sender(message.senderSessionId) } : {}),

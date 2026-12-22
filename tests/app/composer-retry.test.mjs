@@ -30,7 +30,7 @@ const check = (providerInstance, provider) =>
     provider,
     checking: false,
     error: null,
-    capabilities: { questions: false, steering: true },
+    capabilities: { questions: false, steering: true, attachments: true, imageSteering: provider === 'Codex' },
     availability: { executable: provider, version: '1', compatibility: { status: 'supported' }, models },
     lastSuccessfulCatalog: null
   })
@@ -136,8 +136,8 @@ function startEngine({ sessions = [], draft } = {}) {
         return {
           id: `host-${args.input.name}`,
           name: args.input.name,
-          mimeType: 'text/plain',
-          kind: 'text',
+          mimeType: args.input.name.endsWith('.png') ? 'image/png' : 'text/plain',
+          kind: args.input.name.endsWith('.png') ? 'image' : 'text',
           sizeBytes: 5
         }
       if (name !== 'dispatch') throw new Error(`Unexpected ${name}`)
@@ -668,6 +668,40 @@ test('reloaded comments ignore invalid snapshots and stay beside attachments thr
     assert.equal(values.has(key), false)
   } finally {
     close()
+  }
+})
+
+test('a photo Steer retried after reload stays on its original Turn and never sends twice', async (t) => {
+  keepStorage(t)
+  const engine = startEngine({ sessions: [session] })
+  engine.loseReply = (_, attempt) => attempt === 1
+  const first = await composerFor(engine, () => ({ target, turnId: 't1', block: { kind: 'turn-working' } }))
+  try {
+    first.flow.files('paste', [new File(['photo'], 'photo.png', { type: 'image/png' })])
+    await first.flow.send('steer')
+    assert.equal(engine.messages.length, 1)
+    assert.deepEqual(engine.messages[0].target, {
+      kind: 'steer',
+      sessionId: 's1',
+      expectedTurnId: 't1',
+      expectedProviderInstance: 'default'
+    })
+    assert.deepEqual(engine.messages[0].attachmentIds, ['host-photo.png'])
+  } finally {
+    first.close()
+  }
+  connectTransport(engine)
+  const second = await composerFor(engine, () => ({ target, turnId: 't2' }))
+  try {
+    assert.equal(second.flow.restoredAttachmentCount('steer'), 1)
+    await second.flow.send('queue')
+    assert.equal(engine.dispatched.length, 1)
+    await second.flow.send('steer')
+    assert.deepEqual(engine.dispatched[1], engine.dispatched[0])
+    assert.equal(engine.messages.length, 1)
+    assert.equal(second.flow.restoredAttachmentCount('steer'), 0)
+  } finally {
+    second.close()
   }
 })
 

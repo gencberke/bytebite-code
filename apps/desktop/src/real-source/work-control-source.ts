@@ -61,6 +61,9 @@ function projectWork(
     appliedGuidance: [],
     steerableTurnId,
     ...(check ? { providerSteers } : {}),
+    ...(check?.capabilities.imageSteering && check.capabilities.attachments
+      ? { imageSteeringInstance: session.providerInstance }
+      : {}),
     canSteer: !!steerableTurnId && !(latestSteer?.turnId === steerableTurnId && latestSteer?.status === 'submitting'),
     steer: latestSteer
       ? {

@@ -599,23 +599,8 @@ impl Engine {
             if !provider.descriptor().capabilities.attachments {
                 Err("The original provider cannot send the queued attachments.".into())
             } else {
-                attachments::load(
-                    &state,
-                    Some(&session_id),
-                    Some(&entry_id),
-                    &expected
-                        .iter()
-                        .map(|attachment| attachment.id.clone())
-                        .collect::<Vec<_>>(),
-                    &head.text,
-                )
-                .and_then(|loaded| {
-                    if loaded.metadata == *expected {
-                        Ok(loaded.input)
-                    } else {
-                        Err("The queued attachment metadata changed.".into())
-                    }
-                })
+                attachments::load_queued(&state, &session_id, &entry_id, expected, &head.text)
+                    .map(|loaded| loaded.input)
             }
         } else {
             Ok(vec![])

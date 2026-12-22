@@ -3,6 +3,7 @@ import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { jsonLines, showModelList, until, steerKeys } from './codex-app.mjs'
 import { inspect, passiveStartup } from './durable-history.mjs'
+import { browserFiles, codexImage, imageBase64 } from './attachments.mjs'
 import { seedPlan } from './work-modes.mjs'
 
 const message = (app) => app.browser.$('textarea[aria-label="Message"]')
@@ -27,7 +28,10 @@ export async function enqueue(app, text, count) {
     'composer accepts the draft'
   )
   await app.browser.keys('Enter')
-  await until(async () => (await queue(app).$$('li')).length === count, `${count} queued messages`)
+  await until(
+    async () => (await queue(app).$$('li[aria-label^="Queued message "]')).length === count,
+    `${count} queued messages`
+  )
   assert.equal(await message(app).getValue(), '', 'accepted enqueue clears only its submitted draft')
 }
 
@@ -217,7 +221,10 @@ export async function queuedWork(app) {
     assert.deepEqual(entry.workModes, before.turns[0].workModes)
   }
   await (await queue(app).$$('button[aria-label="Delete queued message"]'))[1].click()
-  await until(async () => (await queue(app).$$('li')).length === 2, 'deleted middle queued entry')
+  await until(
+    async () => (await queue(app).$$('li[aria-label^="Queued message "]')).length === 2,
+    'deleted middle queued entry'
+  )
   const expected = [before.queue.entries[0], before.queue.entries[2]]
   assert.deepEqual(stored(app, id).queue.entries, expected)
   // Queued rows name the effort as a word, as the composer does (GEN-293).
@@ -227,6 +234,12 @@ export async function queuedWork(app) {
   assert.ok((await queue(app).getText()).includes(before.turns[0].runtimeMode))
   await until(() => queue(app).$('button=Steer').isDisplayed(), 'Codex is ready to steer the active Turn')
   const guidance = 'Limit the work to the current file'
+  async function pastePhoto(name) {
+    await browserFiles(app, 'paste', [{ name, type: 'image/png', base64: imageBase64 }])
+    await app.browser.$(`ul[aria-label="Attachments"] button[aria-label="Inspect ${name}"]`).waitForDisplayed()
+    await until(async () => !(await app.browser.$('[data-slot="attachment-feedback"]').isExisting()), 'photo ready')
+  }
+  await pastePhoto('direct.png')
   await message(app).setValue(guidance)
   await app.browser.keys(steerKeys)
   await steerReceipt(app, 'applied', guidance)
@@ -234,9 +247,11 @@ export async function queuedWork(app) {
   assert.deepEqual(stored(app, id).queue.entries, expected)
 
   const promoted = 'Apply this queued guidance now'
+  await pastePhoto('promoted.png')
+  await pastePhoto('detail.png')
   await enqueue(app, promoted, 3)
   const withPromotion = stored(app, id).queue.entries
-  const promote = () => queue(app).$(`li*=${promoted}`).$('button=Steer')
+  const promote = () => queue(app).$('li[aria-label="Queued message 3 of 3"]').$('button=Steer')
   await app.gate('steer-refuse')
   await promote().click()
   await steerReceipt(app, 'rejected', promoted)
@@ -254,6 +269,15 @@ export async function queuedWork(app) {
     steerTraffic.map(({ message: { params } }) => [params.threadId, params.expectedTurnId, params.input[0].text]),
     [guidance, promoted, promoted].map((text) => [start.threadId, 'native-turn', text])
   )
+  for (const {
+    message: { params }
+  } of steerTraffic) {
+    const photos = params.input.filter((block) => block.type === 'image')
+    assert.deepEqual(photos, params.input[0].text === guidance ? [codexImage] : [codexImage, codexImage])
+  }
+  for (const name of ['direct.png', 'promoted.png', 'detail.png']) {
+    await app.browser.$(`[data-steer-status="applied"] button[aria-label="Inspect ${name}"]`).waitForDisplayed()
+  }
   assert.equal((await starts(app)).length, 1, 'steering never starts a new Turn')
   await captureRegion(app, 'steer-applied', '[data-steer-status="applied"]')
   const permissions = app.browser.$('button[aria-label^="Permissions:"]')
@@ -310,7 +334,10 @@ export async function queuedWork(app) {
   await lastTurn(app, 4, 'working')
   await message(app).setValue('Queue this while Plan works')
   await app.browser.keys(steerKeys)
-  await until(async () => (await queue(app).$$('li')).length === 1, 'Plan needs queued follow-up')
+  await until(
+    async () => (await queue(app).$$('li[aria-label^="Queued message "]')).length === 1,
+    'Plan needs queued follow-up'
+  )
   assert.equal(await queue(app).$('button=Steer').isExisting(), false)
   await captureRegion(app, 'queue-only', queuePanel)
   assert.equal(
@@ -330,7 +357,7 @@ export async function queuedWork(app) {
 
   app.result.assertions.push(
     'Native enqueue/delete captures durable selection and work modes; changing next permission mode preserves accepted entries and their provider policy; FIFO creates exactly one Turn per retained message while Settings is open; navigation and background completion preserve unsent drafts',
-    'Codex Default steers a draft and a queued message on the exact active Turn; rejection keeps the queue and acceptance removes precisely the promoted message',
+    'Codex Default steers a photo draft and a queued two-photo message on the exact active Turn; rejection keeps the queue and acceptance removes precisely the promoted message',
     'A Codex Session saved in Plan queues a draft and shows no Steer action'
   )
 }

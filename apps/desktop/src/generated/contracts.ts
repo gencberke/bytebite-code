@@ -25,7 +25,7 @@ export type MessageAttachment = { id: string, name: string, mimeType: string, ki
 
 export type MessageAttachmentInput = { "kind": "selectedPath", path: string, } | { "kind": "bytes", name: string, dataBase64: string, };
 
-export type AttachedMessageTarget = { "kind": "draft", expectedDraftRevision: string | null, } | { "kind": "session", sessionId: string, } | { "kind": "queue",
+export type AttachedMessageTarget = { "kind": "draft", expectedDraftRevision: string | null, } | { "kind": "session", sessionId: string, } | { "kind": "steer", sessionId: string, expectedTurnId: string, expectedProviderInstance: string, } | { "kind": "queue",
 /**
  * Queue from the Stopping composer waits for Resume, even after this Turn settles.
  */
@@ -105,7 +105,7 @@ export type ProviderProfileConfig = { driver: ProviderDriver, displayName: strin
 
 export type ProviderProfile = { id: string, revision: string, providerInstance: string, driver: ProviderDriver, displayName: string, configHome: string, executablePath: string | null, };
 
-export type ProviderCapabilities = { titleGeneration?: boolean, continuation: boolean, interrupt: boolean, approvals: boolean, steering: boolean, questions: boolean, rollback: boolean, fork: boolean, attachments: boolean, };
+export type ProviderCapabilities = { titleGeneration?: boolean, imageSteering?: boolean, continuation: boolean, interrupt: boolean, approvals: boolean, steering: boolean, questions: boolean, rollback: boolean, fork: boolean, attachments: boolean, };
 
 export type ModelInfo = { id: string, label: string, efforts: Array<string>, defaultEffort: string, isDefault: boolean, };
 

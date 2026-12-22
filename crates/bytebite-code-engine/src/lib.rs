@@ -2885,6 +2885,7 @@ impl Engine {
                         },
                         steering::SteerInput::Draft(
                             text,
+                            prepared_attachments,
                             message_skills.clone().unwrap_or_default(),
                         ),
                     );

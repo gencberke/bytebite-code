@@ -1550,6 +1550,7 @@ async fn a_runtime_reports_the_list_as_its_conversation_changes_it() {
 fn steer(command_id: &str, text: &str) -> (ProviderControl, SteerPermit) {
     let permit = SteerPermit::default();
     let control = ProviderControl::Steer {
+        attachments: vec![],
         command_id: command_id.into(),
         text: text.into(),
         skills: vec![],

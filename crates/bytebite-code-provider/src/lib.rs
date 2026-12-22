@@ -134,6 +134,7 @@ pub enum ProviderControl {
     Steer {
         command_id: String,
         text: String,
+        attachments: Vec<attached_input::PreparedAttachment>,
         /// The resolved Skills the guidance carries (GEN-75).
         skills: Vec<bytebite_code_contracts::SkillSelection>,
         permit: SteerPermit,
