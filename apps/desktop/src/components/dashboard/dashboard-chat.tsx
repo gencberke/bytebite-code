@@ -6,15 +6,16 @@ import { IconButton } from '@/components/ui/icon-button'
 import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
 import { NotepadIcon, StopIcon, XIcon } from '@/components/ui/icons'
-import type { DashboardView, DashboardActions } from './dashboard-view'
-type Props = { view: DashboardView; actions: DashboardActions }
+import { cn } from '@/lib/class-names'
+import type { DashboardView, DashboardActions, DashboardCard } from './dashboard-view'
+type Props = { view: DashboardView; actions: DashboardActions; project?: DashboardCard }
 
-export function DashboardChat({ view, actions }: Props) {
+export function DashboardChat({ view, actions, project }: Props) {
   const [note, setNote] = useState<string>()
   const [choosing, setChoosing] = useState(false)
   const log = useRef<HTMLDivElement>(null)
   const focused = view.focusProject !== undefined
-  const project = focused && (view.cards.find((card) => card.id === view.focusProject) ?? view.cards[0])
+  const reading = !focused && view.layout === 'reading'
   const last = view.turns.at(-1)
   const target = view.rows.find((r) => r.id === view.target)
   const busy = !!view.busy
@@ -37,7 +38,13 @@ export function DashboardChat({ view, actions }: Props) {
     </Button>
   )
   return (
-    <section aria-label="Dashboard chat" className="flex flex-col gap-2 text-row text-foreground">
+    <section
+      aria-label="Dashboard chat"
+      className={cn(
+        'flex flex-col gap-2 text-row text-foreground',
+        reading && last && note === undefined && '@4xl:flex-1'
+      )}
+    >
       {note === undefined && !last && !view.target && (
         <div className="flex flex-wrap gap-2" aria-label="Suggested questions">
           {suggestions.map((q, i) => (
@@ -114,7 +121,11 @@ export function DashboardChat({ view, actions }: Props) {
               role="log"
               tabIndex={0}
               aria-label="Dashboard conversation"
-              className={'overflow-y-auto focus-ring-inset ' + (focused ? 'max-h-96 min-h-24' : 'max-h-52')}
+              className={cn(
+                'overflow-y-auto focus-ring-inset',
+                focused ? 'max-h-96 min-h-24' : 'max-h-52',
+                reading && '@4xl:h-0 @4xl:min-h-24 @4xl:max-h-none @4xl:flex-auto'
+              )}
             >
               {view.turns.map((t, i) => (
                 <div key={i} className="flex flex-col gap-2 px-2 py-3 break-words">

@@ -69,6 +69,8 @@ export function DashboardPreferences({ controller, source, providers }: Connecti
         model: selection ? state.model : '',
         effort: selection?.effort,
         busy: state.busy,
+        layout: state.layout,
+        selectedProject: state.selectedProject,
         focusProject: state.focusProject
       }}
       actions={flow}
@@ -184,6 +186,7 @@ export function DashboardScreen({
         update: flow.update,
         setEffort: flow.setEffort,
         setFocus: flow.setFocus,
+        selectProject: flow.selectProject,
         ask: (q, focusSuggestion) => selection && void flow.ask(selection, q, projects, { focusSuggestion, resume }),
         write: (direct) => selection && void flow.write(selection, direct),
         send: flow.send,

@@ -1011,13 +1011,20 @@ export async function runUiParityCapture({ service, binary, run, only }) {
               fixtures: [
                 ['dashboard/dashboard', 'overview'],
                 ['dashboard/dashboard', 'conversation'],
-                ['dashboard/dashboard', 'focus']
+                ['dashboard/dashboard', 'focus'],
+                ['dashboard/dashboard-directions', 'prioritiesChat'],
+                ['dashboard/dashboard-directions', 'readingChat']
               ],
               pairs: [
                 ...['overview', 'conversation', 'focus'].map((state) => ({
                   id: 'dashboard-' + state,
                   design: [shotName('dashboard/dashboard', state), 'dashboard'],
                   app: ['dashboard-' + state, 'dashboard']
+                })),
+                ...['priorities', 'reading'].map((layout) => ({
+                  id: 'dashboard-' + layout + '-chat',
+                  design: [shotName('dashboard/dashboard-directions', layout + 'Chat'), 'dashboard'],
+                  app: ['dashboard-' + layout + '-chat', 'dashboard']
                 })),
                 {
                   id: 'dashboard-settings',
@@ -1663,7 +1670,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         await shot(app, 'dashboard-reading-end')
         await browser.$('button*=Back to top').click()
         await browser.$('button*=Continue reading').waitForDisplayed()
-        await browser.$('button=Overview').click()
+        await browser.$('button=Balanced').click()
         assert.equal(await input().getValue(), 'Keep this question')
         await input().clearValue()
         assert.equal((await calls()).length, 1)
@@ -1724,6 +1731,51 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         assert.match(await log().getText(), /scripted Dashboard answer/)
         assert.match((await calls()).at(-1).value.input, /Check migrations first/)
         await shot(app, 'dashboard-conversation')
+        const chooseLayout = async (name) => {
+          await browser.$('button[aria-label="Settings"]').click()
+          await browser.$('aside[aria-label="Settings pages"]').$('button=Dashboard').click()
+          const item = browser.$('[data-slot="settings-content"]').$('button=' + name)
+          await item.click()
+          await until(async () => (await item.getAttribute('data-state')) === 'on', 'selected ' + name)
+          await browser.$('button[aria-label="Close settings"]').click()
+          await settle(browser)
+        }
+        await input().setValue('Keep this draft')
+        await chooseLayout('Priorities')
+        const priorities = browser.$('[aria-label="Priorities and recaps"]')
+        await priorities.waitForDisplayed()
+        await priorities.$('button*=ledger-api').click()
+        assert.match(await priorities.$('[aria-expanded="true"]').getText(), /ledger-api/)
+        const limits = browser.$('[aria-label="Remaining plan limits"]')
+        assert.match(await limits.getText(), /Monthly/)
+        assert.ok(
+          await browser.execute((grid) => grid.scrollWidth <= grid.clientWidth + 1, await limits),
+          'the monthly percentage fits in the Priorities column'
+        )
+        await shot(app, 'dashboard-priorities-chat')
+        await chooseLayout('Reading & chat')
+        const projects = () => browser.$('[aria-label="Recent projects"]')
+        assert.match(await projects().$('[aria-pressed="true"]').getText(), /ledger-api/)
+        const panel = browser.$('[aria-label="Reading panel"]')
+        await panel.$('button=Sessions').click()
+        await browser.$('[aria-label="Session list"]').waitForDisplayed()
+        await panel.$('button=Usage').click()
+        await browser.$('[aria-label="Usage"]').waitForDisplayed()
+        await panel.$('button=Recap').click()
+        await projects().$('button*=portfolio').click()
+        await shot(app, 'dashboard-reading-chat')
+        await browser.$('button=Focus').click()
+        assert.match(await browser.$('[data-slot="dashboard"] article h2').getText(), /portfolio/)
+        await browser.$('button=Reading & chat').click()
+        assert.match(await projects().$('[aria-pressed="true"]').getText(), /portfolio/)
+        await browser.$('button*=Notes').click()
+        await browser.$('input[aria-label="New note"]').setValue('Unfinished note')
+        await chooseLayout('Balanced')
+        assert.equal(await browser.$('input[aria-label="New note"]').getValue(), 'Unfinished note')
+        await browser.$('button=Close').click()
+        assert.equal(await input().getValue(), 'Keep this draft')
+        assert.match(await log().getText(), /scripted Dashboard answer/)
+        assert.equal((await calls()).length, 2)
         await browser.$('button[aria-label="Read full recap for portfolio"]').click()
         await input().setValue('What should I check before publishing?')
         await input().click()
@@ -1742,7 +1794,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           }),
           'reading, chat and composer all fit together'
         )
-        await browser.$('button=Overview').click()
+        await browser.$('button=Balanced').click()
         await app.newSession()
         await ready(app)
         await open()
@@ -1798,9 +1850,12 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         await settle(browser)
         const title = await settingsModel.getAttribute('title')
         assert.equal(title, 'Alternate · Low')
-        const focusLayout = settings.$('button=Focus')
+        const focusLayout = settings.$('[aria-label="Focus mode"]')
         await focusLayout.click()
-        await until(async () => (await focusLayout.getAttribute('data-state')) === 'on', 'Focus selected in Settings')
+        await until(
+          async () => (await focusLayout.getAttribute('aria-checked')) === 'true',
+          'Focus selected in Settings'
+        )
         const interval = (value) => browser.$('button[aria-label="Automatic recap, ' + value + '"]')
         // The embedded driver's click omits pointerdown. Open the Radix menu from the keyboard.
         await browser.execute((button) => button.focus(), await interval('Off'))
@@ -1831,7 +1886,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         await open()
         assert.equal(await browser.$('button=Focus').getAttribute('aria-pressed'), 'true')
         assert.equal(await picker().getAttribute('title'), title)
-        await browser.$('button=Overview').click()
+        await browser.$('button=Balanced').click()
         assert.equal((await calls()).length, 6)
         await shot(app, 'dashboard-narrow')
         assert.ok(

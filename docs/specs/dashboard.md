@@ -20,19 +20,27 @@ overview does not mark every Session read.
   Session preview is available before generation. Refresh sends a batch of
   changed Projects or, when caught up, regenerates recent work. The same
   response supplies suggested questions. Starter questions are local.
-- Read & ask switches to Focus and shows the saved text in full, including
-  the end of a long recap. Overview restores Sessions and Usage. Remember
-  the layout and focused Project per store. Switching layouts preserves the
+- Settings → Dashboard offers three [layouts](../decisions.md#d-93-choose-a-dashboard-layout-in-settings).
+  Balanced is the default. Priorities puts Sessions needing attention first,
+  with expandable Project recaps. Reading & chat puts a Project reader beside
+  the conversation, with Sessions and Usage available in the reader.
+- Read & ask switches to Focus and shows the full recap above the chat.
+  Focus is available in the header and Settings. Turning it off returns to
+  the chosen layout. Choosing a different layout exits Focus. Remember the
+  layout, selected Project and Focus per store. Switching preserves the
   question, notes editor, target, draft and chat without generating a reply.
-- Settings → Dashboard and Dashboard share the layout, model and effort.
+- Settings → Dashboard and Dashboard share the model and effort.
   Choose a ready Codex, Claude or Antigravity (agy 1.6.2+) model. Changing
   the model clears saved recaps. Settings → Dashboard offers automatic
   recap at the intervals in D-90. It defaults to Off. Once due,
   automatic refresh runs only while Dashboard is visible and uncovered,
   for changed activity. Daily means 24 hours. Missed intervals never stack.
 - Questions use recent Projects unless the question names a Project, in
-  which case older work is eligible. Focus defaults to the visible Project
-  and its recap. Preset Focus questions always refer to that Project.
+  which case older work is eligible. Focus, Reading & chat and an expanded
+  recap in Priorities default to the selected Project and its recap. Their
+  preset questions always refer to that Project. If it leaves the seven-day
+  window, Focus and Reading & chat show the most recent Project instead.
+  Priorities collapses the recap and returns to cross-project questions.
   Include up to eight Projects with the five latest listed, unarchived Session titles, states, timestamps and
   short previews per Project. A fresh request includes excerpts from up to
   four previous exchanges for Codex and Claude. An unchanged Antigravity chat
@@ -88,7 +96,9 @@ With four active Projects, scroll to the fourth. Refresh once, add a note,
 ask a suggested question, leave and return, then clear and check the note
 survives. Check All and a state filter, compare daily provider shares for
 both metrics, change layout and effort in Settings and verify that Dashboard
-reflects them without starting any generation. Select one
+reflects them without starting any generation. Switch between the three layouts
+with a draft, follow an expanded Project into Reading & chat and return from
+Focus. Verify that the conversation and draft survive. Select one
 Session and verify exactly one follow-up. Choose an interval and verify that
 unchanged work or an immediate reload after failure makes no repeat request.
 

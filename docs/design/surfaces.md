@@ -74,11 +74,19 @@ Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberk
 - Keep the New session and Dashboard shortcuts visible in the sidebar.
   Dashboard uses Cmd+D on macOS and Ctrl+D elsewhere. Include Dashboard in
   Search and actions and the keyboard reference.
-- Overview and Focus share one chat and draft. Read & ask opens the full
-  recap above the chat in Focus. Offer Continue reading and Back to top
-  when the text overflows. Arrows switch Projects. The separate Session
-  link still opens the latest Session. Returning to Overview restores the
-  list and chart. Use the Session card composer for a multiline question.
+- Settings → Dashboard shows three layout diagrams, a description of
+  the selected layout and a separate Focus switch. The Dashboard header
+  switches between the chosen layout and Focus. All share one chat and draft.
+- In Balanced, Read & ask opens the full recap above the chat in Focus.
+  Offer Continue reading and Back to top when the text overflows. Arrows
+  switch Projects. The separate Session link opens the latest Session.
+- In Priorities, lead with Sessions that need attention, their Project,
+  title and reason. Expand one recap above chat. Put the other Sessions
+  and Usage in the second column.
+- In Reading & chat, show a scrollable Project strip above a full recap
+  alongside the shared conversation. Sessions and Usage can replace the
+  recap. Stack columns on narrow windows.
+- Use the Session card composer for a multiline question.
   Enter asks or requests a draft. Shift+Enter starts a new line.
 - In Dashboard, use the full-color Antigravity mark, coral Claude, a
   theme-contrasting OpenAI mark and the two-tone OpenCode mark. Stack
@@ -87,7 +95,7 @@ Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberk
   amounts and shares on hover and keyboard focus. Label today. Keep normal
   remaining-limit meters neutral. Use the same critical threshold
   as Settings (10% or less on any meter in the window).
-- Show up to three recent Project recaps across the top. Scroll horizontally
+- In Balanced, show up to three recent Project recaps across the top. Scroll horizontally
   or use the arrows to reach more. The first version uses the last seven days of
   activity. Older Projects remain available by asking for them by name.
 - Show suggested questions above the empty composer. Keep one conversation
@@ -100,7 +108,7 @@ Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberk
 - Use @ Session for a draft or one direct send
   to a chosen Session. Settings → Dashboard holds the same layout, model
   and effort choices and controls [automatic recap](../specs/dashboard.md).
-- Below, Sessions on the left defaults to All, newest activity first. Keep
+- In Balanced, Sessions on the left defaults to All, newest activity first. Keep
   Needs you, To review, Working and Done with counts. Let the rows fill the
   panel below the filters and scroll inside it. Usage on the right shows
   remaining subscription limits and a seven-day chart that switches between

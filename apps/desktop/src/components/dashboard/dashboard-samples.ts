@@ -10,6 +10,7 @@ export const sampleActions: DashboardActions = {
   retryUsage: noop,
   update: noop,
   setFocus: noop,
+  selectProject: noop,
   setEffort: noop,
   ask: noop,
   clear: noop,
@@ -43,6 +44,7 @@ const cards = names.map((name, i) => ({
   stale: false
 }))
 export const sampleDashboard: DashboardView = {
+  layout: 'overview',
   date: 'Tuesday, December 22',
   cards,
   rows: cards.map((card, i) => ({
@@ -89,7 +91,7 @@ export const sampleDashboard: DashboardView = {
   turns: []
 }
 
-// Pending GEN-356 comparisons share the same seven sessions.
+// Layout comparisons share the same seven sessions.
 export const recaps = [
   {
     title: 'Prevent duplicate payments',

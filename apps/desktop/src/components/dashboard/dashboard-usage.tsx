@@ -46,10 +46,15 @@ export const DashboardUsage = memo(function DashboardUsage({
         <h2 className="text-label text-foreground">Usage</h2>Plan limits · remaining
       </header>
       {!usage.providers.length && <p>No plan limits reported yet.</p>}
-      <div className="overflow-x-auto">
+      <div
+        className="@container relative overflow-x-auto focus-ring-inset"
+        role="region"
+        aria-label="Remaining plan limits"
+        tabIndex={0}
+      >
         <div
-          className="grid items-center gap-x-4 gap-y-2"
-          style={{ gridTemplateColumns: 'max-content ' + columns.map(() => 'minmax(5rem, 1fr)').join(' ') }}
+          className="grid items-center gap-x-2 gap-y-2 @sm:gap-x-4"
+          style={{ gridTemplateColumns: 'max-content ' + columns.map(() => 'minmax(max-content, 1fr)').join(' ') }}
         >
           {columns.length > 0 && (
             <>
@@ -76,7 +81,7 @@ export const DashboardUsage = memo(function DashboardUsage({
                 return (
                   <span
                     key={c}
-                    className={cn('flex items-center gap-2 tabular-nums', critical && 'text-destructive')}
+                    className={cn('flex items-center gap-1 tabular-nums @sm:gap-2', critical && 'text-destructive')}
                     title={w.meters
                       .map((m) =>
                         [m.label, percent(m.left) + '%', m.resetLabel, m.stale && 'last known']

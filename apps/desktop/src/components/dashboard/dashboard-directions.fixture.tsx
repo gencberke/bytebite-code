@@ -1,8 +1,9 @@
 import { defineFixture } from '@/fixtures/define-fixture'
-import { DashboardStudy, type Direction } from './dashboard-directions-demo'
+import type { DashboardLayout } from '@/lib/dashboard-layout'
+import { DashboardStudy } from './dashboard-directions-demo'
 
-// Provisional GEN-356 studies. The connected Dashboard still uses the original layout.
-const preview = (direction: Direction, withReply = false) =>
+// Shared project, usage and chat examples across the selectable layouts.
+const preview = (direction: DashboardLayout, withReply = false) =>
   defineFixture({
     width: 1014,
     render: () => (

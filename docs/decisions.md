@@ -2031,3 +2031,14 @@ is no new tool, second model request or browser download, and a page runs only
 near the visible part of the conversation. The
 [contract](specs/visual-replies.md#linked-pages) records the isolation and why
 only macOS offers it.
+
+## D-93: Choose a Dashboard layout in Settings
+
+Status: accepted
+
+2026-12-23 · Owner, [GEN-356](https://linear.app/gencberke/issue/GEN-356).
+Keep all three arrangements from the interactive comparison. A user can
+prioritize pending decisions or reserve more space for reading and chat
+without losing the overview as an option. Expose the layout and Focus in
+Settings → Dashboard. See [behavior](specs/dashboard.md) and
+[visual details](design/surfaces.md#dashboard). App acceptance is separate.

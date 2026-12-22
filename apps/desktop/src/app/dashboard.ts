@@ -1,3 +1,9 @@
+import {
+  dashboardLayouts,
+  dashboardProject,
+  type DashboardDisplay,
+  type DashboardLayout
+} from '../lib/dashboard-layout.ts'
 import { ViewStore } from './view-store.ts'
 import type { SessionController } from './session-controller'
 import type { DashboardSource } from '../app-source/dashboard-source'
@@ -11,8 +17,7 @@ export type SummaryInput = {
 }
 type Delivery = Extract<Command, { kind: 'queueMessage' | 'sendMessage' }>
 type Recap = { text: string; revision: string }
-type Saved = {
-  focusProject?: string
+type Saved = DashboardDisplay & {
   model: string
   effort?: string
   interval: number
@@ -37,7 +42,15 @@ type State = Saved & {
   history?: UsageHistory
   usageError?: string
 }
-const empty: Saved = { model: '', interval: 0, notes: [], lastAttempt: 0, recaps: {}, suggestions: [] }
+const empty: Saved = {
+  layout: 'overview',
+  model: '',
+  interval: 0,
+  notes: [],
+  lastAttempt: 0,
+  recaps: {},
+  suggestions: []
+}
 function restore(key: string): Saved {
   try {
     const s = JSON.parse(window.localStorage.getItem(key) ?? 'null')
@@ -56,7 +69,11 @@ function restore(key: string): Saved {
         (r) => typeof r.text === 'string' && typeof r.revision === 'string'
       )
     )
-      return s
+      return {
+        ...s,
+        layout: dashboardLayouts.includes(s.layout) ? s.layout : 'overview',
+        selectedProject: typeof s.selectedProject === 'string' ? s.selectedProject : s.focusProject
+      }
   } catch {
     /* An unreadable preference must never enable automatic requests. */
   }
@@ -110,14 +127,38 @@ export class DashboardFlow {
     this.view.publish({ ...this.view.read(), ...change })
   }
   private save(change: Partial<Saved>) {
-    const { model, effort, interval, notes, recaps, suggestions, lastAttempt, attempted, focusProject } = {
+    const {
+      model,
+      effort,
+      interval,
+      notes,
+      recaps,
+      suggestions,
+      lastAttempt,
+      attempted,
+      layout,
+      focusProject,
+      selectedProject
+    } = {
       ...this.view.read(),
       ...change
     }
     try {
       window.localStorage.setItem(
         this.key,
-        JSON.stringify({ model, effort, interval, notes, recaps, suggestions, lastAttempt, attempted, focusProject })
+        JSON.stringify({
+          model,
+          effort,
+          interval,
+          notes,
+          recaps,
+          suggestions,
+          lastAttempt,
+          attempted,
+          layout,
+          focusProject,
+          selectedProject
+        })
       )
       this.patch({ ...change, storageError: undefined })
       return true
@@ -126,8 +167,17 @@ export class DashboardFlow {
       return false
     }
   }
+  private display(change: Partial<DashboardDisplay>) {
+    if (!this.save(change)) this.patch(change)
+  }
+  setLayout = (layout: DashboardLayout) => {
+    this.display({ layout, focusProject: undefined })
+  }
+  selectProject = (selectedProject?: string) => {
+    this.display({ selectedProject })
+  }
   setFocus = (focusProject?: string) => {
-    if (!this.save({ focusProject })) this.patch({ focusProject })
+    this.display({ focusProject, ...(focusProject ? { selectedProject: focusProject } : {}) })
   }
   configure = (interval: number) => {
     if (recapMinutes.some((value) => value === interval)) this.save({ interval, lastAttempt: Date.now() })
@@ -312,10 +362,11 @@ export class DashboardFlow {
     if (!question.trim()) return
     const named = projects.filter((p) => question.toLowerCase().includes(p.name.toLowerCase()))
     const recent = projects.filter((p) => p.sessions[0]!.time >= Date.now() - 7 * 86400000)
-    const focused =
-      state.focusProject === undefined
-        ? undefined
-        : (recent.find((p) => p.projectId === state.focusProject) ?? recent[0])
+    const projectId = dashboardProject(
+      state,
+      recent.map((p) => p.projectId)
+    )
+    const focused = recent.find((p) => p.projectId === projectId)
     const context = focused && (focusSuggestion || !named.length) ? [focused] : named.length ? named : recent
     const history: { question: string; answer: string }[] = []
     const input = {

@@ -142,6 +142,56 @@ test('Focus retains the full recap and draft without a new request and asks abou
   flow.undo()
 })
 
+test('layout changes keep one conversation and use the visible project until it ages out', async () => {
+  const { flow, requests, reload } = setup()
+  const list = [project('alpha'), project('beta')]
+  flow.configure(10)
+  flow.setLayout('reading')
+  await flow.ask(selection, 'Where are we?', list, { resume: true })
+  assert.deepEqual(JSON.parse(requests[0]!.input).projects, [list[0]])
+  flow.selectProject('beta')
+  await flow.ask(selection, 'What changed?', list, { resume: true })
+  assert.equal(JSON.parse(requests[1]!.input).reading.projectId, 'beta')
+  flow.update({ prompt: 'Keep writing' })
+  flow.setFocus('beta')
+  flow.setLayout('priorities')
+  const restored = reload().view.read()
+  assert.equal(restored.layout, 'priorities')
+  assert.equal(restored.interval, 10)
+  assert.equal(restored.focusProject, undefined)
+  assert.equal(restored.selectedProject, 'beta')
+  assert.equal(flow.view.read().prompt, 'Keep writing')
+  assert.equal(flow.view.read().turns.length, 2)
+  assert.equal(requests.length, 2)
+  await flow.ask(selection, 'And now?', list, { resume: true })
+  assert.equal(requests[2]!.previousRequestId, requests[1]!.requestId)
+  assert.deepEqual(JSON.parse(requests[2]!.input).projects, [list[1]])
+  const changed = [list[0]!, project('gamma'), project('beta', 1)]
+  await flow.ask(selection, 'What is left?', changed)
+  assert.deepEqual(JSON.parse(requests[3]!.input).projects, changed.slice(0, 2))
+  flow.setLayout('reading')
+  await flow.ask(selection, 'How is it going?', changed)
+  assert.deepEqual(JSON.parse(requests[4]!.input).projects, [changed[0]])
+  await flow.ask(selection, 'How about gamma?', changed)
+  assert.deepEqual(JSON.parse(requests[5]!.input).projects, [changed[1]])
+})
+
+test('Dashboard preferences saved before layout choices keep the focused project and notes', () => {
+  const { flow, reload } = setup()
+  flow.addNote('Keep this')
+  flow.setFocus('alpha')
+  const key = 'bytebite.dashboard.default'
+  const legacy = JSON.parse(window.localStorage.getItem(key)!)
+  delete legacy.layout
+  delete legacy.selectedProject
+  window.localStorage.setItem(key, JSON.stringify(legacy))
+  const restored = reload().view.read()
+  assert.equal(restored.layout, 'overview')
+  assert.equal(restored.focusProject, 'alpha')
+  assert.equal(restored.selectedProject, 'alpha')
+  assert.deepEqual(restored.notes, ['Keep this'])
+})
+
 test('a lost delivery receipt retries the identical queued command without generating or targeting again', async () => {
   const { controller, flow, reload, requests, deliveries } = setup()
   const submit = controller.source.submit

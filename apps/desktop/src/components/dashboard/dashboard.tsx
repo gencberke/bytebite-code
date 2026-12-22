@@ -1,4 +1,5 @@
 import { memo, useEffect, useState, useRef } from 'react'
+import { dashboardProject } from '@/lib/dashboard-layout'
 import { cn } from '@/lib/class-names'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
@@ -6,7 +7,8 @@ import { RowButton } from '@/components/ui/row-button'
 import { ArrowDownIcon, ArrowLeftIcon, ArrowRightIcon, ArrowRotateCwIcon, ArrowUpIcon } from '@/components/ui/icons'
 import { SessionStateIcon } from '@/components/session-list/session-state-icon'
 import { ProjectIcon } from '@/components/session-list/project-icon'
-import { filters, type DashboardView, type DashboardActions } from './dashboard-view'
+import { filters, layoutOptions, type DashboardView, type DashboardActions } from './dashboard-view'
+import { DashboardPriorities, DashboardReading } from './dashboard-projects'
 import { DashboardChat } from './dashboard-chat'
 import { DashboardUsage } from './dashboard-usage'
 
@@ -25,6 +27,7 @@ const Recaps = memo(
     const [visible, setRange] = useState({ start: 1, end: 3 })
     const count = view.cards.length
     const focused = view.focusProject !== undefined
+    const showRail = !focused && view.layout === 'overview'
     const index = Math.max(
       0,
       view.cards.findIndex((c) => c.id === view.focusProject)
@@ -60,7 +63,7 @@ const Recaps = memo(
     }, [focused])
     useEffect(() => {
       const node = rail.current!
-      if (focused) return
+      if (!showRail) return
       function measure() {
         const first = node.children.item(0)
         if (!first) return
@@ -77,7 +80,7 @@ const Recaps = memo(
         observer.disconnect()
         node.removeEventListener('scroll', measure)
       }
-    }, [count, focused])
+    }, [count, showRail])
     const move = (delta: number) => {
       const node = rail.current!
       if (focused) return actions.setFocus(view.cards[index + delta]?.id)
@@ -90,13 +93,18 @@ const Recaps = memo(
           <h1 className="text-title text-foreground">{view.date}</h1>
           <div role="group" aria-label="Dashboard layout" className="ml-auto flex gap-1 text-muted-foreground">
             <Button size="sm" variant="ghost" aria-pressed={!focused} onClick={() => actions.setFocus()}>
-              Overview
+              {layoutOptions[view.layout].label}
             </Button>
             <Button
               size="sm"
               variant="ghost"
               aria-pressed={focused}
-              onClick={() => !focused && actions.setFocus(view.cards[visible.start - 1]?.id ?? '')}
+              onClick={() => {
+                if (!focused)
+                  actions.setFocus(
+                    (showRail ? view.cards[visible.start - 1]?.id : view.selectedProject) ?? view.cards[0]?.id ?? ''
+                  )
+              }}
             >
               Focus
             </Button>
@@ -117,7 +125,7 @@ const Recaps = memo(
                 <ArrowRotateCwIcon />
               </IconButton>
             </div>
-            {count > 0 && (range.start > 1 || range.end < count) && (
+            {(focused || showRail) && count > 0 && (range.start > 1 || range.end < count) && (
               <div className="flex shrink-0 items-center gap-2">
                 <IconButton size="xs" label="Previous projects" disabled={range.start === 1} onClick={() => move(-1)}>
                   <ArrowLeftIcon />
@@ -175,93 +183,104 @@ const Recaps = memo(
             </div>
           </article>
         )}
-        <div
-          ref={rail}
-          aria-label="Recent projects"
-          className={cn(
-            '-mx-1.5 flex shrink-0 snap-x snap-mandatory overflow-x-auto motion-safe:scroll-smooth',
-            focused && selected && 'hidden'
-          )}
-        >
-          {view.cards.map((card) => (
-            <div key={card.id} className="min-w-0 shrink-0 basis-full snap-start px-1.5 @xl:basis-1/2 @4xl:basis-1/3">
-              <article className="surface-inset flex h-full min-h-40 flex-col gap-2 p-4">
-                <h2 className="flex items-center gap-2 text-label text-foreground">
-                  <ProjectIcon className="text-muted-foreground" />
-                  <span className="truncate">{card.name}</span>
-                  <span className="ml-auto text-xs text-muted-foreground">{card.time}</span>
-                </h2>
-                <RowButton
-                  aria-label={'Read full recap for ' + card.name}
-                  className="flex-1 flex-col items-start gap-1 text-sm text-chat-foreground"
-                  onClick={(event) => {
-                    lastCard.current = event.currentTarget
-                    actions.setFocus(card.id)
-                  }}
-                >
-                  <span className="line-clamp-4 w-full break-words">{card.text}</span>
-                  <span className="mt-auto flex items-center gap-1 text-xs font-medium text-muted-foreground">
-                    Read &amp; ask <ArrowRightIcon className="size-3" />
-                  </span>
-                </RowButton>
-                <RowButton
-                  className="mt-auto text-row text-muted-foreground"
-                  onClick={() => actions.open(card.sessionId)}
-                >
-                  <span className="truncate">{card.title}</span>↗
-                </RowButton>
-              </article>
-            </div>
-          ))}
-          {!count && (
-            <p className="surface-inset w-full p-4 text-row text-muted-foreground">
-              No project activity in the last 7 days. Ask about an older project by name.
-            </p>
-          )}
-        </div>
+        {(view.layout === 'overview' || (focused && !selected)) && (
+          <div
+            ref={rail}
+            aria-label="Recent projects"
+            className={cn(
+              '-mx-1.5 flex shrink-0 snap-x snap-mandatory overflow-x-auto motion-safe:scroll-smooth',
+              focused && selected && 'hidden'
+            )}
+          >
+            {view.cards.map((card) => (
+              <div key={card.id} className="min-w-0 shrink-0 basis-full snap-start px-1.5 @xl:basis-1/2 @4xl:basis-1/3">
+                <article className="surface-inset flex h-full min-h-40 flex-col gap-2 p-4">
+                  <h2 className="flex items-center gap-2 text-label text-foreground">
+                    <ProjectIcon className="text-muted-foreground" />
+                    <span className="truncate">{card.name}</span>
+                    <span className="ml-auto text-xs text-muted-foreground">{card.time}</span>
+                  </h2>
+                  <RowButton
+                    aria-label={'Read full recap for ' + card.name}
+                    className="flex-1 flex-col items-start gap-1 text-sm text-chat-foreground"
+                    onClick={(event) => {
+                      lastCard.current = event.currentTarget
+                      actions.setFocus(card.id)
+                    }}
+                  >
+                    <span className="line-clamp-4 w-full break-words">{card.text}</span>
+                    <span className="mt-auto flex items-center gap-1 text-xs font-medium text-muted-foreground">
+                      Read &amp; ask <ArrowRightIcon className="size-3" />
+                    </span>
+                  </RowButton>
+                  <RowButton
+                    className="mt-auto text-row text-muted-foreground"
+                    onClick={() => actions.open(card.sessionId)}
+                  >
+                    <span className="truncate">{card.title}</span>↗
+                  </RowButton>
+                </article>
+              </div>
+            ))}
+            {!count && (
+              <p className="surface-inset w-full p-4 text-row text-muted-foreground">
+                No project activity in the last 7 days. Ask about an older project by name.
+              </p>
+            )}
+          </div>
+        )}
       </>
     )
   },
   (a, b) =>
     a.actions.open === b.actions.open &&
     a.actions.refresh === b.actions.refresh &&
+    a.view.layout === b.view.layout &&
+    a.view.selectedProject === b.view.selectedProject &&
     a.view.focusProject === b.view.focusProject &&
     a.view.date === b.view.date &&
     a.view.model === b.view.model &&
     a.view.busy === b.view.busy &&
     sameRows(a.view.cards, b.view.cards)
 )
-export const DashboardSessions = memo(
-  function Sessions({ view, actions }: Props) {
+const DashboardSessions = memo(
+  function Sessions({ view, actions, other }: Props & { other: boolean }) {
     const [filter, setFilter] = useState<(typeof filters)[number]>('All')
     const [limit, setLimit] = useState(50)
-    const rows = filter === 'All' ? view.rows : view.rows.filter((r) => r.group === filter)
+    const rows = other
+      ? view.rows.filter((r) => r.group !== 'Needs you')
+      : filter === 'All'
+        ? view.rows
+        : view.rows.filter((r) => r.group === filter)
+    const title = other ? 'Other sessions' : 'Sessions'
     return (
-      <section className="surface-inset flex min-w-0 flex-col gap-2 p-4" aria-label="Sessions">
+      <section className="surface-inset flex min-w-0 flex-col gap-2 p-4" aria-label={title}>
         <header className="flex items-center justify-between">
-          <h2 className="text-label text-foreground">Sessions</h2>
-          <span className="text-xs text-muted-foreground">{view.rows.length} total</span>
+          <h2 className="text-label text-foreground">{title}</h2>
+          <span className="text-xs text-muted-foreground">{other ? rows.length : view.rows.length} total</span>
         </header>
-        <div className="-mx-1.5 flex flex-wrap">
-          {filters.map((f) => (
-            <Button
-              key={f}
-              variant="ghost"
-              size="sm"
-              className="gap-1.5 px-1.5 font-normal text-muted-foreground"
-              aria-pressed={f === filter}
-              onClick={() => {
-                setFilter(f)
-                setLimit(50)
-              }}
-            >
-              {f}
-              <span className="text-xs text-muted-foreground">
-                {f === 'All' ? view.rows.length : view.rows.filter((r) => r.group === f).length}
-              </span>
-            </Button>
-          ))}
-        </div>
+        {!other && (
+          <div className="-mx-1.5 flex flex-wrap">
+            {filters.map((f) => (
+              <Button
+                key={f}
+                variant="ghost"
+                size="sm"
+                className="gap-1.5 px-1.5 font-normal text-muted-foreground"
+                aria-pressed={f === filter}
+                onClick={() => {
+                  setFilter(f)
+                  setLimit(50)
+                }}
+              >
+                {f}
+                <span className="text-xs text-muted-foreground">
+                  {f === 'All' ? view.rows.length : view.rows.filter((r) => r.group === f).length}
+                </span>
+              </Button>
+            ))}
+          </div>
+        )}
         <div
           key={filter}
           aria-label="Session list"
@@ -274,7 +293,7 @@ export const DashboardSessions = memo(
               <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-xs text-muted-foreground">
                 <span className="flex items-center gap-2">
                   <span className="flex-1 truncate text-row text-foreground">{r.title}</span>
-                  {filter === 'All' && <span className="shrink-0">{r.group}</span>}
+                  {(other || filter === 'All') && <span className="shrink-0">{r.group}</span>}
                   {r.time}
                 </span>
                 <span className="truncate">{[r.project, r.preview].filter(Boolean).join(' · ')}</span>
@@ -291,9 +310,21 @@ export const DashboardSessions = memo(
       </section>
     )
   },
-  (a, b) => a.actions.open === b.actions.open && sameRows(a.view.rows, b.view.rows)
+  (a, b) => a.other === b.other && a.actions.open === b.actions.open && sameRows(a.view.rows, b.view.rows)
 )
-export function Dashboard(props: Props) {
+export function Dashboard({ view, actions }: Props) {
+  const focused = view.focusProject !== undefined
+  const priorities = !focused && view.layout === 'priorities'
+  const reading = !focused && view.layout === 'reading'
+  const projectId = dashboardProject(
+    view,
+    view.cards.map((card) => card.id)
+  )
+  const selected = view.cards.find((card) => card.id === projectId)
+  const sessions = <DashboardSessions view={view} actions={actions} other={priorities} />
+  const usage = (
+    <DashboardUsage usage={view.usage} history={view.history} usageError={view.usageError} retry={actions.retryUsage} />
+  )
   return (
     <div
       data-slot="dashboard"
@@ -302,24 +333,53 @@ export function Dashboard(props: Props) {
       <div
         className={cn(
           'mx-auto flex w-full flex-1 flex-col gap-3 p-4 @xl:p-6',
-          props.view.focusProject === undefined ? 'max-w-7xl' : 'min-h-0 max-w-3xl'
+          focused ? 'min-h-0 max-w-3xl' : 'max-w-7xl'
         )}
       >
-        <Recaps {...props} />
-        <DashboardChat {...props} />
+        <Recaps view={view} actions={actions} />
         <div
           className={cn(
-            'grid flex-1 grid-cols-1 gap-3 @4xl:grid-cols-[1.1fr_1fr]',
-            props.view.focusProject !== undefined && 'hidden'
+            priorities || reading ? 'grid flex-1 grid-cols-1 gap-4' : 'contents',
+            priorities && '@4xl:grid-cols-[1.45fr_1fr]',
+            reading && '@4xl:grid-cols-2 @4xl:grid-rows-[auto_1fr]'
           )}
         >
-          <DashboardSessions {...props} />
-          <DashboardUsage
-            usage={props.view.usage}
-            history={props.view.history}
-            usageError={props.view.usageError}
-            retry={props.actions.retryUsage}
-          />
+          {reading && (
+            <DashboardReading view={view} actions={actions} selected={selected} sessions={sessions} usage={usage} />
+          )}
+          {/* Keep the composer mounted across layouts, including a note being edited or an open target selector. */}
+          <div
+            className={cn(
+              priorities && 'flex min-w-0 flex-col gap-4',
+              reading && 'flex min-w-0 flex-col justify-end gap-3',
+              !priorities && !reading && 'contents'
+            )}
+          >
+            {priorities && <DashboardPriorities view={view} actions={actions} selected={selected} />}
+            {reading && selected && !view.turns.length && !view.target && (
+              <div className="my-auto hidden flex-col gap-3 px-4 @4xl:flex">
+                <ProjectIcon className="size-5 text-muted-foreground" />
+                <h2 className="text-title break-words">Ask about {selected.name}</h2>
+                <p className="text-sm text-muted-foreground">
+                  Use the recap and your notes, or name another project to bring it into the conversation.
+                </p>
+              </div>
+            )}
+            <DashboardChat view={view} actions={actions} project={selected} />
+          </div>
+          {!reading && (
+            <div
+              className={cn(
+                priorities
+                  ? 'flex min-w-0 flex-col gap-3 [&>section]:flex-1'
+                  : 'grid flex-1 grid-cols-1 gap-3 @4xl:grid-cols-[1.1fr_1fr]',
+                focused && 'hidden'
+              )}
+            >
+              {sessions}
+              {usage}
+            </div>
+          )}
         </div>
       </div>
     </div>
