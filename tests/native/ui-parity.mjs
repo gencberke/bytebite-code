@@ -906,6 +906,15 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         if (rects.root) rects.root.height = Math.max(rects.root.height, content - rects.root.y)
         if (content > frame.height) await viewport(browser, frame.width, frame.height)
         app.result.captures.push({ name, rects })
+        if (selection === 'attachments' && state === 'replyPreview') {
+          await browser.$('[role="dialog"] img').click()
+          await shot(app, name + '-zoomed')
+        }
+        if (selection === 'attachments' && state === 'fileImage') {
+          await browser.$('[data-slot="file-viewer"] button[aria-label^="Open image:"]').click()
+          await browser.$('[role="dialog"] img').waitForDisplayed()
+          await shot(app, name + '-expanded')
+        }
         if (selection === 'workspace' && state === 'currentChanges') {
           for (const [variant, selectors] of [
             ['staged', ['[data-change-layer="staged"]']],
@@ -1919,12 +1928,24 @@ const attachmentStates = [
   ['attachments-queued', 'composer/work-control', 'queuedAttachment', 'attachmentQueue']
 ]
 const attachmentComparison = {
-  fixtures: attachmentStates.map(([, file, state]) => [file, state]),
-  pairs: attachmentStates.map(([id, file, state, region]) => ({
-    id,
-    design: [shotName(file, state), region],
-    app: [id, region]
-  }))
+  fixtures: [...attachmentStates.map(([, file, state]) => [file, state]), ['files-panel/files', 'fileImage']],
+  pairs: [
+    ...attachmentStates.map(([id, file, state, region]) => ({
+      id,
+      design: [shotName(file, state), region],
+      app: [id, region]
+    })),
+    {
+      id: 'workspace-files-expanded-image',
+      design: [shotName('files-panel/files', 'fileImage') + '-expanded', 'attachmentPreview'],
+      app: ['workspace-files-expanded-image', 'attachmentPreview']
+    },
+    {
+      id: 'attachments-zoomed-reply',
+      design: [shotName('attachments/attachments', 'replyPreview') + '-zoomed', 'attachmentPreview'],
+      app: ['attachments-zoomed-reply', 'attachmentPreview']
+    }
+  ]
 }
 
 const mcpApprovalPair = {

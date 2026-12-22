@@ -275,6 +275,13 @@ the reply shows alternative text or the filename. Remote URLs and untrusted
 data and file URLs display this same inert fallback and never cause a network
 request. Markdown in the file viewer remains inert.
 
+Clicking the image in a Files tab opens the same dialog using its current
+verified preview. Click inside the dialog to double the fitted size around
+the pointer, drag to pan, and click again to fit. Control-wheel and +/−
+adjust the zoom from fit to 8×. The 0 key restores fit. Escape returns
+focus to the opener. Only the [conversation](message-attachments.md)
+provides a sequence of images.
+
 ## Commands and events
 
 The composer uses `read_workspace_mentions` with an optional Session ID and

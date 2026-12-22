@@ -143,6 +143,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 - Source: https://github.com/pingdotgg/t3code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`
 - License: MIT, Copyright (c) 2026 T3 Tools Inc.
 - Used as a behavioral reference for the engine, including the independently written lifecycle and testing descriptions in `docs/specs/walking-skeleton.md`, `docs/specs/first-codex-turn.md`, `docs/reference/codex-first-provider-findings.md` and `docs/testing.md`. These behavioral documents are independently written; the A3 rendering adaptation is listed separately below.
+- GEN-362 follows the gallery wrapping and pointer zoom interactions in T3 Code's `apps/web/src/components/chat/ExpandedImageDialog.tsx` and `ZoomableImage.tsx` at `469edb64a7`. The desktop implementation uses its own thumbnail registry and bounded CSS transforms.
 - GEN-79 follows the transcript filtering, message retention and duplicate rules in `apps/server/src/project/AgentSessionScanner.ts` for the Rust Codex and Claude readers.
 - GEN-50 adapts selected diff hunk formatting and Markdown fence sizing from `apps/web/src/reviewCommentContext.ts` in `apps/desktop/src/components/session-timeline/diff-comment-selection.ts` and `apps/desktop/src/app/review-comments.ts`. The gutter interaction follows `apps/web/src/components/diffs/AnnotatableCodeView.tsx`.
 - Composer file mentions follow the link format from `packages/shared/src/composerTrigger.ts` in `apps/desktop/src/components/composer/file-mentions.ts`.

@@ -324,8 +324,36 @@ export async function codexAttachments(app, capture) {
   await expanded.waitForDisplayed()
   assert.ok((await expanded.getSize()).width > (await reply.getSize()).width)
   await capture('attachments-expanded-reply')
+  const fitted = await app.browser.execute(
+    () => document.querySelector('[role="dialog"] img').getBoundingClientRect().width
+  )
+  await expanded.click()
+  await until(
+    () =>
+      app.browser.execute(
+        (width) => document.querySelector('[role="dialog"] img').getBoundingClientRect().width > width * 1.9,
+        fitted
+      ),
+    'reply zooms around the click'
+  )
+  await capture('attachments-zoomed-reply')
+  await app.browser.keys('ArrowLeft')
+  await app.browser.$(`[role="dialog"] img[alt="Preview of ${queuedImage}"]`).waitForDisplayed()
+  await app.browser.keys('ArrowLeft')
+  await app.browser.$(`[role="dialog"] img[alt="Preview of ${imageName}"]`).waitForDisplayed()
+  await app.browser.keys('ArrowRight')
+  await app.browser.$(`[role="dialog"] img[alt="Preview of ${queuedImage}"]`).waitForDisplayed()
+  await app.browser.keys('ArrowRight')
+  await app.browser.$('[role="dialog"] img[alt="App icon"]').waitForDisplayed()
+  assert.equal(
+    await app.browser.execute(() => document.querySelector('[role="dialog"] img').getBoundingClientRect().width),
+    fitted
+  )
+  await app.browser.keys('ArrowRight')
+  await app.browser.$(`[role="dialog"] img[alt="Preview of ${imageName}"]`).waitForDisplayed()
   await closePreview(app)
   await until(() => reply.isFocused(), 'focus returns to the reply image')
+  await expandReplyFile(app.browser, capture)
   const inputs = await codexInputs(app)
   assert.equal(inputs.length, 2)
   const followUp = inputs[1]
@@ -338,6 +366,27 @@ export async function codexAttachments(app, capture) {
   app.result.assertions.push(
     'Codex receives a native image and saved paths with exact bytes for the image, CSV and long paste. Send waits for preparation. A retained queue image survives Stop and Quit and dispatches once. Saved previews decode after reopening without the fixture original.'
   )
+}
+
+// Open the same verified picture through Files, independently of the conversation gallery.
+async function expandReplyFile(browser, capture) {
+  await browser.$('button[aria-label="Show side panel"]').click()
+  await browser.$('[data-slot="panel-open-page"]').$('button*=Files').click()
+  await browser.$('[role="treeitem"][title="app icon.png"]').click()
+  const image = browser.$('[data-slot="file-viewer"]')
+  const picture = image.$('button[aria-label="Open image: app icon.png"]')
+  await picture.click()
+  const expanded = browser.$('[role="dialog"] img[alt="app icon.png"]')
+  await expanded.waitForDisplayed()
+  await capture('workspace-files-expanded-image')
+  const width = () => browser.execute(() => document.querySelector('[role="dialog"] img').getBoundingClientRect().width)
+  const fitted = await width()
+  await expanded.click()
+  await until(async () => (await width()) > fitted * 1.9, 'expanded file zooms')
+  await expanded.click()
+  await until(async () => (await width()) === fitted, 'file returns to fit')
+  await browser.keys('Escape')
+  await until(() => picture.isFocused(), 'focus returns to the file image')
 }
 
 export async function claudeAttachments(app) {

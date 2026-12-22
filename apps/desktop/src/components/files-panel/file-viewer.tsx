@@ -1,5 +1,7 @@
+import { ImageDialog, ZoomableImage } from '@/components/attachments/image-preview'
+import { DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ExclamationMarkCircleIcon, ExternalLinkIcon, EyeIcon, TextWrapIcon } from '@/components/ui/icons'
-import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { FileMarkdownPreview } from './file-markdown-preview'
 import { CopyButton } from '@/components/session-timeline/copy-button'
 import { Button } from '@/components/ui/button'
@@ -144,10 +146,7 @@ export function FileViewer({ view, onWrapChange, onModeChange, onOpenInEditor, o
               <FileMarkdownPreview text={state.text} />
             )
           ) : state.kind === 'image' ? (
-            <figure className="flex flex-col items-center gap-2 p-4">
-              <img src={state.url} alt={name} className="max-h-96 max-w-full rounded-md object-contain" />
-              <figcaption className="text-xs text-muted-foreground tabular-nums">{state.detail}</figcaption>
-            </figure>
+            <FilePicture key={view.path} name={name} image={state} />
           ) : state.kind === 'loading' ? (
             <ViewerMessage>
               <PendingIcon />
@@ -247,5 +246,34 @@ function ViewerMessage({ children }: { children: ReactNode }) {
     <div className="flex h-full min-h-40 items-center justify-center gap-2 px-6 text-center text-row text-muted-foreground">
       {children}
     </div>
+  )
+}
+
+function FilePicture({ name, image }: { name: string; image: Extract<FileViewerView['state'], { kind: 'image' }> }) {
+  const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  return (
+    <figure className="flex flex-col items-center gap-2 p-4">
+      {/* ui-check-ignore raw-button: the file itself opens its expanded preview */}
+      <button
+        type="button"
+        ref={trigger}
+        aria-label={`Open image: ${name}`}
+        className="max-w-full cursor-zoom-in rounded-md focus-ring"
+        onClick={() => setOpen(true)}
+      >
+        <img src={image.url} alt={name} className="max-h-96 max-w-full rounded-md object-contain" />
+      </button>
+      <figcaption className="text-xs text-muted-foreground tabular-nums">{image.detail}</figcaption>
+      {open && (
+        <ImageDialog onClose={() => setOpen(false)} returnFocus={() => trigger.current?.focus()}>
+          <DialogHeader>
+            <DialogTitle className="pr-6 break-words">{name}</DialogTitle>
+            <DialogDescription className="break-words font-mono text-xs">{image.detail}</DialogDescription>
+          </DialogHeader>
+          <ZoomableImage src={image.url} alt={name} />
+        </ImageDialog>
+      )}
+    </figure>
   )
 }

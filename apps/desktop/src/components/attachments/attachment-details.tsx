@@ -1,4 +1,6 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { ImageGalleryContext } from './image-gallery'
+import { ImageDialog, ZoomableImage } from './image-preview'
+import { type ReactNode, useContext, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useNearScrollView } from '@/lib/near-scroll-view'
 import { cn } from '@/lib/class-names'
 import { ExclamationMarkCircleIcon, FileDocumentIcon, ImageSquareIcon } from '@/components/ui/icons'
@@ -98,12 +100,15 @@ export function SentImage({
 export function SavedAttachments({
   items,
   onInspect,
+  renderImage,
   onThumbnail
 }: {
   items: AttachmentDetailView[]
   onInspect(id: string): void
+  renderImage?: (item: AttachmentDetailView) => ReactNode
   onThumbnail?: MessageThumbnail
 }) {
+  const gallery = useContext(ImageGalleryContext)
   if (!items.length) return null
   return (
     <div
@@ -118,7 +123,14 @@ export function SavedAttachments({
           type="button"
           aria-label={`Inspect ${item.name}`}
           title={`${item.name} · ${item.sizeLabel}`}
-          onClick={() => onInspect(item.id)}
+          ref={(button) => {
+            if (button && gallery && item.kind === 'image' && renderImage)
+              return gallery.register(button, renderImage(item))
+          }}
+          onClick={(event) => {
+            if (gallery && item.kind === 'image' && renderImage) gallery.open(event.currentTarget)
+            else onInspect(item.id)
+          }}
           className={cn(
             'relative flex max-w-full items-center gap-2 overflow-hidden rounded-lg bg-chat-user-surface text-left text-chat-foreground-strong focus-ring after:pointer-events-none after:absolute after:inset-0 after:bg-accent after:opacity-0 after:transition-opacity hover:after:opacity-100',
             item.kind === 'file' && 'px-3 py-2'
@@ -141,17 +153,19 @@ export function SavedAttachments({
   )
 }
 
-export function AttachmentPreview({
-  view,
-  onClose,
-  onRetry,
-  retryLabel = 'Retry preparation'
-}: {
+type PreviewProps = {
   view: AttachmentDetailView
-  onClose(): void
   onRetry?: () => void
   retryLabel?: string
-}) {
+}
+
+export function AttachmentPreview({ onClose, ...props }: PreviewProps & { onClose(): void }) {
+  if (props.view.kind === 'image')
+    return (
+      <ImageDialog onClose={onClose}>
+        <AttachmentContent {...props} />
+      </ImageDialog>
+    )
   return (
     <Dialog
       open
@@ -159,52 +173,54 @@ export function AttachmentPreview({
         if (!open) onClose()
       }}
     >
-      <DialogContent
-        className={view.kind === 'image' ? 'max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-4xl' : 'max-w-2xl'}
-      >
-        <DialogHeader>
-          <DialogTitle className="break-words pr-6">{view.name}</DialogTitle>
-          <DialogDescription>
-            {view.typeLabel} · {view.sizeLabel} · {view.saved ? 'Saved with message' : view.originLabel}
-          </DialogDescription>
-        </DialogHeader>
-        {view.status === 'preparing' ? (
-          <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-            <PendingIcon />
-            Preparing attachment…
-          </p>
-        ) : view.status === 'error' ? (
-          <div role="alert" className="space-y-3">
-            <p className="text-sm text-destructive">{view.error}</p>
-            {onRetry ? (
-              <Button variant="outline" onClick={onRetry}>
-                {retryLabel}
-              </Button>
-            ) : null}
-          </div>
-        ) : (
-          <>
-            {view.previewUrl ? (
-              <img
-                src={view.previewUrl}
-                alt={`Preview of ${view.name}`}
-                className="surface-inset max-h-[calc(100dvh-10rem)] w-full object-contain"
-              />
-            ) : view.text ? (
-              <pre
-                aria-label="Prepared attachment text"
-                className="surface-inset max-h-96 overflow-auto p-3 font-mono text-chat-code whitespace-pre-wrap text-chat-code-foreground"
-              >
-                {view.text}
-              </pre>
-            ) : (
-              <p className="text-sm text-muted-foreground">No preview is available for this attachment.</p>
-            )}
-            {view.previewNotice ? <p className="text-xs text-muted-foreground">{view.previewNotice}</p> : null}
-          </>
-        )}
+      <DialogContent className="max-w-2xl">
+        <AttachmentContent {...props} />
       </DialogContent>
     </Dialog>
+  )
+}
+
+export function AttachmentContent({ view, onRetry, retryLabel = 'Retry preparation' }: PreviewProps) {
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle className="break-words pr-6">{view.name}</DialogTitle>
+        <DialogDescription>
+          {view.typeLabel} · {view.sizeLabel} · {view.saved ? 'Saved with message' : view.originLabel}
+        </DialogDescription>
+      </DialogHeader>
+      {view.status === 'preparing' ? (
+        <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+          <PendingIcon />
+          Preparing attachment…
+        </p>
+      ) : view.status === 'error' ? (
+        <div role="alert" className="space-y-3">
+          <p className="text-sm text-destructive">{view.error}</p>
+          {onRetry ? (
+            <Button variant="outline" onClick={onRetry}>
+              {retryLabel}
+            </Button>
+          ) : null}
+        </div>
+      ) : (
+        <>
+          {view.previewUrl ? (
+            <ZoomableImage src={view.previewUrl} alt={`Preview of ${view.name}`} />
+          ) : view.text ? (
+            <pre
+              aria-label="Prepared attachment text"
+              className="surface-inset max-h-96 overflow-auto p-3 font-mono text-chat-code whitespace-pre-wrap text-chat-code-foreground"
+            >
+              {view.text}
+            </pre>
+          ) : (
+            <p className="text-sm text-muted-foreground">No preview is available for this attachment.</p>
+          )}
+          {view.previewNotice ? <p className="text-xs text-muted-foreground">{view.previewNotice}</p> : null}
+        </>
+      )}
+    </>
   )
 }
 

@@ -135,6 +135,11 @@ entry, and attachment identity.
   and icon. Inspect still opens the saved image or offers Retry. File cards
   retain their name and size. This also applies after queue dispatch and
   reopening a Session.
+- In the [expanded image viewer](workspace-files.md), Left and Right move
+  through sent images and verified reply images in loaded conversation order,
+  wrapping at either end. Each picture starts fitted. Skip ordinary files and
+  unavailable reply images. Only the selected saved image needs its original
+  loaded for the dialog. Escape returns to the thumbnail that opened it.
 - `remove_draft_attachment` and `read_draft_attachment` use the optional
   draft Session ID and attachment ID. `read_message_attachment` uses the
   Session ID, item ID and attachment ID. `read_queued_attachment` uses the

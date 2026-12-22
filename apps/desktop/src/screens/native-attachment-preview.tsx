@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { AttachmentPreviewTarget, AttachmentSample, NativeAttachmentSource } from '@/app-source/attachment-source'
-import { AttachmentPreview } from '@/components/attachments/attachment-details'
+import { AttachmentContent, AttachmentPreview } from '@/components/attachments/attachment-details'
 import type { AttachmentDetailView } from '@/components/attachments/attachment-view'
 import { previewRetryLabel } from '@/components/attachments/attachment-wording'
 
@@ -14,7 +14,8 @@ export function NativeAttachmentPreview({
   source: NativeAttachmentSource
   target: AttachmentPreviewTarget
   detail: AttachmentDetailView
-  onClose(): void
+  /** The conversation gallery owns dismissal when embedding the preview. */
+  onClose?: () => void
   onRetry?: () => void
 }) {
   const [attempt, setAttempt] = useState(0)
@@ -40,19 +41,19 @@ export function NativeAttachmentPreview({
     }
   }, [attempt, detail.status, source, target])
 
-  if (detail.status !== 'ready') return <AttachmentPreview view={detail} onClose={onClose} onRetry={onRetry} />
   const current = result?.target === target && result.attempt === attempt ? result : undefined
   const view: AttachmentDetailView = current?.sample
     ? { ...detail, previewUrl: current.sample.imageDataUrl, text: current.sample.text }
     : current?.error
       ? { ...detail, status: 'error', error: current.error }
       : { ...detail, status: 'preparing' }
-  return (
-    <AttachmentPreview
-      view={view}
-      onClose={onClose}
-      onRetry={() => setAttempt((value) => value + 1)}
-      retryLabel={previewRetryLabel}
-    />
-  )
+  const props =
+    detail.status !== 'ready'
+      ? { view: detail, onRetry }
+      : {
+          view,
+          onRetry: () => setAttempt((value) => value + 1),
+          retryLabel: previewRetryLabel
+        }
+  return onClose ? <AttachmentPreview {...props} onClose={onClose} /> : <AttachmentContent {...props} />
 }

@@ -1,6 +1,7 @@
+import { ImageGalleryContext } from '@/components/attachments/image-gallery'
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { fileNameOf } from '@/lib/path-names'
-import { ChatImagePreview, ChatImageThumbnail } from './chat-image'
+import { ChatImageContent, ChatImagePreview, ChatImageThumbnail } from './chat-image'
 import type { ChatImageView } from './pending-turn-view'
 
 type ImageSource = {
@@ -24,6 +25,7 @@ function imagePath(url: string) {
 }
 
 export function ChatWorkspaceImage({ src, alt }: { src?: string; alt?: string }) {
+  const gallery = useContext(ImageGalleryContext)
   const source = useContext(ChatImageContext)
   const path = imagePath(src ?? '')
   const basename = path && fileNameOf(path)
@@ -40,6 +42,14 @@ export function ChatWorkspaceImage({ src, alt }: { src?: string; alt?: string })
 
   if (!image) return <span data-slot={path ? 'chat-image-fallback' : undefined}>{label}</span>
   const view = { ...image, alt: alt || fileNameOf(image.name) || label }
+  if (gallery)
+    return (
+      <ChatImageThumbnail
+        ref={(button) => (button ? gallery.register(button, <ChatImageContent key={path} image={view} />) : undefined)}
+        image={view}
+        onOpen={gallery.open}
+      />
+    )
   return (
     <>
       <ChatImageThumbnail ref={thumbnail} image={view} onOpen={() => setOpen(true)} />
