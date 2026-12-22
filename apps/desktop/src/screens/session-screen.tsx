@@ -43,6 +43,9 @@ import { LaunchPane } from './session-launch'
 import { SessionDeletion } from './session-deletion'
 import { SidebarPane, TabsPane } from './session-list-panes'
 
+const { Deferred: DashboardScreen } = deferredScreen(() =>
+  import('./dashboard-screen').then((module) => module.DashboardScreen)
+)
 const unsubscribe = () => () => undefined
 
 // Settings (with Usage) waits in its own chunk; the app loads it once it has painted.
@@ -276,8 +279,8 @@ export function SessionScreen({ controller }: { controller: SessionController })
     onOpenSettings: controller.source.providers ? () => openSettings(true) : undefined,
     onToggleSidebar: toggleSidebar,
     onToggleChanges: toggleChanges,
-    onNewTab: tabs.openDraftTab,
-    onCloseTab: tabs.ids.length > 1 ? () => tabs.close(tabs.current) : undefined,
+    onNewTab: frame.dashboard ? () => void openDraft() : tabs.openDraftTab,
+    onCloseTab: !frame.dashboard && tabs.ids.length > 1 ? () => tabs.close(tabs.current) : undefined,
     onShowShortcuts: showShortcuts
   })
   const sessionActions = sessionMenuActions(controller, {
@@ -390,6 +393,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
           onSidebarCollapsedChange={setCollapsed}
           sidebar={
             <SidebarPane
+              dashboard={frame.dashboard}
               controller={controller}
               selected={selected}
               renaming={renaming}
@@ -405,39 +409,41 @@ export function SessionScreen({ controller }: { controller: SessionController })
               sessionActions={sessionActions}
             />
           }
-          tabs={<TabsPane controller={controller} tabs={tabs} sessionActions={sessionActions} />}
+          tabs={!frame.dashboard && <TabsPane controller={controller} tabs={tabs} sessionActions={sessionActions} />}
           titlebarActions={
-            <SessionActions
-              inspector={
-                selected && (
-                  <SessionInspectorPane
-                    key={selected}
-                    controller={controller}
-                    selected={selected}
-                    modelLabelFor={modelLabelFor}
-                    open={inspectorOpen}
-                    onOpenChange={(open) => {
-                      setTaskRequest(undefined)
-                      setInspectorSession(open ? selected : undefined)
-                    }}
-                    onShowTask={(task) =>
-                      setTaskRequest({
-                        ...task,
-                        finish(disclosure) {
-                          setTaskRequest(undefined)
-                          task.finish(disclosure)
-                        }
-                      })
-                    }
-                    onOpenChanges={onOpenChanges}
-                    onOpenSubagents={() => sidePanel.showSubagent()}
-                  />
-                )
-              }
-              sidePanelOpen={sidePanel.open}
-              sidePanelToggleRef={panelToggle}
-              onSidePanelOpenChange={selected && panelContent ? sidePanel.toggle : undefined}
-            />
+            !frame.dashboard && (
+              <SessionActions
+                inspector={
+                  selected && (
+                    <SessionInspectorPane
+                      key={selected}
+                      controller={controller}
+                      selected={selected}
+                      modelLabelFor={modelLabelFor}
+                      open={inspectorOpen}
+                      onOpenChange={(open) => {
+                        setTaskRequest(undefined)
+                        setInspectorSession(open ? selected : undefined)
+                      }}
+                      onShowTask={(task) =>
+                        setTaskRequest({
+                          ...task,
+                          finish(disclosure) {
+                            setTaskRequest(undefined)
+                            task.finish(disclosure)
+                          }
+                        })
+                      }
+                      onOpenChanges={onOpenChanges}
+                      onOpenSubagents={() => sidePanel.showSubagent()}
+                    />
+                  )
+                }
+                sidePanelOpen={sidePanel.open}
+                sidePanelToggleRef={panelToggle}
+                onSidePanelOpenChange={selected && panelContent ? sidePanel.toggle : undefined}
+              />
+            )
           }
           rightPanel={
             !sidePanel.open || !selected || !panelContent ? undefined : (
@@ -536,7 +542,15 @@ export function SessionScreen({ controller }: { controller: SessionController })
               data-engine-ready={frame.connected ? 'true' : 'false'}
               data-selection-pending={String(frame.selectionPending)}
             />
-            {!selected && setup && !storageError ? (
+            {frame.dashboard && controller.source.dashboard && !storageError ? (
+              <DashboardScreen
+                covered={modalCovered}
+                controller={controller}
+                source={controller.source.dashboard}
+                providers={providers}
+                onSelect={selectListed}
+              />
+            ) : !selected && setup && !storageError ? (
               <LaunchPane
                 covered={modalCovered}
                 controller={controller}

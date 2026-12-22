@@ -521,6 +521,12 @@ impl Provider for ClaudeProvider {
             },
         }
     }
+    async fn dashboard(
+        &self,
+        request: bytebite_code_provider::title::TitleRequest,
+    ) -> Result<bytebite_code_contracts::DashboardReply, String> {
+        self.dashboard_reply(request).await
+    }
     async fn generate_title(
         &self,
         request: bytebite_code_provider::title::TitleRequest,

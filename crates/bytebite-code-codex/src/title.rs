@@ -3,6 +3,35 @@ use bytebite_code_provider::title::{OUTPUT_LIMIT, SCHEMA, TitleRequest, prompt};
 
 impl CodexProvider {
     pub(crate) async fn title(&self, request: TitleRequest) -> Result<String, String> {
+        let input = prompt(&request.first_message);
+        let result = self.structured_response(request, SCHEMA, &input).await?;
+        result["title"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| "Missing title".into())
+    }
+
+    pub(crate) async fn dashboard_reply(
+        &self,
+        request: TitleRequest,
+    ) -> Result<bytebite_code_contracts::DashboardReply, String> {
+        let input = request.first_message.clone();
+        let result = self
+            .structured_response(
+                request,
+                bytebite_code_provider::title::DASHBOARD_SCHEMA,
+                &input,
+            )
+            .await?;
+        serde_json::from_value(result).map_err(|_| "Invalid Dashboard response".into())
+    }
+
+    async fn structured_response(
+        &self,
+        request: TitleRequest,
+        schema_text: &str,
+        input: &str,
+    ) -> Result<Value, String> {
         // The title runs in a disposable directory. Re-read the provider
         // configuration there so a change since Settings cannot enable tools.
         let availability = self
@@ -25,7 +54,7 @@ impl CodexProvider {
         if !availability.models.iter().any(|model| {
             model.id == request.selection.model && model.efforts.iter().any(|entry| entry == effort)
         }) {
-            return Err("The selected title model or reasoning effort is unavailable".into());
+            return Err("The selected model or reasoning effort is unavailable".into());
         }
         let executable = PathBuf::from(availability.executable);
         // JSON quoting also escapes the admitted TOML string value.
@@ -34,7 +63,7 @@ impl CodexProvider {
             serde_json::to_string(effort).map_err(|e| e.to_string())?
         );
         let schema = request.workspace.join("title-schema.json");
-        std::fs::write(&schema, SCHEMA).map_err(|e| e.to_string())?;
+        std::fs::write(&schema, schema_text).map_err(|e| e.to_string())?;
         let output = runtime_job::request(
             &executable,
             &request.workspace,
@@ -98,12 +127,12 @@ impl CodexProvider {
             request.runtime_registry,
             self.home_environment(),
             runtime_job::ProcessPolicy::default(),
-            &prompt(&request.first_message),
+            input,
             OUTPUT_LIMIT,
         )
         .await?;
         let value: Value =
-            serde_json::from_slice(&output).map_err(|_| "Invalid Codex title response")?;
-        str_field(&value, "title").map(str::to_owned)
+            serde_json::from_slice(&output).map_err(|_| "Invalid Codex structured response")?;
+        Ok(value)
     }
 }

@@ -389,6 +389,16 @@ async fn title_exec(directory: &std::path::Path, arguments: &[String]) {
         "title-exec",
         json!({"arguments":arguments,"input":input,"workspace":workspace}),
     );
+    if input.starts_with("You are the read-only ByteBite Dashboard.") {
+        let payload: Value = serde_json::from_str(input.lines().last().unwrap()).unwrap();
+        let recaps: Vec<_> = payload["projects"].as_array().into_iter().flatten()
+            .map(|project| json!({"projectId": project["projectId"], "text":"The scripted project recap."})).collect();
+        println!(
+            "{}",
+            json!({"usedNotes": [0],"answer":"The scripted Dashboard answer.","draft":"Check a second pause.","recaps":recaps,"suggestions":["What needs approval?"]})
+        );
+        return;
+    }
     while directory.join("hold-title").exists() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }

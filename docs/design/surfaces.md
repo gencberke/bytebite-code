@@ -72,12 +72,14 @@ Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberk
 · [Visual reference](ui-implementation-checkpoint.md#dashboard).
 
 - Show up to three recent Project recaps across the top. Scroll horizontally
-  or use the arrows to reach more. The preview uses the last seven days of
+  or use the arrows to reach more. The first version uses the last seven days of
   activity. Older Projects remain available by asking for them by name.
 - Show suggested questions above the empty composer. Keep one conversation
   below the cards. Clear chat resets it and leaves the recaps and notes intact.
   Offer a brief undo. Notes shows its count, supports adding and deleting notes
   and can save a reply. Show which notes informed an answer.
+- Choose a model beside Notes. Use @ Session for a draft or one direct send
+  to a chosen Session. General settings controls [automatic recap](../specs/dashboard.md).
 - Below, Sessions on the left defaults to All, newest activity first. Keep
   Needs you, To review, Working and Done with counts. Usage on the right shows
   remaining subscription limits and a seven-day chart that switches between

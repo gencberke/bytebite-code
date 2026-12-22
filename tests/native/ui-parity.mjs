@@ -213,6 +213,7 @@ async function runCases(selection, { service, binary, run }) {
 
 /** Regions the pairs crop from an app capture, measured at capture time in CSS pixels. */
 const regions = {
+  dashboard: '[data-slot="dashboard"]',
   loadingReply: '[data-slot="loading-reply"]',
   sidebar: 'aside[aria-label="Sessions"]',
   window: 'html',
@@ -977,6 +978,19 @@ export async function runUiParityCapture({ service, binary, run, only }) {
               ]
             }
           : undefined) ??
+        (selection === 'dashboard'
+          ? {
+              fixtures: [
+                ['dashboard/dashboard', 'overview'],
+                ['dashboard/dashboard', 'conversation']
+              ],
+              pairs: ['overview', 'conversation'].map((state) => ({
+                id: 'dashboard-' + state,
+                design: [shotName('dashboard/dashboard', state), 'dashboard'],
+                app: ['dashboard-' + state, 'dashboard']
+              }))
+            }
+          : undefined) ??
         (selection === 'usage-limits' ? usageComparison : undefined) ??
         (selection === 'composer-design' ? composerDesignComparison : undefined) ??
         (selection === 'window-commands' ? windowCommandsComparison : undefined) ??
@@ -1468,6 +1482,141 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       await captureFixtures(app, 'editor-links')
       assert.deepEqual(app.result.missingPairs ?? [], [])
     })
+  }
+  if (only === 'dashboard') {
+    await scenario(
+      'dashboard',
+      'ordinary',
+      async (app) => {
+        const { browser } = app
+        const open = async () => {
+          await browser.$('nav[aria-label="Sidebar"]').$('button*=Dashboard').click()
+          await browser.$('[data-slot="dashboard"]').waitForDisplayed()
+        }
+        const change = async (label, value) =>
+          until(
+            () =>
+              browser.execute(
+                (label, value) => {
+                  const element = document.querySelector('select[aria-label="' + label + '"]')
+                  if (!element || ![...element.options].some((option) => option.value === value)) return false
+                  element.value = value
+                  element.dispatchEvent(new Event('change', { bubbles: true }))
+                  return true
+                },
+                label,
+                value
+              ),
+            label + ' ready'
+          )
+        const input = () => browser.$('input[aria-label="Dashboard question"]')
+        const calls = async () =>
+          (await jsonLines(join(app.control, 'peer.jsonl'))).filter((r) => r.stage === 'title-exec')
+        await app.setup()
+        await app.gate('continue')
+        let target
+        for (const project of ['bytebite-code', 'ledger-api', 'thesis-notes', 'portfolio']) {
+          await app.seedProject(join(app.workspace, '..', project))
+          await app.chooseProject(project)
+          await ready(app)
+          target = await start(app, 'Review ' + project)
+          await settledTurns(app, 1)
+          await app.newSession()
+          await ready(app)
+        }
+        await open()
+        assert.equal((await calls()).length, 0)
+        await change('Dashboard model', JSON.stringify(['default', 'alternate']))
+        await browser.$('button[aria-label="Refresh recap"]').click()
+        await browser.$('button=What needs approval?').waitForDisplayed({ timeout: 30000 })
+        await browser.$('button[aria-label="Next projects"]').click()
+        await until(() => browser.$('button[aria-label="Previous projects"]').isEnabled(), 'carousel moves')
+        await browser.$('button[aria-label="Previous projects"]').click()
+        await browser.$('button*=Notes').click()
+        await browser.$('input[aria-label="New note"]').setValue('Check migrations first')
+        await browser.$('button=Add note').click()
+        await shot(app, 'dashboard-notes')
+        await browser.$('button=Close').click()
+        await shot(app, 'dashboard-overview')
+        const sessions = browser.$('section[aria-label="Sessions"]')
+        await sessions.$('button*=Working').click()
+        assert.match(await sessions.getText(), /No sessions here/)
+        await sessions.$('button*=All').click()
+        assert.match(await sessions.getText(), /Review portfolio/)
+        await browser.$('[data-slot="dashboard"]').$('button*=tokens').click()
+        await browser.$('[aria-label="Daily tokens"]').waitForDisplayed()
+        await browser.$('button=What needs approval?').click()
+        const log = () => browser.$('[aria-label="Dashboard conversation"]')
+        await log().waitForDisplayed({ timeout: 30000 })
+        assert.match(await log().getText(), /scripted Dashboard answer/)
+        assert.match((await calls()).at(-1).value.input, /Check migrations first/)
+        await shot(app, 'dashboard-conversation')
+        await app.newSession()
+        await ready(app)
+        await open()
+        assert.ok(await log().isDisplayed())
+        await browser.$('button=Clear chat').click()
+        assert.equal(await log().isExisting(), false)
+        await browser.$('button*=Notes').click()
+        await browser.$('button[aria-label="Delete note 1"]').click()
+        await browser.$('button=Close').click()
+        await browser.$('button=@ Session').click()
+        await change('Target session', target)
+        await input().setValue('Check another pause')
+        await shot(app, 'dashboard-target', { keepFocus: true })
+        await browser.$('button=Write and send').click()
+        await browser.$('button*=Sent to').waitForDisplayed({ timeout: 30000 })
+        assert.equal((await calls()).length, 3)
+        await browser.$('button*=Sent to').click()
+        await settledTurns(app, 2)
+        assert.equal(await browser.$('[data-session-id]').getAttribute('data-session-id'), target)
+        assert.match(await browser.$('main').getText(), /Check a second pause/)
+        await browser.$('button[aria-label="Settings"]').click()
+        await browser.$('aside[aria-label="Settings pages"]').$('button=General').click()
+        const interval = (value) => browser.$('button[aria-label="Automatic recap, ' + value + '"]')
+        await interval('Off').scrollIntoView({ block: 'center' })
+        await browser.execute((button) => button.focus(), await interval('Off'))
+        await browser.keys('Enter')
+        await browser.$('[role="menuitemradio"]').waitForDisplayed()
+        const options = await browser.execute(() =>
+          [...document.querySelectorAll('[role="menuitemradio"]')].map((item) => item.textContent)
+        )
+        assert.deepEqual(options, [
+          'Off',
+          '5 minutes',
+          '10 minutes',
+          '20 minutes',
+          '30 minutes',
+          '1 hour',
+          '3 hours',
+          '5 hours',
+          'Daily'
+        ])
+        await browser.$('//*[@role="menuitemradio" and normalize-space(.)="3 hours"]').click()
+        await interval('3 hours').waitForDisplayed()
+        await shot(app, 'dashboard-settings')
+        await browser.$('button[aria-label="Close settings"]').click()
+        await open()
+        assert.equal((await calls()).length, 3)
+        await viewport(browser, 760, 700)
+        await shot(app, 'dashboard-narrow')
+        assert.ok(
+          await browser.execute(() => {
+            const dashboard = document.querySelector('[data-slot="dashboard"]')
+            return dashboard.scrollWidth <= dashboard.clientWidth + 1
+          })
+        )
+        await viewport(browser, VIEWPORT.width, VIEWPORT.height)
+        await captureFixtures(app, 'dashboard')
+        assert.deepEqual(app.result.missingPairs ?? [], [])
+      },
+      async (app) => {
+        const paths = await folders(['bytebite-code', 'ledger-api', 'thesis-notes', 'portfolio', 'scratch'])
+        app.workspace = paths.scratch
+        await prepareScriptedTitles(app)
+        return seedUsageHome(app)
+      }
+    )
   }
   if (only === 'titles') {
     await scenario(

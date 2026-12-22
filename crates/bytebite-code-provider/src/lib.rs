@@ -349,6 +349,13 @@ pub trait Provider: Send + Sync + 'static {
     async fn generate_title(&self, _request: title::TitleRequest) -> Result<String, String> {
         Err("Provider does not support title generation".into())
     }
+    /// Tool-free Dashboard generation. No conversation or follow-up work.
+    async fn dashboard(
+        &self,
+        _request: title::TitleRequest,
+    ) -> Result<bytebite_code_contracts::DashboardReply, String> {
+        Err("Provider does not support Dashboard".into())
+    }
     /// End only the runtime named by a durable store-owned token.
     fn reap_runtime(&self, _token: &str) -> Result<(), String> {
         Err("Provider cannot reap owned runtime".into())

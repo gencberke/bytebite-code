@@ -814,6 +814,31 @@ pub struct TitleModelSelection {
     pub effort: Option<String>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DashboardQuery {
+    pub request_id: String,
+    pub selection: TitleModelSelection,
+    pub input: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectRecap {
+    pub project_id: String,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DashboardReply {
+    pub used_notes: Vec<u32>,
+    pub answer: String,
+    pub recaps: Vec<ProjectRecap>,
+    pub suggestions: Vec<String>,
+    pub draft: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Setting {
@@ -2020,6 +2045,9 @@ pub fn typescript() -> String {
         KeepAwakeState::decl(&config),
         KeepAwakeStatus::decl(&config),
         TitleModelSelection::decl(&config),
+        DashboardQuery::decl(&config),
+        ProjectRecap::decl(&config),
+        DashboardReply::decl(&config),
         AppearanceMode::decl(&config),
         ColorTheme::decl(&config),
         Contrast::decl(&config),

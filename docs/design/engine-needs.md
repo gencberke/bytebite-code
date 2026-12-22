@@ -16,6 +16,14 @@ Ids in brackets are rows in [t3code-inventory.md](../reference/t3code-inventory.
 - **UI track:** when a composite needs something new from the engine, add it here in the same change. When a need is met by a contract, link the contract and keep the row until the surface is wired.
 - **States marked placeholder** come from samples, not a spec. The spec decides them; the UI follows ([architecture.md](../architecture.md), "States must agree").
 
+## Dashboard
+
+[Dashboard](../specs/dashboard.md) consumes Project and Session summaries,
+plan limits and seven-day usage history. A cancellable DashboardQuery for
+one selected model returns a DashboardReply with Project IDs, suggested
+questions, answer, relevant note indices or draft. Delivery uses the existing
+Session commands and their receipts.
+
 ## Sessions and the sidebar
 
 `components/session-list/`. [O2, O4, R3] M1; the activity view is M2.

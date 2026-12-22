@@ -1992,3 +1992,13 @@ The owner accepted the first [Dashboard design](design/surfaces.md#dashboard).
 Project cards stay above one clearable chat so a reply never replaces the
 overview. Session status and usage remain together below. Acceptance covers
 the [preview](design/ui-implementation-checkpoint.md#dashboard) only.
+
+## D-90: Let the owner schedule recaps and address one Session
+
+Status: accepted
+
+2026-12-22 · Owner, [GEN-356](https://linear.app/gencberke/issue/GEN-356).
+Settings controls automatic Dashboard refresh and its interval. Offer 5, 10,
+20 or 30 minutes, 1, 3 or 5 hours and daily. When the owner explicitly chooses
+a target Session and asks to write and send, the model may generate and
+deliver one message without further confirmation. See [Dashboard](specs/dashboard.md).

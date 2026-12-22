@@ -11,10 +11,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::task::JoinHandle;
 
-struct TitleWorkspace(PathBuf);
+pub(super) struct TitleWorkspace(pub(super) PathBuf);
 
 impl TitleWorkspace {
-    fn create() -> Result<Self, String> {
+    pub(super) fn create() -> Result<Self, String> {
         let temporary_root =
             bytebite_code_contracts::path_spelling::canonical(std::env::temp_dir())
                 .map_err(|error| error.to_string())?;
@@ -41,7 +41,7 @@ pub(super) fn fallback(text: &str) -> String {
     text.chars().take(64).collect()
 }
 
-fn title_choice(
+pub(super) fn title_choice(
     state: &State,
     selection: TitleModelSelection,
 ) -> Result<(ModelSelection, &ProviderAvailability), String> {

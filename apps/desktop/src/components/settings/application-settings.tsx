@@ -90,13 +90,20 @@ type Props = {
 export function settingsSections(
   page: SettingsPageId,
   view?: ApplicationSettingsView,
-  extras: { updates?: boolean; automatic?: boolean; archived?: boolean; diagnostics?: boolean } = {}
+  extras: {
+    dashboard?: boolean
+    updates?: boolean
+    automatic?: boolean
+    archived?: boolean
+    diagnostics?: boolean
+  } = {}
 ) {
   const sections: string[] = []
   if (page === 'general') {
     if (view?.sidebar) sections.push('Sidebar')
     if (view?.editor !== undefined) sections.push('Editor')
     if (extras.updates) sections.push('App updates')
+    if (extras.dashboard) sections.push('Dashboard')
     if (extras.diagnostics) sections.push('Diagnostics')
   } else if (page === 'sessions' && view) {
     sections.push('Sessions')

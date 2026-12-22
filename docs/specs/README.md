@@ -10,6 +10,7 @@ For a change that crosses boundaries, follow links to the owning rules.
 
 - [Projects and Sessions](projects-and-sessions.md)
 - [Activity view](activity-view.md)
+- [Dashboard](dashboard.md)
 - [Session lifecycle](session-lifecycle.md)
 - [Session archive](session-archive.md)
 - [Window close and Quit](window-close-and-quit.md)

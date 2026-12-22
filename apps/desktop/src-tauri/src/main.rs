@@ -253,6 +253,19 @@ async fn switch_branch(
 }
 
 #[tauri::command]
+async fn dashboard_request(
+    engine: State<'_, Engine>,
+    query: bytebite_code_contracts::DashboardQuery,
+) -> Result<bytebite_code_contracts::DashboardReply, String> {
+    engine.dashboard_request(query).await
+}
+
+#[tauri::command]
+fn cancel_dashboard_request(engine: State<'_, Engine>, request_id: String) -> Result<(), String> {
+    engine.cancel_dashboard_request(&request_id)
+}
+
+#[tauri::command]
 async fn read_usage_history(
     engine: State<'_, Engine>,
     query: UsageHistoryQuery,
@@ -770,6 +783,8 @@ fn main() {
             read_archived_sessions,
             read_local_error_log,
             provider_logs::open_provider_logs,
+            dashboard_request,
+            cancel_dashboard_request,
             read_usage_history,
             open_editor,
             #[cfg(windows)]

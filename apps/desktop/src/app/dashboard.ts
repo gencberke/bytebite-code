@@ -1,0 +1,371 @@
+import { ViewStore } from './view-store.ts'
+import type { SessionController } from './session-controller'
+import type { DashboardSource } from '../app-source/dashboard-source'
+import type { Command, DashboardQuery, SessionSummary, UsageHistory } from '../generated/contracts'
+
+export const recapMinutes = [0, 5, 10, 20, 30, 60, 180, 300, 1440] as const
+export type SummaryInput = {
+  projectId: string
+  name: string
+  sessions: { id: string; title: string; time: number; status: string; preview: string }[]
+}
+type Delivery = Extract<Command, { kind: 'queueMessage' | 'sendMessage' }>
+type Recap = { text: string; revision: string }
+type Saved = {
+  model: string
+  interval: number
+  notes: string[]
+  lastAttempt: number
+  attempted?: Record<string, string>
+  recaps: Record<string, Recap>
+  suggestions: string[]
+}
+type ChatTurn = { model: string; question: string; answer: string; notes?: string[] }
+type State = Saved & {
+  prompt: string
+  target: string
+  draft: string
+  turns: ChatTurn[]
+  busy?: string
+  error?: string
+  storageError?: string
+  pending?: Delivery
+  receipt?: { id: string; label: string }
+  undo?: string
+  history?: UsageHistory
+  usageError?: string
+}
+const empty: Saved = { model: '', interval: 0, notes: [], lastAttempt: 0, recaps: {}, suggestions: [] }
+function restore(key: string): Saved {
+  try {
+    const s = JSON.parse(window.localStorage.getItem(key) ?? 'null')
+    if (
+      s &&
+      typeof s.model === 'string' &&
+      recapMinutes.includes(s.interval) &&
+      Number.isFinite(s.lastAttempt) &&
+      Array.isArray(s.notes) &&
+      Array.isArray(s.suggestions) &&
+      [...s.notes, ...s.suggestions].every((v) => typeof v === 'string') &&
+      s.recaps &&
+      Object.values(s.recaps as Record<string, Recap>).every(
+        (r) => typeof r.text === 'string' && typeof r.revision === 'string'
+      )
+    )
+      return s
+  } catch {
+    /* An unreadable preference must never enable automatic requests. */
+  }
+  return empty
+}
+export function revision(project: SummaryInput) {
+  return JSON.stringify(project.sessions.map((s) => [s.id, s.time, s.status]))
+}
+export function due(state: Pick<Saved, 'interval' | 'lastAttempt' | 'model'>, now: number) {
+  return !!state.model && state.interval > 0 && now - state.lastAttempt >= state.interval * 60_000
+}
+export class DashboardFlow {
+  readonly view: ViewStore<State>
+  private readonly key: string
+  private requestId?: string
+  private stopping = false
+  private undoAction?: () => void
+  private undoTimer?: ReturnType<typeof setTimeout>
+  private reading = false
+  private readonly controller: SessionController
+  private readonly source: DashboardSource
+  constructor(controller: SessionController, source: DashboardSource) {
+    this.controller = controller
+    this.source = source
+    this.key = 'bytebite.dashboard.' + (controller.frame.read().storage?.path ?? 'default')
+    let pending: Delivery | undefined
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(this.key + '.delivery') ?? 'null')
+      if (
+        (saved?.kind === 'sendMessage' || saved?.kind === 'queueMessage') &&
+        typeof saved.sessionId === 'string' &&
+        typeof saved.text === 'string' &&
+        typeof saved.commandId === 'string'
+      )
+        pending = saved
+    } catch {
+      /* No recoverable receipt. */
+    }
+    this.view = new ViewStore<State>({ ...restore(this.key), turns: [], prompt: '', draft: '', target: '', pending })
+  }
+  private patch(change: Partial<State>) {
+    this.view.publish({ ...this.view.read(), ...change })
+  }
+  private save(change: Partial<Saved>) {
+    const { model, interval, notes, recaps, suggestions, lastAttempt, attempted } = { ...this.view.read(), ...change }
+    try {
+      window.localStorage.setItem(
+        this.key,
+        JSON.stringify({ model, interval, notes, recaps, suggestions, lastAttempt, attempted })
+      )
+      this.patch({ ...change, storageError: undefined })
+      return true
+    } catch {
+      this.patch({ storageError: 'Dashboard preferences could not be saved.' })
+      return false
+    }
+  }
+  configure = (interval: number) => {
+    if (recapMinutes.some((value) => value === interval)) this.save({ interval, lastAttempt: Date.now() })
+  }
+  update = (change: Partial<Pick<State, 'model' | 'target' | 'prompt' | 'draft'>>) => {
+    if (this.view.read().busy) return
+    if (change.model !== undefined) {
+      if (change.model !== this.view.read().model)
+        this.save({ model: change.model, attempted: {}, recaps: {}, suggestions: [], lastAttempt: Date.now() })
+      return
+    }
+    this.patch({ ...change, ...(change.target !== undefined ? { draft: '' } : {}), error: undefined })
+  }
+  private offer(label: string, action: () => void) {
+    clearTimeout(this.undoTimer)
+    this.undoAction = action
+    this.patch({ undo: label })
+    this.undoTimer = setTimeout(() => {
+      this.undoAction = undefined
+      this.patch({ undo: undefined })
+    }, 10000)
+  }
+  undo = () => {
+    const action = this.undoAction
+    this.undoAction = undefined
+    clearTimeout(this.undoTimer)
+    this.patch({ undo: undefined })
+    action?.()
+  }
+  clear = () => {
+    if (this.view.read().busy) return
+    const { turns } = this.view.read()
+    this.patch({ turns: [], prompt: '', error: undefined })
+    this.offer('Undo clear', () => this.patch({ turns: [...turns, ...this.view.read().turns] }))
+  }
+  addNote = (value: string) => {
+    const text = value.trim()
+    const { notes } = this.view.read()
+    if (text.length > 1000 || notes.join('').length + text.length > 6000) {
+      this.patch({ error: 'Keep Dashboard notes within 6,000 characters in total.' })
+      return false
+    }
+    return !!text && !notes.includes(text) && this.save({ notes: [...notes, text] })
+  }
+  removeNote = (index: number) => {
+    const { notes } = this.view.read()
+    const note = notes[index]
+    if (note && this.save({ notes: notes.filter((_, i) => i !== index) }))
+      this.offer('Undo delete', () => {
+        const next = [...this.view.read().notes]
+        if (!next.includes(note)) {
+          next.splice(index, 0, note)
+          this.save({ notes: next })
+        }
+      })
+  }
+  usage = async () => {
+    if (this.reading) return
+    this.reading = true
+    this.patch({ usageError: undefined })
+    try {
+      this.patch({ history: await this.source.usage() })
+    } catch {
+      this.patch({ usageError: 'Could not read usage history.' })
+    } finally {
+      this.reading = false
+    }
+  }
+  cancel = () => {
+    const id = this.requestId
+    if (!id) return
+    this.stopping = true
+    this.patch({ busy: 'Stopping…', error: undefined })
+    void this.source.cancel(id).catch(() => {
+      if (this.requestId === id) this.patch({ error: 'Could not confirm cancellation. Try Stop again.' })
+    })
+  }
+  private async generate(
+    selection: DashboardQuery['selection'],
+    task: string,
+    input: object,
+    apply: (result: Awaited<ReturnType<DashboardSource['request']>>) => void | Promise<void>
+  ) {
+    if (this.view.read().busy) return
+    const requestId = this.controller.commandId()
+    this.requestId = requestId
+    this.patch({ busy: task, error: undefined })
+    try {
+      const result = await this.source.request({ requestId, selection, input: JSON.stringify(input) })
+      if (this.stopping) return
+      this.requestId = undefined
+      await apply(result)
+    } catch (error) {
+      if (!this.stopping) this.patch({ error: String(error) })
+    } finally {
+      this.requestId = undefined
+      this.stopping = false
+      this.patch({ busy: undefined })
+    }
+  }
+  refresh = (selection: DashboardQuery['selection'], recent: SummaryInput[], auto = false) => {
+    const state = this.view.read()
+    if (state.busy || !recent.length) return
+    const changed = recent.filter(
+      (p) => (auto ? state.attempted?.[p.projectId] : state.recaps[p.projectId]?.revision) !== revision(p)
+    )
+    if (
+      auto &&
+      (!changed.length ||
+        !due(state, Date.now()) ||
+        document.visibilityState !== 'visible' ||
+        !this.controller.frame.read().dashboard)
+    )
+      return
+    const projects = (changed.length ? changed : recent).slice(0, 8)
+    // Record attempts before starting a paid request. An incomplete response, stop
+    // or reload must not schedule the same input over and over.
+    const attempted: Record<string, string> = {}
+    for (const p of recent) {
+      const previous = state.attempted?.[p.projectId]
+      if (previous) attempted[p.projectId] = previous
+    }
+    for (const p of projects) attempted[p.projectId] = revision(p)
+    if (!this.save({ lastAttempt: Date.now(), attempted })) return
+    return this.generate(selection, 'Updating recap…', { task: 'recap', projects, notes: state.notes }, (result) => {
+      const recaps: Saved['recaps'] = {}
+      for (const project of recent) {
+        const previous = state.recaps[project.projectId]
+        if (previous) recaps[project.projectId] = previous
+      }
+      let incomplete = false
+      for (const p of projects) {
+        const summary = result.recaps.find((r) => r.projectId === p.projectId)?.text.trim()
+        if (!summary) {
+          incomplete = true
+          continue
+        }
+        recaps[p.projectId] = { text: summary.slice(0, 600), revision: revision(p) }
+      }
+      if (incomplete) this.patch({ error: 'Incomplete recap. Refresh to try missing projects again.' })
+      this.save({ recaps, suggestions: result.suggestions.filter((s) => s.trim()).slice(0, 3) })
+    })
+  }
+  ask = (selection: DashboardQuery['selection'], question: string, projects: SummaryInput[]) => {
+    const state = this.view.read()
+    if (!question.trim()) return
+    const named = projects.filter((p) => question.toLowerCase().includes(p.name.toLowerCase()))
+    const context = named.length ? named : projects.filter((p) => p.sessions[0]!.time > Date.now() - 7 * 86400000)
+    return this.generate(
+      selection,
+      'Thinking…',
+      {
+        task: 'ask',
+        question,
+        projects: context.slice(0, 8),
+        notes: state.notes,
+        history: state.turns
+          .filter((t) => t.model === state.model)
+          .slice(-4)
+          .map((t) => ({ question: t.question.slice(0, 800), answer: t.answer.slice(0, 1200) }))
+      },
+      (result) => {
+        const answer = result.answer.trim()
+        if (!answer) throw new Error('The model returned no answer.')
+        const notes = state.notes.filter((_, index) => result.usedNotes.includes(index))
+        this.patch({ turns: [...state.turns, { model: state.model, question, answer, notes }], prompt: '' })
+      }
+    )
+  }
+  private target(id: string) {
+    return this.controller.sidebar.read().sessions.find((s) => s.id === id && !s.archive)
+  }
+  write = (selection: DashboardQuery['selection'], direct: boolean) => {
+    const { target, prompt } = this.view.read()
+    const row = this.target(target)
+    if (this.view.read().pending || !row || !prompt.trim()) return
+    // A directly authorized message sees only the user's instruction, never other sessions or notes.
+    return this.generate(selection, 'Writing message…', { task: 'draft', instruction: prompt }, async (result) => {
+      const draft = result.draft.trim()
+      if (!draft || draft.startsWith('/')) throw new Error('No usable message was generated.')
+      this.patch({ draft })
+      if (direct) await this.deliver(row, draft)
+    })
+  }
+  send = async () => {
+    const { target, draft, busy } = this.view.read()
+    const row = this.target(target)
+    if (this.view.read().pending || busy || !draft.trim() || !row) return
+    try {
+      await this.deliver(row, draft)
+    } finally {
+      this.patch({ busy: undefined })
+    }
+  }
+  private async deliver(original: SessionSummary, text: string) {
+    const row = this.target(original.id)
+    if (
+      !row ||
+      row.providerInstance !== original.providerInstance ||
+      row.latestTurnStatus === 'stopping' ||
+      text.trim().startsWith('/')
+    ) {
+      this.patch({ error: 'Check the target and message before sending.' })
+      return
+    }
+    const queued = row.latestTurnStatus === 'working' || row.queue.entries.length > 0 || row.queue.paused
+    const common = { sessionId: row.id, text, commandId: this.controller.commandId() }
+    const command: Delivery = queued
+      ? { ...common, kind: 'queueMessage', modelSelection: row.nextModelSelection ?? row.latestModelSelection }
+      : { ...common, kind: 'sendMessage' }
+    try {
+      window.localStorage.setItem(this.key + '.delivery', JSON.stringify(command))
+    } catch {
+      this.patch({ error: 'Could not save the pending message. Nothing was sent.' })
+      return
+    }
+    await this.dispatch(command)
+  }
+  retry = async () => {
+    const { pending, busy } = this.view.read()
+    if (!pending || busy) return
+    try {
+      await this.dispatch(pending)
+    } finally {
+      this.patch({ busy: undefined })
+    }
+  }
+  private async dispatch(command: Delivery) {
+    const id = command.sessionId
+    const title = this.target(id)?.title ?? id
+    this.patch({ busy: 'Sending…', error: undefined })
+    try {
+      const result = await this.controller.source.submit(command)
+      window.localStorage.removeItem(this.key + '.delivery')
+      if (!result.accepted) {
+        this.patch({ pending: undefined, error: result.error ?? 'Message refused.', target: id, draft: command.text })
+        return
+      }
+      this.patch({
+        pending: undefined,
+        receipt: { id, label: (command.kind === 'queueMessage' ? 'Queued for ' : 'Sent to ') + title },
+        target: '',
+        draft: '',
+        prompt: ''
+      })
+    } catch {
+      this.patch({ pending: command, receipt: { id, label: title }, target: '', draft: '', prompt: '' })
+    }
+  }
+}
+
+const flows = new WeakMap<SessionController, DashboardFlow>()
+export function dashboardFor(controller: SessionController, source: DashboardSource) {
+  let flow = flows.get(controller)
+  if (!flow) {
+    flow = new DashboardFlow(controller, source)
+    flows.set(controller, flow)
+  }
+  return flow
+}

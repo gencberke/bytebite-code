@@ -3,6 +3,35 @@ use bytebite_code_provider::title::{OUTPUT_LIMIT, SCHEMA, TitleRequest, prompt};
 
 impl ClaudeProvider {
     pub(crate) async fn title(&self, request: TitleRequest) -> Result<String, String> {
+        let input = prompt(&request.first_message);
+        let result = self.structured_response(request, SCHEMA, &input).await?;
+        result["title"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| "Missing title".into())
+    }
+
+    pub(crate) async fn dashboard_reply(
+        &self,
+        request: TitleRequest,
+    ) -> Result<bytebite_code_contracts::DashboardReply, String> {
+        let input = request.first_message.clone();
+        let result = self
+            .structured_response(
+                request,
+                bytebite_code_provider::title::DASHBOARD_SCHEMA,
+                &input,
+            )
+            .await?;
+        serde_json::from_value(result).map_err(|_| "Invalid Dashboard response".into())
+    }
+
+    async fn structured_response(
+        &self,
+        request: TitleRequest,
+        schema_text: &str,
+        input: &str,
+    ) -> Result<Value, String> {
         let mut executable = self.resolve_executable().await?;
         let detected = version(
             &executable,
@@ -36,7 +65,7 @@ impl ClaudeProvider {
                         .as_ref()
                         .is_some_and(|effort| model.efforts.contains(effort))
             }) {
-                return Err("The selected title model or reasoning effort is unavailable".into());
+                return Err("The selected model or reasoning effort is unavailable".into());
             }
             executable = availability.executable.into();
         }
@@ -53,7 +82,7 @@ impl ClaudeProvider {
                 "--output-format",
                 "json",
                 "--json-schema",
-                SCHEMA,
+                schema_text,
                 "--model",
                 &request.selection.model,
                 "--effort",
@@ -75,21 +104,18 @@ impl ClaudeProvider {
             request.runtime_registry,
             self.home_environment(),
             crate::process_policy::POLICY,
-            &prompt(&request.first_message),
+            input,
             OUTPUT_LIMIT,
         )
         .await?;
         let result: Value =
-            serde_json::from_slice(&output).map_err(|_| "Invalid Claude title response")?;
+            serde_json::from_slice(&output).map_err(|_| "Invalid Claude structured response")?;
         if result["type"] != "result"
             || result["subtype"] != "success"
             || result["is_error"] != false
         {
-            return Err("Claude did not confirm title generation".into());
+            return Err("Claude did not confirm generation".into());
         }
-        result["structured_output"]["title"]
-            .as_str()
-            .map(str::to_owned)
-            .ok_or_else(|| "Claude returned no structured title".into())
+        Ok(result["structured_output"].clone())
     }
 }

@@ -55,6 +55,12 @@ reason?: string, };
 
 export type TitleModelSelection = { providerInstance: string, model: string, effort: string | null, };
 
+export type DashboardQuery = { requestId: string, selection: TitleModelSelection, input: string, };
+
+export type ProjectRecap = { projectId: string, text: string, };
+
+export type DashboardReply = { usedNotes: Array<number>, answer: string, recaps: Array<ProjectRecap>, suggestions: Array<string>, draft: string, };
+
 export type AppearanceMode = "system" | "light" | "dark";
 
 export type ColorTheme = "neutral" | "warm" | "cool" | "midnight" | "forest" | "graphite";

@@ -40,6 +40,7 @@ import type { AttachmentTarget } from '../app-source/attachment-source'
 export type QuestionDraft = { step: number; answers: QuestionAnswer[] }
 
 export type SessionControllerState = {
+  dashboard?: boolean
   snapshot?: Snapshot
   control?: SessionControl
   timeline?: SessionHistoryState
@@ -78,6 +79,7 @@ export type SidebarView = {
 
 /** What the app frame reads: the selection, the snapshot-wide state and the draft's target. */
 export type FrameView = {
+  dashboard?: boolean
   selected?: string
   selectionPending: boolean
   connected: boolean
@@ -821,6 +823,7 @@ export class SessionController {
     const sessions = snapshot?.sessions ?? []
     this.sidebar.publish({ sessions, projects: snapshot?.projects ?? [], readAtMs: this.readTimes(sessions) })
     this.frame.publish({
+      dashboard: !selected && this.state.dashboard,
       selected,
       selectionPending,
       connected: !!snapshot,
@@ -1104,7 +1107,9 @@ export class SessionController {
     })
   }
 
-  private selectSession(id?: string, fromArchive = false): Promise<boolean> {
+  openDashboard = () => this.selectSession(undefined, false, true)
+
+  private selectSession(id?: string, fromArchive = false, dashboard = false): Promise<boolean> {
     if (this.closed) return Promise.resolve(false)
     let opened = false
     let accepted = false
@@ -1132,7 +1137,11 @@ export class SessionController {
           const projectId = this.state.snapshot?.sessions.find((row) => row.id === id)?.projectId
           if (projectId) rememberProject(projectId)
         }
-        this.update({ selected: id, ...(generation === this.selectionGeneration ? { error: undefined } : {}) })
+        this.update({
+          selected: id,
+          dashboard,
+          ...(generation === this.selectionGeneration ? { error: undefined } : {})
+        })
         this.historyResyncs = 0
         // A renewal still in flight stays pending: its snapshot rereads this
         // Session's control, which may report Requests this read missed.

@@ -1,4 +1,4 @@
-import { ComposeEditSquareIcon, PlusIcon } from '@/components/ui/icons'
+import { ComposeEditSquareIcon, GridIcon, PlusIcon } from '@/components/ui/icons'
 import { type ReactNode, memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { Command, Project, SessionSummary, WorkspaceCheckout } from '@/generated/contracts'
 import type { ActivityOrder, SidebarView } from '@/app-source/sidebar-preferences-source'
@@ -35,6 +35,8 @@ type Props = {
   backgroundTaskSessions?: ReadonlySet<string>
   /** When this run saw each Session read; a read Done or Failed keeps its mark for a while after. */
   readAtMs?: Readonly<Record<string, number>>
+  dashboard?: boolean
+  onDashboard?: () => void
   selected?: string
   renaming?: string
   onRenameDone: () => void
@@ -165,6 +167,8 @@ const recentsShelf = null
  */
 export function SessionSidebar({
   archive,
+  dashboard,
+  onDashboard,
   projects,
   sessions,
   backgroundTaskSessions,
@@ -284,13 +288,23 @@ export function SessionSidebar({
         </>
       }
       nav={
-        <SidebarNavButton
-          icon={ComposeEditSquareIcon}
-          label={sidebarLabels.newSession}
-          shortcut="new-session"
-          current={!selected}
-          onSelect={() => onNew()}
-        />
+        <>
+          <SidebarNavButton
+            icon={ComposeEditSquareIcon}
+            label={sidebarLabels.newSession}
+            shortcut="new-session"
+            current={!selected && !dashboard}
+            onSelect={() => onNew()}
+          />
+          {onDashboard && (
+            <SidebarNavButton
+              icon={GridIcon}
+              label={sidebarLabels.dashboard}
+              current={dashboard}
+              onSelect={onDashboard}
+            />
+          )}
+        </>
       }
     >
       {activity ? (

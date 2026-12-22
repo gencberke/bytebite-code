@@ -20,6 +20,7 @@ export function SidebarPane({
   ...props
 }: {
   controller: SessionController
+  dashboard?: boolean
   selected?: string
   renaming?: string
   onRenameDone: () => void
@@ -44,6 +45,8 @@ export function SidebarPane({
   const checkouts = useSessionCheckouts(controller, preferences?.view === 'activity')
   return (
     <SessionSidebar
+      dashboard={props.dashboard}
+      onDashboard={controller.source.dashboard ? controller.openDashboard : undefined}
       archive={
         controller.source.sessionArchive && (
           <SidebarArchive

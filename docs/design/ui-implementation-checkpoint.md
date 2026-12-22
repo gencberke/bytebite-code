@@ -563,3 +563,9 @@ and [note editor](../images/dashboard-notes.png) as the visual reference.
 These captures come from the local interactive preview with sample data.
 Exclude its Turkish preview toolbar. The earlier Dashboard directions predate
 this choice. Connected app parity and acceptance remain separate.
+
+The connected composite is `dashboard/dashboard` (overview and conversation).
+Compare it in the native `dashboard` case and check the note editor against
+the approved preview. The model selector names the available account and
+model. The Session link names its real target. Settings → General and direct
+delivery are additions under D-90.
