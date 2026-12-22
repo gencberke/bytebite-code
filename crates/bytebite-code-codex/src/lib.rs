@@ -489,6 +489,7 @@ impl Provider for CodexProvider {
             capabilities: bytebite_code_contracts::ProviderCapabilities {
                 title_generation: Some(true),
                 attachments: true,
+                fork: true,
                 continuation: true,
                 interrupt: true,
                 approvals: true,
@@ -2113,7 +2114,7 @@ fn codex_advertises_the_supported_operations_only() {
     assert!(
         available.continuation && available.interrupt && available.approvals && available.questions
     );
-    assert!(available.steering && available.attachments && !available.rollback && !available.fork);
+    assert!(available.steering && available.attachments && !available.rollback && available.fork);
 }
 
 #[cfg(test)]

@@ -336,6 +336,7 @@ impl Provider for AntigravityProvider {
             runtime_mode: self.mode.label().into(),
             capabilities: ProviderCapabilities {
                 attachments: true,
+                fork: true,
                 continuation: true,
                 interrupt: true,
                 approvals: true,
@@ -525,7 +526,7 @@ impl AttachedRuntime {
     }
 
     /// Initialize, open the conversation and apply the launch settings.
-    async fn open(&mut self) -> Result<(), String> {
+    async fn open(&mut self, forking: &std::sync::atomic::AtomicBool) -> Result<(), String> {
         let agent = self
             .connection
             .initialize(
@@ -583,6 +584,23 @@ impl AttachedRuntime {
                     CallFailure::Broken(message) => message,
                 })?;
                 self.session = Some(reference);
+            }
+            None if self.launch.fork.is_some() => {
+                let fork = self.launch.fork.as_ref().expect("fork launch");
+                forking.store(true, std::sync::atomic::Ordering::Relaxed);
+                let session = self
+                    .connection
+                    .fork_session(
+                        &fork.source,
+                        &self.launch.workspace,
+                        &servers,
+                        introduction.as_ref(),
+                    )
+                    .await
+                    .map_err(CallFailure::into_message)?;
+                (fork.bind)(&session.id)?;
+                self.options = session.config_options;
+                self.session = Some(session.id);
             }
             None => {
                 let mut started = self
@@ -685,11 +703,20 @@ impl ProviderRuntime for AttachedRuntime {
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
         _: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<AttachmentStatus, String> {
-        tokio::select! {
-            result = self.open() => result?,
-            interrupted = stopped(controls) => {
-                let terminal = interrupted.then(|| Outcome::Interrupted.into());
-                return Ok(AttachmentStatus::Ended(terminal));
+        {
+            let forking = std::sync::atomic::AtomicBool::new(false);
+            let opening = self.open(&forking);
+            tokio::pin!(opening);
+            tokio::select! {
+                result = &mut opening => result?,
+                interrupted = stopped(controls) => {
+                    // Drain an outstanding fork reply on Stop without dispatching the prompt.
+                    if interrupted && forking.load(std::sync::atomic::Ordering::Relaxed) {
+                        let _ = time::timeout(Duration::from_secs(10), opening).await;
+                    }
+                    let terminal = interrupted.then(|| Outcome::Interrupted.into());
+                    return Ok(AttachmentStatus::Ended(terminal));
+                }
             }
         }
         self.connection.enter_idle().await;

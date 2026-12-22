@@ -1,0 +1,275 @@
+use async_trait::async_trait;
+use bytebite_code_contracts::{
+    Command, CommandReceipt, HistoryWindow, ProviderCapabilities, TurnStatus,
+};
+use bytebite_code_engine::{Engine, ProviderRegistry};
+use bytebite_code_provider::{
+    Provider, ProviderDescriptor, ProviderRuntime, RuntimeLaunch,
+    protocol::{Outcome, ProviderEvent},
+};
+use bytebite_code_provider_test_support::execution::scripted_runtime;
+use std::sync::{Arc, Mutex};
+use tempfile::TempDir;
+use tokio::sync::mpsc::UnboundedSender;
+
+#[derive(Clone, Default)]
+struct Peer {
+    prompts: Arc<Mutex<Vec<(String, String)>>>,
+    finish: Arc<tokio::sync::Notify>,
+    hold_open: bool,
+}
+
+#[async_trait]
+impl Provider for Peer {
+    fn for_turn(&self) -> Arc<dyn Provider> {
+        Arc::new(self.clone())
+    }
+    fn descriptor(&self) -> ProviderDescriptor {
+        ProviderDescriptor {
+            name: "Peer".into(),
+            requires_setup: false,
+            runtime_mode: "test".into(),
+            capabilities: ProviderCapabilities {
+                continuation: true,
+                fork: true,
+                ..Default::default()
+            },
+        }
+    }
+    async fn open_runtime(
+        &self,
+        mut launch: RuntimeLaunch,
+        _: &UnboundedSender<ProviderEvent>,
+    ) -> Result<Box<dyn ProviderRuntime + '_>, String> {
+        if let Some(fork) = launch.fork.take() {
+            assert_eq!(fork.source, "original");
+            assert_eq!(fork.boundary.as_deref(), Some("point-A"));
+            if self.hold_open {
+                std::future::pending::<()>().await;
+            }
+            (fork.bind)("independent")?;
+            launch.conversation_reference = Some("independent".into());
+        }
+        Ok(scripted_runtime(
+            launch,
+            move |request, _, events| async move {
+                let reference = request
+                    .conversation_reference
+                    .unwrap_or_else(|| "original".into());
+                self.prompts
+                    .lock()
+                    .unwrap()
+                    .push((reference.clone(), request.text.clone()));
+                events
+                    .send(ProviderEvent::ConversationConfirmed { reference })
+                    .unwrap();
+                if request.text == "held" {
+                    self.finish.notified().await;
+                }
+                if request.text != "legacy" {
+                    events
+                        .send(ProviderEvent::NativeBoundary {
+                            reference: format!("point-{}", request.text),
+                        })
+                        .unwrap();
+                }
+                events
+                    .send(ProviderEvent::Text {
+                        text: "answer".into(),
+                    })
+                    .unwrap();
+                events
+                    .send(ProviderEvent::Terminal {
+                        outcome: Outcome::Completed,
+                    })
+                    .unwrap();
+                Ok(())
+            },
+        ))
+    }
+}
+fn open(dir: &TempDir, peer: &Peer) -> Engine {
+    Engine::open_with_registry(
+        dir.path().into(),
+        ProviderRegistry::new("instance", Arc::new(peer.clone())).unwrap(),
+        dir.path().join("store"),
+    )
+}
+fn send(engine: &Engine, source: &str, text: &str) -> CommandReceipt {
+    engine.dispatch(Command::SendMessage {
+        command_id: text.into(),
+        session_id: source.into(),
+        text: text.into(),
+    })
+}
+async fn settle(engine: &Engine, receipt: CommandReceipt) -> String {
+    assert!(receipt.accepted, "{receipt:?}");
+    let id = receipt.session_id.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let view = engine.read_session_control(&id).unwrap();
+            if !view.summary.latest_turn_status.is_active() && !view.runtime_present {
+                assert_eq!(
+                    view.summary.latest_turn_status,
+                    TurnStatus::Completed,
+                    "{view:?}"
+                );
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    id
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fork_is_lazy_idempotent_and_independent_across_restarts() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = Peer::default();
+    let engine = open(&dir, &peer);
+    let first = engine.dispatch(Command::StartSession {
+        command_id: "first".into(),
+        text: "A".into(),
+        expected_draft_revision: None,
+    });
+    let point = first.turn_id.clone();
+    let source = settle(&engine, first).await;
+    settle(&engine, send(&engine, &source, "B")).await;
+    let create = Command::CreateFork {
+        command_id: "fork".into(),
+        session_id: source.clone(),
+        turn_id: point,
+    };
+    let receipt = engine.dispatch(create.clone());
+    assert!(receipt.accepted, "{receipt:?}");
+    assert_eq!(engine.dispatch(create).session_id, receipt.session_id);
+    let fork = receipt.session_id.unwrap();
+    assert!(
+        engine
+            .read_session_control(&fork)
+            .unwrap()
+            .latest_turn
+            .is_none()
+    );
+    engine.shutdown().await;
+    drop(engine);
+    let engine = open(&dir, &peer);
+    assert!(
+        engine
+            .read_session_history(&fork, HistoryWindow::Latest)
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+    assert_eq!(peer.prompts.lock().unwrap().len(), 2);
+    settle(&engine, send(&engine, &fork, "C")).await;
+    engine.shutdown().await;
+    drop(engine);
+    let engine = open(&dir, &peer);
+    settle(&engine, send(&engine, &fork, "D")).await;
+    assert_eq!(
+        engine
+            .read_session_history(&source, HistoryWindow::Latest)
+            .unwrap()
+            .entries
+            .len(),
+        2
+    );
+    assert_eq!(
+        peer.prompts.lock().unwrap().as_slice(),
+        [
+            ("original".into(), "A".into()),
+            ("original".into(), "B".into()),
+            ("independent".into(), "C".into()),
+            ("independent".into(), "D".into())
+        ]
+    );
+    settle(&engine, send(&engine, &source, "legacy")).await;
+    let latest = engine
+        .dispatch(Command::CreateFork {
+            command_id: "head".into(),
+            session_id: source.clone(),
+            turn_id: None,
+        })
+        .session_id
+        .unwrap();
+    settle(&engine, send(&engine, &source, "E")).await;
+    let moved = send(&engine, &latest, "must not run");
+    assert!(!moved.accepted && moved.error.unwrap().contains("moved on"));
+    assert_eq!(peer.prompts.lock().unwrap().len(), 6);
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn busy_deleted_and_cancelled_forks_never_submit_a_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = Peer {
+        hold_open: true,
+        ..Peer::default()
+    };
+    let engine = open(&dir, &peer);
+    let start = engine.dispatch(Command::StartSession {
+        command_id: "start".into(),
+        text: "A".into(),
+        expected_draft_revision: None,
+    });
+    let point = start.turn_id.clone();
+    let source = settle(&engine, start).await;
+    let working = send(&engine, &source, "held");
+    let fork = engine
+        .dispatch(Command::CreateFork {
+            command_id: "earlier".into(),
+            session_id: source.clone(),
+            turn_id: point,
+        })
+        .session_id
+        .unwrap();
+    let blocked = send(&engine, &fork, "busy");
+    assert!(!blocked.accepted && blocked.error.unwrap().contains("finish"));
+    peer.finish.notify_one();
+    settle(&engine, working).await;
+    let opening = send(&engine, &fork, "cancel");
+    assert!(opening.accepted, "{opening:?}");
+    let queued = engine.dispatch(Command::QueueMessage {
+        stopping_turn_id: None,
+        command_id: "queue".into(),
+        session_id: fork.clone(),
+        text: "queued".into(),
+        model_selection: engine
+            .read_session_control(&fork)
+            .unwrap()
+            .summary
+            .latest_model_selection,
+    });
+    assert!(!queued.accepted && queued.error.unwrap().contains("fork"));
+    let stop = engine.dispatch(Command::Interrupt {
+        command_id: "stop".into(),
+        session_id: fork.clone(),
+        turn_id: opening.turn_id.unwrap(),
+    });
+    assert!(stop.accepted, "{stop:?}");
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let view = engine.read_session_control(&fork).unwrap();
+            if !view.runtime_present && !view.summary.latest_turn_status.is_active() {
+                assert!(view.summary.provider_conversation_reference.is_none());
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let deleted = engine.dispatch(Command::DeleteSession {
+        command_id: "delete".into(),
+        session_id: source,
+        remove_worktree: false,
+    });
+    assert!(deleted.accepted, "{deleted:?}");
+    let blocked = send(&engine, &fork, "missing");
+    assert!(!blocked.accepted && blocked.error.unwrap().contains("deleted"));
+    assert_eq!(peer.prompts.lock().unwrap().len(), 2);
+    engine.shutdown().await;
+}

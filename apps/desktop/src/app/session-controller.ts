@@ -1075,6 +1075,42 @@ export class SessionController {
     await this.selectSession(id)
   }
 
+  canFork = (session: SessionSummary | undefined, turn?: TurnOverview) => {
+    if (!session?.providerConversationReference || (session.worktree && session.worktree.state !== 'ready'))
+      return false
+    if (
+      !this.state.snapshot?.providerChecks.some(
+        (check) => check.providerInstance === session.providerInstance && check.capabilities.fork
+      )
+    )
+      return false
+    if (!turn) return session.latestTurnStatus === 'completed' || !!session.earlierForkPoint
+    return (
+      turn.sessionId === session.id &&
+      turn.status === 'completed' &&
+      (!!turn.nativeBoundary || this.state.control?.latestTurn?.id === turn.id)
+    )
+  }
+
+  private creatingFork = false
+  createFork = async (sessionId: string, turnId: string | null = null) => {
+    if (this.closed || this.creatingFork) return
+    this.creatingFork = true
+    const generation = this.selectionGeneration
+    try {
+      await this.workAction(async () => {
+        const receipt = await this.source.submit({ kind: 'createFork', commandId: this.commandId(), sessionId, turnId })
+        if (receipt.accepted && receipt.sessionId && !this.closed) {
+          if (generation === this.selectionGeneration) await this.select(receipt.sessionId)
+          else this.restoreEngineSelection()
+        }
+        return receipt
+      })
+    } finally {
+      this.creatingFork = false
+    }
+  }
+
   selectSearchResult = (id: string) => this.selectSession(id)
 
   private submitSelection(id?: string) {
@@ -1378,6 +1414,33 @@ export class SessionController {
     return this.state.selected ? { kind: 'session', id: this.state.selected } : { kind: 'draft', id: 'new' }
   }
 
+  private async waitForFork(id: string, turnId: string) {
+    // A command receipt can beat its events. Read the accepted Turn, then wait
+    // only for events at least as new as that control snapshot.
+    const control = await this.source.historyReader.control(id)
+    const turn = control.latestTurn
+    if (control.summary.providerConversationReference || turn?.id !== turnId) return
+    if (turn.status !== 'working' && turn.status !== 'stopping') return turn.userMessage?.id
+    return new Promise<string | undefined>((resolve) => {
+      const check = () => {
+        const snapshot = this.state.snapshot
+        if (!snapshot || snapshot.sequence < control.sequence) return
+        const session = snapshot.sessions.find((row) => row.id === id)
+        if (
+          session &&
+          !session.providerConversationReference &&
+          (session.latestTurnStatus === 'working' || session.latestTurnStatus === 'stopping') &&
+          !snapshot.storage?.error
+        )
+          return
+        stop()
+        resolve(session && !session.providerConversationReference ? turn.userMessage?.id : undefined)
+      }
+      const stop = this.subscribe(check)
+      check()
+    })
+  }
+
   private composerContext = () => {
     const { selected, control } = this.state
     const selectionGeneration = this.selectionGeneration
@@ -1408,6 +1471,10 @@ export class SessionController {
           this.publish()
         }
       },
+      waitForFork:
+        selected && control?.summary.fork && !control.summary.providerConversationReference
+          ? (turnId: string) => this.waitForFork(selected, turnId)
+          : undefined,
       firstMessageAccepted: (sessionId: string) => {
         if (currentTarget()) void this.select(sessionId)
         else this.restoreEngineSelection()

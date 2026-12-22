@@ -987,6 +987,8 @@ receipt captures from the `queue` case.
 `tests/native/projects-and-sessions.mjs` adds PJ1–PJ7, PJManaged and two genuine v3 migration
 cases to the default native run. Use `pnpm test:native --projects` or
 `--case PJ1` through `PJ7`; `--case PJMigration` runs success and rollback.
+`--case PJFork` branches at the first of two scripted Codex replies, checks
+the saved source and fork, and captures both directions in light and dark.
 PJ7 covers [Session worktrees](specs/session-worktrees.md) (GEN-74) in a
 disposable Git repository with the scripted Codex peer: the headline's
 workspace menu chooses a new worktree, the first Send creates `bytebite/<hex>`

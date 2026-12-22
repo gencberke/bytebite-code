@@ -91,6 +91,7 @@ impl Fixture {
             effort: Some("medium".into()),
         };
         let launch = RuntimeLaunch {
+            fork: None,
             reviewed_transcript: None,
             provider_instance: "antigravity".into(),
             generation: RuntimeGeneration::next(),
@@ -135,6 +136,7 @@ impl Fixture {
             effort: Some("medium".into()),
         };
         let launch = RuntimeLaunch {
+            fork: None,
             reviewed_transcript: None,
             provider_instance: "antigravity".into(),
             generation: RuntimeGeneration::next(),

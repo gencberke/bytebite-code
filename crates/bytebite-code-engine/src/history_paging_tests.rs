@@ -3,6 +3,7 @@ use rusqlite::{Connection, params};
 
 fn turn(session: &str, position: u32) -> Turn {
     Turn {
+        native_boundary: None,
         changes: None,
         background_task_id: None,
         origin: bytebite_code_contracts::TurnOrigin::User,
@@ -1740,6 +1741,7 @@ fn normalized_turn(store: &HistoryStore, session: &str, id: &str) -> Turn {
         .unwrap();
     let value = page.entries.into_iter().find(|turn| turn.id == id).unwrap();
     Turn {
+        native_boundary: None,
         changes: None,
         background_task_id: None,
         origin: bytebite_code_contracts::TurnOrigin::User,
@@ -3274,6 +3276,7 @@ fn b2_corrupt_turn_projection_rolls_back_stop_receipt_and_effect() {
                         id: turn_id.clone(),
                         started: true,
                         offered_results: Default::default(),
+                        native_boundary: None,
                         final_usage: None,
                         confirmed_work: false,
                     }),
@@ -3384,6 +3387,7 @@ fn b2_corrupt_later_request_projection_publishes_no_partial_stop() {
                     id: turn_id.clone(),
                     started: true,
                     offered_results: Default::default(),
+                    native_boundary: None,
                     final_usage: None,
                     confirmed_work: false,
                 }),
@@ -6437,6 +6441,7 @@ fn steering_stop_before_write_and_crash_after_write_preserve_delivery_truth() {
                         id: turn.clone(),
                         started: true,
                         offered_results: Default::default(),
+                        native_boundary: None,
                         final_usage: None,
                         confirmed_work: false,
                     }),
@@ -6543,6 +6548,7 @@ fn turn_usage_stays_partial_after_recovery_without_terminal_settlement() {
                 id: turn_id.clone(),
                 started: true,
                 offered_results: Default::default(),
+                native_boundary: None,
                 final_usage: None,
                 confirmed_work: false,
             }),
@@ -6603,6 +6609,7 @@ fn late_events_and_end_from_an_old_runtime_leave_its_replacement_live() {
                 id: turn_id.clone(),
                 started: false,
                 offered_results: Default::default(),
+                native_boundary: None,
                 final_usage: None,
                 confirmed_work: false,
             }),

@@ -8,7 +8,7 @@ Keep committed conversation content and control state readable across restart an
 
 See [testing](../testing.md) for prior evidence and limits.
 
-The accepted baseline uses one local SQLite store with schema v4: Projects, Sessions, Turns, Items, Requests, command receipts, owned-runtime records and sequence metadata. The provisional [settings storage](settings-storage.md) and [provider registry](provider-registry.md) foundations extended the source to schema v6 (the current source is schema v16, below); their engine evidence and connected acceptance are separate from that baseline. One application owns a store at a time. The host supplies the application-local data directory; UI and adapters do not write it. There is no stored event log or process-bound effect-intent outbox (D-27). A2 introduced schema v8 normalized history with summary/indexed-recovery startup and bounded control/page/text reads. The [paged-history foundation](paged-history.md) has an accepted baseline with documented verification limits. The prior eager full-history read boundary is historical.
+The accepted baseline uses one local SQLite store with schema v4: Projects, Sessions, Turns, Items, Requests, command receipts, owned-runtime records and sequence metadata. The provisional [settings storage](settings-storage.md) and [provider registry](provider-registry.md) foundations extended the source to schema v6 (the current source is schema v17, below); their engine evidence and connected acceptance are separate from that baseline. One application owns a store at a time. The host supplies the application-local data directory; UI and adapters do not write it. There is no stored event log or process-bound effect-intent outbox (D-27). A2 introduced schema v8 normalized history with summary/indexed-recovery startup and bounded control/page/text reads. The [paged-history foundation](paged-history.md) has an accepted baseline with documented verification limits. The prior eager full-history read boundary is historical.
 
 ## Entities and ownership
 
@@ -92,7 +92,9 @@ Schema 13 adds [Session worktree bindings](session-worktrees.md). Schema 14
 links [native children](provider-subagents.md) to their subagent Items.
 Schema 15 stores agent request receipts. Schema 16 adds delegated task
 records indexed by parent and child Session. The [delegation contract](session-delegation.md#state-the-store-holds)
-owns lineage, receipts and retained results. See `history_store.rs` in
+owns lineage, receipts and retained results. Schema 17 permits a [fork](session-fork.md)
+with no own Turn and saves lineage in the summary and native boundaries in
+Turn headers. Older readers must refuse this store. See `history_store.rs` in
 `bytebite-code-engine` for the migration sequence.
 
 Startup recovery interrupts every active Turn, expires live Requests and is idempotent. It does not replay effects. History is readable without provider availability and while owned-runtime recovery runs. Before any new provider work, application-owned runtime records are reaped; failure retains the record and refuses work. Cleanup identifies only owned work, not unrelated processes. This does not undo workspace changes or prove their cessation at the instant of host loss.

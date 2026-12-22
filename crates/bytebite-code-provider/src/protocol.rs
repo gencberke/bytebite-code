@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ProviderEvent {
+    NativeBoundary {
+        reference: String,
+    },
     /// An autonomous run that began before an admitted prompt could be sent.
     #[serde(skip)]
     LeadingContinuation {

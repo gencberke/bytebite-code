@@ -100,6 +100,8 @@ PRAGMA user_version=7;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct TurnHeader {
+    #[serde(default)]
+    pub native_boundary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changes: Option<bytebite_code_contracts::TurnChanges>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -555,6 +557,7 @@ fn index_turn(tx: &Transaction<'_>, turn: &Turn) -> Result<(), String> {
         retire_field(tx, session, owner, "error")?;
     }
     let header = TurnHeader {
+        native_boundary: turn.native_boundary.clone(),
         changes: turn.changes.clone(),
         background_task_id: turn.background_task_id.clone(),
         delegated_task_ids: turn.delegated_task_ids.clone(),

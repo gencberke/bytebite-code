@@ -100,6 +100,7 @@ pub(super) fn turn(db: &Connection, id: &str) -> Result<Turn, String> {
         return Err("Normalized Turn identity differs".into());
     }
     Ok(Turn {
+        native_boundary: header.native_boundary,
         changes: header.changes,
         background_task_id: header.background_task_id,
         delegated_task_ids: header.delegated_task_ids,
@@ -291,6 +292,7 @@ pub(super) fn action_turn(db: &Connection, summary: &SessionSummary) -> Result<T
         return Err("Latest Turn does not match Session control metadata".into());
     }
     Ok(Turn {
+        native_boundary: header.native_boundary,
         changes: header.changes,
         background_task_id: header.background_task_id,
         delegated_task_ids: header.delegated_task_ids,

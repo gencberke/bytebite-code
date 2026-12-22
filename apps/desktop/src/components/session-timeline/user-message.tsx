@@ -11,11 +11,13 @@ import type { UserMessageView } from './timeline-view'
  */
 export function UserMessage({
   message,
+  inherited,
   reveal,
   attachments,
   lead
 }: {
   message: UserMessageView
+  inherited?: boolean
   reveal?: boolean
   attachments?: ReactNode
   /** Pending (GEN-67): a faint line that opens the bubble, before its Skills, such as the fork it carried. */
@@ -30,7 +32,9 @@ export function UserMessage({
     if (body) setOverflows(body.scrollHeight > body.clientHeight + 1)
   }, [message.text])
 
-  useLayoutEffect(() => { if (reveal) setUnfolded(true) }, [reveal])
+  useLayoutEffect(() => {
+    if (reveal) setUnfolded(true)
+  }, [reveal])
   const folded = overflows && !unfolded
   const skillLine = message.skills?.length ? message.skills.map((name) => `/${name}`).join(' ') : ''
   const copied = [skillLine, message.text].filter(Boolean).join('\n')
@@ -42,7 +46,10 @@ export function UserMessage({
         <div className="max-w-4/5 rounded-xl bg-chat-user-surface px-3 py-2 text-reading text-chat-foreground-strong">
           {lead}
           {skillLine ? (
-            <p data-slot="user-message-skills" className="font-mono text-chat-code break-words text-chat-foreground-faint">
+            <p
+              data-slot="user-message-skills"
+              className="font-mono text-chat-code break-words text-chat-foreground-faint"
+            >
               {skillLine}
             </p>
           ) : null}
@@ -71,9 +78,7 @@ export function UserMessage({
           )}
         >
           {message.delivery === 'failed' ? 'Not delivered' : 'Delivery uncertain'}
-          {message.deliveryNote ? (
-            <span className="text-chat-foreground-faint"> · {message.deliveryNote}</span>
-          ) : null}
+          {message.deliveryNote ? <span className="text-chat-foreground-faint"> · {message.deliveryNote}</span> : null}
         </span>
       ) : (
         <div
@@ -83,7 +88,7 @@ export function UserMessage({
               'can-hover:opacity-0 can-hover:group-focus-within/user:opacity-100 can-hover:group-hover/user:opacity-100'
           )}
         >
-          {message.delivery === 'sent' && <CopyButton text={copied} label="Copy message" />}
+          {!inherited && message.delivery === 'sent' && <CopyButton text={copied} label="Copy message" />}
           <span className="tabular-nums">{message.delivery === 'sending' ? 'Sending…' : message.timeLabel}</span>
         </div>
       )}

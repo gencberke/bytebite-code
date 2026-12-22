@@ -113,10 +113,10 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Revert     | Returning a session and its workspace to an earlier checkpoint. Later turns are rolled back.   |
 | Switch     | Changing model or supported options inside a session.                                                   |
 | Restart continuation | A new Turn offered after an unexpected restart to check and continue eligible interrupted work. |
-| Handoff    | A context summary transferred between sessions. Fork results can be transferred back to their source session; transfer details remain to be specified. |
+| Handoff    | A context summary transferred between sessions. The owner deferred transferring a fork result back to its source. |
 | Fork       | A new session that starts from a point in another session.                                      |
-| Fork point | Proposed. A settled Turn a fork starts after, inclusive: the fork's provider conversation holds the source's history through it and nothing later. [Session fork](specs/session-fork.md). |
-| Unsent fork | Proposed. A fork before its first message: it shows the source's history through the fork point but has no provider conversation or Turn of its own yet. |
+| Fork point | A completed Turn through which a fork inherits the source conversation. [Session fork](specs/session-fork.md). |
+| Unsent fork | A fork without its own provider conversation. It shows history through the fork point. A refused opening attempt can also leave a failed Turn. |
 | Bring back | Proposed. Stage a fork's work since its fork point as context for the source's next message. T3 Code: merge back. [Session fork](specs/session-fork.md). |
 | Compaction | The provider replacing its context for a conversation with a summary of it; the saved history is unchanged. Started by `/compact`, or by the app before the next message to a stale Session (When you return). It runs as a compaction Turn whose notice shows its state. [Compaction](specs/idle-compaction.md). |
 | Stale Session | One whose latest context is at least 200,000 tokens and whose latest Turn settled at least 70 minutes ago; When you return compacts it before the next message. [Compaction](specs/idle-compaction.md). |

@@ -99,7 +99,7 @@ different settings reuses the process.
 | Questions | yes | A form `elicitation/create` request from the `ask_question` tool, sent because the client offers form elicitation (observed with 1.5.20). Without that capability the agent writes the question into the chat and ends the Turn (observed) |
 | Input into a running Turn | yes | A second `session/prompt` steers the running Turn (agy's documentation; observed with 1.5.25): see [input into a running Turn](#input-into-a-running-turn). The user's steer from the composer and the app's own input take the same route (D-83); the user's steer has run against the scripted agent only |
 | Rollback | no | Antigravity cannot rewind its conversation (T3 user doc) |
-| Fork | no | Not offered by the agent |
+| Fork | yes | [Latest completed Turn only](session-fork.md) |
 | Compaction | yes | The prompt `/compact`; `end_turn` without message text is a completed compaction, a reply is a failed one ([compaction](idle-compaction.md), GEN-73; scripted) |
 | Attachments | yes | `promptCapabilities.image` and `embeddedContext` (observed in `initialize`); mapping follows [message attachments](message-attachments.md) |
 | Title generation | later | `session_info_update` reports a title (observed); the separate title model is decided per [Projects and Sessions](projects-and-sessions.md) |

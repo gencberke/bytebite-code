@@ -338,23 +338,13 @@ For comparison only: `workspaceMenuB*`, `workspaceMenuC*`, `worktreeTwoLines`,
 `deleteWorktreeB` and `deleteWorktreeC`. No independent design review has
 looked at them yet.
 
-**Session fork (2026-12-07).** Fork from this response, the fork marker,
-inherited history, Bring back, the staged transfer in the source's composer
-and the line on a message that carried a fork have no approved reference.
-They are pending composites at `9316f748`, two variants each for owner review
-on [GEN-67](https://linear.app/gencberke/issue/GEN-67), built from the reply
-actions, the faint notice line, the Skill pill, the composer tray and the
-window bar; the Session menu variant is drawn by fixture support, not by
-`SessionMenu`. Nothing is wired. Recommended (A):
-`session-timeline/session-fork:replyActionA`, `markerA`, `inheritedUnsentA`,
-`inheritedBoundA` and `carriedLineA`, `composer/fork-transfer:stagedPillA`
-and `session-view/bring-back:windowBarA`. For comparison (B): `replyActionB`,
-`markerB`, `inheritedUnsentB`, `inheritedBoundB`, `carriedLineB`,
-`stagedTrayB`, `sessionMenuB` and `sessionMenuBUnavailable`. Narrow:
-`markerNarrow`, `stagedNarrow` and `windowBarANarrow`. The action is "Bring
-back to <source title>", with `windowBarAMergeBack` showing T3 Code's "Merge
-back" for the spec's open question 4; Remove on the staged transfer is open
-question 3; the Bring back glyph (Fork's reversed) needs the owner's OK.
+**Session fork (2026-12-08).** The owner selected A in the December 8
+[GEN-67 record](https://linear.app/gencberke/issue/GEN-67) for
+`session-timeline/session-fork:replyActionA`, `markerA`, `inheritedUnsentA`
+and `inheritedBoundA` (fixture pin `9316f748`). On December 22 the owner
+deferred the return transfer, retaining `session-view/bring-back:windowBarA`,
+`composer/fork-transfer:stagedPillA` and `carriedLineB`. The design choices
+do not establish acceptance of the connected app.
 
 **Compaction (2026-12-08).** The owner chose variant A of the compaction
 notice and no Compact/Keep choice on the composer (D-78); `noticeB` and

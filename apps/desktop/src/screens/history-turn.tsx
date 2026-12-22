@@ -57,6 +57,8 @@ export function HistoryTurn({
   savedTasks,
   kept,
   limit,
+  inherited,
+  replyActions,
   creatingWorktree = false,
   onOpenChanges
 }: {
@@ -73,6 +75,8 @@ export function HistoryTurn({
   kept?: ReactNode
   /** A Turn stopped at a usage limit shows the limit notice in place of its failure notice. */
   limit?: LimitSlot
+  inherited?: boolean
+  replyActions?: ReactNode
   /** The Session's new worktree is being made; the agent starts after it. */
   creatingWorktree?: boolean
   onOpenChanges?: () => void
@@ -98,7 +102,15 @@ export function HistoryTurn({
     !unsettled &&
     (status === 'interrupted' || turn.hasUnfinishedMessageContent || !!turn.error || !!limit)
   const answer = final ? (
-    <HistoryReply history={history} item={final} sequence={sequence} active={false} showControls />
+    <HistoryReply
+      history={history}
+      item={final}
+      sequence={sequence}
+      active={false}
+      showControls
+      inherited={inherited}
+      actions={replyActions}
+    />
   ) : undefined
   // The app's own compaction is its notice alone: no message and no Turn line (GEN-73).
   if (automaticCompaction(turn.compaction) && openingNotice)
@@ -142,6 +154,7 @@ export function HistoryTurn({
                 <HistoryMessage
                   history={history}
                   item={turn.userMessage}
+                  inherited={inherited}
                   sequence={sequence}
                   active={active}
                   attachments={attachments}

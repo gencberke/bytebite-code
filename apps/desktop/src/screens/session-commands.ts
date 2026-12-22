@@ -142,6 +142,7 @@ export function sessionMenuActions(
 ) {
   return (row: SessionSummary): SessionMenuActions => ({
     ids: sessionIdActions(controller, row.id, row.providerConversationReference),
+    onFork: controller.canFork(row) ? () => void controller.createFork(row.id) : undefined,
     onRename: () => frame.onRename(row),
     onTogglePin: () => {
       void controller.action({

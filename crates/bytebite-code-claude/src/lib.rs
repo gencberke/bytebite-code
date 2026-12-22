@@ -509,6 +509,7 @@ impl Provider for ClaudeProvider {
             capabilities: ProviderCapabilities {
                 title_generation: Some(true),
                 attachments: true,
+                fork: true,
                 continuation: true,
                 interrupt: true,
                 approvals: true,
@@ -754,6 +755,12 @@ impl Provider for ClaudeProvider {
             flag,
             &reference,
         ];
+        if let Some(fork) = &request.fork {
+            args.extend(["--resume", &fork.source, "--fork-session"]);
+            if let Some(boundary) = &fork.boundary {
+                args.extend(["--resume-session-at", boundary]);
+            }
+        }
         if request.agent_endpoint.is_some() {
             // The app's own tools never ask: the endpoint enforces the
             // caller's permission ceiling (GEN-300). A rule naming tools, not
@@ -1103,6 +1110,14 @@ async fn run_turn(
     match attached.runtime.write_guarded(
         &json!({"type":"user","uuid":prompt.uuid(),"message":{"role":"user","content":command_catalog::message_content(&request.text, &request.attachments, &request.skills)},"parent_tool_use_id":null}),
         attached.prompt_guard.as_ref(),
+        || {
+            // Reserve the UUID only after serialization and the final Stop check.
+            // Once queued, a lost init must not replay the prompt in another fork.
+            if fresh && let Some(fork) = &attached.launch.fork {
+                (fork.bind)(&attached.reference)?;
+            }
+            Ok(())
+        },
     ).await? {
         PromptReadiness::Ready => {}
         PromptReadiness::Stopped => return Ok(Some(Outcome::Interrupted.into())),
@@ -1669,7 +1684,11 @@ async fn read_turn_frames(
                         if let Some(event) = usage.reported_context_window(&frame) {
                             let _ = events.send(event);
                         }
-                        final_usage = turn_progress::result_usage(&frame, fresh, completed);
+                        final_usage = turn_progress::result_usage(
+                            &frame,
+                            fresh && launch.fork.is_none(),
+                            completed,
+                        );
                     }
                     if leading {
                         for reference in seen.drain() {
@@ -1811,7 +1830,7 @@ async fn read_turn_frames(
                             model: resolved.to_owned(),
                         });
                     }
-                    if fresh {
+                    if fresh && launch.fork.is_none() {
                         let _ = events.send(ProviderEvent::ConversationConfirmed {
                             reference: reference.into(),
                         });
@@ -2003,6 +2022,9 @@ async fn read_turn_frames(
                         "assistant" => {
                             let root = turn_progress::root(&frame);
                             if root {
+                                let _ = events.send(ProviderEvent::NativeBoundary {
+                                    reference: frame["uuid"].as_str().unwrap_or_default().into(),
+                                });
                                 limits.assistant(&frame);
                             }
                             let content = frame["message"]["content"]

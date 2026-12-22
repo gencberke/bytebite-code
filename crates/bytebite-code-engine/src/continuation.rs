@@ -154,6 +154,14 @@ impl Engine {
                     .as_ref()
                     .map(|origin| origin.conversation_id.clone())
             }
+            None if matches!(kind, FollowUp::UserMessage) && session.summary.fork.is_some() => {
+                let fork = session.summary.fork.as_ref().expect("fork lineage");
+                if let Err(reason) = state.validate_fork(fork, &session.summary.provider_instance) {
+                    receipt.error = Some(reason);
+                    return None;
+                }
+                None
+            }
             None if Self::not_created(&session.summary).is_some() => None,
             None => {
                 receipt.error = Some("This session cannot be continued because its provider conversation was not confirmed. Start a new session.".into());
@@ -187,7 +195,8 @@ impl Engine {
             return None;
         }
         let workspace = PathBuf::from(&session.detail.workspace);
-        let Some(previous) = session.detail.turns.last() else {
+        let previous = session.detail.turns.last();
+        if previous.is_none() && session.summary.fork.is_none() {
             receipt.error = Some("This session has no turn to continue.".into());
             return None;
         };
@@ -195,7 +204,16 @@ impl Engine {
             .summary
             .next_model_selection
             .as_ref()
-            .unwrap_or(&previous.model_selection);
+            .unwrap_or(&session.summary.latest_model_selection);
+        let fallback = || {
+            previous.map(|t| t.runtime_mode.clone()).unwrap_or_else(|| {
+                state
+                    .providers
+                    .descriptor(&session.summary.provider_instance)
+                    .map(|p| p.runtime_mode)
+                    .unwrap_or_default()
+            })
+        };
         if session.summary.external_origin.is_some()
             && provider_checks::session_catalog(state, &session.summary)
                 .is_none_or(|(availability, _)| !selection.matches_catalog(&availability.models))
@@ -223,6 +241,7 @@ impl Engine {
         // When you return: a stale Session over the floor compacts first and
         // the message waits behind it (GEN-73).
         let compact_first = matches!(kind, FollowUp::UserMessage)
+            && reference.is_some()
             && state.compacts_before_message(&session_id, session, &text, only_text, timestamp);
         let waiting = compact_first.then(|| {
             let catalog = state
@@ -237,7 +256,7 @@ impl Engine {
             let label = modes
                 .as_ref()
                 .and_then(|modes| catalog.as_ref().and_then(|catalog| catalog.label(modes)))
-                .unwrap_or_else(|| previous.runtime_mode.clone());
+                .unwrap_or_else(fallback);
             super::compaction::waiting_message(
                 text.clone(),
                 attachments.and_then(attachments::LoadAttachments::summaries),
@@ -270,7 +289,7 @@ impl Engine {
                 model_selection: selection.clone(),
                 work_modes: session.summary.next_work_modes.clone(),
                 runtime_mode: RuntimeModeLabel::FromWorkModes {
-                    fallback: previous.runtime_mode.clone(),
+                    fallback: fallback(),
                 },
                 provider_instance: session.detail.provider_instance.clone(),
                 workspace,

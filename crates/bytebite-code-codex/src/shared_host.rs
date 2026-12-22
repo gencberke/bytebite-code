@@ -634,8 +634,8 @@ impl Router {
             return Err("Missing Codex RPC id".into());
         }
         let params = &message["params"];
-        let attaching =
-            method == "thread/start" || (method == "thread/resume" && params.get("cwd").is_some());
+        let attaching = matches!(method, "thread/start" | "thread/fork")
+            || (method == "thread/resume" && params.get("cwd").is_some());
         let thread = params["threadId"].as_str();
         // Stop of the parent also interrupts its linked children's Turns.
         let child_interrupt = method == "turn/interrupt"

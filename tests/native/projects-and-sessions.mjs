@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { CodexApp, exists, until } from './codex-app.mjs'
+import { browserFiles } from './attachments.mjs'
 import { ClaudeApp } from './claude-app.mjs'
 import { assertCodexTeardown, inspect, passiveStartup, currentHistorySchema } from './durable-history.mjs'
 
@@ -574,6 +575,99 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     },
     (app) => seed(app, true)
   )
+  await scenario('PJFork', async (app) => {
+    const source = await create(app, 'first anchor')
+    await follow(app, 'later in source', 2)
+    const original = sessions(app).find((row) => row.id === source)
+    const action = 'button[aria-label="Fork from this response"]'
+    const first = app.browser.$(action)
+    await first.waitForExist()
+    await first.execute((button) => button.focus())
+    const focus = await app.browser.execute((selector) => {
+      const button = document.querySelector(selector)
+      return {
+        active: document.hasFocus(),
+        focused: button === document.activeElement,
+        within: button.closest('[data-slot="assistant-message"]').matches(':focus-within')
+      }
+    }, action)
+    app.result.replyFocus = focus
+    assert.equal(focus.focused, true)
+    if (focus.active || focus.within) {
+      await until(
+        () => first.execute((button) => getComputedStyle(button).opacity === '1'),
+        'focus reveals Fork from this response'
+      )
+    } else {
+      app.result.focusLimit = 'Inactive WebKit window did not expose CSS focus-within'
+    }
+    await app.appearance('reply-action')
+    await first.click()
+    const marker = '[data-slot="fork-marker"][data-direction="from"]'
+    await app.browser.$(marker).waitForDisplayed()
+    await until(async () => (await app.browser.$$('[data-turn-status]')).length === 1, 'only inherited first reply')
+    assert.equal(await app.browser.$(action).isExisting(), false)
+    assert.equal(await app.browser.$('button[aria-label="Fork session"]').isExisting(), false)
+    const fork = sessions(app).find((row) => row.fork?.sourceId === source)
+    assert.equal(fork.fork.turnId, original.turns[0].id)
+    assert.equal(fork.turns.length, 0)
+    assert.equal(fork.providerConversationReference, null)
+    assert.equal(
+      (await app.records()).filter((r) => r.direction === 'out' && r.message.method === 'thread/fork').length,
+      0
+    )
+    await app.appearance('inherited')
+    await follow(app, 'independent follow-up', 2)
+    const bound = sessions(app).find((row) => row.id === fork.id)
+    assert.ok(bound.providerConversationReference)
+    assert.notEqual(bound.providerConversationReference, original.providerConversationReference)
+    assert.equal(bound.turns.length, 1)
+    assert.deepEqual(sessions(app).find((row) => row.id === source).turns, original.turns)
+    const forks = (await app.records()).filter((r) => r.direction === 'out' && r.message.method === 'thread/fork')
+    assert.equal(forks.length, 1)
+    assert.equal(forks[0].message.params.threadId, original.providerConversationReference)
+    assert.ok(forks[0].message.params.lastTurnId && forks[0].message.params.lastTurnId === fork.fork.boundary)
+    await app.appearance('bound')
+    await app.browser.$(marker + ' button').click()
+    await app.browser.$('[data-slot="fork-marker"][data-direction="to"]').waitForDisplayed()
+    await app.appearance('source')
+    await app.browser.$('button[aria-label="Fork session"]').click()
+    await app.browser.$(marker).waitForDisplayed()
+    const latest = sessions(app).find((row) => row.fork?.turnId === original.turns[1].id)
+    assert.ok(latest)
+    await app.gate('start-failure')
+    const input = app.browser.$('textarea[aria-label="Message"]')
+    const retry = 'Keep this message'
+    await input.setValue(retry)
+    await browserFiles(app, 'paste', [
+      { name: 'note.txt', type: 'text/plain', base64: Buffer.from('a saved note').toString('base64') }
+    ])
+    const chip = app.browser.$('ul[aria-label="Attachments"] button[aria-label="Inspect note.txt"]')
+    await chip.waitForDisplayed()
+    const send = app.browser.$('button[aria-label="Send"]')
+    await send.waitForEnabled()
+    await send.click()
+    await app.browser.$('[data-turn-status="failed"]').waitForDisplayed()
+    await send.waitForEnabled()
+    assert.equal(await input.getValue(), retry)
+    assert.equal(await chip.isDisplayed(), true)
+    assert.equal(sessions(app).find((row) => row.id === latest.id).providerConversationReference, null)
+    await rm(join(app.control, 'start-failure'))
+    await send.click()
+    await until(
+      async () => (await app.browser.$$('[data-turn-status="completed"]')).length === 3,
+      'retry completed with inherited Turns'
+    )
+    await until(async () => (await input.getValue()) === '' && !(await chip.isExisting()), 'draft clears after retry')
+    assert.equal(
+      (await app.browser.$$('[data-slot="saved-attachments"] button[aria-label="Inspect note.txt"]')).length,
+      2
+    )
+    app.result.assertions.push(
+      'Window bar forks at latest. A refused fork keeps text and attachment for an explicit retry.',
+      'Fork from first reply excludes later work, opens lazily and sends once to a distinct thread'
+    )
+  })
   await scenario('PJ1', async (app) => {
     await passiveStartup(app, [])
     const a = await add(app, await folder())

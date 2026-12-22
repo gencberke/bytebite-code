@@ -703,6 +703,48 @@ async fn a_moved_newer_install_runs_the_next_turn_and_refreshes_the_catalog() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fork_resumes_at_the_assistant_frame_on_a_distinct_session() {
+    let fixture = Fixture::new();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let source = start(&engine);
+    wait_turn(&engine, &source, 1).await;
+    follow(&engine, &source, "second");
+    wait_turn(&engine, &source, 2).await;
+    let original = engine.detail(&source).unwrap().session;
+    let receipt = engine.dispatch(Command::CreateFork {
+        command_id: "earlier".into(),
+        session_id: source.clone(),
+        turn_id: Some(original.turns[0].id.clone()),
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+    let fork = receipt.session_id.unwrap();
+    follow(&engine, &fork, "branch");
+    wait_turn(&engine, &fork, 1).await;
+    let result = engine.detail(&fork).unwrap().session;
+    assert_eq!(
+        result.turns[0].status,
+        TurnStatus::Completed,
+        "{:?}",
+        result.turns[0].error
+    );
+    let parent = original.provider_conversation_reference.unwrap();
+    let child = result.provider_conversation_reference.unwrap();
+    assert_ne!(parent, child);
+    let launches = invocations(&fixture.control);
+    let launch = launches
+        .lines()
+        .find(|line| line.contains("--fork-session"))
+        .unwrap();
+    assert!(launch.contains(&format!("--resume {parent}")));
+    assert!(launch.contains(&format!("--session-id {child}")));
+    assert!(launch.contains("--resume-session-at 22222222-2222-4222-8222-222222222222"));
+    let sent = prompts(&fixture.control);
+    assert_eq!(sent.last().unwrap()["session"], child);
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn restored_session_resumes_original_claude_instance_and_alias() {
     let fixture = Fixture::new();
     let engine = fixture.open("claude");

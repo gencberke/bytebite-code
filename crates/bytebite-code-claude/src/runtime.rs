@@ -85,13 +85,14 @@ impl Runtime {
         })
     }
     pub async fn write(&mut self, value: &Value) -> Result<(), String> {
-        self.write_guarded(value, None).await.map(|_| ())
+        self.write_guarded(value, None, || Ok(())).await.map(|_| ())
     }
 
     pub async fn write_guarded(
         &mut self,
         value: &Value,
         guard: Option<&bytebite_code_provider::execution::PromptGuard>,
+        before_queue: impl FnOnce() -> Result<(), String>,
     ) -> Result<PromptReadiness, String> {
         let line = encode_jsonl_line(value)
             .inspect_err(|failure| self.communication.write_failure(failure))
@@ -109,6 +110,7 @@ impl Runtime {
         }
         // Queued before the first await: once this write starts, its line
         // reaches Claude whole even if the caller is dropped.
+        before_queue()?;
         self.unsent.push(&line);
         self.communication.frame(value, Event::Queued);
         self.flush().await.map(|()| PromptReadiness::Ready)

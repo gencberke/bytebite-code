@@ -27,13 +27,17 @@ export const HistoryReply = memo(function HistoryReply({
   page,
   sequence,
   active,
-  showControls
+  showControls,
+  inherited,
+  actions
 }: {
   history: SessionHistoryState
   item: HistoryItem
   page?: HistoryPageState<HistoryItem>
   sequence?: number
   active: boolean
+  inherited?: boolean
+  actions?: ReactNode
   showControls?: boolean
 }) {
   const row = useHistoryRow(page, item, sequence)
@@ -43,6 +47,8 @@ export const HistoryReply = memo(function HistoryReply({
       item={row.value}
       sequence={row.sequence}
       active={active}
+      inherited={inherited}
+      actions={actions}
       showControls={showControls}
       rowPaced={!!page}
     />
@@ -54,6 +60,8 @@ export const HistoryMessage = memo(function HistoryMessage({
   item,
   sequence,
   active,
+  inherited,
+  actions,
   showControls = false,
   rowPaced = false,
   attachments
@@ -62,6 +70,8 @@ export const HistoryMessage = memo(function HistoryMessage({
   item: HistoryItem
   sequence: number
   active: boolean
+  inherited?: boolean
+  actions?: ReactNode
   showControls?: boolean
   rowPaced?: boolean
   attachments?: ReactNode
@@ -104,6 +114,7 @@ export const HistoryMessage = memo(function HistoryMessage({
           if (item.kind === 'userMessage')
             return (
               <UserMessage
+                inherited={inherited}
                 reveal={reveal}
                 lead={item.senderSessionId ? <SenderLine id={item.senderSessionId} /> : undefined}
                 message={{
@@ -121,6 +132,8 @@ export const HistoryMessage = memo(function HistoryMessage({
                 message={{ text, timeLabel: finalControls ? time(item.createdAtMs) : '' }}
                 streaming={active && !item.completed}
                 holdText={!ready}
+                inherited={inherited}
+                actions={actions}
                 showControls={finalControls && ready}
               />
             )

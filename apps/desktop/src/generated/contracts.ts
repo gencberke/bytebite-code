@@ -19,7 +19,7 @@ export type MessageAttachmentKind = "text" | "image" | "pdf" | "docx" | "file";
 
 export type MessageAttachment = { id: string, name: string, mimeType: string, kind: MessageAttachmentKind, sizeBytes: number, };
 
-export type MessageAttachmentInput = { "kind": "selectedPath", path: string, } | { "kind": "bytes", name: string, dataBase64: string, };
+export type MessageAttachmentInput = { "kind": "forkRetry", itemId: string, attachmentId: string, } | { "kind": "selectedPath", path: string, } | { "kind": "bytes", name: string, dataBase64: string, };
 
 export type AttachedMessageTarget = { "kind": "draft", expectedDraftRevision: string | null, } | { "kind": "session", sessionId: string, } | { "kind": "queue",
 /**
@@ -472,7 +472,7 @@ export type TurnChangesUnavailableReason = "missingBaseline" | "nonGit" | "unsup
 
 export type TurnChanges = { "status": "pending" } | { "status": "measured", fileCount: number, additions: number, deletions: number, kind?: TurnChangesKind, singlePath?: string, } | { "status": "unavailable", reason: TurnChangesUnavailableReason, } | { "status": "ambiguous" };
 
-export type Turn = { changes?: TurnChanges, backgroundTaskId?: string,
+export type Turn = { nativeBoundary?: string, changes?: TurnChanges, backgroundTaskId?: string,
 /**
  * The delegated tasks whose results this delivery Turn delivers (GEN-69),
  * so its opening line can name each child.
@@ -592,7 +592,11 @@ stoppingTurnId?: string, commandId: string, sessionId: string, text: string, mod
 /**
  * The message's Skills after the edit; none keeps them.
  */
-skills?: Array<SkillSelection>, } | { "kind": "pauseQueue", commandId: string, sessionId: string, } | { "kind": "resumeQueue", commandId: string, sessionId: string, } | { "kind": "continueInterruptedTurn", commandId: string, sessionId: string, turnId: string, } | { "kind": "cancelRestartContinuation", commandId: string, sessionId: string, turnId: string, } | { "kind": "resumeLimitedTurn", commandId: string, sessionId: string, turnId: string, } | { "kind": "setLimitAutoResume", commandId: string, sessionId: string, turnId: string, enabled: boolean, } | { "kind": "submitAttachedMessage", commandId: string, target: AttachedMessageTarget, text: string, attachmentIds: Array<string>, skills?: Array<SkillSelection>, } | { "kind": "sendMessage", commandId: string, sessionId: string, text: string, } | { "kind": "startSession", commandId: string, text: string, expectedDraftRevision: string | null, } | { "kind": "stopBackgroundTask", commandId: string, sessionId: string, taskId: string, } | { "kind": "stopAllBackgroundTasks", commandId: string, sessionId: string, } | { "kind": "interrupt", commandId: string, sessionId: string, turnId: string, };
+skills?: Array<SkillSelection>, } | { "kind": "pauseQueue", commandId: string, sessionId: string, } | { "kind": "resumeQueue", commandId: string, sessionId: string, } | { "kind": "continueInterruptedTurn", commandId: string, sessionId: string, turnId: string, } | { "kind": "cancelRestartContinuation", commandId: string, sessionId: string, turnId: string, } | { "kind": "resumeLimitedTurn", commandId: string, sessionId: string, turnId: string, } | { "kind": "setLimitAutoResume", commandId: string, sessionId: string, turnId: string, enabled: boolean, } | { "kind": "submitAttachedMessage", commandId: string, target: AttachedMessageTarget, text: string, attachmentIds: Array<string>, skills?: Array<SkillSelection>, } | { "kind": "createFork", commandId: string, sessionId: string,
+/**
+ * Omitted for the latest available point in a Session menu.
+ */
+turnId: string | null, } | { "kind": "sendMessage", commandId: string, sessionId: string, text: string, } | { "kind": "startSession", commandId: string, text: string, expectedDraftRevision: string | null, } | { "kind": "stopBackgroundTask", commandId: string, sessionId: string, taskId: string, } | { "kind": "stopAllBackgroundTasks", commandId: string, sessionId: string, } | { "kind": "interrupt", commandId: string, sessionId: string, turnId: string, };
 
 export type CommandReceipt = { providerProfileId?: string, projectId: string | null, commandId: string, accepted: boolean, sessionId: string | null, turnId: string | null, error: string | null,
 /**
@@ -718,6 +722,10 @@ index: number, };
 
 export type SessionFindResults = { epoch: string, sequence: number, sessionId: string, query: string, totalMatches: number, target: SessionFindTarget | null, };
 
+export type SessionFork = { sourceId: string, sourceReference: string, turnId: string, position: number, boundary: string | null, };
+
+export type ForkMarker = { forkId: string, afterPosition: number, };
+
 export type DelegatedBy = { parentSessionId: string, taskId: string, };
 
 export type ChildRequests = {
@@ -734,7 +742,7 @@ itemId: string, requests: number,
  */
 questions: number, };
 
-export type SessionSummary = { externalOrigin?: ExternalOrigin, providerConfigHome?: string, nextModelSelection?: ModelSelection, steerableTurnId?: string,
+export type SessionSummary = { fork?: SessionFork, forkMarkers?: Array<ForkMarker>, earlierForkPoint?: string, externalOrigin?: ExternalOrigin, providerConfigHome?: string, nextModelSelection?: ModelSelection, steerableTurnId?: string,
 /**
  * The active runtime lacks steering even though the adapter supports it.
  */
@@ -834,7 +842,7 @@ compaction?: Compaction,
  */
 delegatedTaskIds?: Array<string>, };
 
-export type TurnOverview = { changes?: TurnChanges, backgroundTaskId?: string,
+export type TurnOverview = { nativeBoundary?: string, changes?: TurnChanges, backgroundTaskId?: string,
 /**
  * The delegated tasks a delivery Turn delivers (GEN-69).
  */

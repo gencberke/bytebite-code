@@ -1,8 +1,11 @@
-# Fork a Session and bring its result back
+# Fork a Session
 
 Status: draft
 
-[GEN-67](https://linear.app/gencberke/issue/GEN-67) tracks the proposed flow.
+[GEN-67](https://linear.app/gencberke/issue/GEN-67) covers user-initiated
+native forks. On December 22 the owner resumed opening a fork and explicitly
+deferred Bring back. All transfer behavior, commands, visuals and checks below
+are a retained draft for that later decision. No agent fork tool is in scope.
 
 Sources: inventory row O12, [D-6](../decisions.md#d-6-sessions-stay-with-their-provider),
 [D-50](../decisions.md#d-50-t3-code-is-the-default-for-unspecified-behavior),
@@ -46,9 +49,9 @@ provider-owned subagent's own conversation, and any Git operation.
   through that Turn and nothing later.
 - **Native boundary:** what the provider needs to fork at a point: Codex's
   turn id, or the `uuid` of the Turn's last main-conversation assistant frame
-  on Claude Code. It is saved on the Turn when the Turn settles.
-- **Unsent fork:** a fork Session before its first Send. It has lineage but no
-  provider conversation and no Turn of its own.
+  on Claude Code. It is saved on the Turn when it completes.
+- **Unsent fork:** a fork Session with lineage and no provider conversation.
+  Its history starts empty and retains failed opening attempts.
 - **Bring back:** stage the fork's work since its fork point for the source's
   next message. T3 Code calls this merge back.
 - **Return transfer:** the record of one Bring back, from staging to the
@@ -75,17 +78,18 @@ exported as the fork's.
 | Provider | Fork points | How the first Send forks | Evidence |
 | --- | --- | --- | --- |
 | Codex | Any Completed Turn with a native boundary; the latest Completed Turn also without one | `thread/fork {threadId, lastTurnId, excludeTurns: true}` with the fork's model, sandbox and approval policy passed again and the agent endpoint in `config`; the reply's thread id becomes the fork's conversation. `lastTurnId` is left out when forking at the latest Turn without a boundary. | Verified live: a fork at the first of two Turns held one Turn, named its source in `forkedFromId` and recalled only the first; the source was unchanged. Without `model` the fork used the user's default model and failed. `lastTurnId` is inclusive and refuses a Turn in progress (schema). `config` and `excludeTurns` are in the schema; their behaviour on fork is not probed. |
-| Claude Code | Any Completed Turn with a native boundary; the latest Completed Turn also without one | A new runtime launched with `--resume <source conversation> --fork-session`, plus `--resume-session-at <boundary>` unless forking at the latest Turn without a boundary; the new conversation id comes from `system/init`. The endpoint arrives over stdin as on every launch. | Verified live: a fork at the first Turn's assistant frame recalled only the first word, reported a new session id and left the source transcript byte for byte unchanged. The API `message.id` instead of the frame `uuid` produced no session. `--resume-session-at` is not in `--help`. A Turn with several assistant frames is not probed (Probe F1). |
-| Antigravity | The latest Completed Turn only | ACP `session/fork {sessionId, cwd, mcpServers}`; the reply's `sessionId` becomes the fork's conversation. | Verified live for the latest point: the fork recalled the source's word and the source answered a later prompt. An earlier point exists only behind an unstable cursor field (reported). Whether later work in one reaches the other is not probed (Probe F3). T3 Code declares no native fork for Antigravity. |
+| Claude Code | Any Completed Turn with a native boundary; the latest Completed Turn also without one | A new runtime launched with `--resume <source conversation> --fork-session`, plus `--resume-session-at <boundary>` unless forking at the latest Turn without a boundary; a new `--session-id` is supplied and verified on `system/init`. The endpoint arrives over stdin as on every launch. | Verified live: a fork at the first Turn's assistant frame recalled only the first word, reported a new session id and left the source transcript byte for byte unchanged. The API `message.id` instead of the frame `uuid` produced no session. `--resume-session-at` is not in `--help`. See F1 below for multiple assistant frames. |
+| Antigravity | The latest Completed Turn only | ACP `session/fork {sessionId, cwd, mcpServers}`; the reply's `sessionId` becomes the fork's conversation. | Verified live for the latest point: the fork recalled the source's word and the source answered a later prompt. An earlier point exists only behind an unstable cursor field (reported). See the separation probe F3 below. T3 Code declares no native fork for Antigravity. |
 | OpenCode | None yet | — | `sessionCapabilities.fork` is advertised; nothing else is known. Left to the OpenCode adapter. |
 
 A boundary is recorded from what the adapter already sees: Codex's turn id,
 and on Claude Code the `uuid` of the last assistant frame of the Turn whose
 `parent_tool_use_id` is empty (a subagent's frames never count). The Claude
 stream already reads that field (`crates/bytebite-code-claude/src/stream.rs`).
-Today no provider event carries a boundary and every adapter reports
-`fork: false` (`ProviderCapabilities` in `crates/bytebite-code-contracts/src/lib.rs`),
-and the Session holds one conversation reference (`Session` in `lib.rs`).
+The adapter emits a native boundary. Only successful completion promotes
+the last root value to the saved Turn. Schema 17 permits zero own Turns for
+a new fork and prevents older readers from dropping its lineage. An unsent
+fork has no latest Turn in control and appears idle in the Session list.
 
 "The latest Completed Turn without a boundary" covers Sessions saved before
 this ships. It is a fork point only while it is still the source's latest
@@ -108,9 +112,9 @@ past it and nothing identifies the point any more.
 
 | Current state | Trigger | Result |
 | --- | --- | --- |
-| Unsent fork | Send | Admission as for any follow-up, plus: the source still exists and is not being deleted, the provider instance is the lineage's, the source has no active Turn, and a `latest` fork point is still the source's latest Turn. Then accept the Turn and message durably with the fork marked resolving, and start the Turn: open or attach the runtime, fork natively, save the new conversation reference, then dispatch the message on it. The Turn shows working from acceptance. |
+| Unsent fork | Send | Admission as for any follow-up, plus: the source still exists and is not being deleted, the provider instance is the lineage's, the source has no active Turn, and a `latest` fork point is still the source's latest Turn. Then accept the Turn and message durably with the fork marked resolving, and start the Turn: open or attach the runtime, fork natively, save the new conversation reference, then dispatch the message on it. Claude uses the fresh UUID and confirms it on the first prompt’s system/init as detailed below. The Turn shows working from acceptance. |
 | Resolving | The provider returns the new conversation | Saved as the fork's conversation reference before the message is written. From here the fork is an ordinary Session: later Sends, restart and continuation use its own reference. |
-| Resolving | The provider refuses the fork | No message is written. The Turn fails with "This fork could not be started." and the provider's reason behind Details. The fork stays unsent with its lineage; the user's message stays in history and in the draft, so Send tries again. |
+| Resolving | The provider refuses the fork | No message is written. The Turn fails with "This fork could not be started." and the provider's reason behind Details. The fork stays unsent with its lineage; the user's message stays in history and in the draft. The app prepares fresh draft copies of its files for retry. A reload that lost the file handles asks the user to reattach or edit before sending. |
 | Unsent fork | Send while the source has an active Turn | Refused with the draft kept: "Wait for <source title> to finish its Turn, then send." T3 Code forks natively only from an idle source and otherwise falls back to a text handoff, which O12 leaves for later. |
 | Unsent fork with a `latest` point | Send after the source started another Turn | Refused with the draft kept: "<source title> has moved on since this fork. Fork again from the reply you want." The fork stays; it can be deleted. |
 | Unsent fork | Send after the source was deleted | Refused with the draft kept: "The Session this fork came from was deleted." T3 Code's resolution needs its source. |
@@ -178,8 +182,8 @@ provider, never as a separate provider message.
   title, fork point, resolved or not) and, on the source, the staged
   transfer (fork id and title). `TurnChanged` carries whether a Turn is a fork
   point and, on a consumed transfer's receiving Turn, the fork it brought back.
-- The fork's paged history reads the source's Turns through the fork point
-  first, marked inherited, then its own. A deleted source leaves only the fork
+- The timeline pages the source's Turns through the fork point separately
+  from the fork's own pages. It marks the source rows inherited. A deleted source leaves only the fork
   marker, saying the source was deleted.
 - A fork's first attachment gets its own agent-endpoint credential, like any
   new attachment ([agent endpoint](session-delegation.md#injection-per-provider)).
@@ -263,7 +267,7 @@ provider, never as a separate provider message.
 | FK2 | Fork at an earlier Turn | Scripted Codex: `thread/fork` carries `lastTurnId`, `excludeTurns`, model, sandbox, approval policy and `config`; scripted Claude: launch carries `--resume`, `--fork-session`, `--resume-session-at`. The fork's reference differs from the source's; the source's history is unchanged. |
 | FK3 | Refusals and races | Engine: first Send refused while the source works, after a `latest` point moved on, after the source was deleted; queueing refused while resolving; Stop while resolving keeps a returned conversation; restart while resolving interrupts and the next Send forks again; repeated create yields one fork. |
 | FK4 | Bring back | Engine: staging refused for a busy, queued or archived source and for another fork's staged transfer; same-fork supersede; the next user message's prompt carries the header, summary and selected messages within budget while the saved message is literal; refusal before writing returns it to staged; a provider-origin Turn does not consume it; restart keeps it. |
-| FK5 | Native flow | Scripted Codex in the assembled app: Fork from a reply, the fork opens with inherited history and its marker, first Send, Bring back, the source's next message shows that it carried the fork. Light and dark. |
+| FK5 | Native flow | Scripted Codex in the assembled app: Fork from a reply, the fork opens with inherited history and its marker, first Send, Open the source, fork at the latest point, retry a refusal with an attachment. Light and dark. Bring back checks are deferred. |
 | FKL1 | Live Codex | GPT-6 Luna at medium (D-63): the ALPHA/BETA probe of the findings run through the app at the first Turn, then Bring back and a source message that names the fork's finding. |
 | FKL2 | Live Claude Code | Haiku 5.5 at medium: the same, with a first Turn that used a tool (Probe F1). |
 | FKL3 | Live Antigravity | Gemini 4 Hydrogen at medium (D-73): fork at the latest Turn, then the separation check of Probe F3. |
@@ -273,66 +277,42 @@ Engine cases go in a new `bytebite-code-engine::session_fork` target run with
 continuation suites in `bytebite-code-codex` and `bytebite-code-claude`; FK5 as a native
 case in the projects suite.
 
-## Probes needed before building
+## Provider probes, December 22
 
-- **F1, Claude Code:** fork at a Turn that has several assistant frames
-  (thinking, a tool call and a final answer) with the last main-conversation
-  frame's `uuid`, and confirm the fork holds the whole Turn and nothing after.
-  The findings list it as unprobed. Earlier-Turn fork on Claude is not offered
-  until it passes; the latest Turn without `--resume-session-at` is already
-  verified.
-- **F2, Claude Code:** whether `--session-id <new uuid>` together with
-  `--resume <source> --fork-session` names the fork. If it does, the adapter
-  saves the fork's reference before launch and a crash while resolving leaves
-  no orphan; if not, the reference comes from `system/init` as written above.
-- **F3, Antigravity:** whether a fork and its source stay separate after
-  each takes a further prompt (the findings' open item). Antigravity fork is
-  not offered until it passes.
-- **F4, Codex:** a fork whose source thread is not loaded on the running
-  app-server (after the source's attachment was released or the app
-  restarted). The live probe forked a loaded thread; a fork 30 minutes later
-  meets an unloaded one.
+The following were observed with synthetic inputs in isolated workspaces,
+directly against the CLIs. They establish protocol behavior only.
+
+- Claude Code 2.1.354, Haiku 5.5 medium (F1, F2). A Read and final answer
+  produced three main assistant frames. Forking at the last frame UUID
+  recalled the file word alone and excluded a later word. The supplied
+  fresh `--session-id` was persisted. The stream confirms this ID in
+  `system/init` after writing the first prompt. Once the first frame is encoded
+  and passes the Stop guard, the app saves the selected ID before queuing it.
+  If acknowledgement is lost, it resumes only that ID to avoid an automatic
+  second fork. The provider may have no record of it after a broken pipe.
+- Antigravity 1.6.2, Gemini 4 Hydrogen medium (F3). A fresh ACP process
+  forked the source. Each side recalled the shared word and its own new
+  word only, including a further check in the fork. Latest point only.
+- Codex 0.179.0, GPT-6 Luna medium (F4). A new app-server forked the
+  first of two Turns with `excludeTurns`. The reply identified a different
+  thread and the expected source. Separate reads held two and one Turns.
 
 ## What is visible
 
+The [checkpoint](../design/ui-implementation-checkpoint.md) records the December 8 choices. The transfer rows are deferred.
+
 | Surface | Covered by | Needs |
 | --- | --- | --- |
-| Fork in the Session menu and the window bar | Built and drawn: `SessionMenu` "Fork" (`components/session-list/session-menu.tsx`, fixture `session-list/session-menu`) and the window bar's "Fork session" icon (`components/session-view/session-actions.tsx`, shown in `session-inspector` fixtures); `BranchAlt` is fork's icon (D-67). Not wired in the app today. | Nothing new: shown only when the Session has a fork point; forks at the latest one. |
-| Fork from this response on a settled reply | Nothing. T3 Code puts it beside the reply's Copy and time on hover. | **New design.** States: hidden, shown on hover and focus beside the reply's existing actions, busy while the fork is created, absent on inherited rows and on replies that are not fork points. |
-| Fork marker in the fork ("Forked from <source>" with Open) and in the source ("Forked to <fork>" with Open) | The one-line faint notice (`PlainNotice`, `session-timeline/plans-and-notices:notices`) has no action. | **New design** (a notice with an action). States: source present, source deleted (no action), fork deleted in the source's marker. |
-| Inherited history in the fork | The ordinary timeline. | Design decides whether inherited rows look different. States: unsent fork with inherited history and an empty composer; bound fork with its own Turns after the marker. |
+| Fork in the Session menu and the window bar | Built and drawn: `SessionMenu` "Fork" (`components/session-list/session-menu.tsx`, fixture `session-list/session-menu`) and the window bar's "Fork session" icon (`components/session-view/session-actions.tsx`, shown in `session-inspector` fixtures); `BranchAlt` is fork's icon (D-67). Wired to CreateFork. | Nothing new: shown only when the Session has a fork point; forks at the latest one. |
+| Fork from this response on a settled reply | `ForkReplyAction` after Copy and time (A). | Hover, focus and busy. Absent on inherited replies and unsupported points. |
+| Fork markers | `ForkMarkerLine` with Open (A). | A deleted relative leaves the notice without Open. |
+| Inherited history in the fork | Ordinary Turns with no reply actions (A). | Shown before the marker, with the fork's own Turns after it. |
 | Fork row in the sidebar | Ordinary Session row; title "<source title> fork". | Nothing new. |
 | Bring back to <source> | Nothing. T3 Code has a button in its relationships control. | **New design**: where the action lives in the fork (window bar or Session menu) and its copy (open question 4). States: available, unavailable with its reason, busy. |
 | Staged transfer in the source's composer | Closest recipe: the composer's attachment and Skill pills. | **New design.** States: staged with the fork's title, with Remove if open question 3 is accepted, refused send because of budget. |
 | A sent message that carried a fork | Closest recipe: the faint mono line that names a message's Skills (`session-timeline/user-message:sentWithSkills`). | **New design.** States: delivered, uncertain. |
 | Refusals | Existing composer refusal with the draft kept, and the action-error notice for menu actions. | Nothing new. |
 | First Turn of a fork that failed to start | Existing failed Turn notice with Details. | Nothing new. |
-
-## Build outline
-
-1. **Boundaries (FK1).** Adapters report a Turn's native boundary on
-   completion; the engine saves it. Nothing visible. No design, probe or
-   question blocks it.
-2. **Engine fork on Codex (FK2, FK3).** Lineage, a Session with no Turn of
-   its own (the summary today assumes one in `crates/bytebite-code-contracts/src/lib.rs`),
-   `CreateFork`, inherited history reads, first-Send resolution with
-   `thread/fork`, refusals, Stop and restart. Proves the core on one provider.
-   Probe F4 refines the unloaded case but does not block the slice.
-3. **Claude Code resolution.** Latest-Turn fork at once; earlier Turns after
-   Probe F1; reference before launch if Probe F2 passes.
-4. **Bring back (FK4).** Transfer, staging rules, handoff and budget,
-   consumption and recovery. The Remove command waits for open question 3.
-5. **Antigravity.** `session/fork` in the ACP client (it has none today),
-   latest Turn only. Waits for Probe F3 and open question 1.
-6. **Desktop UI (FK5).** After the new designs: the per-reply action, markers,
-   inherited rows, Bring back, the staged pill and the sent-message line, and
-   wiring the existing menu and window-bar actions.
-7. **Live cases** FKL1–FKL3 and the owning-doc updates (Codex, Claude Code and
-   Antigravity specs' capability rows; [testing-native](../testing-native.md)).
-
-Slices 1, 2 and 4 (without Remove) can start without the owner: they need no
-new design, answer no open question and miss no probe. Slice 3's latest-Turn
-part can join them.
 
 ## Decisions made here
 
@@ -381,12 +361,8 @@ Following T3 Code or existing rules (for the owner's information):
 
 ## Open questions
 
-1. **Antigravity forks only at its latest Turn.** The provider cannot fork at
-   an earlier point except through an unstable field, and T3 Code offers no
-   native Antigravity fork at all. Recommendation: offer Fork on Antigravity's
-   latest Completed Turn only, once Probe F3 passes, and show no action on its
-   earlier replies. This keeps D-71's "every capability on Antigravity" where
-   the provider allows it without relying on an unstable field.
+1. Antigravity supports the latest completed Turn under the verified ACP
+   flow above. No earlier fork point is exposed.
 2. **An agent tool to fork.** T3 Code's `t3_thread_transfer` lets an agent fork
    and merge back. The agent endpoint has five tools within a measured budget
    (D-72). Recommendation: no agent fork tool in GEN-67; `start_session`

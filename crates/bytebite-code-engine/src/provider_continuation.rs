@@ -177,6 +177,7 @@ impl Engine {
         let turn_id = id();
         let workspace = session.summary.workspace.clone().into();
         let turn = Turn {
+            native_boundary: None,
             changes: None,
             position,
             id: turn_id.clone(),
@@ -255,6 +256,7 @@ impl Engine {
             controls,
             id: turn_id.clone(),
             offered_results: Default::default(),
+            native_boundary: None,
             final_usage: None,
             confirmed_work: false,
             started: true,

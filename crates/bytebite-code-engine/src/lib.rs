@@ -62,6 +62,7 @@ mod reported_model_options;
 mod resource_usage;
 mod restart_continuation;
 mod session_archive;
+mod session_fork;
 mod session_live;
 mod session_preview;
 mod session_search;
@@ -145,6 +146,7 @@ struct RuntimeTurn {
     offered_results: std::collections::HashSet<String>,
     controls: mpsc::UnboundedSender<ProviderControl>,
     id: String,
+    native_boundary: Option<String>,
     final_usage: Option<TurnUsage>,
     /// Work after prompt acceptance, excluding setup and independent provider wakes.
     confirmed_work: bool,
@@ -1031,7 +1033,7 @@ impl Engine {
             }
             let runtimes = store.owned_runtimes()?;
             state.running_tasks = delegated_tasks::RunningTasks::load(&store.connection)?;
-            let positions = summaries.iter().map(|summary|store.positions(&summary.id)).collect::<Result<Vec<_>,_>>()?;
+            let positions = summaries.iter().map(|summary|store.positions(summary)).collect::<Result<Vec<_>,_>>()?;
             let (sequence, restart_offers) = history_recovery::startup_with_registry(&mut store, &mut summaries, Some(&state.providers), "Application lost its live connection. This Turn was interrupted; unfinished content was not saved.", now())?;
             state.projects=projects;
             state.settings=settings;
@@ -2148,7 +2150,7 @@ impl Engine {
         let Some(session) = state
             .sessions
             .get(session_id)
-            .filter(|session| session.detail.turns.is_empty())
+            .filter(|session| session.detail.turns.is_empty() && session.next_turn != 0)
         else {
             return Ok(());
         };
@@ -2697,6 +2699,18 @@ impl Engine {
                         effect = Some(Effect::InvalidateTarget);
                     }
                 }
+                Command::CreateFork {
+                    session_id,
+                    turn_id,
+                    ..
+                } => match state.create_fork(&session_id, turn_id.as_deref(), &mut changes) {
+                    Ok(fork) => {
+                        receipt.accepted = true;
+                        receipt.session_id = Some(fork.clone());
+                        next_selection = Some(Some(fork));
+                    }
+                    Err(error) => receipt.error = Some(error),
+                },
                 Command::RenameSession {
                     session_id, title, ..
                 } => self.change_session(
@@ -3208,6 +3222,9 @@ impl Engine {
                                 },
                             );
                             let summary = SessionSummary {
+                                fork: None,
+                                fork_markers: None,
+                                earlier_fork_point: None,
                                 external_origin: None,
                                 provider_config_home,
                                 next_model_selection: None,

@@ -78,6 +78,7 @@ type ComposerContext = {
   prepareLaunch?: (draftRevision: string | null) => Promise<LaunchPreparation>
   /** Runs as an accepted action starts; `mode` says which action the user chose. */
   beforeSend(mode: ComposerSendMode): void
+  waitForFork?: (turnId: string) => Promise<string | undefined>
   firstMessageAccepted(sessionId: string): void
 }
 
@@ -911,9 +912,7 @@ export class ComposerFlow {
         pending = dispatching(message)
         receipt = await this.source.submit(message)
       }
-      // A receipt is definite: a refusal is saved under this id, so the next Send needs a new one.
-      if (pending) this.forget(key, pending)
-      this.settle(receipt, context, capturedText, pending?.consumeIds)
+      await this.settle(receipt, context, capturedText, pending)
     } catch (error) {
       if (pending) {
         if (error instanceof UnconfirmedCommand && this.state.drafts[key] === capturedText) {
@@ -981,21 +980,7 @@ export class ComposerFlow {
     this.patch(key, { sending: true, error: undefined })
     try {
       const receipt = await this.source.submit(unconfirmed.command)
-      // A renderer reload loses the file chips. A full restart can also reclaim
-      // their unclaimed copies. Keep the attachment intent after a refusal so
-      // a subsequent Enter cannot create a new message without those files.
-      if (
-        !receipt.accepted &&
-        this.restoredFiles.has(unconfirmed) &&
-        this.unconfirmed.get(key)?.get(unconfirmed.mode) === unconfirmed
-      ) {
-        unconfirmed.restoredRefused = true
-        this.rememberUnconfirmed(key, unconfirmed)
-        this.patch(key, { error: `${restoredAttachmentRefusal} ${receipt.error ?? 'Message was rejected.'}` })
-        return
-      }
-      this.forget(key, unconfirmed)
-      this.settle(receipt, context, capturedText, unconfirmed.consumeIds)
+      await this.settle(receipt, context, capturedText, unconfirmed)
     } catch (error) {
       if (error instanceof UnconfirmedCommand && this.unconfirmed.get(key)?.get(unconfirmed.mode) === unconfirmed) {
         unconfirmed.command = error.command
@@ -1008,16 +993,37 @@ export class ComposerFlow {
     }
   }
 
-  private settle(
+  private async settle(
     receipt: CommandReceipt,
-    { target, firstMessageAccepted }: ComposerContext,
+    { target, firstMessageAccepted, waitForFork }: ComposerContext,
     capturedText: { text: string } | undefined,
-    consumeIds: string[] | undefined
+    pending: UnconfirmedSend | undefined
   ) {
     const key = attachmentTargetKey(target)
     if (this.closed || !(key in this.state.targets)) return
+    // Keep the original command recoverable until the opening Turn has bound or failed.
+    const failedItem = receipt.accepted && waitForFork && receipt.turnId ? await waitForFork(receipt.turnId) : undefined
+    if (this.closed || !(key in this.state.targets)) return
+    const consumeIds = pending?.consumeIds
+    // Reload loses local file handles. Don't let Enter silently omit the files.
+    if (
+      (!receipt.accepted || failedItem) &&
+      pending &&
+      this.restoredFiles.has(pending) &&
+      this.unconfirmed.get(key)?.get(pending.mode) === pending
+    ) {
+      pending.restoredRefused = true
+      this.rememberUnconfirmed(key, pending)
+      this.patch(key, { error: `${restoredAttachmentRefusal} ${receipt.error ?? 'Message was rejected.'}` })
+      return
+    }
+    if (pending) this.forget(key, pending)
     if (!receipt.accepted) {
       this.patch(key, { error: receipt.error ?? 'Message was rejected' })
+      return
+    }
+    if (failedItem) {
+      if (consumeIds) await this.native?.restoreForkFiles?.(target, consumeIds, failedItem)
       return
     }
     if (this.state.targets[key]?.error === attachmentWhileSending) this.patch(key, { error: undefined })

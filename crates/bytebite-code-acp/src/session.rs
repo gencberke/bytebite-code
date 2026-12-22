@@ -164,11 +164,37 @@ impl Connection {
         servers: &[HttpMcpServer],
         meta: Option<&Value>,
     ) -> Result<Session, CallFailure> {
+        self.open_session(None, cwd, servers, meta).await
+    }
+
+    pub async fn fork_session(
+        &mut self,
+        source: &str,
+        cwd: &Path,
+        servers: &[HttpMcpServer],
+        meta: Option<&Value>,
+    ) -> Result<Session, CallFailure> {
+        self.open_session(Some(source), cwd, servers, meta).await
+    }
+
+    async fn open_session(
+        &mut self,
+        source: Option<&str>,
+        cwd: &Path,
+        servers: &[HttpMcpServer],
+        meta: Option<&Value>,
+    ) -> Result<Session, CallFailure> {
         let mut params = json!({"cwd": cwd.to_string_lossy(), "mcpServers": wire_servers(servers)});
+        let method = if let Some(source) = source {
+            params["sessionId"] = json!(source);
+            "session/fork"
+        } else {
+            "session/new"
+        };
         if let Some(meta) = meta {
             params["_meta"] = meta.clone();
         }
-        let reply = self.call("session/new", params, SESSION_LIMIT).await?;
+        let reply = self.call(method, params, SESSION_LIMIT).await?;
         let id = reply["sessionId"]
             .as_str()
             .filter(|id| !id.is_empty())

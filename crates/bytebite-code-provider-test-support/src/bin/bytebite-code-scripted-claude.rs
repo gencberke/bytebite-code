@@ -228,6 +228,7 @@ struct Options {
     allowed_tools: String,
     tools: Option<String>,
     resume: Option<String>,
+    fork: bool,
     session: String,
     persist: bool,
 }
@@ -252,6 +253,7 @@ fn options(args: &[String]) -> Result<Options, String> {
     let mut allowed_tools = String::new();
     let mut tools = None;
     let mut resume = None;
+    let mut fork = false;
     let mut session = SESSION.to_owned();
     let mut persist = true;
     let mut args = args.iter();
@@ -259,6 +261,7 @@ fn options(args: &[String]) -> Result<Options, String> {
         match arg.as_str() {
             "--model"
             | "--permission-mode"
+            | "--resume-session-at"
             | "--resume"
             | "--session-id"
             | "--effort"
@@ -300,6 +303,7 @@ fn options(args: &[String]) -> Result<Options, String> {
                     _ => {}
                 }
             }
+            "--fork-session" => fork = true,
             "--no-session-persistence" => persist = false,
             "-p"
             | "--print"
@@ -327,6 +331,7 @@ fn options(args: &[String]) -> Result<Options, String> {
         allowed_tools,
         tools,
         resume,
+        fork,
         session,
         persist,
     })
@@ -905,7 +910,9 @@ impl Peer {
                 error_result(reference, "scripted session not found", None)?;
                 return Err("scripted session not found".into());
             }
-            self.session.clone_from(reference);
+            if !self.options.fork {
+                self.session.clone_from(reference);
+            }
         } else if self.prompt_count == 0 && self.options.persist {
             publish(&self.directory.join("session"), &self.session)
                 .map_err(|error| format!("save fixture session: {error}"))?;
