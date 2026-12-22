@@ -654,6 +654,42 @@ pub(super) fn edited(
     Ok((!result.is_empty()).then_some(result))
 }
 
+/// Claude can start pending guidance as its own Turn. A direct Steer already
+/// owns the images. Only its exact receipt, retired in this same transaction,
+/// can give them to the opening user message. Queued images have no item yet.
+fn continued_steer_owner<'a>(
+    updates: &'a [EntityUpdate],
+    message: &bytebite_code_contracts::Item,
+) -> Option<&'a str> {
+    use bytebite_code_contracts::{ItemKind, SteerStatus};
+    if message.kind != ItemKind::UserMessage {
+        return None;
+    }
+    let steer = updates.iter().find_map(|update| match update {
+        EntityUpdate::SessionChanged { session } if session.id == message.session_id => {
+            session.latest_steer.as_deref()
+        }
+        _ => None,
+    })?;
+    if steer.status != SteerStatus::Applied
+        || steer.queue_message_id.is_some()
+        || steer.turn_id == message.turn_id
+    {
+        return None;
+    }
+    updates
+        .iter()
+        .any(|update| {
+            matches!(update,
+                EntityUpdate::ItemChanged { session_id, item }
+                    if session_id == &message.session_id && item.id == steer.item_id
+                      && item.turn_id == steer.turn_id && item.kind == ItemKind::Notice
+                      && item.attachments.is_none()
+            )
+        })
+        .then_some(steer.item_id.as_str())
+}
+
 pub(super) fn claim(
     tx: &rusqlite::Transaction<'_>,
     updates: &[EntityUpdate],
@@ -663,12 +699,13 @@ pub(super) fn claim(
         if let EntityUpdate::ItemChanged { session_id, item } = update
             && let Some(attachments) = &item.attachments
         {
+            let previous_owner = continued_steer_owner(updates, item);
             for attachment in attachments {
                 let count = tx.execute(
                     "UPDATE message_attachments SET session_id=?2, item_id=?3, queued_message_id=NULL
                      WHERE id=?1 AND metadata=?4 AND (session_id=?2 OR (session_id IS NULL AND ?5=0))
-                     AND (item_id IS NULL OR item_id=?3)",
-                    params![attachment.id, session_id, item.id, encode(attachment)?, item.position],
+                     AND (item_id IS NULL OR item_id=?3 OR item_id=?6)",
+                    params![attachment.id, session_id, item.id, encode(attachment)?, item.position, previous_owner],
                 ).map_err(|error| error.to_string())?;
                 if count != 1 {
                     return Err("Could not claim the message attachment.".into());

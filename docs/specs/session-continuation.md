@@ -194,7 +194,7 @@ an uncertain delivery.
 
 When Claude completes its prompt first and then starts the user's waiting
 steer (GEN-354), commit the completed Turn and the new active Turn together.
-The first reply stays visible as a final answer. The guidance and its Skills
+The first reply stays visible as a final answer. The guidance, photos and Skills
 open the next Turn once, in the order Claude read them. This uses the same
 runtime and control channel. A Stop from the preceding view still reaches
 that work until it settles. Keep each result's usage separate and mark the

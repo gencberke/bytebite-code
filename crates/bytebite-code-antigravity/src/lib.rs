@@ -336,6 +336,7 @@ impl Provider for AntigravityProvider {
             runtime_mode: self.mode.label().into(),
             capabilities: ProviderCapabilities {
                 attachments: true,
+                image_steering: Some(true),
                 continuation: true,
                 interrupt: true,
                 approvals: true,

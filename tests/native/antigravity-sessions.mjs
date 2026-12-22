@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { acpImage, pastePhoto } from './attachments.mjs'
 import { AntigravityApp, LIVE_MODEL } from './antigravity-app.mjs'
 import { alive, exists, until, steerKeys } from './codex-app.mjs'
 import { inspect } from './durable-history.mjs'
@@ -168,6 +169,7 @@ const cases = {
     assert.doesNotMatch(await panel.getText(), /how it ended/)
     await app.capture('five-stopped')
     const followUp = 'Limit the work to the current file'
+    await pastePhoto(app, 'working.png')
     await composer.setValue(followUp)
     await app.browser.keys(steerKeys)
     // The peer ends the Turn after the second steer, and a settled Turn folds its
@@ -182,7 +184,8 @@ const cases = {
     assert.match(app.result.finalText, /Read: Limit the work to the current file/)
     const prompts = sent(await app.records(), 'session/prompt')
     assert.equal(prompts.length, 3, 'the first prompt and both steers reached Antigravity once')
-    assert.deepEqual(prompts[2].message.params.prompt, [{ type: 'text', text: followUp }])
+    assert.deepEqual(prompts[2].message.params.prompt[0], { type: 'text', text: followUp })
+    assert.deepEqual(prompts[2].message.params.prompt[2], acpImage)
     assert.deepEqual(prompts[1].message.params.prompt, [{ type: 'text', text: guidance }])
     assert.equal(saved(app).turns.length, 1, 'steering never starts a new Turn')
     assert.equal(saved(app).queue.entries.length, 0)

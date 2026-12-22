@@ -350,6 +350,7 @@ impl Turn<'_> {
                         command_id,
                         text,
                         skills,
+                        attachments,
                         permit,
                         ..
                     }) => {
@@ -366,7 +367,7 @@ impl Turn<'_> {
                                 self.events,
                                 self.session,
                                 command_id,
-                                prompt_blocks(&text, &[]),
+                                prompt_blocks(&text, &attachments),
                                 permit,
                             )
                             .await?;

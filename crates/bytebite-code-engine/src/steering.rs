@@ -551,9 +551,7 @@ impl Engine {
             created_at_ms: timestamp,
             kind: ItemKind::UserMessage,
             text: steer.text.clone(),
-            // Only text-only providers can continue a steer in a new Turn.
-            // A saved image remains owned by its original receipt.
-            attachments: None,
+            attachments: notice.attachments.take(),
             skills: notice.skills.take(),
             sender_session_id: notice.sender_session_id.take(),
             ..notice.clone()

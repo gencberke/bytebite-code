@@ -3,7 +3,7 @@ import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { jsonLines, showModelList, until, steerKeys } from './codex-app.mjs'
 import { inspect, passiveStartup } from './durable-history.mjs'
-import { browserFiles, codexImage, imageBase64 } from './attachments.mjs'
+import { codexImage, pastePhoto } from './attachments.mjs'
 import { seedPlan } from './work-modes.mjs'
 
 const message = (app) => app.browser.$('textarea[aria-label="Message"]')
@@ -234,12 +234,7 @@ export async function queuedWork(app) {
   assert.ok((await queue(app).getText()).includes(before.turns[0].runtimeMode))
   await until(() => queue(app).$('button=Steer').isDisplayed(), 'Codex is ready to steer the active Turn')
   const guidance = 'Limit the work to the current file'
-  async function pastePhoto(name) {
-    await browserFiles(app, 'paste', [{ name, type: 'image/png', base64: imageBase64 }])
-    await app.browser.$(`ul[aria-label="Attachments"] button[aria-label="Inspect ${name}"]`).waitForDisplayed()
-    await until(async () => !(await app.browser.$('[data-slot="attachment-feedback"]').isExisting()), 'photo ready')
-  }
-  await pastePhoto('direct.png')
+  await pastePhoto(app, 'direct.png')
   await message(app).setValue(guidance)
   await app.browser.keys(steerKeys)
   await steerReceipt(app, 'applied', guidance)
@@ -247,8 +242,8 @@ export async function queuedWork(app) {
   assert.deepEqual(stored(app, id).queue.entries, expected)
 
   const promoted = 'Apply this queued guidance now'
-  await pastePhoto('promoted.png')
-  await pastePhoto('detail.png')
+  await pastePhoto(app, 'promoted.png')
+  await pastePhoto(app, 'detail.png')
   await enqueue(app, promoted, 3)
   const withPromotion = stored(app, id).queue.entries
   const promote = () => queue(app).$('li[aria-label="Queued message 3 of 3"]').$('button=Steer')

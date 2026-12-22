@@ -342,6 +342,7 @@ impl Provider for OpenCodeProvider {
             runtime_mode: "Full access".into(),
             capabilities: ProviderCapabilities {
                 attachments: true,
+                image_steering: Some(true),
                 continuation: true,
                 interrupt: true,
                 approvals: true,

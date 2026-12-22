@@ -81,11 +81,13 @@ or queue item. Repeated command IDs return the recorded receipt without
 claiming or sending a second time. A queued entry keeps its inputs until a Turn
 starts, the user removes the entry, or an [edit](queued-messages-draft.md#editing-a-queued-message)
 drops them; an edit can also claim attachments prepared for the Session's draft. A provider unable to send the captured
-attachments holds the queue with a reason. A provider advertising `imageSteering` (Codex) accepts PNG, JPEG, GIF and WebP
+attachments holds the queue with a reason. A provider advertising `imageSteering` (Codex, Claude Code, Antigravity and OpenCode) accepts PNG, JPEG, GIF and WebP
 images in a draft or queued Steer, with or without text. Other attachments
 still queue. Draft images belong to the steering receipt on admission.
 Queued images stay with the entry on rejection and move to the receipt on
-applied or uncertain delivery, including recovery, to prevent replay. Successful dispatch transfers
+applied or uncertain delivery, including recovery, to prevent replay.
+When Claude starts the guidance in a new Turn, its opening message takes
+ownership in the same transaction as the Turn change. Successful dispatch transfers
 attachments to the durable user message. Deleting the owning Session removes
 its stored attachments. Saved reads require the exact Session, item or queue
 entry, and attachment identity.

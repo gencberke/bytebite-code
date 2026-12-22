@@ -99,6 +99,8 @@ impl Provider for Peer {
                 interrupt: true,
                 questions: true,
                 steering: true,
+                attachments: true,
+                image_steering: Some(true),
                 ..Default::default()
             },
         }
@@ -380,7 +382,29 @@ async fn stop_leaves_a_sent_steer_uncertain() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stop_from_the_previous_view_reaches_the_already_started_steer() {
     let fx = Fixture::working("late").await;
-    fx.accepted(fx.steer("steer"));
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    let image = fx
+        .engine
+        .prepare_message_attachment_bytes(Some(&fx.session), "steer.png", png)
+        .unwrap();
+    let command = Command::SubmitAttachedMessage {
+        command_id: "steer".into(),
+        target: bytebite_code_contracts::AttachedMessageTarget::Steer {
+            session_id: fx.session.clone(),
+            expected_turn_id: fx.turn.clone(),
+            expected_provider_instance: "default".into(),
+        },
+        text: "guidance".into(),
+        attachment_ids: vec![image.id.clone()],
+        skills: None,
+    };
+    fx.accepted(command.clone());
+    let receipt = fx.steer_receipt().item_id;
+    assert!(
+        fx.engine
+            .read_message_attachment(&fx.session, &receipt, &image.id)
+            .is_ok()
+    );
     fx.peer.0.reads.add_permits(1);
     wait(|| fx.steer_receipt().status == SteerStatus::Applied).await;
     let session = fx.engine.detail(&fx.session).unwrap().session;
@@ -388,7 +412,30 @@ async fn stop_from_the_previous_view_reaches_the_already_started_steer() {
     assert_eq!(session.turns[0].status, TurnStatus::Completed);
     let next = &session.turns[1];
     assert_eq!(next.status, TurnStatus::Working);
-    fx.accepted(fx.steer("steer")); // replay of the original command
+    let message = session
+        .items
+        .iter()
+        .find(|item| {
+            item.turn_id == next.id && item.kind == bytebite_code_contracts::ItemKind::UserMessage
+        })
+        .unwrap();
+    assert_eq!(
+        message.attachments.as_deref(),
+        Some(std::slice::from_ref(&image))
+    );
+    assert_eq!(
+        fx.engine
+            .read_message_attachment(&fx.session, &message.id, &image.id)
+            .unwrap()
+            .data_base64,
+        png
+    );
+    assert!(
+        fx.engine
+            .read_message_attachment(&fx.session, &receipt, &image.id)
+            .is_err()
+    );
+    fx.accepted(command); // replay of the original command
     let stop = fx.engine.dispatch(Command::Interrupt {
         command_id: "stop".into(),
         session_id: fx.session.clone(),

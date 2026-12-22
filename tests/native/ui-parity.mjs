@@ -100,7 +100,7 @@ import {
   delegationPushStates,
   delegationStates
 } from './delegated-tasks.mjs'
-import { OpenCodeApp, openCodeComparison, openCodeStates } from './opencode-app.mjs'
+import { OpenCodeApp, openCodeComparison, openCodeStates, openCodeSteer } from './opencode-app.mjs'
 import { CompactionApp, compactionComparison, compactionStates } from './idle-compaction.mjs'
 import { keepAwakeStates, resourceStates, StatusBarApp, statusBarComparison } from './keep-awake-and-resources.mjs'
 import {
@@ -547,6 +547,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await mkdir(app.control, { recursive: true })
     await app.gate('extended-model-catalog')
   })
+  if (only === 'opencode-steer') await scenario('opencode-steer', 'ordinary', openCodeSteer, undefined, OpenCodeApp)
   await scenario('queue', 'ordinary', queuedWork, async (app) => {
     await mkdir(app.control, { recursive: true })
     await app.gate('extended-model-catalog')

@@ -509,6 +509,7 @@ impl Provider for ClaudeProvider {
             capabilities: ProviderCapabilities {
                 title_generation: Some(true),
                 attachments: true,
+                image_steering: Some(true),
                 continuation: true,
                 interrupt: true,
                 approvals: true,
@@ -1337,13 +1338,22 @@ async fn read_turn_frames(
                     skills,
                     permit,
                     origin,
-                    ..
+                    attachments,
                 }) => {
                     if !steering_ready || stopping {
                         steering::reject(events, command_id, "Claude cannot steer this turn now");
                     } else {
                         steers
-                            .send(rt, events, command_id, &text, &skills, permit, origin)
+                            .send(
+                                rt,
+                                events,
+                                command_id,
+                                &text,
+                                &skills,
+                                &attachments,
+                                permit,
+                                origin,
+                            )
                             .await?;
                     }
                 }

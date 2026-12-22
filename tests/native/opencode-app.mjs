@@ -11,6 +11,8 @@ import {
   until,
   waitForPopoverControl
 } from './codex-app.mjs'
+import { acpImage, pastePhoto } from './attachments.mjs'
+import { enqueue } from './queued-work.mjs'
 import { chooseMode } from './work-modes.mjs'
 import { openProviders, closeProviders } from './provider-profiles.mjs'
 
@@ -26,7 +28,7 @@ export class OpenCodeApp extends CodexApp {
     super(service, binary, run, id, 'ordinary')
     this.environment = {
       BYTEBITE_CODE_OPENCODE_EXECUTABLE: join(dirname(binary), executableName('bytebite-code-scripted-opencode')),
-      BYTEBITE_CODE_OPENCODE_SCENARIO: 'subagent-stop-question',
+      BYTEBITE_CODE_OPENCODE_SCENARIO: id === 'opencode-steer' ? 'steer' : 'subagent-stop-question',
       BYTEBITE_CODE_OPENCODE_CONTROL_DIR: this.control
     }
   }
@@ -47,6 +49,30 @@ export class OpenCodeApp extends CodexApp {
 
 const turns = (app) => app.browser.$$('[data-turn-status]')
 const lastTurn = async (app) => (await turns(app)).at(-1)?.getAttribute('data-turn-status')
+
+export async function openCodeSteer(app) {
+  const { browser } = app
+  await chooseHarness(browser, 'OpenCode', 45000)
+  const composer = browser.$('textarea[aria-label="Message"]')
+  await until(async () => !(await composer.getProperty('readOnly')), 'OpenCode ready', 45000)
+  await app.send('Run a command')
+  await until(async () => (await lastTurn(app)) === 'working' && !(await composer.getProperty('readOnly')), 'working')
+  await pastePhoto(app, 'working.png')
+  await enqueue(app, 'Use this photo', 1)
+  const steer = browser.$('[data-slot="queued-messages"]').$('button=Steer')
+  await until(() => steer.isEnabled(), 'OpenCode accepts image steering')
+  await steer.click()
+  await until(async () => (await lastTurn(app)) === 'completed', 'OpenCode completed the steered Turn')
+  const frames = await app.received()
+  const injected = frames.filter((frame) => frame.method === '_session/steering')
+  assert.equal(injected.length, 1)
+  assert.deepEqual(injected[0].params.prompt[0], { type: 'text', text: 'Use this photo' })
+  assert.deepEqual(injected[0].params.prompt[2], acpImage)
+  assert.equal(frames.filter((frame) => frame.method === 'session/prompt').length, 1)
+  assert.equal((await turns(app)).length, 1)
+  assert.equal(await browser.$('[data-slot="queued-messages"]').isExisting(), false)
+  await app.capture('opencode-photo-steer')
+}
 
 export async function openCodeStates(app, { shot }) {
   const observed = {}

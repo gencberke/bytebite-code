@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile, writeFile, access } from 'node:fs/promises'
 import { join } from 'node:path'
 import { installedClaudeBackgroundContinuation } from './background-tasks.mjs'
+import { imageBase64, pastePhoto } from './attachments.mjs'
 import { ClaudeApp } from './claude-app.mjs'
 import {
   showModelList,
@@ -143,6 +144,7 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
             'Claude Turn working and the composer open'
           )
           const guidance = 'Also check the tests.'
+          await pastePhoto(app, 'late.png')
           await enqueue(app, guidance, 1)
           const steer = app.browser.$('[data-slot="queued-messages"]').$('button=Steer')
           await until(() => steer.isEnabled(), 'Claude accepts steering')
@@ -177,6 +179,8 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           await until(async () => (await app.browser.$$('[data-turn-status]')).length === 2, 'both Turns on reload')
           await waitForHistoryContent(app.browser)
           const restored = await app.browser.$$('[data-turn-status]')
+          await restored[1].$('button[aria-label="Inspect late.png"]').waitForDisplayed()
+          assert.equal(await restored[0].$('button[aria-label="Inspect late.png"]').isExisting(), false)
           assert.match(await restored[0].getText(), /Hello, world\./)
           assert.match(await restored[1].getText(), /Also check the tests\.[\s\S]*Checked the tests too\./)
           assert.equal((await userMessages(app)).length, 2, 'reloading does not send any input')
@@ -200,6 +204,7 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           await queue.$('button[aria-label="Delete queued message"]').click()
           await until(async () => !(await queue.isExisting()), 'queued Claude message removed')
           const guidance = 'Limit the work to the current file'
+          await pastePhoto(app, 'working.png')
           await composer.setValue(guidance)
           await app.browser.keys(steerKeys)
           // The peer ends the Turn as soon as it has read the guidance, and a settled Turn folds
@@ -216,7 +221,11 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           const steers = (await userMessages(app)).filter((r) => r.message.priority === 'next')
           assert.equal(steers.length, 1, 'one steer reached Claude')
           const steer = steers[0].message
-          assert.equal(steer.message.content, guidance)
+          assert.deepEqual(steer.message.content[0], { type: 'text', text: guidance })
+          assert.deepEqual(steer.message.content[2], {
+            type: 'image',
+            source: { type: 'base64', media_type: 'image/png', data: imageBase64 }
+          })
           assert.equal('isSynthetic' in steer || 'client_composed' in steer, false, "the user's own words")
           const saved = inspect(app).history.sessions[0]
           assert.equal(saved.turns.length, 1, 'steering never starts a new Turn')

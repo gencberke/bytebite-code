@@ -30,7 +30,7 @@ moves it (GEN-245). A renderer reload starts this rule again.
 
 Descriptors expose the operations the application adapter implements. Codex and
 Claude both declare continuation, interrupt, approvals, questions, steering,
-attachments and title generation. Only Codex advertises image steering.
+attachments and title generation. Codex, Claude Code, Antigravity and OpenCode advertise image steering.
 Steering additionally needs a live Turn in a
 supported mode. An operation requires an adapter declaration and the relevant
 admission checks.

@@ -25,6 +25,14 @@ const inspectButton = (name) => `button[aria-label="Inspect ${name}"]`
 const inspection = (app, selector, name) => app.browser.$(`${selector} ${inspectButton(name)}`)
 
 const image = (name) => ({ name, type: mime, base64: imageBase64 })
+export async function pastePhoto(app, name) {
+  await browserFiles(app, 'paste', [image(name)])
+  await inspection(app, attachmentList, name).waitForDisplayed()
+  await until(async () => !(await app.browser.$('[data-slot="attachment-feedback"]').isExisting()), 'photo ready')
+}
+
+export const acpImage = { type: 'image', mimeType: mime, data: imageBase64 }
+
 const plainFile = (name, text) => ({ name, type: 'text/plain', base64: Buffer.from(text).toString('base64') })
 
 /** Browser-synthetic bytes enter through actual WebKit event handling and real host preparation. */

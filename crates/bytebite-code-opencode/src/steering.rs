@@ -3,7 +3,7 @@
 //! `session/prompt` it admits more prompt blocks to the Turn without
 //! cancelling the running tool, and the one prompt response still ends the
 //! Turn. A second `session/prompt` is refused and never used.
-use bytebite_code_acp::{Connection, RpcError, prompt_blocks};
+use bytebite_code_acp::{Connection, RpcError};
 use bytebite_code_provider::{
     SteerPermit,
     protocol::{ProviderEvent, SteerResult},
@@ -105,7 +105,7 @@ fn report(events: &mpsc::UnboundedSender<ProviderEvent>, command_id: String, res
     let _ = events.send(ProviderEvent::SteerResult { command_id, result });
 }
 
-/// Write the steer for `session`, its text as a prompt's text blocks. The
+/// Write the steer for `session`, using the same blocks as a prompt. The
 /// permit is claimed just before the write: a Stop that won first leaves it
 /// unsent and Rejected. A failed write is Uncertain and fails the Turn.
 pub(crate) async fn send(
@@ -113,12 +113,12 @@ pub(crate) async fn send(
     events: &mpsc::UnboundedSender<ProviderEvent>,
     session: &str,
     command_id: String,
-    text: &str,
+    blocks: Vec<Value>,
     permit: SteerPermit,
 ) -> Result<Option<PendingSteer>, String> {
     // No `_meta.steering.idleBehavior`: the 2.4.5 bundle names none, so an
     // idle Turn answers `promptRequired` on its own.
-    let params = json!({"sessionId": session, "prompt": prompt_blocks(text, &[])});
+    let params = json!({"sessionId": session, "prompt": blocks});
     // The frame's envelope adds well under a kilobyte to its params.
     if serde_json::to_vec(&params).is_ok_and(|bytes| bytes.len() + 1024 > FRAME_LIMIT) {
         reject(

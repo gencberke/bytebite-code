@@ -24,6 +24,7 @@ use crate::{command_catalog, prompt_result, runtime::Runtime};
 use bytebite_code_contracts::SkillSelection;
 use bytebite_code_provider::{
     SteerOrigin, SteerPermit, TurnEnd,
+    attached_input::PreparedAttachment,
     protocol::{Outcome, ProviderEvent, SteerResult},
 };
 use serde_json::{Value, json};
@@ -102,14 +103,18 @@ fn lifecycle(frame: &Value) -> Option<(&str, &str)> {
     Some((frame["command_uuid"].as_str()?, frame["state"].as_str()?))
 }
 
-/// The guidance as a Claude input frame: the text and Skills as a first
-/// message carries them (attachments never steer), read at the next tool
-/// boundary.
-fn steer_frame(uuid: &str, text: &str, skills: &[SkillSelection], origin: SteerOrigin) -> Value {
+/// Guidance uses the first message's content blocks at the next tool boundary.
+fn steer_frame(
+    uuid: &str,
+    text: &str,
+    skills: &[SkillSelection],
+    attachments: &[PreparedAttachment],
+    origin: SteerOrigin,
+) -> Value {
     let mut frame = json!({
         "type": "user",
         "uuid": uuid,
-        "message": {"role": "user", "content": command_catalog::message_content(text, &[], skills)},
+        "message": {"role": "user", "content": command_catalog::message_content(text, attachments, skills)},
         "parent_tool_use_id": null,
         // Never `now`: that interrupts the running tool.
         "priority": "next",
@@ -132,11 +137,12 @@ impl Steers {
         command_id: String,
         text: &str,
         skills: &[SkillSelection],
+        attachments: &[PreparedAttachment],
         permit: SteerPermit,
         origin: SteerOrigin,
     ) -> Result<(), String> {
         let uuid = Uuid::new_v4().to_string();
-        let frame = steer_frame(&uuid, text, skills, origin);
+        let frame = steer_frame(&uuid, text, skills, attachments, origin);
         if bytebite_code_runtime::encode_jsonl_line(&frame).is_err() {
             reject(
                 events,
