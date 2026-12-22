@@ -1136,6 +1136,11 @@ async fn a_parent_and_its_child_are_each_introduced_to_their_role() {
         "{visible:?}"
     );
     assert!(told[0].contains("data-expr") && !told[1].contains("data-expr"));
+    assert_eq!(
+        told[0].contains("workspace .html"),
+        cfg!(target_os = "macos")
+    );
+    assert!(!told[1].contains(".html"));
     assert!(visible[1].contains("`send_message`") && visible[1].contains("session_id \"parent\""));
     let launched: Vec<String> = fixture
         .script

@@ -2305,6 +2305,7 @@ pub fn typescript() -> String {
         WorkspaceFileContent::decl(&config),
         WorkspaceTextLimit::decl(&config),
         WorkspaceImageFailure::decl(&config),
+        PagePreview::decl(&config),
     ];
     // The user took these Sessions' provider away, so the shell does not show them as errors.
     let retired_reasons = [PROVIDER_REMOVED_REASON, PROFILE_RETIRED_REASON]

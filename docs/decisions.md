@@ -2016,3 +2016,16 @@ records the format, boundaries and asset cost. The owner also approved lazy
 highlight.js after the native syntax trial and made the [conversation quality
 principles](product.md#everyday-conversation-quality) a standing standard.
 Visual acceptance is separate.
+
+## D-92: Open linked HTML pages in an isolated window
+
+Status: accepted
+
+2026-12-23 · Owner, [GEN-363](https://linear.app/gencberke/issue/GEN-363).
+Extends [D-91](#d-91-keep-explanatory-visuals-local-to-the-reply), which left
+executable pages out. An agent's link to a self-contained workspace page can be
+opened live in the app. The owner's condition is that it is cheap: performance,
+efficiency, resource use and model quota. So there is no new tool, second model
+request or browser download, and a page runs only while its window is open. The
+[contract](specs/visual-replies.md#linked-pages) records the isolation and why
+only macOS offers it.

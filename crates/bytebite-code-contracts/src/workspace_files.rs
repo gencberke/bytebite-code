@@ -154,6 +154,16 @@ pub enum WorkspaceImageFailure {
     DecodeFailed,
 }
 
+/// An address that shows a linked HTML page once, or why there is none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum PagePreview {
+    Ready { url: String },
+    TooLarge,
+    Missing,
+    Unavailable,
+}
+
 /// Literal relative names only. No file bytes, absolute paths or attachment handles.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

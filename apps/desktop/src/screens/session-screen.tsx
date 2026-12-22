@@ -1,4 +1,5 @@
 import { ImageGalleryContext, useImageGallery } from '@/components/attachments/image-gallery'
+import { OpenPageContext } from '@/components/session-timeline/chat-page'
 import { ChatImageContext } from '@/components/session-timeline/chat-workspace-image'
 import { OpenFileContext, type FileReference } from '@/components/session-timeline/file-reference'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -183,6 +184,10 @@ export function SessionScreen({ controller }: { controller: SessionController })
         : undefined,
     [savedSession, workspaceFiles, chatImageScope]
   )
+  const openPage = useMemo(() => {
+    const read = controller.source.openPagePreview
+    return savedSession && read ? (path: string) => read(savedSession, path) : undefined
+  }, [savedSession, controller])
   const sessionIds = useRef(new Set<string>())
   const panelToggle = useRef<HTMLButtonElement>(null)
   const sidePanel = useSidePanel(selected, {
@@ -602,28 +607,30 @@ export function SessionScreen({ controller }: { controller: SessionController })
               />
             ) : (
               <ImageGalleryContext.Provider value={gallery}>
-                <ChatImageContext.Provider value={chatImages}>
-                  <ReplyCoveredContext.Provider value={settingsCovered}>
-                    <OpenSession
-                      find={find?.sessionId === selected ? find : undefined}
-                      taskRequest={inspectorOpen ? taskRequest : undefined}
-                      controller={controller}
-                      providers={providers}
-                      setup={setup}
-                      storageError={storageError}
-                      managed={managed}
-                      notices={notices}
-                      modelLabelFor={modelLabelFor}
-                      onOpenChanges={onOpenChanges}
-                      onOpenSubagent={selected ? sidePanel.showSubagent : undefined}
-                      selectedSubagentId={selectedSubagentId}
-                      savedMessageAttachments={inspection.savedMessageAttachments}
-                      onInspect={inspection.inspect}
-                      versionWarnings={versionWarnings}
-                      composer={composer}
-                    />
-                  </ReplyCoveredContext.Provider>
-                </ChatImageContext.Provider>
+                <OpenPageContext.Provider value={openPage}>
+                  <ChatImageContext.Provider value={chatImages}>
+                    <ReplyCoveredContext.Provider value={settingsCovered}>
+                      <OpenSession
+                        find={find?.sessionId === selected ? find : undefined}
+                        taskRequest={inspectorOpen ? taskRequest : undefined}
+                        controller={controller}
+                        providers={providers}
+                        setup={setup}
+                        storageError={storageError}
+                        managed={managed}
+                        notices={notices}
+                        modelLabelFor={modelLabelFor}
+                        onOpenChanges={onOpenChanges}
+                        onOpenSubagent={selected ? sidePanel.showSubagent : undefined}
+                        selectedSubagentId={selectedSubagentId}
+                        savedMessageAttachments={inspection.savedMessageAttachments}
+                        onInspect={inspection.inspect}
+                        versionWarnings={versionWarnings}
+                        composer={composer}
+                      />
+                    </ReplyCoveredContext.Provider>
+                  </ChatImageContext.Provider>
+                </OpenPageContext.Provider>
               </ImageGalleryContext.Provider>
             )}
           </>

@@ -12,14 +12,16 @@ import {
   type ReactElement,
   type ReactNode
 } from 'react'
-import Markdown, { defaultUrlTransform, type Components, type UrlTransform } from 'react-markdown'
+import Markdown, { defaultUrlTransform, type Components, type ExtraProps, type UrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { cn } from '@/lib/class-names'
 import { prepareCoveredMarkdown, type CoveredMarkdown } from './covered-markdown'
 import { CanvasTable, CanvasTableCell, CanvasTableHeaderCell } from './canvas-table'
 import { ChatCodeBlock } from './chat-code-block'
+import { ChatPage, OpenPageContext } from './chat-page'
 import { ChatImageContext, ChatWorkspaceImage } from './chat-workspace-image'
 import {
+  fileDestinations,
   fileReferenceLabel,
   OpenFileContext,
   parseFileHref,
@@ -45,7 +47,32 @@ const RichReply = createContext(false)
 // ui-check-ignore font-weight: an author's Markdown emphasis
 const heading = 'mt-4 mb-2 font-semibold text-chat-foreground-strong first:mt-0'
 
-function MarkdownParagraph({ node: _node, ...props }: ComponentProps<'p'> & { node?: unknown }) {
+type MarkdownElement = NonNullable<ExtraProps['node']>
+
+/** The HTML file a paragraph links and nothing else, with or without emphasis around the link. */
+function linkedPage(paragraph: MarkdownElement | undefined): string | undefined {
+  let element = paragraph
+  while (element) {
+    const children: MarkdownElement['children'] = element.children.filter(
+      (child) => child.type !== 'text' || child.value.trim()
+    )
+    const child = children.length === 1 ? children[0] : undefined
+    if (child?.type !== 'element') return undefined
+    if (child.tagName === 'a') {
+      const { href } = child.properties
+      const reference = parseFileHref(typeof href === 'string' ? href : undefined)
+      return reference && reference.line === undefined && /\.html?$/i.test(reference.path) ? reference.path : undefined
+    }
+    if (child.tagName !== 'strong' && child.tagName !== 'em') return undefined
+    element = child
+  }
+}
+
+function MarkdownParagraph({ node, ...props }: ComponentProps<'p'> & ExtraProps) {
+  const enhance = useContext(RichReply)
+  const canOpenPage = !!useContext(OpenPageContext)
+  const page = enhance && canOpenPage ? linkedPage(node) : undefined
+  if (page) return <ChatPage path={page}>{props.children}</ChatPage>
   return <p className="my-4 first:mt-0 last:mb-0" {...props} />
 }
 
@@ -128,8 +155,7 @@ const linkClass =
 function FileLink({ reference, children }: { reference: FileReference; children: ReactNode }) {
   const openFile = useContext(OpenFileContext)
   const label = fileReferenceLabel(reference)
-  const title =
-    openFile && `Open ${label} ${openFile.destination === 'side-panel' ? 'in the side panel' : 'in your editor'}`
+  const title = openFile && `Open ${label} ${fileDestinations[openFile.destination]}`
   return (
     // ui-check-ignore raw-button: a link inside a sentence; it wraps with the text, which no control shape does
     <button

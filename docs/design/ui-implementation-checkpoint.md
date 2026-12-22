@@ -583,3 +583,5 @@ The [GEN-357](https://linear.app/gencberke/issue/GEN-357) comparison uses
 in the native `visual-replies` case. These are provisional examples at
 the desktop conversation width. The [surface](surfaces.md#conversation-and-requests)
 describes the affected states. Previous chat acceptance did not cover them.
+The linked page card (`linkedPage`, native case `html-page`) awaits the owner's
+review under [GEN-363](https://linear.app/gencberke/issue/GEN-363).

@@ -1070,6 +1070,8 @@ export type WorkspaceTextLimit = "sizeLimit" | "lineLimit";
 
 export type WorkspaceImageFailure = "svg" | "encodedLimit" | "pixelLimit" | "decodeFailed";
 
+export type PagePreview = { "kind": "ready", url: string, } | { "kind": "tooLarge" } | { "kind": "missing" } | { "kind": "unavailable" };
+
 export const providerRemovedReasons: readonly string[] = [
   "This session's provider was removed. Add it back in Settings → Providers to continue.",
   "The original provider profile was removed or now uses a different configuration directory or driver"
