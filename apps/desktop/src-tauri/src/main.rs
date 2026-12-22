@@ -471,6 +471,33 @@ async fn read_settings(engine: State<'_, Engine>) -> Result<SettingsSnapshot, St
 }
 
 #[tauri::command]
+async fn preview_external_sessions(
+    engine: State<'_, Engine>,
+    project_id: String,
+    instance: String,
+) -> Result<bytebite_code_contracts::ExternalSessions, String> {
+    let engine = engine.inner().clone();
+    background_worker::run("History preview failed", move || {
+        engine.preview_external_sessions(&project_id, &instance)
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn import_external_session(
+    engine: State<'_, Engine>,
+    project_id: String,
+    instance: String,
+    revision: String,
+) -> Result<String, String> {
+    let engine = engine.inner().clone();
+    background_worker::run("History import failed", move || {
+        engine.import_external_session(&project_id, &instance, &revision)
+    })
+    .await?
+}
+
+#[tauri::command]
 async fn search_sessions(
     engine: State<'_, Engine>,
     query: SessionSearchQuery,
@@ -736,6 +763,8 @@ fn main() {
             read_item_changes,
             read_history_text,
             read_settings,
+            preview_external_sessions,
+            import_external_session,
             search_sessions,
             find_in_session,
             read_archived_sessions,

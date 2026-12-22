@@ -189,3 +189,192 @@ async fn redirected_named_profile_cannot_expose_another_home() {
     );
     engine.shutdown().await;
 }
+
+#[tokio::test]
+async fn import_persists_only_reviewed_messages_and_resumes_the_original_once() {
+    use bytebite_code_contracts::TurnStatus;
+    use bytebite_code_provider_test_support::staged_provider::{StagedProvider, scripted_peer};
+    use tokio::time::{Duration, sleep, timeout};
+    let dir = tempfile::tempdir().unwrap();
+    let root = path_spelling::canonical(dir.path()).unwrap();
+    let workspace = root.join("workspace");
+    let control = root.join("control");
+    for folder in [&workspace, &control] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    let home = root.join("codex");
+    let native = "4f607aed-bc67-4768-86b7-b598d6ed1cd6";
+    let source = home.join(format!("sessions/2026/12/11/rollout-{native}.jsonl"));
+    let data = format!(
+        "{}\n{}\n{}\n{}\n",
+        json!({"type":"session_meta","payload":{"id":native,"cwd":workspace}}),
+        json!({"type":"event_msg","payload":{"type":"user_message","message":"my original message"}}),
+        json!({"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"original reply"}]}}),
+        json!({"type":"event_msg","payload":{"type":"task_complete"}})
+    );
+    write(&source, &data);
+    let peer = StagedProvider::new(scripted_peer("bytebite-code-scripted-codex"))
+        .variable("BYTEBITE_CODE_CODEX_SCENARIO", "ordinary")
+        .variable("BYTEBITE_CODE_CODEX_CONTROL_DIR", &control)
+        .stage(&control, "codex");
+    let open = || {
+        Engine::open(
+            workspace.clone(),
+            Arc::new(CodexProvider::new(peer.clone()).with_home(home.clone())),
+            root.join("store"),
+        )
+    };
+    let engine = open();
+    let project = engine
+        .dispatch(Command::AddProject {
+            command_id: "project".into(),
+            folder: workspace.to_string_lossy().into(),
+        })
+        .project_id
+        .unwrap();
+    let preview = || {
+        engine
+            .preview_external_sessions(&project, "default")
+            .unwrap()
+            .entries
+            .remove(0)
+    };
+    let stale = preview();
+    write(&source, &format!("{data}\n"));
+    assert!(
+        engine
+            .import_external_session(&project, "default", &stale.revision)
+            .is_err()
+    );
+    assert!(engine.snapshot().sessions.is_empty());
+    let entry = preview();
+    assert!(entry.resumable);
+    let id = engine
+        .import_external_session(&project, "default", &entry.revision)
+        .unwrap();
+    assert_eq!(
+        engine
+            .import_external_session(&project, "default", &entry.revision)
+            .unwrap(),
+        id
+    );
+    assert!(!control.join("peer.jsonl").exists());
+    engine.shutdown().await;
+    drop(engine);
+    let engine = open();
+    let session = engine.detail(&id).unwrap().session;
+    assert_eq!(
+        session
+            .items
+            .iter()
+            .map(|i| i.text.as_str())
+            .collect::<Vec<_>>(),
+        ["my original message", "original reply"]
+    );
+    assert_eq!(session.turns.len(), 1);
+    assert!(
+        engine
+            .preview_external_sessions(&project, "default")
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+    assert_eq!(
+        engine
+            .import_external_session(&project, "default", &entry.revision)
+            .unwrap(),
+        id
+    );
+    engine.start_provider_checks();
+    timeout(Duration::from_secs(10), async {
+        while engine
+            .snapshot()
+            .draft
+            .is_none_or(|d| d.selection.is_none() || d.checking)
+        {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let check = engine
+        .subscribe()
+        .snapshot
+        .provider_checks
+        .into_iter()
+        .find(|c| c.provider_instance == "default")
+        .unwrap();
+    let selection = engine.snapshot().draft.unwrap().selection.unwrap();
+    let model = engine.dispatch(Command::ConfigureSessionModel {
+        command_id: "model".into(),
+        session_id: id.clone(),
+        expected_provider_instance: "default".into(),
+        expected_catalog_revision: check.catalog_revision.unwrap(),
+        model_selection: selection,
+    });
+    assert!(model.accepted, "{model:?}");
+    write(&control.join(format!("conversation-{native}")), "");
+    write(&control.join("resume-path"), source.to_str().unwrap());
+    write(&control.join("continue"), "yes");
+    let send = Command::SendMessage {
+        command_id: "send".into(),
+        session_id: id.clone(),
+        text: "follow up".into(),
+    };
+    let receipt = engine.dispatch(send.clone());
+    assert!(receipt.accepted, "{receipt:?}");
+    assert_eq!(engine.dispatch(send), receipt);
+    timeout(Duration::from_secs(10), async {
+        while engine
+            .detail(&id)
+            .unwrap()
+            .session
+            .turns
+            .last()
+            .unwrap()
+            .status
+            == TurnStatus::Working
+        {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let session = engine.detail(&id).unwrap().session;
+    assert_eq!(session.turns.len(), 2);
+    assert_eq!(
+        session.turns[1].status,
+        TurnStatus::Completed,
+        "{:?}",
+        session.turns[1].error
+    );
+    assert_eq!(
+        session.provider_conversation_reference.as_deref(),
+        Some(native)
+    );
+    let journal: Vec<serde_json::Value> = fs::read_to_string(control.join("peer.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert_eq!(
+        journal
+            .iter()
+            .filter(|row| row["stage"] == "conversation-resume" && row["value"]["id"] == native)
+            .count(),
+        1
+    );
+    assert_eq!(
+        journal
+            .iter()
+            .filter(|row| row["stage"] == "received" && row["value"]["method"] == "turn/start")
+            .count(),
+        1
+    );
+    assert!(
+        !journal
+            .iter()
+            .any(|row| row["value"]["method"] == "thread/start")
+    );
+    engine.shutdown().await;
+}

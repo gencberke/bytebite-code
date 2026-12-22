@@ -300,6 +300,7 @@ export function ComposerPane({
       restoredAttachmentCount={sendMode === 'queue' ? restoredQueue : sendMode === 'send' ? restoredSend : 0}
       alternateMode={alternateMode}
       previousMessage={lastSentText(turn)}
+      interrupted={turn?.status === 'interrupted' && !queueMode}
       modeDisabledReasons={{
         queue: queueReason,
         steer: turnState === 'stopping' ? steerAfterStopReason : undefined

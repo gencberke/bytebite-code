@@ -19,8 +19,10 @@ below remain references for individual states.
 
 **External Sessions ([GEN-79](https://linear.app/gencberke/issue/GEN-79)).**
 Reference in `session-list/external-sessions` with
-`review`, `partial`, `empty`, `unavailable` and `confirmation`. Selection
-and confirmation use sample conversations. No connected import or approved parity.
+`review`, `partial`, `empty`, `unavailable` and `confirmation`. The connected dialog uses one selection per import.
+The actions under New session, the Recents shortcut, interrupted-message
+action and Session details export await owner review. Use the native
+`external-sessions` case to capture them together.
 
 **Window capture ([GEN-83](https://linear.app/gencberke/issue/GEN-83)).**
 Reference in `attachments/window-capture` with `review`,

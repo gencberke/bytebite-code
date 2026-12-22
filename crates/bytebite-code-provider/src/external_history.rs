@@ -45,6 +45,7 @@ pub struct HistoryMessage {
 }
 
 pub struct ExternalHistory {
+    pub settled: bool,
     pub conversation_id: String,
     pub workspace: PathBuf,
     pub title: Option<String>,
@@ -224,6 +225,7 @@ impl History {
             }
         }
         Ok(ExternalHistory {
+            settled: false,
             conversation_id: self.conversation_id.ok_or(HistoryError::NoConversation)?,
             workspace: self.workspace.ok_or(HistoryError::NoConversation)?,
             model: self.model,

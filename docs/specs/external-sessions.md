@@ -66,7 +66,7 @@ and cannot interrupt a blocked filesystem call.
 
 ## Admission and recovery
 
-Proposed integration for review. Show the source, destination, summary and
+Use **Import session** below the composer for the selected Project and Codex or Claude profile. Review one conversation at a time. Show the source, destination, summary and
 omissions before importing. Start with nothing selected. Bind confirmation
 to the reviewed profile, Project and source revisions. A change requires
 fresh review, including when a selected conversation disappears.
@@ -81,14 +81,28 @@ The first explicit follow-up uses [Session continuation](session-continuation.md
 with the same native reference and an available model. Never fall back to
 a fresh conversation.
 
+### Continuation and export
+
+The owner chose same-conversation continuation with a read-only fallback
+on December 22. An unconfirmed import carries its original ID separately.
+Start no automatic work from it. For Codex, require a settled transcript,
+an unambiguous complete scan, an available model and a new check of the
+reviewed source before sending. Require the resumed native ID, original
+file and idle status before handing over a prompt. Keep the client closed
+elsewhere. The two programs do not share an exclusive lock. Claude's
+current adapter cannot establish identity before the first prompt, so
+Claude imports remain readable only.
+
+Session details offers **Export session** for an idle Codex or Claude
+conversation with a native UUID. Copy the CLI resume command for use
+after quitting ByteBite, from the original folder and profile. This
+does not write provider files or synchronize later CLI activity.
+
 ## Acceptance
 
 Verify restart, duplicate imports, archive, refusal,
 provider failure and one follow-up using disposable histories and scripted
-peers. Confirm how to handle a conversation still open or changed in its
-original client before enabling writes. The recommendation is to refuse
-continuation on a detected conflict or when safe continuation cannot be
-established, keeping the import readable. See the
+peers. Refuse detected conflicts and keep the imported history readable. See the
 [selection and continuation decision](https://linear.app/gencberke/issue/GEN-346).
 
 ## Reference
@@ -96,6 +110,5 @@ established, keeping the import readable. See the
 T3 Code `bbdc7dca`, `apps/server/src/project/AgentSessionScanner.ts`,
 `AgentSessionJson.ts`, `AgentSessionImporter.ts` and
 `apps/web/src/components/onboarding/WelcomePage.tsx`. T3 imports recent
-threads grouped by project. The proposed source review and conflict
-handling above require confirmation. The input-only reader remains
+threads grouped by project. The layout awaits visual acceptance. The input-only reader remains
 independent of the choice of entry point and provider access.

@@ -14,7 +14,7 @@ import { ChatIcon, FolderIcon, InfoIcon, WarningIcon } from '@/components/ui/ico
 import type { ExternalConversation, ExternalSessionsPreviewStep, ExternalSessionsView } from './external-sessions-view'
 import { ProviderMark } from './provider-mark'
 
-/** Pending design proposal. The confirmation states describe sample selections only. */
+/** The gallery supplies sample selections. The connected dialog imports one reviewed source at a time. */
 export function ExternalSessionsDialog({
   view,
   open,
@@ -23,9 +23,11 @@ export function ExternalSessionsDialog({
   selection,
   onOpenChange,
   onSelectionChange,
-  onStepChange
+  onStepChange,
+  live
 }: {
   view: ExternalSessionsView
+  live?: { busy: boolean; notice?: string; error?: string }
   open: boolean
   trigger: ReactElement
   step: ExternalSessionsPreviewStep
@@ -45,6 +47,7 @@ export function ExternalSessionsDialog({
   const skippedCount = history.kind === 'recent' ? (history.skippedCount ?? 0) : 0
   const updateSelection = (id: string, checked: boolean) => {
     const remainingIds = selected.filter((item) => item.id !== id).map((item) => item.id)
+    if (live) return onSelectionChange(checked ? [id] : [])
     onSelectionChange(checked ? [...remainingIds, id] : remainingIds)
   }
 
@@ -69,17 +72,31 @@ export function ExternalSessionsDialog({
             {reviewing
               ? 'Import external sessions'
               : confirming
-                ? 'Review sample selection'
+                ? live
+                  ? 'Review import'
+                  : 'Review sample selection'
                 : 'Sample selection confirmed'}
           </DialogTitle>
           <DialogDescription>
             {reviewing
               ? 'Choose conversations from local history to add to this project.'
               : confirming
-                ? 'Confirm which conversations this sample would import.'
+                ? live
+                  ? 'Check the conversation and destination before importing.'
+                  : 'Confirm which conversations this sample would import.'
                 : 'This preview recorded your selection. Your project and local history were untouched.'}
           </DialogDescription>
-          {reviewing && <p className="text-xs text-muted-foreground">Design preview · Sample data only</p>}
+          {live?.notice && (
+            <p role="status" className="text-xs text-muted-foreground">
+              {live.notice}
+            </p>
+          )}
+          {live?.error && (
+            <p role="alert" className="text-xs text-chat-warning">
+              {live.error}
+            </p>
+          )}
+          {!live && reviewing && <p className="text-xs text-muted-foreground">Design preview · Sample data only</p>}
         </DialogHeader>
 
         <div className="grid min-h-0 grid-cols-1 gap-4 overflow-y-auto">
@@ -104,7 +121,11 @@ export function ExternalSessionsDialog({
             </div>
           </dl>
 
-          {reviewing && history.kind !== 'recent' ? (
+          {reviewing && history.kind === 'loading' ? (
+            <p role="status" className="text-row">
+              Reading local history…
+            </p>
+          ) : reviewing && (history.kind === 'empty' || history.kind === 'unavailable') ? (
             <div className="surface-inset flex items-start gap-3 p-3">
               {history.kind === 'empty' ? (
                 <ChatIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
@@ -161,9 +182,20 @@ export function ExternalSessionsDialog({
                   <p>Long conversations keep the first request and the latest 199 messages.</p>
                 )}
                 <p>Import reads local history without changing it or running the provider.</p>
-                <p>
-                  A later Send continues the original conversation. Leave it idle in its original client before sending.
-                </p>
+                {live ? (
+                  selected.some((item) => item.readOnly) ? (
+                    <p>This copy is read-only. Continue in the original client.</p>
+                  ) : (
+                    <p>
+                      Close the original client before continuing a session here. Both clients use the same history.
+                    </p>
+                  )
+                ) : (
+                  <p>
+                    A later Send continues the original conversation. Leave it idle in its original client before
+                    sending.
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -190,14 +222,14 @@ export function ExternalSessionsDialog({
               </>
             ) : confirming ? (
               <>
-                <Button variant="ghost" onClick={() => onStepChange('review')}>
+                <Button variant="ghost" disabled={live?.busy} onClick={() => onStepChange('review')}>
                   Back
                 </Button>
                 <Button
-                  disabled={!selected.length || selected.length !== selection.length}
+                  disabled={live?.busy || !selected.length || selected.length !== selection.length}
                   onClick={() => onStepChange('confirmed')}
                 >
-                  Confirm sample
+                  {live ? (live.busy ? 'Importing…' : 'Import session') : 'Confirm sample'}
                 </Button>
               </>
             ) : (
@@ -228,6 +260,7 @@ function ConversationRow({
       </span>
       <span id={detailsId} className="flex flex-wrap gap-x-2 gap-y-1 text-xs text-muted-foreground">
         <span>
+          {conversation.readOnly ? 'Read-only · ' : null}
           {conversation.age} ·{' '}
           {conversation.omittedCount ? `${conversation.messageCount - conversation.omittedCount} of ` : ''}
           {conversation.messageCount} {conversation.messageCount === 1 ? 'message' : 'messages'}

@@ -3,6 +3,7 @@ import { ComposerFlow, type ComposerSendMode } from './composer-flow.ts'
 import { BranchFlow } from './branch-flow.ts'
 import { WorktreeFlow } from './worktree-flow.ts'
 import { ArchiveChoice } from './archive-choice.ts'
+import { lastProject, rememberProject, projectModel } from './project-preferences.ts'
 import { ArchiveUndo } from './archive-undo.ts'
 import type {
   ApprovalRequest,
@@ -345,6 +346,11 @@ export class SessionController {
             ? { workspaceDraft: { value: snapshot.draft.workspace, checked: true } }
             : {})
         })
+        if (initial && snapshot.draft && !snapshot.draft.workspace && !this.state.configurePending) {
+          const saved = lastProject(!!this.composer.readDraft())
+          const project = snapshot.projects.find((p) => p.id === saved)
+          if (project) void this.chooseTarget(project.root, project.id)
+        }
         // A gap can hide the archive or deletion of the Session an archive choice was asked for.
         const choice = this.archiveChoice.read()
         if (choice && !snapshot.sessions.some((session) => session.id === choice.sessionId))
@@ -1122,6 +1128,10 @@ export class SessionController {
         if (fromArchive || id !== this.archivedSelection)
           this.archivedSelection =
             fromArchive && !this.state.snapshot?.sessions.some((session) => session.id === id) ? id : undefined
+        if (id && !fromArchive && generation === this.selectionGeneration) {
+          const projectId = this.state.snapshot?.sessions.find((row) => row.id === id)?.projectId
+          if (projectId) rememberProject(projectId)
+        }
         this.update({ selected: id, ...(generation === this.selectionGeneration ? { error: undefined } : {}) })
         this.historyResyncs = 0
         // A renewal still in flight stays pending: its snapshot rereads this
@@ -1528,7 +1538,8 @@ export class SessionController {
     model: string | null = null,
     effort: string | null = null,
     path = this.state.workspaceDraft.value,
-    projectId = this.state.draftProjectId
+    projectId = this.state.draftProjectId,
+    applyDefault = false
   ) => {
     const generation = ++this.configureGeneration
     const target = this.composerTarget()
@@ -1537,6 +1548,19 @@ export class SessionController {
       .catch(() => {})
       .then(async () => {
         if (this.closed) return
+        const choice = applyDefault && projectId ? projectModel(projectId) : undefined
+        const providers = this.source.providers
+        if (choice && providers) {
+          const state = providers.read()
+          if (state.instances.some((instance) => instance.id === choice.instance)) {
+            if (state.selectedId !== choice.instance) {
+              const switched = await providers.select(choice.instance, this.commandId())
+              if (!switched.accepted) throw new Error(switched.error ?? 'Project provider unavailable')
+              if (this.closed || generation !== this.configureGeneration) return
+            }
+            model = choice.model
+          } else throw new Error('Project provider unavailable. Clear the project default or choose another provider.')
+        }
         const receipt = await this.source.submit({
           kind: 'configure',
           commandId: this.commandId(),
@@ -1547,6 +1571,7 @@ export class SessionController {
         })
         if (generation !== this.configureGeneration) return
         this.setActionError(target, receipt.accepted ? undefined : (receipt.error ?? 'Setup was rejected'))
+        if (receipt.accepted && applyDefault) rememberProject(projectId, true)
         if (receipt.accepted)
           this.update({
             workspaceDraft: {
@@ -1564,11 +1589,23 @@ export class SessionController {
     return this.configureQueue
   }
 
-  openDraft = async (project?: Project) => {
+  openDraft = async (project?: Project | null) => {
     const pending = this.select()
     const generation = this.selectionGeneration
     await pending
     if (generation !== this.selectionGeneration || this.state.selected !== undefined) return
+    if (project === undefined) {
+      if (this.composer.readDraft() || this.composer.readSkills().length || this.draftAttachments.length) return
+      const last = lastProject()
+      project = this.state.snapshot?.projects.find((p) => p.id === last)
+      if (
+        project &&
+        project.id === this.state.draftProjectId &&
+        !projectModel(project.id) &&
+        this.state.workspaceDraft.checked
+      )
+        return
+    }
     if (project) await this.chooseTarget(project.root, project.id)
     else if (this.source.workspaces && !this.source.workspaces.fixtureFolder) {
       const { draftProjectId, workspaceDraft, snapshot, configurePending } = this.state
@@ -1576,8 +1613,9 @@ export class SessionController {
       // Keep the user's chosen draft project when returning to the New session tab;
       // only fall back to the managed workspace when no project is chosen or recovery is needed.
       if (
-        !draftProjectId &&
-        (!workspaceDraft.checked || workspaceDraft.value !== workspace || configurePending || snapshot?.draft?.error)
+        (project === null && !!draftProjectId) ||
+        (!draftProjectId &&
+          (!workspaceDraft.checked || workspaceDraft.value !== workspace || configurePending || snapshot?.draft?.error))
       )
         await this.chooseTarget(workspace, null)
     }
@@ -1589,7 +1627,7 @@ export class SessionController {
     }
     this.desiredProjectId = projectId
     this.update({ draftProjectId: projectId, workspaceDraft: { value: path, checked: false } })
-    await this.configure(null, null, path, projectId)
+    await this.configure(null, null, path, projectId, true)
   }
   /**
    * Where the first message works in a Git project (GEN-74). A worktree has its own checkout, so

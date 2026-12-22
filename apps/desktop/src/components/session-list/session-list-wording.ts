@@ -6,6 +6,7 @@ export const sidebarLabels = {
   projects: 'Projects',
   addProject: 'Add project',
   recents: 'Recents',
+  newProjectless: 'New session without a project',
   /** Folds a group's list back to its first Sessions. */
   showLess: 'Show less'
 }

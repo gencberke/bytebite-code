@@ -25,6 +25,7 @@ providers. Real histories and live account checks are excluded.
 
 ## Implementation review
 
-- **State:** no blocking findings
+- **State:** review required
 - **Last review:** December 19, 2026. GPT-6.3 Astra QA reviewed the read-only preview on `fc81866c` and the fixes on `90c1a995`. The saved profile check, turn-context match and oversized history skip each have a regression test. Independent product review covered synthetic selection and confirmation. The proposal clarifies retained counts and improves checkbox contrast. See the [December 21 follow-up](m3-review.md#implementation-review).
+- **December 22:** The owner selected an action below the composer and same-ID continuation with read-only fallback. Independent QA identified source replacement, early promotion to a confirmed reference, queue admission and missing exact-path verification. The fixes need integrated review. Claude stays read-only pending pre-prompt identity support. No live profiles are needed for the scripted path.
 - **Open findings:** none blocking for the reader. GEN-346 covers the product decision. Admission and continuation require their own review, including Claude's ability to establish the original identity before sending.

@@ -107,6 +107,11 @@ impl Engine {
             receipt.error = Some("This session is being deleted".into());
             return None;
         }
+        if session.summary.external_origin.is_some() {
+            receipt.error =
+                Some("This import has no confirmed provider connection for queued work".into());
+            return None;
+        }
         // A queued message starts only in a ready worktree; one queued while it
         // is created would be stranded if creation failed or stopped (GEN-74).
         if matches!(&command, bytebite_code_queue::Command::Enqueue { .. })

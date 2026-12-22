@@ -24,6 +24,7 @@ fn oversized_recent_history_does_not_hide_an_older_conversation() {
             let mut title = String::new();
             source.input.read_to_string(&mut title).unwrap();
             Ok(ExternalHistory {
+                settled: false,
                 conversation_id: source.file_stem.to_owned(),
                 title: Some(title),
                 workspace: "project".into(),
@@ -43,7 +44,13 @@ fn oversized_recent_history_does_not_hide_an_older_conversation() {
         remaining: 5,
         deadline,
     };
-    let preview = budget.summarize(&home, Path::new("project"), &reader, found);
+    let preview = budget.summarize(
+        &home,
+        Path::new("project"),
+        &reader,
+        found,
+        &mut Scan::default(),
+    );
     assert_eq!(preview.entries.len(), 1);
     assert_eq!(preview.entries[0].title, "small");
     assert_eq!(preview.skipped, 1);

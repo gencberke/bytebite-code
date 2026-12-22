@@ -68,6 +68,7 @@ impl FolderRequest {
 /// Answers to a command's folder reads, made outside the engine state lock.
 #[derive(Default)]
 pub(super) struct FolderReads {
+    pub(super) reviewed_transcript: Option<PathBuf>,
     query: Option<FolderQuery>,
     directories: HashMap<PathBuf, Option<PathBuf>>,
     checkouts: HashMap<PathBuf, Option<WorkspaceCheckout>>,

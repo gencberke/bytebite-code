@@ -99,6 +99,10 @@ export function sessionInspectorView(
   const { model, effort } = summary.latestModelSelection
   const label = modelLabelFor(summary.providerInstance)(model)
   return {
+    resumeCommand:
+      !control.hasBackgroundTasks && !control.pendingRequests.length && !subagents?.active
+        ? resumeCommand(summary)
+        : undefined,
     workspace: workspaceView(summary, checkout),
     changes: workspaceChangesCounts(currentChanges) ?? { pending: !!currentChanges?.pending },
     ...(subagents?.ids.size
@@ -119,4 +123,22 @@ export function sessionInspectorView(
     model: effort ? `${label} · ${effortLabel(effort)}` : label,
     context: contextUsageView(context)
   }
+}
+
+// Only copy a fixed CLI verb and a canonical native UUID. Paths and profile
+// names can contain shell syntax and must never be interpolated here.
+export function resumeCommand(summary: SessionSummary) {
+  const reference = summary.providerConversationReference ?? summary.externalOrigin?.conversationId
+  if (
+    !reference ||
+    !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(reference) ||
+    summary.latestTurnStatus === 'working' ||
+    summary.latestTurnStatus === 'stopping' ||
+    summary.queue.entries.length ||
+    summary.runningDelegatedTasks ||
+    summary.limit?.autoResumeAtMs
+  )
+    return
+  if (summary.provider === 'Claude') return 'claude --resume ' + reference
+  if (summary.provider === 'Codex') return 'codex resume ' + reference
 }

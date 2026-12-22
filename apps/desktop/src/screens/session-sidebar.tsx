@@ -40,7 +40,7 @@ type Props = {
   onRenameDone: () => void
   onSelect: (id: string) => void
   onSearch?: () => void
-  onNew: (project?: Project) => void
+  onNew: (project?: Project | null) => void
   /** Absent while projects cannot be added. */
   onAddProject?: () => void
   sessionActions: (session: SessionSummary) => SessionMenuActions
@@ -377,8 +377,17 @@ export function SessionSidebar({
           })}
         </SessionSection>
       ) : null}
-      {!activity && folders.length ? (
-        <SessionSection label={sidebarLabels.recents}>{renderShelf(recentsShelf, folders)}</SessionSection>
+      {!activity ? (
+        <SessionSection
+          label={sidebarLabels.recents}
+          action={
+            <IconButton size="xs" label={sidebarLabels.newProjectless} onClick={() => onNew(null)}>
+              <PlusIcon />
+            </IconButton>
+          }
+        >
+          {renderShelf(recentsShelf, folders)}
+        </SessionSection>
       ) : null}
       <RemoveProjectDialog
         open={!!removing}

@@ -2084,12 +2084,38 @@ impl Engine {
         restart_ticket: Option<String>,
         carried: Option<folder_reads::ResolvedLaunch>,
     ) -> CommandReceipt {
+        let mut verified = None;
         let mut reads = folder_reads::FolderReads::default();
         for attempt in 0..=FOLDER_READ_ATTEMPTS {
             let Ok(state) = self.0.lock_state() else {
                 return Self::refused(command.id().into(), ENGINE_FAILED);
             };
-            let request = self.folder_request(&state, &attachments::message_operation(&command).0);
+            let operation = attachments::message_operation(&command).0;
+            let request = self.folder_request(&state, &operation);
+            if let Command::SendMessage { session_id, .. } = operation.as_ref()
+                && !Self::answers_without_folders(&state, &command)
+                && let Some(session) = state.sessions.get(session_id)
+                && let Some(origin) = &session.summary.external_origin
+            {
+                let binding = (
+                    session.summary.project_id.clone().unwrap_or_default(),
+                    session.summary.provider_instance.clone(),
+                    origin.clone(),
+                );
+                if verified.as_ref() != Some(&binding) {
+                    drop(state);
+                    let Some(path) = self.verify_external(&binding.0, &binding.1, &binding.2)
+                    else {
+                        return Self::refused(
+                            command.id().into(),
+                            "The original conversation changed or cannot safely resume. Continue in the original client.",
+                        );
+                    };
+                    reads.reviewed_transcript = Some(path);
+                    verified = Some(binding);
+                    continue;
+                }
+            }
             if reads.covers(request.query()) || Self::answers_without_folders(&state, &command) {
                 return self.dispatch_locked(
                     state,
@@ -2849,6 +2875,17 @@ impl Engine {
                 Command::SendMessage {
                     session_id, text, ..
                 } => {
+                    if state
+                        .sessions
+                        .get(&session_id)
+                        .is_some_and(|s| s.summary.external_origin.is_some())
+                        && reads.reviewed_transcript.is_none()
+                    {
+                        return Self::refused(
+                            command.id().into(),
+                            "Review the imported conversation before sending.",
+                        );
+                    }
                     effect = self.send_message(
                         &state,
                         &mut receipt,
@@ -2862,6 +2899,7 @@ impl Engine {
                         && let Some(summary) =
                             state.sessions.get(&session_id).map(|s| s.summary.clone())
                     {
+                        launch.reviewed_transcript = reads.reviewed_transcript.clone();
                         match self.retry_target(&state, reads, &summary) {
                             Ok(None) => {}
                             Ok(Some(target)) => {
@@ -3163,6 +3201,7 @@ impl Engine {
                                 },
                             );
                             let summary = SessionSummary {
+                                external_origin: None,
                                 provider_config_home,
                                 next_model_selection: None,
                                 steerable_turn_id: None,

@@ -197,6 +197,11 @@ export function createRealSessionSource(): SessionSource & {
     notifications: notificationSettings,
     sessionArchive,
     historyReader: realHistoryReader,
+    externalSessions: {
+      preview: (projectId, instance) => invoke('preview_external_sessions', { projectId, instance }),
+      importSession: (projectId, instance, revision) =>
+        invoke('import_external_session', { projectId, instance, revision })
+    },
     sessionSearch: {
       search: (query) => invoke('search_sessions', { query }),
       find: (query) => invoke('find_in_session', { query })

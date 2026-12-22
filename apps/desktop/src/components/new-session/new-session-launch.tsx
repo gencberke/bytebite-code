@@ -14,6 +14,7 @@ type NewSessionLaunchProps = {
   gitKnown?: boolean
   covered?: boolean
   notice?: ReactNode
+  actions?: ReactNode
   /**
    * What stands above the greeting. Defaults to open water, where ByteBite swims in the scene, or
    * the Turn sketch where the scene cannot be drawn.
@@ -50,6 +51,7 @@ export function NewSessionLaunch({
   gitKnown = true,
   covered = false,
   notice,
+  actions,
   art,
   backdrop,
   place,
@@ -113,6 +115,7 @@ export function NewSessionLaunch({
           <div className="flex flex-col gap-2">
             {notice}
             {composer}
+            {actions ? <div className="flex flex-wrap items-center justify-center gap-1">{actions}</div> : null}
             {!gitKnown || location.git || !hasFolder(location) ? null : (
               <p className="flex items-center gap-1.5 px-4 text-xs text-chat-foreground-faint">
                 <ExclamationMarkCircleIcon className="size-3.5 shrink-0" />

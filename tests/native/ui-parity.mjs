@@ -103,6 +103,7 @@ import { OpenCodeApp, openCodeComparison, openCodeStates } from './opencode-app.
 import { CompactionApp, compactionComparison, compactionStates } from './idle-compaction.mjs'
 import { keepAwakeStates, resourceStates, StatusBarApp, statusBarComparison } from './keep-awake-and-resources.mjs'
 import { usageComparison, usageLimits, usageProviders, UsageProvidersApp } from './usage-limits.mjs'
+import { prepareImport, externalSessions } from './external-sessions.mjs'
 import { seedUsageHome, usagePage } from './usage-page.mjs'
 import { draftCoveredMotion } from './draft-covered-motion.mjs'
 import { coveredReplacement, replacementComparison } from './covered-replacement.mjs'
@@ -1424,6 +1425,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       await captureFixtures(app, 'covered-replacement')
       assert.deepEqual(app.result.missingPairs ?? [], [])
     })
+  if (only === 'external-sessions')
+    await scenario('external-sessions', 'ordinary', (app) => externalSessions(app, { shot }), prepareImport)
   if (only === 'usage-page') await scenario('usage-page', 'ordinary', (app) => usagePage(app, { shot }), seedUsageHome)
   if (only === 'first-run') await scenario('first-run', 'ordinary', firstRun)
   if (only === 'local-error-log') {

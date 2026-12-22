@@ -1,0 +1,68 @@
+name: Download desktop development builds
+run-name: Development build of ${{ github.sha }}
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.repository == 'gencberke/bytebite-code' && github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: macos-arm64
+            triple: aarch64-apple-darwin
+          - runner: windows-2025
+            target: windows-x64
+            triple: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_BUILD_JOBS: default
+      TARGET: ${{ matrix.target }}
+      TRIPLE: ${{ matrix.triple }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.9.0
+          package-manager-cache: false
+      - name: Install pinned tools and dependencies
+        run: |
+          set -euo pipefail
+          npm install --global pnpm@12.18.0
+          pnpm install --frozen-lockfile
+          rustc -vV | grep -F "host: $TRIPLE"
+      - name: Build and check a local-only package
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          args=()
+          if [[ "$RUNNER_OS" == macOS ]]; then args+=(--identity -); fi
+          pnpm package "${args[@]}"
+          git diff --exit-code
+          mkdir development
+          name="ByteBite-Code-dev-$TARGET-${GITHUB_SHA:0:12}"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            tar -czf "development/$name.app.tar.gz" -C target/release/bundle/macos "ByteBite Code.app"
+          else
+            cp target/release/bundle/nsis/*-setup.exe "development/$name-setup.exe"
+          fi
+          cd development
+          printf 'Commit %s\nVersion %s\nTarget %s\n' "$GITHUB_SHA" "$(node -p "require('../apps/desktop/package.json').version")" "$TRIPLE" > BUILD.txt
+          if [[ "$RUNNER_OS" == macOS ]]; then shasum -a 256 "$name"*; else sha256sum "$name"*; fi > SHA256SUMS
+          cat BUILD.txt SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ByteBite-Code-dev-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: development/
+          if-no-files-found: error
+          retention-days: 14

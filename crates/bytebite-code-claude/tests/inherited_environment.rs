@@ -70,6 +70,7 @@ async fn claude_processes_do_not_inherit_an_agent_sessions_variables() {
         effort: Some("medium".into()),
     };
     let launch = RuntimeLaunch {
+        reviewed_transcript: None,
         provider_instance: "claude".into(),
         generation: RuntimeGeneration::next(),
         model_selection: selection.clone(),

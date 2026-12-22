@@ -34,6 +34,7 @@ type ComposerProps = {
   alternateMode?: SendMode
   /** The message that started the last Turn; ↑ in the empty box brings its text back to write from. */
   previousMessage?: string
+  interrupted?: boolean
   /** Why nothing can be sent now. Shown on Send. */
   disabledReason?: string
   /** An action can be unavailable while the other shortcut can still send. */
@@ -110,6 +111,7 @@ export function Composer({
   sendMode,
   alternateMode,
   previousMessage,
+  interrupted,
   disabledReason,
   modeDisabledReasons,
   readOnly,
@@ -140,6 +142,7 @@ export function Composer({
   autoFocus,
   className
 }: ComposerProps) {
+  const tabMovesFocus = useRef(false)
   const textarea = useRef<HTMLTextAreaElement>(null)
   // Starting an edit puts the caret at the end of the loaded message. Ending it from a Cancel,
   // here or on the queued row, removes the focused button; focus then returns to the box.
@@ -300,6 +303,9 @@ export function Composer({
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return
+    const leave = tabMovesFocus.current
+    tabMovesFocus.current = false
+    if (leave && event.key === 'Tab') return
     // Closing an editor can transfer focus while Enter is still down.
     if (event.key === 'Enter' && event.repeat && !event.shiftKey) {
       event.preventDefault()
@@ -332,6 +338,17 @@ export function Composer({
 
     // Backspace at the very start removes the last skill pill.
     const element = event.currentTarget
+    if (event.key === 'Tab' && !readOnly && !(event.shiftKey || event.ctrlKey || event.metaKey || event.altKey)) {
+      event.preventDefault()
+      const { selectionStart: start, selectionEnd: end } = element
+      const text = draft.slice(0, start) + '    ' + draft.slice(end)
+      if (text === draft) element.setSelectionRange(start + 4, start + 4)
+      else {
+        nextCaret.current = start + 4
+        onDraftChange(text)
+      }
+      return
+    }
     const lastSkill = skills.at(-1)
     if (event.key === 'Backspace' && lastSkill && element.selectionStart === 0 && element.selectionEnd === 0) {
       event.preventDefault()
@@ -369,6 +386,7 @@ export function Composer({
       return
     }
 
+    if (event.key === 'Escape' && !editing && turn !== 'working') tabMovesFocus.current = true
     if (event.key === 'Escape' && editing) {
       event.preventDefault()
       editing.onCancel()
@@ -464,6 +482,10 @@ export function Composer({
         readOnly={readOnly}
         autoFocus={autoFocus}
         aria-label="Message"
+        aria-description="Tab indents. Press Escape then Tab to move focus forward."
+        onBlur={() => {
+          tabMovesFocus.current = false
+        }}
         // A prompt is not prose: macOS autocorrect would rewrite code, paths and other languages.
         spellCheck={false}
         autoCorrect="off"
@@ -561,6 +583,18 @@ export function Composer({
           {send}
         </div>
       </div>
+      {interrupted && previousMessage && !draft && !readOnly && !editing && !pending ? (
+        <Button
+          variant="ghost"
+          className="self-start"
+          onClick={() => {
+            onDraftChange(previousMessage)
+            textarea.current?.focus()
+          }}
+        >
+          <ComposeEditSquareIcon /> Edit stopped message
+        </Button>
+      ) : null}
     </div>
   )
 }
