@@ -864,6 +864,16 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           await app.open()
           await app.selectSession(saved.id)
           assert.equal((await userMessages(app)).length, count, 'opening saved history sends no model message')
+          // Let the reopened passive startup check settle before submitting a live follow-up.
+          await until(
+            async () =>
+              (await app.records()).filter(
+                (r) =>
+                  r.direction === 'in' && r.message.type === 'control_response' && r.message.response?.response?.models
+              ).length >= 2,
+            'reopened Claude passive startup check completes',
+            45000
+          )
           await app.send(
             'Continue this same conversation. Write resumed.txt containing exactly the chat tag I asked you to remember, followed by a newline. No other files, services or subagents. Ask required permission normally.'
           )

@@ -121,7 +121,7 @@ function claudeEvidence(wire) {
   for (const [option, value] of [
     ['--model', 'haiku'],
     ['--effort', 'medium'],
-    ['--permission-mode', 'default']
+    ['--permission-mode', 'manual']
   ])
     assert.equal(args[args.indexOf(option) + 1], value, option)
   const request = (tool) =>

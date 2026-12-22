@@ -8,7 +8,11 @@ import { CodexApp, alive, chooseHarness, jsonLines, showModelList, until, waitFo
 import { inspect } from './durable-history.mjs'
 
 /** The model and thinking level the owner approved for live Antigravity runs (GEN-287, 2026-11-30). */
-export const LIVE_MODEL = { model: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', effort: 'low' }
+export const LIVE_MODEL = {
+  model: 'gemini-4-hydrogen',
+  labels: ['Gemini Hydrogen', 'Gemini 4 Hydrogen'],
+  effort: 'low'
+}
 
 function installedAntigravity() {
   try {
@@ -73,9 +77,11 @@ export class AntigravityApp extends CodexApp {
       const search = await showModelList(this.browser)
       await search.setValue('Hydrogen')
       const option = await until(async () => {
-        for (const item of await this.browser.$$('[role="option"]'))
-          if ((await item.getText()).includes(LIVE_MODEL.label)) return item
-      }, `${LIVE_MODEL.label} model option; no substitution`)
+        for (const item of await this.browser.$$('[role="option"]')) {
+          const text = await item.getText()
+          if (LIVE_MODEL.labels.some((label) => text.includes(label))) return item
+        }
+      }, `${LIVE_MODEL.labels[0]} model option; no substitution`)
       await option.click()
       const slider = this.browser.$('[role="slider"][aria-label="Effort"]')
       await waitForPopoverControl(this.browser, slider)
@@ -87,10 +93,14 @@ export class AntigravityApp extends CodexApp {
       )
       await this.browser.keys('Escape')
       await until(
-        async () =>
-          (await picker.getText()).includes(LIVE_MODEL.label) &&
-          /low/i.test(await picker.getText()) &&
-          !(await composer.getProperty('readOnly')),
+        async () => {
+          const text = await picker.getText()
+          return (
+            LIVE_MODEL.labels.some((label) => text.includes(label)) &&
+            /low/i.test(text) &&
+            !(await composer.getProperty('readOnly'))
+          )
+        },
         'approved live model shown in the picker',
         45000
       )
