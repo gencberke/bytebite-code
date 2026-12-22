@@ -861,16 +861,29 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           assert.ok(warm[0].message.args.includes('--session-id') && alive(warm[0].message.pid))
           const count = (await userMessages(app)).length
           await app.close()
+          const beforeReopen = (await app.records()).length
           await app.open()
           await app.selectSession(saved.id)
           assert.equal((await userMessages(app)).length, count, 'opening saved history sends no model message')
-          // Let the reopened passive startup check settle before submitting a live follow-up.
+          // Let the reopened passive startup check finish and commit its setup revision before sending.
           await until(
-            async () =>
-              (await app.records()).filter(
+            async () => {
+              const reopened = (await app.records()).slice(beforeReopen)
+              const checks = reopened.filter(
+                (r) => r.direction === 'spawn' && r.message.args.includes('--tools') && r.message.args.includes('')
+              )
+              const initialized = reopened.some(
                 (r) =>
                   r.direction === 'in' && r.message.type === 'control_response' && r.message.response?.response?.models
-              ).length >= 2,
+              )
+              return Boolean(
+                checks[0] &&
+                initialized &&
+                !alive(checks[0].message.pid) &&
+                !alive(checks[0].message.wrapperPid) &&
+                checks.length >= 2
+              )
+            },
             'reopened Claude passive startup check completes',
             45000
           )
