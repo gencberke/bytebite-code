@@ -12,6 +12,7 @@ const RIGHT_PANEL = { initial: 480, min: 320, max: 900 }
 // The conversation has 12px of composer padding on each side. At 240px its
 // 216px message bar and wrapping controls still fit beside both panels.
 const CONVERSATION_MIN = 240
+const STATUS_RAIL = 40 // A 24px icon with 8px padding on either side.
 const PANEL_INSET = 8 // pr-2, plus pl-2 when the sidebar is collapsed.
 
 function panelLimit({ min, max }: { min: number; max: number }, available: number) {
@@ -93,7 +94,8 @@ export function AppShell({
   const sidebarWidth = sidebarCollapsed
     ? 0
     : Math.min(preferredSidebarWidth, panelLimit(SIDEBAR, panelSpace - (rightPanel ? RIGHT_PANEL.min : 0)))
-  const rightMax = panelLimit(RIGHT_PANEL, panelSpace - sidebarWidth)
+  const railWidth = sidebarCollapsed && statusBar ? STATUS_RAIL : 0
+  const rightMax = panelLimit(RIGHT_PANEL, panelSpace - sidebarWidth - railWidth)
   const rightWidth = rightPanel ? Math.min(preferredRightWidth, rightMax) : 0
   const sidebarMax = panelLimit(SIDEBAR, panelSpace - rightWidth)
 
@@ -161,7 +163,7 @@ export function AppShell({
             <div
               data-slot="app-panel"
               data-translucent={translucent || undefined}
-              className="surface-panel flex min-w-0 flex-1 flex-col overflow-hidden text-foreground"
+              className="surface-panel @container/panel relative flex min-w-0 flex-1 overflow-hidden text-foreground"
             >
               <main className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</main>
               {sidebarCollapsed ? statusBar : null}

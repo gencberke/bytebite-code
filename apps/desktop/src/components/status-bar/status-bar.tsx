@@ -8,20 +8,24 @@ type StatusBarProps = {
   onOpenSettings?: () => void
   /** Icons right after Settings, at the left: provider updates. */
   leading?: ReactNode
-  /** The readouts at the right, icon only: usage, resources, Keep computer awake. */
+  /** The readouts, icon only: usage, resources, Keep computer awake. */
   children?: ReactNode
 }
 
 /**
- * The sidebar's foot, on the chrome, after Capy's sidebar footer: one row of icons. Settings
- * leads at the left, followed by provider updates. The readouts sit at the right and name their state in the tooltip. With
- * the sidebar hidden it sits at the foot of the main panel.
+ * The sidebar splits controls and readouts. In the main panel they stay together at the left.
+ * A centered 46rem composer leaves room for the five icons and a gap at 65rem.
+ * Below that width the icons stack beside the conversation.
  */
 export function StatusBar({ onOpenSettings, leading, children }: StatusBarProps) {
   return (
     <footer
       data-slot="status-bar"
-      className="flex h-bar shrink-0 items-center gap-0.5 px-2 text-sidebar-secondary-foreground"
+      className={cn(
+        'flex h-bar shrink-0 items-center gap-0.5 px-2 text-sidebar-secondary-foreground',
+        '@min-[65rem]/panel:absolute @min-[65rem]/panel:bottom-2 @min-[65rem]/panel:left-0',
+        '@max-[65rem]/panel:order-first @max-[65rem]/panel:h-auto @max-[65rem]/panel:flex-col @max-[65rem]/panel:self-end @max-[65rem]/panel:pb-3'
+      )}
     >
       {onOpenSettings ? (
         <StatusBarIcon label="Settings" hint={<ShortcutHint id="open-settings" />} onClick={onOpenSettings}>
@@ -29,7 +33,7 @@ export function StatusBar({ onOpenSettings, leading, children }: StatusBarProps)
         </StatusBarIcon>
       ) : null}
       {leading}
-      <div className="ml-auto flex items-center gap-0.5">{children}</div>
+      <div className="ml-auto flex items-center gap-0.5 @min-[0px]/panel:contents">{children}</div>
     </footer>
   )
 }
