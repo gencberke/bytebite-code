@@ -273,3 +273,20 @@ Fix the cause on the shared line, add a regression check and repeat the
 affected target checks. Use a fresh patch version and tag for changed
 binaries. Keep published tags and files immutable. A platform that skipped
 a version resumes from its own recorded baseline.
+
+## Download a development build without a version bump
+
+On GitHub open **Actions → Download desktop development builds → Run workflow**
+on main. Open the run and download the macOS arm64 or Windows x64 artifact
+while signed in (14 days). Extract the zip. Check BUILD.txt and SHA256SUMS
+against the run summary. The commit identifies the build even when two
+downloads show the same version. On Mac unpack the inner tarball to preserve
+the app bundle. Windows uses the per-user setup executable.
+
+These are manual test downloads with the regular app identity and data store.
+Quit the existing app first and back up its store before trying schema changes.
+Use an isolated OS account to keep test data separate. macOS uses ad hoc
+signing and Windows has no publisher signature. OS protections may block a
+download. These builds have no in-app updates. Reinstall a signed release to
+return to Stable or Beta after checking schema compatibility. The workflow
+runs package checks, creates no release or tag and uses no release secrets.
