@@ -17,9 +17,12 @@ export function useShortcuts(handlers: Partial<Record<ShortcutId, () => void>>, 
       if (event.target instanceof HTMLElement && event.target.closest('[data-slot="dialog-content"]')) return
       for (const [id, handler] of Object.entries(current.current) as [ShortcutId, (() => void) | undefined][]) {
         if (handler && matchesShortcut(event, id)) {
-          if (document.querySelector(
-            '[data-slot="dropdown-menu-content"], [data-slot="popover-content"], [data-slot="context-menu-content"], [role="menu"], [role="listbox"]'
-          )) return
+          if (
+            document.querySelector(
+              '[data-slot="dropdown-menu-content"], [data-slot="popover-content"], [data-slot="context-menu-content"], [role="menu"]'
+            )
+          )
+            return
           event.preventDefault()
           handler()
           return
