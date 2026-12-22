@@ -86,31 +86,31 @@ function ChildNotification(props: HistoryTurnProps) {
   const children = useSyncExternalStore(list.subscribe, list.entries)
   const notices = useTurnNotices(history, turn)
   const source = children.find((item) => tasks.get(item.id)?.id === turn.backgroundTaskId)
-  if (source?.subagent?.state !== 'failed') return <FullHistoryTurn {...props} />
+  useSyncExternalStore(notices.subscribe, notices.version)
+  if (limit && source?.subagent?.state !== 'failed') return <FullHistoryTurn {...props} />
+  // These one- or two-notice turns fit on the first page. Keep loading and Retry
+  // in the collection, but never put a whole turn inside its notice range.
+  const rows = notices.entries()
+  if (rows.length !== turn.noticeCount) return <HistoryCollection page={notices}>{() => null}</HistoryCollection>
+  const extra = rows.find((item) => item.id !== turn.openingNotice?.id)
+  if (!limit && props.afterLimit && extra?.text.complete && extra.text.preview === 'Claude completed without a reply.')
+    return null
+  if (!limit || !source || (extra && !limitEcho(turn, extra))) return <FullHistoryTurn {...props} />
   const siblings = children.filter(
     (item) => item.turnId === source.turnId && item.subagent?.state === 'failed' && tasks.has(item.id)
   )
   return (
-    <HistoryCollection page={notices}>
-      {(rows) => {
-        if (rows.length !== turn.noticeCount) return null
-        const extra = rows.find((item) => item.id !== turn.openingNotice?.id)
-        if (!limit && extra?.text.complete && extra.text.preview === 'Claude completed without a reply.') return null
-        if (!limit || (extra && !limitEcho(turn, extra))) return <FullHistoryTurn {...props} />
-        return (
-          <div
-            data-session-id={turn.sessionId}
-            data-turn-id={turn.id}
-            data-turn-status={turn.status}
-            data-turn-origin={turn.origin}
-          >
-            <SubagentLines items={siblings} defaultExpanded={false} />
-            <LiveLimitNotice limit={limit} />
-            {props.kept}
-          </div>
-        )
-      }}
-    </HistoryCollection>
+    <div
+      data-session-id={turn.sessionId}
+      data-turn-id={turn.id}
+      data-turn-status={turn.status}
+      data-turn-origin={turn.origin}
+      data-inherited={props.inherited || undefined}
+    >
+      <SubagentLines items={siblings} defaultExpanded={false} />
+      <LiveLimitNotice limit={limit} />
+      {props.kept}
+    </div>
   )
 }
 

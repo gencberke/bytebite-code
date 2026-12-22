@@ -78,17 +78,22 @@ export const DashboardUsage = memo(function DashboardUsage({
                 const amount = percent(w.left)
                 const critical = w.lowest <= CRITICAL_LEFT
                 const stale = w.meters.some((m) => m.stale)
+                const details = w.meters
+                  .map((m) =>
+                    [m.label, percent(m.left) + '%', m.resetLabel, m.stale && 'last known'].filter(Boolean).join(' · ')
+                  )
+                  .join('\n')
                 return (
                   <span
                     key={c}
-                    className={cn('flex items-center gap-1 tabular-nums @sm:gap-2', critical && 'text-destructive')}
-                    title={w.meters
-                      .map((m) =>
-                        [m.label, percent(m.left) + '%', m.resetLabel, m.stale && 'last known']
-                          .filter(Boolean)
-                          .join(' · ')
-                      )
-                      .join('\n')}
+                    className={cn(
+                      'focus-ring-inset flex items-center gap-1 tabular-nums @sm:gap-2',
+                      critical && 'text-destructive'
+                    )}
+                    tabIndex={0}
+                    role="group"
+                    aria-label={provider.name + ' · ' + c + ' · ' + amount + '% · ' + details}
+                    title={details}
                   >
                     <span className="h-1.5 flex-1 rounded-full bg-foreground/10">
                       <span
@@ -158,6 +163,7 @@ export const DashboardUsage = memo(function DashboardUsage({
           </div>
           <div
             className="flex min-h-20 max-h-56 flex-1 items-stretch gap-2"
+            role="region"
             aria-label={metric === 'cost' ? 'Daily API estimates' : 'Daily tokens'}
           >
             {history.buckets.map((bucket, i) => {

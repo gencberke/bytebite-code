@@ -18,6 +18,8 @@ const icons: Record<PanelOpenItemView['id'], IconComponent> = {
   subagents: RobotIcon
 }
 
+const searchPath = (path: string) => path.replaceAll('\\', '/').toLowerCase()
+
 export function PanelOpenPage({
   items,
   onOpen,
@@ -30,8 +32,8 @@ export function PanelOpenPage({
   onOpenFile?: (path: string) => void
 }) {
   const [search, setSearch] = useState('')
-  const query = search.trim().toLowerCase()
-  const matches = query ? paths.filter((path) => path.toLowerCase().includes(query)).slice(0, 50) : []
+  const query = searchPath(search.trim())
+  const matches = query ? paths.filter((path) => searchPath(path).includes(query)).slice(0, 50) : []
   return (
     <div
       data-slot="panel-open-page"

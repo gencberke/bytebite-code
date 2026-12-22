@@ -30,6 +30,9 @@ export function QuoteEditor({
       align="start"
       aria-label={initial === undefined ? 'Add quote' : 'Edit quote'}
       className="flex max-h-(--radix-popover-content-available-height) w-80 max-w-(--radix-popover-content-available-width) flex-col gap-2 overflow-auto"
+      onEscapeKeyDown={(event) => {
+        if (event.isComposing) event.preventDefault()
+      }}
       onInteractOutside={(event) => {
         if (comment !== (initial ?? '')) event.preventDefault()
       }}

@@ -6,6 +6,10 @@
 /** Places where behavior differs by operating system. */
 export const SEAMS = [
   {
+    seam: 'Isolated page preview',
+    files: ['apps/desktop/src-tauri/src/page_preview.rs']
+  },
+  {
     seam: 'Owned process tree',
     files: [
       'crates/bytebite-code-runtime/src/lib.rs',

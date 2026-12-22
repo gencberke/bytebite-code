@@ -334,6 +334,7 @@ export class ComposerFlow {
     if (!original) return this.setComments(key, [...comments, comment])
     // Identical passages may have different notes. Reject stale editors after removal or replacement.
     if (!comments.includes(original)) return false
+    if ('quote' in comment && original.comment === comment.comment && original.quote === comment.quote) return true
     return this.setComments(
       key,
       comments.map((entry) => (entry === original ? comment : entry))
@@ -1034,7 +1035,7 @@ export class ComposerFlow {
   private async settle(
     receipt: CommandReceipt,
     { target, firstMessageAccepted, waitForFork }: ComposerContext,
-    capturedText: { text: string } | undefined,
+    capturedText: ComposerDraft | undefined,
     pending: UnconfirmedSend | undefined
   ) {
     const key = attachmentTargetKey(target)

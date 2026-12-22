@@ -200,6 +200,7 @@ impl std::fmt::Display for RuntimeRecovery {
 /// All engine state behind the one engine lock, grouped by what it is. Unit
 /// tests reach some fields directly, so the groups are sections, not nested types.
 struct State {
+    page_previews: bool,
     turn_changes: turn_changes::TurnChangesState,
     // Store: the history connection, the published sequence and storage health.
     store: Option<HistoryStore>,
@@ -854,6 +855,12 @@ fn now() -> f64 {
 }
 
 impl Engine {
+    /// Set by the desktop host before launching agents.
+    pub fn set_page_previews(&self, enabled: bool) -> Result<(), String> {
+        self.0.lock_state()?.page_previews = enabled;
+        Ok(())
+    }
+
     fn valid_work_modes(state: &State, instance: &str, modes: Option<&WorkModes>) -> bool {
         let Some(provider) = state.providers.adapter(instance) else {
             return false;
@@ -985,6 +992,7 @@ impl Engine {
             .map(|store| store.epoch.clone())
             .unwrap_or_else(|_| id());
         let mut state = State {
+            page_previews: false,
             turn_changes: Default::default(),
             store: None,
             epoch,

@@ -174,14 +174,13 @@ impl TaskFrames {
             && frame["type"] == "system"
             && frame["subtype"] == "init"
             && frame["session_id"].as_str() == self.conversation.as_deref()
-            && self.wake_init.is_none()
         {
-            self.wake_init = Some(frame.clone());
+            self.wake_init.get_or_insert_with(|| frame.clone());
             return None;
         }
         if self.limited
             && frame["type"] == "result"
-            && (self.wake_init.is_some() || crate::prompt_result::task_notification(frame))
+            && crate::prompt_result::task_notification(frame)
         {
             if crate::prompt_result::empty_notification(frame) {
                 self.clear_wake_candidate();
@@ -215,6 +214,21 @@ impl TaskFrames {
             _ => false,
         };
         if starts { self.wake_task.take() } else { None }
+    }
+
+    /// A user init can follow the provisional init even if Claude omitted the wake result.
+    pub fn accept_user_init_after_wake(
+        &mut self,
+        permit_user_init: bool,
+        provisional: bool,
+    ) -> Result<(), String> {
+        if !permit_user_init && !provisional {
+            return Err("Claude sent duplicate initialization".into());
+        }
+        if provisional {
+            self.clear_wake_candidate();
+        }
+        Ok(())
     }
 
     pub fn has_wake_candidate(&self) -> bool {
@@ -252,6 +266,46 @@ fn describe(frame: &Value, active: bool) -> Option<DescribedTask> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn limited_tasks() -> TaskFrames {
+        TaskFrames {
+            conversation: Some("conversation".into()),
+            wake_task: Some("child".into()),
+            limited: true,
+            ..TaskFrames::default()
+        }
+    }
+
+    #[test]
+    fn repeated_inits_after_a_limit_wait_for_actual_work() {
+        let mut tasks = limited_tasks();
+        let mut init = json!({"type":"system","subtype":"init","session_id":"conversation"});
+        assert_eq!(tasks.take_wake(&init), None);
+        init["uuid"] = json!("second");
+        assert_eq!(tasks.take_wake(&init), None);
+        assert!(tasks.wake_init.as_ref().unwrap()["uuid"].is_null());
+        let mut result = json!({"type":"result","session_id":"conversation","subtype":"success","num_turns":0,"result":""});
+        assert_eq!(tasks.take_wake(&result), None);
+        assert!(tasks.has_wake_candidate());
+        result["origin"] = json!({"kind":"task-notification"});
+        assert_eq!(tasks.take_wake(&result), None);
+        assert!(!tasks.has_wake_candidate());
+        assert!(tasks.wake_init.is_none());
+    }
+
+    #[test]
+    fn user_init_can_replace_a_buffered_wake_once_without_an_intervening_result() {
+        let mut tasks = limited_tasks();
+        let init = json!({"type":"system","subtype":"init","session_id":"conversation"});
+        assert_eq!(tasks.take_wake(&init), None);
+        assert_eq!(tasks.wake_init.take(), Some(init));
+        let provisional = tasks.has_wake_candidate();
+        tasks
+            .accept_user_init_after_wake(false, provisional)
+            .unwrap();
+        assert!(!tasks.has_wake_candidate());
+        assert!(tasks.accept_user_init_after_wake(false, false).is_err());
+    }
 
     /// Gemini round 3: a still-running child's request is not the wake of a child that ended.
     #[test]

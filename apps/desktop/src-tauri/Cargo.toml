@@ -36,9 +36,9 @@ tauri-plugin-dialog = "2"
 tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["native-tls", "zip"] }
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json"] }
 semver = "1"
-uuid.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+uuid.workspace = true
 block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSColor", "NSDockTile", "NSResponder", "NSWindow"] }

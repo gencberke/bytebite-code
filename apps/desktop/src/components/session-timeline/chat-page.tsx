@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { CodeSquareSlashIcon, GlobeIcon, XIcon } from '@/components/ui/icons'
@@ -6,12 +6,14 @@ import { cn } from '@/lib/class-names'
 import { fileNameOf } from '@/lib/path-names'
 import { BlockHeader } from './block-header'
 import { OpenFileContext } from './file-reference'
-import { pageStarted, pageStarting, stoppedTheApp } from './page-start-guard'
+import { clearStarting, pageStarted, pageStarting, stoppedTheApp } from './page-start-guard'
 
 type PageFailure = 'tooLarge' | 'missing' | 'unavailable'
 export type OpenedPage = { kind: 'ready'; url: string } | { kind: PageFailure }
 /** Reads a workspace page once and gives the address its isolated frame loads. Absent: links stay links. */
 export const OpenPageContext = createContext<((path: string) => Promise<OpenedPage>) | undefined>(undefined)
+
+export const PageScopeContext = createContext<string | undefined>(undefined)
 
 const failures: Record<PageFailure, string> = {
   tooLarge: 'Too large to preview',
@@ -44,12 +46,22 @@ function useWithinAScreen() {
  * same running page over the window: the frame never moves in the document, which would reload it.
  */
 export function ChatPage({ path, children }: { path: string; children: ReactNode }) {
+  const scope = useContext(PageScopeContext)
+  const id = scope ? JSON.stringify([scope, path]) : path
+  return (
+    <PagePreview key={id} id={id} path={path}>
+      {children}
+    </PagePreview>
+  )
+}
+
+function PagePreview({ id, path, children }: { id: string; path: string; children: ReactNode }) {
   const openPage = useContext(OpenPageContext)
   const openFile = useContext(OpenFileContext)
   const [slot, near] = useWithinAScreen()
   const dialog = useRef<HTMLDialogElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
-  const [held, setHeld] = useState(() => stoppedTheApp(path))
+  const [held, setHeld] = useState(() => stoppedTheApp(id, path))
   const [attempt, setAttempt] = useState(0)
   const [page, setPage] = useState<OpenedPage>()
   const [shown, setShown] = useState(false)
@@ -59,39 +71,47 @@ export function ChatPage({ path, children }: { path: string; children: ReactNode
   const wanted = (near || expanded) && !held
 
   useEffect(() => {
-    if (!wanted || !openPage) return
+    if (!wanted || !openPage || failure) return
+    let marked = false
     let current = true
     void openPage(path)
       .catch((): OpenedPage => ({ kind: 'unavailable' }))
       .then((opened) => {
         if (!current) return
-        if (opened.kind === 'ready') pageStarting(path)
+        if (opened.kind === 'ready') {
+          marked = true
+          pageStarting(id)
+        }
         setPage(opened)
       })
     return () => {
       current = false
-      pageStarted(path)
+      if (marked) clearStarting(id)
       setShown(false)
       // A failure stays named; only a running page is released.
       setPage((page) => (page?.kind === 'ready' ? undefined : page))
     }
-  }, [wanted, openPage, path, attempt])
+  }, [wanted, openPage, path, attempt, id, failure])
 
   useEffect(() => {
-    if (!shown) return
-    const settled = setTimeout(() => pageStarted(path), 1000)
+    if (!shown || !url || !wanted) return
+    const settled = setTimeout(() => pageStarted(id, path), 1000)
     return () => clearTimeout(settled)
-  }, [shown, path])
+  }, [shown, path, id, url, wanted])
 
   // Keys pressed inside the frame never reach this window; the host has the page report Escape.
-  useEffect(() => {
-    if (!expanded) return
-    const collapse = ({ source, data }: MessageEvent) => {
-      if (data === 'page-preview:escape' && source && source === frame.current?.contentWindow) dialog.current?.close()
+  useLayoutEffect(() => {
+    if (!url) return
+    const receive = ({ source, data }: MessageEvent) => {
+      if (!source || source !== frame.current?.contentWindow) return
+      if (data === 'page-preview:expired') {
+        if (dialog.current?.open) dialog.current.close()
+        setPage({ kind: 'unavailable' })
+      } else if (data === 'page-preview:escape' && dialog.current?.open) dialog.current.close()
     }
-    window.addEventListener('message', collapse)
-    return () => window.removeEventListener('message', collapse)
-  }, [expanded])
+    window.addEventListener('message', receive)
+    return () => window.removeEventListener('message', receive)
+  }, [url])
 
   function activate() {
     if (held) setHeld(false)
@@ -115,7 +135,9 @@ export function ChatPage({ path, children }: { path: string; children: ReactNode
     >
       <dialog
         ref={dialog}
-        role={expanded ? undefined : 'group'}
+        role={expanded ? 'dialog' : 'group'}
+        aria-modal={expanded || undefined}
+        data-slot={expanded ? 'dialog-content' : undefined}
         aria-label={name}
         onClose={() => setExpanded(false)}
         onKeyDown={(event) => expanded && event.stopPropagation()}

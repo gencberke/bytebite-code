@@ -612,6 +612,39 @@ test('quotes preserve the draft and independent notes across reload, editing and
   }
 })
 
+test('saving an unchanged quote preserves the unconfirmed send retry', async (t) => {
+  keepStorage(t)
+  const engine = startEngine({ sessions: [session] })
+  engine.loseReply = (_command, attempt) => attempt === 1
+  const context = () => ({ target })
+  const { flow, close } = await composerFor(engine, context)
+  try {
+    flow.setDraft('First')
+    assert.ok(flow.addComment(target.id, { quote: 'Passage', comment: 'Note' }))
+    await flow.send()
+    assert.equal(flow.retryPrimaryMode(), 'send')
+    const [original] = flow.readComments()
+    assert.ok('quote' in original)
+    assert.ok(flow.editQuote(target.id, original, 'Note'))
+    assert.equal(flow.retryPrimaryMode(), 'send')
+    await flow.send()
+    assert.deepEqual(engine.dispatched[1], engine.dispatched[0])
+    assert.equal(engine.messages.length, 1)
+    assert.equal(flow.readDraft(), '')
+    assert.deepEqual(flow.readComments(), [])
+  } finally {
+    close()
+  }
+  connectTransport(engine)
+  const restored = await composerFor(engine, context)
+  try {
+    assert.equal(restored.flow.readDraft(), undefined)
+    assert.deepEqual(restored.flow.readComments(), [])
+  } finally {
+    restored.close()
+  }
+})
+
 test('a comment-only Queue survives a lost reply and reload as one exact editable message', async (t) => {
   const values = keepStorage(t)
   const engine = startEngine({ sessions: [session] })

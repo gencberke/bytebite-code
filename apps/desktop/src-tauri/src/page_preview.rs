@@ -8,8 +8,11 @@
 //! authorizes app commands, to every frame, and Tauri treats a registered scheme as local. On
 //! Linux the isolation has not been exercised.
 
-use bytebite_code_contracts::{PagePreview, ReadWorkspaceFileRequest, WorkspaceFileContent};
+use bytebite_code_contracts::PagePreview;
+#[cfg(target_os = "macos")]
+use bytebite_code_contracts::{ReadWorkspaceFileRequest, WorkspaceFileContent};
 use bytebite_code_engine::Engine;
+#[cfg(target_os = "macos")]
 use std::{
     collections::VecDeque,
     sync::{
@@ -18,6 +21,8 @@ use std::{
     },
 };
 use tauri::State;
+
+pub(crate) const ENABLED: bool = cfg!(target_os = "macos");
 
 #[cfg(target_os = "macos")]
 const SCHEME: &str = "page-preview";
@@ -29,21 +34,26 @@ const POLICY: &str = "sandbox allow-scripts; default-src 'none'; script-src 'uns
     base-uri 'none'; form-action 'none'";
 
 /// Keys pressed in the frame stay in it, so the page reports an Escape it did not use itself.
+#[cfg(target_os = "macos")]
 const ESCAPE: &str = "<script>addEventListener('keydown',(event)=>{\
     if(event.key==='Escape'&&!event.defaultPrevented)parent.postMessage('page-preview:escape','*')\
     })</script>";
 
 /// Pages wait here only between their read and their frame's request.
-const WAITING: usize = 8;
+#[cfg(target_os = "macos")]
+const WAITING: usize = 32;
 
 /// Each page is handed out once.
 #[derive(Default)]
 pub(crate) struct PagePreviews {
     /// The webview confirmed that it opens no connections outside the content policy.
+    #[cfg(target_os = "macos")]
     sealed: AtomicBool,
+    #[cfg(target_os = "macos")]
     offered: Mutex<VecDeque<(String, String)>>,
 }
 
+#[cfg(target_os = "macos")]
 impl PagePreviews {
     fn offer(&self, page: String) -> String {
         let token = uuid::Uuid::new_v4().to_string();
@@ -56,7 +66,6 @@ impl PagePreviews {
         token
     }
 
-    #[cfg(target_os = "macos")]
     fn take(&self, token: &str) -> Option<String> {
         let mut offered = self.offered.lock().expect("page preview lock");
         let index = offered.iter().position(|(expected, _)| expected == token)?;
@@ -86,7 +95,7 @@ pub(crate) fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
             Some(page) => response.body(page.into_bytes()),
             None => response
                 .status(http::StatusCode::NOT_FOUND)
-                .body(Vec::new()),
+                .body(b"<script>parent.postMessage('page-preview:expired', '*')</script>".to_vec()),
         }
         .expect("static response headers")
     })
@@ -147,6 +156,7 @@ pub(crate) fn seal(window: &tauri::WebviewWindow) {
     });
 }
 
+#[cfg(target_os = "macos")]
 fn names_page(path: &str) -> bool {
     std::path::Path::new(path)
         .extension()
@@ -161,38 +171,61 @@ pub(crate) async fn open_page_preview(
     session_id: String,
     path: String,
 ) -> Result<PagePreview, String> {
-    if !previews.sealed.load(Ordering::Relaxed) || !names_page(&path) {
-        return Ok(PagePreview::Unavailable);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (engine, previews, session_id, path);
+        Ok(PagePreview::Unavailable)
     }
-    let mut page = String::new();
-    let mut cursor = None;
-    loop {
-        let read = engine
-            .read_workspace_file(ReadWorkspaceFileRequest {
-                session_id: session_id.clone(),
-                path: path.clone(),
-                line: None,
-                end_line: None,
-                cursor,
-            })
-            .await;
-        match read.content {
-            WorkspaceFileContent::TextComplete {
-                text, next_cursor, ..
-            } => {
-                page.push_str(&text);
-                if next_cursor.is_none() {
-                    break;
+    #[cfg(target_os = "macos")]
+    {
+        if !previews.sealed.load(Ordering::Relaxed) || !names_page(&path) {
+            return Ok(PagePreview::Unavailable);
+        }
+        let mut page = String::new();
+        let mut cursor = None;
+        loop {
+            let read = engine
+                .read_workspace_file(ReadWorkspaceFileRequest {
+                    session_id: session_id.clone(),
+                    path: path.clone(),
+                    line: None,
+                    end_line: None,
+                    cursor,
+                })
+                .await;
+            match read.content {
+                WorkspaceFileContent::TextComplete {
+                    text, next_cursor, ..
+                } => {
+                    page.push_str(&text);
+                    if next_cursor.is_none() {
+                        break;
+                    }
+                    cursor = next_cursor;
                 }
-                cursor = next_cursor;
+                WorkspaceFileContent::TextWindow { .. } => return Ok(PagePreview::TooLarge),
+                WorkspaceFileContent::Missing => return Ok(PagePreview::Missing),
+                _ => return Ok(PagePreview::Unavailable),
             }
-            WorkspaceFileContent::TextWindow { .. } => return Ok(PagePreview::TooLarge),
-            WorkspaceFileContent::Missing => return Ok(PagePreview::Missing),
-            _ => return Ok(PagePreview::Unavailable),
+        }
+        page.push_str(ESCAPE);
+        Ok(PagePreview::Ready {
+            url: format!("page-preview://localhost/{}", previews.offer(page)),
+        })
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::PagePreviews;
+
+    #[test]
+    fn a_reply_can_offer_32_pages_before_the_first_fetch() {
+        let previews = PagePreviews::default();
+        let tokens: Vec<_> = (0..32).map(|i| previews.offer(i.to_string())).collect();
+        for (i, token) in tokens.iter().enumerate() {
+            assert_eq!(previews.take(token), Some(i.to_string()));
+            assert_eq!(previews.take(token), None);
         }
     }
-    page.push_str(ESCAPE);
-    Ok(PagePreview::Ready {
-        url: format!("page-preview://localhost/{}", previews.offer(page)),
-    })
 }

@@ -102,12 +102,21 @@ export function useSidePanel(
   }
 }
 
-/** Remember only files visited in this Session. A preview can disappear without being opened. */
-export function useRecentFiles(session: string, path?: string) {
-  const recent = useRef<{ session: string; paths: string[] }>({ session, paths: [] })
+const visited = new Map<string, Map<string, boolean>>()
+
+/** Keep opened files across panel remounts, excluding temporary previews. */
+export function useRecentFiles(session: string, file?: FileTabTarget) {
+  const path = file?.path
+  const deleted = !!file?.deleted
   useEffect(() => {
-    const paths = recent.current.session === session ? recent.current.paths : []
-    recent.current = { session, paths: path ? [path, ...paths.filter((item) => item !== path)].slice(0, 10) : paths }
-  }, [session, path])
-  return recent.current.session === session ? recent.current.paths : []
+    if (!path) return
+    const recent = new Map(visited.get(session))
+    recent.delete(path)
+    recent.set(path, deleted)
+    if (recent.size > 10) recent.delete(recent.keys().next().value!)
+    visited.delete(session)
+    visited.set(session, recent)
+    if (visited.size > 50) visited.delete(visited.keys().next().value!)
+  }, [session, path, deleted])
+  return Array.from(visited.get(session)?.entries() ?? []).reverse()
 }

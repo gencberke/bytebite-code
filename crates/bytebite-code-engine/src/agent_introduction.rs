@@ -24,12 +24,8 @@ const FORMAT: &str = " Prefer text or a table. Only when changing inputs or view
     label with input type=range name/min/max/value, output or meter data-expr (names, + - * /, min, max). \
     No JS, CSS or URLs. No decorative or duplicate visuals.";
 // The desktop host opens linked pages only where its webview isolates them (visual-replies spec).
-const PAGES: &str = if cfg!(target_os = "macos") {
-    " For a mockup or full page, link one self-contained workspace .html (under 1 MB, no network) \
-    alone in a paragraph; it runs in the chat."
-} else {
-    ""
-};
+const PAGES: &str = " For a mockup or full page, link one self-contained workspace .html (under 1 MB, no network) \
+    alone in a paragraph; it runs in the chat.";
 const HONEST: &str = " Say when the chat cannot show something and embed a screenshot you have.";
 const DETAILS: &str = "Keep one step active. Update the list immediately on changes and before your \
     final reply. Leave blocked steps open. Skip simple requests.";
@@ -54,7 +50,8 @@ pub(super) fn introduction(state: &State, session_id: &str) -> String {
     let (hint, format, pages) = if delegated {
         ("", "", String::new())
     } else {
-        (VISUALS, FORMAT, format!("{PAGES}{HONEST}"))
+        let pages = if state.page_previews { PAGES } else { "" };
+        (VISUALS, FORMAT, format!("{pages}{HONEST}"))
     };
     format!("{PROGRESS} {role} {IMAGES}{hint}\n{DETAILS} {context}{format}{pages}")
 }

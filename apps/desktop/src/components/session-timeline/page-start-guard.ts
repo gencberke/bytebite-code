@@ -26,14 +26,21 @@ function save() {
   }
 }
 
-export const stoppedTheApp = (path: string) => suspects.has(path)
+export const stoppedTheApp = (id: string, path: string) => suspects.has(id) || suspects.has(path)
+
+export function clearStarting(id: string) {
+  if (!suspects.has(id) && starting.delete(id)) save()
+}
 
 export function pageStarting(path: string) {
   starting.add(path)
   save()
 }
 
-export function pageStarted(path: string) {
+export function pageStarted(id: string, path: string) {
+  suspects.delete(id)
+  const removedId = starting.delete(id)
   suspects.delete(path)
-  if (starting.delete(path)) save()
+  const removedPath = starting.delete(path)
+  if (removedId || removedPath) save()
 }

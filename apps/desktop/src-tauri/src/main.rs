@@ -711,6 +711,7 @@ fn main() {
                     error,
                 ),
             };
+            engine.set_page_previews(page_preview::ENABLED)?;
             // Bound before provider checks or any message can open an attachment.
             app.manage(agent_endpoint::AgentEndpointHost::start(
                 &engine,

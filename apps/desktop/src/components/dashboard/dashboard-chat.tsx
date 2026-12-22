@@ -31,7 +31,7 @@ export function DashboardChat({ view, actions, project }: Props) {
       : ['What needs my attention?', 'What changed recently?', 'Which sessions are blocked?']
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight
-  }, [last, note])
+  }, [last, note, view.layout, view.focusProject])
   const undo = view.undo && (
     <Button size="xs" variant="ghost" onClick={actions.undo}>
       {view.undo}

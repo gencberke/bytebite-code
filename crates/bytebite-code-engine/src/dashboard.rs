@@ -41,6 +41,25 @@ impl Drop for Slot {
     }
 }
 
+// Strict providers only support a subset of JSON Schema. Bound their parsed output here.
+fn bound_reply(reply: &mut DashboardReply) {
+    fn truncate(text: &mut String, limit: usize) {
+        if let Some((end, _)) = text.char_indices().nth(limit) {
+            text.truncate(end);
+        }
+    }
+    truncate(&mut reply.answer, 24_000);
+    truncate(&mut reply.draft, 16_000);
+    reply.recaps.truncate(16);
+    for recap in &mut reply.recaps {
+        truncate(&mut recap.text, 8_000);
+    }
+    reply.suggestions.truncate(8);
+    for suggestion in &mut reply.suggestions {
+        truncate(suggestion, 300);
+    }
+}
+
 fn context_too_large(input: &str) -> bool {
     // JavaScript measures UTF-16 units. Each takes at most three UTF-8 bytes.
     const LIMIT: usize = 96 * 1024;
@@ -167,7 +186,7 @@ impl Engine {
                     query.input
                 )
             };
-            let (reply, next) = provider
+            let (mut reply, next) = provider
                 .dashboard(
                     TitleRequest {
                         workspace: workspace.0.clone(),
@@ -180,6 +199,7 @@ impl Engine {
                     conversation.as_deref(),
                 )
                 .await?;
+            bound_reply(&mut reply);
             if let Some(conversation) = next
                 && asking
                 && !reply.answer.trim().is_empty()
@@ -208,6 +228,29 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dashboard_reply_limits_keep_complete_unicode_characters() {
+        let mut reply = DashboardReply {
+            answer: "😀".repeat(24_001),
+            draft: "界".repeat(16_001),
+            recaps: vec![
+                bytebite_code_contracts::ProjectRecap {
+                    project_id: "project".into(),
+                    text: "é".repeat(8_001),
+                };
+                17
+            ],
+            suggestions: vec!["😀".repeat(301); 9],
+            used_notes: vec![],
+        };
+        bound_reply(&mut reply);
+        assert_eq!(reply.answer, "😀".repeat(24_000));
+        assert_eq!(reply.draft, "界".repeat(16_000));
+        assert_eq!(reply.recaps.len(), 16);
+        assert_eq!(reply.recaps[15].text, "é".repeat(8_000));
+        assert_eq!(reply.suggestions, vec!["😀".repeat(300); 8]);
+    }
 
     #[test]
     fn dashboard_context_uses_the_composers_utf16_budget() {

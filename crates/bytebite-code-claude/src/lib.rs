@@ -1206,7 +1206,10 @@ async fn read_turn(
                 busy = true;
             }
         }
-        _ => attached.steers.abandon(),
+        _ => {
+            attached.runtime.tasks.limited = false;
+            attached.steers.abandon();
+        }
     }
     attached.runtime.set_busy(busy);
     result
@@ -1562,8 +1565,8 @@ async fn read_turn_frames(
                     // idle read and its receipt of a follow-up prompt.
                     let preceding_wake = (init_may_be_wake
                         || (!autonomous && !saw_init && rt.tasks.has_wake_candidate()))
-                        && ((prompt_result::task_notification(&frame)
-                            && frame["num_turns"].as_u64().is_some_and(|count| count > 0))
+                        && prompt_result::task_notification(&frame)
+                        && (frame["num_turns"].as_u64().is_some_and(|count| count > 0)
                             || (rt.tasks.limited
                                 && init_may_be_wake
                                 && prompt_result::empty_notification(&frame)))
@@ -1821,9 +1824,10 @@ async fn read_turn_frames(
                         continue;
                     }
                     if saw_init {
-                        if !permit_user_init {
-                            return Err("Claude sent duplicate initialization".into());
-                        }
+                        rt.tasks.accept_user_init_after_wake(
+                            permit_user_init,
+                            init_may_be_wake && !autonomous,
+                        )?;
                         for reference in seen.drain() {
                             let _ = events.send(ProviderEvent::RequestExpired { reference });
                         }

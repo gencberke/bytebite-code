@@ -380,3 +380,66 @@ test('repeated deletion cannot hit a neighbor and each note has its own undo win
   assert.deepEqual(restored.view.read().notes, ['second', 'third'])
   assert.equal(restored.view.read().undo, undefined)
 })
+
+test('Dashboard callbacks stay stable while typing and use the latest selection and projects', async () => {
+  const { flow, controller, requests } = setup()
+  const calls: ReturnType<typeof useDashboardRefresh>[] = []
+  const opened: string[] = []
+  function Screen({ name }: { name: string }) {
+    const state = useSyncExternalStore(flow.view.subscribe, flow.view.read)
+    const actions = useDashboardRefresh(
+      controller as unknown as SessionController,
+      flow,
+      state,
+      selection,
+      [project(name)],
+      false,
+      (id) => opened.push(name + id)
+    )
+    React.useLayoutEffect(() => {
+      calls.push(actions)
+    })
+    return null
+  }
+  const root = createRoot(document.body.appendChild(document.createElement('div')))
+  try {
+    await act(async () => root.render(<Screen name="old" />))
+    const first = calls.at(-1)!
+    await act(async () => flow.update({ prompt: 'typing' }))
+    assert.equal(first.open, calls.at(-1)!.open)
+    assert.equal(first.refresh, calls.at(-1)!.refresh)
+    await act(async () => root.render(<Screen name="new" />))
+    first.open('1')
+    assert.deepEqual(opened, ['new1'])
+    await act(async () => first.refresh())
+    assert.equal(JSON.parse(requests.at(-1)!.input).projects[0].name, 'new')
+  } finally {
+    await act(async () => root.unmount())
+  }
+})
+
+test('oversized model output is bounded across reload and Ask budgets escaped project context', async () => {
+  const { flow, source, reload, requests } = setup()
+  const text = 'x'.repeat(120000)
+  const p = project('visible', Date.now() - 7 * 86400000 - 1)
+  source.request = async (query) => {
+    requests.push(query)
+    return { ...reply, recaps: [{ projectId: p.projectId, text }], suggestions: [text], answer: text, draft: text }
+  }
+  await flow.refresh(selection, [p])
+  const saved = reload().view.read()
+  assert.equal(saved.recaps.visible?.text.length, 8000)
+  assert.equal(saved.suggestions[0]?.length, 300)
+  flow.setFocus(p.projectId)
+  await flow.ask(selection, 'What changed?', [p], { recent: [p] })
+  assert.equal(JSON.parse(requests[1]!.input).reading.recap.length, 8000)
+  assert.equal(flow.view.read().turns[0]?.answer.length, 24000)
+  const large = { ...p, sessions: [...p.sessions, { ...p.sessions[0]!, preview: '\u0001'.repeat(20000) }] }
+  await flow.ask(selection, 'What next?', [large], { recent: [large] })
+  const input = requests[2]!.input
+  assert.ok(input.length <= 96 * 1024)
+  assert.deepEqual(JSON.parse(input).projects, [p])
+  flow.update({ prompt: 'Draft this', target: 'chosen' })
+  await flow.write(selection, false)
+  assert.equal(flow.view.read().draft.length, 16000)
+})

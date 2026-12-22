@@ -465,6 +465,20 @@ test('the Session panel, conversation file links, and workspace images work thro
     )
     await click(button('Collapse all folders'))
     assert.equal(maybe('[data-row-id="nested/note.md"]'), null)
+    await click(button('New tab'))
+    const fileQuery = document.querySelector<HTMLInputElement>('input[aria-label="Search files"]')!
+    const searchFor = (query: string) =>
+      interact(() => {
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(fileQuery, query)
+        fileQuery.dispatchEvent(new window.Event('input', { bubbles: true }))
+      })
+    await searchFor('NESTED\\note.md')
+    assert.match(find('[data-slot="panel-open-page"]').textContent ?? '', /nested\/note.md/)
+    await searchFor('deleted.txt')
+    await key(fileQuery, 'Enter')
+    assert.equal(active(), 'file:deleted.txt')
+    assert.match(find('[data-slot="file-viewer"]').textContent ?? '', /Deleted from the workspace/)
+    await click(tab('files'))
     await click(row('deleted.txt'))
     assert.match(find('[data-slot="file-viewer"]').textContent ?? '', /Deleted from the workspace/)
     await click(tab('files'))
@@ -653,6 +667,23 @@ test('the Session panel, conversation file links, and workspace images work thro
     await click(button('New tab'))
     await click(find('[data-slot="panel-open-page"] li:nth-child(3) button'))
     assert.equal(active(), 'subagents')
+
+    // missing.txt was closed in b and is absent from both the tree and Changes.
+    const searchMissing = async () => {
+      await click(button('New tab'))
+      const input = document.querySelector<HTMLInputElement>('input[aria-label="Search files"]')!
+      await interact(() => {
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(input, 'missing.txt')
+        input.dispatchEvent(new window.Event('input', { bubbles: true }))
+      })
+      return find('[data-slot="panel-open-page"]').textContent ?? ''
+    }
+    assert.doesNotMatch(await searchMissing(), /missing\.txt/)
+    await act(async () => {
+      await app.controller.select('b')
+      await settle()
+    })
+    assert.match(await searchMissing(), /missing\.txt/)
   } finally {
     await act(async () => root.unmount())
     app.close()

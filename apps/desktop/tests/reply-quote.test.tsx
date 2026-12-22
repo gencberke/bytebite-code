@@ -27,6 +27,7 @@ test('Quote follows the passage across file links and reply padding and stays on
     'requestAnimationFrame',
     'cancelAnimationFrame',
     'Document',
+    'DocumentFragment',
     'HTMLInputElement',
     'NodeFilter',
     'DOMRect',
@@ -83,6 +84,12 @@ test('Quote follows the passage across file links and reply padding and stays on
       const editor = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Quote comment"]')!
       assert.equal(document.querySelector('blockquote')?.textContent, 'See file.ts')
       assert.ok(editor)
+      await React.act(async () => {
+        editor.dispatchEvent(
+          new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, isComposing: true })
+        )
+      })
+      assert.ok(editor.isConnected)
       if (target === link) {
         await React.act(async () => {
           Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!.call(
@@ -106,6 +113,28 @@ test('Quote follows the passage across file links and reply padding and stays on
     selection.selectAllChildren(document.body)
     await release(article)
     assert.equal(quote(), null)
+    const { ReviewCommentPills } = await import('../src/components/composer/review-comment-pills')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const entry = { quote: 'long passage '.repeat(100), comment: '' }
+    const pills = (editQuote?: () => boolean) =>
+      React.act(async () =>
+        root.render(
+          <TooltipProvider>
+            <ReviewCommentPills comments={[entry]} editQuote={editQuote} />
+          </TooltipProvider>
+        )
+      )
+    await pills(() => true)
+    const pill = () => document.querySelector<HTMLButtonElement>('main li button')!
+    assert.ok(pill().getAttribute('aria-label')!.length < 110)
+    await React.act(async () => pill().click())
+    assert.ok(document.querySelector('textarea[aria-label="Quote comment"]'))
+    await pills()
+    await pills(() => true)
+    assert.ok(!document.querySelector('textarea[aria-label="Quote comment"]'))
+    await pills()
+    await React.act(async () => pill().click())
+    assert.ok(document.querySelector('[role="dialog"]')?.textContent?.includes(entry.quote))
   } finally {
     await React.act(async () => root.unmount())
     window.close()

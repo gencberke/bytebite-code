@@ -55,7 +55,7 @@ test('a linked page runs isolated in the reply, expands in place and is released
   const React = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { ChatMarkdown } = await import('../src/components/session-timeline/chat-markdown')
-  const { OpenPageContext } = await import('../src/components/session-timeline/chat-page')
+  const { OpenPageContext, PageScopeContext } = await import('../src/components/session-timeline/chat-page')
   const { OpenFileContext } = await import('../src/components/session-timeline/file-reference')
   const { TooltipProvider } = await import('../src/components/ui/tooltip')
   const main = document.querySelector('main')!
@@ -72,13 +72,15 @@ test('a linked page runs isolated in the reply, expands in place and is released
   const reads: { path: string; answer(page: OpenedPage): void }[] = []
   const sources: string[] = []
   const read = (path: string) => new Promise<OpenedPage>((answer) => reads.push({ path, answer }))
-  const render = (text: string, { enhance = true, isolates = true } = {}) =>
+  const render = (text: string, { enhance = true, isolates = true, scope = '' } = {}) =>
     React.act(async () =>
       root.render(
         <TooltipProvider>
           <OpenPageContext.Provider value={isolates ? read : undefined}>
             <OpenFileContext.Provider value={{ destination: 'side-panel', open: ({ path }) => sources.push(path) }}>
-              <ChatMarkdown text={text} enhance={enhance} />
+              <PageScopeContext.Provider value={scope}>
+                <ChatMarkdown text={text} enhance={enhance} />
+              </PageScopeContext.Provider>
             </OpenFileContext.Provider>
           </OpenPageContext.Provider>
         </TooltipProvider>
@@ -126,6 +128,7 @@ test('a linked page runs isolated in the reply, expands in place and is released
   const running = frame()
   await press('Open out/my page.html in a larger view')
   assert.ok(card()!.querySelector('dialog[open]') && frame() === running)
+  assert.ok(card()!.querySelector('[role="dialog"][aria-modal="true"][data-slot="dialog-content"]'))
   await near(false)
   assert.ok(frame() === running, 'an expanded page is in view wherever its reply is')
   const escape = (source: unknown) =>
@@ -146,8 +149,25 @@ test('a linked page runs isolated in the reply, expands in place and is released
   await near(true)
   await answer({ kind: 'missing' })
   assert.equal(card()!.querySelector('[role="status"]')!.textContent, 'File not found')
+  await near(false)
+  await near(true)
+  assert.equal(reads.length, 2)
   await press('Retry my page.html')
   assert.equal(reads.length, 3)
+
+  await answer({ kind: 'ready', url: 'page-preview://localhost/retry' })
+  const expire = (source: unknown) =>
+    React.act(async () => {
+      window.dispatchEvent(
+        new window.MessageEvent('message', { data: 'page-preview:expired', source: source as typeof window })
+      )
+    })
+  await expire(window)
+  assert.ok(frame())
+  await expire(frame()!.contentWindow)
+  assert.ok(!frame())
+  assert.equal(card()!.querySelector('[role="status"]')!.textContent, 'Preview unavailable')
+  await press('Retry my page.html')
 
   // Leaving the reply before the read ends opens nothing.
   await render('Next reply')
@@ -157,7 +177,21 @@ test('a linked page runs isolated in the reply, expands in place and is released
   // A page that was starting when the app last stopped waits for the reader.
   await render('[Froze](out/froze.html)')
   await near(true)
-  assert.equal(reads.length, 3)
+  assert.equal(reads.length, 4)
   await press('Run froze.html')
   assert.equal(reads.at(-1)!.path, 'out/froze.html')
+  await near(false)
+  assert.equal(starting(), '["out/froze.html"]')
+  await near(true)
+  await answer({ kind: 'ready', url: 'page-preview://localhost/froze' })
+  await render('Next reply')
+  assert.equal(starting(), '["out/froze.html"]')
+
+  await render('[Froze](out/froze.html)', { scope: 'a' })
+  await near(true)
+  await press('Run froze.html')
+  await answer({ kind: 'ready', url: 'page-preview://localhost/scoped' })
+  assert.deepEqual(JSON.parse(starting()!), ['out/froze.html', JSON.stringify(['a', 'out/froze.html'])])
+  await render('Next reply')
+  assert.equal(starting(), '["out/froze.html"]')
 })

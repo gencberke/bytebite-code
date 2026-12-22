@@ -1,4 +1,4 @@
-import { DashboardPreferences } from './dashboard-screen'
+import { DashboardPreferences } from './dashboard-preferences'
 import { useCallback, useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
 import { SettingsPage } from '@/components/settings/settings-page'
