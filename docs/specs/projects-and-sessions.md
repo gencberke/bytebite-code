@@ -196,7 +196,7 @@ its Project, pinned and unread. Changes to any of these arrive as live updates.
 - Drag a Session row or Activity card to the tab strip to open it at the insertion mark. An existing tab moves there and becomes current. Apply the change only after selection succeeds. Dragging a tab itself only reorders it. Escape or dropping outside the strip cancels. Neither gesture changes sidebar order. Clicking the current, read, loaded Session preserves its reading position.
 - Session tabs: the window bar shows open Sessions as tabs, each with its provider's mark, title and the Session's state as its sidebar row shows it, and the New session draft as one tab at most. Selecting a Session anywhere (sidebar, ⌘↑/⌘↓, the draft's first message) shows it in its open tab, otherwise in place of the current tab; + opens the draft in a new tab beside the current one. Closing the current tab selects the tab that takes its place, else the one before it; closing the last tab leaves the draft's tab, which has no close button while it is alone. ⌘T is + and ⌘W closes the current tab. With one tab open ⌘W is left to the system, which closes the window. A deleted Session's tab goes away. Tabs are view state of the window: nothing is stored, and a relaunch opens with the selected Session in one tab.
 - Side panel (after T3 Code's right panel): each Session keeps its own tabbed side panel, open or closed, holding Changes, Files, Subagents, opened file tabs and a New tab page (see [workspace files](workspace-files.md#side-panel) and [session delegation](session-delegation.md)). The window bar's side panel button opens or closes the selected Session's panel, reopening on its last active tab. ⌘⇧D shows Changes, or closes the panel when it already shows Changes. As in T3 Code the panels survive a restart (owner choice 2026-11-20): they are kept in the settings store's `sidePanels` key ([Settings storage](settings-storage.md#defined-keys)), and a deleted Session's panel is dropped, including one deleted while the app was closed, while an archived Session keeps its panel.
-- New session: the Project picker, opened from the place named in the headline (GEN-290), lists existing Projects, "Without a project" and "Add project…". A new draft defaults to "Without a project". The app allocates the workspace on first send. The Session then shows its saved workspace above the conversation. Earlier projectless Sessions keep their folders in Recents and can continue there. To start new work in an existing folder, add it as a Project. A "+" on each group header starts a draft in that Project.
+- New session: the Project picker, opened from the place named in the headline (GEN-290), lists existing Projects, "Without a project" and "Add project…". An empty new draft targets the last Project chosen or opened on this device, including after relaunch. A missing Project falls back to “Without a project”. Recents has a dedicated + for a projectless draft. An existing draft keeps its destination when returning from a Session. The app allocates the workspace on first send. The Session then shows its saved workspace above the conversation. Earlier projectless Sessions keep their folders in Recents and can continue there. To start new work in an existing folder, add it as a Project. A "+" on each group header starts a draft in that Project.
 - A Session without a Project offers "Make this folder a project".
 - New session checks the provider automatically for the selected target. Setup
   errors offer a retry in the launch view. Settings › Providers contains the
@@ -221,10 +221,22 @@ Headless: a repeated command id for each new command kind returns its receipt
 without a second change, and concurrent pin and move commands leave a consistent
 order.
 
+## New session preferences
+
+Under the composer, save the selected provider instance and model as the
+Project default, replace it or clear it. Resolve by Project id, including
+after a rename. Without a default, use ordinary model memory. Never change
+an existing Session’s provider. Effort stays under provider model memory.
+
+Plain Tab inserts four spaces at the caret. A completion menu takes priority.
+Shift+Tab goes back. In an idle composer Escape then Tab moves forward.
+After Stop settles as interrupted, **Edit stopped message** restores the
+complete opening text when available in the preview and the draft is empty.
+The next Send creates a follow-up and preserves earlier work and history.
+
 ## Differences from the reference
 
-No tags (owner answer 17). No project scripts, defaults or icons (X20's
-project-defaults part is Later). Project order is manual only. Sessions without
+No tags (owner answer 17). No project scripts or icons. Project order is manual only. Sessions without
 a Project are first-class and can be promoted.
 
 ## Open questions
