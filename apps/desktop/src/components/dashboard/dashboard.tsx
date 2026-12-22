@@ -231,7 +231,7 @@ const Recaps = memo(
     a.view.busy === b.view.busy &&
     sameRows(a.view.cards, b.view.cards)
 )
-const Sessions = memo(
+export const DashboardSessions = memo(
   function Sessions({ view, actions }: Props) {
     const [filter, setFilter] = useState<(typeof filters)[number]>('All')
     const [limit, setLimit] = useState(50)
@@ -313,7 +313,7 @@ export function Dashboard(props: Props) {
             props.view.focusProject !== undefined && 'hidden'
           )}
         >
-          <Sessions {...props} />
+          <DashboardSessions {...props} />
           <DashboardUsage
             usage={props.view.usage}
             history={props.view.history}

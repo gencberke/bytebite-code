@@ -142,10 +142,6 @@
   --color-editor-surface: var(--editor-surface);
   --color-floating-surface: var(--floating-surface);
   --color-dialog-surface: var(--dialog-surface);
-  --color-usage-antigravity: var(--usage-antigravity);
-  --color-usage-claude: var(--usage-claude);
-  --color-usage-codex: var(--usage-codex);
-  --color-usage-opencode: var(--usage-opencode);
   --color-agent-question: var(--agent-question);
   --color-agent-working: var(--agent-working);
   --color-agent-question-text: var(--agent-question-text);
@@ -310,11 +306,6 @@
   --elevation-floating:
     0 0 0 1px rgb(0 0 0 / 0.02), 0 2px 6px -1px rgb(0 0 0 / 0.06), 0 14px 36px -6px rgb(0 0 0 / 0.16);
   --ai-action-accent: var(--color-violet-500);
-  /* Dashboard legend and day stacks share a provider key independent of sort order. */
-  --usage-antigravity: oklch(53% 0.15 278);
-  --usage-claude: oklch(55% 0.14 43);
-  --usage-codex: oklch(49% 0.09 178);
-  --usage-opencode: oklch(43% 0.015 255);
   --agent-question: var(--color-orange-600);
   /* Darker than yellow-500 so the working mark keeps 3:1 on light surfaces. */
   --agent-working: color-mix(in oklch, var(--color-yellow-600) 60%, var(--color-yellow-700));
@@ -407,10 +398,6 @@
   --elevation-floating:
     0 0 0 1px rgb(0 0 0 / 0.4), 0 4px 10px -2px rgb(0 0 0 / 0.35), 0 12px 32px -12px rgb(0 0 0 / 0.45);
   --ai-action-accent: var(--color-violet-400);
-  --usage-antigravity: oklch(75% 0.12 278);
-  --usage-claude: oklch(76% 0.12 43);
-  --usage-codex: oklch(74% 0.105 178);
-  --usage-opencode: oklch(87% 0.012 255);
   --agent-question: var(--color-orange-500);
   --agent-working: var(--color-yellow-500);
   --agent-question-text: var(--color-orange-300);

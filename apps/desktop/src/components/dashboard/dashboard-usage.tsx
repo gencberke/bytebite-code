@@ -2,20 +2,12 @@ import { memo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import type { ProviderMarkId } from '@/components/session-list/session-list-view'
 import { cn } from '@/lib/class-names'
 import { CRITICAL_LEFT, useUsageLimits } from '@/components/usage/usage-limit-cards'
 import { percent } from '@/components/usage/usage-limits-wording'
 import { formatTokens, formatUsd, bucketLabel, formatMetric, unpricedLabel } from '@/components/usage/usage-wording'
 import type { UsageMetric } from '@/components/usage/usage-page-view'
 import type { DashboardView } from './dashboard-view'
-
-const series: Record<ProviderMarkId, string> = {
-  antigravity: 'text-usage-antigravity',
-  claude: 'text-usage-claude',
-  codex: 'text-usage-codex',
-  opencode: 'text-usage-opencode'
-}
 
 export const DashboardUsage = memo(function DashboardUsage({
   usage: limits,
@@ -53,7 +45,7 @@ export const DashboardUsage = memo(function DashboardUsage({
           {usage.providers.map(({ provider, windows, unavailable }) => (
             <div key={provider.name} className="contents">
               <span className="flex items-center gap-2 text-row text-foreground">
-                <ProviderMark provider={provider} className={provider.mark && series[provider.mark]} />
+                <ProviderMark provider={provider} />
                 {provider.name}
               </span>
               {columns.map((c) => {
@@ -168,22 +160,12 @@ export const DashboardUsage = memo(function DashboardUsage({
                     >
                       <span className="relative min-h-12 flex-1">
                         <span
-                          className="absolute inset-x-0 bottom-0 flex flex-col-reverse overflow-hidden rounded-t-xs"
-                          style={{ height: (max ? (100 * value) / max : 0) + '%' }}
-                        >
-                          {shares.map(({ provider, part }) =>
-                            part ? (
-                              <span
-                                key={provider.name}
-                                className={cn(
-                                  'bg-current/80',
-                                  provider.mark ? series[provider.mark] : 'text-muted-foreground'
-                                )}
-                                style={{ height: (100 * part) / value + '%' }}
-                              />
-                            ) : null
+                          className={cn(
+                            'absolute inset-x-0 bottom-0 rounded-t-xs',
+                            today ? 'bg-foreground' : 'bg-muted-foreground/60'
                           )}
-                        </span>
+                          style={{ height: (max ? (100 * value) / max : 0) + '%' }}
+                        />
                       </span>
                       <span className={cn(today && 'font-medium text-foreground')}>
                         {today ? 'Today' : new Date(bucket.startMs).getDate()}

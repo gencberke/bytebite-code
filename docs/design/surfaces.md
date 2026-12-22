@@ -80,9 +80,9 @@ Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberk
   link still opens the latest Session. Returning to Overview restores the
   list and chart. Use the Session card composer for a multiline question.
   Enter asks or requests a draft. Shift+Enter starts a new line.
-- The Usage chart stacks daily costs or tokens by provider. Match the series
-  to the marks in the limits list and give a numeric breakdown on hover and
-  keyboard focus. Keep normal meters neutral. Use the same critical threshold
+- Keep provider marks and daily Usage bars monochrome. Emphasize today
+  by tone and give the numeric provider breakdown on hover and keyboard
+  focus. Keep normal meters neutral. Use the same critical threshold
   as Settings (10% or less on any meter in the window).
 - Show up to three recent Project recaps across the top. Scroll horizontally
   or use the arrows to reach more. The first version uses the last seven days of

@@ -566,7 +566,11 @@ the approved preview. The model selector names the available account and
 model. The Session link names its real target. Settings → General and direct
 delivery are additions under D-90. The revised Overview, Focus and conversation
 states are provisional. Compare the full recap, layout controls, Session list
-height, color accents and persistent sidebar shortcuts in the Dashboard case.
+height, monochrome Usage chart and persistent sidebar shortcuts in the Dashboard case.
+The owner rejected provider-specific colors on 2026-12-22. Compare the
+provisional `dashboard/dashboard-directions` fixtures (balanced, priorities
+and reading, each empty and with a reply) before choosing any layout change.
+Only the balanced layout is wired to the app.
 Use the visual replies case for keyboard and resting table controls.
 
 ## Visual replies
