@@ -56,6 +56,10 @@ pub struct BackgroundTask {
     pub item_id: Option<String>,
     pub kind: BackgroundTaskKind,
     pub label: String,
+    /// Folded command name. The original label remains available for details and delivery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub short_label: Option<String>,
     #[ts(type = "number")]
     pub started_at_ms: u64,
     pub state: BackgroundTaskState,

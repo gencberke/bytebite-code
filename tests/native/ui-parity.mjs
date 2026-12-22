@@ -227,7 +227,7 @@ const regions = {
   settingsPage: '[data-slot="settings-page"]',
   center: '[data-slot="app-panel"]',
   timeline: '[data-slot="session-view"] > div:first-child',
-  childDetailHeader: '[data-slot="child-work-panel"] > div:has(> dl)',
+  childDetailHeader: '[data-slot="child-work-panel"] > div:has(dl)',
   composer: '[data-slot="composer"]',
   launchCanvas: '[data-slot="new-session"]',
   providerNotice: '[data-slot="provider-version-notice"][data-compatibility="unsupported"]',

@@ -2,9 +2,9 @@
 use super::background_task_store::{finish, live_records, native_record};
 use super::{Effect, Engine, State, history_store::HistoryStore, id, now};
 use bytebite_code_contracts::{
-    BackgroundTask, BackgroundTaskEnd, BackgroundTaskOutput, BackgroundTaskRecord,
-    BackgroundTaskState, BackgroundTasksSnapshot, CommandReceipt, EntityUpdate, HistoryReadError,
-    HistoryReadErrorCode,
+    BackgroundTask, BackgroundTaskEnd, BackgroundTaskKind, BackgroundTaskOutput,
+    BackgroundTaskRecord, BackgroundTaskState, BackgroundTasksSnapshot, CommandReceipt,
+    EntityUpdate, HistoryReadError, HistoryReadErrorCode,
 };
 use bytebite_code_provider::{
     RuntimeGeneration,
@@ -124,13 +124,20 @@ impl Engine {
                     "Session not found",
                 ));
             }
-            let tasks = match task_id {
+            let mut tasks = match task_id {
                 Some(task_id) => store
                     .background_task_record(session_id, task_id)
                     .map(|record| record.into_iter().map(|record| record.task).collect()),
                 None => store.background_task_headers(session_id, item_id),
             }
             .map_err(|_| HistoryStore::storage_error(session_id, None))?;
+            // Headers saved before compact labels still contain the original command.
+            for task in &mut tasks {
+                if task.kind == BackgroundTaskKind::Command && task.short_label.is_none() {
+                    task.short_label =
+                        bytebite_code_provider::command_title::short_label(&task.label, None);
+                }
+            }
             Ok(BackgroundTasksSnapshot {
                 epoch: state.epoch.clone(),
                 sequence: state.sequence,
@@ -849,6 +856,9 @@ fn observe(
             turn_id: item.as_ref().map(|(turn_id, _)| turn_id.clone()),
             item_id: item.map(|(_, item_id)| item_id),
             kind: described.kind,
+            short_label: (described.kind == BackgroundTaskKind::Command)
+                .then(|| bytebite_code_provider::command_title::short_label(&described.label, None))
+                .flatten(),
             label,
             started_at_ms: now() as u64,
             state: BackgroundTaskState::Running,

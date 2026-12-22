@@ -1076,6 +1076,7 @@ impl Engine {
         entry.result.clone_from(&task.result);
         entry.failure.clone_from(&task.failure);
         entry.progress = None;
+        entry.last_message = None;
         entry.ended_at_ms = task.settled_at_ms;
         item.completed = true;
         Ok(Some(EntityUpdate::ItemChanged {

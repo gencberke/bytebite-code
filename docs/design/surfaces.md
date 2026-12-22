@@ -165,9 +165,10 @@ providers' apps), with Back to the
 `Active · N` / `Done · N` list. The two-line list design under
 [GEN-319](https://linear.app/gencberke/issue/GEN-319) gives each group its
 own inset. Each row in chat and in the list pairs the agent title with elapsed time, then its state
-with a single-line excerpt from its work. The detail title wraps above the
-state, time and optional Open Session button. Model and Effort
-stay visible above the scrolling activity. An unavailable value reads "Not reported".
+with the last completed public message, the labeled brief before it speaks,
+or the settled outcome. The pinned detail title wraps above a muted model ·
+effort line, followed by state, time and optional Open Session. Missing fields
+are named in the tooltip. When neither is available the line reads "Not reported".
 Children launched together share one header
 with their counts and a stack of their marks, up to five; subagent lines
 stand a step taller than transcript lines; a child that outlives its Turn stays in view under the

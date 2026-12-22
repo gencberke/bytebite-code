@@ -1114,11 +1114,12 @@ open:
   Task"); so has the end line that opens a delivery Turn, which truncates a
   long title and keeps how the child ended in sight. A provider's own
   subagent keeps its kind. Chat and list rows share a second line with
-  the state and latest reported progress or outcome. Open Session sits
+  the state and latest completed assistant message or outcome. The live
+  preview falls back to the labeled brief. Tool activity remains available
+  to the parent agent through `task_status`. Open Session sits
   below the detail title so it can wrap at narrow panel widths.
-- **Model and effort.** The detail header shows the child's model id and the
-  effort its Session started with. Both fields stay visible while the reader
-  scrolls the child's work. An unavailable value reads "Not reported".
+- **Model and effort.** The pinned detail header uses the child provider's
+  model label and its starting effort. The tooltip identifies missing fields.
 - **After the parent's Turn** a running child stays below the folded Turn
   and counts in the Session popover's trigger. The parent's summary counts
   the tasks it delegated that still run (`running_delegated_tasks`, live

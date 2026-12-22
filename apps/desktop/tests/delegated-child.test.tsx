@@ -256,9 +256,12 @@ test('a delegated child is followed, answered and opened from its parent, never 
   assert.ok(line().querySelector('[data-slot="provider-mark"][title="Claude"]'), "the child's mark, not Codex's")
   assert.equal(line().querySelector('[data-slot="provider-mark"][title="Codex"]'), null)
 
-  // Its progress follows the child Session's latest work.
+  await act(() => changeEntry({ progress: 'Running /bin/zsh -lc pwd' }))
+  assert.match(line().textContent!, /Brief · Review the pause/)
+  await act(() => changeEntry({ lastMessage: 'The queue resumes twice.' }))
   await act(() => changeEntry({ progress: 'Reading crates/bytebite-code-queue/src/pause.rs' }))
-  assert.match(line().textContent!, /pause\.rs/, 'the line updates with the live progress')
+  assert.match(line().textContent!, /The queue resumes twice/)
+  assert.doesNotMatch(line().textContent!, /pause\.rs|zsh/)
 
   // The child waits on an approval: its parent waits, and shows the child's own Request.
   const approval: ApprovalRequest = {
@@ -328,11 +331,11 @@ test('a delegated child is followed, answered and opened from its parent, never 
   const metadata = panel().querySelector('dl')!
   assert.deepEqual(
     [...metadata.querySelectorAll('div')].map((field) => [
-      field.querySelector('dt')?.textContent,
+      field.querySelector('dt')?.textContent?.replace('·', ''),
       field.querySelector('dd')?.textContent
     ]),
     [
-      ['Model', 'claude-haiku-5-5'],
+      ['Model', 'Haiku 5.5'],
       ['Effort', 'High']
     ]
   )

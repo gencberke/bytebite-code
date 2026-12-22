@@ -372,6 +372,7 @@ pub(super) fn startup_with_registry(
             subagent.state = bytebite_code_contracts::SubagentState::Unknown;
             subagent.lost_at = Some(bytebite_code_contracts::SubagentLoss::Restart);
             subagent.progress = None;
+            subagent.last_message = None;
             item.completed = true;
             tx.execute(
                 "UPDATE paging_items SET completed=1, header=?2 WHERE id=?1",

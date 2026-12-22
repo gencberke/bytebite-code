@@ -3,7 +3,10 @@ import type { ProviderView } from '@/components/session-list/session-list-view'
 import type { BackgroundTaskView } from '@/components/session-timeline/background-task-view'
 
 /** A running or stopping task as the popover lists it; output is read in the conversation. */
-export type InspectorTaskView = Pick<BackgroundTaskView, 'id' | 'label' | 'state' | 'stopUnconfirmed' | 'elapsedLabel'>
+export type InspectorTaskView = Pick<
+  BackgroundTaskView,
+  'id' | 'label' | 'command' | 'state' | 'stopUnconfirmed' | 'elapsedLabel'
+>
 
 export type SessionInspectorView = {
   resumeCommand?: string

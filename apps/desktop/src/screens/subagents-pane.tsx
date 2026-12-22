@@ -3,6 +3,7 @@ import type { SessionHistoryState } from '@/app/session-history-state'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { SubagentsPanel, type SubagentListEntry } from '@/components/session-timeline/child-work-panel'
 import { HistoryContent } from '@/components/session-timeline/history-content'
+import type { ModelLabel } from './model-labels'
 import { SubagentNavigation, childRunning, childWorkView, delegatedChild } from './child-work-mapping'
 import { DelegatedChildActivity } from './delegated-child-activity'
 import type { DelegatedChildHistories } from '@/app/delegated-child-histories'
@@ -24,6 +25,7 @@ function markOf(provider: string) {
 export function SubagentsPane({
   history,
   provider,
+  modelLabel,
   waiting,
   selectedId: requestedId,
   onSelect,
@@ -34,6 +36,7 @@ export function SubagentsPane({
   history: SessionHistoryState
   /** The Session's provider, as the engine names it ("Claude"). */
   provider: string
+  modelLabel?: ModelLabel
   /** What each child waits on: a pending approval or question. */
   waiting: ReadonlyMap<string, 'approval' | 'answer'>
   selectedId?: string
@@ -55,7 +58,12 @@ export function SubagentsPane({
   )
   const providerName = providerDisplayName(provider)
   const list: SubagentListEntry[] = entries.flatMap((item) => {
-    const child = childWorkView(item, { waitingFor: waiting.get(item.id), task: tasks.get(item.id), providerName })
+    const child = childWorkView(item, {
+      waitingFor: waiting.get(item.id),
+      task: tasks.get(item.id),
+      providerName,
+      modelLabel
+    })
     if (!child) return []
     const delegated = delegatedChild(item)
     // Only the open child reads its work: a delegated child's from its own Session (GEN-69).

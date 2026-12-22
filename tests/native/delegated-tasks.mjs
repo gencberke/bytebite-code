@@ -255,8 +255,8 @@ export async function delegationStates(app, { shot }) {
   const metadata = panel().$('dl')
   await metadata.waitForDisplayed()
   observed.childModelAndEffort = []
-  for (const field of await metadata.$$('dt, dd')) observed.childModelAndEffort.push(await field.getText())
-  assert.deepEqual(observed.childModelAndEffort, ['Model', 'haiku', 'Effort', 'High'])
+  for (const field of await metadata.$$('dd')) observed.childModelAndEffort.push(await field.getText())
+  assert.deepEqual(observed.childModelAndEffort, ['Haiku 5.5', 'High'])
   observed.scrollAfterLine = await historyScroll(app)
   await shot(app, 'delegation-child-approval', { extraRegions })
 
@@ -299,7 +299,7 @@ export async function delegationStates(app, { shot }) {
   await shot(app, 'delegation-delivered', { extraRegions })
 
   // Open Session goes to the child, still off the sidebar.
-  await panel().$('button*=Open Session').click()
+  await panel().$('button*=Open session').click()
   await until(
     async () => (await browser.$('[data-session-id]').getAttribute('data-session-id')) === ids.child,
     'Open Session selects the child'

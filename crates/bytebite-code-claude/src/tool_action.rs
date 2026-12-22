@@ -24,14 +24,22 @@ pub(crate) fn describe(
     };
     match name {
         "Bash" => match input["command"].as_str().filter(|s| !s.trim().is_empty()) {
-            Some(command) => (
-                command.to_owned(),
-                Some(ToolAction::new(
-                    ToolActionKind::Command,
-                    command,
-                    text("description"),
-                )),
-            ),
+            Some(command) => {
+                let intent = text("description");
+                let short = if intent.is_none() {
+                    bytebite_code_provider::command_title::short_label(command, Some(workspace))
+                } else {
+                    None
+                };
+                (
+                    command.to_owned(),
+                    Some(ToolAction::new(
+                        ToolActionKind::Command,
+                        short.as_deref().unwrap_or(command),
+                        intent,
+                    )),
+                )
+            }
             None => (name.to_owned(), None),
         },
         "Read" => (name.into(), file_action(ToolActionKind::Read, "file_path")),

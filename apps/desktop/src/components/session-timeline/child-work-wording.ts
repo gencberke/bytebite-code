@@ -178,10 +178,17 @@ export const childWorkPlainLine = (text: string) =>
     .replace(/\s+/g, ' ')
     .trim()
 
+/** A resolved Claude id may name a version while the catalog lists only its alias. */
+export function childModelName(model: string) {
+  const version = /^claude-(opus|sonnet|haiku)-(\d{1,2}(?:-\d{1,2})*)(?:-\d{8})?$/i.exec(model)
+  if (version) return `${version[1]![0]!.toUpperCase()}${version[1]!.slice(1)} ${version[2]!.replaceAll('-', '.')}`
+  return model
+}
+
 /** A short excerpt of this task's work. Its full text remains in the detail. */
 export function childWorkPreview(child: ChildWorkView): string | undefined {
   const latest = childWorkSettled(child.state)
-    ? child.failure || child.result || childWorkOutcomeNote(child)
+    ? child.failure || child.result || (child.state === 'completed' ? child.progress : childWorkOutcomeNote(child))
     : child.progress
   const text = latest || (!childWorkSettled(child.state) && child.brief ? `Brief · ${child.brief}` : undefined)
   if (!text) return undefined

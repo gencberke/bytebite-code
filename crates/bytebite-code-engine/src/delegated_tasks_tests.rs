@@ -561,6 +561,7 @@ async fn a_background_continuation_never_carries_a_dropped_mode() {
         generation: "generation".into(),
         provider_id: "task".into(),
         task: BackgroundTask {
+            short_label: None,
             id: "task".into(),
             turn_id: None,
             item_id: None,

@@ -131,6 +131,7 @@ export function childWorkView(
     /** The provider task that carries it once it outlived its Turn, for Stop. */
     task?: BackgroundTask
     providerName: string
+    modelLabel?: (id: string, instance?: string) => string
   }
 ): ChildWorkView | undefined {
   const child = item.subagent
@@ -153,11 +154,11 @@ export function childWorkView(
       child.endedAtMs === undefined || state === 'ended' || state === 'unknown'
         ? undefined
         : elapsedLabel(child.startedAtMs, child.endedAtMs),
-    progress: child.progress,
+    progress: child.lastMessage,
     brief: child.brief,
     result: child.result,
     failure: child.failure,
-    model: child.model,
+    model: child.model && (context.modelLabel?.(child.model, child.providerInstance) ?? child.model),
     effortLabel: child.effort ? effortLabel(child.effort) : undefined,
     tokensLabel: child.totalTokens === undefined ? undefined : tokens(child.totalTokens),
     unreported: child.unreported.length ? { providerName: context.providerName, facts: child.unreported } : undefined

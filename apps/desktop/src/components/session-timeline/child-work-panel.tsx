@@ -5,7 +5,7 @@ import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
 import { ChildWorkDetails, ChildWorkMark, ChildWorkMeta, ChildWorkSummary } from './child-work-row'
 import type { ChildWorkView } from './child-work-view'
-import { childWorkBadge, childWorkSettled, childWorkWording } from './child-work-wording'
+import { childModelName, childWorkBadge, childWorkSettled, childWorkWording } from './child-work-wording'
 
 export type SubagentListEntry = {
   child: ChildWorkView
@@ -180,6 +180,30 @@ export function SubagentsPanel({
   )
 }
 
+function ChildSettings({ child }: { child: ChildWorkView }) {
+  const model = child.model && childModelName(child.model)
+  const effort = child.effortLabel
+  const missing = childWorkWording.notReported
+  return (
+    <dl
+      className="flex min-w-0 items-baseline gap-1.5 text-xs text-muted-foreground"
+      title={`Model · ${model ?? missing}\nEffort · ${effort ?? missing}`}
+    >
+      <div className={model || !effort ? 'min-w-0 truncate' : 'sr-only'}>
+        <dt className="sr-only">Model</dt>
+        <dd className="truncate">{model ?? missing}</dd>
+      </div>
+      <div className={effort ? 'flex min-w-0 items-baseline gap-1.5' : 'sr-only'}>
+        <dt className={model && effort ? undefined : 'sr-only'}>
+          <span className="sr-only">Effort</span>
+          {model && effort ? <span aria-hidden="true">·</span> : null}
+        </dt>
+        <dd className="truncate">{effort ?? missing}</dd>
+      </div>
+    </dl>
+  )
+}
+
 /**
  * Drilled-in detail view for one subagent inside the `Subagents` right side-panel tab (GEN-308).
  * Header: `←` back to list, the subagent's mark, title, and its state in words with its time; a
@@ -226,7 +250,7 @@ export function ChildWorkPanel({
       onClickCapture={retryDetail}
     >
       <div className="flex shrink-0 flex-col gap-2 border-b border-border px-2 py-2">
-        <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex min-w-0 items-start gap-1.5">
           {onBack ? (
             <IconButton
               ref={back}
@@ -244,14 +268,17 @@ export function ChildWorkPanel({
               <ChildWorkMark
                 state={childWorkBadge(child)}
                 providerMark={providerMark}
-                className="text-muted-foreground"
+                className="mt-1 text-muted-foreground"
               />
-              <h3
-                className="line-clamp-3 min-w-0 text-sm font-medium wrap-anywhere text-foreground"
-                title={child.title}
-              >
-                {child.title}
-              </h3>
+              <div className="min-w-0">
+                <h3
+                  className="line-clamp-3 min-w-0 text-sm font-medium wrap-anywhere text-foreground"
+                  title={child.title}
+                >
+                  {child.title}
+                </h3>
+                <ChildSettings child={child} />
+              </div>
             </>
           ) : null}
         </div>
@@ -265,18 +292,6 @@ export function ChildWorkPanel({
               </Button>
             ) : null}
           </div>
-        ) : null}
-        {child ? (
-          <dl className="flex flex-wrap gap-x-4 gap-y-1 px-1 text-xs">
-            <div className="flex min-w-0 items-baseline gap-1.5">
-              <dt className="text-muted-foreground">Model</dt>
-              <dd className="min-w-0 wrap-anywhere">{child.model ?? childWorkWording.notReported}</dd>
-            </div>
-            <div className="flex min-w-0 items-baseline gap-1.5">
-              <dt className="text-muted-foreground">Effort</dt>
-              <dd className="min-w-0 wrap-anywhere">{child.effortLabel ?? childWorkWording.notReported}</dd>
-            </div>
-          </dl>
         ) : null}
       </div>
       {/* The child's own work reads page by page as the reader scrolls, as a Turn's does. */}

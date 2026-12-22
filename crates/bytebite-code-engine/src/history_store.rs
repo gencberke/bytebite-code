@@ -1582,6 +1582,7 @@ mod tests {
                 model: None,
                 effort: None,
                 progress: None,
+                last_message: None,
                 result: Some("Found it".into()),
                 failure: None,
                 total_tokens: None,

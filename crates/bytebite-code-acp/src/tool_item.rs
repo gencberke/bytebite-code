@@ -131,8 +131,15 @@ fn project(
                 .or(raw_output.as_str())
                 .map(str::to_owned)
                 .unwrap_or_else(content_text);
-            let action = (!command.is_empty())
-                .then(|| ToolAction::new(ToolActionKind::Command, &command, None));
+            let action = (!command.is_empty()).then(|| {
+                let target =
+                    bytebite_code_provider::command_title::short_label(&command, Some(workspace));
+                ToolAction::new(
+                    ToolActionKind::Command,
+                    target.as_deref().unwrap_or(&command),
+                    None,
+                )
+            });
             (
                 ItemKind::CommandExecution,
                 String::new(),

@@ -217,7 +217,8 @@ test('a subagent is one line in its Turn and opens its own work in the Subagents
         model: 'sonnet',
         state: 'running',
         background: true,
-        progress: `Checking [main.rs](https://example.org/${'x'.repeat(250)}) ${'a'.repeat(222)}😀more`,
+        progress: 'Running /bin/zsh -lc x',
+        lastMessage: `Checking [main.rs](https://example.org/${'x'.repeat(250)}) ${'a'.repeat(222)}😀more`,
         brief: 'Investigate the reader.'
       })
     }),
@@ -331,7 +332,8 @@ test('a subagent is one line in its Turn and opens its own work in the Subagents
   assert.match(panel().textContent!, /Subagents/, 'in its Subagents tab')
   const detail = panel().querySelector('[data-slot="child-work-panel"][data-child-id="ping"]')!
   assert.ok(detail, "on that child's detail")
-  assert.match(detail.querySelector('dl')!.textContent!, /ModelsonnetEffortNot reported/)
+  assert.match(detail.querySelector('dl')!.getAttribute('title')!, /Model · sonnet\nEffort · Not reported/)
+  assert.doesNotMatch(row('ping').textContent!, /zsh/)
   assert.deepEqual(
     activityReads().map(({ args }) => args.childItemId),
     ['ping'],
@@ -504,7 +506,7 @@ test("a child's progress renders its own line, not settled Turns or the closed p
   renders.length = 0
   for (const progress of ['Reading a.rs', 'Reading b.rs']) {
     await ui.act(async () => {
-      const item = { ...running, subagent: { ...running.subagent!, progress } }
+      const item = { ...running, subagent: { ...running.subagent!, lastMessage: progress } }
       engine.items.set(turn.id, [item])
       engine.emit({ kind: 'itemChanged', sessionId: session.id, item })
       await settle()

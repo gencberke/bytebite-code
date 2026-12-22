@@ -86,7 +86,9 @@ export function BackgroundTaskRow({
           className="min-w-0 flex-1"
         >
           <span className="shrink-0">{backgroundTaskVerb(task)}</span>
-          <span className="min-w-0 truncate text-chat-foreground">{task.label}</span>
+          <span title={task.command} className="min-w-0 truncate text-chat-foreground">
+            {task.label}
+          </span>
         </DisclosureRow>
         {canStop ? (
           <IconButton

@@ -21,6 +21,7 @@ import { SessionEditorNotice } from './session-editor-notice'
 import { workspaceChangesCounts, workspaceChangesView } from './workspace-changes-mapping'
 import { childWaitingKey, childWaitingOf } from './child-work-mapping'
 import { SessionBackgroundTasks } from './session-background-tasks'
+import type { ModelLabel } from './model-labels'
 import { SubagentsPane } from './subagents-pane'
 import { HistoryContent } from '@/components/session-timeline/history-content'
 import { fileNameOf } from '@/lib/path-names'
@@ -31,10 +32,12 @@ const basename = (path: string) => fileNameOf(path) || path
 export function SidePanelPane({
   controller,
   selected,
+  modelLabelFor,
   sidePanel
 }: {
   controller: SessionController
   selected: string
+  modelLabelFor: (instance?: string) => ModelLabel
   sidePanel: ReturnType<typeof useSidePanel>
 }) {
   const draftAvailable = useSyncExternalStore(
@@ -91,6 +94,10 @@ export function SidePanelPane({
   const provider = useSyncExternalStore(
     selectedSession.subscribe,
     () => selectedSession.read().control?.summary.provider ?? ''
+  )
+  const providerInstance = useSyncExternalStore(
+    selectedSession.subscribe,
+    () => selectedSession.read().control?.summary.providerInstance
   )
   const waitingKey = useSyncExternalStore(selectedSession.subscribe, () => {
     const view = selectedSession.read()
@@ -199,6 +206,7 @@ export function SidePanelPane({
               key={selected}
               history={history}
               provider={provider}
+              modelLabel={modelLabelFor(providerInstance)}
               waiting={waiting}
               selectedId={active.childId}
               onSelect={sidePanel.showSubagent}

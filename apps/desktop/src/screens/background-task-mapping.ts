@@ -16,7 +16,8 @@ export function backgroundTaskView(task: BackgroundTask, now: number): Backgroun
   return {
     id: task.id,
     kind: task.kind,
-    label: task.label,
+    label: task.shortLabel ?? task.label,
+    command: task.shortLabel ? task.label : undefined,
     state: state.kind,
     elapsedLabel: elapsedLabel(task.startedAtMs, state.kind === 'ended' ? state.atMs : now),
     stopUnconfirmed: state.kind === 'stopping' && state.timedOut,

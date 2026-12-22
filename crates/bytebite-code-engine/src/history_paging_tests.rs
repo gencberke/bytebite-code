@@ -6865,6 +6865,7 @@ fn background_task_lookup_reads_an_ended_task_outside_the_roster() {
         let mut oldest = None;
         for index in 0..=20 {
             let task = BackgroundTask {
+                short_label: None,
                 id: format!("task-{index}"),
                 turn_id: None,
                 item_id: None,

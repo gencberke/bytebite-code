@@ -9,7 +9,11 @@ export type BackgroundTaskState = { "kind": "running" } | { "kind": "stopping", 
  */
 afterTurn?: boolean, };
 
-export type BackgroundTask = { id: string, turnId: string | null, itemId: string | null, kind: BackgroundTaskKind, label: string, startedAtMs: number, state: BackgroundTaskState, outputRevision: string, outputWhileRunning: boolean, };
+export type BackgroundTask = { id: string, turnId: string | null, itemId: string | null, kind: BackgroundTaskKind, label: string,
+/**
+ * Folded command name. The original label remains available for details and delivery.
+ */
+shortLabel?: string, startedAtMs: number, state: BackgroundTaskState, outputRevision: string, outputWhileRunning: boolean, };
 
 export type BackgroundTaskOutput = { tail: string, revision: string, droppedBytes: string, };
 
@@ -531,7 +535,11 @@ providerInstance?: string, provider?: string, state: SubagentState, title: strin
 /**
  * The reasoning effort reported for this child or requested at its launch.
  */
-effort?: string, progress?: string, result?: string, failure?: string, totalTokens?: number,
+effort?: string, progress?: string,
+/**
+ * Last completed public message for this run. Retained on success without a separate result.
+ */
+lastMessage?: string, result?: string, failure?: string, totalTokens?: number,
 /**
  * It outlived the Turn that launched it, or the provider launched it in the background.
  */

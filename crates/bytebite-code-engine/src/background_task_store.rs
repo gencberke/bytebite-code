@@ -296,6 +296,7 @@ mod tests {
                     generation: "crashed-generation".into(),
                     provider_id: id.into(),
                     task: BackgroundTask {
+                        short_label: None,
                         id: id.into(),
                         turn_id: None,
                         item_id: None,

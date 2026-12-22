@@ -273,6 +273,7 @@ fn merge(subagent: &mut Subagent, event: SubagentEvent) -> bool {
         subagent.ended_at_ms = None;
         subagent.result = None;
         subagent.progress = None;
+        subagent.last_message = None;
         subagent.failure = None;
         subagent.lost_at = None;
     }
@@ -322,6 +323,10 @@ fn merge(subagent: &mut Subagent, event: SubagentEvent) -> bool {
         subagent.state = state;
         subagent.ended_at_ms = Some(now());
         subagent.progress = None;
+        // Some providers (OpenCode) report success without a separate result.
+        if state != SubagentState::Completed || subagent.result.is_some() {
+            subagent.last_message = None;
+        }
     }
     *subagent != previous || event.reopen
 }
@@ -523,6 +528,7 @@ impl Engine {
                     model: None,
                     effort: None,
                     progress: None,
+                    last_message: None,
                     result: None,
                     failure: None,
                     total_tokens: None,
@@ -633,6 +639,7 @@ impl Engine {
                 subagent.state = SubagentState::Unknown;
                 subagent.lost_at = Some(SubagentLoss::Process);
                 subagent.progress = None;
+                subagent.last_message = None;
                 item.completed = true;
                 Some(EntityUpdate::ItemChanged {
                     session_id: session_id.into(),
@@ -650,6 +657,7 @@ impl Engine {
 fn saved_fields(subagent: &Subagent) -> Subagent {
     Subagent {
         progress: None,
+        last_message: None,
         total_tokens: None,
         ..subagent.clone()
     }
@@ -699,6 +707,7 @@ pub(super) fn settle_children(
             subagent.state = SubagentState::Unknown;
             subagent.lost_at = Some(SubagentLoss::Turn);
             subagent.progress = None;
+            subagent.last_message = None;
             subagent.ended_at_ms = Some(now());
         }
         item.completed = true;

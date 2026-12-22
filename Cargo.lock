@@ -555,7 +555,6 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
- "shlex",
  "tempfile",
  "tokio",
 ]
@@ -674,6 +673,7 @@ dependencies = [
  "chrono",
  "serde",
  "serde_json",
+ "shlex",
  "tempfile",
  "tokio",
 ]

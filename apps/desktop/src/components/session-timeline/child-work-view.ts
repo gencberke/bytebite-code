@@ -29,7 +29,7 @@ export type ChildWorkView = {
   lostAt?: 'restart' | 'process' | 'turn'
   /** Running: time since it started, ticking ("1m 4s"). Settled: how long it ran. */
   elapsedLabel?: string
-  /** The latest thing it reported doing, while it runs: "Reading src/pty/reader.ts". */
+  /** The last completed public message of the current run. */
   progress?: string
   /** The brief it was given. */
   brief?: string

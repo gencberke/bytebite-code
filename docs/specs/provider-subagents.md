@@ -307,14 +307,15 @@ governs appearance; the owner settled the flow on 2026-12-06:
   into that subagent's detail view with a `←` back button to return to the
   list. The Session popover also shows a `Subagents` entry with live counts
   that opens the `Subagents` tab. Both chat and list rows pair the title and
-  duration above the state and a preview. They show each task's latest reported
-  progress while active and its failure, result or known outcome once settled.
-  A live child with no progress may show its explicitly labeled brief. Codex
-  previews a linked child's started tool title or completed assistant message.
-  Reasoning, output and streaming deltas stay out of the preview. These excerpts come
+  duration above the state and a preview. A running child shows its last
+  completed, nonempty assistant message for this task, or the labeled brief
+  until one arrives. Tool activity, reasoning and streaming fragments never
+  replace it. A settled child shows its failure, result or known outcome.
+  A successful child with no separate result keeps its last message. These excerpts come
   from the listed child entry, including when a delegated Session has worked
-  on more than one task. The detail header names the child's model and reasoning
-  effort independently, showing "Not reported" for an unavailable field.
+  on more than one task. The pinned detail header places the child's catalog
+  name and effort under its title. Missing settings are identified in the
+  tooltip and accessible labels. If both are missing it reads "Not reported".
 - **Wiring (GEN-308):** `screens/subagent-lines.tsx` maps a Turn's children to
   lines and keeps a settled Turn's running children below its folded work;
   `screens/subagents-pane.tsx` maps the Session's children (read once for the

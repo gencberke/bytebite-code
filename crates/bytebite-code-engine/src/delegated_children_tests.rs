@@ -98,6 +98,19 @@ async fn a_childs_work_and_request_show_in_its_parent_until_one_answer() {
         .unwrap()
         .pending_requests
         .remove(0);
+    fixture.engine.ingest(
+        &child,
+        &request.turn_id,
+        ProviderEvent::TextCompleted {
+            text: "I found a duplicate retry.".into(),
+        },
+    );
+    let entry = fixture.read_entries(&parent).remove(0).subagent.unwrap();
+    assert_eq!(
+        entry.last_message.as_deref(),
+        Some("I found a duplicate retry.")
+    );
+    assert_eq!(entry.progress.as_deref(), Some("Read src/lib.rs"));
     let receipt = fixture.engine.dispatch(Command::AnswerRequest {
         command_id: id(),
         session_id: child.clone(),

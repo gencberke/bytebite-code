@@ -216,6 +216,7 @@ pub(super) fn delegated_parts(
             model: Some(started.model.clone()),
             effort: started.effort.clone(),
             progress: None,
+            last_message: None,
             result: None,
             failure: None,
             total_tokens: None,

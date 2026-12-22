@@ -7,7 +7,7 @@
 //! waiting for the user. They stay the child's Requests: answering one in
 //! either Session answers the one Request.
 use super::{Engine, State, history_canonical, subagents};
-use bytebite_code_contracts::{ChildRequests, EntityUpdate, Item, SubagentState};
+use bytebite_code_contracts::{ChildRequests, EntityUpdate, Item, ItemKind, SubagentState};
 
 /// What a committed change may show differently in a parent: a child
 /// Session whose summary changed (its open Requests) or that went, and a
@@ -15,7 +15,12 @@ use bytebite_code_contracts::{ChildRequests, EntityUpdate, Item, SubagentState};
 #[derive(Default)]
 pub(super) struct ChildChanges {
     parents: Vec<String>,
-    progress: Vec<(String, String)>,
+    previews: Vec<(String, String, Preview)>,
+}
+
+enum Preview {
+    Work(String),
+    Message(String),
 }
 
 impl ChildChanges {
@@ -35,14 +40,32 @@ impl ChildChanges {
                     .get(session_id)
                     .and_then(|session| session.summary.delegated_by.as_ref())
                     .map(|lineage| &lineage.parent_session_id),
-                // A provider child's own work inside the child is that child's, not the
-                // child Session's progress.
-                EntityUpdate::ItemChanged { session_id, item }
-                    if item.child_item_id.is_none() && state.running_tasks.of_child(session_id) =>
-                {
-                    if let Some(progress) = progress(item) {
-                        found.progress.retain(|(child, _)| child != session_id);
-                        found.progress.push((session_id.clone(), progress));
+                EntityUpdate::ItemChanged { session_id, item } => {
+                    // A provider child inside a delegated Session belongs to its own entry.
+                    // Never forward nested work or private reasoning as the delegate's reply.
+                    let owner = match &item.child_item_id {
+                        Some(entry) => Some((session_id, entry)),
+                        None => state
+                            .running_tasks
+                            .task_of_child(session_id)
+                            .map(|task| (&task.parent, &task.entry)),
+                    };
+                    if let Some((parent, entry)) = owner {
+                        let preview = if item.completed && item.kind == ItemKind::AssistantMessage {
+                            subagents::progress_line(&item.text).map(Preview::Message)
+                        } else if item.child_item_id.is_none() {
+                            item.work
+                                .as_ref()
+                                .and_then(|work| subagents::progress_line(&work.title))
+                                .map(Preview::Work)
+                        } else {
+                            None
+                        };
+                        if let Some(preview) = preview {
+                            found
+                                .previews
+                                .push((parent.clone(), entry.clone(), preview));
+                        }
                     }
                     None
                 }
@@ -56,11 +79,6 @@ impl ChildChanges {
         }
         found
     }
-}
-
-/// The progress a child's Item reports: the title of the work it runs.
-fn progress(item: &Item) -> Option<String> {
-    subagents::progress_line(&item.work.as_ref()?.title)
 }
 
 /// The open Requests of each child of `parent` whose task still runs, its
@@ -109,8 +127,8 @@ impl Engine {
     /// them. Runs after the commit, under its hold of the lock; what it
     /// writes is live only.
     pub(super) fn show_delegated_children(&self, state: &mut State, changes: ChildChanges) {
-        for (child, progress) in changes.progress {
-            if let Err(error) = self.show_progress(state, &child, progress) {
+        for (parent, entry, preview) in changes.previews {
+            if let Err(error) = self.show_progress(state, &parent, &entry, preview) {
                 self.fail_storage_read(state, &error);
                 return;
             }
@@ -148,30 +166,32 @@ impl Engine {
         }
     }
 
-    /// The child entry of a running task reports the child's latest work.
+    /// Keep assistant messages separate from the activity reported by task_status.
     fn show_progress(
         &self,
         state: &mut State,
-        child: &str,
-        progress: String,
+        parent: &str,
+        entry: &str,
+        preview: Preview,
     ) -> Result<(), String> {
-        let Some(task) = state.running_tasks.task_of_child(child) else {
-            return Ok(());
-        };
-        let (parent, entry) = (task.parent.clone(), task.entry.clone());
         // Most of a child's changes leave its latest work as it was: they are
         // told apart on the live entry, before anything is copied.
-        let live = state.sessions.get(&parent).and_then(|session| {
+        let live = state.sessions.get(parent).and_then(|session| {
             session
                 .items
-                .get(&entry)
+                .get(entry)
                 .and_then(|index| session.detail.items.get(*index))
         });
         let shows = |item: &Item| {
             item.completed
                 || item.subagent.as_ref().is_none_or(|subagent| {
                     subagent.state != SubagentState::Running
-                        || subagent.progress.as_deref() == Some(progress.as_str())
+                        || match &preview {
+                            Preview::Work(work) => subagent.progress.as_ref() == Some(work),
+                            Preview::Message(message) => {
+                                subagent.last_message.as_ref() == Some(message)
+                            }
+                        }
                 })
         };
         if live.is_some_and(shows) {
@@ -179,7 +199,7 @@ impl Engine {
         }
         let Some(mut item) = (match live {
             Some(item) => Some(item.clone()),
-            None => self.saved_entry(state, &parent, &entry)?,
+            None => self.saved_entry(state, parent, entry)?,
         }) else {
             return Ok(());
         };
@@ -189,11 +209,14 @@ impl Engine {
         let Some(subagent) = item.subagent.as_mut() else {
             return Ok(());
         };
-        subagent.progress = Some(progress);
+        match preview {
+            Preview::Work(work) => subagent.progress = Some(work),
+            Preview::Message(message) => subagent.last_message = Some(message),
+        }
         self.transition(
             state,
             vec![EntityUpdate::ItemChanged {
-                session_id: parent,
+                session_id: parent.into(),
                 item,
             }],
             None,

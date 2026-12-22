@@ -282,6 +282,11 @@ Session and task, and its revision matches the header. Re-reading live Claude
 output requests a refresh at most once per second per task. A separate final
 read is attempted when a Claude task ends.
 
+Folded shell tasks use the same compact command names as tool rows across the
+timeline, Session details and held queue. Keep the original label for delivery
+and the literal command in expanded details when available. Shortening a
+label never changes task identity, Stop targeting or the approval prompt.
+
 Codex uses its thread-scoped terminal roster and termination RPCs and command
 Item notifications. The adapter distinguishes foreground calls from commands
 that survived model progress or Turn completion as described in the

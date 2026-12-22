@@ -150,7 +150,8 @@ test('the selected Session shows, opens, stops and follows background tasks thro
     turnId: 'server-t1',
     itemId: 'start',
     kind: 'command',
-    label: 'npm run dev',
+    label: "/bin/zsh -lc 'npm run dev -- --port 5179'",
+    shortLabel: 'npm run dev',
     startedAtMs: Date.now() - 12000,
     state: { kind: 'running' },
     outputRevision: 'running',
@@ -174,6 +175,7 @@ test('the selected Session shows, opens, stops and follows background tasks thro
     id: 'older',
     itemId: null,
     label: 'check',
+    shortLabel: undefined,
     outputRevision: 'ended',
     state: { kind: 'ended', reason: 'exited', exitCode: 1, atMs: job.startedAtMs + 379000 }
   }
@@ -307,6 +309,7 @@ test('the selected Session shows, opens, stops and follows background tasks thro
   assert.equal(readOutput().length, 0)
   const reveal = activeRow.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!
   await click(reveal)
+  assert.ok(activeRow.textContent!.includes(job.label), 'opening the compact row shows the original command')
   assert.equal(readOutput().at(-1)?.args.taskId, job.id)
   assert.match(activeRow.textContent!, /Could not read output\. Read interrupted/)
   failJobOutput = false
@@ -392,7 +395,7 @@ test('the selected Session shows, opens, stops and follows background tasks thro
     engine.emit({
       kind: 'backgroundTaskChanged',
       sessionId: server.id,
-      task: { ...job, id: 'off-window', label: 'off-window task', turnId: 'unloaded' }
+      task: { ...job, id: 'off-window', shortLabel: undefined, label: 'off-window task', turnId: 'unloaded' }
     })
     await settle()
   })

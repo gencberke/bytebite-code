@@ -38,7 +38,9 @@ function WatchedOutput({
   const output = useSyncExternalStore(source.subscribe, () => source.readOutput(sessionId, task.id))
   return (
     <BackgroundTaskDetails
-      command={command ?? (task.kind === 'command' && !task.outputWhileRunning ? task.label : undefined)}
+      command={
+        command ?? (task.kind === 'command' && (task.shortLabel || !task.outputWhileRunning) ? task.label : undefined)
+      }
       end={end}
       {...backgroundTaskOutput(task, output)}
       onRetryOutput={() => source.retryOutput(sessionId, task.id)}

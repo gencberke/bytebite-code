@@ -728,6 +728,9 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
         // Progress is live only (history_live): it is never written per tick.
         subagent: item.subagent.clone().map(|mut subagent| {
             subagent.progress = None;
+            if !item.completed || subagent.result.is_some() {
+                subagent.last_message = None;
+            }
             subagent
         }),
         child_item_id: item.child_item_id.clone(),

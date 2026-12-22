@@ -378,7 +378,9 @@ function TaskRow({ task, onShow, onStop }: { task: InspectorTaskView; onShow?: (
         <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
           <BackgroundTaskMark />
         </span>
-        <span className="min-w-0 flex-1 truncate text-foreground">{task.label}</span>
+        <span title={task.command} className="min-w-0 flex-1 truncate text-foreground">
+          {task.label}
+        </span>
         <span
           className={cn(
             'shrink-0 text-xs text-muted-foreground tabular-nums',

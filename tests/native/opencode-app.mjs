@@ -157,6 +157,8 @@ export async function openCodeStates(app, { shot }) {
     [{ action: 'accept', content: { q0: 'Blue' } }]
   )
   assert.equal(await card.isExisting(), false)
+  const followUp = (await turns(app)).at(-1).$('[data-slot="turn-line"]')
+  if ((await followUp.getAttribute('aria-expanded')) === 'false') await followUp.click()
   const receipt = browser.$('[data-question-receipt]')
   await receipt.waitForDisplayed()
   await until(async () => /Blue/.test(await receipt.getText()), 'the receipt shows the selected answer')

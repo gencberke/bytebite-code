@@ -3,6 +3,7 @@ pub mod attached_input;
 pub mod background_task;
 pub mod catalog_cancel;
 pub mod catalog_reports;
+pub mod command_title;
 pub mod compatibility;
 pub mod diagnostics;
 pub mod external_history;

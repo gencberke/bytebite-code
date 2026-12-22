@@ -1313,3 +1313,63 @@ fn a_background_child_still_running_refuses_archive_until_it_ends() {
     let archived = archive("archive-after-it-ended");
     assert!(archived.accepted, "{archived:?}");
 }
+
+#[test]
+fn child_preview_keeps_only_the_current_runs_completed_public_message() {
+    let (_dir, engine, session, turn) = live_engine_fixture();
+    engine.ingest(&session, &turn, observed("a", "Review"));
+    let preview = || {
+        engine
+            .read_session_subagents(&session, HistoryWindow::Latest)
+            .unwrap()
+            .entries
+            .remove(0)
+            .subagent
+            .unwrap()
+            .last_message
+    };
+    let say = |reference: &str, item_kind, text: &str, completed| {
+        engine.ingest(
+            &session,
+            &turn,
+            child(
+                "a",
+                ProviderEvent::ItemUpdated {
+                    reference: reference.into(),
+                    item_kind,
+                    text: text.into(),
+                    completed,
+                    work: None,
+                },
+            ),
+        );
+    };
+    say("one", ItemKind::AssistantMessage, "Checking", false);
+    assert_eq!(preview(), None);
+    say(
+        "one",
+        ItemKind::AssistantMessage,
+        "Checking\nthe queue.",
+        true,
+    );
+    engine.ingest(
+        &session,
+        &turn,
+        update("a", |event| {
+            event.progress = Some("Running /bin/zsh".into())
+        }),
+    );
+    say("thought", ItemKind::Reasoning, "private", true);
+    say("blank", ItemKind::AssistantMessage, "  ", true);
+    assert_eq!(preview().as_deref(), Some("Checking the queue."));
+    say("two", ItemKind::AssistantMessage, "Found the cause.", true);
+    assert_eq!(preview().as_deref(), Some("Found the cause."));
+    engine.ingest(
+        &session,
+        &turn,
+        update("a", |event| event.state = Some(SubagentState::Completed)),
+    );
+    assert_eq!(preview().as_deref(), Some("Found the cause."));
+    engine.ingest(&session, &turn, update("a", |event| event.reopen = true));
+    assert_eq!(preview(), None);
+}
