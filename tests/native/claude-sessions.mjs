@@ -92,11 +92,12 @@ async function waitForFollowUp(app, count) {
 
 async function captureFixtures(app, fixtures) {
   const origin = await app.browser.getUrl()
-  for (const [file, state, name] of fixtures) {
+  for (const [file, state, name, open] of fixtures) {
     await app.browser.url(
       new URL(`/fixtures.html?file=components/${file}&state=${state}&bare=1&motion=reduced`, origin).href
     )
     await app.browser.$('[data-fixture-root]').waitForExist()
+    if (open) await app.browser.$(open).click()
     await app.appearance(name)
   }
   await app.browser.url(origin)
@@ -756,6 +757,12 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           assert.match(await group.getText(), /2 subagents/)
           assert.match(await group.getText(), /awaiting approval/)
           await app.capture('child-awaiting-approval')
+          await app.browser.$('button[aria-label^="Session details"]').click()
+          await app.browser.$('button[aria-label^="Open Subagents"]').click()
+          const agents = app.browser.$('[data-slot="subagents-panel"]')
+          await until(async () => /1 waiting/.test(await agents.getText()), 'waiting child in the panel')
+          assert.match(await agents.getText(), /Awaiting approval/)
+          await app.appearance('subagents-awaiting-approval')
           await app.choose('Allow once')
           await app.terminal('completed')
           assert.match(app.result.finalText, /Hello, world\./)
@@ -790,12 +797,16 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           await counts.click()
           const list = app.browser.$('[data-slot="subagents-panel"]')
           await list.waitForDisplayed()
-          assert.match(await list.getText(), /Done · 2/)
+          assert.match(await list.getText(), /2 done/)
+          assert.doesNotMatch(await list.getText(), /The reader stops|Two pause tests/)
           const pingRow = list.$('button*=Ping')
-          assert.match(await pingRow.getText(), /The reader stops at line 88\./)
-          assert.match(await list.$('button*=Pong').getText(), /Two pause tests are flaky\./)
-          await app.appearance('subagents-reported-results')
+          await list.$('button*=Pong').click()
+          assert.match(await list.getText(), /Two pause tests are flaky\./)
           await pingRow.click()
+          assert.match(await list.getText(), /The reader stops at line 88\./)
+          assert.doesNotMatch(await list.getText(), /Two pause tests/)
+          await app.appearance('subagents-reported-results')
+          await list.$('button=View activity').click()
           const detail = app.browser.$('[data-slot="child-work-panel"]')
           await detail.waitForDisplayed()
           await until(
@@ -803,6 +814,10 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
             "the child's own text and result in its detail"
           )
           await app.capture('child-opened')
+          await detail.$('button[aria-label="Back to subagents"]').click()
+          const returnedList = app.browser.$('[data-slot="subagents-panel"]')
+          await returnedList.waitForDisplayed()
+          assert.match(await returnedList.getText(), /The reader stops at line 88\./)
           const { session } = await app.identity()
           await app.reload()
           await gateRead(app, 'read_session_subagents')
@@ -846,7 +861,12 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           await app.capture('children-restored')
           await captureFixtures(app, [
             ['session-timeline/child-work', 'splitPanelLoading', 'fixture-child-loading'],
-            ['session-timeline/child-work', 'subagentsTabReportedResults', 'fixture-subagents-reported-results']
+            [
+              'session-timeline/child-work',
+              'subagentsTabReportedResults',
+              'fixture-subagents-reported-results',
+              'button*=Ping'
+            ]
           ])
           app.result.assertions.push(
             'Each settled subagent showed its own result in the list before its detail opened.'

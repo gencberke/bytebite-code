@@ -108,8 +108,10 @@ The What's New dialog and Updates entry in
 pending owner review ([GEN-358](https://linear.app/gencberke/issue/GEN-358)).
 
 **Subagents in chat and the side panel ([GEN-319](https://linear.app/gencberke/issue/GEN-319)).**
-The two-line rows in `session-timeline/child-work:narrowColumn`,
-`severalChildren`, `subagentsTabList` and `subagentsTabAllDone`, and the detail header in
+The owner selected B (one list with inline reports) on December 23. The assembled
+panel awaits visual review against that direction. See `session-timeline/child-work`
+states `subagentsTabList`, `subagentsTabAllDone` and `subagentsTabReportedResults`.
+The two-line chat rows in `narrowColumn` and `severalChildren`, and the detail header in
 `delegatedChild` and `splitPanelSettled`, are provisional pending owner review.
 So is `severalAfterTurn`: running children in one folded group and the
 unfinished task list last, after the Turn (requested 2026-12-22).

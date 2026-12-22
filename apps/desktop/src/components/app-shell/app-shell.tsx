@@ -177,7 +177,7 @@ export function AppShell({
           aria-label="Workspace"
           data-translucent={translucent || undefined}
           style={{ width: rightWidth }}
-          className="relative flex shrink-0 flex-col border-l"
+          className="relative flex shrink-0 flex-col border-l has-[[data-panel-tab=subagents][aria-current]]:border-transparent"
         >
           <PanelResizeHandle
             edge="left"

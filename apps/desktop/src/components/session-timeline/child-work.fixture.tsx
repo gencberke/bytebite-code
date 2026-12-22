@@ -259,12 +259,13 @@ export const splitPanelUnreported = defineFixture({
   )
 })
 
-/** Interactive split view: `Subagents` tab list (`Active · 2` / `Done · 1`), clicking any row drills into detail with `←` back. */
+/** Interactive split view with inline reports, View activity and Back. */
 function InteractiveGroupSplit({ initialSelectedId }: { initialSelectedId?: string }) {
   const [selectedId, setSelectedId] = useState<string | undefined>(initialSelectedId)
   const entries: SubagentListEntry[] = severalLive.map((child) => ({
     child,
     providerMark: codexMark,
+    providerName: 'Codex',
     activity: child.state === 'running' ? pingRunningActivity : exploreDoneActivity
   }))
   return (
@@ -299,12 +300,12 @@ function InteractiveGroupSplit({ initialSelectedId }: { initialSelectedId?: stri
   )
 }
 
-/** Right panel `Subagents` tab showing `Active · 2` and `Done · 1` list alongside the chat Turn. */
+/** Active and finished subagents alongside the chat Turn. */
 export const subagentsTabList = defineFixture({
   render: () => <InteractiveGroupSplit />
 })
 
-/** Right panel `Subagents` tab showing `Active · 0` ("No active subagents") and `Done · 3`. */
+/** Three finished rows without an empty active section. */
 export const subagentsTabAllDone = defineFixture({
   render: () => (
     <SplitSessionFrame
@@ -324,7 +325,7 @@ export const subagentsTabAllDone = defineFixture({
       }
       panel={
         <SubagentsPanel
-          entries={severalSettled.map((child) => ({ child, providerMark: codexMark, activity: exploreDoneActivity }))}
+          entries={severalSettled.map((child) => ({ child, providerMark: codexMark, providerName: 'Codex', activity: exploreDoneActivity }))}
           onSelect={noop}
           onBack={noop}
         />
@@ -347,7 +348,8 @@ export const subagentsTabReportedResults = defineFixture({
               elapsedLabel: '1s',
               result: 'The reader stops at line 88.'
             },
-            providerMark: claudeMark
+            providerMark: claudeMark,
+            providerName: 'Claude Code'
           },
           {
             child: {
@@ -357,7 +359,8 @@ export const subagentsTabReportedResults = defineFixture({
               elapsedLabel: '2s',
               result: 'Two pause tests are flaky.'
             },
-            providerMark: claudeMark
+            providerMark: claudeMark,
+            providerName: 'Claude Code'
           }
         ]}
         onSelect={noop}
