@@ -107,6 +107,7 @@ export const SEAMS = [
     files: ['apps/desktop/src-tauri/src/notifications.rs', 'apps/desktop/src-tauri/src/notifications/windows.rs']
   },
   { seam: 'Exact clipboard text', files: ['apps/desktop/src-tauri/src/clipboard.rs'] },
+  { seam: 'App update installation and relaunch', files: ['apps/desktop/src-tauri/src/app_updates.rs'] },
   { seam: 'Keep awake', files: ['apps/desktop/src-tauri/src/keep_awake.rs'] },
   {
     seam: 'Window: frame, material, close and quit, single instance',

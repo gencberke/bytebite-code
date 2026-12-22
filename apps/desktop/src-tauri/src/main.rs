@@ -875,13 +875,9 @@ fn main() {
                     let _ =
                         tauri::async_runtime::spawn_blocking(move || engine.flush_provider_log())
                             .await;
-                    let restart = app_updates::finish(&app, clean).await;
+                    app_updates::finish(&app, clean).await;
                     app.state::<window_close::Lifetime>().cleaned_up();
-                    if restart {
-                        app.request_restart();
-                    } else {
-                        app.exit(0);
-                    }
+                    app.exit(0);
                 });
             }
         }

@@ -184,7 +184,7 @@ pub async fn install_app_update(
 
 /// Run only after the ordinary Quit path has retired agents, jobs and notifications.
 /// NSIS exits the process itself. macOS returns after replacing the bundle.
-pub async fn finish(app: &AppHandle, clean: bool) -> bool {
+pub async fn finish(app: &AppHandle, clean: bool) {
     let Some((update, bytes)) = app
         .state::<AppUpdates>()
         .pending
@@ -192,29 +192,123 @@ pub async fn finish(app: &AppHandle, clean: bool) -> bool {
         .ok()
         .and_then(|mut p| p.take())
     else {
-        return false;
+        return;
     };
     let handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let _ = tauri::async_runtime::spawn_blocking(move || {
         if clean
             && handle.state::<Engine>().release_history_for_restart()
-            && update.install(bytes).is_ok()
+            && install_and_relaunch(&handle, update, bytes).is_ok()
         {
-            return true;
+            return;
         }
         handle
             .dialog()
             .message("ByteBite Code could not finish updating. Reopen the app and check again.")
             .blocking_show();
-        false
     })
-    .await
-    .unwrap_or(false)
+    .await;
+}
+
+// The Windows installer takes over and exits this process on success.
+#[cfg(not(target_os = "macos"))]
+fn install_and_relaunch(
+    _: &AppHandle,
+    update: Update,
+    bytes: Vec<u8>,
+) -> tauri_plugin_updater::Result<()> {
+    update.install(bytes)
+}
+
+#[cfg(target_os = "macos")]
+fn install_and_relaunch(
+    app: &AppHandle,
+    update: Update,
+    bytes: Vec<u8>,
+) -> tauri_plugin_updater::Result<()> {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+
+    // Resolve the same destination as the updater before it swaps the bundle.
+    let env = app.env();
+    let binary = tauri::process::current_binary(&env)?;
+    let bundle = tauri_plugin_updater::extract_path_from_executable(&binary)?;
+    if bundle.extension().is_none_or(|ext| ext != "app") {
+        return Err(tauri_plugin_updater::Error::FailedToDetermineExtractPath);
+    }
+    update.install(bytes)?;
+    // Tauri's request_restart uses open -n while this instance still owns its
+    // Dock tile. Let Quit complete first, then use a normal LaunchServices open.
+    after_exit(std::process::id(), "/usr/bin/open")
+        .arg(bundle)
+        .arg("--args")
+        .args(env.args_os.iter().skip(1))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn after_exit(pid: u32, program: &str) -> std::process::Command {
+    // Only positional arguments cross the shell boundary. Bound the wait in
+    // case shutdown stalls or the PID is reused.
+    let mut command = std::process::Command::new("/bin/sh");
+    command
+        .args([
+            "-c",
+            r#"
+        failed() {
+            exec /usr/bin/osascript -e 'display alert "ByteBite Code could not restart" message "Reopen the app to finish the update."'
+        }
+        pid=$1
+        shift
+        remaining=300
+        while kill -0 "$pid" 2>/dev/null; do
+            [ "$remaining" -gt 0 ] || failed
+            /bin/sleep 0.1 || failed
+            remaining=$((remaining - 1))
+        done
+        "$@" || failed
+    "#,
+            "bytebite-relaunch",
+        ])
+        .arg(pid.to_string())
+        .arg(program);
+    command
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn relaunch_waits_for_exit_and_preserves_literal_arguments() {
+        use std::process::{Command, Stdio};
+        let mut old = Command::new("/bin/cat")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let bundle = "/Applications/ByteBite 'test' $(echo wrong).app";
+        let mut launch = after_exit(old.id(), "/usr/bin/printf")
+            .args(["%s\n", bundle, "--args", "two words"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(250));
+        assert!(launch.try_wait().unwrap().is_none());
+        assert!(old.wait().unwrap().success());
+        let output = launch.wait_with_output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(
+            output.stdout,
+            format!("{bundle}\n--args\ntwo words\n").as_bytes()
+        );
+    }
+
     #[test]
     fn channel_selection_requires_a_complete_newer_release_for_this_machine() {
         let release = |version: &str, prerelease| Release {
