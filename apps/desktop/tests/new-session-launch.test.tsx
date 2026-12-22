@@ -168,10 +168,25 @@ test('New session names its Project in the headline, keeps provider actions in t
     )
     assert.equal(heading.textContent, 'What should we work on in Terminal?')
     assert.equal(projectPicker.title, project.root)
-    const saveDefault = [...launch.querySelectorAll('button')].find((b) => b.textContent === 'Set as project default')
+    assert.doesNotMatch(launch.textContent ?? '', /project default/)
+    await React.act(async () => modelPicker().click())
+    await flush()
+    const defaultAction = (label: string) =>
+      [...window.document.querySelectorAll<HTMLButtonElement>('[data-slot="popover-content"] button')].find(
+        (button) => button.textContent?.trim() === label
+      )
+    const saveDefault = defaultAction('Set as project default')
     assert.ok(saveDefault)
     await React.act(async () => saveDefault.click())
-    assert.match(launch.textContent ?? '', /Clear project default/)
+    assert.ok(defaultAction('Clear project default'))
+    await React.act(async () => modelPicker().click())
+    await flush()
+    assert.doesNotMatch(launch.textContent ?? '', /project default/)
+    await React.act(async () => modelPicker().click())
+    await flush()
+    assert.ok(defaultAction('Clear project default'), 'reopening reads the saved choice')
+    await React.act(async () => modelPicker().click())
+    await flush()
     const noProject = container.querySelector<HTMLButtonElement>('[aria-label="New session without a project"]')!
     await React.act(async () => noProject.click())
     await flush()
@@ -201,6 +216,8 @@ test('New session names its Project in the headline, keeps provider actions in t
     await React.act(async () => modelPicker().click())
     await flush()
     assert.ok(window.document.querySelector('[placeholder="Search models"]'), 'a fixed-effort model opens the list')
+    assert.equal(defaultAction('Set as project default'), undefined)
+    assert.equal(defaultAction('Clear project default'), undefined)
     const claudeOption = window.document.querySelector<HTMLElement>(
       '[role="group"][aria-label="Harness"] button[aria-label="Claude"]'
     )

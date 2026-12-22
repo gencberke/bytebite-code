@@ -1,5 +1,5 @@
 import { CheckLgIcon } from '@/components/ui/icons'
-import { useId, useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import type { ProviderView } from '@/components/session-list/session-list-view'
 import { Button } from '@/components/ui/button'
@@ -20,6 +20,7 @@ type ModelOptionsPickerProps = {
    * a started session keeps its own (D-6) and passes no `onChange`.
    */
   harness?: HarnessChoice
+  projectDefault?: ReactNode
   /** Names the provider instance when the user has more than one, e.g. two accounts. */
   instanceName?: string
   models: ModelView[]
@@ -49,6 +50,7 @@ type ModelOptionsPickerProps = {
 export function ModelOptionsPicker({
   provider,
   harness,
+  projectDefault,
   instanceName,
   models,
   modelId,
@@ -217,6 +219,7 @@ export function ModelOptionsPicker({
               </CommandList>
             </Command>
           )}
+          {!unavailable && !changingModel ? projectDefault : null}
           {harness && !harness.onChange && step === 'models' ? <HarnessLockedNote /> : null}
         </div>
       </PopoverContent>

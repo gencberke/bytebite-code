@@ -20,7 +20,8 @@ below remain references for individual states.
 **External Sessions ([GEN-79](https://linear.app/gencberke/issue/GEN-79)).**
 Reference in `session-list/external-sessions` with
 `review`, `partial`, `empty`, `unavailable` and `confirmation`. The connected dialog uses one selection per import.
-The actions under New session, the Recents shortcut, interrupted-message
+Import session below the composer, project defaults inside the model picker
+([GEN-351](https://linear.app/gencberke/issue/GEN-351)), the Recents shortcut, interrupted-message
 action and Session details export await owner review. Use the native
 `external-sessions` case to capture them together.
 

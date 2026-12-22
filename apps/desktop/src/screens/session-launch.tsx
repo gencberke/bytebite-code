@@ -72,40 +72,21 @@ export function LaunchPane({
     <NewSessionLaunch
       waiting={{ count: waiting.length, onOpen: () => void controller.select(waiting[0]?.id) }}
       actions={
-        currentProject && providers ? (
-          <>
-            {external &&
-            workspaceChecked &&
-            setup.projectId === currentProject.id &&
-            (setup.provider === 'Claude' || setup.provider === 'Codex') ? (
-              <ImportSession
-                key={JSON.stringify([currentProject.id, setup.providerInstance, target.instance?.profile?.revision])}
-                preview={async () => importPreview(await external.preview(currentProject.id, setup.providerInstance))}
-                importSession={(revision) =>
-                  external.importSession(currentProject.id, setup.providerInstance, revision)
-                }
-                project={currentProject.root ?? currentProject.name}
-                profile={target.instance?.name ?? setup.provider}
-                provider={providerMark(setup.provider)}
-                onOpen={controller.select}
-              />
-            ) : null}
-            <ProjectDefault
-              key={currentProject.id}
-              saved={projectModel(currentProject.id)}
-              current={
-                setup.selection && !setup.checking && !setup.error && setup.projectId === currentProject.id
-                  ? { instance: setup.providerInstance, model: setup.selection.model }
-                  : undefined
-              }
-              onSave={(choice) => {
-                const saved = saveProjectModel(currentProject.id, choice)
-                if (!saved) controller.setError('Could not save the project default.')
-                else if (!workspaceChecked || setup.error) void chooseTarget(currentProject.root!, currentProject.id)
-                return saved
-              }}
-            />
-          </>
+        currentProject &&
+        providers &&
+        external &&
+        workspaceChecked &&
+        setup.projectId === currentProject.id &&
+        (setup.provider === 'Claude' || setup.provider === 'Codex') ? (
+          <ImportSession
+            key={JSON.stringify([currentProject.id, setup.providerInstance, target.instance?.profile?.revision])}
+            preview={async () => importPreview(await external.preview(currentProject.id, setup.providerInstance))}
+            importSession={(revision) => external.importSession(currentProject.id, setup.providerInstance, revision)}
+            project={currentProject.root ?? currentProject.name}
+            profile={target.instance?.name ?? setup.provider}
+            provider={providerMark(setup.provider)}
+            onOpen={controller.select}
+          />
         ) : undefined
       }
       location={location}
@@ -146,6 +127,25 @@ export function LaunchPane({
           storageError={undefined}
           onInspect={onInspect}
           placeholder={newSessionPlaceholder}
+          projectDefault={
+            currentProject && providers ? (
+              <ProjectDefault
+                key={currentProject.id}
+                readSaved={() => projectModel(currentProject.id)}
+                current={
+                  setup.selection && !setup.checking && !setup.error && setup.projectId === currentProject.id
+                    ? { instance: setup.providerInstance, model: setup.selection.model }
+                    : undefined
+                }
+                onSave={(choice) => {
+                  const saved = saveProjectModel(currentProject.id, choice)
+                  if (!saved) controller.setError('Could not save the project default.')
+                  else if (!workspaceChecked || setup.error) void chooseTarget(currentProject.root!, currentProject.id)
+                  return saved
+                }}
+              />
+            ) : undefined
+          }
         />
       }
       notice={

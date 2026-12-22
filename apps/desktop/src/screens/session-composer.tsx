@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useSyncExternalStore } from 'react'
+import { useCallback, useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { ProviderState } from '@/app-source/provider-source'
 import type { FollowUpBehavior, SettingsSource } from '@/app-source/settings-source'
@@ -80,6 +80,7 @@ export function ComposerPane({
   setup,
   storageError,
   onInspect,
+  projectDefault,
   placeholder
 }: {
   controller: SessionController
@@ -87,6 +88,7 @@ export function ComposerPane({
   setup: DraftState | null | undefined
   storageError: string | null | undefined
   onInspect: (target: AttachmentPreviewTarget) => void
+  projectDefault?: ReactNode
   placeholder?: string
 }) {
   const view = useSyncExternalStore(controller.composerView.subscribe, controller.composerView.read)
@@ -350,6 +352,7 @@ export function ComposerPane({
           <ModelOptionsPicker
             provider={providerMark(provider)}
             harness={harness}
+            projectDefault={!selected && !configuring ? projectDefault : undefined}
             align="start"
             models={models}
             modelId={selection?.model ?? ''}

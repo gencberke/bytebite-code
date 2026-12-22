@@ -223,7 +223,7 @@ order.
 
 ## New session preferences
 
-Under the composer, save the selected provider instance and model as the
+In the New session model picker, save the selected provider instance and model as the
 Project default, replace it or clear it. Resolve by Project id, including
 after a rename. Without a default, use ordinary model memory. Never change
 an existing Session’s provider. Effort stays under provider model memory.
