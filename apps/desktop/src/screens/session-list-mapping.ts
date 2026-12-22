@@ -20,7 +20,7 @@ export function shellTurnStatus(session: Pick<SessionSummary, 'latestTurnStatus'
 /**
  * The state a Session's row, card and tab show, most pressing first: a Request waiting on the
  * user, a Turn at work, a limit or unread failure, a held queue whose messages wait for Resume (after Stop or a restart, D-51),
- * provider or delegated agents still running, a finished Turn.
+ * provider or delegated agents still running (Working too, though the Turn ended), a finished Turn.
  */
 function sessionState(session: SessionSummary, backgroundActivity?: BackgroundActivity): SessionState {
   if (session.pendingRequests > 0)
@@ -36,8 +36,8 @@ function sessionState(session: SessionSummary, backgroundActivity?: BackgroundAc
   if (status === 'failed' && session.unread) return 'failed'
   if (session.queue.paused && session.queue.entries.length > 0) return 'paused'
   if (status === 'failed') return 'failed'
-  // A delegated child runs in its own Session, so its parent shows it as background work (GEN-69).
-  if (backgroundActivity?.hasAgent || session.runningDelegatedTasks) return 'background'
+  // The Session's work goes on while its agents run, whichever Session they run in (GEN-319).
+  if (backgroundActivity?.hasAgent || session.runningDelegatedTasks) return 'working'
   // A queued follow-up still has work to do. A preview left open on its own does not.
   if (backgroundActivity?.hasCommand && session.queue.entries.length > 0) return 'background'
   // Removing its provider was the user's choice, not a fault: the composer says why it cannot continue (GEN-352).

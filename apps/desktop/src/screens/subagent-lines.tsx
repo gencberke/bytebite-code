@@ -10,6 +10,8 @@ import {
 import { HistoryEntry } from '@/components/session-timeline/history-content'
 import { childWorkAskedLine } from '@/components/session-timeline/child-work-wording'
 import { PlainNotice } from '@/components/session-timeline/notice-row'
+import { TaskList } from '@/components/session-timeline/task-list'
+import type { TaskListView } from '@/components/session-timeline/timeline-view'
 import type { BackgroundTask, ChildRequestNotice, HistoryItem } from '@/generated/contracts'
 import { usePresentationTime } from '@/lib/presentation-clock'
 import { elapsedLabel } from './background-task-mapping'
@@ -119,7 +121,7 @@ function useChildLine() {
  * A provider's own subagents launched together (GEN-308): one compact line each, or one group
  * under a header. A line never opens in place: it opens the child in the Subagents tab.
  */
-export function SubagentLines({ items }: { items: HistoryItem[] }) {
+export function SubagentLines({ items, defaultExpanded }: { items: HistoryItem[]; defaultExpanded?: boolean }) {
   const { navigation, providerName } = useChildLine()
   const tasks = useContext(SessionChildTasks)
   const members: ChildWorkGroupItem[] = items.flatMap((item) => {
@@ -140,25 +142,31 @@ export function SubagentLines({ items }: { items: HistoryItem[] }) {
     ]
   })
   if (members.length === 1) return <ChildWorkRow {...members[0]!} />
-  return members.length ? <ChildWorkGroup items={members} /> : null
+  return members.length ? <ChildWorkGroup items={members} defaultExpanded={defaultExpanded} /> : null
 }
 
-/** A settled Turn's children that still run stay in sight below it when its work folds. */
-export function KeptSubagents({ turnId }: { turnId: string }) {
+/** The children a Turn launched that still run: the same array until the Session's children change. */
+function useRunningChildren(turnId: string) {
   const list = useContext(SessionSubagents)
-  const ids = useSyncExternalStore(list.subscribe, () =>
-    childIndex(list.entries()).runningByTurn.get(turnId)?.join('\n')
-  )
-  return ids ? ids.split('\n').map((id) => <KeptSubagent key={id} id={id} />) : null
+  return useSyncExternalStore(list.subscribe, () => childIndex(list.entries()).runningByTurn.get(turnId))
 }
 
-function KeptSubagent({ id }: { id: string }) {
-  const item = useSubagent(id)
-  return item ? (
-    <HistoryEntry id={id}>
-      <SubagentLines items={[item]} />
+/**
+ * A settled Turn's children that still run stay in sight below its folded work, under one header
+ * when there are several. The group starts folded, so the reply stays in view.
+ */
+export function KeptSubagents({ turnId }: { turnId: string }) {
+  const running = useRunningChildren(turnId)
+  return running ? (
+    <HistoryEntry id={running[0]!.id}>
+      <SubagentLines items={running} defaultExpanded={false} />
     </HistoryEntry>
   ) : null
+}
+
+/** A settled Turn's task list. Its current step is still at work while the Turn's children are. */
+export function SettledTaskList({ turnId, list }: { turnId: string; list: TaskListView }) {
+  return <TaskList list={list} foldId={turnId} working={!!useRunningChildren(turnId)} />
 }
 
 /**

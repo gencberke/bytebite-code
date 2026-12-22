@@ -1,8 +1,8 @@
-import { useState } from 'react'
 import { ActivityMark, type ActivityState } from '@/components/ui/activity-mark'
 import { RowButton } from '@/components/ui/row-button'
 import { ChevronDownMdIcon, TasksIcon } from '@/components/ui/icons'
 import { cn } from '@/lib/class-names'
+import { useRememberedFold } from './fold-memory'
 import type { TaskListView, TaskStatus } from './timeline-view'
 
 const statusIcon: Record<TaskStatus, { state: ActivityState; label: string }> = {
@@ -10,6 +10,9 @@ const statusIcon: Record<TaskStatus, { state: ActivityState; label: string }> = 
   'in-progress': { state: 'working', label: 'In progress' },
   done: { state: 'done', label: 'Done' }
 }
+
+/** Whether every step is reported done. */
+export const tasksComplete = (list: TaskListView) => list.tasks.every((task) => task.status === 'done')
 
 export function taskProgress(list: TaskListView) {
   const done = list.tasks.filter((task) => task.status === 'done').length
@@ -42,14 +45,25 @@ export function TaskRow({ task, settled }: { task: TaskListView['tasks'][number]
   )
 }
 
-/** The live list follows the last message even while the agent waits for an answer. */
-export function LiveTaskList({ list }: { list: TaskListView }) {
-  const [open, setOpen] = useState(true)
+function FoldingTaskList({
+  slot,
+  list,
+  foldId,
+  settled = false,
+  defaultExpanded = true
+}: {
+  slot: string
+  list: TaskListView
+  foldId?: string
+  settled?: boolean
+  defaultExpanded?: boolean
+}) {
+  const [open, setOpen] = useRememberedFold(foldId ? [`tasks:${foldId}`] : [], defaultExpanded)
   const current =
     list.tasks.find((task) => task.status === 'in-progress') ?? list.tasks.find((task) => task.status === 'pending')
   const { label } = taskProgress(list)
   return (
-    <section data-slot="live-task-list" aria-label={label} className="flex flex-col gap-1 text-sm text-chat-foreground">
+    <section data-slot={slot} aria-label={label} className="flex flex-col gap-1 text-sm text-chat-foreground">
       <RowButton
         variant="quiet"
         aria-expanded={open}
@@ -57,7 +71,7 @@ export function LiveTaskList({ list }: { list: TaskListView }) {
         className="h-control-sm px-1 text-chat-foreground-faint hover:text-chat-foreground-strong"
       >
         <TasksIcon className="size-4 shrink-0" />
-        <span className="shrink-0 tabular-nums" aria-live="polite">
+        <span className="shrink-0 tabular-nums" aria-live={settled ? undefined : 'polite'}>
           {label}
         </span>
         <ChevronDownMdIcon className={cn('size-3.5 shrink-0', !open && '-rotate-90')} />
@@ -66,7 +80,7 @@ export function LiveTaskList({ list }: { list: TaskListView }) {
       {open && (
         <ul className="flex flex-col gap-1.5 px-1 pb-1">
           {list.tasks.map((task) => (
-            <TaskRow key={task.id} task={task} />
+            <TaskRow key={task.id} task={task} settled={settled} />
           ))}
         </ul>
       )}
@@ -74,24 +88,23 @@ export function LiveTaskList({ list }: { list: TaskListView }) {
   )
 }
 
-/** The committed snapshot inside the settled Turn's work. */
-export function TaskList({ list }: { list: TaskListView }) {
-  const progress = taskProgress(list)
-  return (
-    <section
-      data-slot="task-list"
-      aria-label={progress.label}
-      className="flex flex-col gap-1.5 px-1 text-sm text-chat-foreground"
-    >
-      <header className="flex items-center gap-2 text-chat-foreground-faint">
-        <TasksIcon className="size-4" />
-        <span className="tabular-nums">{progress.label}</span>
-      </header>
-      <ul className="flex flex-col gap-1">
-        {list.tasks.map((task) => (
-          <TaskRow key={task.id} task={task} settled />
-        ))}
-      </ul>
-    </section>
-  )
+/** The live list follows the last message even while the agent waits for an answer. */
+export function LiveTaskList({ list, foldId }: { list: TaskListView; foldId?: string }) {
+  return <FoldingTaskList slot="live-task-list" list={list} foldId={foldId} />
+}
+
+/**
+ * A settled Turn's committed snapshot. While subagents it launched still run (`working`), its
+ * current step reads as in progress; otherwise the step's completion was not reported.
+ */
+export function TaskList({
+  working = false,
+  ...props
+}: {
+  list: TaskListView
+  foldId?: string
+  working?: boolean
+  defaultExpanded?: boolean
+}) {
+  return <FoldingTaskList slot="task-list" {...props} settled={!working} />
 }

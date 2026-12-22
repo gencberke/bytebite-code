@@ -57,10 +57,11 @@ async function liveProgress(app, capture, { provider, tasks, current, contextTex
   await live.waitForExist({ reverse: true })
 }
 
-async function openWork(row) {
+/** The latest Turn's unfinished task list stays last in it (`listLast`); any other folds with the work. */
+async function openWork(row, { listLast = false } = {}) {
   const line = row.$('[data-slot="turn-line"]')
   assert.equal(await line.getAttribute('aria-expanded'), 'false')
-  assert.equal(await row.$('[data-slot="task-list"]').isExisting(), false)
+  assert.equal(await row.$('[data-slot="task-list"]').isExisting(), listLast)
   await line.click()
   await row.$('[data-slot="turn-work"]').waitForExist()
 }
@@ -74,7 +75,7 @@ export async function codexTurnProgress(app, capture) {
   })
   const first = await settled(app, 0, '285 tokens')
   await until(async () => (await first.getText()).includes('Final written plan'), 'plan stays visible when folded')
-  await openWork(first)
+  await openWork(first, { listLast: true })
   const tasks = first.$('[data-slot="task-list"]')
   assert.equal(await tasks.getAttribute('aria-label'), 'Tasks 1/2')
   assert.equal(await tasks.$('li:first-child [aria-label="Done"]').isExisting(), true)
@@ -86,10 +87,10 @@ export async function codexTurnProgress(app, capture) {
   await app.open()
   await app.selectSession(session, { expand: false })
   const reopened = await settled(app, 0, '285 tokens')
-  await openWork(reopened)
+  await openWork(reopened, { listLast: true })
   assert.equal(await reopened.$('[data-slot="task-list"]').getAttribute('aria-label'), 'Tasks 1/2')
   app.result.assertions.push(
-    'Live Codex task states and context, saved tasks inside folded work and a visible plan, nonduplicated complete usage, and the same report after relaunch.'
+    'Live Codex task states and context, saved unfinished tasks below the folded work and a visible plan, nonduplicated complete usage, and the same report after relaunch.'
   )
 }
 
@@ -109,7 +110,7 @@ export async function claudeTurnProgress(app, capture) {
   await app.selectSession(session, { expand: false })
   await app.send('Continue with the next reported task.')
   const resumed = await settled(app, 1, '15 tokens reported (partial)')
-  await openWork(resumed)
+  await openWork(resumed, { listLast: true })
   assert.equal(await resumed.$('[data-slot="task-list"]').getAttribute('aria-label'), 'Tasks 0/1')
   assert.equal(await resumed.$('[data-slot="task-list"] [aria-label="Completion not reported"]').isExisting(), true)
   await captureBar(app, capture, 'claude-partial-usage', resumed)

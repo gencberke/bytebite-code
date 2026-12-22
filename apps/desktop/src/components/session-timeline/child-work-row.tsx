@@ -28,7 +28,7 @@ import {
   type ChildWorkReportDelivery
 } from './child-work-wording'
 import { DisclosureRow } from './disclosure-row'
-import { useFold } from './timeline-detail'
+import { useRememberedFold } from './fold-memory'
 
 /** The rail that marks nesting, as under a tool run's header (STYLEGUIDE, Surfaces). */
 const nestedClass = 'ml-3 flex flex-col border-l border-chat-code-border pl-3'
@@ -368,13 +368,19 @@ export function ChildWorkGroup({
   defaultExpanded
 }: {
   items: ChildWorkGroupItem[]
-  /** Open unless the group was already settled when it appeared; it never folds under the reader. */
+  /**
+   * Until the user folds or opens it: open unless the group was already settled when it appeared.
+   * It never folds or opens under the reader.
+   */
   defaultExpanded?: boolean
 }) {
   const children = items.map((item) => item.child)
   const live = children.some((child) => !childWorkSettled(child.state))
   const [openAtMount] = useState(defaultExpanded ?? live)
-  const [expanded, setExpanded] = useFold(openAtMount)
+  const [expanded, setExpanded] = useRememberedFold(
+    children.map((child) => child.id),
+    openAtMount
+  )
   const counts = childWorkGroupCounts(children)
   const badge = groupBadge(children)
   return (

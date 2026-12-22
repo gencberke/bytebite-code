@@ -98,14 +98,17 @@ const SidebarSessionItem = memo(
     const rename = (title: string) => {
       void onCommand({ kind: 'renameSession', commandId: commandId(), sessionId: session.id, title }).then(onRenameDone)
     }
+    const turnStatus = shellTurnStatus(session)
+    // Agents can keep a Session working after its Turn; a Turn being stopped says so.
+    const agentsWork = row.state === 'working' && turnStatus !== 'stopping'
     return (
       <SessionContextMenu title={session.title} view={view} actions={actions}>
         <div
           data-session-row-id={session.id}
           data-session-state={
-            session.pendingRequests || session.childRequests || row.state === 'background'
+            session.pendingRequests || session.childRequests || agentsWork || row.state === 'background'
               ? row.state
-              : shellTurnStatus(session)
+              : turnStatus
           }
           data-unread={session.unread}
         >

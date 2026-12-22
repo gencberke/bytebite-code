@@ -189,7 +189,8 @@ it opens in the side panel's Subagents tab to the brief, any result or
 failure, its activity and what its provider cannot report. A child's Request
 appears in the composer's place with the shared card, its title naming the
 child, and the Session counts as waiting for the user. A background child's
-line stays in view under its folded Turn while it runs.
+line stays in view under its folded Turn while it runs; several share one
+header, folded at first, and the Session shows Working until they end.
 
 ## Invariants
 

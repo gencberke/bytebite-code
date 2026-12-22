@@ -378,7 +378,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
     Boolean(archiveChoice)
 
   return (
-    <TimelineDetailSettings source={controller.source.settings}>
+    <TimelineDetailSettings source={controller.source.settings} folds={controller.timelineFolds}>
       <OpenFileContext.Provider value={openFile}>
         <AppShell
           rememberLayout

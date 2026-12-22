@@ -5,7 +5,7 @@ import type { SelectedSessionView, SessionController } from '@/app/session-contr
 import { WorkspaceSessionNotice } from '@/components/session-list/workspace-session-notice'
 import { AwaitingRequestRow } from '@/components/session-requests/awaiting-request-row'
 import { questionFallbackTitle } from '@/components/session-requests/request-wording'
-import { LiveTaskList, TaskList } from '@/components/session-timeline/task-list'
+import { LiveTaskList, tasksComplete } from '@/components/session-timeline/task-list'
 import { RecoveryNotice } from '@/components/session-timeline/recovery-notice'
 import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
 import { TurnActivityLine } from '@/components/session-timeline/turn-activity-line'
@@ -19,7 +19,7 @@ import type { ModelLabel } from './model-labels'
 import { awaitingQuestionTitle, awaitingTitle } from './request-mapping'
 import { LatestSteer, SteerAttachments } from './steer-mapping'
 import { SubagentNavigation, childWaitingKey, childWaitingOf } from './child-work-mapping'
-import { SessionSubagentsProvider } from './subagent-lines'
+import { SessionSubagentsProvider, SettledTaskList } from './subagent-lines'
 import { SessionArchiveWait } from './session-archive-wait'
 import { providerMark } from './provider-mapping'
 import { ProviderMark } from '@/components/session-list/provider-mark'
@@ -138,6 +138,9 @@ export function OpenSessionTimeline({
                   const tasks = turnTaskList(
                     active ? (view.conversation?.progress[row.id] ?? row.progress)?.tasks : row.progress?.tasks
                   )
+                  const settledTasks = !active && tasks ? <SettledTaskList turnId={row.id} list={tasks} /> : null
+                  // Unfinished steps of the latest Turn stay last in the conversation, as the live list does.
+                  const tasksStayLast = !!tasks && row.id === latest?.id && !tasksComplete(tasks)
                   const recovery = restartContinuation?.turnId === row.id ? restartContinuation : undefined
                   return (
                     <Fragment key={row.id}>
@@ -177,8 +180,14 @@ export function OpenSessionTimeline({
                             ) : null}
                           </>
                         }
-                        liveTasks={active && tasks ? <LiveTaskList list={tasks} /> : null}
-                        savedTasks={!active && tasks ? <TaskList list={tasks} /> : null}
+                        lastTasks={
+                          active && tasks ? (
+                            <LiveTaskList list={tasks} foldId={row.id} />
+                          ) : tasksStayLast ? (
+                            settledTasks
+                          ) : null
+                        }
+                        savedTasks={tasksStayLast ? null : settledTasks}
                         limit={
                           row.status === 'failed' && row.limit
                             ? {

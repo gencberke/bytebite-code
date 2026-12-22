@@ -11,7 +11,7 @@ export function currentChild(item: HistoryItem, latest: ReadonlyMap<string, Hist
 type ChildIndex = {
   current: HistoryItem[]
   ids: string
-  runningByTurn: Map<string, string[]>
+  runningByTurn: Map<string, HistoryItem[]>
   byTask: Map<string, string>
   latestBySession: Map<string, HistoryItem>
 }
@@ -22,7 +22,7 @@ const childIndexes = new WeakMap<readonly HistoryItem[], ChildIndex>()
 export function childIndex(entries: readonly HistoryItem[]) {
   const saved = childIndexes.get(entries)
   if (saved) return saved
-  const runningByTurn = new Map<string, string[]>()
+  const runningByTurn = new Map<string, HistoryItem[]>()
   const byTask = new Map<string, string>()
   const latestBySession = new Map<string, HistoryItem>()
   const ids: string[] = []
@@ -30,8 +30,8 @@ export function childIndex(entries: readonly HistoryItem[]) {
     ids.push(item.id)
     if (childRunning(item)) {
       const running = runningByTurn.get(item.turnId)
-      if (running) running.push(item.id)
-      else runningByTurn.set(item.turnId, [item.id])
+      if (running) running.push(item)
+      else runningByTurn.set(item.turnId, [item])
     }
     const child = item.subagent
     if (child?.taskId) byTask.set(child.taskId, item.id)

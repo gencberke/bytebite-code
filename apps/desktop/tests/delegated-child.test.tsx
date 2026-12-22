@@ -343,7 +343,7 @@ test('a delegated child is followed, answered and opened from its parent, never 
   assert.ok(panel().querySelector('[data-slot="provider-mark"][title="Claude"]'))
 
   // The parent's Turn ends while the child runs: it stays in view and lights Session details, and
-  // the parent's row shows background work, not a working agent.
+  // the parent's row keeps saying Working, since its work goes on (GEN-319).
   assert.equal(sidebarRow(parent.id)!.getAttribute('data-session-state'), 'working')
   await act(() => {
     engine.changeTurn({ ...engine.latestTurn(parent.id)!, status: 'completed', settledAtMs: Date.now() })
@@ -353,7 +353,7 @@ test('a delegated child is followed, answered and opened from its parent, never 
     ui.container.querySelector('button[aria-label="Session details, 1 subagent running"]'),
     'a child running after its Turn lights Session details'
   )
-  assert.equal(sidebarRow(parent.id)!.getAttribute('data-session-state'), 'background', 'the background-task mark')
+  assert.equal(sidebarRow(parent.id)!.getAttribute('data-session-state'), 'working', 'its agent still works')
 
   // A question from the child still wins over the mark.
   await act(() =>
@@ -363,7 +363,7 @@ test('a delegated child is followed, answered and opened from its parent, never 
   )
   assert.equal(sidebarRow(parent.id)!.getAttribute('data-session-state'), 'needs-answer')
   await act(() => changeSession((parent = { ...parent, childRequests: undefined })))
-  assert.equal(sidebarRow(parent.id)!.getAttribute('data-session-state'), 'background')
+  assert.equal(sidebarRow(parent.id)!.getAttribute('data-session-state'), 'working')
 
   // The parent's agent is told that the child asks, in a message of its own: the reader is shown
   // what the child asked, never the ids that message gives the agent, in the queue and in the Turn.

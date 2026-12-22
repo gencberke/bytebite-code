@@ -16,6 +16,7 @@ import { ChildWorkPanel, SubagentsPanel, type SubagentListEntry } from './child-
 import { HistoryContent } from './history-content'
 import { ChildWorkEndLine, ChildWorkGroup, ChildWorkMessage, ChildWorkRow } from './child-work-row'
 import {
+  afterTurn,
   childApproval,
   childEvents,
   childWork,
@@ -37,6 +38,7 @@ import {
 import { childRequestTitle, childWorkAskedLine } from './child-work-wording'
 import { PlainNotice } from './notice-row'
 import { SessionTurn } from './session-turn'
+import { TaskList } from './task-list'
 import { ToolRun } from './tool-run'
 import { UserMessage } from './user-message'
 
@@ -362,6 +364,36 @@ export const subagentsTabReportedResults = defineFixture({
         onBack={noop}
       />
     </PanelFrame>
+  )
+})
+
+/**
+ * After the Turn (GEN-319, owner's request of 2026-12-22): its running children share one folded
+ * header above the reply, and its unfinished task list stays last with the current step at work.
+ * Below, the same Turn with the group opened and the list folded.
+ */
+export const severalAfterTurn = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <div className="flex flex-col gap-12">
+        {[false, true].map((opened) => (
+          <SessionTurn
+            key={String(opened)}
+            user={<UserMessage message={parentPrompts.several} />}
+            bar={parentBars.severalSettled}
+            work={null}
+            kept={
+              <ChildWorkGroup
+                items={afterTurn.children.map((child) => ({ child, providerMark: codexMark, onSelect: noop }))}
+                defaultExpanded={opened}
+              />
+            }
+            answer={<AssistantMessage message={afterTurn.answer} />}
+            footer={<TaskList list={afterTurn.tasks} working defaultExpanded={!opened} />}
+          />
+        ))}
+      </div>
+    </ChatFrame>
   )
 })
 

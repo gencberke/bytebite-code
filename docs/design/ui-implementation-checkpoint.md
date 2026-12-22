@@ -111,6 +111,8 @@ pending owner review ([GEN-358](https://linear.app/gencberke/issue/GEN-358)).
 The two-line rows in `session-timeline/child-work:narrowColumn`,
 `severalChildren`, `subagentsTabList` and `subagentsTabAllDone`, and the detail header in
 `delegatedChild` and `splitPanelSettled`, are provisional pending owner review.
+So is `severalAfterTurn`: running children in one folded group and the
+unfinished task list last, after the Turn (requested 2026-12-22).
 
 **Compact activity ([GEN-316](https://linear.app/gencberke/issue/GEN-316)).**
 The owner selected grouped Thinking and tools, task-style rings and an
@@ -427,7 +429,8 @@ One Turn delivering three tasks (one failed, one with a long title) is
 apart in the Turn's gap. The owner chose it on 2026-12-08 ("stacked looks
 clean"); the grouped variant B is removed. The parent's sidebar row with
 only a delegated task running uses the approved background-task mark of
-`session-list/background-session:amongStates`.
+`session-list/background-session:amongStates`. The owner replaced that mark
+with Working on 2026-12-22 (GEN-319).
 
 **The Request notice's Turn (2026-12-08).** The Turn a delegated child's
 Request notice starts opens with the child's line, not a user's message:

@@ -576,8 +576,11 @@ test('the newest child stays reachable at the list limit and another child canno
     engine.changeTurn({ ...turn, status: 'completed', settledAtMs: Date.now() })
     await settle()
   })
+  const group = [...ui.container.querySelectorAll<HTMLElement>('[data-slot="child-work-group"] button')].at(-1)!
+  assert.match(group.textContent!, /2 subagents/, 'new children that outlive their Turn stay below the folded work')
+  await ui.act(async () => group.click())
   const row = ui.container.querySelector<HTMLElement>('[data-slot="child-work-row"][data-child-id="Review"] button')
-  assert.ok(row, 'a new child that outlives its Turn stays below the folded work')
+  assert.ok(row, 'and open to a line each')
   const renders = recordRenders(t)
   await ui.act(async () => {
     row.click()
@@ -1069,4 +1072,103 @@ test('an agent task the provider never linked to its child is still no backgroun
   const inspector = ui.document.querySelector('[role="dialog"][aria-label="Session details"]')!
   assert.ok(inspector, 'the popover opens')
   assert.doesNotMatch(inspector.textContent!, /Background tasks|ended/, 'and lists neither carrier as a task')
+})
+
+test("a Turn's running children and unfinished tasks stay as the reader left them once it settles", async (t) => {
+  const ui = await renderApp(t)
+  const { SessionScreen } = await import('../src/screens/session-screen')
+  const { ScriptedEngine, openRealController, settle, historyItem, textValue } = (await import(harnessUrl)) as Harness
+  const engine = new ScriptedEngine({})
+  const launch = (sessionId: string, turnId: string) =>
+    ['one', 'two', 'three'].map((name, index) =>
+      historyItem(sessionId, turnId, `${sessionId}-${name}`, index + 1, {
+        kind: 'subagent',
+        completed: false,
+        subagent: subagent({ title: name, state: 'running', background: true })
+      })
+    )
+  const other = engine.addSession('other', { summary: { workspace: '/projects/audit', provider: 'Claude' } })
+  engine.items.set(engine.latestTurn(other.id)!.id, launch(other.id, engine.latestTurn(other.id)!.id))
+  const session = engine.addSession('audit', {
+    status: 'working',
+    summary: { workspace: '/projects/audit', provider: 'Claude' }
+  })
+  const progress = {
+    tasks: {
+      explanation: null,
+      steps: [
+        { id: 'a', text: 'Merge the branch', status: 'completed' as const },
+        { id: 'b', text: 'Audit with agents', status: 'inProgress' as const },
+        { id: 'c', text: 'Fix the findings', status: 'pending' as const }
+      ]
+    },
+    usage: null,
+    context: null
+  }
+  const turn = { ...engine.latestTurn(session.id)!, progress }
+  const children = launch(session.id, turn.id)
+  const reply = historyItem(session.id, turn.id, 'reply', 4, {
+    kind: 'assistantMessage',
+    text: textValue('reply-text', 'The agents are running.')
+  })
+  engine.items.set(turn.id, [...children, reply])
+  engine.changeTurn(turn)
+  const app = await openRealController(engine)
+  t.after(() => app.close())
+  await ui.render(<SessionScreen controller={app.controller} />)
+  const act = (change: () => void | Promise<void>) =>
+    ui.act(async () => {
+      await change()
+      for (let step = 0; step < 4; step++) await settle()
+    })
+  const select = (id: string) => act(() => app.controller.select(id))
+  const find = (selector: string) => ui.container.querySelector<HTMLElement>(selector)
+  const groupToggle = () => find('[data-slot="child-work-group"] button')!
+  const open = (toggle: HTMLElement) => toggle.getAttribute('aria-expanded')
+
+  await select(session.id)
+  assert.equal(open(groupToggle()), 'true', 'children at work show until the reader folds them')
+  await act(() => groupToggle().click())
+  await select(other.id)
+  assert.match(find('[data-slot="child-work-group"]')!.textContent!, /3 subagents.*3 running/)
+  assert.equal(open(groupToggle()), 'false', 'children that outlived their Turn start folded under one header')
+  await act(() => groupToggle().click())
+  await select(session.id)
+  assert.equal(open(groupToggle()), 'false', 'a folded group stays folded after another Session')
+
+  await act(() =>
+    engine.changeTurn({
+      ...turn,
+      status: 'completed',
+      settledAtMs: Date.now(),
+      finalAssistantMessage: reply
+    })
+  )
+  assert.equal(ui.container.querySelectorAll('[data-slot="child-work-group"]').length, 1)
+  assert.equal(groupToggle().closest('[data-slot="turn-work"]'), null, 'below the folded work')
+  assert.equal(open(groupToggle()), 'false', 'and as the reader left it')
+  const tasks = () => find('[data-slot="task-list"]')!
+  const answer = [...ui.container.querySelectorAll('p')].find((p) => /agents are running/.test(p.textContent!))!
+  assert.ok(answer.compareDocumentPosition(tasks()) & 4, 'the unfinished tasks follow the reply')
+  assert.equal(tasks().closest('[data-slot="turn-work"]'), null)
+  assert.ok(tasks().querySelector('[aria-label="In progress"]'), 'their step is at work while the agents are')
+  await act(() => tasks().querySelector('button')!.click())
+  assert.match(tasks().textContent!, /Tasks 1\/3Audit with agents$/, 'folded, the list names the current step')
+
+  await select(other.id)
+  assert.equal(open(groupToggle()), 'true', 'an opened group stays open')
+  await select(session.id)
+  assert.equal(open(tasks().querySelector('button')!), 'false', 'the folded list stays folded')
+  await act(() => tasks().querySelector('button')!.click())
+  await act(() => {
+    const ended = children.map((item) => ({
+      ...item,
+      completed: true,
+      subagent: { ...item.subagent!, state: 'completed' as const, endedAtMs: Date.now() }
+    }))
+    engine.items.set(turn.id, [...ended, reply])
+    for (const item of ended) engine.emit({ kind: 'itemChanged', sessionId: session.id, item })
+  })
+  assert.equal(find('[data-slot="child-work-group"]'), null, 'ended children fold with the work')
+  assert.ok(tasks().querySelector('[aria-label="Completion not reported"]'), 'no agent works on the step any more')
 })

@@ -2,7 +2,7 @@
 // Antigravity subagent, in the shapes the findings observed (docs/reference/m2-provider-subagents-findings.md).
 import type { ApprovalRequestView } from '@/components/session-requests/request-view'
 import type { ChildWorkView } from './child-work-view'
-import type { AssistantMessageView, ToolRunView, TurnBarView, UserMessageView } from './timeline-view'
+import type { AssistantMessageView, TaskListView, ToolRunView, TurnBarView, UserMessageView } from './timeline-view'
 
 // Codex: a child thread with its own Items; the title comes from its agent path (/root/ping).
 const ping = {
@@ -342,6 +342,26 @@ export const parentAnswers = {
     timeLabel: '4:44 PM'
   }
 } satisfies Record<string, AssistantMessageView>
+
+/** A Turn that ended while the agents it launched, and so its current step, are still at work. */
+export const afterTurn = {
+  children: [
+    { id: 'queue', title: 'Queue crate', state: 'running', elapsedLabel: '1m 43s', progress: 'Reading src/queue.rs' },
+    { id: 'engine', title: 'Engine crate', state: 'running', elapsedLabel: '1m 42s', progress: 'Reading src/turn.rs' },
+    { id: 'runtime', title: 'Runtime crate', state: 'running', elapsedLabel: '1m 42s', progress: 'Running cargo test' }
+  ] satisfies ChildWorkView[],
+  answer: {
+    text: 'Three agents are reviewing the crates. I will summarize their findings when they finish.',
+    timeLabel: '4:42 PM'
+  } satisfies AssistantMessageView,
+  tasks: {
+    tasks: [
+      { id: 'merge', text: 'Merge the queue branch', status: 'done' },
+      { id: 'review', text: 'Review each crate with an agent', status: 'in-progress' },
+      { id: 'fix', text: 'Fix the confirmed findings', status: 'pending' }
+    ]
+  } satisfies TaskListView
+}
 
 /** Three children launched together on Codex, for the group states. */
 export const severalLive: ChildWorkView[] = [

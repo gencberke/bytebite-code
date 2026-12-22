@@ -1125,10 +1125,10 @@ open:
   and counts in the Session popover's trigger. The parent's summary counts
   the tasks it delegated that still run (`running_delegated_tasks`, live
   only, read again at startup), so once the parent's own Turn has ended its
-  sidebar row and tab show the background-task mark, not working, since
-  nothing of the parent's runtime runs (owner, 2026-12-07). A child's
-  approval or question still shows the parent needing approval or an
-  answer, which wins over the mark.
+  sidebar row and tab still show Working (owner, 2026-12-22, replacing the
+  background-task mark of 2026-12-07). A child's approval or question still
+  shows the parent needing approval or an answer, which wins over Working.
+  Several running children share one header, folded at first.
 - **What the agent received, in the working Turn** (the owner's choice of
   2026-12-08, variant C; `eventLinesReceivedC`). A result pushed into the
   parent's working Turn shows as the child's end line among that Turn's

@@ -172,7 +172,7 @@ test('a tab shows its Session state as the sidebar row does, and a read Done dro
       sessionSummary('read', { lastActivityAtMs: finishedAt - 60_000 }),
       sessionSummary('unread', { unread: true, lastActivityAtMs: finishedAt - 60_000 })
     ]
-    // The current tab's Session was read just now; the one with background tasks has them still.
+    // The current tab's Session was read just now; the one whose agents still run has them still.
     const { tabs } = sessionTabs(
       sessions.map((session) => session.id),
       sessions,
@@ -206,7 +206,7 @@ test('a tab shows its Session state as the sidebar row does, and a read Done dro
         )
       )
       assert.equal(mark('working'), 'Working')
-      assert.equal(mark('tasks'), 'Background tasks running')
+      assert.equal(mark('tasks'), 'Working', 'agents keep a Session at work after its Turn (GEN-319)')
       assert.equal(mark('asking'), 'Needs answer')
       assert.equal(mark('read'), 'Done', 'the current tab keeps its Done mark for a while after it was read')
       assert.equal(mark('unread'), 'Done')
@@ -355,7 +355,7 @@ test('a held queue with messages shows Queue paused on the row and the tab, read
       assert.deepEqual(marks('failed'), [undefined, undefined], 'a read failure has faded by now')
       assert.deepEqual(marks('blocked'), ['Error', 'Error'], 'a Session that cannot continue still needs attention')
       assert.deepEqual(marks('provider-removed'), [undefined, undefined], 'removing its provider is not a fault')
-      assert.deepEqual(marks('tasks'), ['Background tasks running', 'Background tasks running'])
+      assert.deepEqual(marks('tasks'), ['Working', 'Working'])
       assert.deepEqual(marks('stopped'), [undefined, undefined])
       assert.deepEqual(marks('interrupted'), [undefined, undefined])
     } finally {

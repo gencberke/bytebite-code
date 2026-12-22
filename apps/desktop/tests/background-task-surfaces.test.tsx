@@ -141,7 +141,7 @@ test('the selected Session shows, opens, stops and follows background tasks thro
   assert.equal(stateFor({ latestTurnStatus: 'working' }), 'working')
   assert.equal(stateFor({ latestTurnStatus: 'stopping' }), 'working')
   assert.equal(stateFor({ latestTurnStatus: 'failed' }), 'failed')
-  assert.equal(stateFor({ latestTurnStatus: 'completed' }, true), 'background')
+  assert.equal(stateFor({ latestTurnStatus: 'completed' }, true), 'working')
   assert.equal(stateFor({ latestTurnStatus: 'working', pendingRequests: 1 }), 'needs-approval')
   assert.equal(stateFor({ latestTurnStatus: 'working', pendingRequests: 1, pendingQuestions: 1 }), 'needs-answer')
   assert.equal(stateFor({ latestTurnStatus: 'completed' }, false), 'done')

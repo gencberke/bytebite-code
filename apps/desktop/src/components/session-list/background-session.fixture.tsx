@@ -13,12 +13,12 @@ const devServer = {
   preview: 'The dev server is running at http://127.0.0.1:5179/ and the composer loads.'
 }
 
-/** A running Turn, a background agent and a completed Turn with a live server. */
+/** A running Turn, agents still at work after their Turn (Working as well) and a completed Turn with a live server. */
 export const amongStates = defineFixture({
   render: () => (
     <SidebarFrame>
       <SessionRow session={sessions.literature} />
-      <SessionRow session={{ ...sessions.literature, title: 'Review in progress', state: 'background' }} />
+      <SessionRow session={{ ...sessions.literature, title: 'Review in progress', state: 'working' }} />
       <SessionRow session={devServer} />
       <SessionRow session={sessions.engineIpc} />
       <SessionRow session={sessions.designReference} />

@@ -182,6 +182,8 @@ export class SessionController {
   readonly archiveChoice = new ArchiveChoice(() => this.source.sessionArchive)
   /** The one-step Undo after the user archives a Session. */
   readonly archiveUndo = new ArchiveUndo()
+  /** What the user folded or opened in conversations, kept for the app run (GEN-319). */
+  readonly timelineFolds = new Map<string, boolean>()
   readonly sidebar = new ViewStore<SidebarView>({ sessions: [], projects: [], readAtMs: {} })
   readonly frame = new ViewStore<FrameView>({
     selectionPending: true,
