@@ -322,6 +322,24 @@ async fn originals_and_prepared_content_are_claimed_once_and_reopen_with_the_mes
         .unwrap()
         .user_message
         .unwrap();
+    let page = engine.session_attachments(session, 0).unwrap();
+    assert_eq!(page.total as usize, selected.len());
+    assert!(
+        page.entries
+            .iter()
+            .all(|(item, file)| item == &message.id && selected.contains(file))
+    );
+    assert_eq!(
+        engine.session_attachments(session, 1).unwrap().entries,
+        page.entries[1..]
+    );
+    assert_eq!(
+        engine
+            .session_attachments("different-session", 0)
+            .unwrap()
+            .total,
+        0
+    );
     assert_eq!(message.attachments.as_deref(), Some(selected.as_slice()));
     assert!(engine.read_draft_attachment(None, &image.id).is_err());
     assert!(

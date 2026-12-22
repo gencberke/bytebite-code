@@ -35,7 +35,11 @@ test('the folder part and the name rejoin to the path with the separator between
   assert.deepEqual(pathParts('/Users/me/a.txt'), { folder: '/Users/me', separator: '/', name: 'a.txt' })
   assert.deepEqual(pathParts('C:\\Temp/work\\a.txt'), { folder: 'C:\\Temp/work', separator: '\\', name: 'a.txt' })
   assert.deepEqual(pathParts('D:/work/a.txt'), { folder: 'D:/work', separator: '/', name: 'a.txt' })
-  assert.deepEqual(pathParts('\\\\server\\share\\a.txt'), { folder: '\\\\server\\share', separator: '\\', name: 'a.txt' })
+  assert.deepEqual(pathParts('\\\\server\\share\\a.txt'), {
+    folder: '\\\\server\\share',
+    separator: '\\',
+    name: 'a.txt'
+  })
   assert.deepEqual(pathParts('/tmp/report\\final.txt'), { folder: '/tmp', separator: '/', name: 'report\\final.txt' })
   assert.deepEqual(pathParts('docs\\chart.png'), { folder: '', separator: '', name: 'docs\\chart.png' })
   assert.deepEqual(pathParts(''), { folder: '', separator: '', name: '' })
@@ -56,6 +60,7 @@ test('a dropped Windows file is named by its file name while it is prepared and 
         }),
       remove: async () => undefined,
       readDraft: async () => assert.fail('nothing is read back'),
+      listSent: async () => assert.fail('nothing is listed'),
       readMessage: async () => assert.fail('nothing is read back'),
       readQueue: async () => assert.fail('nothing is read back')
     },

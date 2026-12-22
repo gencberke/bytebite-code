@@ -37,6 +37,7 @@ const fixture = (overrides = {}, thumbnails = undefined) => {
         calls.push(['draft', owner, identifier])
         return reply(identifier)
       },
+      listSent: async () => ({ entries: [], total: 0 }),
       readMessage: async (...args) => {
         calls.push(['message', ...args])
         return reply(args.at(-1))
@@ -234,7 +235,8 @@ test('an attached queue entry keeps captured settings and never uses the steerin
   flow.setDraft('follow up')
   flow.files('paste', [text])
   await flow.send('steer')
-  assert.match(flow.status().error, /cannot steer/)
+  assert.equal(flow.status().error, 'Image steering is unavailable for this turn.')
+  assert.deepEqual(calls, [])
   const queuing = flow.send('queue', 'working', { stopping: true })
   await setImmediate()
   next = { ...next, model: 'later' }

@@ -1,5 +1,6 @@
 // Pending GEN-250 composite (D-62): the Session popover, open from the window bar's end. It lists
 // the Session's background tasks; nothing about them sits above the composer.
+import { documentAttachment, sentImage } from '@/components/attachments/attachment-samples'
 import { useState } from 'react'
 import { BranchPicker } from '@/components/composer/branch-picker'
 import { branches } from '@/components/composer/branch-picker-samples'
@@ -23,11 +24,23 @@ import type { SessionInspectorView } from './session-inspector-view'
 
 const ignore = () => undefined
 
-const fixture = (view: SessionInspectorView, open = true) =>
+const fixture = (view: SessionInspectorView, open = true, withAttachments = false) =>
   defineFixture({
     render: () => (
       <WindowBarEnd>
         <SessionInspector
+          loadAttachments={
+            withAttachments
+              ? async () => ({
+                  total: 3,
+                  entries: [
+                    sentImage,
+                    { ...documentAttachment, id: 'csv', name: 'budget.csv', sizeLabel: '22 B' },
+                    { ...documentAttachment, id: 'paste', name: 'pasted-text.txt', sizeLabel: '106 KB' }
+                  ].map((detail) => ({ detail, inspect: ignore }))
+                })
+              : undefined
+          }
           view={view}
           onOpenChanges={ignore}
           onOpenSubagents={ignore}
@@ -46,6 +59,14 @@ const fixture = (view: SessionInspectorView, open = true) =>
 
 /** Branch, changes, one task running and two ended, model and context. */
 export const everything = fixture(inspector)
+export const attachments = fixture(
+  {
+    ...noTasksInspector,
+    context: { fraction: 0.69, usedLabel: '179,179', windowLabel: '258,400' }
+  },
+  true,
+  true
+)
 export const severalTasks = fixture(severalTasksInspector)
 export const oneStopping = fixture(stoppingInspector)
 export const stopNotConfirmed = fixture(stopUnconfirmedInspector)

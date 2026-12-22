@@ -1,3 +1,5 @@
+import type { SessionAttachmentPage } from '../generated/contracts'
+
 export type AttachmentTarget = { kind: 'draft' | 'session'; id: string }
 export type AttachmentOrigin = 'select' | 'drop' | 'paste'
 export type AttachmentSample = { imageDataUrl?: string; text?: string }
@@ -49,6 +51,7 @@ export interface NativeAttachmentSource {
   removeSession(sessionId: string): void
   prepareSend(target: AttachmentTarget, clientIds: string[]): Promise<PreparedNativeSend>
   consume(target: AttachmentTarget, clientIds: string[]): void
+  listSent(sessionId: string, offset: number): Promise<SessionAttachmentPage>
   preview(source: AttachmentPreviewTarget): Promise<AttachmentSample>
   /**
    * The square thumbnail of a queued image, asked for on first read and published when

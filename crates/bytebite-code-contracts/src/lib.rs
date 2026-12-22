@@ -2043,6 +2043,7 @@ pub fn typescript() -> String {
         MessageAttachmentInput::decl(&config),
         AttachedMessageTarget::decl(&config),
         MessageAttachmentContent::decl(&config),
+        SessionAttachmentPage::decl(&config),
         StorageFault::decl(&config),
         StorageState::decl(&config),
         LocalErrorLogSnapshot::decl(&config),

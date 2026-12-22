@@ -6,17 +6,16 @@ import { SavedAttachments } from '@/components/attachments/attachment-details'
 import type { HistoryItem } from '@/generated/contracts'
 import { attachmentDetail, durableAttachmentDetail } from './attachment-mapping'
 import { NativeAttachmentPreview } from './native-attachment-preview'
+import type { AttachmentDetailView } from '@/components/attachments/attachment-view'
+
+type Inspection = AttachmentPreviewTarget & { detail?: AttachmentDetailView }
 
 /**
  * The attachment the reader inspects in a native preview: a draft, queued or sent message's.
  * Inspection ends when the composer's attachment target changes or Settings opens or closes.
  */
-export function useAttachmentInspection(
-  controller: SessionController,
-  selected: string | undefined,
-  settingsOpen: boolean
-) {
-  const [nativeInspection, setNativeInspection] = useState<AttachmentPreviewTarget>()
+export function useAttachmentInspection(controller: SessionController, settingsOpen: boolean) {
+  const [nativeInspection, setNativeInspection] = useState<Inspection>()
   const native = controller.composer.native
   const attachmentKey = attachmentTargetKey(controller.attachmentTarget)
   useEffect(() => {
@@ -24,48 +23,23 @@ export function useAttachmentInspection(
   }, [attachmentKey, settingsOpen])
   const closeNativeInspection = useCallback(() => setNativeInspection(undefined), [])
   const savedMessageAttachments = useCallback(
-    (message: HistoryItem) =>
-      message.attachments?.length ? (
-        <>
-          <SavedAttachments
-            items={message.attachments.map((item) => durableAttachmentDetail(item, 'message'))}
-            onThumbnail={(attachmentId, show) =>
-              native?.messageThumbnail(
-                { kind: 'message', sessionId: message.sessionId, itemId: message.id, attachmentId },
-                show
-              )
-            }
-            onInspect={(attachmentId) =>
-              setNativeInspection({
-                kind: 'message',
-                sessionId: message.sessionId,
-                itemId: message.id,
-                attachmentId
-              })
-            }
-          />
-          {native &&
-          nativeInspection?.kind === 'message' &&
-          nativeInspection.sessionId === selected &&
-          nativeInspection.itemId === message.id
-            ? message.attachments
-                .filter((item) => item.id === nativeInspection.attachmentId)
-                .map((item) => (
-                  <NativeAttachmentPreview
-                    key={item.id}
-                    source={native}
-                    target={nativeInspection}
-                    detail={durableAttachmentDetail(item, 'message')}
-                    onClose={closeNativeInspection}
-                  />
-                ))
-            : null}
-        </>
-      ) : (
-        // An element, though empty: UserMessage hides an empty text bubble only when it is given attachments.
-        <></>
-      ),
-    [native, nativeInspection, selected, closeNativeInspection]
+    (message: HistoryItem) => {
+      const items = message.attachments?.map((item) => durableAttachmentDetail(item, 'message'))
+      // UserMessage suppresses an empty text bubble when given an attachment slot.
+      if (!items?.length) return <></>
+      const target = { kind: 'message' as const, sessionId: message.sessionId, itemId: message.id }
+      return (
+        <SavedAttachments
+          items={items}
+          onThumbnail={(attachmentId, show) => native?.messageThumbnail({ ...target, attachmentId }, show)}
+          onInspect={(attachmentId) => {
+            const detail = items.find((item) => item.id === attachmentId)
+            if (detail) setNativeInspection({ ...target, attachmentId, detail })
+          }}
+        />
+      )
+    },
+    [native]
   )
   return {
     target: nativeInspection,
@@ -76,7 +50,7 @@ export function useAttachmentInspection(
   }
 }
 
-/** The native preview of a draft or queued attachment the reader inspects. */
+/** Keep the preview independent of which message rows are mounted. */
 export function InspectedAttachment({
   controller,
   target,
@@ -85,7 +59,7 @@ export function InspectedAttachment({
   onClose
 }: {
   controller: SessionController
-  target: AttachmentPreviewTarget
+  target: Inspection
   attachmentKey: string
   selected?: string
   onClose: () => void
@@ -107,6 +81,9 @@ export function InspectedAttachment({
           .find((item) => item.id === target.queuedMessageId)
           ?.attachments?.find((item) => item.id === target.attachmentId)
       : undefined
+  if (target.kind === 'message' && target.sessionId === selected && target.detail) {
+    return <NativeAttachmentPreview source={native} target={target} detail={target.detail} onClose={onClose} />
+  }
   return inspectedDraft || inspectedQueue ? (
     <NativeAttachmentPreview
       source={native}

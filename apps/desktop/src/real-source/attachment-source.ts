@@ -31,6 +31,7 @@ type Port = {
   prepare(draftSessionId: string | null, input: MessageAttachmentInput): Promise<MessageAttachment>
   remove(draftSessionId: string | null, attachmentId: string): Promise<void>
   readDraft(draftSessionId: string | null, attachmentId: string): Promise<MessageAttachmentContent>
+  listSent: NativeAttachmentSource['listSent']
   readMessage(sessionId: string, itemId: string, attachmentId: string): Promise<MessageAttachmentContent>
   readQueue(sessionId: string, queuedMessageId: string, attachmentId: string): Promise<MessageAttachmentContent>
 }
@@ -267,6 +268,8 @@ export class RealAttachments implements NativeAttachmentSource {
     }
     this.publish(target)
   }
+
+  listSent = (sessionId: string, offset: number) => this.port.listSent(sessionId, offset)
 
   preview = async (source: AttachmentPreviewTarget): Promise<AttachmentSample> => {
     let content: MessageAttachmentContent

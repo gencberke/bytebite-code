@@ -151,6 +151,7 @@ export function createRealSessionSource(): SessionSource & {
       prepare: (draftSessionId, input) => invoke('prepare_message_attachment', { draftSessionId, input }),
       remove: (draftSessionId, attachmentId) => invoke('remove_draft_attachment', { draftSessionId, attachmentId }),
       readDraft: (draftSessionId, attachmentId) => invoke('read_draft_attachment', { draftSessionId, attachmentId }),
+      listSent: (sessionId, offset) => invoke('session_attachments', { sessionId, offset }),
       readMessage: (sessionId, itemId, attachmentId) =>
         invoke('read_message_attachment', { sessionId, itemId, attachmentId }),
       readQueue: (sessionId, queuedMessageId, attachmentId) =>

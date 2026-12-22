@@ -50,7 +50,15 @@ export function AttachmentFeedback({
 
 type MessageThumbnail = (id: string, show: (url: string) => void) => (() => void) | undefined
 
-function SentImage({ item, onThumbnail }: { item: AttachmentDetailView; onThumbnail?: MessageThumbnail }) {
+export function SentImage({
+  item,
+  onThumbnail,
+  compact
+}: {
+  item: AttachmentDetailView
+  onThumbnail?: MessageThumbnail
+  compact?: boolean
+}) {
   const tile = useRef<HTMLSpanElement>(null)
   const near = useNearScrollView(tile, !!onThumbnail)
   const [url, setUrl] = useState<string>()
@@ -66,9 +74,17 @@ function SentImage({ item, onThumbnail }: { item: AttachmentDetailView; onThumbn
 
   const src = item.previewUrl ?? url
   return (
-    <span ref={tile} className="flex h-36 w-56 max-w-full items-center justify-center">
+    <span
+      ref={tile}
+      className={cn(
+        'flex items-center justify-center',
+        compact ? 'size-4 shrink-0 text-muted-foreground' : 'h-36 w-56 max-w-full'
+      )}
+    >
       {src ? (
         <img src={src} alt="" className="size-full object-contain" />
+      ) : compact ? (
+        <ImageSquareIcon className="size-4" />
       ) : (
         <span className="flex min-w-0 items-center gap-2 px-3 text-xs text-chat-foreground-faint">
           <ImageSquareIcon className="size-4 shrink-0" />

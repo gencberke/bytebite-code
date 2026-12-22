@@ -217,6 +217,19 @@ pub async fn read_draft_attachment(
 }
 
 #[tauri::command]
+pub async fn session_attachments(
+    engine: State<'_, Engine>,
+    session_id: String,
+    offset: u32,
+) -> Result<bytebite_code_contracts::SessionAttachmentPage, String> {
+    let engine = engine.inner().clone();
+    background_worker::run("Attachment reader failed", move || {
+        engine.session_attachments(&session_id, offset)
+    })
+    .await?
+}
+
+#[tauri::command]
 pub async fn read_message_attachment(
     engine: State<'_, Engine>,
     session_id: String,

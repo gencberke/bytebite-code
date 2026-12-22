@@ -750,6 +750,7 @@ fn main() {
             attachment_commands::prepare_message_attachment,
             attachment_commands::remove_draft_attachment,
             attachment_commands::read_draft_attachment,
+            attachment_commands::session_attachments,
             attachment_commands::read_message_attachment,
             attachment_commands::read_queued_attachment,
             dispatch,

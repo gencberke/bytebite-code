@@ -246,7 +246,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
       void openDraft()
     }
   })
-  const inspection = useAttachmentInspection(controller, selected, settingsOpen)
+  const inspection = useAttachmentInspection(controller, settingsOpen)
   const archiveChoice = useSyncExternalStore(controller.archiveChoice.subscribe, controller.archiveChoice.read)
   // A dialog over the window keeps the window's shortcuts from acting behind it (sixth outside review).
   const shortcutsEnabled =
@@ -420,6 +420,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                       controller={controller}
                       selected={selected}
                       modelLabelFor={modelLabelFor}
+                      onInspect={inspection.inspect}
                       open={inspectorOpen}
                       onOpenChange={(open) => {
                         setTaskRequest(undefined)

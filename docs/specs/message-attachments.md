@@ -20,6 +20,14 @@ Upstream reference: T3 Code `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`,
 `ThreadMessageIntake.ts`, `Adapters/CodexAdapterV2.ts` and
 `Adapters/ClaudeAdapterV2.ts` in the same directory.
 
+## Session details
+
+The Attachments section lists saved message attachments across the selected
+Session, newest message first, independently of which Turns are on screen.
+It shows a count, filenames, sizes and image thumbnails. Selecting a row
+opens its saved preview. Drafts and queued files stay with the composer.
+An empty list takes no space. A failed read offers Retry.
+
 ## Preparation and delivery
 
 An attachment gets an opaque ID when its local bytes have been read and its

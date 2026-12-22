@@ -33,6 +33,8 @@ stoppingTurnId?: string, sessionId: string, modelSelection: ModelSelection, };
 
 export type MessageAttachmentContent = { attachment: MessageAttachment, dataBase64: string, textPreview: string | null, };
 
+export type SessionAttachmentPage = { entries: Array<[string, MessageAttachment]>, total: number, };
+
 export type StorageFault = "unreadable" | "writeFailed";
 
 export type StorageState = { path: string, error: string | null,

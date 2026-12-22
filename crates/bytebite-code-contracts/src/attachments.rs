@@ -67,3 +67,10 @@ pub struct MessageAttachmentContent {
     pub data_base64: String,
     pub text_preview: Option<String>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionAttachmentPage {
+    pub entries: Vec<(String, MessageAttachment)>,
+    pub total: u32,
+}

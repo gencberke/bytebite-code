@@ -263,6 +263,18 @@ export async function codexAttachments(app, capture) {
   assert.equal((await codexInputs(app)).length, 1, 'reopening a queued Session does not start work')
   await inlineImage(app, `${savedList} ${inspectButton(imageName)}`, 96, 64)
   await capture('attachments-sent')
+  const details = '[role="dialog"][aria-label="Session details"]'
+  const trigger = 'button[aria-label^="Session details"]'
+  await app.browser.$(trigger).click()
+  await inspection(app, details, csvName).waitForDisplayed()
+  assert.equal(await inspection(app, details, queuedImage).isExisting(), false)
+  await app.browser.$(`${details} ${inspectButton(imageName)} img`).waitForDisplayed()
+  await capture('attachments-inspector')
+  await textPreview(app, details, csvName, 'Coffee,3')
+  await closePreview(app)
+  await app.browser.$(trigger).click()
+  await imagePreview(app, details, imageName)
+  await closePreview(app)
   await imagePreview(app, savedList, imageName)
   await capture('attachments-saved-image')
   await closePreview(app)

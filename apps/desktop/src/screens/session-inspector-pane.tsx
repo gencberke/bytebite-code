@@ -1,4 +1,7 @@
-import { useRef, useSyncExternalStore, type ReactNode } from 'react'
+import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
+import type { AttachmentDetailView } from '@/components/attachments/attachment-view'
+import { durableAttachmentDetail } from './attachment-mapping'
+import { useCallback, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import type { TaskNavigation } from '@/components/session-view/session-view'
 import type { SelectedSessionView, SessionController } from '@/app/session-controller'
 import type { SessionHistoryState } from '@/app/session-history-state'
@@ -63,6 +66,7 @@ export function SessionInspectorPane({
   modelLabelFor,
   open,
   onOpenChange,
+  onInspect,
   onShowTask,
   onOpenChanges,
   onOpenSubagents
@@ -72,6 +76,7 @@ export function SessionInspectorPane({
   modelLabelFor: (instance?: string) => ModelLabel
   open: boolean
   onOpenChange: (open: boolean) => void
+  onInspect: (target: AttachmentPreviewTarget & { detail: AttachmentDetailView }) => void
   onShowTask: (request: TaskNavigation) => void
   onOpenChanges?: () => void
   /** Opens the side panel's Subagents tab on its list (GEN-308). */
@@ -101,6 +106,28 @@ export function SessionInspectorPane({
     'tick',
     open && !!tasks?.some((task) => task.kind !== 'agent' && task.state.kind !== 'ended')
   )
+  const native = controller.composer.native
+  const loadAttachments = useCallback(
+    async (offset: number) => {
+      const page = await native!.listSent(selected, offset)
+      return {
+        total: page.total,
+        entries: page.entries.map(([itemId, attachment]) => {
+          const detail = durableAttachmentDetail(attachment, 'message')
+          const target = { kind: 'message' as const, sessionId: selected, itemId, attachmentId: attachment.id }
+          return {
+            detail,
+            thumbnail: (show: (url: string) => void) => native!.messageThumbnail(target, show),
+            inspect: () => {
+              onOpenChange(false)
+              onInspect({ ...target, detail })
+            }
+          }
+        })
+      }
+    },
+    [native, selected, onInspect, onOpenChange]
+  )
   const branches = controller.branches
   if (!control || control.sessionId !== selected) return null
   const turnStatus = control.latestTurn?.status
@@ -109,6 +136,8 @@ export function SessionInspectorPane({
       {(subagents) => (
         <SessionInspector
           view={sessionInspectorView(control, context, changes, tasks ?? [], now, modelLabelFor, subagents)}
+          loadAttachments={native ? loadAttachments : undefined}
+          attachmentRevision={JSON.stringify([selected, control.latestTurn?.id, control.summary.latestSteer?.itemId])}
           open={open}
           onOpenChange={onOpenChange}
           branchControl={

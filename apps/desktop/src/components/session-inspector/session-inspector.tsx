@@ -1,5 +1,6 @@
 import { changedFilesSummary } from '@/components/side-panel/panel-tool-wording'
 import {
+  FileDocumentIcon,
   CopyIcon,
   BranchIcon,
   CompareIcon,
@@ -9,7 +10,9 @@ import {
   ChevronRightMdIcon,
   StopCircleIcon
 } from '@/components/ui/icons'
-import { useRef, useState, type ReactNode } from 'react'
+import { SentImage } from '@/components/attachments/attachment-details'
+import type { AttachmentDetailView } from '@/components/attachments/attachment-view'
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import { ContextRingMark } from '@/components/composer/context-usage-ring'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { BackgroundTaskMark } from '@/components/session-timeline/background-task-row'
@@ -24,8 +27,20 @@ import type { InspectorTaskView, SessionInspectorView } from './session-inspecto
 
 const CRITICAL = 0.9
 
+type AttachmentPage = {
+  total: number
+  entries: Array<{
+    detail: AttachmentDetailView
+    thumbnail?: (show: (url: string) => void) => () => void
+    inspect: () => void
+  }>
+}
+type LoadAttachments = (offset: number) => Promise<AttachmentPage>
+
 type SessionInspectorProps = {
   view: SessionInspectorView
+  loadAttachments?: LoadAttachments
+  attachmentRevision?: string
   open?: boolean
   onOpenChange?: (open: boolean) => void
   onOpenChanges?: () => void
@@ -57,6 +72,8 @@ type SessionInspectorProps = {
  */
 export function SessionInspector({
   view,
+  loadAttachments,
+  attachmentRevision,
   open,
   onOpenChange,
   onOpenChanges,
@@ -104,7 +121,7 @@ export function SessionInspector({
       <PopoverContent
         align="end"
         aria-label="Session details"
-        className="flex w-80 flex-col gap-1 p-2"
+        className="flex max-h-(--radix-popover-content-available-height) w-88 max-w-(--radix-popover-content-available-width) flex-col gap-2 overflow-y-auto p-2"
         onFocusOutside={defaultOpen ? stayOpen : undefined}
         // A fixture shows the popover at rest; opened from the keyboard, focus moves into it.
         onCloseAutoFocus={(event) => {
@@ -117,7 +134,7 @@ export function SessionInspector({
         onOpenAutoFocus={defaultOpen ? stayOpen : undefined}
       >
         <section aria-label="Workspace">
-          <h3 className="px-2 pt-1 text-xs text-muted-foreground">
+          <h3 className="px-2 pt-1 pb-1 text-xs font-medium text-muted-foreground">
             {view.workspace.git === 'none' ? 'Workspace' : 'Changes'}
           </h3>
           {view.workspace.git !== 'none' &&
@@ -139,6 +156,7 @@ export function SessionInspector({
             </>
           )}
         </section>
+        {loadAttachments && <Attachments key={attachmentRevision} load={loadAttachments} />}
         {view.subagents && (
           <Section label="Subagents">
             <Subagents counts={view.subagents} onOpen={onOpenSubagents} />
@@ -180,15 +198,14 @@ export function SessionInspector({
             ) : null}
           </Section>
         ) : null}
-        <section aria-label="Model" className="mx-2 border-t pt-3 pb-1 text-xs text-muted-foreground">
-          <div className="flex items-center gap-2">
-            <ProviderMark provider={view.provider} />
+        <Section label="Model">
+          <Row icon={<ProviderMark provider={view.provider} />}>
             <span className="truncate">
               {view.provider.name} · {view.model}
             </span>
-          </div>
+          </Row>
           <Context view={view} />
-        </section>
+        </Section>
         {view.resumeCommand && !running ? (
           <SessionExport key={view.resumeCommand} command={view.resumeCommand} />
         ) : null}
@@ -198,12 +215,83 @@ export function SessionInspector({
 }
 
 /** Each section after the first starts under a hairline, as a menu's groups do. */
-function Section({ label, children }: { label: string; children: ReactNode }) {
+function Section({ label, count, children }: { label: string; count?: number; children: ReactNode }) {
   return (
-    <section aria-label={label} className="flex flex-col">
-      <h3 className="mx-2 border-t pt-3 text-xs text-muted-foreground">{label}</h3>
+    <section aria-label={label} className="flex shrink-0 flex-col">
+      <h3 className="flex items-center justify-between border-t px-2 pt-3 pb-1 text-xs font-medium text-muted-foreground">
+        {label}
+        {count !== undefined && <span className="tabular-nums">{count}</span>}
+      </h3>
       {children}
     </section>
+  )
+}
+
+function Attachments({ load }: { load: LoadAttachments }) {
+  const [page, setPage] = useState<AttachmentPage>()
+  const [offset, setOffset] = useState(0)
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const read = useEffectEvent(load)
+  useEffect(() => {
+    let active = true
+    void read(offset).then(
+      (result) => {
+        if (active)
+          setPage((previous) => ({
+            total: result.total,
+            entries: [...(previous?.entries ?? []), ...result.entries]
+          }))
+      },
+      () => {
+        if (active) setFailed(true)
+      }
+    )
+    return () => {
+      active = false
+    }
+  }, [offset, attempt])
+  if (!failed && !page?.total) return null
+  return (
+    <Section label="Attachments" count={page?.total}>
+      <div className="max-h-36 overflow-y-auto">
+        {page?.entries.map(({ detail, thumbnail, inspect }) => (
+          <RowButton key={detail.id} variant="menu" aria-label={`Inspect ${detail.name}`} onClick={inspect}>
+            {detail.kind === 'image' ? (
+              <SentImage compact item={detail} onThumbnail={thumbnail && ((_, show) => thumbnail(show))} />
+            ) : (
+              <FileDocumentIcon className="size-4 shrink-0 text-muted-foreground" />
+            )}
+            <span className="min-w-0 flex-1 truncate" title={detail.name}>
+              {detail.name}
+            </span>
+            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{detail.sizeLabel}</span>
+          </RowButton>
+        ))}
+        {failed ? (
+          <RowButton
+            variant="menu"
+            onClick={() => {
+              setFailed(false)
+              setAttempt(attempt + 1)
+            }}
+          >
+            Couldn’t load attachments. Retry
+          </RowButton>
+        ) : (
+          page &&
+          page.entries.length < page.total && (
+            <RowButton
+              variant="menu"
+              disabled={offset === page.entries.length}
+              onClick={() => setOffset(page.entries.length)}
+            >
+              Show more
+            </RowButton>
+          )
+        )}
+      </div>
+    </Section>
   )
 }
 
@@ -423,7 +511,7 @@ function Context({ view }: { view: SessionInspectorView }) {
     <Row
       icon={<ContextRingMark fraction={fraction} className={cn(critical && 'text-destructive')} />}
       trailing={
-        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+        <span className="text-right text-xs text-muted-foreground tabular-nums">
           {usage.windowLabel ? `${usage.usedLabel} of ${usage.windowLabel}` : usage.usedLabel}
           {usage.estimated ? ' (estimated)' : ''}
         </span>

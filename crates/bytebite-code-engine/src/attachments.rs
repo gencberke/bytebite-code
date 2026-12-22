@@ -395,6 +395,32 @@ impl Engine {
         self.read_attachment(draft_session_id, None, None, attachment_id)
     }
 
+    /// Read metadata only, including messages outside the visible history window.
+    pub fn session_attachments(
+        &self,
+        session_id: &str,
+        offset: u32,
+    ) -> Result<bytebite_code_contracts::SessionAttachmentPage, String> {
+        self.attachment_store(true, |_, db, _| {
+            let total = db.query_row(
+                "SELECT count(*) FROM message_attachments WHERE session_id=?1 AND item_id IS NOT NULL",
+                [session_id],
+                |row| row.get(0),
+            ).map_err(|error| error.to_string())?;
+            let rows = collect_rows(db,
+                "SELECT a.item_id, a.metadata FROM message_attachments a
+                 JOIN paging_items i ON i.id=a.item_id
+                 WHERE a.session_id=?1 AND a.item_id IS NOT NULL
+                 ORDER BY i.position DESC, a.rowid LIMIT 40 OFFSET ?2",
+                params![session_id, offset])?;
+            let entries = rows.into_iter().map(|(item, raw)| {
+                serde_json::from_str(&raw).map(|metadata| (item, metadata))
+                    .map_err(|error| error.to_string())
+            }).collect::<Result<Vec<_>, _>>()?;
+            Ok(bytebite_code_contracts::SessionAttachmentPage { entries, total })
+        })
+    }
+
     pub fn read_message_attachment(
         &self,
         session_id: &str,

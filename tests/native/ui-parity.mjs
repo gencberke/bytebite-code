@@ -246,6 +246,7 @@ const regions = {
   providerUpdatePopup: '[role="dialog"][aria-label="Provider updates"]',
   checksSwitch: 'div:has(> button[aria-label="Check for provider updates"])',
   attachmentOverlay: '[data-slot="attachment-drop-overlay"]',
+  sessionDetails: '[role="dialog"][aria-label="Session details"]',
   attachmentPreview: '[role="dialog"]',
   sentThumbnail: '[data-slot="saved-attachments"] button[aria-label="Inspect reference.png"]',
   replyThumbnail: '[data-slot="chat-image"]',
@@ -1909,6 +1910,7 @@ const providerUpdateComparisons = {
 
 const attachmentStates = [
   ['attachments-drop-overlay', 'attachments/attachments', 'drop', 'attachmentOverlay'],
+  ['attachments-inspector', 'session-inspector/session-inspector', 'attachments', 'sessionDetails'],
   ['attachments-sent', 'attachments/attachments', 'sentThumbnail', 'sentThumbnail'],
   ['attachments-saved-image', 'attachments/attachments', 'sentPreview', 'attachmentPreview'],
   ['attachments-reply', 'attachments/attachments', 'replyThumbnail', 'replyThumbnail'],
