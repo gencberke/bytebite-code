@@ -731,7 +731,7 @@ impl Engine {
                     id: id(),
                     turn_id: turn_id.into(),
                     provider_reference: reference,
-                    item_id: None,
+                    item_id: session.question_anchor.clone(),
                     title,
                     subject: String::new(),
                     is_command: false,

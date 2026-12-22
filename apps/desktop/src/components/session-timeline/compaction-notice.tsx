@@ -1,6 +1,7 @@
 // A compaction in the conversation (GEN-73, docs/specs/idle-compaction.md, "What is visible"):
 // variant A, the one the owner chose.
 import { useState } from 'react'
+import { ChevronDownUpIcon } from '@/components/ui/icons'
 import { PendingIcon } from '@/components/ui/pending-icon'
 import { PlainNotice, TonedNotice } from './notice-row'
 import type { CompactionNoticeView } from './compaction-notice-view'
@@ -42,6 +43,21 @@ export function CompactionNotice({ view, turnLineShown = false }: NoticeProps) {
   return (
     <div data-slot="compaction-notice" data-state={view.state} role={live ? 'status' : undefined}>
       <PlainNotice icon={noticeIcon(view, turnLineShown)}>{compactionLine(view)}</PlainNotice>
+    </div>
+  )
+}
+
+/** A boundary in the provider's work, distinct from a standalone compaction Turn. */
+export function InlineCompaction() {
+  return (
+    <div
+      data-slot="inline-compaction"
+      className="flex min-h-control-sm items-center gap-2 px-1 text-xs text-chat-foreground-faint"
+    >
+      <span className="h-px flex-1 bg-border" />
+      <ChevronDownUpIcon className="size-3.5 shrink-0" />
+      Context compacted
+      <span className="h-px flex-1 bg-border" />
     </div>
   )
 }

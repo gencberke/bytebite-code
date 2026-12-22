@@ -23,7 +23,7 @@ const item = (id: string, position: number, kind: HistoryItem['kind'], body: str
   work: null
 })
 
-test('steering guidance reads as a user message inside its Turn and folds with the Turn', async () => {
+test('steering, question receipts and inline compactions stay in order and fold with their Turn', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true })
   const window = dom.window
   const document = window.document
@@ -60,7 +60,16 @@ test('steering guidance reads as a user message inside its Turn and folds with t
   const steer = item('steer', 2, 'notice', 'Steering applied\n\nUse the release profile')
   const notice = item('notice', 3, 'notice', 'Model switched')
   const refused = item('refused', 4, 'notice', 'Steering was refused\n\nStop after the build')
-  const entries = [userMessage, item('work', 1, 'assistantMessage', 'Rebuilding'), steer, notice, refused]
+  const entries = [
+    userMessage,
+    item('work', 1, 'assistantMessage', 'Rebuilding'),
+    steer,
+    notice,
+    refused,
+    item('compact', 5, 'notice', 'Context compacted'),
+    item('later', 6, 'assistantMessage', 'Running checks'),
+    item('again', 7, 'notice', 'Context compacted')
+  ]
   const turn: TurnOverview = {
     id: 'turn',
     origin: 'user',
@@ -77,26 +86,58 @@ test('steering guidance reads as a user message inside its Turn and folds with t
     userMessage,
     finalAssistantMessage: null,
     itemCount: entries.length,
-    requestCount: 0,
-    noticeCount: 3,
+    requestCount: 3,
+    noticeCount: 5,
     planCount: 0,
     hasUnfinishedContent: false,
     hasUnfinishedMessageContent: false
   }
+  const page = (entries: unknown[], parentId = 'turn') => ({
+    epoch: 'epoch',
+    sequence: 1,
+    sessionId: 'session',
+    parentId,
+    collectionRevision: null,
+    entries,
+    beforeCursor: null,
+    afterCursor: null,
+    hasOlder: false,
+    hasNewer: false
+  })
   const reader = {
+    async requests() {
+      return page(
+        ['legacy', 'answered', 'waiting'].map((id, position) => ({
+          id,
+          position,
+          turnId: 'turn',
+          isQuestion: true,
+          itemId: position ? 'steer' : null,
+          title: text(id, id),
+          subject: text(id + ':subject', ''),
+          status: position === 2 ? 'pending' : 'resolved',
+          questionCount: 1,
+          hasAnswers: true
+        }))
+      )
+    },
+    async questions(_session: string, id: string) {
+      return page(
+        [
+          {
+            id: id + ':answer',
+            position: 0,
+            prompt: text(id + ':prompt', 'Which profile?'),
+            freeText: text(id + ':reply', 'Release'),
+            selectionCount: 0,
+            skipped: false
+          }
+        ],
+        id
+      )
+    },
     async items(_session: string, _turn: string, collection: HistoryItemCollection) {
-      return {
-        epoch: 'epoch',
-        sequence: 1,
-        sessionId: 'session',
-        parentId: 'turn',
-        collectionRevision: null,
-        entries: collection === 'notices' ? entries.filter((entry) => entry.kind === 'notice') : entries,
-        beforeCursor: null,
-        afterCursor: null,
-        hasOlder: false,
-        hasNewer: false
-      }
+      return page(collection === 'notices' ? entries.filter((entry) => entry.kind === 'notice') : entries)
     }
   } as unknown as HistoryReader
   const history = new SessionHistoryState(
@@ -125,8 +166,20 @@ test('steering guidance reads as a user message inside its Turn and folds with t
       )
     })
   const steerRows = () => container.querySelectorAll('[data-item-id="steer"]')
+  const order = () =>
+    Array.from(
+      container.querySelectorAll('[data-slot="turn-work"] :is([data-item-id], [data-question-receipt])'),
+      (row) => row.getAttribute('data-item-id') ?? row.getAttribute('data-question-receipt')
+    )
+  const expected = ['legacy', 'work', 'steer', 'answered', 'refused', 'compact', 'later', 'again']
   try {
     await show(turn)
+    assert.deepEqual(order(), expected)
+    assert.match(
+      container.querySelector('[data-question-receipt="answered"]')!.textContent!,
+      /Which profile\?: Release/
+    )
+    assert.equal(container.querySelectorAll('[data-slot="inline-compaction"]').length, 2)
     assert.equal(steerRows().length, 1, 'the guidance appears once')
     const bubble = steerRows()[0]!.querySelector('[data-slot="user-message"]')
     assert.ok(bubble, 'the guidance is a user message')
@@ -142,9 +195,11 @@ test('steering guidance reads as a user message inside its Turn and folds with t
     )
 
     await show({ ...turn, status: 'completed', settledAtMs: 1000 })
+    assert.doesNotMatch(container.textContent!, /Context compacted|Which profile/)
     assert.equal(steerRows().length, 0, 'it folds with the settled Turn')
     assert.ok(container.querySelector('[data-item-id="notice"]'), 'ordinary notices stay visible')
     await React.act(async () => container.querySelector<HTMLButtonElement>('button[data-slot="turn-line"]')!.click())
+    assert.deepEqual(order(), expected)
     assert.equal(steerRows().length, 1, 'expanding the Turn shows it again')
   } finally {
     await React.act(async () => root.unmount())

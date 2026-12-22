@@ -1,3 +1,4 @@
+import { useSyncExternalStore, type ReactNode } from 'react'
 import { useHistoryChild } from './use-history-child'
 import { childRequestTitle } from '@/components/session-timeline/child-work-wording'
 import { HistoryEntry } from '@/components/session-timeline/history-content'
@@ -151,19 +152,45 @@ function Receipt({
   )
 }
 
-export function HistoryReceipts({ history, turn }: { history: SessionHistoryState; turn: TurnOverview }) {
-  const page = useHistoryChild(
+function useRequests(history: SessionHistoryState, turn: TurnOverview) {
+  return useHistoryChild(
     history,
     `requests:${turn.id}`,
     () => history.requests(turn.id),
     (expected) => history.releaseRequests(turn.id, expected)
   )
+}
+
+// HistoryReceipts owns paging and retry. The expanded work shares its resident rows.
+export function useQuestionReceipts(history: SessionHistoryState, turn: TurnOverview) {
+  const page = useRequests(history, turn)
+  useSyncExternalStore(page.subscribe, page.version)
+  const receipts = new Map<string | null, ReactNode[]>()
+  for (const request of page.entries()) {
+    if (!request.isQuestion || request.status === 'pending') continue
+    const group = receipts.get(request.itemId) ?? []
+    group.push(
+      <HistoryEntry key={request.id} id={request.id}>
+        <Receipt history={history} turnId={turn.id} request={request} sequence={page.sequenceFor(request.id) ?? 0} />
+      </HistoryEntry>
+    )
+    receipts.set(request.itemId, group)
+  }
+  return receipts
+}
+
+export function HistoryReceipts({ history, turn }: { history: SessionHistoryState; turn: TurnOverview }) {
+  const page = useRequests(history, turn)
   if (!turn.requestCount) return null
   return (
-    <HistoryCollection page={page}>
+    <HistoryCollection
+      page={page}
+      turnWide
+      first={turn.status === 'working' || turn.status === 'stopping' ? 'latest' : 'first'}
+    >
       {(rows) =>
         rows
-          .filter((request) => request.status !== 'pending')
+          .filter((request) => !request.isQuestion && request.status !== 'pending')
           .map((request) => (
             <HistoryEntry key={request.id} id={request.id}>
               <Receipt

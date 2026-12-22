@@ -1,4 +1,4 @@
-import type { Compaction, CompactionTrigger } from '@/generated/contracts'
+import type { Compaction, CompactionTrigger, HistoryItem } from '@/generated/contracts'
 import type { CompactionNoticeView } from '@/components/session-timeline/compaction-notice-view'
 
 const count = new Intl.NumberFormat('en-US')
@@ -20,3 +20,11 @@ export function compactionNoticeView(compaction: Compaction): CompactionNoticeVi
 /** The app's own compaction: it has no Turn line and stays out of the shell unless it fails (CP5). */
 export const automaticCompaction = (trigger: CompactionTrigger | null | undefined) =>
   trigger === 'onReturn' || trigger === 'beforeCacheExpires'
+
+// Codex emits an ordinary completed notice for compaction inside an ongoing Turn.
+export const inlineCompaction = (item: HistoryItem) =>
+  item.kind === 'notice' &&
+  !item.compaction &&
+  item.completed &&
+  item.text.complete &&
+  item.text.preview === 'Context compacted'

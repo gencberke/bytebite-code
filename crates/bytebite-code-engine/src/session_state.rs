@@ -11,6 +11,8 @@ pub(super) struct SessionState {
     pub detail: Session,
     pub next_turn: u64,
     pub next_item: u64,
+    /// Last parent Item in arrival order, including rows retired from live memory.
+    pub question_anchor: Option<String>,
     /// Stop can race a successful terminal. Late background events on the same
     /// runtime must still wait for Resume, until a new Turn replaces this one.
     pub latest_stop_requested: bool,
@@ -112,6 +114,7 @@ impl SessionState {
             detail,
             next_turn: 0,
             next_item: 0,
+            question_anchor: None,
             latest_stop_requested: false,
             completed_assistant_position: None,
             live_headers: HashMap::new(),
@@ -137,6 +140,7 @@ impl SessionState {
             .last()
             .is_none_or(|latest| latest.id != turn.id)
         {
+            self.question_anchor = None;
             self.completed_assistant_position = None;
             self.latest_stop_requested = false;
         }
@@ -148,6 +152,12 @@ impl SessionState {
         self.detail.turns.push(turn);
     }
     pub fn item(&mut self, item: &Item) {
+        if u64::from(item.position) >= self.next_item
+            && item.child_item_id.is_none()
+            && self.turns.contains_key(&item.turn_id)
+        {
+            self.question_anchor = Some(item.id.clone());
+        }
         self.next_item = self.next_item.max(u64::from(item.position) + 1);
         // A child's own reply is not the parent's: it never hides the parent's streaming one.
         if item.completed && item.kind == ItemKind::AssistantMessage && item.child_item_id.is_none()

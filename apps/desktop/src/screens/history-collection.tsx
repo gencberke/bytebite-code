@@ -149,10 +149,13 @@ export function useHistoryRow<T extends { id: string; position: number }>(
 export function HistoryCollection<T extends { id: string; position: number }>({
   page,
   first = 'first',
+  turnWide = false,
   children
 }: {
   page: HistoryPageState<T>
   first?: 'first' | 'latest'
+  /** Requests can have markers in both folded work and the always-visible receipts. */
+  turnWide?: boolean
   children(rows: T[]): ReactNode
 }) {
   const version = useSyncExternalStore(page.subscribe, page.version)
@@ -278,7 +281,8 @@ export function HistoryCollection<T extends { id: string; position: number }>({
         !!element &&
         element.getBoundingClientRect().top >= viewport.top - HISTORY_EDGE_REACH &&
         element.getBoundingClientRect().top <= viewport.bottom + HISTORY_EDGE_REACH
-      const resident = content.current?.querySelectorAll<HTMLElement>('[data-history-entry]') ?? []
+      const scope = turnWide ? content.current?.closest('[data-turn-id]') : content.current
+      const resident = scope?.querySelectorAll<HTMLElement>('[data-history-entry]') ?? []
       const visible: string[] = []
       // Rows within the read distance: a page read because it came within reach stays while it does.
       const reach: string[] = []
@@ -381,7 +385,7 @@ export function HistoryCollection<T extends { id: string; position: number }>({
       root.removeEventListener('wheel', wheel)
       unobserve?.()
     }
-  }, [page, first, load, failure, shape, layout])
+  }, [page, first, load, failure, shape, layout, turnWide])
   useEffect(() => {
     if (first !== 'latest') return
     // The conversation's follow state decides: a reader who moved up, even within the near-end

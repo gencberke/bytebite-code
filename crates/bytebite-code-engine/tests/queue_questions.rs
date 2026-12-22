@@ -790,6 +790,9 @@ async fn question_answers_are_validated_correlated_and_resolved_once() {
     let session = h.start("first").session_id.unwrap();
     h.wait(|| !h.session(&session).requests.is_empty()).await;
     let request = h.session(&session).requests[0].id.clone();
+    let asked = h.session(&session);
+    let anchor = asked.items.last().unwrap().id.clone();
+    assert_eq!(asked.requests[0].item_id.as_ref(), Some(&anchor));
     let command = |id: &str, answers| Command::AnswerQuestion {
         command_id: id.into(),
         session_id: session.clone(),
@@ -838,6 +841,10 @@ async fn question_answers_are_validated_correlated_and_resolved_once() {
     h.release("resolve");
     h.wait(|| h.session(&session).requests[0].status == RequestStatus::Resolved)
         .await;
+    assert_eq!(
+        h.session(&session).requests[0].item_id.as_ref(),
+        Some(&anchor)
+    );
     h.engine.shutdown().await;
 }
 

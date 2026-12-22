@@ -205,7 +205,11 @@ line above the bubble. An independent design review (2026-12-07) agrees with
 A on all six. Fixtures: `session-timeline/session-fork`,
 `composer/fork-transfer`, `session-view/bring-back`.
 
-A compaction shows as variant A, the owner's choice, built and waiting for
+Inside a running Turn, a provider's “Context compacted” notice is a quiet
+divider with inward chevrons. It folds with the work, as do settled questions.
+Standalone compaction Turns keep their own notices.
+
+A standalone compaction shows as variant A, the owner's choice, built and waiting for
 the owner's look on [GEN-73](https://linear.app/gencberke/issue/GEN-73)
 ([spec](../specs/idle-compaction.md)). Every state is one faint line without
 an icon, with the still clock while an automatic compaction runs (a manual one's

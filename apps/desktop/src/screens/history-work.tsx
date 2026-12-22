@@ -23,6 +23,8 @@ import { HistoryMessage, HistoryReply } from './history-messages'
 import { HistoryCollection, useHistoryRow } from './history-collection'
 import { providerFileChange } from './timeline-mapping'
 import { SessionBackgroundTaskRow, SessionBackgroundTasks, subscribeToNothing } from './session-background-tasks'
+import { inlineCompaction } from './compaction-notice-mapping'
+import { useQuestionReceipts } from './history-receipts'
 import { isSteerItem } from './steer-mapping'
 import { childRunning, delegatedTaskOf, pushedRequest, pushedResult } from './child-work-mapping'
 import { currentChild } from './subagent-index'
@@ -426,6 +428,7 @@ export function HistoryWork({
   turn: TurnOverview
   active: boolean
 }) {
+  const questions = useQuestionReceipts(history, turn)
   const unsettled = turn.status === 'working' || turn.status === 'stopping'
   const page = useHistoryChild(
     history,
@@ -438,6 +441,7 @@ export function HistoryWork({
       {(rows) => (
         <WorkRows
           history={history}
+          questions={questions}
           owner={{ turnId: turn.id, finalId: turn.finalAssistantMessage?.id }}
           page={page}
           rows={rows}
@@ -482,11 +486,13 @@ type WorkOwner = { turnId: string; finalId?: string; childItemId?: string }
 function WorkRows({
   history,
   owner,
+  questions,
   page,
   rows,
   active
 }: {
   history: SessionHistoryState
+  questions?: ReturnType<typeof useQuestionReceipts>
   owner: WorkOwner
   page: HistoryPageState<HistoryItem>
   rows: HistoryItem[]
@@ -526,7 +532,19 @@ function WorkRows({
   }
   let adjacentWork = false
   let adjacentChildren = false
-  for (const item of rows) {
+  // Place receipts between groups, even when the preceding Item itself is hidden.
+  const insertions = new Map<number, React.ReactNode[]>()
+  function insertQuestions(anchor: string | null) {
+    const receipts = questions?.get(anchor)
+    if (!receipts) return
+    adjacentWork = adjacentChildren = false
+    const index = groups.length
+    insertions.set(index, [...(insertions.get(index) ?? []), ...receipts])
+  }
+  // Older histories have no anchor. Preserve their Request order at the start of work.
+  insertQuestions(null)
+  for (const [index, item] of rows.entries()) {
+    if (index) insertQuestions(rows[index - 1]!.id)
     // A subagent's own work is read by the child, in the Subagents tab (GEN-308); a child never
     // lists itself, so a malformed self-reference cannot loop.
     if (item.childItemId !== owner.childItemId || item.id === owner.childItemId) continue
@@ -559,7 +577,8 @@ function WorkRows({
     if (
       item.kind === 'userMessage' ||
       (!owner.childItemId &&
-        ((item.kind === 'notice' && !isSteerItem(item) && !pushedResult(item)) || item.kind === 'plan')) ||
+        ((item.kind === 'notice' && !inlineCompaction(item) && !isSteerItem(item) && !pushedResult(item)) ||
+          item.kind === 'plan')) ||
       (owner.finalId !== undefined && item.id === owner.finalId)
     ) {
       adjacentWork = false
@@ -570,6 +589,7 @@ function WorkRows({
     else groups.push([item])
     adjacentWork = inRun
   }
+  if (rows.length) insertQuestions(rows.at(-1)!.id)
   const claimed = new Set<string>()
   const identified = groups.map((items) => {
     const first = items[0]!,
@@ -588,7 +608,7 @@ function WorkRows({
   useLayoutEffect(() => {
     previous.current = identified.filter((group) => group.tools).map(({ key, first, last }) => ({ key, first, last }))
   })
-  return identified.map((group) => {
+  const rendered = identified.map((group) => {
     const first = group.items[0]!
     // The group displays every child it holds, so retention keeps the rows between them too.
     if (first.kind === 'subagent')
@@ -662,6 +682,11 @@ function WorkRows({
       />
     )
   })
+  if (!insertions.size) return rendered
+  const work: React.ReactNode[] = []
+  for (const [index, row] of rendered.entries()) work.push(...(insertions.get(index) ?? []), row)
+  work.push(...(insertions.get(rendered.length) ?? []))
+  return work
 }
 
 export function HistoryOpeningNotice({
@@ -694,7 +719,11 @@ export function HistoryNotices({ history, turn }: { history: SessionHistoryState
         rows
           .filter(
             (item) =>
-              item.id !== turn.openingNotice?.id && !isSteerItem(item) && !pushedResult(item) && !pushedRequest(item)
+              item.id !== turn.openingNotice?.id &&
+              !inlineCompaction(item) &&
+              !isSteerItem(item) &&
+              !pushedResult(item) &&
+              !pushedRequest(item)
           )
           .map((item) => (
             <HistoryEntry key={item.id} id={item.id}>

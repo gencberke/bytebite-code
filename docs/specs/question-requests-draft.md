@@ -62,6 +62,11 @@ current adapter offers standalone dismissal for a live question.
 Approval commands and question commands validate their own Request types.
 Acceptance records the proposed answer and delivers a typed control correlated
 by native reference. Separate events record submission and confirmed resolution.
+For a question, `itemId` records the preceding parent Item at arrival. The
+settled receipt follows that Item in the Turn's foldable work, preserving
+Request order when several share a position. Older unanchored receipts lead
+the work. Pending questions remain actionable at the composer.
+
 Duplicate command IDs return the same receipt. Competing answers and unsolicited
 or uncorrelated confirmations are refused. When an answer's dispatch fails without
 a receipt, the card shows the original answers with editing locked. **Retry original

@@ -8,7 +8,7 @@ import { ReasoningRow } from '@/components/session-timeline/reasoning-row'
 import { reasoningLabel } from '@/components/session-timeline/turn-wording'
 import { PlanCard } from '@/components/session-timeline/plan-card'
 import { PlainNotice } from '@/components/session-timeline/notice-row'
-import { CompactionNotice } from '@/components/session-timeline/compaction-notice'
+import { CompactionNotice, InlineCompaction } from '@/components/session-timeline/compaction-notice'
 import { SteerMessage } from '@/components/session-timeline/steer-message'
 import type { HistoryPageState } from '@/app/history-page-state'
 import { useHistoryRow } from './history-collection'
@@ -16,7 +16,7 @@ import { LatestSteer, steerMessage } from './steer-mapping'
 import { SenderLine } from './message-sender'
 import { ChildReportLine } from './subagent-lines'
 import { HistoryText } from './history-text'
-import { compactionNoticeView } from './compaction-notice-mapping'
+import { compactionNoticeView, inlineCompaction } from './compaction-notice-mapping'
 
 const time = (stamp: number) => new Date(stamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 
@@ -78,6 +78,12 @@ export const HistoryMessage = memo(function HistoryMessage({
           view={compactionNoticeView(item.compaction)}
           turnLineShown={item.compaction.trigger === 'manual'}
         />
+      </div>
+    )
+  if (inlineCompaction(item))
+    return (
+      <div data-item-id={item.id}>
+        <InlineCompaction />
       </div>
     )
   if (!item.completed && item.text.byteLength === '0') return null
