@@ -1078,7 +1078,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         for (const state of ['tree', 'fileWrapped', 'fileMarkdownPreview', 'fileImage', 'fileLarge']) {
           await fixture('files-panel/files', state)
         }
-        for (const state of ['openPage', 'overflow480']) await fixture('side-panel/panel-tabs', state)
+        for (const state of ['openPage', 'newTabTools', 'overflow480']) await fixture('side-panel/panel-tabs', state)
       } else {
         const selectedFixtures =
           comparison?.fixtures ??

@@ -263,13 +263,17 @@ export function SidePanelPane({
                       {
                         id: 'files' as const,
                         title: filesTitle,
+                        detail: tree.workspace ?? undefined,
                         summary: basename(tree.workspace ?? '') || unnamedWorkspace
                       }
                     ]
                   : []),
-                { id: 'subagents', title: subagentsTitle, summary: summary ? subagentCountsLabel(summary) : '' }
+                {
+                  id: 'subagents',
+                  title: subagentsTitle,
+                  summary: summary && (summary.active || summary.done) ? subagentCountsLabel(summary) : ''
+                }
               ]}
-              recent={recent}
               paths={[...paths]}
               onOpenFile={source ? (path) => sidePanel.showFile({ path }) : undefined}
               onOpen={(id) => (id === 'subagents' ? sidePanel.showSubagent() : sidePanel.showTool(id))}

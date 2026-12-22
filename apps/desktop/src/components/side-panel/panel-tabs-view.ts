@@ -20,5 +20,6 @@ export type PanelOpenItemView = {
   title: string
   /** "5 files", "No changes", the workspace's name. */
   summary: string
+  detail?: string
   counts?: { additions: number; deletions: number }
 }

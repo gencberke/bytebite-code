@@ -2,8 +2,18 @@ import type { ReactNode } from 'react'
 import { SessionTabsDemo } from '@/components/session-tabs/session-tabs-demo'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { PanelFrame } from '@/fixtures/panel-frame'
+import { PanelOpenPage } from './panel-open-page'
 import { PanelTabsDemo } from './panel-tabs-demo'
-import { changesTab, cleanOpenItems, filesTab, manyTabs, openTab, readerTab, sidePanelsTab } from './panel-tabs-samples'
+import {
+  changesTab,
+  cleanOpenItems,
+  filesTab,
+  manyTabs,
+  openItems,
+  openTab,
+  readerTab,
+  sidePanelsTab
+} from './panel-tabs-samples'
 
 /** Changes in its tab: the approved panel below the one header bar, unchanged. */
 export const changes = defineFixture({
@@ -71,5 +81,18 @@ export const currentTabTreatments = defineFixture({
     <UnderWindowBar name="Text only">
       <PanelTabsDemo current={sidePanelsTab.id} />
     </UnderWindowBar>
+  )
+})
+
+export const newTabTools = defineFixture({
+  render: () => (
+    <PanelFrame width={320}>
+      <PanelOpenPage
+        items={[...openItems, { id: 'subagents', title: 'Subagents', summary: '1 active · 2 done' }]}
+        onOpen={() => undefined}
+        paths={['src/index.ts', 'README.md']}
+        onOpenFile={() => undefined}
+      />
+    </PanelFrame>
   )
 })

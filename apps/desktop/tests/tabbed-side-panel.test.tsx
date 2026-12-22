@@ -632,10 +632,20 @@ test('the Session panel, conversation file links, and workspace images work thro
     assert.deepEqual(selectedLines(), ['3', '4'])
 
     await click(button('New tab'))
-    assert.match(find('[data-slot="panel-open-page"]').textContent ?? '', /Recent files.*details.md/)
+    const chooser = find('[data-slot="panel-open-page"]')
+    assert.doesNotMatch(chooser.textContent ?? '', /Recent files|details.md|Open/)
+    assert.match(chooser.textContent ?? '', /Changes.*Files.*Subagents/)
     const search = document.querySelector<HTMLInputElement>('input[aria-label="Search files"]')!
     await interact(() => {
       Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(search, 'ADDED.TS')
+      search.dispatchEvent(new window.Event('input', { bubbles: true }))
+    })
+    assert.match(chooser.textContent ?? '', /Matching files.*added.ts/)
+    await key(search, 'Escape')
+    assert.equal(search.value, '')
+    assert.match(chooser.textContent ?? '', /Changes.*Files.*Subagents/)
+    await interact(() => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(search, 'added.ts')
       search.dispatchEvent(new window.Event('input', { bubbles: true }))
     })
     await key(search, 'Enter')
