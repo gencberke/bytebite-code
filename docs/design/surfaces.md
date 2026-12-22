@@ -157,8 +157,9 @@ A visual has local inputs and a larger view. A [linked page](../specs/visual-rep
 runs on the same inset at a fixed height, and **Expand** fills the window with it
 (`linkedPage`, provisional for [GEN-363](https://linear.app/gencberke/issue/GEN-363)). Tables stay on the canvas with
 Expand visible. Reveal Markdown and CSV on hover or keyboard focus. Keep
-them visible on touch devices and in the expanded table. Quote appears over selected answer text. The
-`visualReply` and `technicalReply` examples in `chat-markdown.fixture.tsx`
+them visible on touch devices and in the expanded table. Quote appears over selected answer text. Its popover shows the passage and an optional comment.
+Saved quotes wrap above the draft with a muted excerpt, comment and remove control. Click a quote to edit its comment.
+The `visualReply` and `technicalReply` examples in `chat-markdown.fixture.tsx`
 are provisional for [GEN-357](https://linear.app/gencberke/issue/GEN-357).
 
 The live Turn starts with still, left-aligned text alone, such as “Working for

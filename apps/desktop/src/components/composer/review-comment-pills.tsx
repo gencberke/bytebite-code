@@ -1,17 +1,22 @@
 import { useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
-import { ChatIcon, XIcon } from '@/components/ui/icons'
+import { Popover, PopoverTrigger } from '@/components/ui/popover'
+import { QuoteEditor, type QuoteView } from './quote-editor'
+import { ChatIcon, FollowupIcon, XIcon } from '@/components/ui/icons'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import type { DiffCommentView } from '../changes-panel/changes-view'
 
 export function ReviewCommentPills({
   comments,
+  editQuote,
   remove
 }: {
-  comments: DiffCommentView[]
+  comments: (DiffCommentView | QuoteView)[]
+  editQuote?: (entry: QuoteView, comment: string) => boolean
   remove?: (index: number) => void
 }) {
+  const [editing, setEditing] = useState<QuoteView>()
   const [preview, setPreview] = useState<DiffCommentView>()
   const trigger = useRef<HTMLButtonElement>(null)
   if (!comments.length) return null
@@ -19,6 +24,55 @@ export function ReviewCommentPills({
     <>
       <ul aria-label="Review comments" className="flex max-h-32 flex-wrap gap-1.5 overflow-auto px-1 pt-1.5">
         {comments.map((entry, index) => {
+          if ('quote' in entry) {
+            const number = index + 1
+            return (
+              <li
+                key={index}
+                className="flex max-w-full min-w-0 items-center rounded-md bg-accent pr-1 text-accent-foreground"
+              >
+                <Popover
+                  modal
+                  open={editing === entry && !!editQuote}
+                  onOpenChange={(open) => setEditing(open ? entry : undefined)}
+                >
+                  <PopoverTrigger asChild>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      disabled={!editQuote}
+                      aria-label={`Edit quote ${number}: ${entry.comment || entry.quote}`}
+                      className="h-auto min-w-0 shrink gap-2 py-1 text-left"
+                    >
+                      <FollowupIcon className="text-muted-foreground" />
+                      <span className="flex min-w-0 max-w-64 flex-col">
+                        <span className="truncate font-normal text-muted-foreground">{entry.quote}</span>
+                        {entry.comment && <span className="truncate">{entry.comment}</span>}
+                      </span>
+                    </Button>
+                  </PopoverTrigger>
+                  {editing === entry && editQuote && (
+                    <QuoteEditor
+                      quote={entry.quote}
+                      initial={entry.comment}
+                      save={(comment) => editQuote(entry, comment)}
+                      close={() => setEditing(undefined)}
+                    />
+                  )}
+                </Popover>
+                {remove && (
+                  <IconButton
+                    size="2xs"
+                    label={'Remove quote ' + number}
+                    tooltip="Remove quote"
+                    onClick={() => remove(index)}
+                  >
+                    <XIcon />
+                  </IconButton>
+                )}
+              </li>
+            )
+          }
           const caption = entry.path + ' · ' + entry.layer + ' · ' + entry.label
           return (
             <li

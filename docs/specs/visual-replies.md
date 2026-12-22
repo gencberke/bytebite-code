@@ -29,7 +29,8 @@ The assistant's Markdown is the saved version and the whole-reply copy source. N
 - [Linked pages](#linked-pages) show a complete HTML document from the workspace.
 - Inputs, disclosure state and the selected tab stay local across source inspection and expansion. Reset restores the supplied numbers. Reopening history starts from saved source. The agent never learns changes through the view.
 - In a settled table, copy normalized Markdown with link destinations or CSV with labels and spreadsheet formula protection. In the expanded view, sort by a column, copy the current order or reset it. The inline table stays in the author's order. Expanding uses only cached workspace thumbnails.
-- Select a passage within one completed reply to quote it. Tab, then Enter, or click Quote. Append a Markdown blockquote to the writable draft. Escape dismisses it. Editing an earlier message, a cross-message selection and read-only Sessions do not offer that action.
+- Select a passage within one completed reply to quote it. Tab, then Enter, or click Quote. Open an editor at the selection and optionally write a comment. Add to draft saves the passage and comment as a separate item above the message. Enter adds a line, Mod+Enter saves, and Cancel or Escape discards only the open edit.
+- Keep saved quotes per Session across navigation and reload. Allow repeated passages, editing each comment and removing individual items without changing the message text. Preserve the selected words. Send, Queue and Steer format each passage as a Markdown blockquote followed by its comment in draft order, before any diff comments. After queuing, the combined message is editable as text. Editing an earlier message, a cross-message selection and read-only Sessions do not offer that action.
 
 ### Linked pages
 

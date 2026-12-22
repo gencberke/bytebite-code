@@ -17,6 +17,7 @@ import type {
 } from './composer-view'
 import { SendButton } from './send-button'
 import type { DiffCommentView } from '../changes-panel/changes-view'
+import type { QuoteView } from './quote-editor'
 import { ReviewCommentPills } from './review-comment-pills'
 import { SkillPills } from './skill-pills'
 import { fileMention, fileTokenAt, useFileMentions } from './file-mentions'
@@ -66,7 +67,8 @@ type ComposerProps = {
    */
   onChooseSlashItem?: (item: SlashItemView) => void
   restoredAttachmentCount?: number
-  comments?: DiffCommentView[]
+  comments?: (DiffCommentView | QuoteView)[]
+  onEditQuote?: (entry: QuoteView, comment: string) => boolean
   onRemoveComment?: (index: number) => void
   skills?: SkillPillView[]
   onRemoveSkill?: (id: string) => void
@@ -134,6 +136,7 @@ export function Composer({
   onChooseSlashItem,
   restoredAttachmentCount = 0,
   comments = [],
+  onEditQuote,
   onRemoveComment,
   skills = [],
   onRemoveSkill,
@@ -491,6 +494,7 @@ export function Composer({
       {comments.length > 0 && (
         <ReviewCommentPills
           comments={comments}
+          editQuote={onEditQuote}
           remove={
             onRemoveComment &&
             ((index) => {

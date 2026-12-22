@@ -156,7 +156,34 @@ export async function visualReplies(app, shot, themes, settle) {
   assert.equal(await browser.execute(() => document.activeElement?.textContent.trim()), 'Quote')
   // The embedded driver's untrusted Enter does not activate a native button.
   await browser.$('button=Quote').click()
-  assert.equal(await field().getValue(), 'Preserve this draft\n\n> 18 requests/s\n\n')
+  const note = () => browser.$('textarea[aria-label="Quote comment"]')
+  const editQuote = (n) => browser.$(`button[aria-label^="Edit quote ${n}:"]`)
+  await note().waitForDisplayed()
+  await note().setValue('Check the rate')
+  await shot(app, 'quote-editor', { keepFocus: true })
+  await browser.$('button=Add to draft').click()
+  await editQuote(1).waitForDisplayed()
+  await until(() => field().isFocused(), 'adding a quote returns to the draft')
+  assert.equal(await field().getValue(), 'Preserve this draft')
+  await selectRate()
+  await browser.$('button=Quote').click()
+  await note().setValue('Compare with last week')
+  await browser.$('button=Add to draft').click()
+  await editQuote(1).click()
+  assert.equal(await note().getValue(), 'Check the rate')
+  await note().setValue('Check the peak rate')
+  await browser.$('button=Save changes').click()
+  await until(async () => (await editQuote(1).getText()).includes('Check the peak rate'), 'first note updated')
+  assert.match(await editQuote(2).getText(), /Compare with last week/)
+  await shot(app, 'quote-draft')
+  await editQuote(1).click()
+  await shot(app, 'quote-edit', { keepFocus: true })
+  await note().setValue('Do not keep this')
+  await browser.$('button=Cancel').click()
+  assert.match(await editQuote(1).getText(), /Check the peak rate/)
+  await browser.$('[aria-label="Remove quote 1"]').click()
+  await editQuote(2).waitForExist({ reverse: true })
+  assert.match(await editQuote(1).getText(), /Compare with last week/)
   await center('[data-slot="canvas-table"]')
   await capture('technical-app', ['formula', 'code', 'table'])
   const copyVisibility = (focused) =>
@@ -210,17 +237,20 @@ export async function visualReplies(app, shot, themes, settle) {
   )
   await shot(app, 'source-fallback')
   await app.newSession()
+  await editQuote(1).waitForExist({ reverse: true })
   await app.selectSession(session, { expand: false })
   await waitForHistoryContent(browser)
   await center('[data-slot="assistant-message"] p')
   await browser.$(parts.visual).waitForExist()
   assert.equal(await slider.getAttribute('aria-valuenow'), '5')
+  assert.match(await editQuote(1).getText(), /Compare with last week/)
+  assert.equal(await field().getValue(), 'Preserve this draft')
   assert.equal(
     (await app.records()).filter((entry) => entry.direction === 'out' && entry.message.method === 'turn/start').length,
     1
   )
   app.result.assertions.push(
-    'One provider Turn, bounded fallback, local controls and table sort, quote preserves draft, history restores original inputs.'
+    'One initial Turn, bounded fallback, local controls and table sort, quote preserves draft, history restores original inputs.'
   )
   const size = await browser.getWindowSize()
   try {
@@ -240,8 +270,41 @@ export async function visualReplies(app, shot, themes, settle) {
   } finally {
     await browser.setWindowSize(size.width, size.height)
   }
+  await center('[data-slot="assistant-message"] p')
+  await settle(browser)
+  await selectRate()
+  await browser.$('button=Quote').click()
+  await note().setValue('Test the limit')
+  await browser.$('button=Add to draft').click()
+  await editQuote(2).waitForDisplayed()
+  await browser.$('button[aria-label="Send"]').click()
+  const starts = async () =>
+    (await app.records()).filter((r) => r.direction === 'out' && r.message.method === 'turn/start')
+  await until(async () => (await starts()).length === 2, 'explicit send delivers one follow-up')
+  const input = (await starts())[1].message.params.input
+  assert.equal(input.length, 1)
+  assert.equal(
+    input[0].text,
+    'Preserve this draft\n\n> 18 requests/s\n\nCompare with last week\n\n> 18 requests/s\n\nTest the limit'
+  )
+  await editQuote(1).waitForExist({ reverse: true })
+  await app.gate('continue')
+  await until(async () => (await app.state()) === 'completed', 'quoted reply settled')
+  assert.equal((await starts()).length, 2)
+  app.result.assertions.push(
+    'The two remaining quotes and comments reached the peer in order, once, and cleared on send.'
+  )
   const origin = await browser.getUrl()
   try {
+    await browser.url(
+      new URL('/fixtures.html?file=components/composer/composer&state=withQuotes&bare=1&motion=reduced', origin).href
+    )
+    await browser.$('[data-fixture-state="ready"]').waitForExist()
+    await editQuote(2).waitForDisplayed()
+    await shot(app, 'quote-draft-target')
+    await editQuote(1).click()
+    await note().waitForDisplayed()
+    await shot(app, 'quote-editor-target', { keepFocus: true })
     for (const [name, keys] of [
       ['visual', ['visual', 'diagram']],
       ['technical', ['formula', 'code', 'table']]
