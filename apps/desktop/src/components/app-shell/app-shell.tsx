@@ -29,7 +29,7 @@ type AppShellProps = {
   children: ReactNode
   /** An optional full-height panel on the right, such as the changes. */
   rightPanel?: ReactNode
-  /** The sidebar's foot. With the sidebar hidden it runs along the bottom of the window. */
+  /** The sidebar's foot. Moves inside the main panel when the sidebar is hidden. */
   statusBar?: ReactNode
   rememberLayout?: boolean
   sidebarCollapsed: boolean
@@ -161,13 +161,13 @@ export function AppShell({
             <div
               data-slot="app-panel"
               data-translucent={translucent || undefined}
-              className="surface-panel flex min-w-0 flex-1 overflow-hidden text-foreground"
+              className="surface-panel flex min-w-0 flex-1 flex-col overflow-hidden text-foreground"
             >
-              <main className="flex min-w-0 flex-1 flex-col">{children}</main>
+              <main className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</main>
+              {sidebarCollapsed ? statusBar : null}
             </div>
           </div>
         </div>
-        {sidebarCollapsed ? statusBar : null}
       </div>
       {rightPanel ? (
         <aside
