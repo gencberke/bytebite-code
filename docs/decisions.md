@@ -1980,5 +1980,5 @@ Status: accepted
 The first run shows New session's ocean scene (D-68) in place of the still
 hammerhead. Of two layouts drawn at `0c951e25`, the owner chose B: the steps in
 a column on the left, the ocean open on the right through all of them. The
-[surface](design/surfaces.md#first-run) holds the details. This chooses the
-layout; the built screens still wait for the owner's review.
+[surface](design/surfaces.md#first-run) holds the details. The owner
+accepted the built screens at `baf6cffe` the same day.

@@ -1,6 +1,5 @@
-// The first run before the app opens. The owner chose this layout on 2026-12-22 (GEN-355); the built
-// screens are pending owner review. Fixed data; the
-// screen layer wires the real provider checks and settings.
+// The first run before the app opens. The owner accepted these screens on 2026-12-22
+// (GEN-355). Fixed data; the screen layer wires the real provider checks and settings.
 import { useEffect, useRef, useState } from 'react'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { cn } from '@/lib/class-names'

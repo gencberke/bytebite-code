@@ -74,8 +74,8 @@ scene stays open on the right through all of them, moving under the Motion
 setting. Without WebGL 2 the glow stands there, with the still hammerhead where
 it fits whole. The
 owner chose this layout on 2026-12-22 (B, from the pictures at `0c951e25`,
-[GEN-355](https://linear.app/gencberke/issue/GEN-355)); the built screens are
-pending owner review. It replaces the centered design of
+[GEN-355](https://linear.app/gencberke/issue/GEN-355)); the owner
+accepted the built screens at `baf6cffe` the same day. It replaces the centered design of
 [GEN-82](https://linear.app/gencberke/issue/GEN-82).
 
 The three steps are named on top, the current one marked: Welcome with Get
