@@ -66,6 +66,23 @@ After the user archives a Session, the Archived heading offers Undo for a few se
 
 Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberke/issue/GEN-45), [spec](../specs/session-archive.md)): Archive sits in its own group before Delete in every Session menu, and an archived Session leaves both active lists and moves to the fixed, collapsible Archived section above the sidebar footer (GEN-310). Open reads the Session and Restore returns it to the active list. The sidebar and Settings share a paged archive. On either surface, a refusal shows where other sidebar action failures show. Settings → Archive contains independent archive and deletion period menus ([GEN-335](https://linear.app/gencberke/issue/GEN-335), pending visual review) and Archived sessions (title, Project and archive time, newest first, Show more, and Open and Restore on each row); these choices are proposed, built as the default. An archived Session opened to read keeps its history and offers Restore in place of sending. The original composites are `session-list/session-archive` and `settings/session-archive-settings`.
 
+## Dashboard
+
+[First design, D-89](../decisions.md#d-89-keep-recent-project-recaps-visible-while-asking-questions)
+· [Visual reference](ui-implementation-checkpoint.md#dashboard).
+
+- Show up to three recent Project recaps across the top. Scroll horizontally
+  or use the arrows to reach more. The preview uses the last seven days of
+  activity. Older Projects remain available by asking for them by name.
+- Show suggested questions above the empty composer. Keep one conversation
+  below the cards. Clear chat resets it and leaves the recaps and notes intact.
+  Offer a brief undo. Notes shows its count, supports adding and deleting notes
+  and can save a reply. Show which notes informed an answer.
+- Below, Sessions on the left defaults to All, newest activity first. Keep
+  Needs you, To review, Working and Done with counts. Usage on the right shows
+  remaining subscription limits and a seven-day chart that switches between
+  tokens and estimated API cost.
+
 ## First run
 
 An empty store opens the first run before the app, on the app's own chrome and

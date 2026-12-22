@@ -1982,3 +1982,13 @@ hammerhead. Of two layouts drawn at `0c951e25`, the owner chose B: the steps in
 a column on the left, the ocean open on the right through all of them. The
 [surface](design/surfaces.md#first-run) holds the details. The owner
 accepted the built screens at `baf6cffe` the same day.
+
+## D-89: Keep recent project recaps visible while asking questions
+
+Status: accepted
+
+2026-12-22 · Owner, [GEN-356](https://linear.app/gencberke/issue/GEN-356).
+The owner accepted the first [Dashboard design](design/surfaces.md#dashboard).
+Project cards stay above one clearable chat so a reply never replaces the
+overview. Session status and usage remain together below. Acceptance covers
+the [preview](design/ui-implementation-checkpoint.md#dashboard) only.

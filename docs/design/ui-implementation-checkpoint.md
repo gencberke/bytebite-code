@@ -553,3 +553,13 @@ D-55's references include the tab actions menu
 (`session-tabs/session-tab-strip:tabActionsMenuOpen`), signed-out setup
 (`new-session/launch-connection:signedOut`) and idle Codex composer
 (`composer/work-modes:codexIdle`). The landing fixture is retired.
+
+## Dashboard
+
+The owner accepted the initial [Dashboard layout](surfaces.md#dashboard) on
+2026-12-22 ([GEN-356](https://linear.app/gencberke/issue/GEN-356)). Use the
+[overview](../images/dashboard-home.png), [reply with a relevant note](../images/dashboard-answer.png)
+and [note editor](../images/dashboard-notes.png) as the visual reference.
+These captures come from the local interactive preview with sample data.
+Exclude its Turkish preview toolbar. The earlier Dashboard directions predate
+this choice. Connected app parity and acceptance remain separate.
