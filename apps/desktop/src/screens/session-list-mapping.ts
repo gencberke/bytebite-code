@@ -1,3 +1,4 @@
+import type { BackgroundActivity, BackgroundSessions } from '@/app-source/background-tasks-source'
 import { providerRemovedReasons, type Project, type SessionSummary, type DraftState } from '@/generated/contracts'
 import type { ProjectView, SessionRowView, SessionState } from '@/components/session-list/session-list-view'
 import { draftTab } from '@/components/session-tabs/session-tabs'
@@ -19,9 +20,9 @@ export function shellTurnStatus(session: Pick<SessionSummary, 'latestTurnStatus'
 /**
  * The state a Session's row, card and tab show, most pressing first: a Request waiting on the
  * user, a Turn at work, a limit or unread failure, a held queue whose messages wait for Resume (after Stop or a restart, D-51),
- * background tasks or delegated tasks still running, a finished Turn.
+ * provider or delegated agents still running, a finished Turn.
  */
-function sessionState(session: SessionSummary, hasBackgroundTasks?: boolean): SessionState {
+function sessionState(session: SessionSummary, backgroundActivity?: BackgroundActivity): SessionState {
   if (session.pendingRequests > 0)
     return session.pendingRequests > session.pendingQuestions ? 'needs-approval' : 'needs-answer'
   // A delegated child's Request is shown and answered in its parent, which waits on it (GEN-69).
@@ -36,7 +37,7 @@ function sessionState(session: SessionSummary, hasBackgroundTasks?: boolean): Se
   if (session.queue.paused && session.queue.entries.length > 0) return 'paused'
   if (status === 'failed') return 'failed'
   // A delegated child runs in its own Session, so its parent shows it as background work (GEN-69).
-  if (hasBackgroundTasks || session.runningDelegatedTasks) return 'background'
+  if (backgroundActivity?.hasAgent || session.runningDelegatedTasks) return 'background'
   // Removing its provider was the user's choice, not a fault: the composer says why it cannot continue (GEN-352).
   const unavailable = session.continuationUnavailableReason
   if (unavailable && !providerRemovedReasons.includes(unavailable)) return 'error'
@@ -45,15 +46,16 @@ function sessionState(session: SessionSummary, hasBackgroundTasks?: boolean): Se
 
 export function sessionRow(
   session: SessionSummary,
-  hasBackgroundTasks?: boolean
+  backgroundActivity?: BackgroundActivity
 ): Omit<SessionRowView, 'project' | 'timeLabel'> & { lastActivityAtMs: number } {
-  const state = sessionState(session, hasBackgroundTasks)
+  const state = sessionState(session, backgroundActivity)
   return {
     title: session.title,
     unread: session.unread,
     state,
     lastActivityAtMs: session.lastActivityAtMs,
     preview: session.latestTurnPreview ?? undefined,
+    backgroundCommands: backgroundActivity?.commands,
     childCount: 0,
     provider: providerMark(session.provider)
   }
@@ -132,9 +134,9 @@ const waitingStates = new Set<SessionState>([
 ])
 
 /** A Session a group lists past its limit: one that needs the user, is at work, or failed unseen. */
-export function keepsListed(session: SessionSummary, hasBackgroundTasks?: boolean) {
-  const state = sessionState(session, hasBackgroundTasks)
-  return waitingStates.has(state) || (state === 'failed' && session.unread)
+export function keepsListed(session: SessionSummary, backgroundActivity?: BackgroundActivity) {
+  const state = sessionState(session, backgroundActivity)
+  return !!backgroundActivity || waitingStates.has(state) || (state === 'failed' && session.unread)
 }
 
 /**
@@ -180,7 +182,7 @@ export function sessionTabs(
   ids: string[],
   sessions: SessionSummary[],
   archived?: SessionSummary,
-  sidebar: { backgroundTaskSessions?: ReadonlySet<string>; readAtMs?: Readonly<Record<string, number>> } = {}
+  sidebar: { backgroundTaskSessions?: BackgroundSessions; readAtMs?: Readonly<Record<string, number>> } = {}
 ) {
   const remaining = new Set(ids)
   remaining.delete(draftTab)
@@ -196,7 +198,7 @@ export function sessionTabs(
     if (id === draftTab) return { id, title: draftTabTitle, draft: true }
     const session = rows.get(id) ?? (archived?.id === id ? archived : undefined)
     if (!session) return { id, title: unknownSessionTabTitle }
-    const { state, unread, lastActivityAtMs } = sessionRow(session, sidebar.backgroundTaskSessions?.has(id))
+    const { state, unread, lastActivityAtMs } = sessionRow(session, sidebar.backgroundTaskSessions?.get(id))
     return {
       id,
       title: session.title,

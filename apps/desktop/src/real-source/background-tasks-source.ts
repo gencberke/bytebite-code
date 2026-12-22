@@ -8,6 +8,8 @@ import type {
   Snapshot
 } from '../generated/contracts'
 import type {
+  BackgroundActivity,
+  BackgroundSessions,
   BackgroundTaskOutputState,
   BackgroundTasksSource,
   BackgroundTasksState
@@ -44,7 +46,7 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
   private listeners = new Set<() => void>()
   private sessions = new Map<string, SessionTasks>()
   private outputs = new Map<string, OutputWatch>()
-  private activeSessions = new Set<string>()
+  private activeSessions = new Map<string, BackgroundActivity>()
   private selected?: string
   private epoch?: string
   private sequence = -1
@@ -76,7 +78,7 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
     for (const listener of this.listeners) listener()
   }
 
-  backgroundTaskSessions = (): ReadonlySet<string> => this.activeSessions
+  backgroundTaskSessions = (): BackgroundSessions => this.activeSessions
   readSession = (sessionId: string) => this.sessions.get(sessionId)?.state ?? emptySession
   readOutput = (sessionId: string, taskId: string) =>
     this.outputs.get(outputKey(sessionId, taskId))?.state ?? emptyOutput
@@ -99,7 +101,7 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
     return session
   }
 
-  private load(sessionId: string, lookup?: TaskLookup): Promise<void> {
+  private load(sessionId: string, lookup?: TaskLookup, notifyLoading = true): Promise<void> {
     const epoch = this.epoch
     if (!epoch) return Promise.resolve()
     const session = this.session(sessionId)
@@ -116,7 +118,7 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
           throw new Error('Background task read is out of date. Try again.')
         session.state = { tasks: session.state.tasks, loading: lookup ? session.state.loading : false }
         for (const task of result.tasks) this.merge(sessionId, session, task, result.sequence)
-        this.updateTasks(session)
+        this.updateTasks(sessionId, session)
       })
       .catch((error: unknown) => {
         if (!current()) return
@@ -134,7 +136,7 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
     session.reads.set(key, pending)
     if (!lookup) {
       session.state = { tasks: session.state.tasks, loading: true }
-      this.publish()
+      if (notifyLoading) this.publish()
     }
     return pending
   }
@@ -151,7 +153,7 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
     else this.scheduleOutput(watch)
   }
 
-  private updateTasks(session: SessionTasks) {
+  private updateTasks(sessionId: string, session: SessionTasks) {
     session.state = {
       ...session.state,
       tasks: [...session.headers.values()]
@@ -162,6 +164,18 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
           return b.state.atMs - a.state.atMs || b.id.localeCompare(a.id)
         })
     }
+    if (!this.activeSessions.has(sessionId)) return
+    const live = session.state.tasks.filter((task) => task.state.kind !== 'ended')
+    const commands = live.filter((task) => task.kind !== 'agent').map((task) => task.shortLabel || task.label)
+    const hasAgent = live.some((task) => task.kind === 'agent')
+    const previous = this.activeSessions.get(sessionId)
+    if (
+      previous?.hasAgent === hasAgent &&
+      previous.commands.length === commands.length &&
+      commands.every((label, i) => label === previous.commands[i])
+    )
+      return
+    this.activeSessions = new Map(this.activeSessions).set(sessionId, { hasAgent, commands })
   }
 
   snapshot(value: Snapshot) {
@@ -170,7 +184,8 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
     if (this.epoch !== undefined) this.resync()
     this.epoch = value.epoch
     this.sequence = value.sequence
-    this.activeSessions = new Set(value.backgroundTaskSessions)
+    // A snapshot only names live Sessions. Read their headers once, including off-screen Sessions.
+    for (const id of value.backgroundTaskSessions ?? []) this.setActive(id, true)
     this.publish()
     if (this.selected) void this.load(this.selected)
     for (const watch of this.outputs.values()) this.startWatching(watch)
@@ -195,17 +210,23 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
       const session = this.sessions.get(update.sessionId)
       if (!session) return
       this.merge(update.sessionId, session, update.task, sequence)
-      this.updateTasks(session)
+      this.updateTasks(update.sessionId, session)
       this.publish()
     }
   }
 
   private setActive(sessionId: string, present: boolean) {
     if (this.activeSessions.has(sessionId) === present) return false
-    const next = new Set(this.activeSessions)
-    if (present) next.add(sessionId)
+    const next = new Map(this.activeSessions)
+    // Keep live work visible until its headers identify the agent or commands.
+    if (present) next.set(sessionId, { hasAgent: true, commands: [] })
     else next.delete(sessionId)
     this.activeSessions = next
+    if (present) {
+      const session = this.sessions.get(sessionId)
+      if (session?.state.tasks.some((task) => task.state.kind !== 'ended')) this.updateTasks(sessionId, session)
+      else void this.load(sessionId, undefined, false)
+    }
     return true
   }
 
@@ -312,7 +333,7 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
   resync() {
     this.epoch = undefined
     this.sequence = -1
-    this.activeSessions = new Set()
+    this.activeSessions = new Map()
     this.sessions.clear()
     for (const watch of this.outputs.values()) this.resetOutput(watch)
     this.publish()

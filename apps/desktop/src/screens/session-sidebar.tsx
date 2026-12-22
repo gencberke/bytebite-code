@@ -1,3 +1,4 @@
+import type { BackgroundActivity, BackgroundSessions } from '@/app-source/background-tasks-source'
 import { ComposeEditSquareIcon, GridIcon, PlusIcon } from '@/components/ui/icons'
 import { type ReactNode, memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { Command, Project, SessionSummary, WorkspaceCheckout } from '@/generated/contracts'
@@ -32,7 +33,7 @@ type Props = {
   commandId: () => string
   projects: Project[]
   sessions: SessionSummary[]
-  backgroundTaskSessions?: ReadonlySet<string>
+  backgroundTaskSessions?: BackgroundSessions
   /** When this run saw each Session read; a read Done or Failed keeps its mark for a while after. */
   readAtMs?: Readonly<Record<string, number>>
   dashboard?: boolean
@@ -60,7 +61,7 @@ type Props = {
 
 type SidebarSessionItemProps = {
   session: SessionSummary
-  hasBackgroundTasks?: boolean
+  backgroundActivity?: BackgroundActivity
   readAtMs?: number
   current: boolean
   underProject: boolean
@@ -78,7 +79,7 @@ type SidebarSessionItemProps = {
 const SidebarSessionItem = memo(
   function SidebarSessionItem({
     session,
-    hasBackgroundTasks,
+    backgroundActivity,
     readAtMs,
     current,
     underProject,
@@ -90,7 +91,7 @@ const SidebarSessionItem = memo(
     commandId,
     sessionActions
   }: SidebarSessionItemProps) {
-    const row = { ...sessionRow(session, hasBackgroundTasks), readAtMs }
+    const row = { ...sessionRow(session, backgroundActivity), readAtMs }
     const view = { pinned: session.pinned, unread: session.unread }
     const actions = sessionActions(session)
     const menu = <SessionMenuButton title={session.title} view={view} actions={actions} />
@@ -141,7 +142,7 @@ const SidebarSessionItem = memo(
   },
   (previous, next) =>
     previous.session === next.session &&
-    previous.hasBackgroundTasks === next.hasBackgroundTasks &&
+    previous.backgroundActivity === next.backgroundActivity &&
     previous.readAtMs === next.readAtMs &&
     previous.current === next.current &&
     previous.underProject === next.underProject &&
@@ -238,7 +239,7 @@ export function SessionSidebar({
     <SidebarSessionItem
       key={session.id}
       session={session}
-      hasBackgroundTasks={backgroundTaskSessions?.has(session.id)}
+      backgroundActivity={backgroundTaskSessions?.get(session.id)}
       readAtMs={readAtMs?.[session.id]}
       current={selected === session.id}
       underProject={underProject}
@@ -253,7 +254,7 @@ export function SessionSidebar({
   )
   // A group lists its newest Sessions; the selected, the renamed and any waiting Session stay listed.
   const keep = (session: SessionSummary) =>
-    session.id === selected || session.id === renaming || keepsListed(session, backgroundTaskSessions?.has(session.id))
+    session.id === selected || session.id === renaming || keepsListed(session, backgroundTaskSessions?.get(session.id))
   const showShelf = (key: string | null, shown: number) => setShelves((current) => new Map(current).set(key, shown))
   const renderShelf = (key: string | null, members: SessionSummary[], underProject = false) => {
     const shown = shelves.get(key) ?? sessionShelf.initial

@@ -44,7 +44,7 @@ export function DashboardScreen({
       .filter((s) => !s.archive)
       .sort((a, b) => b.lastActivityAtMs - a.lastActivityAtMs)
       .map((s): DashboardRow => {
-        const row = sessionRow(s, background?.has(s.id))
+        const row = sessionRow(s, background?.get(s.id))
         const project = s.projectId ? names.get(s.projectId) : undefined
         const group =
           row.state === 'working' || row.state === 'background'

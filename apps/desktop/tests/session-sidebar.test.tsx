@@ -195,7 +195,7 @@ test('a group lists its newest five Sessions and the ones waiting past them, the
             <SessionSidebar
               projects={[project('Big', 0), project('Huge', 1)]}
               sessions={sessions}
-              backgroundTaskSessions={new Set(['b6'])}
+              backgroundTaskSessions={new Map([['b6', { hasAgent: false, commands: ['npm run dev'] }]])}
               selected={selected}
               onRenameDone={noOp}
               onNew={noOp}

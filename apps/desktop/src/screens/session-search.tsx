@@ -1,3 +1,4 @@
+import type { BackgroundSessions } from '@/app-source/background-tasks-source'
 import { useSyncExternalStore } from 'react'
 import { useSessionSearch, type SearchRequest } from '@/app/use-session-search'
 import type { SidebarView } from '@/app/session-controller'
@@ -14,7 +15,7 @@ const searches = (query: string) => !asksForActions(query)
 function resultRows(
   result: SessionSearchResults,
   sidebar: SidebarView,
-  background?: ReadonlySet<string>
+  background?: BackgroundSessions
 ): SessionSearchResultsView {
   const summaries = new Map(listedSessions(sidebar.sessions).map((s) => [s.id, s]))
   const projects = new Map(sidebar.projects.map((p) => [p.id, p]))
@@ -30,7 +31,7 @@ function resultRows(
   }
   const sessions = result.sessions.flatMap(({ sessionId, title, titleMatches, recentAtMs }) => {
     const row = context(sessionId)
-    const listed = row && sessionRow(row.summary, background?.has(sessionId))
+    const listed = row && sessionRow(row.summary, background?.get(sessionId))
     return listed
       ? [
           {

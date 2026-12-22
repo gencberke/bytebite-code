@@ -176,7 +176,7 @@ test('a tab shows its Session state as the sidebar row does, and a read Done dro
       sessions.map((session) => session.id),
       sessions,
       undefined,
-      { backgroundTaskSessions: new Set(['tasks']), readAtMs: { read: finishedAt } }
+      { backgroundTaskSessions: new Map([['tasks', { hasAgent: true, commands: [] }]]), readAtMs: { read: finishedAt } }
     )
     const container = document.getElementById('root')!
     const root = createRoot(container)
@@ -295,7 +295,7 @@ test('a held queue with messages shows Queue paused on the row and the tab, read
         lastActivityAtMs: finishedAt
       })
     ]
-    const background = new Set(['tasks'])
+    const background = new Map([['tasks', { hasAgent: true, commands: [] }]])
     const container = document.getElementById('root')!
     const root = createRoot(container)
     const render = (queue: SessionSummary['queue']) => {
@@ -312,7 +312,7 @@ test('a held queue with messages shows Queue paused on the row and the tab, read
             <TooltipProvider>
               {sessions.map((session) => (
                 <div key={session.id} data-row={session.id}>
-                  <SessionRow session={sessionRow(session, background.has(session.id))} />
+                  <SessionRow session={sessionRow(session, background.get(session.id))} />
                 </div>
               ))}
               <SessionTabStrip tabs={tabs} onSelect={() => {}} onClose={() => {}} onNewTab={() => {}} />

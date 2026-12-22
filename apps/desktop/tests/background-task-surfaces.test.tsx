@@ -136,12 +136,12 @@ test('the selected Session shows, opens, stops and follows background tasks thro
     summary: { workspace: '/projects/server', provider: 'Claude' }
   })
   engine.addSession('folder', { summary: { workspace: '/projects/folder' } })
-  const stateFor = (patch: Partial<typeof server>, hasBackgroundTasks = true) =>
-    sessionRow({ ...server, ...patch }, hasBackgroundTasks).state
+  const stateFor = (patch: Partial<typeof server>, hasAgent = false) =>
+    sessionRow({ ...server, ...patch }, { hasAgent, commands: ['npm run dev'] }).state
   assert.equal(stateFor({ latestTurnStatus: 'working' }), 'working')
   assert.equal(stateFor({ latestTurnStatus: 'stopping' }), 'working')
   assert.equal(stateFor({ latestTurnStatus: 'failed' }), 'failed')
-  assert.equal(stateFor({ latestTurnStatus: 'completed' }), 'background')
+  assert.equal(stateFor({ latestTurnStatus: 'completed' }, true), 'background')
   assert.equal(stateFor({ latestTurnStatus: 'working', pendingRequests: 1 }), 'needs-approval')
   assert.equal(stateFor({ latestTurnStatus: 'working', pendingRequests: 1, pendingQuestions: 1 }), 'needs-answer')
   assert.equal(stateFor({ latestTurnStatus: 'completed' }, false), 'done')
@@ -287,7 +287,9 @@ test('the selected Session shows, opens, stops and follows background tasks thro
   assert.ok(activeRow, 'the task stays visible below the folded Turn')
   assert.equal(activeRow.closest('[data-slot="turn-work"]'), null)
   assert.match(activeRow.textContent!, /running\s*\d+s/)
-  assert.match(ui.container.querySelector('[data-session-row-id="server"]')!.textContent!, /Background tasks running/)
+  const sidebarRow = ui.container.querySelector('[data-session-row-id="server"]')!
+  assert.equal(sidebarRow.getAttribute('data-session-state'), 'completed')
+  assert.equal(sidebarRow.querySelector('[data-slot="background-commands"]')?.getAttribute('title'), 'npm run dev')
   assert.match(ui.container.textContent!, /Waiting for background tasks/)
   // The hold names the task that pins the runtime, in plain words (provider-runtime-lifetime spec).
   assert.match(ui.container.textContent!, /"npm run dev" is still running\. This sends when it ends\./)

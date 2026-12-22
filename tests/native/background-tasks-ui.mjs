@@ -25,9 +25,9 @@ export async function backgroundTasksUi(app, capture) {
   assert.equal(await details.getText(), '2')
 
   const { session } = await app.identity()
-  const rowState = browser.$(`[data-session-row-id="${session}"] [data-slot="session-state-icon"]`)
-  await rowState.$('[data-slot="working-ring"]').waitForDisplayed()
-  assert.match(await rowState.getProperty('textContent'), /Background tasks running/)
+  const commands = browser.$(`[data-session-row-id="${session}"] [data-slot="background-commands"]`)
+  await commands.waitForDisplayed()
+  assert.equal(await commands.getText(), '2')
 
   await details.click()
   const popup = browser.$(inspector)

@@ -11,9 +11,12 @@ export type BackgroundTaskOutputState = BackgroundTaskOutput & {
   error?: string
 }
 
+export type BackgroundActivity = { hasAgent: boolean; commands: readonly string[] }
+export type BackgroundSessions = ReadonlyMap<string, BackgroundActivity>
+
 export interface BackgroundTasksSource {
   subscribe(listener: () => void): () => void
-  backgroundTaskSessions(): ReadonlySet<string>
+  backgroundTaskSessions(): BackgroundSessions
   /** Load the live tasks and the latest ended tasks for the selected Session. */
   select(sessionId?: string): void
   /** Includes historical headers loaded by either ensure method. */

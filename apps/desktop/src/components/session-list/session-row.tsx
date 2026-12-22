@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { cn } from '@/lib/class-names'
 import { sessionStateLabel, type SessionRowView } from './session-list-view'
 import { useShownState, type SessionActivity } from './session-activity-time'
-import { ChildSessionsToggle } from './session-meta-line'
+import { BackgroundCommands, ChildSessionsToggle, commandDescription } from './session-meta-line'
 import { ProviderMark } from './provider-mark'
 import { SessionStateIcon } from './session-state-icon'
 import { SessionSurface } from './session-surface'
@@ -54,7 +54,11 @@ export function SessionRow({
   return (
     <SessionSurface
       label={session.title}
-      description={state === 'idle' ? undefined : sessionStateLabel[state]}
+      description={
+        [state === 'idle' ? undefined : sessionStateLabel[state], commandDescription(session.backgroundCommands)]
+          .filter(Boolean)
+          .join(', ') || undefined
+      }
       current={current}
       onSelect={onSelect}
       className={cn('group/session py-1.5 pr-2', underProject ? 'pl-8' : 'pl-2', depthIndent[depth])}
@@ -73,6 +77,11 @@ export function SessionRow({
         {session.childCount > 0 && (
           <ChildSessionsToggle count={session.childCount} expanded={childrenExpanded} onToggle={onToggleChildren} />
         )}
+        {session.backgroundCommands?.length ? (
+          <span className={cn('inline-flex shrink-0', actions && state === 'idle' && 'can-hover:mr-6')}>
+            <BackgroundCommands commands={session.backgroundCommands} />
+          </span>
+        ) : null}
         <SessionStateIcon state={state} className={hiddenUnderActions || undefined} />
         {actions ? (
           <div

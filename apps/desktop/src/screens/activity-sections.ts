@@ -1,3 +1,4 @@
+import type { BackgroundSessions } from '@/app-source/background-tasks-source'
 import type { ActivityOrder } from '@/app-source/sidebar-preferences-source'
 import type { SessionState } from '@/components/session-list/session-list-view'
 import { activityDateLabel, activityLabels } from '@/components/session-list/session-list-wording'
@@ -25,7 +26,7 @@ const needsYouRank: Partial<Record<SessionState, number>> = {
   'needs-answer': 2,
   paused: 3
 }
-/** Running work, including background tasks that outlive their Turn. */
+/** Running work, including agents that outlive their Turn. */
 const workingStates = new Set<SessionState>(['working', 'background'])
 
 /** The local midnight that starts the day of `ms`. */
@@ -54,14 +55,14 @@ const byTurnStart = (a: SessionSummary, b: SessionSummary) => turnStart(b) - tur
 export function activitySections(
   sessions: SessionSummary[],
   order: ActivityOrder,
-  backgroundTaskSessions: ReadonlySet<string> | undefined,
+  backgroundTaskSessions: BackgroundSessions | undefined,
   todayStartMs: number
 ): ActivitySection[] {
   const needsYou: { session: SessionSummary; rank: number }[] = []
   const working: SessionSummary[] = []
   const rest: SessionSummary[] = []
   for (const session of sessions) {
-    const { state } = sessionRow(session, backgroundTaskSessions?.has(session.id))
+    const { state } = sessionRow(session, backgroundTaskSessions?.get(session.id))
     // A failed Turn is news until read, as its mark is (GEN-290); a waiting Request lasts until answered.
     const rank = state === 'failed' && !session.unread ? undefined : needsYouRank[state]
     if (workingStates.has(state)) working.push(session)

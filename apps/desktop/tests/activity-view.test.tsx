@@ -56,7 +56,10 @@ const sessions = [
   session('tie-a', { lastActivityAtMs: at(11, 27, 12) }),
   session('old', { lastActivityAtMs: at(12, 31, 18, 0, 2025) })
 ]
-const background = new Set(['bg'])
+const background = new Map([
+  ['bg', { hasAgent: false, commands: ['npm run dev'] }],
+  ['run', { hasAgent: false, commands: ['watch'] }]
+])
 
 type ShownProps = {
   view?: 'projects' | 'activity'
@@ -223,8 +226,8 @@ test('Attention puts errors, then approvals, then questions in Needs you, runnin
     await show({ view: 'activity', order: 'attention' })
     assert.deepEqual(sections(), [
       ['Needs you', ['err', 'approve', 'approve-old', 'question']],
-      ['Working', ['run', 'bg']],
-      ['Recent', ['loose', 'pinned', 'tie-a', 'tie-b', 'old']]
+      ['Working', ['run']],
+      ['Recent', ['bg', 'loose', 'pinned', 'tie-a', 'tie-b', 'old']]
     ])
     const ids = listed(sections())
     assert.equal(new Set(ids).size, sessions.length, 'every Session, pinned and projectless included, appears once')
@@ -236,7 +239,9 @@ test('Attention puts errors, then approvals, then questions in Needs you, runnin
     assert.match(container.querySelector('[data-session-row-id="loose"]')!.textContent!, /Without a project/)
     const cardText = (id: string) => container.querySelector(`[data-session-row-id="${id}"]`)!.textContent!
     assert.doesNotMatch(cardText('run'), /10m/, 'a working card shows its state without an age, as its row does')
-    assert.doesNotMatch(cardText('bg'), /20m/, 'so does a card with background tasks')
+    assert.match(cardText('bg'), /20m/)
+    assert.match(card('bg').getAttribute('aria-description')!, /1 background command running/)
+    assert.equal(card('bg').querySelector('[data-slot="background-commands"]')?.getAttribute('title'), 'npm run dev')
     assert.match(cardText('loose'), /1h/, 'a settled card dates its last activity')
     for (const id of ['approve', 'question']) {
       assert.equal(card(id).querySelector('[data-slot="activity-age"]'), null)
@@ -279,8 +284,8 @@ test('Last activity shows Working, then local dates newest first, and turns its 
     await show({ view: 'activity', order: 'last-activity' })
     const groups = sections()
     assert.deepEqual(groups.slice(0, 3), [
-      ['Working', ['run', 'bg']],
-      ['Today', ['approve', 'question', 'err', 'approve-old', 'loose']],
+      ['Working', ['run']],
+      ['Today', ['approve', 'question', 'err', 'bg', 'approve-old', 'loose']],
       ['Yesterday', ['pinned']]
     ])
     const [older, oldest] = groups.slice(3)
@@ -294,7 +299,7 @@ test('Last activity shows Working, then local dates newest first, and turns its 
     assert.equal(sections()[1]![0], 'Today', 'the labels hold until midnight')
     await tick(at(11, 30, 0, 1))
     const after = sections()
-    assert.deepEqual(after[1], ['Yesterday', ['approve', 'question', 'err', 'approve-old', 'loose']])
+    assert.deepEqual(after[1], ['Yesterday', ['approve', 'question', 'err', 'bg', 'approve-old', 'loose']])
     assert.equal(after[2]![1][0], 'pinned')
     assert.doesNotMatch(after[2]![0], /Today|Yesterday/, 'the day before yesterday is named by its date')
   })
@@ -330,8 +335,8 @@ test('a Session whose state changes moves once to its new section and keeps keyb
     )
     await show({ rows: finished })
     const groups = sections()
-    assert.deepEqual(groups[1], ['Working', ['bg']])
-    assert.deepEqual(groups[2]![1].slice(0, 2), ['run', 'loose'], 'it joins Recent at its completion time')
+    assert.equal(groups[1]![0], 'Recent')
+    assert.deepEqual(groups[1]![1].slice(0, 2), ['run', 'bg'], 'it joins Recent at its completion time')
     assert.equal(listed(groups).filter((id) => id === 'run').length, 1)
     assert.equal(container.ownerDocument.activeElement, card('run'), 'focus follows the card to its new section')
 

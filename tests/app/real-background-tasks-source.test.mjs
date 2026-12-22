@@ -157,11 +157,24 @@ test('watched output polls at one second, refreshes on revisions and end, and ig
   change(14, task('job', { outputRevision: 'resync' }), 'b')
   await setImmediate()
   source.resync()
-  assert.deepEqual([...source.backgroundTaskSessions()], [])
+  assert.deepEqual([...source.backgroundTaskSessions().keys()], [])
   tails.shift().resolve(output('retired epoch'))
   await setImmediate()
   assert.equal(source.readOutput('b', 'job').tail, '')
   stopOther()
+})
+
+test('an unopened Session separates its preview from a running agent and follows their exits', async () => {
+  const { source, change, reply } = fixture()
+  await setImmediate()
+  reply(10, [task('server', { kind: 'command', label: 'serve' }), task('child', { kind: 'agent' })])
+  await setImmediate()
+  const activity = () => source.backgroundTaskSessions().get('a')
+  assert.deepEqual(activity(), { hasAgent: true, commands: ['serve'] })
+  change(11, task('child', { kind: 'agent', state: ended }))
+  assert.deepEqual(activity(), { hasAgent: false, commands: ['serve'] })
+  change(12, task('server', { state: ended }))
+  assert.deepEqual(activity()?.commands, [])
 })
 
 test('a fresh snapshot reloads a selected roster and close fences pending reads', async () => {
@@ -226,12 +239,13 @@ test('real Session connection publishes the live sidebar set and sends scoped ho
     await backgrounds.ensureForItem('old', 'item')
     await backgrounds.ensureForTask('old', 'task')
     assert.deepEqual(calls, [
+      { sessionId: 'old' },
       { sessionId: 'old', itemId: 'item' },
       { sessionId: 'old', taskId: 'task' }
     ])
     const updates = []
-    assert.deepEqual([...backgrounds.backgroundTaskSessions()], ['old'])
-    backgrounds.subscribe(() => updates.push([...backgrounds.backgroundTaskSessions()]))
+    assert.deepEqual([...backgrounds.backgroundTaskSessions().keys()], ['old'])
+    backgrounds.subscribe(() => updates.push([...backgrounds.backgroundTaskSessions().keys()]))
     const snapshots = []
     session.subscribe(() => snapshots.push(session.read().snapshot.backgroundTaskSessions))
     engine.channel({
@@ -256,10 +270,10 @@ test('real Session connection publishes the live sidebar set and sends scoped ho
       }
     })
     assert.deepEqual(snapshots, [['old', 'new'], ['new']])
-    assert.deepEqual([...backgrounds.backgroundTaskSessions()], ['new'])
+    assert.deepEqual([...backgrounds.backgroundTaskSessions().keys()], ['new'])
     engine.channel({ kind: 'update', event: { sequence: 14, update: { kind: 'sessionRemoved', sessionId: 'new' } } })
     assert.deepEqual(session.read().snapshot.backgroundTaskSessions, [])
-    assert.deepEqual([...backgrounds.backgroundTaskSessions()], [])
+    assert.deepEqual([...backgrounds.backgroundTaskSessions().keys()], [])
     assert.deepEqual(updates, [['old', 'new'], ['new'], []])
   } finally {
     controller.close()
