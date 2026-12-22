@@ -187,12 +187,17 @@ export class CodexApp {
       BYTEBITE_CODE_CONTROL_DIR: this.control
     }
     if (this.traceCodex === false) delete env.BYTEBITE_CODE_CODEX_TRACE_DIR
-    if (!this.live)
+    if (!this.live) {
+      // Keep scripted runs off the user's ~/.codex cache and session logs.
+      const codexHome = join(this.output, 'codex-home')
+      await mkdir(codexHome, { recursive: true })
       Object.assign(env, {
         BYTEBITE_CODE_CODEX_EXECUTABLE: this.executable ?? this.scriptedExecutable,
         BYTEBITE_CODE_CODEX_SCENARIO: this.scenario,
-        BYTEBITE_CODE_CODEX_CONTROL_DIR: this.control
+        BYTEBITE_CODE_CODEX_CONTROL_DIR: this.control,
+        CODEX_HOME: codexHome
       })
+    }
     if (this.discoveryRoot) {
       delete env.BYTEBITE_CODE_CODEX_EXECUTABLE
       env.BYTEBITE_CODE_CODEX_DISCOVERY_ROOT = this.discoveryRoot

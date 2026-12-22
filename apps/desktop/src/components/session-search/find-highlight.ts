@@ -1,4 +1,4 @@
-import { createContext, useLayoutEffect } from 'react'
+import { createContext, useLayoutEffect, useRef } from 'react'
 import type { FindMatch, FindNavigation } from '@/lib/find-navigation'
 import { findRange } from './find-range'
 
@@ -12,13 +12,24 @@ export function useFindHighlight(
   navigation: FindNavigation | undefined,
   reveal: (range: Range) => void
 ) {
+  const latestNavigation = useRef(navigation)
+  const latestReveal = useRef(reveal)
+  const finishedNavigation = useRef<FindNavigation>(undefined)
+  const repaint = useRef<(() => void) | undefined>(undefined)
+
+  // Keep navigation completion from tearing down the active highlight for a frame.
+  useLayoutEffect(() => {
+    latestNavigation.current = navigation
+    latestReveal.current = reveal
+    if (navigation) repaint.current?.()
+  }, [navigation, reveal])
+
   useLayoutEffect(() => {
     const root = scroller.current
     if (!root || !match) return
     const itemSelector = `[data-turn-id="${CSS.escape(match.turnId)}"] [data-item-id="${CSS.escape(match.itemId)}"]`
     let frame: number | undefined
     let hiddenPaint: ReturnType<typeof setTimeout> | undefined
-    let finished = false
     let rendered: HTMLElement | null | undefined
     let stopped = false
     function paint() {
@@ -33,22 +44,23 @@ export function useFindHighlight(
       } else if (CSS.highlights) {
         CSS.highlights.set('session-match', new Highlight(range))
       }
-      if (!navigation || finished) return
+      const currentNavigation = latestNavigation.current
+      if (!currentNavigation || finishedNavigation.current === currentNavigation) return
       const body = item?.querySelector<HTMLElement>('[data-find-body]')
       const failed = body?.dataset.findBody === 'failed'
       // The history can still hold a previous revision, or the reply can be
       // pacing its current text. Neither is evidence that this occurrence is absent.
       const currentBody =
         body?.dataset.findBody === 'ready' &&
-        (body.dataset.findRevision === navigation.textRevision ||
-          Number(body.dataset.findSequence) > navigation.sequence)
+        (body.dataset.findRevision === currentNavigation.textRevision ||
+          Number(body.dataset.findSequence) > currentNavigation.sequence)
       const settled = currentBody && !item?.querySelector('[data-reply-pacing]')
       if (failed || (!range && settled)) {
-        finished = true
-        navigation.finish(failed ? 'error' : false)
+        finishedNavigation.current = currentNavigation
+        currentNavigation.finish(failed ? 'error' : false)
       } else if (currentBody && range?.getClientRects().length) {
-        finished = true
-        if (navigation.finish(true) !== false) reveal(range)
+        finishedNavigation.current = currentNavigation
+        if (currentNavigation.finish(true) !== false) latestReveal.current(range)
       }
     }
     function schedule() {
@@ -85,14 +97,16 @@ export function useFindHighlight(
       attributeFilter: ['data-find-body', 'data-find-revision', 'data-find-sequence', 'data-reply-pacing']
     })
     document.addEventListener('visibilitychange', visibilityChanged)
+    repaint.current = schedule
     schedule()
     return () => {
       stopped = true
+      if (repaint.current === schedule) repaint.current = undefined
       document.removeEventListener('visibilitychange', visibilityChanged)
       observer.disconnect()
       clearTimeout(hiddenPaint)
       if (frame !== undefined) cancelAnimationFrame(frame)
       CSS.highlights?.delete('session-match')
     }
-  }, [scroller, match, navigation, reveal])
+  }, [scroller, match])
 }
