@@ -17,3 +17,15 @@ export const openCodeCatalog = {
   label: 'Models listed',
   detail: 'OpenCode checks access to the selected model when you send a message.'
 } as const
+
+/** One name for each account state, in Settings and the first run alike. */
+export const agentStatusLabel = {
+  unchecked: 'Not checked',
+  checking: 'Checking…',
+  ready: 'Ready',
+  unsupported: 'Unsupported version',
+  missing: 'Not installed',
+  'signed-out': 'Not signed in',
+  incompatible: 'Needs an update',
+  failed: 'Check failed'
+} as const

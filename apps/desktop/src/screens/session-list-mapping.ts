@@ -1,4 +1,4 @@
-import type { Project, SessionSummary, DraftState } from '@/generated/contracts'
+import { providerRemovedReasons, type Project, type SessionSummary, type DraftState } from '@/generated/contracts'
 import type { ProjectView, SessionRowView, SessionState } from '@/components/session-list/session-list-view'
 import { draftTab } from '@/components/session-tabs/session-tabs'
 import type { SessionTabView } from '@/components/session-tabs/session-tab-strip'
@@ -37,7 +37,9 @@ function sessionState(session: SessionSummary, hasBackgroundTasks?: boolean): Se
   if (status === 'failed') return 'failed'
   // A delegated child runs in its own Session, so its parent shows it as background work (GEN-69).
   if (hasBackgroundTasks || session.runningDelegatedTasks) return 'background'
-  if (session.continuationUnavailableReason) return 'error'
+  // Removing its provider was the user's choice, not a fault: the composer says why it cannot continue (GEN-352).
+  const unavailable = session.continuationUnavailableReason
+  if (unavailable && !providerRemovedReasons.includes(unavailable)) return 'error'
   return status === 'completed' ? 'done' : 'idle'
 }
 

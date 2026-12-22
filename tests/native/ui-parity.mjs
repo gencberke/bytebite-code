@@ -1210,7 +1210,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         const row = browser.$(regions.providerRow)
         await row.waitForDisplayed()
         assert.equal(await row.getAttribute('data-provider-status'), 'incompatible')
-        assert.match(await row.getText(), /Known broken version/)
+        assert.match(await row.getText(), /Needs an update/)
         assert.equal(await row.$('span=0.0.9999').isDisplayed(), true)
         assert.doesNotMatch(await row.getText(), /codex-cli /)
         await shot(app, 'broken-version-settings')
@@ -1855,10 +1855,12 @@ const providerChecksComparison = {
 }
 
 const profileFixtureStates = [
-  ['profile-add', 'addProfile'],
+  ['profile-add', 'addAccount'],
   ['profile-save-error', 'profileSaveFailed'],
   ['profile-edit-bound', 'editBoundProfile'],
-  ['profile-remove', 'removeProfile']
+  ['profile-remove', 'removeAccount'],
+  ['provider-remove', 'removeProvider'],
+  ['provider-restored', 'setupReady']
 ]
 const providerProfilesComparison = {
   fixtures: profileFixtureStates.map(([, state]) => ['settings/provider-management', state]),

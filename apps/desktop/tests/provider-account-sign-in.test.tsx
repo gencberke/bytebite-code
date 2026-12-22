@@ -12,6 +12,22 @@ registerHooks({
   }
 })
 
+const builtIn: ProviderEntryView = {
+  id: 'claude',
+  provider: 'Claude',
+  name: 'Default',
+  command: 'claude',
+  configDirectory: '',
+  mark: { name: 'Claude', mark: 'claude' },
+  status: 'ready',
+  catalog: [],
+  catalogStale: false,
+  identityLocked: false
+}
+/** A provider's row in the Add a provider list. */
+const choice = (root: ParentNode, name: string) =>
+  [...root.querySelectorAll<HTMLButtonElement>('ul button')].find((item) => item.textContent?.includes(name))!
+
 // GEN-223: adding an account asks for a name, then the provider's own sign-in starts once and
 // the dialog follows it until the account is ready. Rendered with the real components.
 async function withDom(t: TestContext, run: (window: JSDOM['window']) => Promise<void>) {
@@ -76,7 +92,6 @@ const frame = () => new Promise((resolve) => setTimeout(resolve, 30))
 const button = (root: ParentNode, text: string) =>
   [...root.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === text)
 
-
 /** Types into a controlled input the way React listens for it. */
 function type(input: HTMLInputElement | HTMLSelectElement, value: string) {
   const select = input.tagName === 'SELECT'
@@ -108,22 +123,22 @@ test('a name-only Claude account saves without paths and signs in once with its 
     }
     let setInstances: (instances: ProviderEntryView[]) => void = () => undefined
     function Harness() {
-      const [instances, set] = React.useState<ProviderEntryView[]>([])
+      const [instances, set] = React.useState<ProviderEntryView[]>([builtIn])
       setInstances = set
       return (
         <TooltipProvider>
           <ProviderManagement
-            namedProfiles
             instances={instances}
+            onRestore={async () => undefined}
             onCheck={() => undefined}
             onSave={async (_, value) => {
               saved.push(value)
-              set([account])
+              set([builtIn, account])
               return { profileId: 'p1' }
             }}
             onSignIn={async (id, email) => {
               signIns.push([id, email])
-              set([{ ...account, signIn: { running: true, url: null, error: null } }])
+              set([builtIn, { ...account, signIn: { running: true, url: null, error: null } }])
               return undefined
             }}
           />
@@ -133,12 +148,10 @@ test('a name-only Claude account saves without paths and signs in once with its 
     const root = createRoot(document.body.appendChild(document.createElement('div')))
     try {
       await React.act(async () => root.render(<Harness />))
-      await React.act(async () => button(document, 'Add account')!.click())
+      await React.act(async () => button(document, 'Add provider')!.click())
       const dialog = () => document.querySelector('[role="dialog"]')!
-      await React.act(async () => {
-        type(dialog().querySelector('input[aria-label="Instance name"]')!, 'Work')
-        type(dialog().querySelector('select[aria-label="Instance provider"]')!, 'Claude')
-      })
+      await React.act(async () => choice(dialog(), 'Claude Code').click())
+      await React.act(async () => type(dialog().querySelector('input[aria-label="Account name"]')!, 'Work'))
       await React.act(async () => type(dialog().querySelector('input[aria-label="Account email"]')!, 'me@example.test'))
       // The paths wait under Advanced and are not required.
       assert.ok(dialog().querySelector('details input[aria-label="Configuration directory"]'))
@@ -150,10 +163,97 @@ test('a name-only Claude account saves without paths and signs in once with its 
       assert.deepEqual(signIns, [['work', 'me@example.test']])
       assert.match(dialog().textContent!, /Finish signing in to Claude Code in your browser/)
 
-      await React.act(async () => setInstances([{ ...account, status: 'ready', version: '2.1.311' }]))
-      assert.match(dialog().textContent!, /Signed in\. Local checks passed\./)
+      await React.act(async () => setInstances([builtIn, { ...account, status: 'ready', version: '2.1.311' }]))
+      assert.match(dialog().textContent!, /Claude Code is ready/)
       assert.deepEqual(signIns.length, 1, 'the sign-in starts once')
       assert.ok(button(dialog(), 'Done'))
+    } finally {
+      await React.act(async () => root.unmount())
+    }
+  })
+})
+
+test('Add provider brings a removed one back and follows it from missing to ready; Remove says what it costs (GEN-352)', async (t) => {
+  await withDom(t, async () => {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { ProviderManagement } = await import('../src/components/settings/provider-management')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const calls: string[] = []
+    let answer: string | undefined = 'Wait for the provider update to finish before adding this provider.'
+    let setInstances: (instances: ProviderEntryView[]) => void = () => undefined
+    function Harness() {
+      const [instances, set] = React.useState<ProviderEntryView[]>([])
+      setInstances = set
+      return (
+        <TooltipProvider>
+          <ProviderManagement
+            instances={instances}
+            removed={instances.length ? [] : [{ id: 'claude', provider: 'Claude', mark: builtIn.mark }]}
+            onCheck={(id) => calls.push(`check ${id}`)}
+            onRestore={async (id) => {
+              calls.push(`restore ${id}`)
+              if (!answer) set([{ ...builtIn, status: 'missing' }])
+              return answer
+            }}
+            onRemove={async (instance) => {
+              calls.push(`remove ${instance.id}`)
+              set([])
+              return undefined
+            }}
+            onSave={async () => ({})}
+            onSignIn={async (id) => void calls.push(`sign in ${id}`)}
+            onUpdate={(id) => calls.push(`update ${id}`)}
+          />
+        </TooltipProvider>
+      )
+    }
+    const root = createRoot(document.body.appendChild(document.createElement('div')))
+    const dialog = () => document.querySelector('[role="dialog"]')!
+    try {
+      await React.act(async () => root.render(<Harness />))
+      await React.act(async () => button(document, 'Add provider')!.click())
+      await React.act(async () => choice(dialog(), 'Claude Code').click())
+      assert.match(dialog().querySelector('[role="alert"]')!.textContent!, /provider update to finish/)
+      answer = undefined
+      await React.act(async () => choice(dialog(), 'Claude Code').click())
+      assert.match(dialog().textContent!, /Not installed/)
+      assert.match(dialog().textContent!, /npm install -g @anthropic-ai\/claude-code/)
+      await React.act(async () => button(dialog(), 'Check again')!.click())
+      // A CLI too broken to use offers its update, and a refused account a new sign-in: neither is a dead end.
+      await React.act(async () =>
+        setInstances([
+          { ...builtIn, status: 'incompatible', update: { state: 'available', latestVersion: '9.9.9' } }
+        ])
+      )
+      await React.act(async () => button(dialog(), 'Update to 9.9.9')!.click())
+      assert.equal(calls.pop(), 'update claude')
+      await React.act(async () => setInstances([{ ...builtIn, status: 'failed', authenticationRejected: true }]))
+      assert.ok(button(dialog(), 'Sign in'))
+      // Only the user starts a sign-in for a provider that was already theirs.
+      await React.act(async () => setInstances([{ ...builtIn, status: 'signed-out' }]))
+      await React.act(frame)
+      assert.deepEqual(calls, ['restore claude', 'restore claude', 'check claude'])
+      await React.act(async () => button(dialog(), 'Sign in')!.click())
+      await React.act(async () => setInstances([{ ...builtIn, sessionCount: 2 }]))
+      await React.act(async () => button(dialog(), 'Done')!.click())
+      await React.act(frame)
+
+      const actions = document.querySelector<HTMLButtonElement>('button[aria-label="Actions for Claude Code"]')!
+      await React.act(async () =>
+        actions.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      )
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+        (entry) => entry.textContent === 'Remove…'
+      )!
+      await React.act(async () => item.click())
+      await React.act(frame)
+      assert.match(dialog().textContent!, /2 sessions use it.*can continue once you add it back/)
+      await React.act(async () => button(dialog(), 'Remove')!.click())
+      await React.act(frame)
+      assert.deepEqual(calls.slice(3), ['sign in claude', 'remove claude'])
+      assert.equal(document.activeElement, button(document, 'Add provider'), 'focus lands where it can be undone')
+      assert.match(document.body.textContent!, /No providers in your list/)
     } finally {
       await React.act(async () => root.unmount())
     }
@@ -182,21 +282,21 @@ test('a sign-in whose account check then fails says why and offers the check aga
     }
     let setInstances: (instances: ProviderEntryView[]) => void = () => undefined
     function Harness() {
-      const [instances, set] = React.useState<ProviderEntryView[]>([])
+      const [instances, set] = React.useState<ProviderEntryView[]>([builtIn])
       setInstances = set
       return (
         <TooltipProvider>
           <ProviderManagement
-            namedProfiles
             instances={instances}
+            onRestore={async () => undefined}
             onCheck={() => undefined}
             onRetryCheck={(id) => checks.push(id)}
             onSave={async () => {
-              set([account])
+              set([builtIn, account])
               return { profileId: 'p1' }
             }}
             onSignIn={async () => {
-              set([{ ...account, signIn: { running: true, url: null, error: null } }])
+              set([builtIn, { ...account, signIn: { running: true, url: null, error: null } }])
               return undefined
             }}
           />
@@ -206,21 +306,19 @@ test('a sign-in whose account check then fails says why and offers the check aga
     const root = createRoot(document.body.appendChild(document.createElement('div')))
     try {
       await React.act(async () => root.render(<Harness />))
-      await React.act(async () => button(document, 'Add account')!.click())
+      await React.act(async () => button(document, 'Add provider')!.click())
       const dialog = () => document.querySelector('[role="dialog"]')!
-      await React.act(async () => {
-        type(dialog().querySelector('input[aria-label="Instance name"]')!, 'Work')
-        type(dialog().querySelector('select[aria-label="Instance provider"]')!, 'Claude')
-      })
+      await React.act(async () => choice(dialog(), 'Claude Code').click())
+      await React.act(async () => type(dialog().querySelector('input[aria-label="Account name"]')!, 'Work'))
       await React.act(async () => button(dialog(), 'Continue')!.click())
       await React.act(frame)
       assert.match(dialog().textContent!, /Finish signing in to Claude Code in your browser/)
 
       // The browser sign-in finished; the account's check that follows failed.
       await React.act(async () =>
-        setInstances([{ ...account, status: 'failed', reason: 'Claude model missing efforts' }])
+        setInstances([builtIn, { ...account, status: 'failed', reason: 'Claude model missing efforts' }])
       )
-      assert.doesNotMatch(dialog().textContent!, /Preparing the account/)
+      assert.doesNotMatch(dialog().textContent!, /Looking for it/)
       assert.match(dialog().querySelector('[role="alert"]')!.textContent!, /Claude model missing efforts/)
       await React.act(async () => button(dialog(), 'Check again')!.click())
       assert.deepEqual(checks, ['work'])

@@ -32,6 +32,8 @@ struct Peer {
     inspect_gate: Option<Arc<tokio::sync::Notify>>,
     version: &'static str,
     admission_gate: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
+    /// Holds a run before its provider names the conversation.
+    confirm_gate: Option<Arc<tokio::sync::Notify>>,
 }
 
 impl Peer {
@@ -47,6 +49,7 @@ impl Peer {
             inspect_gate: None,
             version: "same-version",
             admission_gate: None,
+            confirm_gate: None,
         }
     }
 }
@@ -135,6 +138,9 @@ impl Provider for Peer {
 
                         model_selection: request.model_selection,
                     });
+                    if let Some(gate) = &self.confirm_gate {
+                        gate.notified().await;
+                    }
                     events
                         .send(ProviderEvent::ConversationConfirmed {
                             reference: format!("{}-conversation", self.name),
@@ -1303,5 +1309,224 @@ async fn legacy_builtin_session_binds_once_and_restores_only_in_its_original_dir
     assert!(send(&engine, "restored-directory", &session).accepted);
     settled(&engine, &session, 3).await;
     assert!(!send(&engine, "do-not-rebind-new-session", &new).accepted);
+    engine.shutdown().await;
+}
+
+fn remove_provider(
+    engine: &Engine,
+    id: &str,
+    instance: &str,
+) -> bytebite_code_contracts::CommandReceipt {
+    engine.dispatch(Command::RemoveProvider {
+        command_id: id.into(),
+        provider_instance: instance.into(),
+    })
+}
+fn restore_provider(
+    engine: &Engine,
+    id: &str,
+    instance: &str,
+) -> bytebite_code_contracts::CommandReceipt {
+    engine.dispatch(Command::RestoreProvider {
+        command_id: id.into(),
+        provider_instance: instance.into(),
+    })
+}
+fn checked_instances(engine: &Engine) -> Vec<String> {
+    let mut ids: Vec<_> = engine
+        .subscribe()
+        .snapshot
+        .provider_checks
+        .into_iter()
+        .map(|check| check.provider_instance)
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// GEN-352: a built-in provider leaves the app for good and comes back as itself.
+#[tokio::test]
+async fn a_removed_built_in_provider_stays_out_after_restart_and_restoring_it_continues_its_sessions()
+ {
+    let root = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let alpha = Peer {
+        requires_setup: true,
+        ..Peer::new("alpha")
+    };
+    let beta = Peer {
+        requires_setup: true,
+        ..Peer::new("beta")
+    };
+    let open = || {
+        Engine::open_with_registry(
+            work.path().into(),
+            registry("alpha-id", &alpha, Some(("beta-id", &beta))),
+            root.path().into(),
+        )
+    };
+    let engine = open();
+    configure_ready(&engine, work.path(), "alpha-id").await;
+    let session = start(&engine, "first").session_id.unwrap();
+    settled(&engine, &session, 1).await;
+    assert!(
+        engine
+            .dispatch(Command::PauseQueue {
+                command_id: "pause".into(),
+                session_id: session.clone(),
+            })
+            .accepted
+    );
+    assert!(enqueue(&engine, "queue", &session, "alpha").accepted);
+
+    assert!(!remove_provider(&engine, "unknown", "nobody").accepted);
+    let removed = remove_provider(&engine, "remove", "alpha-id");
+    assert!(removed.accepted, "{removed:?}");
+    let snapshot = engine.subscribe().snapshot;
+    assert_eq!(
+        snapshot
+            .removed_providers
+            .iter()
+            .map(|entry| (entry.provider_instance.as_str(), entry.provider.as_str()))
+            .collect::<Vec<_>>(),
+        [("alpha-id", "alpha")]
+    );
+    assert_eq!(checked_instances(&engine), ["beta-id"]);
+    assert!(snapshot.draft.unwrap().error.is_some());
+    let blocked = engine.read_session_control(&session).unwrap().summary;
+    assert!(
+        blocked
+            .continuation_unavailable_reason
+            .unwrap()
+            .contains("Add it back")
+    );
+    assert!(blocked.queue.paused);
+    for refused in [
+        engine.dispatch(Command::SelectProvider {
+            command_id: "select-removed".into(),
+            provider_instance: "alpha-id".into(),
+        }),
+        engine.dispatch(Command::ResumeQueue {
+            command_id: "resume-removed".into(),
+            session_id: session.clone(),
+        }),
+        start(&engine, "start-removed"),
+    ] {
+        assert!(!refused.accepted, "{refused:?}");
+    }
+    // The saved row is private to the provider commands, as the profiles' row is.
+    assert!(
+        !engine
+            .dispatch(Command::ClearSetting {
+                command_id: "clear-row".into(),
+                key: "bytebite-code.removedProviders".into(),
+            })
+            .accepted
+    );
+    engine.shutdown().await;
+    drop(engine);
+
+    // Work it left behind is still cleaned up by its own adapter.
+    let db = rusqlite::Connection::open(root.path().join("history.sqlite3")).unwrap();
+    db.execute(
+        "INSERT INTO owned_runtimes(id,token,provider_instance) VALUES('left','left-token','alpha-id')",
+        [],
+    )
+    .unwrap();
+    drop(db);
+    let engine = open();
+    wait(|| engine.subscribe().snapshot.runtime_recovery_error.is_none()).await;
+    assert_eq!(*alpha.reaped.lock().unwrap(), ["left-token"]);
+    let snapshot = engine.subscribe().snapshot;
+    assert_eq!(snapshot.removed_providers.len(), 1);
+    assert_eq!(checked_instances(&engine), ["beta-id"]);
+    // A new window opens its draft on a provider that is still there.
+    assert_eq!(snapshot.draft.unwrap().provider_instance, "beta-id");
+    let kept = engine.detail(&session).unwrap().session;
+    assert_eq!(kept.turns.len(), 1);
+    assert_eq!(kept.queue.entries.len(), 1);
+
+    let restored = restore_provider(&engine, "restore", "alpha-id");
+    assert!(restored.accepted, "{restored:?}");
+    assert!(engine.subscribe().snapshot.removed_providers.is_empty());
+    named_check_version(&engine, "alpha-id", "same-version").await;
+    let back = engine.read_session_control(&session).unwrap().summary;
+    assert_eq!(back.continuation_unavailable_reason, None);
+    assert!(back.queue.paused, "only the user resumes held messages");
+    assert_eq!(alpha.runs.lock().unwrap().len(), 1);
+    assert!(
+        engine
+            .dispatch(Command::ResumeQueue {
+                command_id: "resume".into(),
+                session_id: session.clone(),
+            })
+            .accepted
+    );
+    settled(&engine, &session, 2).await;
+    assert_eq!(
+        alpha.runs.lock().unwrap()[1]
+            .conversation_reference
+            .as_deref(),
+        Some("alpha-conversation")
+    );
+    assert!(beta.runs.lock().unwrap().is_empty());
+
+    for (id, instance) in [("remove-a", "alpha-id"), ("remove-b", "beta-id")] {
+        assert!(remove_provider(&engine, id, instance).accepted);
+    }
+    engine.shutdown().await;
+    drop(engine);
+    let engine = open();
+    assert!(checked_instances(&engine).is_empty());
+    assert!(
+        engine
+            .subscribe()
+            .snapshot
+            .draft
+            .unwrap()
+            .error
+            .unwrap()
+            .contains("Choose a provider")
+    );
+    assert!(restore_provider(&engine, "restore-b", "beta-id").accepted);
+    assert_eq!(checked_instances(&engine), ["beta-id"]);
+    engine.shutdown().await;
+}
+
+/// A first Turn that was running when its provider left finishes, and its Session
+/// waits only for the provider, not for a conversation it already has.
+#[tokio::test]
+async fn a_conversation_confirmed_after_its_provider_was_removed_continues_once_it_is_restored() {
+    let root = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let confirm = Arc::new(tokio::sync::Notify::new());
+    let alpha = Peer {
+        confirm_gate: Some(confirm.clone()),
+        ..Peer::new("alpha")
+    };
+    let engine = Engine::open_with_registry(
+        work.path().into(),
+        registry("alpha-id", &alpha, None),
+        root.path().into(),
+    );
+    let session = start(&engine, "first").session_id.unwrap();
+    wait(|| alpha.runs.lock().unwrap().len() == 1).await;
+    assert!(remove_provider(&engine, "remove", "alpha-id").accepted);
+    confirm.notify_one();
+    settled(&engine, &session, 1).await;
+    let reason = |engine: &Engine| {
+        engine
+            .read_session_control(&session)
+            .unwrap()
+            .summary
+            .continuation_unavailable_reason
+    };
+    assert!(reason(&engine).unwrap().contains("Add it back"));
+    assert!(!send(&engine, "while-removed", &session).accepted);
+    assert!(restore_provider(&engine, "restore", "alpha-id").accepted);
+    assert_eq!(reason(&engine), None);
+    assert!(send(&engine, "after", &session).accepted);
+    confirm.notify_one();
+    settled(&engine, &session, 2).await;
     engine.shutdown().await;
 }

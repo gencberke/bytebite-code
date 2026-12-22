@@ -262,10 +262,15 @@ impl State {
         driver: bytebite_code_contracts::ProviderDriver,
     ) -> bool {
         use bytebite_code_contracts::ProviderDriver;
-        self.maintenance.active.contains(match driver {
+        self.kind_is_updating(match driver {
             ProviderDriver::Codex => "Codex",
             ProviderDriver::Claude => "Claude",
         })
+    }
+
+    /// Whether the CLI every account of this provider runs is being replaced.
+    pub(super) fn kind_is_updating(&self, provider: &str) -> bool {
+        self.maintenance.active.contains(provider)
     }
 
     pub(super) fn provider_is_updating(&self, instance: &str) -> bool {

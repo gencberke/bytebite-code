@@ -75,13 +75,8 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const [deleting, setDeleting] = useState<SessionSummary>()
   const [collapsed, setCollapsed] = useSidebarCollapsed()
   const [dismissedVersionWarnings, setDismissedVersionWarnings] = useState<ReadonlySet<string>>(() => new Set())
-  // The first run can end in Settings → Providers, where a signed-out account signs in (GEN-245).
-  const [settingsOpen, setSettingsOpen] = useState(
-    () => controller.source.firstRun?.readEntry() === 'provider-settings'
-  )
-  const [settingsPage, setSettingsPage] = useState<SettingsPageId>(() =>
-    controller.source.firstRun?.readEntry() === 'provider-settings' ? 'providers' : 'general'
-  )
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsPage, setSettingsPage] = useState<SettingsPageId>('general')
   const [searchOpen, setSearchOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const showShortcuts = () => setShortcutsOpen(true)
@@ -130,7 +125,13 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const closeSettings = () => {
     controller.source.diagnostics?.closeLog()
     setSettingsOpen(false)
-    requestAnimationFrame(() => document.querySelector<HTMLElement>(focusReturn.current)?.focus())
+    // A notice that opened Settings is gone once its problem is solved there; the composer is next.
+    requestAnimationFrame(() =>
+      (
+        document.querySelector<HTMLElement>(focusReturn.current) ??
+        document.querySelector<HTMLElement>('textarea[aria-label="Message"]')
+      )?.focus()
+    )
   }
   // A clicked notification shows its Session, over whatever the window showed when it was hidden.
   const notifications = controller.source.notifications

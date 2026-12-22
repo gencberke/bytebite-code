@@ -327,6 +327,11 @@ pub(super) fn prepare(
             } => EngineUpdate::ProviderProfilesChanged {
                 profiles: active.clone(),
             },
+            EntityUpdate::RemovedProvidersChanged { removed } => {
+                EngineUpdate::RemovedProvidersChanged {
+                    removed: removed.clone(),
+                }
+            }
             EntityUpdate::ProviderCheckRemoved { provider_instance } => {
                 EngineUpdate::ProviderCheckRemoved {
                     provider_instance: provider_instance.clone(),

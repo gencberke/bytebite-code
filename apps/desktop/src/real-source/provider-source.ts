@@ -137,10 +137,10 @@ type Options = {
 
 /** Registered instances and the selected draft come only from engine snapshots. */
 export class RealProviders implements ProviderSource {
-  readonly namedProfiles = true
   private state: ProviderState = { selectedId: 'default', instances: [] }
   private checks?: Snapshot['providerChecks']
   private profiles?: Snapshot['providerProfiles']
+  private removed?: Snapshot['removedProviders']
   private listeners = new Set<() => void>()
   private catalogs: CommandCatalog[] = []
   private catalogListeners = new Set<() => void>()
@@ -155,6 +155,8 @@ export class RealProviders implements ProviderSource {
    * cleared once the user picks a provider, the primary is usable, or the move is sent.
    */
   private fallbackFrom?: string | null
+  /** The removed instance the draft is being moved off, so one removal sends one move. */
+  private leaving?: string
 
   readonly readCommandCatalog?: (instanceId: string, workspace: string, force: boolean) => Promise<void>
 
@@ -204,6 +206,7 @@ export class RealProviders implements ProviderSource {
       selectedId === this.state.selectedId &&
       snapshot.providerChecks === this.checks &&
       snapshot.providerProfiles === this.profiles &&
+      snapshot.removedProviders === this.removed &&
       snapshot.providerUpdates === this.state.updates &&
       snapshot.usageLimits === this.state.usageLimits
     ) {
@@ -212,6 +215,7 @@ export class RealProviders implements ProviderSource {
     }
     this.checks = snapshot.providerChecks
     this.profiles = snapshot.providerProfiles
+    this.removed = snapshot.removedProviders
     const profiles = new Map(this.profiles.map((profile) => [profile.providerInstance, profile]))
     const checks = new Map(this.checks.map((check) => [check.providerInstance, check]))
     // Match the engine snapshot order regardless of the order in which checks arrive.
@@ -223,12 +227,35 @@ export class RealProviders implements ProviderSource {
     this.state = {
       selectedId,
       instances,
+      removed: (this.removed ?? []).flatMap(({ providerInstance, provider }) =>
+        isDriver(provider) ? [{ id: providerInstance, provider }] : []
+      ),
       updates: snapshot.providerUpdates,
       usageLimits: snapshot.usageLimits
     }
     this.adoptCommandCatalogs(snapshot.commandCatalogs)
     this.publish()
-    if (snapshot.draft) this.fallBackFromUnusablePrimary()
+    if (snapshot.draft && !this.leaveRemovedInstance()) this.fallBackFromUnusablePrimary()
+  }
+  /**
+   * A New session draft whose provider was removed has nothing to run on. Move it to the first ready
+   * instance, or once every check has settled to the first one left, whose own state says what it
+   * needs. Returns whether the draft's instance is gone.
+   */
+  private leaveRemovedInstance() {
+    const { selectedId, instances } = this.state
+    if (instances.some((entry) => entry.id === selectedId)) {
+      this.leaving = undefined
+      return false
+    }
+    const settled = instances.every((entry) => !['checking', 'unchecked'].includes(entry.status))
+    const next = instances.find((entry) => entry.status === 'ready') ?? (settled ? instances[0] : undefined)
+    if (!next || this.leaving === selectedId) return true
+    this.leaving = selectedId
+    void this.submit({ kind: 'selectProvider', commandId: this.commandId(), providerInstance: next.id }).catch(
+      () => undefined
+    )
+    return true
   }
   /**
    * T3 Code's first-run choice (D-50, GEN-245): until the user picks a provider, a draft on the
@@ -370,14 +397,21 @@ export class RealProviders implements ProviderSource {
   }
   async remove(instanceId: string, commandId: string, target?: ProfileRevision) {
     const current = this.state.instances.find((entry) => entry.id === instanceId)
-    if (this.closed || !current?.profile || !target || current.profile.id !== target.id)
-      return this.refused(commandId, 'Provider profile changed or is unavailable. Reopen it and try again.')
+    if (this.closed || !current) return this.refused(commandId, 'This provider is already gone.')
+    if (!current.profile && !target)
+      return this.submit({ kind: 'removeProvider', commandId, providerInstance: instanceId })
+    if (!target || current.profile?.id !== target.id)
+      return this.refused(commandId, 'This account changed. Close this window and try again.')
     return this.submit({
       kind: 'removeProviderProfile',
       commandId,
       profileId: target.id,
       expectedRevision: target.revision
     })
+  }
+  async restore(instanceId: string, commandId: string) {
+    if (this.closed) return this.refused(commandId, 'Provider connection is closed.')
+    return this.submit({ kind: 'restoreProvider', commandId, providerInstance: instanceId })
   }
   async recheck(instanceId: string, commandId: string) {
     const instance = this.state.instances.find((entry) => entry.id === instanceId)

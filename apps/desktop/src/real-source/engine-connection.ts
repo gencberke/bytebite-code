@@ -90,6 +90,8 @@ export function connectEngine(
         snapshot.providerProfiles = update.profiles
         if (retired.size)
           snapshot.providerChecks = snapshot.providerChecks.filter((check) => !retired.has(check.providerInstance))
+      } else if (update.kind === 'removedProvidersChanged') {
+        snapshot.removedProviders = update.removed
       } else if (update.kind === 'providerCheckRemoved') {
         snapshot.providerChecks = snapshot.providerChecks.filter(
           (check) => check.providerInstance !== update.providerInstance

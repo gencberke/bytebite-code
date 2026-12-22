@@ -255,7 +255,8 @@ with missing or older fields. Native interaction and owner
 acceptance remain separate evidence.
 
 
-The provider registry owns the reserved `bytebite-code.providerProfiles` row.
+The provider registry owns the reserved `bytebite-code.providerProfiles` and
+`bytebite-code.removedProviders` rows.
 Public settings reads omit it. Save and Clear reject that key. The typed
 [provider registry](provider-registry.md) commands atomically change its
 profile metadata and command receipt. Credentials and CLI settings stay in

@@ -5,6 +5,7 @@ import { settingsPages } from './settings-pages'
 import { SettingsWindow } from '@/components/settings/settings-window'
 import { ProviderManagement } from '@/components/settings/provider-management'
 import {
+  providerAddFailed,
   providerRemoveFailed,
   providerSaveFailed,
   providerSignInFailed
@@ -20,7 +21,7 @@ import type { DiagnosticsSource } from '@/app-source/diagnostics-source'
 import { AppearanceSettings, SessionViewSettings } from '@/components/settings/settings-sections'
 import type { SettingsPageId } from '@/components/settings/settings-view'
 import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
-import { providerEntry } from './provider-mapping'
+import { providerEntry, removedProviders } from './provider-mapping'
 import { applicationSettingsView, notificationSettingsView, titleChoiceId } from './settings-mapping'
 import { appearanceSettingsValue, appearanceFromSettings } from './appearance-mapping'
 import { useAppearance } from './use-appearance'
@@ -180,10 +181,18 @@ function SettingsProviders({
   const updates = providers?.updates
   return (
     <ProviderManagement
-      namedProfiles={source.namedProfiles}
       instances={(providers?.instances ?? []).map((instance) =>
         providerEntry(instance, sessions, updates, updateRequests.updatePending(instance.id))
       )}
+      removed={removedProviders(providers)}
+      onRestore={
+        source.restore
+          ? async (id) => {
+              const receipt = await source.restore!(id, controller.commandId())
+              return receipt.accepted ? undefined : (receipt.error ?? providerAddFailed)
+            }
+          : undefined
+      }
       onSave={
         source.create && source.edit
           ? async (instance, value) => {
@@ -214,7 +223,7 @@ function SettingsProviders({
           : undefined
       }
       onCheck={onCheck}
-      onRetryCheck={source.namedProfiles ? onCheck : undefined}
+      onRetryCheck={onCheck}
       onUpdate={updates ? (id) => void updateRequests.update(id) : undefined}
       onUpdateAll={updates ? () => void updateRequests.update(null) : undefined}
       updateChecks={

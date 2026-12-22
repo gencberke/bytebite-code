@@ -3,14 +3,20 @@ use super::folder_reads::FolderReads;
 use super::provider_registry::ProviderRegistry;
 use super::{Effect, Engine, State, id};
 use bytebite_code_contracts::{
-    CommandReceipt, EntityUpdate, ProviderProfile, ProviderProfileConfig,
+    CommandReceipt, EntityUpdate, PROFILE_RETIRED_REASON, ProviderProfile, ProviderProfileConfig,
 };
 use std::collections::HashSet;
 use std::path::Path;
 use uuid::Uuid;
 
 pub(super) const SETTING_KEY: &str = "bytebite-code.providerProfiles";
-const RETIRED_REASON: &str = "The original provider profile was removed or now uses a different configuration directory or driver";
+/// The draft's provider is gone and none was chosen in its place.
+pub(super) const CHOOSE_PROVIDER: &str = "Choose a provider for the draft";
+
+/// Settings rows only provider commands may read or change.
+pub(super) fn owns_setting(key: &str) -> bool {
+    [SETTING_KEY, super::provider_removal::SETTING_KEY].contains(&key)
+}
 
 #[derive(serde::Deserialize)]
 pub(super) struct SavedProfiles {
@@ -284,10 +290,10 @@ impl Engine {
                 .filter(|session| session.summary.provider_instance == previous.provider_instance)
             {
                 let mut summary = session.summary.clone();
-                summary.continuation_unavailable_reason = Some(RETIRED_REASON.into());
+                summary.continuation_unavailable_reason = Some(PROFILE_RETIRED_REASON.into());
                 if !summary.queue.entries.is_empty() {
                     summary.queue =
-                        bytebite_code_queue::paused(&summary.queue, RETIRED_REASON.into());
+                        bytebite_code_queue::paused(&summary.queue, PROFILE_RETIRED_REASON.into());
                 }
                 changes.push(EntityUpdate::SessionChanged { session: summary });
             }
@@ -362,7 +368,7 @@ impl Engine {
                     draft.checking = false;
                     draft.availability = None;
                     draft.selection = None;
-                    draft.error = Some("Choose a provider for the draft".into());
+                    draft.error = Some(CHOOSE_PROVIDER.into());
                     self.publish(state, EntityUpdate::DraftChanged { draft: Some(draft) });
                 }
             }

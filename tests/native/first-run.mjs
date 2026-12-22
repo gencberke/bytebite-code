@@ -60,6 +60,18 @@ export async function firstRun(app) {
     const continueButton = browser.$('button=Continue')
     await until(() => continueButton.isEnabled(), 'Continue enabled')
     await shot('first-run-agents')
+
+    // The list is the user's: an agent leaves it and comes back without leaving the first run.
+    await agents.$('button[aria-label="Remove Codex"]').click()
+    const removed = browser.$('section[aria-label="Removed agents"]')
+    await removed.$('button[aria-label="Add Codex"]').waitForDisplayed()
+    assert.equal(await agents.$('button[aria-label="Remove Codex"]').isExisting(), false)
+    await shot('first-run-agent-removed')
+    await removed.$('button[aria-label="Add Codex"]').click()
+    await agents.$('button[aria-label="Remove Codex"]').waitForDisplayed()
+    assert.equal(await removed.isExisting(), false)
+    await until(async () => (await agents.$$('li*=Ready').length) > 0, 'the agent is ready again')
+    await until(() => continueButton.isEnabled(), 'Continue enabled again')
     await continueButton.click()
 
     await browser.$('h1=Make it yours').waitForDisplayed()
@@ -94,6 +106,6 @@ export async function firstRun(app) {
     await app.browser?.execute(() => sessionStorage.removeItem('__BYTEBITE_CODE_FIRST_RUN__')).catch(() => undefined)
   }
   app.result.assertions.push(
-    'An empty store opens the first run before the app. The scripted Codex shows Ready, Dark and Cursor save from the basics, and finishing opens the app. After a relaunch the app opens directly with Dark and Cursor kept.'
+    'An empty store opens the first run before the app. The scripted Codex shows Ready, is removed and added back, Dark and Cursor save from the basics, and finishing opens the app. After a relaunch the app opens directly with Dark and Cursor kept.'
   )
 }

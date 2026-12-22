@@ -127,7 +127,6 @@ test('the real source retries through the engine and rejects operations after cl
   })
   source.update(snapshot())
   assert.deepEqual(source.read().instances[0].capabilities, { questions: false, steer: false, plan: false })
-  assert.equal(source.namedProfiles, true)
   assert.equal((await source.recheck('unknown', 'bad')).accepted, false)
   assert.equal((await source.recheck('default', 'retry')).accepted, true)
   source.close()
@@ -411,6 +410,52 @@ test('a first-run draft on an unusable primary moves to the first ready provider
   source = make()
   source.update(at([{ ...signedOut, error: 'Choose an existing workspace directory: /gone' }, claude]))
   assert.deepEqual(sent, [])
+})
+
+test("removing the draft's provider moves the draft once, to a ready provider or the first one left (GEN-352)", async () => {
+  /** @type {unknown[]} */
+  const sent = []
+  const source = new RealProviders(
+    async (command) => {
+      sent.push(command)
+      return partialWire({ accepted: true })
+    },
+    { commandId: () => 'move' }
+  )
+  const claude = { ...check, providerInstance: 'claude', provider: 'Claude' }
+  const opencode = {
+    ...check,
+    providerInstance: 'opencode',
+    provider: 'OpenCode',
+    availability: null,
+    error: 'Broken.'
+  }
+  /** @type {(checks: ProviderCheck[], removed?: string[]) => Snapshot} */
+  const state = (providerChecks, removed = []) =>
+    partialWire({
+      providerChecks,
+      providerProfiles: [],
+      removedProviders: removed.map((providerInstance) => ({ providerInstance, provider: 'Codex' })),
+      restartContinuations: [],
+      draft: { providerInstance: 'default' }
+    })
+  source.update(state([check, claude, opencode]))
+  await source.remove('default', 'remove')
+  assert.deepEqual(sent, [{ kind: 'removeProvider', commandId: 'remove', providerInstance: 'default' }])
+  // Nothing is ready yet and one check still runs: wait for it.
+  source.update(state([{ ...claude, checking: true, availability: null }, opencode], ['default']))
+  assert.equal(sent.length, 1)
+  assert.deepEqual(source.read().removed, [{ id: 'default', provider: 'Codex' }])
+  source.update(state([claude, opencode], ['default']))
+  source.update(state([{ ...claude }, opencode], ['default']))
+  assert.deepEqual(sent.slice(1), [{ kind: 'selectProvider', commandId: 'move', providerInstance: 'claude' }])
+
+  // With none ready, the first one left says what it needs.
+  source.update(state([check, opencode]))
+  source.update(state([opencode], ['default']))
+  assert.deepEqual(sent.slice(2), [{ kind: 'selectProvider', commandId: 'move', providerInstance: 'opencode' }])
+  await source.restore('default', 'back')
+  assert.deepEqual(sent.at(-1), { kind: 'restoreProvider', commandId: 'back', providerInstance: 'default' })
 })
 
 test('window focus rechecks only accounts that cannot start work, at most every ten seconds (GEN-245)', () => {

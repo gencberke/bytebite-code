@@ -1,6 +1,7 @@
 import { providers } from '@/components/session-list/session-list-samples'
 import type { OnboardingBasicsValue } from './onboarding'
-import type { OnboardingAgentView } from './onboarding-view'
+import { installGuides, providerMakers } from '../settings/provider-management-wording'
+import type { OnboardingAgentView, OnboardingRemovedAgentView } from './onboarding-view'
 
 const codex = { id: 'codex', provider: providers.codex }
 const claude = { id: 'claude', provider: providers.claude }
@@ -11,7 +12,8 @@ const antigravityMissing = {
   status: 'missing',
   reason:
     'Antigravity is not available in PATH or supported install locations. Install Antigravity and retry setup. ' +
-    'Searched: /opt/homebrew/bin, /usr/local/bin, /usr/bin, /bin, /Users/you/.local/bin.'
+    'Searched: /opt/homebrew/bin, /usr/local/bin, /usr/bin, /bin, /Users/you/.local/bin.',
+  installGuide: installGuides.Antigravity
 } satisfies OnboardingAgentView
 const antigravityReady = { ...antigravity, status: 'ready', version: '1.5.20' } satisfies OnboardingAgentView
 // GEN-302: OpenCode is listed fourth and, as Antigravity, has no install or sign-in command.
@@ -21,7 +23,8 @@ const opencodeMissing = {
   status: 'missing',
   reason:
     'OpenCode is not available in PATH or supported install locations. Install OpenCode and retry setup. ' +
-    'Searched: /opt/homebrew/bin, /usr/local/bin, /usr/bin, /bin, /Users/you/.opencode/bin.'
+    'Searched: /opt/homebrew/bin, /usr/local/bin, /usr/bin, /bin, /Users/you/.opencode/bin.',
+  installGuide: installGuides.OpenCode
 } satisfies OnboardingAgentView
 const opencodeReady = { ...opencode, status: 'ready', version: '2.4.5' } satisfies OnboardingAgentView
 
@@ -45,7 +48,8 @@ export const agentsPartly: OnboardingAgentView[] = [
     ...claude,
     status: 'missing',
     reason: 'claude was not found on this Mac.',
-    command: 'npm install -g @anthropic-ai/claude-code'
+    command: 'npm install -g @anthropic-ai/claude-code',
+    installGuide: installGuides.Claude
   },
   antigravityReady,
   opencodeReady
@@ -56,17 +60,32 @@ export const agentsNone: OnboardingAgentView[] = [
     ...codex,
     status: 'signed-out',
     version: '0.167.0',
-    reason: 'Codex is installed but not signed in.',
-    command: 'codex login'
+    reason: 'Codex is not signed in. Sign in from Settings → Providers, then retry setup.'
   },
   {
     ...claude,
     status: 'missing',
     reason: 'claude was not found on this Mac.',
-    command: 'npm install -g @anthropic-ai/claude-code'
+    command: 'npm install -g @anthropic-ai/claude-code',
+    installGuide: installGuides.Claude
   },
   antigravityMissing,
   opencodeMissing
+]
+
+/** A sign-in started on Codex's own row, beside a ready agent. */
+export const agentsSigningIn: OnboardingAgentView[] = [
+  {
+    ...codex,
+    status: 'signed-out',
+    signIn: { running: true, url: 'https://auth.example.com/oauth/authorize', error: null }
+  },
+  { ...claude, status: 'ready', version: '2.1.4' }
+]
+
+export const removedAgents: OnboardingRemovedAgentView[] = [
+  { ...antigravity, maker: providerMakers.Antigravity },
+  { ...opencode, maker: providerMakers.OpenCode }
 ]
 
 export const agentsIncompatible: OnboardingAgentView[] = [

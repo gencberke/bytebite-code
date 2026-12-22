@@ -504,7 +504,12 @@ impl Engine {
                 let mut summary = summary.into_owned();
                 summary.external_origin=None;
                 summary.provider_conversation_reference = Some(reference);
-                if !state.providers.is_retired(&summary.provider_instance) {
+                if state.providers.is_removed(&summary.provider_instance) {
+                    // Confirmed while its provider is out of the app: restoring it is
+                    // now the only thing this Session needs.
+                    summary.continuation_unavailable_reason =
+                        Some(bytebite_code_contracts::PROVIDER_REMOVED_REASON.into());
+                } else if !state.providers.is_retired(&summary.provider_instance) {
                     summary.continuation_unavailable_reason = None;
                 }
                 summary.last_activity_at_ms = now();

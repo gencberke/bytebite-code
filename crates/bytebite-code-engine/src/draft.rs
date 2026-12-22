@@ -1,4 +1,5 @@
 use super::folder_reads::FolderReads;
+use super::provider_registry::ProviderRegistry;
 use super::{Effect, Engine, State, default_runtime_mode, id, model_memory};
 use bytebite_code_contracts::{
     CommandReceipt, DraftState, EntityUpdate, ModelSelection, WorkspaceCheckout,
@@ -17,6 +18,42 @@ pub(super) fn checkout_for(workspace: &str) -> Option<WorkspaceCheckout> {
         return None;
     }
     bytebite_code_checkpoint::read_workspace_checkout(Path::new(workspace))
+}
+
+/// The draft a window opens on. The registry's starting instance decides its provider;
+/// once every provider was removed it keeps the primary's name and asks for one.
+pub(super) fn starting(providers: &ProviderRegistry, workspace: String) -> Option<DraftState> {
+    let starting = providers.starting_id();
+    let instance = starting
+        .clone()
+        .unwrap_or_else(|| providers.primary_id().to_owned());
+    let provider = providers.registered(&instance)?;
+    let descriptor = provider.descriptor();
+    if !descriptor.requires_setup {
+        return None;
+    }
+    let modes = provider.work_mode_catalog();
+    Some(DraftState {
+        work_mode_revision: id(),
+        work_modes: modes.as_ref().map(|catalog| catalog.default_modes.clone()),
+        checkout: checkout_for(&workspace),
+        workspace_choice: None,
+        launch_workspace: None,
+        worktrees_unavailable: None,
+        provider_instance: instance,
+        project_id: None,
+        workspace,
+        provider: descriptor.name,
+        checking: false,
+        availability: None,
+        selection: None,
+        error: starting
+            .is_none()
+            .then(|| super::provider_profiles::CHOOSE_PROVIDER.into()),
+        runtime_mode: modes
+            .and_then(|catalog| catalog.label(&catalog.default_modes))
+            .unwrap_or(descriptor.runtime_mode),
+    })
 }
 
 /// Hydrates `draft` from the instance's cached or in-flight passive provider check.
@@ -177,7 +214,7 @@ impl Engine {
             .descriptor(&current_draft.provider_instance)
             .is_none()
         {
-            receipt.error = Some("Choose a provider for the draft".into());
+            receipt.error = Some(super::provider_profiles::CHOOSE_PROVIDER.into());
             return None;
         }
         let target = if let Some(project_id) = &project_id {

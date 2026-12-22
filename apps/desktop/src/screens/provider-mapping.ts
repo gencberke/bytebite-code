@@ -1,6 +1,6 @@
 import type { ProviderInstance, ProviderSource, ProviderState } from '@/app-source/provider-source'
 import type { ProviderUpdate, ProviderUpdates, SessionSummary } from '@/generated/contracts'
-import type { ProviderEntryView } from '@/components/settings/provider-management-view'
+import type { ProviderEntryView, RemovedProviderView } from '@/components/settings/provider-management-view'
 import type { ProviderInstanceView } from '@/components/new-session/new-session-view'
 import type { ProviderUpdatesView } from '@/components/status-bar/status-bar-view'
 import type { ProviderMarkId, ProviderView } from '@/components/session-list/session-list-view'
@@ -42,13 +42,15 @@ export function providerEntry(
   updatePending = false
 ): ProviderEntryView {
   const update = updates?.entries.find((entry) => entry.providerInstance === instance.id)
+  const sessionCount = sessions.filter((session) => session.providerInstance === instance.id).length
   return {
     ...instance,
     mark: providerMark(instance.provider),
     version: providerVersionLabel(instance.provider, instance.version),
     reason: instance.reason ?? undefined,
     catalog: instance.models.map((model) => model.label),
-    identityLocked: sessions.some((session) => session.providerInstance === instance.id),
+    identityLocked: sessionCount > 0,
+    sessionCount,
     // Updated is the status bar's passing notice; the card shows what still needs the user.
     update:
       update && update.state !== 'updated'
@@ -61,6 +63,10 @@ export function providerEntry(
         : undefined,
     manualUpdateCommand: updates?.manualCommands.find((entry) => entry.providerInstance === instance.id)?.command
   }
+}
+
+export function removedProviders(state: ProviderState | undefined): RemovedProviderView[] {
+  return (state?.removed ?? []).map(({ id, provider }) => ({ id, provider, mark: providerMark(provider) }))
 }
 
 /** The status bar identifies each real instance, even when two belong to the same provider. */

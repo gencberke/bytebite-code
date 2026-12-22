@@ -118,7 +118,8 @@ export function SettingsDemo({
       {page === 'providers' && (
         <ProviderManagement
           instances={providerEntries}
-          namedProfiles
+          removed={[]}
+          onRestore={async () => undefined}
           updateChecks={{ enabled: updateChecks, onChange: setUpdateChecks }}
           onSignIn={async () => undefined}
           onSave={async () => ({})}

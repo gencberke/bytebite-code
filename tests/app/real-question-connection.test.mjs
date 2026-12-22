@@ -115,6 +115,7 @@ const snapshot = (sequence, sessions) => ({
   runtimeRecoveryError: null,
   providerUpdates: { checksEnabled: true, entries: [], manualCommands: [] },
   providerProfiles: [],
+  removedProviders: [],
   restartContinuations: [],
   draft: null
 })

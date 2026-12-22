@@ -43,16 +43,19 @@ export type ProviderInstance = ProviderInput & {
    */
   runtimeModes?: { modes: { id: string; label: string; level: PermissionLevel }[]; defaultId: string }
 }
+/** A provider ByteBite Code comes with that the user took out of the app (GEN-352). */
+export type RemovedProviderEntry = { id: string; provider: ProviderDriver }
 export type ProviderState = {
   selectedId: string
   instances: ProviderInstance[]
+  /** Providers the user removed and can add back as the same instance. */
+  removed?: RemovedProviderEntry[]
   updates?: ProviderUpdates
   /** Each signed-in account's plan limits, as the engine last read them (GEN-202). */
   usageLimits?: ProviderUsageLimits[]
 }
 
 export interface ProviderSource {
-  readonly namedProfiles?: boolean
   read(): ProviderState
   subscribe(listener: () => void): () => void
   unavailableReason(instanceId: string): string | undefined
@@ -66,7 +69,10 @@ export interface ProviderSource {
     commandId: string,
     target?: ProfileRevision
   ): Promise<CommandReceipt>
+  /** Removes an added account (`target` names its profile) or a provider the app comes with. */
   remove?(instanceId: string, commandId: string, target?: ProfileRevision): Promise<CommandReceipt>
+  /** Adds a removed provider back as the same instance, so its Sessions can continue. */
+  restore?(instanceId: string, commandId: string): Promise<CommandReceipt>
   recheck(instanceId: string, commandId: string): Promise<CommandReceipt>
   /** Runs the provider's own sign-in for this instance; the email pre-fills it where supported. */
   signIn?(instanceId: string, email: string | null, commandId: string): Promise<CommandReceipt>

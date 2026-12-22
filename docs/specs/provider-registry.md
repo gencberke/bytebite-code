@@ -102,7 +102,8 @@ pauses with the reason. The draft's and a first message's folders, a Project
 or profile folder being chosen and a sign-in's profile folder are read before
 the command takes the engine lock; a provider check, title, usage read or
 update probe reads its folders in its own job (GEN-157).
-The previous draft needs a new provider choice. A running Turn keeps its
+A New session draft on the removed instance moves as described under
+[Removing a provider](#removing-a-provider). A running Turn keeps its
 adapter. Startup can still use a retired binding to reap previously owned work.
 The host never needs the old directory or an authenticated CLI to reap a job.
 
@@ -114,8 +115,8 @@ commands own the private settings-store row and commit it together with the
 command receipt. Ordinary settings calls cannot read or change that row.
 
 Settings displays named and built-in instances with their own check results.
-Only named profiles have management actions. Edit and Remove use the revision
-from the moment their dialog opened. A rejected edit keeps its values and
+Every instance can be removed; only named profiles can be edited. A profile's
+Edit and Remove use the revision from the moment their dialog opened. A rejected edit keeps its values and
 shows the engine's reason. While a saved Session references the binding, the
 editor keeps the driver and configuration directory fixed and allows editing
 its name and executable. Create another profile to use another directory or
@@ -143,17 +144,62 @@ terminal, so none is shown. A finished sign-in clears `signIn` and rechecks the
 instance, which confirms the account. A failed one keeps its reason with
 `running: false` until the next attempt; a cancelled one clears it.
 
-Settings → Providers names the action Add account when named profiles are
-available: Name, provider, and for Claude an optional email, with the
-executable and directory under Advanced. Continue saves the profile and opens a
-sign-in step that starts the sign-in once, follows it, and ends at "Signed in"
-when the check succeeds. When the sign-in finishes but the check fails, the
-step shows the check's reason with Check again. Finish later leaves a running
-sign-in going. A
+Another account asks for a name, and for Claude an optional email, with the
+executable and directory under Advanced. Continue saves the profile and opens
+the [setup step](#adding-a-provider), which starts the sign-in once and follows
+it. When the sign-in finishes but the check fails, the step shows the check's
+reason with Check again. Finish later leaves a running sign-in going. A
 signed-out instance, or one whose sign-in failed, offers Sign in on its row; a
 running one shows its progress with Cancel sign-in. The signed-out check
 reasons point to Settings → Providers. The paste-a-code fallback for a browser
 that cannot return to the CLI is not offered.
+
+### Removing a provider
+
+The user can remove any provider from the list, including the ones the app
+comes with ([GEN-352](https://linear.app/gencberke/issue/GEN-352)). T3 Code
+offers an enable switch for its built-in providers instead; the owner asked for
+removal on 2026-12-22.
+
+`removeProvider` takes a built-in instance out of the checks, pickers, updates,
+usage and Settings, and saves that in the reserved
+`bytebite-code.removedProviders` row together with the command receipt. The
+snapshot's `removedProviders` and the sequenced `removedProvidersChanged` update
+list what can be added back. The instance stays registered but hidden: its id is
+kept, a running Turn finishes, and startup can still reap work it owned. Its
+Sessions stay readable, refuse new messages with the reason, and pause their
+queues. The CLI, its sign-in and its files are never touched. Removal is refused
+while that provider signs in or updates.
+
+`restoreProvider` brings back the same instance id and checks it, so its
+Sessions can continue. A paused queue stays paused until the user resumes it.
+Only the reason that removal set is cleared; a Session held for another reason
+stays held. A conversation whose id is confirmed after its provider was removed
+is held in the same way.
+
+A named profile is different: removing it is permanent, and adding the same
+account again creates a new binding, so its old Sessions stay read-only. The
+dialog says which of the two applies and how many listed Sessions use the
+provider; for a profile it also names archived ones, which stop as well.
+
+A New session draft on a removed instance moves once to a ready provider, or to
+the first one left when none is ready after every check settles. With no provider
+left, New session says so and offers Settings.
+
+### Adding a provider
+
+Settings → Providers has one action, Add provider. It lists the four providers,
+removed ones first. A removed one is added back; a listed Codex or Claude Code
+offers another account; a listed Antigravity or OpenCode runs with one account
+and cannot be added twice. Both paths end at one setup step with two lines, the
+command-line tool and the account. It follows the instance's own checks and
+shows the next action: the install command and guide, Sign in (also when the
+provider rejects the saved account), the update for a version that cannot work,
+or the check's reason with Check again, until the provider is ready. Closing it early loses
+nothing, because the row offers the same next action.
+
+The first run uses the same commands on its agents step: sign in, remove, and add
+back without leaving the first run.
 
 ### Named provider directories
 
@@ -180,3 +226,7 @@ Source: T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`,
 ## Acceptance
 
 Select a named profile, send a message and reopen the Session. Check that removing or changing the binding cannot silently switch the conversation to a different instance.
+
+Remove a built-in provider that a saved Session uses and relaunch. Its row stays
+away and the Session says how to continue. Add the provider back and send in the
+same Session; it continues on the same instance.

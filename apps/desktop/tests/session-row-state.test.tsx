@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
-import type { SessionSummary } from '../src/generated/contracts'
+import { providerRemovedReasons, type SessionSummary } from '../src/generated/contracts'
 import { createSystemClock } from '../src/lib/clock'
 
 registerHooks({
@@ -271,7 +271,11 @@ test('a held queue with messages shows Queue paused on the row and the tab, read
     // Read when it settled: a Done or Failed mark would fade 30 seconds later; a held queue's does not.
     const summaries = (queue: SessionSummary['queue']) => [
       sessionSummary('blocked', {
-        continuationUnavailableReason: 'Provider profile removed.',
+        continuationUnavailableReason: 'Read-only import.',
+        lastActivityAtMs: finishedAt
+      }),
+      sessionSummary('provider-removed', {
+        continuationUnavailableReason: providerRemovedReasons[0],
         lastActivityAtMs: finishedAt
       }),
       sessionSummary('stopped', { queue, lastActivityAtMs: finishedAt }),
@@ -341,6 +345,7 @@ test('a held queue with messages shows Queue paused on the row and the tab, read
       await render(resumed)
       assert.deepEqual(marks('failed'), [undefined, undefined], 'a read failure has faded by now')
       assert.deepEqual(marks('blocked'), ['Error', 'Error'], 'a Session that cannot continue still needs attention')
+      assert.deepEqual(marks('provider-removed'), [undefined, undefined], 'removing its provider is not a fault')
       assert.deepEqual(marks('tasks'), ['Background tasks running', 'Background tasks running'])
       assert.deepEqual(marks('stopped'), [undefined, undefined])
       assert.deepEqual(marks('interrupted'), [undefined, undefined])

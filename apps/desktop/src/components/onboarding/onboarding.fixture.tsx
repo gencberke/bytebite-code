@@ -10,18 +10,22 @@ import {
   agentsOpenCodeOld,
   agentsPartly,
   agentsReady,
-  defaultBasics
+  agentsSigningIn,
+  defaultBasics,
+  removedAgents
 } from './onboarding-samples'
-import type { OnboardingAgentView, OnboardingStep } from './onboarding-view'
+import type { OnboardingAgentView, OnboardingRemovedAgentView, OnboardingStep } from './onboarding-view'
 
 function OnboardingFixture({
   step: initialStep,
   agents: initialAgents = agentsReady,
+  removed: initialRemoved = [],
   basics: initialBasics = defaultBasics,
   saveError
 }: {
   step: OnboardingStep
   agents?: OnboardingAgentView[]
+  removed?: OnboardingRemovedAgentView[]
   basics?: OnboardingBasicsValue
   /** Finishing cannot be saved, with this reason (GEN-245). */
   saveError?: string
@@ -29,13 +33,36 @@ function OnboardingFixture({
   // Finishing starts the walk over, as a fresh first run.
   const [run, setRun] = useState(0)
   const [agents, setAgents] = useState(initialAgents)
+  const [removed, setRemoved] = useState(initialRemoved)
   const [basics, setBasics] = useState(initialBasics)
+  const patch = (id: string, change: Partial<OnboardingAgentView>) =>
+    setAgents((current) => current.map((agent) => (agent.id === id ? { ...agent, ...change } : agent)))
   return (
     <div className="h-170 overflow-hidden rounded-md border">
       <Onboarding
         key={run}
         initialStep={run === 0 ? initialStep : 'welcome'}
         agents={agents}
+        removedAgents={removed}
+        agentActions={{
+          onSignIn: async (id) => {
+            patch(id, { signIn: { running: true, url: 'https://auth.example.com/oauth/authorize', error: null } })
+            return undefined
+          },
+          onCancelSignIn: (id) => patch(id, { signIn: undefined }),
+          onRemove: async (id) => {
+            const agent = agents.find((candidate) => candidate.id === id)!
+            setAgents(agents.filter((candidate) => candidate !== agent))
+            setRemoved([...removed, { id, provider: agent.provider, maker: 'A coding agent' }])
+            return undefined
+          },
+          onAdd: async (id) => {
+            const agent = agentsReady.find((candidate) => candidate.id === id)!
+            setRemoved(removed.filter((candidate) => candidate.id !== id))
+            setAgents([...agents, agent])
+            return undefined
+          }
+        }}
         basics={basics}
         onCheckAgain={() => {
           setAgents(agentsChecking)
@@ -65,6 +92,16 @@ export const agentsOneMissing = defineFixture({
 export const agentsNoneReady = defineFixture({
   width: 1100,
   render: () => <OnboardingFixture step="agents" agents={agentsNone} />
+})
+/** GEN-352: a sign-in runs on its own row, and two agents left the list. Pending owner review. */
+export const agentsSigningInHere = defineFixture({
+  width: 1100,
+  render: () => <OnboardingFixture step="agents" agents={agentsSigningIn} removed={removedAgents} />
+})
+/** GEN-352: every agent was removed. Pending owner review. */
+export const agentsAllRemoved = defineFixture({
+  width: 1100,
+  render: () => <OnboardingFixture step="agents" agents={[]} removed={removedAgents} />
 })
 export const agentsNeedsUpdate = defineFixture({
   width: 1100,

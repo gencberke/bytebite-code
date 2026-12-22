@@ -55,6 +55,7 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Driver            | The integration for one kind of provider.                                                                                 |                                                                      |
 | Provider instance | One configured provider with its own settings. Several instances can use the same driver.                                 |                                                                      |
 | Provider profile | A named record for managing a provider instance and its configuration directory. | [Provider registry](specs/provider-registry.md#named-provider-profiles). |
+| Removed provider | A provider the app comes with that the user took out of the list. It keeps its instance, so adding it back continues its Sessions. | [Provider registry](specs/provider-registry.md#removing-a-provider). |
 | Provider update | An upgrade of a provider's installed executable through the installer that owns it. | [D-54](decisions.md#d-54-provider-versions-follow-t3-code). |
 | Compatibility floor | The minimum supported version of a provider. Older versions show a warning. | [Version policy](specs/provider-checks.md#version-compatibility). |
 | Known-broken release | A provider version explicitly listed as unable to run compatible work. The draft stays available when a send is refused. | [Version policy](specs/provider-checks.md#version-compatibility). |

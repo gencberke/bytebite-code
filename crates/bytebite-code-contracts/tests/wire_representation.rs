@@ -35,6 +35,8 @@ fn serde_tags_and_sequence_stay_javascript_compatible() {
         json!({"kind":"resumeQueue","commandId":"15","sessionId":"s"}),
         json!({"kind":"answerQuestion","commandId":"16","sessionId":"s","requestId":"r","answers":[{"questionId":"q","optionIds":["o"],"text":""}]}),
         json!({"kind":"addProviderProfile","commandId":"profile","config":{"driver":"claude","displayName":"Work","configHome":"/config","executablePath":null}}),
+        json!({"kind":"removeProvider","commandId":"remove","providerInstance":"claude"}),
+        json!({"kind":"restoreProvider","commandId":"restore","providerInstance":"claude"}),
         json!({"kind":"recheckProvider","commandId":"17","providerInstance":"codex-a"}),
         json!({"kind":"refreshProviderUpdates","commandId":"refresh-releases"}),
     ] {
@@ -74,6 +76,7 @@ fn serde_tags_and_sequence_stay_javascript_compatible() {
                 manual_commands: vec![],
             },
             provider_profiles: vec![],
+            removed_providers: vec![],
             restart_continuations: vec![],
             epoch: "run-1".into(),
             provider_checks: vec![],
@@ -87,7 +90,7 @@ fn serde_tags_and_sequence_stay_javascript_compatible() {
             draft: None
         })
         .unwrap(),
-        json!({"providerUpdates":{"checksEnabled":true,"entries":[],"manualCommands":[]},"providerProfiles":[],"restartContinuations":[],"epoch":"run-1","providerChecks":[],"usageLimits":[],"commandCatalogs":[],"projects":[],"runtimeRecoveryError":null,"storage":null, "sequence": 4294967295_u32, "sessions": [], "draft":null})
+        json!({"providerUpdates":{"checksEnabled":true,"entries":[],"manualCommands":[]},"providerProfiles":[],"removedProviders":[],"restartContinuations":[],"epoch":"run-1","providerChecks":[],"usageLimits":[],"commandCatalogs":[],"projects":[],"runtimeRecoveryError":null,"storage":null, "sequence": 4294967295_u32, "sessions": [], "draft":null})
     );
 }
 

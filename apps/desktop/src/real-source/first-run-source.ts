@@ -1,4 +1,4 @@
-import type { FirstRunEntry, FirstRunSource } from '../app-source/first-run-source.ts'
+import type { FirstRunSource } from '../app-source/first-run-source.ts'
 import type { Command, CommandReceipt, SettingsSnapshot } from '../generated/contracts'
 
 /** The settings key that records a finished first run. */
@@ -19,7 +19,6 @@ function skippedForAcceptance() {
 /** The first-run flag in the engine's settings store, fed by the settings store. */
 export class RealFirstRun implements FirstRunSource {
   private completed: boolean | undefined
-  private entry: FirstRunEntry | undefined
   private sequence = 0
   private readonly listeners = new Set<() => void>()
   private readonly submit: (command: Command) => Promise<CommandReceipt>
@@ -51,11 +50,8 @@ export class RealFirstRun implements FirstRunSource {
     return () => this.listeners.delete(listener)
   }
 
-  async complete(then?: FirstRunEntry) {
+  async complete() {
     let error: string | undefined
-    // The saved setting's event can arrive before the receipt and open the app at once, so the
-    // chosen page is known first; a refusal takes it back.
-    this.entry = then
     try {
       const receipt = await this.submit({
         kind: 'saveSetting',
@@ -66,16 +62,9 @@ export class RealFirstRun implements FirstRunSource {
     } catch (failure) {
       error = failure instanceof Error ? failure.message : String(failure)
     }
-    if (error) {
-      this.entry = undefined
-      return error
-    }
+    if (error) return error
     if (!this.completed) this.set(true)
     return undefined
-  }
-
-  readEntry() {
-    return this.entry
   }
 
   private set(completed: boolean) {

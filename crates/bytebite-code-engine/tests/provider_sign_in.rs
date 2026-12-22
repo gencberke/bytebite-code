@@ -285,6 +285,11 @@ async fn signing_in_the_selected_account_refreshes_the_draft() {
     engine.start_provider_checks();
     wait(|| engine.subscribe().snapshot.draft.unwrap().error.is_some()).await;
     assert!(sign_in(&engine, "default", None).accepted);
+    let removal = engine.dispatch(Command::RemoveProvider {
+        command_id: uuid(),
+        provider_instance: "default".into(),
+    });
+    assert!(removal.error.unwrap().contains("sign-in"));
     account.finish.notify_one();
     wait(|| check(&engine, "default").availability.is_some()).await;
     let draft = engine.subscribe().snapshot.draft.unwrap();

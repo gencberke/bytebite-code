@@ -24,12 +24,16 @@ export type ProviderEntryView = ProviderEntryInput & {
   catalogStale: boolean
   authenticationRejected?: boolean
   identityLocked: boolean
+  /** Sessions in the sidebar that run on it; removing it says what happens to them. */
+  sessionCount?: number
   /** A newer version and where its update stands (GEN-80). Owner approved (GEN-137). */
   update?: ProviderEntryUpdateView
   manualUpdateCommand?: string
   /** The provider's own sign-in started from the app: running, or the reason it failed (GEN-223). */
   signIn?: { running: boolean; url: string | null; error: string | null }
 }
+/** A provider the app comes with that the user removed; adding it back brings its sessions back too. */
+export type RemovedProviderView = { id: string; provider: ProviderEntryInput['provider']; mark: ProviderView }
 /** What saving an instance produced: a refusal, or the saved profile. */
 export type ProviderSaveResult = { error?: string; profileId?: string }
 

@@ -73,6 +73,8 @@ export function createRealSessionSource(): SessionSource & {
       (command.kind === 'configureWorkModes' && command.sessionId === null) ||
       command.kind === 'editProviderProfile' ||
       command.kind === 'removeProviderProfile' ||
+      command.kind === 'removeProvider' ||
+      command.kind === 'restoreProvider' ||
       command.kind === 'removeProject'
     ) {
       draftGeneration++

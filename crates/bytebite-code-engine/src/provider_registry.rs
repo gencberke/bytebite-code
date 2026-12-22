@@ -1,7 +1,7 @@
-use bytebite_code_contracts::{ProviderCheck, ProviderProfile};
+use bytebite_code_contracts::{ProviderCheck, ProviderProfile, RemovedProvider};
 use bytebite_code_provider::{Provider, ProviderDescriptor};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -14,6 +14,9 @@ type NamedFactory = Arc<dyn Fn(&ProviderProfile) -> Arc<dyn Provider> + Send + S
 pub struct ProviderRegistry {
     primary: String,
     instances: BTreeMap<String, Arc<dyn Provider>>,
+    /// Built-in instances the user removed. They stay registered so that work they
+    /// left behind can be reaped and so that restoring one keeps its identity.
+    removed: BTreeSet<String>,
     named: BTreeMap<String, Arc<dyn Provider>>,
     factory: Option<NamedFactory>,
     pub(crate) active_profiles: Vec<ProviderProfile>,
@@ -31,6 +34,7 @@ impl ProviderRegistry {
         Ok(Self {
             primary,
             instances,
+            removed: BTreeSet::new(),
             named: BTreeMap::new(),
             factory: None,
             active_profiles: vec![],
@@ -73,10 +77,73 @@ impl ProviderRegistry {
     }
 
     pub(crate) fn adapter(&self, id: &str) -> Option<Arc<dyn Provider>> {
+        self.built_in(id).or_else(|| self.named.get(id)).cloned()
+    }
+
+    /// A built-in instance the user has not removed.
+    fn built_in(&self, id: &str) -> Option<&Arc<dyn Provider>> {
+        self.instances
+            .get(id)
+            .filter(|_| !self.removed.contains(id))
+    }
+
+    /// A built-in instance's adapter, also while the user has it removed.
+    pub(crate) fn registered(&self, id: &str) -> Option<Arc<dyn Provider>> {
         self.instances
             .get(id)
             .or_else(|| self.named.get(id))
             .cloned()
+    }
+
+    pub(crate) fn is_built_in(&self, id: &str) -> bool {
+        self.instances.contains_key(id)
+    }
+
+    pub(crate) fn is_removed(&self, id: &str) -> bool {
+        self.removed.contains(id)
+    }
+
+    /// Ids this build does not register are dropped: there is nothing to restore.
+    pub(crate) fn set_removed(&mut self, ids: impl IntoIterator<Item = String>) {
+        self.removed = ids
+            .into_iter()
+            .filter(|id| self.instances.contains_key(id))
+            .collect();
+    }
+
+    /// The removed built-in providers, as they would be with `id` added or taken out.
+    pub(crate) fn removed_with(&self, id: &str, removed: bool) -> Vec<RemovedProvider> {
+        let mut ids = self.removed.clone();
+        if removed {
+            ids.insert(id.into());
+        } else {
+            ids.remove(id);
+        }
+        self.describe_removed(&ids)
+    }
+
+    pub(crate) fn removed_providers(&self) -> Vec<RemovedProvider> {
+        self.describe_removed(&self.removed)
+    }
+
+    fn describe_removed(&self, ids: &BTreeSet<String>) -> Vec<RemovedProvider> {
+        ids.iter()
+            .filter_map(|id| {
+                Some(RemovedProvider {
+                    provider_instance: id.clone(),
+                    provider: self.instances.get(id)?.descriptor().name,
+                })
+            })
+            .collect()
+    }
+
+    /// The instance a new draft starts on: the primary, or the first one left once
+    /// the user removed it. None when every provider was removed.
+    pub(crate) fn starting_id(&self) -> Option<String> {
+        if self.built_in(&self.primary).is_some() {
+            return Some(self.primary.clone());
+        }
+        self.instance_ids().into_iter().next()
     }
 
     pub(crate) fn supports_named_profiles(&self) -> bool {
@@ -114,10 +181,14 @@ impl ProviderRegistry {
             .map(|profile| profile.revision.as_str())
     }
 
+    /// Whether the instance no longer takes work: a profile that was removed or
+    /// rebound, or a built-in provider the user removed.
     pub(crate) fn is_retired(&self, id: &str) -> bool {
-        self.retired_profiles
-            .iter()
-            .any(|profile| profile.provider_instance == id)
+        self.removed.contains(id)
+            || self
+                .retired_profiles
+                .iter()
+                .any(|profile| profile.provider_instance == id)
     }
 
     /// The configuration directory a named profile's folder check reads; none
@@ -145,7 +216,7 @@ impl ProviderRegistry {
         id: &str,
         home_unchanged: impl Fn(&Path) -> bool,
     ) -> Option<Arc<dyn Provider>> {
-        if let Some(provider) = self.instances.get(id) {
+        if let Some(provider) = self.built_in(id) {
             return Some(provider.clone());
         }
         let profile = self
@@ -169,8 +240,8 @@ impl ProviderRegistry {
     }
 
     pub(crate) fn reaper(&self, id: &str) -> Option<Arc<dyn Provider>> {
-        if let Some(provider) = self.instances.get(id).or_else(|| self.named.get(id)) {
-            return Some(provider.clone());
+        if let Some(provider) = self.registered(id) {
+            return Some(provider);
         }
         self.retired_profiles
             .iter()
@@ -197,23 +268,19 @@ impl ProviderRegistry {
     }
 
     pub(crate) fn checks(&self) -> impl Iterator<Item = (String, ProviderCheck)> + '_ {
-        self.instances
-            .keys()
-            .chain(self.named.keys())
-            .filter_map(|id| self.check(id).map(|check| (id.clone(), check)))
+        self.instance_ids()
+            .into_iter()
+            .filter_map(|id| self.check(&id).map(|check| (id, check)))
     }
 
     /// Built-in and named instance ids, built-in first.
     pub(crate) fn instance_ids(&self) -> Vec<String> {
         self.instances
             .keys()
+            .filter(|id| !self.removed.contains(*id))
             .chain(self.named.keys())
             .cloned()
             .collect()
-    }
-
-    pub(crate) fn primary(&self) -> Arc<dyn Provider> {
-        self.instances[&self.primary].clone()
     }
 }
 

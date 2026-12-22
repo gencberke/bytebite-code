@@ -1,4 +1,4 @@
-import type { ProviderEntryView } from './provider-management-view'
+import type { ProviderEntryView, RemovedProviderView } from './provider-management-view'
 export const providerEntries: ProviderEntryView[] = [
   {
     id: 'default',
@@ -52,4 +52,10 @@ export const providerEntries: ProviderEntryView[] = [
     catalogStale: false,
     identityLocked: false
   }
+]
+
+/** Antigravity and OpenCode taken out of the list, ready to add back. */
+export const removedEntries: RemovedProviderView[] = [
+  { id: 'antigravity', provider: 'Antigravity', mark: { name: 'Antigravity', mark: 'antigravity' } },
+  { id: 'opencode', provider: 'OpenCode', mark: { name: 'OpenCode', mark: 'opencode' } }
 ]

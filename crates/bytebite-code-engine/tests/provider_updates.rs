@@ -1263,6 +1263,11 @@ async fn an_accepted_update_keeps_its_profile_installation_until_settlement() {
         expected_revision: profile.revision.clone(),
     });
     assert!(!removal.accepted);
+    let built_in = engine.dispatch(Command::RemoveProvider {
+        command_id: "remove-built-in-during-update".into(),
+        provider_instance: "codex".into(),
+    });
+    assert!(built_in.error.unwrap().contains("provider update"));
     let still_saved = engine.subscribe().snapshot.provider_profiles.remove(0);
     assert_eq!(
         still_saved.executable_path.as_deref(),

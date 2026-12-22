@@ -127,11 +127,13 @@ model prompt. `BYTEBITE_CODE_INSTALLED_CODEX` and `BYTEBITE_CODE_INSTALLED_CLAUD
 select absolute executable paths. Installed account responses are not traced.
 
 `pnpm test:native --built --ui-parity --case provider-profiles` adds a named
-Codex profile through Settings after a validation error, uses it for a real
+Codex account through Add provider after a validation error, uses it for a real
 saved Session, edits its name, verifies the binding after relaunch and removes
 it. Removal immediately clears the row, keeps the Session readable and leaves
-its composer with the reason it cannot continue. The add, validation failure,
-bound edit and removal dialogs have pending light and dark comparisons.
+its composer with the reason it cannot continue. It then removes the built-in
+Codex while a Session uses it, relaunches, adds it back and sends again in that
+Session. The add, validation failure,
+bound edit, removal and ready dialogs have pending light and dark comparisons.
 
 `pnpm test:native --ui-parity --case limit-recovery` has the scripted Codex
 peer stop the first Turn at its usage limit with a reset 20 seconds ahead
@@ -184,7 +186,8 @@ exact line and column launch arguments for named editors.
 
 `pnpm test:native --ui-parity --case first-run` opts into the first run, which
 acceptance builds otherwise skip because every case starts on an empty store.
-It walks the welcome, waits for the scripted Codex to show Ready, chooses Dark
+It walks the welcome, waits for the scripted Codex to show Ready, removes an
+agent and adds it back, chooses Dark
 and Cursor, finishes, and checks that the app opens. After a relaunch the app
 opens directly with Dark and Cursor kept. It captures the three steps.
 

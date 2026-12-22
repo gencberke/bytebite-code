@@ -999,6 +999,10 @@ fn write_update(tx: &Transaction<'_>, update: &EntityUpdate) -> Result<(), Strin
             "INSERT INTO settings VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             params![super::provider_profiles::SETTING_KEY, json(&serde_json::json!({ "active": active, "retired": retired }))?],
         ),
+        EntityUpdate::RemovedProvidersChanged { removed } => tx.execute(
+            "INSERT INTO settings VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![super::provider_removal::SETTING_KEY, json(&removed.iter().map(|entry| &entry.provider_instance).collect::<Vec<_>>())?],
+        ),
         EntityUpdate::BackgroundTaskChanged { session_id, record } => return super::background_task_store::write_task(tx, session_id, record),
         EntityUpdate::SettingChanged { setting } => tx.execute("INSERT INTO settings VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![setting.key, json(&setting.value)?]),
         EntityUpdate::SettingRemoved { key } => tx.execute("DELETE FROM settings WHERE key=?1", [key]),

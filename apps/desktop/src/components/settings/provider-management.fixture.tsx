@@ -1,41 +1,49 @@
 import { defineFixture } from '@/fixtures/define-fixture'
 import { SettingsPage } from './settings-page'
-import {
-  AccountSignInDialog,
-  ProviderManagement,
-  ProviderInstanceEditor,
-  RemoveProviderInstanceDialog
-} from './provider-management'
-import { providerEntries } from './provider-management-samples'
-import type { ProviderEntryView } from './provider-management-view'
+import { AddProviderDialog, type AddProviderStep } from './add-provider-dialog'
+import { AccountEditor, ProviderManagement, RemoveProviderDialog } from './provider-management'
+import { providerEntries, removedEntries } from './provider-management-samples'
+import type { ProviderEntryView, RemovedProviderView } from './provider-management-view'
 const actions = {
-  onSave: async () => undefined,
+  onSave: async () => ({}),
+  onRestore: async () => undefined,
+  onSignIn: async () => undefined,
   onRemove: async () => undefined,
+  onCancelSignIn() {},
   onCheck() {},
   onUpdate() {}
 }
-const managementActions = { ...actions, onSave: async () => ({}), onSignIn: async () => undefined, onCancelSignIn() {} }
 function page(
   instances: ProviderEntryView[],
-  checksEnabled?: boolean,
-  retryFailedCheck = false,
-  accounts = false,
-  onSignIn: (id: string) => Promise<string | undefined> = managementActions.onSignIn
+  {
+    checksEnabled = true,
+    removed = [],
+    onSignIn = actions.onSignIn
+  }: {
+    checksEnabled?: boolean
+    removed?: RemovedProviderView[]
+    onSignIn?: (id: string) => Promise<string | undefined>
+  } = {}
 ) {
   return (
     <div className="h-150">
       <SettingsPage pageId="providers" onPageChange={() => {}} onClose={() => {}}>
         <ProviderManagement
           instances={instances}
-          namedProfiles={accounts || undefined}
-          {...managementActions}
-          onUpdateAll={accounts ? () => undefined : undefined}
-          onSignIn={accounts ? onSignIn : undefined}
-          onRetryCheck={retryFailedCheck ? actions.onCheck : undefined}
-          updateChecks={checksEnabled === undefined ? undefined : { enabled: checksEnabled, onChange: () => undefined }}
+          removed={removed}
+          {...actions}
+          onUpdateAll={() => undefined}
+          onSignIn={onSignIn}
+          onRetryCheck={actions.onCheck}
+          updateChecks={{ enabled: checksEnabled, onChange: () => undefined }}
         />
       </SettingsPage>
     </div>
+  )
+}
+function adding(step: AddProviderStep, instances = providerEntries, removed: RemovedProviderView[] = []) {
+  return (
+    <AddProviderDialog {...actions} initialStep={step} instances={instances} removed={removed} onClose={() => {}} />
   )
 }
 export const ready = defineFixture({ width: 1100, render: () => page(providerEntries) })
@@ -82,18 +90,6 @@ export const signedOut = defineFixture({
       providerEntries[1]!
     ])
 })
-export const editBound = defineFixture({
-  width: 1100,
-  render: () => (
-    <ProviderInstanceEditor
-      value={providerEntries[0]!}
-      editing
-      identityLocked
-      onSave={actions.onSave}
-      onClose={() => {}}
-    />
-  )
-})
 
 const namedInput = {
   provider: 'Codex' as const,
@@ -101,27 +97,15 @@ const namedInput = {
   command: '',
   configDirectory: '/Users/example/.codex-work'
 }
-export const addProfile = defineFixture({
-  render: () => (
-    <ProviderInstanceEditor
-      namedProfile
-      value={{ ...namedInput, name: '', configDirectory: '' }}
-      onSave={actions.onSave}
-      onClose={() => {}}
-    />
-  )
+/** GEN-352: with two providers taken out, they lead the choice and say who makes them. Pending owner review. */
+export const addProvider = defineFixture({
+  render: () => adding({ kind: 'choose' }, providerEntries.slice(0, 2), removedEntries)
 })
-/** GEN-223: a Claude account with only a name and an email; paths wait under Advanced. */
-export const addClaudeAccount = defineFixture({
-  render: () => (
-    <ProviderInstanceEditor
-      namedProfile
-      value={{ provider: 'Claude', name: 'Work', command: '', configDirectory: '', email: 'me@example.com' }}
-      onSave={actions.onSave}
-      onClose={() => {}}
-    />
-  )
-})
+/** GEN-352: every provider is in the list; Codex and Claude Code can still gain an account. Pending owner review. */
+export const addProviderAllListed = defineFixture({ render: () => adding({ kind: 'choose' }) })
+export const addAccount = defineFixture({ render: () => adding({ kind: 'account', provider: 'Codex' }) })
+/** GEN-223: a Claude account can name its email; paths wait under Advanced. */
+export const addClaudeAccount = defineFixture({ render: () => adding({ kind: 'account', provider: 'Claude' }) })
 const workAccount: ProviderEntryView = {
   ...providerEntries[1]!,
   id: 'claude-work',
@@ -136,90 +120,120 @@ const workAccount: ProviderEntryView = {
 }
 export const signingIn = defineFixture({
   width: 1100,
-  render: () =>
-    page(
-      [providerEntries[0]!, { ...workAccount, signIn: { running: true, url: null, error: null } }],
-      undefined,
-      false,
-      true
-    )
+  render: () => page([providerEntries[0]!, { ...workAccount, signIn: { running: true, url: null, error: null } }])
 })
 /** GEN-245: the engine refused the row's Sign in; press Sign in to see its reason. Pending owner review. */
 export const signInRefused = defineFixture({
   width: 1100,
   render: () =>
-    page(
-      [providerEntries[0]!, workAccount],
-      undefined,
-      false,
-      true,
-      async () => 'Provider sign-in is unavailable while Claude Code updates.'
-    )
+    page([providerEntries[0]!, workAccount], {
+      onSignIn: async () => 'Provider sign-in is unavailable while Claude Code updates.'
+    })
 })
 export const signInFailed = defineFixture({
   width: 1100,
   render: () =>
-    page(
-      [
-        providerEntries[0]!,
-        { ...workAccount, signIn: { running: false, url: null, error: 'The sign-in timed out. Try again.' } }
-      ],
-      undefined,
-      false,
-      true
+    page([
+      providerEntries[0]!,
+      { ...workAccount, signIn: { running: false, url: null, error: 'The sign-in timed out. Try again.' } }
+    ])
+})
+
+/** GEN-352: the last step of Add provider, in each state it can stand in. Pending owner review. */
+const setup = (instance: ProviderEntryView, email?: string) =>
+  adding({ kind: 'setup', find: () => true, email }, [instance])
+const codexUnready = { ...providerEntries[0]!, version: undefined, catalog: [] }
+export const setupChecking = defineFixture({ render: () => setup({ ...codexUnready, status: 'checking' }) })
+export const setupMissing = defineFixture({ render: () => setup({ ...codexUnready, status: 'missing' }) })
+export const setupMissingGuideOnly = defineFixture({
+  render: () => setup({ ...providerEntries[2]!, status: 'missing', version: undefined, catalog: [] })
+})
+export const setupSignedOut = defineFixture({ render: () => setup({ ...codexUnready, status: 'signed-out' }) })
+export const setupSigningIn = defineFixture({
+  render: () =>
+    setup(
+      {
+        ...workAccount,
+        signIn: { running: true, url: 'https://auth.example.com/oauth/authorize', error: null }
+      },
+      'me@example.com'
     )
 })
-export const accountSignIn = defineFixture({
-  render: () => (
-    <AccountSignInDialog
-      instance={{
-        ...workAccount,
-        provider: 'Codex',
-        mark: providerEntries[0]!.mark,
-        signIn: { running: true, url: 'https://auth.example.com/oauth/authorize', error: null }
-      }}
-      onSignIn={async () => undefined}
-      onClose={() => {}}
-    />
-  )
+export const setupSignInFailed = defineFixture({
+  render: () =>
+    setup({ ...workAccount, signIn: { running: false, url: null, error: 'The sign-in timed out. Try again.' } })
 })
-export const accountReady = defineFixture({
-  render: () => (
-    <AccountSignInDialog
-      instance={{ ...workAccount, status: 'ready', version: '2.1.311', reason: undefined }}
-      email="me@example.com"
-      onSignIn={async () => undefined}
-      onClose={() => {}}
-    />
-  )
+/** The provider refused the account it has, so the way on is signing in again. */
+export const setupRejected = defineFixture({
+  render: () =>
+    setup({
+      ...providerEntries[1]!,
+      status: 'failed',
+      authenticationRejected: true,
+      catalog: [],
+      reason: 'Claude Code rejected its saved sign-in. Sign in again.'
+    })
 })
+export const setupCheckFailed = defineFixture({
+  render: () => setup({ ...codexUnready, status: 'failed', reason: 'Codex did not answer its check in time.' })
+})
+const codexBroken: ProviderEntryView = {
+  ...codexUnready,
+  status: 'incompatible',
+  version: '0.160.1',
+  reason: 'Codex 0.160.1 is incompatible with ByteBite Code. Install Codex 0.167.0 or newer.'
+}
+export const setupNeedsUpdate = defineFixture({
+  render: () => setup({ ...codexBroken, update: { state: 'available', latestVersion: '0.170.0' } })
+})
+export const setupNeedsManualUpdate = defineFixture({
+  render: () => setup({ ...codexBroken, manualUpdateCommand: 'brew upgrade --cask codex' })
+})
+export const setupUnsupported = defineFixture({
+  render: () =>
+    setup({
+      ...providerEntries[0]!,
+      status: 'unsupported',
+      version: '0.150.0',
+      reason: 'Codex 0.150.0 is outside the supported range. Install Codex 0.167.0 or newer.'
+    })
+})
+export const setupReady = defineFixture({ render: () => setup(providerEntries[0]!) })
 export const editBoundProfile = defineFixture({
-  render: () => (
-    <ProviderInstanceEditor
-      namedProfile
-      editing
-      identityLocked
-      value={namedInput}
-      onSave={actions.onSave}
-      onClose={() => {}}
-    />
-  )
+  render: () => <AccountEditor identityLocked value={namedInput} onSave={async () => undefined} onClose={() => {}} />
 })
 export const profileSaveFailed = defineFixture({
   render: () => (
-    <ProviderInstanceEditor
-      namedProfile
+    <AccountEditor
       value={{ ...namedInput, configDirectory: 'relative' }}
       initialError="Choose an absolute provider configuration directory"
-      onSave={actions.onSave}
+      onSave={async () => undefined}
       onClose={() => {}}
     />
   )
 })
-export const removeProfile = defineFixture({
-  render: () => <RemoveProviderInstanceDialog name="Codex · Work" onRemove={actions.onRemove} onClose={() => {}} />
+/** GEN-352: what stays and what stops, for a provider that can come back and an account that cannot. Pending owner review. */
+export const removeProvider = defineFixture({
+  render: () => (
+    <RemoveProviderDialog
+      name="Codex"
+      account={false}
+      sessionCount={3}
+      onRemove={actions.onRemove}
+      onClose={() => {}}
+    />
+  )
 })
-export const emptyProfiles = defineFixture({ width: 1100, render: () => page([]) })
+export const removeAccount = defineFixture({
+  render: () => (
+    <RemoveProviderDialog name="Codex · Work" account sessionCount={1} onRemove={actions.onRemove} onClose={() => {}} />
+  )
+})
+/** The account's visible list is empty, but archived sessions can still use it. */
+export const removeAccountUnused = defineFixture({
+  render: () => <RemoveProviderDialog name="Codex · Work" account onRemove={actions.onRemove} onClose={() => {}} />
+})
+export const noProviders = defineFixture({ width: 1100, render: () => page([], { removed: removedEntries }) })
 
 // Provider updates and versions (GEN-137, approved by the owner on 2026-11-20). Messages are the engine's
 // words from GEN-136; the update states follow T3 Code (D-54).
@@ -236,18 +250,13 @@ export const updateAvailable = defineFixture({
 export const updateAll = defineFixture({
   width: 1100,
   render: () =>
-    page(
-      [
-        { ...codex, update: { state: 'available', latestVersion: '0.170.0' } },
-        {
-          ...claude,
-          update: { state: 'available', latestVersion: '2.1.320', manualCommand: 'brew upgrade --cask claude-code' }
-        }
-      ],
-      true,
-      true,
-      true
-    )
+    page([
+      { ...codex, update: { state: 'available', latestVersion: '0.170.0' } },
+      {
+        ...claude,
+        update: { state: 'available', latestVersion: '2.1.320', manualCommand: 'brew upgrade --cask claude-code' }
+      }
+    ])
 })
 
 /** The installer runs; its latest line is the progress, and Check again waits for it. */
@@ -341,22 +350,18 @@ const opencode = providerEntries[3]!
 export const openCodeMissing = defineFixture({
   width: 1100,
   render: () =>
-    page(
-      [
-        ...providerEntries.slice(0, 3),
-        {
-          ...opencode,
-          status: 'missing',
-          version: undefined,
-          catalog: [],
-          reason:
-            'OpenCode is not available in PATH or supported install locations. Install OpenCode and retry setup. ' +
-            'Searched: /opt/homebrew/bin, /usr/local/bin, /usr/bin, /bin, /Users/you/.opencode/bin.'
-        }
-      ],
-      undefined,
-      true
-    )
+    page([
+      ...providerEntries.slice(0, 3),
+      {
+        ...opencode,
+        status: 'missing',
+        version: undefined,
+        catalog: [],
+        reason:
+          'OpenCode is not available in PATH or supported install locations. Install OpenCode and retry setup. ' +
+          'Searched: /opt/homebrew/bin, /usr/local/bin, /usr/bin, /bin, /Users/you/.opencode/bin.'
+      }
+    ])
 })
 
 /** Pending (GEN-302): an OpenCode older than 2.4.2 works with the version's warning. */
@@ -374,35 +379,28 @@ export const openCodeOldVersion = defineFixture({
     ])
 })
 
-export const updateChecks = defineFixture({ width: 1100, render: () => page(providerEntries, true) })
+export const updateChecksOff = defineFixture({
+  width: 1100,
+  render: () => page(providerEntries, { checksEnabled: false })
+})
 
 export const profileCheckFailed = defineFixture({
   width: 1100,
   render: () =>
-    page(
-      [
-        codex,
-        claude,
-        {
-          ...claude,
-          id: 'isolated-claude',
-          name: 'Isolated Claude',
-          configDirectory: '/Users/example/.claude-work',
-          status: 'signed-out',
-          version: undefined,
-          catalog: [],
-          reason: 'Claude Code is not signed in; sign in from Settings → Providers and retry'
-        }
-      ],
-      true,
-      true
-    )
-})
-
-// Current desktop capabilities, including Add account and update checks. Preserve the instance-only reference above.
-export const accountsReady = defineFixture({
-  width: 1100,
-  render: () => page(providerEntries, true, true, true)
+    page([
+      codex,
+      claude,
+      {
+        ...claude,
+        id: 'isolated-claude',
+        name: 'Isolated Claude',
+        configDirectory: '/Users/example/.claude-work',
+        status: 'signed-out',
+        version: undefined,
+        catalog: [],
+        reason: 'Claude Code is not signed in; sign in from Settings → Providers and retry'
+      }
+    ])
 })
 
 /** Pending: two missing tools, an account to sign in and one ready provider. */
@@ -432,32 +430,27 @@ const setupEntries: ProviderEntryView[] = [
   },
   opencode
 ]
-export const setup = defineFixture({ width: 1100, render: () => page(setupEntries, true, true, true) })
-export const setupNarrow = defineFixture({ width: 560, render: () => page(setupEntries, true, true, true) })
+export const setupRows = defineFixture({ width: 1100, render: () => page(setupEntries) })
+export const setupRowsNarrow = defineFixture({ width: 560, render: () => page(setupEntries) })
 
 /** Pending: the local CLI disappeared after a successful check. */
 export const claudeMissing = defineFixture({
   width: 1100,
   render: () =>
-    page(
-      [
-        codex,
-        {
-          ...claude,
-          status: 'missing',
-          catalogStale: true,
-          reason:
-            'Claude Code is not available at /usr/local/bin/claude. Install Claude Code or correct the executable path and retry setup.'
-        }
-      ],
-      true,
-      true,
-      true
-    )
+    page([
+      codex,
+      {
+        ...claude,
+        status: 'missing',
+        catalogStale: true,
+        reason:
+          'Claude Code is not available at /usr/local/bin/claude. Install Claude Code or correct the executable path and retry setup.'
+      }
+    ])
 })
 
 /** Pending: sign-in and recheck on a named account, alongside the built-in accounts. */
 export const profileSignedOut = defineFixture({
   width: 1100,
-  render: () => page([codex, claude, { ...workAccount, name: 'Isolated Claude' }], true, true, true)
+  render: () => page([codex, claude, { ...workAccount, name: 'Isolated Claude' }])
 })

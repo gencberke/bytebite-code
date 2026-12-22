@@ -5,7 +5,7 @@ import { JSDOM } from 'jsdom'
 import type { ReactNode } from 'react'
 import type { ProviderEntryView } from '../src/components/settings/provider-management-view'
 import type { ProviderInstance, ProviderState } from '../src/app-source/provider-source'
-import type { OnboardingAgentView } from '../src/components/onboarding/onboarding-view'
+import type { OnboardingAgentView, OnboardingRemovedAgentView } from '../src/components/onboarding/onboarding-view'
 
 // Vite serves the provider marks' SVG files as URLs; here they are empty ones.
 registerHooks({
@@ -201,7 +201,6 @@ test('missing providers open their own guides and check only the chosen tool unt
     }))
     const render = (instances: ProviderEntryView[]) => (
       <ProviderManagement
-        namedProfiles
         instances={instances}
         onCheck={(id) => checked.push(id)}
         onRetryCheck={(id) => checked.push(id)}
@@ -268,7 +267,7 @@ test('a row Sign in the engine refuses says why on that row', async (t) => {
       identityLocked: false
     }
     const ui = await mount(
-      <ProviderManagement namedProfiles instances={[account]} onCheck={() => undefined} onSignIn={async () => answer} />
+      <ProviderManagement instances={[account]} onCheck={() => undefined} onSignIn={async () => answer} />
     )
     try {
       const row = () => document.querySelector('[data-provider-instance="work"]')!
@@ -279,7 +278,6 @@ test('a row Sign in the engine refuses says why on that row', async (t) => {
       // Signed in from a terminal meanwhile: a Ready row keeps no refusal (Gemini review, 2026-12-05).
       await ui.rerender(
         <ProviderManagement
-          namedProfiles
           instances={[{ ...account, status: 'ready' }]}
           onCheck={() => undefined}
           onSignIn={async () => answer}
@@ -295,7 +293,6 @@ test('a row Sign in the engine refuses says why on that row', async (t) => {
       }
       await ui.rerender(
         <ProviderManagement
-          namedProfiles
           instances={[rejected]}
           onCheck={() => undefined}
           onRetryCheck={() => undefined}
@@ -310,12 +307,7 @@ test('a row Sign in the engine refuses says why on that row', async (t) => {
       // A refusal after a failed sign-in replaces its error instead of stacking under it.
       const failed = { ...account, signIn: { running: false, error: 'The sign-in page closed.' } } as ProviderEntryView
       await ui.rerender(
-        <ProviderManagement
-          namedProfiles
-          instances={[failed]}
-          onCheck={() => undefined}
-          onSignIn={async () => answer}
-        />
+        <ProviderManagement instances={[failed]} onCheck={() => undefined} onSignIn={async () => answer} />
       )
       await ui.act(async () => button(row(), 'Sign in')!.click())
       await ui.act(frame)
@@ -326,16 +318,79 @@ test('a row Sign in the engine refuses says why on that row', async (t) => {
       // Trying again clears the old reason; an accepted sign-in leaves none.
       answer = undefined
       await ui.rerender(
-        <ProviderManagement
-          namedProfiles
-          instances={[account]}
-          onCheck={() => undefined}
-          onSignIn={async () => answer}
-        />
+        <ProviderManagement instances={[account]} onCheck={() => undefined} onSignIn={async () => answer} />
       )
       await ui.act(async () => button(row(), 'Sign in')!.click())
       await ui.act(frame)
       assert.equal(row().querySelector('[role="alert"]'), null)
+    } finally {
+      await ui.unmount()
+    }
+  })
+})
+
+const noAgentActions = {
+  onSignIn: async () => undefined,
+  onCancelSignIn: () => undefined,
+  onRemove: async () => undefined,
+  onAdd: async () => undefined
+}
+
+test('the first run signs in, removes and adds an agent in place, and a refusal stays on its row (GEN-352)', async (t) => {
+  await withDom(t, async () => {
+    const React = await import('react')
+    const { Onboarding } = await import('../src/components/onboarding/onboarding')
+    const codex = { id: 'default', provider: { name: 'Codex', mark: 'codex' as const } }
+    const calls: string[] = []
+    let refusal: string | undefined = 'Wait for the provider update to finish before removing this provider.'
+    const render = (agents: OnboardingAgentView[], removed: OnboardingRemovedAgentView[] = []) => (
+      <Onboarding
+        initialStep="agents"
+        agents={agents}
+        removedAgents={removed}
+        agentActions={{
+          onSignIn: async (id) => void calls.push(`sign in ${id}`),
+          onCancelSignIn: (id) => void calls.push(`cancel ${id}`),
+          onRemove: async (id) => {
+            calls.push(`remove ${id}`)
+            return refusal
+          },
+          onAdd: async (id) => void calls.push(`add ${id}`)
+        }}
+        basics={{ theme: 'system', palette: 'neutral', editor: 'system' }}
+        onCheckAgain={() => undefined}
+        onBasicsChange={() => undefined}
+        onFinish={async () => undefined}
+      />
+    )
+    const signedOut: OnboardingAgentView = { ...codex, status: 'signed-out', reason: 'Codex is not signed in.' }
+    const ui = await mount(render([signedOut]))
+    const list = () => document.querySelector('section[aria-label="Agents"]')!
+    const remove = () => list().querySelector<HTMLButtonElement>('button[aria-label="Remove Codex"]')!
+    try {
+      await ui.act(async () => button(list(), 'Sign in')!.click())
+      await ui.rerender(render([{ ...signedOut, signIn: { running: true, url: null, error: null } }]))
+      assert.match(list().textContent!, /Signing in…/)
+      assert.equal(remove(), null, 'a running sign-in is cancelled first')
+      await ui.act(async () => button(list(), 'Cancel sign-in')!.click())
+
+      // The provider refused the saved account: the way on is the same Sign in, not only another check.
+      await ui.rerender(render([{ ...signedOut, status: 'failed', signInRejected: true }]))
+      assert.ok(button(list(), 'Sign in'))
+
+      await ui.rerender(render([signedOut]))
+      await ui.act(async () => remove().click())
+      assert.match(list().querySelector('[role="alert"]')!.textContent!, /provider update to finish/)
+      refusal = undefined
+      await ui.act(async () => remove().click())
+      await ui.rerender(render([], [{ ...codex, maker: 'OpenAI’s coding agent' }]))
+      assert.ok(
+        [...document.querySelectorAll('[role="status"]')].some((entry) => entry.textContent === 'Codex removed from your list')
+      )
+      assert.ok(button(document, 'Continue without an agent'), 'an empty list does not hold the first run')
+      const removed = document.querySelector('section[aria-label="Removed agents"]')!
+      await ui.act(async () => removed.querySelector<HTMLButtonElement>('button[aria-label="Add Codex"]')!.click())
+      assert.deepEqual(calls, ['sign in default', 'cancel default', 'remove default', 'remove default', 'add default'])
     } finally {
       await ui.unmount()
     }
@@ -352,7 +407,7 @@ test('the first run continues once an agent is ready and says when finishing was
       { ...codex, status: 'ready', version: '0.167.0' },
       { id: 'claude', provider: { name: 'Claude Code', mark: 'claude' as const }, status: 'checking' }
     ]
-    const finishes: (string | undefined)[] = []
+    let finishes = 0
     let result: string | undefined = 'History write failed: disk I/O error'
     const onboarding = (list: OnboardingAgentView[], step: 'agents' | 'basics') => (
       <Onboarding
@@ -362,8 +417,9 @@ test('the first run continues once an agent is ready and says when finishing was
         basics={{ theme: 'system', palette: 'neutral', editor: 'system' }}
         onCheckAgain={() => undefined}
         onBasicsChange={() => undefined}
-        onFinish={async (then) => {
-          finishes.push(then)
+        agentActions={noAgentActions}
+        onFinish={async () => {
+          finishes += 1
           return result
         }}
       />
@@ -389,34 +445,19 @@ test('the first run continues once an agent is ready and says when finishing was
       assert.match(summary, /Unsupported version/)
       assert.equal(button(document, 'Continue')!.disabled, false)
 
-      // A signed-out agent offers Settings, which finishes the first run into Providers.
-      await ui.rerender(
-        onboarding(
-          [{ ...codex, status: 'signed-out', reason: 'Codex is not signed in.', command: 'codex login' }],
-          'agents'
-        )
-      )
-      await ui.act(async () => button(document, 'Open Settings')!.click())
-      await ui.act(frame)
-      assert.deepEqual(finishes, ['provider-settings'])
-      assert.match(
-        document.querySelector('[role="alert"]')!.textContent!,
-        /Could not save that setup is finished\. History write failed/
-      )
-      // Another step starts without the error of the step that tried (Gemini review, 2026-12-05).
-      await ui.act(async () => button(document, 'Back')!.click())
-      await ui.act(async () => button(document, 'Get started')!.click())
-      assert.equal(document.querySelector('[role="alert"]'), null)
-
       await ui.rerender(onboarding(agents, 'basics'))
       await ui.act(async () => button(document, 'Start using ByteBite Code')!.click())
       await ui.act(frame)
       assert.match(document.querySelector('[role="alert"]')!.textContent!, /disk I\/O error/)
       assert.ok(document.querySelector('[data-slot="onboarding"]'), 'the first run stays')
+      // Another step starts without the error of the step that tried (Gemini review, 2026-12-05).
+      await ui.act(async () => button(document, 'Back')!.click())
+      assert.equal(document.querySelector('[role="alert"]'), null)
+      await ui.act(async () => button(document, 'Continue')!.click())
       result = undefined
       await ui.act(async () => button(document, 'Start using ByteBite Code')!.click())
       await ui.act(frame)
-      assert.deepEqual(finishes, ['provider-settings', undefined, undefined])
+      assert.equal(finishes, 2)
       assert.equal(document.querySelector('[role="alert"]'), null)
     } finally {
       await ui.unmount()
@@ -439,32 +480,11 @@ test('finishing the first run waits for its save and keeps a refusal', async () 
     () => 'c'
   )
   run.snapshot({ sequence: 1, settings: [] } as never)
-  assert.equal(await run.complete('provider-settings'), 'Settings storage is read-only.')
+  assert.equal(await run.complete(), 'Settings storage is read-only.')
   assert.equal(run.read(), false, 'the first run stays')
-  assert.equal(run.readEntry(), undefined)
   accepted = true
-  assert.equal(await run.complete('provider-settings'), undefined)
+  assert.equal(await run.complete(), undefined)
   assert.equal(run.read(), true)
-  assert.equal(run.readEntry(), 'provider-settings')
-})
-
-test('a first run finished into Settings opens Settings even when the saved event beats the receipt', async () => {
-  // Gemini review (2026-12-05): the host sends the setting's event before the receipt, the app
-  // mounted on the event and read no chosen page, so Settings → Providers never opened.
-  const { RealFirstRun } = await import('../src/real-source/first-run-source')
-  let run: InstanceType<typeof RealFirstRun>
-  run = new RealFirstRun(
-    async () => {
-      run.setting(2, true)
-      return { commandId: 'c', accepted: true, sessionId: null, turnId: null, projectId: null, error: null }
-    },
-    () => 'c'
-  )
-  run.snapshot({ sequence: 1, settings: [] } as never)
-  const seen: (string | undefined)[] = []
-  run.subscribe(() => seen.push(run.readEntry()))
-  assert.equal(await run.complete('provider-settings'), undefined)
-  assert.deepEqual(seen, ['provider-settings'], 'the app opens knowing the chosen page')
 })
 
 test('Settings distinguishes OpenCode model listing from account access', async (t) => {
@@ -472,7 +492,7 @@ test('Settings distinguishes OpenCode model listing from account access', async 
     const React = await import('react')
     const { ProviderManagement } = await import('../src/components/settings/provider-management')
     const { providerEntries } = await import('../src/components/settings/provider-management-samples')
-    const ui = await mount(<ProviderManagement namedProfiles instances={providerEntries} onCheck={() => undefined} />)
+    const ui = await mount(<ProviderManagement instances={providerEntries} onCheck={() => undefined} />)
     try {
       const row = (id: string) => document.querySelector(`[data-provider-instance="${id}"]`)!.textContent!
       assert.match(row('opencode'), /Models listed/)
@@ -506,7 +526,9 @@ test('the first run names OpenCode with its mark and suggests no command for it 
       status: 'missing',
       version: undefined,
       reason: opencode.reason,
-      command: undefined
+      command: undefined,
+      installGuide: 'https://opencode.ai/docs/',
+      signIn: undefined
     },
     {
       id: 'opencode',
@@ -514,7 +536,9 @@ test('the first run names OpenCode with its mark and suggests no command for it 
       status: 'checking',
       version: undefined,
       reason: opencode.reason,
-      command: undefined
+      command: undefined,
+      installGuide: undefined,
+      signIn: undefined
     }
   ])
 })

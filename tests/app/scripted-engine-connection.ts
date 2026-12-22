@@ -413,6 +413,7 @@ export class ScriptedEngine implements EngineTransport {
       runtimeRecoveryError: null,
       providerUpdates: { checksEnabled: true, entries: [], manualCommands: [] },
       providerProfiles: [],
+      removedProviders: [],
       restartContinuations: [],
       draft: {
         workModeRevision: 'r1',

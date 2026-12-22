@@ -84,12 +84,19 @@ owner approved the design on 2026-11-21
 
 Accepted by the owner on 2026-12-05 ([GEN-245](https://linear.app/gencberke/issue/GEN-245)):
 Continue stays enabled while other agents are still checking once one is
-ready. A signed-out agent's row adds Open Settings, which finishes the first
-run into Settings → Providers, where the account signs in from the app. The
+ready. The
 window leaves the first run only once finishing is saved; a failed save stays on
 the step with its reason in a row error's line and the same button tries again
 (`onboarding/onboarding:basicsSaveFailed`). The editor row reads Preferred
 editor, as its control does.
+
+Pending owner review ([GEN-352](https://linear.app/gencberke/issue/GEN-352),
+2026-12-22): the agents step sets agents up in place. A signed-out agent signs
+in from its row, which replaces Open Settings; a missing one shows its install
+command and guide. Each row can be removed, and removed agents wait under "Not
+in your list" with Add, so removal needs no confirmation here. Status words are
+the ones Settings uses (`onboarding/onboarding:agentsSigningInHere`,
+`agentsAllRemoved`).
 
 ## Conversation and Requests
 
@@ -433,6 +440,15 @@ expand the implementation scope above.
   Manual"), and Full access adds a caution in the warning text color.
   A row's Sign in the engine refuses shows its reason on the row, as a failed
   sign-in does (`settings/provider-management:signInRefused`).
+  Pending owner review (GEN-352, 2026-12-22): Add provider replaces Add account.
+  It opens one window that goes from choosing a provider, through naming another
+  account, to a setup step that follows the command-line tool and the account
+  until it is ready (`addProvider`, `addAccount`, `setupMissing` to
+  `setupReady`). Every row's menu can remove its provider. The confirmation says what stays, how many Sessions
+  use it and whether they can continue (`removeProvider`, `removeAccount`). An
+  empty list says how to start again (`noProviders`). Its sessions keep their
+  own state in the sidebar rather than Error, since removing was a choice; the
+  composer says why they cannot continue.
 - Transparency is one choice for the whole window (D-59, amended by D-66): Off,
   40%, 60% or 80%, all drawn over the system's sidebar material
   (`NSVisualEffectView`; Liquid Glass was retired for GPU cost). It applies to

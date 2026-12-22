@@ -53,6 +53,7 @@ mod provider_log;
 mod provider_maintenance;
 mod provider_profiles;
 mod provider_registry;
+mod provider_removal;
 mod provider_runtime;
 mod provider_sign_in;
 mod question;
@@ -337,6 +338,7 @@ impl State {
             usage_limits: self.usage.snapshot(),
             command_catalogs: self.command_catalogs.snapshot(),
             provider_profiles: self.providers.active_profiles.clone(),
+            removed_providers: self.providers.removed_providers(),
             projects: self.ordered_projects(),
             runtime_recovery_error: self
                 .runtime_recovery_error
@@ -375,6 +377,10 @@ impl State {
             } => {
                 self.providers
                     .replace_profiles(active.clone(), retired.clone());
+            }
+            EntityUpdate::RemovedProvidersChanged { removed } => {
+                self.providers
+                    .set_removed(removed.iter().map(|entry| entry.provider_instance.clone()));
             }
             EntityUpdate::ProviderCheckRemoved { provider_instance } => {
                 self.provider_checks.remove(provider_instance);
@@ -939,33 +945,9 @@ impl Engine {
             .as_deref()
             .and_then(|path| std::path::Path::new(path).parent())
             .map(|store| store.join("providers"));
-        let descriptor = providers.primary().descriptor();
         let provider_checks = providers.checks().collect();
         let workspace_text: String = workspace.to_string_lossy().into();
-        let draft = descriptor.requires_setup.then(|| DraftState {
-            work_mode_revision: id(),
-            work_modes: providers
-                .primary()
-                .work_mode_catalog()
-                .map(|c| c.default_modes),
-            checkout: draft::checkout_for(&workspace_text),
-            workspace_choice: None,
-            launch_workspace: None,
-            worktrees_unavailable: None,
-            provider_instance: providers.primary_id().to_string(),
-            project_id: None,
-            workspace: workspace_text,
-            provider: descriptor.name,
-            checking: false,
-            availability: None,
-            selection: None,
-            error: None,
-            runtime_mode: providers
-                .primary()
-                .work_mode_catalog()
-                .and_then(|c| c.label(&c.default_modes))
-                .unwrap_or(descriptor.runtime_mode),
-        });
+        let draft = draft::starting(&providers, workspace_text.clone());
         let (updates, _) = broadcast::channel(SUBSCRIPTION_CAPACITY);
         let epoch = store
             .as_ref()
@@ -1040,6 +1022,12 @@ impl Engine {
                 let profiles = provider_profiles::decode(saved.value, &state.providers)?;
                 state.providers.replace_profiles(profiles.active, profiles.retired);
                 state.provider_checks.extend(state.providers.checks());
+            }
+            if let Some(saved) = settings.remove(provider_removal::SETTING_KEY) {
+                state.providers.set_removed(provider_removal::decode(saved.value));
+                let providers = &state.providers;
+                state.provider_checks.retain(|id, _| providers.adapter(id).is_some());
+                state.draft = draft::starting(providers, workspace_text);
             }
             let runtimes = store.owned_runtimes()?;
             state.running_tasks = delegated_tasks::RunningTasks::load(&store.connection)?;
@@ -1406,6 +1394,9 @@ impl Engine {
                 EntityUpdate::ProviderProfilesChanged {
                     profiles: active, ..
                 } => EngineUpdate::ProviderProfilesChanged { profiles: active },
+                EntityUpdate::RemovedProvidersChanged { removed } => {
+                    EngineUpdate::RemovedProvidersChanged { removed }
+                }
                 EntityUpdate::ProviderCheckRemoved { provider_instance } => {
                     EngineUpdate::ProviderCheckRemoved { provider_instance }
                 }
@@ -2450,9 +2441,25 @@ impl Engine {
                         reads,
                     );
                 }
+                Command::RemoveProvider {
+                    provider_instance, ..
+                } => {
+                    effect =
+                        self.remove_provider(&state, &mut receipt, &mut changes, provider_instance);
+                }
+                Command::RestoreProvider {
+                    provider_instance, ..
+                } => {
+                    effect = self.restore_provider(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        provider_instance,
+                    );
+                }
                 Command::SaveSetting { setting, .. } => {
-                    if setting.key == provider_profiles::SETTING_KEY {
-                        receipt.error = Some("Provider profiles require a provider command".into());
+                    if provider_profiles::owns_setting(&setting.key) {
+                        receipt.error = Some("Providers require a provider command".into());
                     } else if setting.key == provider_maintenance::CHECKS_SETTING
                         && !setting.value.is_boolean()
                     {
@@ -2492,8 +2499,8 @@ impl Engine {
                     }
                 }
                 Command::ClearSetting { key, .. } => {
-                    if key == provider_profiles::SETTING_KEY {
-                        receipt.error = Some("Provider profiles require a provider command".into());
+                    if provider_profiles::owns_setting(&key) {
+                        receipt.error = Some("Providers require a provider command".into());
                     } else if key.trim().is_empty() {
                         receipt.error = Some("Setting key must not be empty".into());
                     } else {

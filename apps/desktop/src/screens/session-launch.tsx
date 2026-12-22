@@ -153,9 +153,14 @@ export function LaunchPane({
           {notices}
           <LaunchConnectionNotice
             provider={setup.provider}
+            none={providers?.instances.length === 0}
             checking={setup.checking}
             error={
-              versionNotice && setup.error === target.compatibilityMessage ? undefined : (setup.error ?? undefined)
+              // A draft whose provider was removed moves to another one by itself (GEN-352).
+              (providers?.instances.length && !target.instance) ||
+              (versionNotice && setup.error === target.compatibilityMessage)
+                ? undefined
+                : (setup.error ?? undefined)
             }
             onRefresh={() =>
               controller.source.providers && providers && workspaceChecked && workspace === setup.workspace
@@ -166,7 +171,9 @@ export function LaunchPane({
             }
             onOpenSettings={
               // Only a provider's own failure; a folder the draft cannot use is fixed where it is chosen.
-              controller.source.providers && ['signed-out', 'missing', 'failed'].includes(target.instance?.status ?? '')
+              controller.source.providers &&
+              (providers?.instances.length === 0 ||
+                ['signed-out', 'missing', 'failed'].includes(target.instance?.status ?? ''))
                 ? () => versionWarnings.openProviderSettings('[data-slot="provider-setup"] button:last-child')
                 : undefined
             }

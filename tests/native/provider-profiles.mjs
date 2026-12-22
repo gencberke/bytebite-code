@@ -55,30 +55,19 @@ async function finishAccountDialog(app, editor) {
   }, 'account dialog closed')
 }
 
-export async function addProfile(app, { name, home, provider = 'Codex' }) {
-  await app.browser.$('button=Add account').click()
+/** Opens Add provider and picks one: a removed provider's Add, or another account of a listed one. */
+async function pickProvider(app, provider) {
+  await app.browser.$('button=Add provider').click()
   const editor = dialog(app)
   await editor.waitForDisplayed()
-  const selector = 'select[aria-label="Instance provider"]'
-  // WebKit's option element click did not commit the controlled select's change.
-  // Use the real select and its normal form change and save handlers.
-  const changed = await app.browser.execute(
-    (selector, value) => {
-      const select = document.querySelector(`[role="dialog"] ${selector}`)
-      if (!(select instanceof HTMLSelectElement) || select.disabled) return false
-      if (!Array.from(select.options).some((option) => option.value === value && !option.disabled)) return false
-      select.value = value
-      select.dispatchEvent(new Event('change', { bubbles: true }))
-      return select.value === value
-    },
-    selector,
-    provider
-  )
-  assert.ok(changed, `Could not select instance provider ${provider}`)
-  assert.equal(await editor.$(selector).getValue(), provider)
-  await editor.$('[aria-label="Instance name"]').setValue(name)
-  const advanced = editor.$('summary=Advanced')
-  if (await advanced.isExisting()) await advanced.click()
+  await editor.$('ul[aria-label="Providers to add"]').$(`button*=${provider}`).click()
+  return editor
+}
+
+export async function addProfile(app, { name, home, provider = 'Codex' }) {
+  const editor = await pickProvider(app, provider)
+  await editor.$('[aria-label="Account name"]').setValue(name)
+  await editor.$('summary=Advanced').click()
   await editor.$('[aria-label="Configuration directory"]').setValue(home)
   await editor.$('button[type="submit"]').click()
   await finishAccountDialog(app, editor)
@@ -124,22 +113,16 @@ export async function providerProfiles(app, capture) {
   const home = join(app.output, 'provider-work')
   await mkdir(home, { recursive: true })
   await openProviders(app)
-  assert.equal(
-    await app.browser.$('[data-provider-instance="default"] button[aria-label^="Actions for "]').isExisting(),
-    false
-  )
-  await app.browser.$('button=Add account').click()
-  const editor = dialog(app)
-  await editor.waitForDisplayed()
+  const editor = await pickProvider(app, 'Codex')
+  await editor.$('[aria-label="Account name"]').waitForDisplayed()
   await capture('profile-add')
-  await editor.$('[aria-label="Instance name"]').setValue('Work')
-  const advanced = editor.$('summary=Advanced')
-  if (await advanced.isExisting()) await advanced.click()
+  await editor.$('[aria-label="Account name"]').setValue('Work')
+  await editor.$('summary=Advanced').click()
   await editor.$('[aria-label="Configuration directory"]').setValue('relative')
   await editor.$('button[type="submit"]').click()
   await editor.$('[role="alert"]').waitForDisplayed()
   assert.match(await editor.$('[role="alert"]').getText(), /absolute provider configuration directory/)
-  assert.equal(await editor.$('[aria-label="Instance name"]').getValue(), 'Work')
+  assert.equal(await editor.$('[aria-label="Account name"]').getValue(), 'Work')
   assert.equal(await editor.$('[aria-label="Configuration directory"]').getValue(), 'relative')
   await capture('profile-save-error')
   await editor.$('[aria-label="Configuration directory"]').setValue(home)
@@ -158,13 +141,13 @@ export async function providerProfiles(app, capture) {
 
   await openProviders(app)
   await rowAction(app, 'Work', 'Edit')
-  assert.equal(await editor.$('[aria-label="Instance provider"]').isEnabled(), false)
+  assert.equal(await editor.$('[aria-label="Account provider"]').isEnabled(), false)
   assert.equal(await editor.$('[aria-label="Configuration directory"]').isEnabled(), false)
   assert.equal(await editor.$('[aria-label="Provider executable path"]').isEnabled(), true)
   assert.equal(await editor.$('[aria-label="Provider executable path"]').getValue(), '')
   await capture('profile-edit-bound')
-  await editor.$('[aria-label="Instance name"]').setValue('Work renamed')
-  await editor.$('button=Save instance').click()
+  await editor.$('[aria-label="Account name"]').setValue('Work renamed')
+  await editor.$('button=Save').click()
   await editor.waitForExist({ reverse: true })
   assert.equal(await (await providerRow(app, 'Work renamed', 'ready')).getAttribute('data-provider-instance'), binding)
   await closeProviders(app)
@@ -175,7 +158,7 @@ export async function providerProfiles(app, capture) {
   await rowAction(app, 'Work renamed', 'Remove')
   await capture('profile-remove')
   const removeDialog = dialog(app)
-  await removeDialog.$('button=Remove instance').click()
+  await removeDialog.$('button=Remove').click()
   await removeDialog.waitForExist({ reverse: true })
   await app.browser.$(`[data-provider-instance="${binding}"]`).waitForExist({ reverse: true })
   await closeProviders(app)
@@ -186,7 +169,64 @@ export async function providerProfiles(app, capture) {
     /original provider profile was removed/i
   )
   assert.equal((await app.identity()).session, id)
+  await removeAndRestoreBuiltIn(app, capture)
   app.result.assertions.push(
-    'A named profile is validated, checked, selected, and bound to a real Session. Same-binding edits and relaunch retain its identity. Removal clears its row and leaves bound history readable with a continuation explanation.'
+    'A named profile is validated, checked, selected, and bound to a real Session. Same-binding edits and relaunch retain its identity. Removal clears its row and leaves bound history readable with a continuation explanation.',
+    'The built-in Codex is removed while a saved Session uses it. Its row stays away after a relaunch and the Session says how to continue. Adding it back shows it ready, and the same Session runs another Turn on the same binding.'
   )
+}
+
+/** Removing a provider the app comes with keeps its binding, so adding it back continues its Sessions (GEN-352). */
+async function removeAndRestoreBuiltIn(app, capture) {
+  const codex = '[data-provider-instance="default"]'
+  const composer = () => app.browser.$('textarea[aria-label="Message"]')
+  await app.newSession()
+  await app.setup()
+  await app.send('Use the built-in provider')
+  await app.gate('continue')
+  await app.terminal('completed', { expand: false })
+  const { session: id } = await app.identity()
+
+  await openProviders(app)
+  await rowAction(app, 'Codex', 'Remove')
+  assert.match(await dialog(app).getText(), /1 session/)
+  await capture('provider-remove')
+  await dialog(app).$('button=Remove').click()
+  await app.browser.$(codex).waitForExist({ reverse: true })
+  await until(
+    () => app.browser.execute(() => document.activeElement?.textContent?.includes('Add provider')),
+    'focus moves to Add provider'
+  )
+  await closeProviders(app)
+  await app.close()
+  await app.open()
+  await openProviders(app)
+  assert.equal(await app.browser.$(codex).isExisting(), false)
+  await closeProviders(app)
+  await app.selectSession(id)
+  assert.equal(await composer().getProperty('readOnly'), true)
+  assert.match(await composer().getAttribute('placeholder'), /Add it back in Settings/)
+  assert.doesNotMatch(
+    await app.browser.$(`[data-session-row-id="${id}"]`).getText(),
+    /Error/,
+    'removing a provider does not mark its Session as failed'
+  )
+
+  await openProviders(app)
+  const editor = await pickProvider(app, 'Codex')
+  await editor.$('h2=Codex is ready').waitForDisplayed()
+  await capture('provider-restored')
+  await editor.$('button=Done').click()
+  await editor.waitForExist({ reverse: true })
+  await app.browser.$(`${codex}[data-provider-status="ready"]`).waitForExist()
+  await closeProviders(app)
+  await until(async () => !(await composer().getProperty('readOnly')), 'the restored provider continues its Session')
+  await app.send('Continue after adding the provider back')
+  await until(
+    () => inspect(app).history.sessions.find((session) => session.id === id)?.turns?.length === 2,
+    'a second Turn on the same Session'
+  )
+  await app.terminal('completed', { expand: false })
+  assert.equal((await app.identity()).session, id)
+  assert.equal(inspect(app).history.sessions.find((session) => session.id === id).providerInstance, 'default')
 }

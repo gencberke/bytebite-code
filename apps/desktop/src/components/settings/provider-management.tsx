@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useRef, useState } from 'react'
 import {
   ArrowRotateCwIcon,
   CheckCircleIcon,
@@ -10,9 +10,12 @@ import {
   UpgradeIcon,
   WarningIcon
 } from '@/components/ui/icons'
-import { agentName, installCommands, openCodeCatalog } from '@/components/onboarding/onboarding-wording'
-import { ProviderMark } from '@/components/session-list/provider-mark'
-import { CopyButton } from '@/components/session-timeline/copy-button'
+import {
+  agentName,
+  agentStatusLabel,
+  installCommands,
+  openCodeCatalog
+} from '@/components/onboarding/onboarding-wording'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -30,29 +33,40 @@ import {
 } from '@/components/ui/dialog'
 import { SettingsGroup, SettingsNote, SettingsRow } from './settings-rows'
 import { IconButton } from '@/components/ui/icon-button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger
+} from '@/components/ui/dropdown-menu'
+import { AccountPathFields, AddProviderDialog, takesAccounts, type AddProviderStep } from './add-provider-dialog'
+import {
+  CommandToCopy,
+  ProviderTile,
+  RowError,
+  SignInPageLink,
+  UpdateCommand,
+  UpdateStatus
+} from './provider-parts'
 import type {
   ProviderEntryInput,
-  ProviderEntryUpdateView,
   ProviderEntryView,
-  ProviderSaveResult
+  ProviderSaveResult,
+  RemovedProviderView
 } from './provider-management-view'
-import { outdatedUpdateLabel, updateImpact } from '../status-bar/provider-update-wording'
-import { installGuides } from './provider-management-wording'
+import { updateImpact } from '../status-bar/provider-update-wording'
+import { installGuides, removalCosts, removalKeeps } from './provider-management-wording'
 
-/** Each status as the row names it, after the compact list the owner chose as the M1 reference. */
-const statuses: Record<
-  ProviderEntryView['status'],
-  { icon: typeof CheckCircleIcon; className: string; label: string }
-> = {
-  unchecked: { icon: CircleDashedIcon, className: 'text-muted-foreground', label: 'Not checked' },
-  checking: { icon: CircleDashedIcon, className: 'text-muted-foreground', label: 'Checking…' },
-  ready: { icon: CheckCircleIcon, className: 'text-status-success', label: 'Ready' },
-  missing: { icon: CircleDashedIcon, className: 'text-muted-foreground', label: 'CLI not found' },
-  'signed-out': { icon: ExclamationMarkCircleIcon, className: 'text-status-warning', label: 'Not signed in' },
-  unsupported: { icon: WarningIcon, className: 'text-status-warning-text', label: 'Unsupported version' },
-  incompatible: { icon: ExclamationMarkCircleIcon, className: 'text-destructive', label: 'Known broken version' },
-  failed: { icon: ExclamationMarkCircleIcon, className: 'text-status-warning', label: 'Check failed' }
+const statuses: Record<ProviderEntryView['status'], { icon: typeof CheckCircleIcon; className: string }> = {
+  unchecked: { icon: CircleDashedIcon, className: 'text-muted-foreground' },
+  checking: { icon: CircleDashedIcon, className: 'text-muted-foreground' },
+  ready: { icon: CheckCircleIcon, className: 'text-status-success' },
+  missing: { icon: CircleDashedIcon, className: 'text-muted-foreground' },
+  'signed-out': { icon: ExclamationMarkCircleIcon, className: 'text-status-warning' },
+  unsupported: { icon: WarningIcon, className: 'text-status-warning-text' },
+  incompatible: { icon: ExclamationMarkCircleIcon, className: 'text-destructive' },
+  failed: { icon: ExclamationMarkCircleIcon, className: 'text-status-warning' }
 }
 
 /** An instance's name tells instances of one provider apart; a provider with one instance is named alone. */
@@ -87,8 +101,18 @@ function SetupDetails({ instance }: { instance: ProviderEntryView }) {
   )
 }
 
-/** Edit and Remove for one instance, behind its row's menu. */
-function InstanceMenu({ label, onEdit, onRemove }: { label: string; onEdit?: () => void; onRemove?: () => void }) {
+/** What can be done with one provider or account, behind its row's menu. */
+function InstanceMenu({
+  label,
+  onAddAccount,
+  onEdit,
+  onRemove
+}: {
+  label: string
+  onAddAccount?: () => void
+  onEdit?: () => void
+  onRemove?: () => void
+}) {
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
@@ -98,6 +122,8 @@ function InstanceMenu({ label, onEdit, onRemove }: { label: string; onEdit?: () 
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         {onEdit ? <DropdownMenuItem onSelect={onEdit}>Edit…</DropdownMenuItem> : null}
+        {onAddAccount ? <DropdownMenuItem onSelect={onAddAccount}>Add another account…</DropdownMenuItem> : null}
+        {onRemove && (onEdit || onAddAccount) ? <DropdownMenuSeparator /> : null}
         {onRemove ? (
           <DropdownMenuItem variant="destructive" onSelect={onRemove}>
             Remove…
@@ -108,11 +134,12 @@ function InstanceMenu({ label, onEdit, onRemove }: { label: string; onEdit?: () 
   )
 }
 
-const empty: ProviderEntryInput = { provider: 'Codex', name: '', command: 'codex', configDirectory: '' }
-
 type Props = {
   instances: ProviderEntryView[]
-  namedProfiles?: boolean
+  /** Providers the app comes with that the user removed; Add provider offers them first. */
+  removed?: RemovedProviderView[]
+  /** Adds a removed provider back; resolves to a refusal, if any. */
+  onRestore?(id: string): Promise<string | undefined>
   onSave?(instance: ProviderEntryView | undefined, value: ProviderEntryInput): Promise<ProviderSaveResult>
   /** Runs the provider's own sign-in for an instance (GEN-223); resolves to a refusal, if any. */
   onSignIn?(id: string, email?: string): Promise<string | undefined>
@@ -127,7 +154,8 @@ type Props = {
 }
 export function ProviderManagement({
   instances,
-  namedProfiles,
+  removed = [],
+  onRestore,
   onSave,
   onRemove,
   onCheck,
@@ -138,9 +166,9 @@ export function ProviderManagement({
   onSignIn,
   onCancelSignIn
 }: Props) {
-  const [editing, setEditing] = useState<ProviderEntryView | 'new'>()
-  // An account just added without paths: its profile, and the email for its sign-in (GEN-223).
-  const [added, setAdded] = useState<{ profileId: string; email?: string }>()
+  const [editing, setEditing] = useState<ProviderEntryView>()
+  const [adding, setAdding] = useState<AddProviderStep>()
+  const addButton = useRef<HTMLButtonElement>(null)
   const [removing, setRemoving] = useState<ProviderEntryView>()
   // A row's Sign in the engine refused, by instance: the reason stays on that row (GEN-245).
   const [signInRefusals, setSignInRefusals] = useState<Record<string, string>>({})
@@ -172,8 +200,10 @@ export function ProviderManagement({
         showTitle={false}
         description={
           instances.some((instance) => instance.status === 'missing' && !instance.profile?.executablePath)
-            ? 'Install missing command-line tools in a terminal, then check again.'
-            : 'ByteBite Code uses the command-line tools on this computer. Ready means local checks passed. The provider confirms model access when you send a message.'
+            ? 'Install what is missing, or remove the providers you do not use.'
+            : !instances.length
+              ? 'Add a coding agent to start new work.'
+              : 'ByteBite Code runs these command-line tools on this computer, with your own accounts. Ready means local checks passed. The provider confirms model access when you send a message.'
         }
         action={
           <div className="flex items-center gap-1">
@@ -186,10 +216,10 @@ export function ProviderManagement({
               {checking ? <PendingIcon /> : <ArrowRotateCwIcon />}
               Check all
             </Button>
-            {onSave ? (
-              <Button variant="outline" size="sm" onClick={() => setEditing('new')}>
+            {onSave && onRestore ? (
+              <Button ref={addButton} variant="outline" size="sm" onClick={() => setAdding({ kind: 'choose' })}>
                 <PlusIcon />
-                {namedProfiles ? 'Add account' : 'Add instance'}
+                Add provider
               </Button>
             ) : null}
           </div>
@@ -214,6 +244,7 @@ export function ProviderManagement({
         ) : null}
         {instances.length ? (
           instances.map((instance) => {
+            const { provider } = instance
             const status = statuses[instance.status]
             const modelsListed = instance.provider === 'OpenCode' && instance.status === 'ready'
             const rejected = instance.status === 'failed' && instance.authenticationRejected
@@ -225,7 +256,6 @@ export function ProviderManagement({
               !instance.signIn?.running &&
               ['failed', 'missing', 'signed-out'].includes(instance.status)
             const missing = instance.status === 'missing' && !instance.signIn?.running
-            const manageable = !namedProfiles || !!instance.profile
             const updatable =
               onUpdate && instance.update && !instance.update.manualCommand && instance.update.state !== 'updating'
             const signIn = instance.signIn
@@ -249,12 +279,7 @@ export function ProviderManagement({
                 <SettingsRow
                   label={
                     <div className="flex items-start gap-3">
-                      <span
-                        aria-hidden="true"
-                        className="flex size-control-sm shrink-0 items-center justify-center rounded-md bg-muted"
-                      >
-                        <ProviderMark provider={instance.mark} />
-                      </span>
+                      <ProviderTile mark={instance.mark} />
                       <div className="flex min-w-0 flex-1 flex-col gap-2">
                         <div className="flex min-w-0 flex-col">
                           <span className="truncate">{label}</span>
@@ -361,15 +386,20 @@ export function ProviderManagement({
                           ? openCodeCatalog.label
                           : rejected
                             ? 'Authentication failed'
-                            : status.label}
+                            : agentStatusLabel[instance.status]}
                       {instance.version && !instance.catalogStale ? (
                         <span className="text-muted-foreground tabular-nums">{instance.version}</span>
                       ) : null}
                     </span>
-                    {manageable && (onSave || onRemove) ? (
+                    {onSave || onRemove ? (
                       <InstanceMenu
                         label={label}
-                        onEdit={onSave ? () => setEditing(instance) : undefined}
+                        onAddAccount={
+                          onSave && onRestore && takesAccounts(provider)
+                            ? () => setAdding({ kind: 'account', provider })
+                            : undefined
+                        }
+                        onEdit={onSave && instance.profile ? () => setEditing(instance) : undefined}
                         onRemove={onRemove ? () => setRemoving(instance) : undefined}
                       />
                     ) : null}
@@ -379,7 +409,9 @@ export function ProviderManagement({
             )
           })
         ) : (
-          <SettingsNote>Add a provider instance to start new work. Saved sessions remain available.</SettingsNote>
+          <SettingsNote>
+            No providers in your list. Your saved sessions stay here to read.
+          </SettingsNote>
         )}
         {updateChecks ? (
           <SettingsRow
@@ -395,47 +427,34 @@ export function ProviderManagement({
         ) : null}
       </SettingsGroup>
       {editing && onSave ? (
-        <ProviderInstanceEditor
-          key={editing === 'new' ? 'new' : editing.id}
-          value={
-            namedProfiles
-              ? {
-                  ...(editing === 'new' ? empty : editing),
-                  command: editing === 'new' ? '' : (editing.profile?.executablePath ?? '')
-                }
-              : editing === 'new'
-                ? empty
-                : editing
-          }
-          namedProfile={namedProfiles}
-          identityLocked={
-            editing !== 'new' &&
-            (instances.find((entry) => entry.id === editing.id)?.identityLocked ?? editing.identityLocked)
-          }
-          editing={editing !== 'new'}
+        <AccountEditor
+          key={editing.id}
+          value={{ ...editing, command: editing.profile?.executablePath ?? '' }}
+          identityLocked={instances.find((entry) => entry.id === editing.id)?.identityLocked ?? editing.identityLocked}
           onClose={() => setEditing(undefined)}
-          onSave={async (value) => {
-            const result = await onSave(editing === 'new' ? undefined : editing, value)
-            // A new account signs in next, in its own step (GEN-223).
-            if (!result.error && editing === 'new' && namedProfiles && onSignIn && result.profileId)
-              setAdded({ profileId: result.profileId, email: value.email })
-            return result.error
-          }}
+          onSave={async (value) => (await onSave(editing, value)).error}
         />
       ) : null}
-      {added && onSignIn ? (
-        <AccountSignInDialog
-          instance={instances.find((instance) => instance.profile?.id === added.profileId)}
-          email={added.email}
+      {adding && onSave && onRestore ? (
+        <AddProviderDialog
+          initialStep={adding}
+          instances={instances}
+          removed={removed}
+          onRestore={onRestore}
+          onSave={(value) => onSave(undefined, value)}
           onSignIn={onSignIn}
           onCancelSignIn={onCancelSignIn}
           onCheck={onRetryCheck ?? onCheck}
-          onClose={() => setAdded(undefined)}
+          onUpdate={onUpdate}
+          onClose={() => setAdding(undefined)}
         />
       ) : null}
       {removing && onRemove ? (
-        <RemoveProviderInstanceDialog
-          name={`${removing.provider} · ${removing.name}`}
+        <RemoveProviderDialog
+          name={instanceLabel(removing, instances)}
+          account={!!removing.profile}
+          sessionCount={removing.sessionCount}
+          onRemoved={() => addButton.current?.focus()}
           onClose={() => setRemoving(undefined)}
           onRemove={() => onRemove(removing)}
         />
@@ -444,17 +463,27 @@ export function ProviderManagement({
   )
 }
 
-export function RemoveProviderInstanceDialog({
+/** Removing says what stays and what stops, then hands focus to where the provider can be added back. */
+export function RemoveProviderDialog({
   name,
+  account,
+  sessionCount = 0,
+  onRemoved,
   onClose,
   onRemove
 }: {
   name: string
+  /** An account the user added, which cannot come back as itself. */
+  account: boolean
+  sessionCount?: number
+  onRemoved?(): void
   onClose(): void
   onRemove(): Promise<string | undefined>
 }) {
   const [error, setError] = useState<string>()
   const [saving, setSaving] = useState(false)
+  const removed = useRef(false)
+  const costs = removalCosts(account, sessionCount)
   return (
     <Dialog
       open
@@ -462,18 +491,24 @@ export function RemoveProviderInstanceDialog({
         if (!open && !saving) onClose()
       }}
     >
-      <DialogContent>
+      <DialogContent
+        onCloseAutoFocus={(event) => {
+          // The row that opened this is gone.
+          if (!removed.current || !onRemoved) return
+          event.preventDefault()
+          onRemoved()
+        }}
+      >
         <DialogHeader>
-          <DialogTitle>Remove provider instance?</DialogTitle>
-          <DialogDescription>
-            {name}. Saved history stays available. Sessions using this instance will be unable to continue.
+          <DialogTitle>Remove {name}?</DialogTitle>
+          <DialogDescription asChild>
+            <div className="flex flex-col gap-2">
+              <p>{removalKeeps(account)}</p>
+              {costs ? <p className="text-foreground">{costs}</p> : null}
+            </div>
           </DialogDescription>
         </DialogHeader>
-        {error ? (
-          <p role="alert" className="text-row text-destructive">
-            {error}
-          </p>
-        ) : null}
+        {error ? <RowError>{error}</RowError> : null}
         <DialogFooter>
           <Button variant="ghost" disabled={saving} onClick={onClose}>
             Cancel
@@ -485,6 +520,7 @@ export function RemoveProviderInstanceDialog({
               setSaving(true)
               try {
                 const failure = await onRemove()
+                removed.current = !failure
                 if (failure) setError(failure)
                 else onClose()
               } catch (failure) {
@@ -494,7 +530,7 @@ export function RemoveProviderInstanceDialog({
               }
             }}
           >
-            {saving ? 'Removing…' : 'Remove instance'}
+            {saving ? 'Removing…' : 'Remove'}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -502,19 +538,16 @@ export function RemoveProviderInstanceDialog({
   )
 }
 
-export function ProviderInstanceEditor({
+/** Name, provider and paths of an account the user added. */
+export function AccountEditor({
   value,
-  editing = false,
   identityLocked = false,
-  namedProfile = false,
   initialError,
   onSave,
   onClose
 }: {
   value: ProviderEntryInput
-  editing?: boolean
   identityLocked?: boolean
-  namedProfile?: boolean
   initialError?: string
   onSave(value: ProviderEntryInput): Promise<string | undefined>
   onClose(): void
@@ -522,32 +555,6 @@ export function ProviderInstanceEditor({
   const [input, setInput] = useState(value)
   const [error, setError] = useState(initialError)
   const [saving, setSaving] = useState(false)
-  // A new named account needs only a name: the app finds the CLI and keeps its directory (GEN-223).
-  const account = namedProfile && !editing
-  const pathFields = (
-    <>
-      <Field label={namedProfile ? 'Executable path' : 'Command'}>
-        <Input
-          aria-label={namedProfile ? 'Provider executable path' : 'Provider command'}
-          placeholder={account ? 'Found automatically' : namedProfile ? 'Find an installed executable' : undefined}
-          disabled={identityLocked && !namedProfile}
-          value={input.command}
-          onChange={(event) => setInput({ ...input, command: event.target.value })}
-        />
-      </Field>
-      <Field label="Configuration directory">
-        <Input
-          aria-label="Configuration directory"
-          disabled={identityLocked}
-          value={input.configDirectory}
-          placeholder={
-            account ? 'Created by ByteBite Code' : namedProfile ? 'Existing absolute directory' : 'Provider default'
-          }
-          onChange={(event) => setInput({ ...input, configDirectory: event.target.value })}
-        />
-      </Field>
-    </>
-  )
   return (
     <Dialog
       open
@@ -562,11 +569,9 @@ export function ProviderInstanceEditor({
             if (saving) return
             if (
               identityLocked &&
-              (input.provider !== value.provider ||
-                input.configDirectory !== value.configDirectory ||
-                (!namedProfile && input.command !== value.command))
+              (input.provider !== value.provider || input.configDirectory !== value.configDirectory)
             ) {
-              setError('Sessions now use this instance. Reopen the editor before changing its settings.')
+              setError('Sessions now use this account. Reopen this window before changing its settings.')
               return
             }
             setSaving(true)
@@ -583,182 +588,53 @@ export function ProviderInstanceEditor({
           className="space-y-4"
         >
           <DialogHeader>
-            <DialogTitle>
-              {editing ? 'Edit provider instance' : namedProfile ? 'Add account' : 'Add provider instance'}
-            </DialogTitle>
-            <DialogDescription>
-              {account
-                ? 'Each account has its own sign-in. You sign in with the provider in your browser next.'
-                : 'A named provider command and configuration. Credentials stay with the provider.'}
-            </DialogDescription>
+            <DialogTitle>Edit account</DialogTitle>
+            <DialogDescription>The sign-in stays with the provider, in the configuration directory.</DialogDescription>
           </DialogHeader>
           <Field label="Name">
             <Input
-              aria-label="Instance name"
+              aria-label="Account name"
               autoFocus
-              placeholder={account ? 'e.g. Personal or Work' : undefined}
               value={input.name}
               onChange={(event) => setInput({ ...input, name: event.target.value })}
             />
           </Field>
           <Field label="Provider">
             <NativeSelect
-              aria-label="Instance provider"
+              aria-label="Account provider"
               disabled={identityLocked}
               value={input.provider}
-              onChange={(event) => {
-                const provider = event.target.value as ProviderEntryInput['provider']
-                setInput({ ...input, provider, command: namedProfile ? '' : provider === 'Codex' ? 'codex' : 'claude' })
-              }}
+              onChange={(event) =>
+                setInput({ ...input, provider: event.target.value as ProviderEntryInput['provider'], command: '' })
+              }
             >
               <option>Codex</option>
               <option value="Claude">Claude Code</option>
             </NativeSelect>
           </Field>
-          {account && input.provider === 'Claude' ? (
-            <Field label="Email (optional)">
-              <Input
-                aria-label="Account email"
-                type="email"
-                autoComplete="email"
-                placeholder="Pre-fills the Claude sign-in page"
-                value={input.email ?? ''}
-                onChange={(event) => setInput({ ...input, email: event.target.value })}
-              />
-            </Field>
-          ) : null}
-          {account ? (
-            <details className="group text-row">
-              <summary className="focus-ring w-fit cursor-default rounded-xs text-muted-foreground">Advanced</summary>
-              <div className="mt-3 space-y-4">{pathFields}</div>
-            </details>
-          ) : (
-            pathFields
-          )}
+          <AccountPathFields
+            input={input}
+            identityLocked={identityLocked}
+            directoryPlaceholder="Existing absolute directory"
+            onChange={setInput}
+          />
           {identityLocked ? (
             <p className="text-xs text-muted-foreground">
-              {namedProfile
-                ? 'Sessions use this instance. Create a new instance to use a different provider or configuration directory.'
-                : 'Sessions use this instance. Create a new instance to change its provider, command or configuration.'}
+              Sessions use this account. Add another account to use a different provider or configuration directory.
             </p>
           ) : null}
-          {error ? (
-            <p role="alert" className="text-row text-destructive">
-              {error}
-            </p>
-          ) : null}
+          {error ? <RowError>{error}</RowError> : null}
           <DialogFooter>
             <Button type="button" variant="ghost" disabled={saving} onClick={onClose}>
               Cancel
             </Button>
-            <Button
-              type="submit"
-              disabled={
-                saving ||
-                !input.name.trim() ||
-                (!account && !(namedProfile ? input.configDirectory.trim() : input.command.trim()))
-              }
-            >
-              {saving ? 'Saving…' : account ? 'Continue' : 'Save instance'}
+            <Button type="submit" disabled={saving || !input.name.trim() || !input.configDirectory.trim()}>
+              {saving ? 'Saving…' : 'Save'}
             </Button>
           </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
-  )
-}
-
-/**
- * Where this instance's update stands, under its details (GEN-137): a newer version, the
- * installer's latest line while it runs, its last output after a failure, a version still old
- * after updating (GEN-146), or the command to run for an install ByteBite Code cannot update.
- */
-function UpdateStatus({ update, provider }: { update: ProviderEntryUpdateView; provider: string }) {
-  const command = update.manualCommand ?? update.fallbackCommand
-  return (
-    <div className="flex flex-col gap-2 text-xs">
-      <p className="flex items-center gap-1.5 text-foreground">
-        {update.state === 'updating' ? (
-          <PendingIcon className="size-3.5" />
-        ) : update.state === 'failed' ? (
-          <ExclamationMarkCircleIcon className="size-3.5 text-destructive" />
-        ) : update.state === 'outdated' ? (
-          <WarningIcon className="size-3.5 text-status-warning-text" />
-        ) : (
-          <UpgradeIcon className="size-3.5" />
-        )}
-        {update.state === 'updating'
-          ? `Updating to ${update.latestVersion}`
-          : update.state === 'failed'
-            ? `Update to ${update.latestVersion} failed`
-            : update.state === 'outdated'
-              ? outdatedUpdateLabel(provider, !!update.versionUnverified)
-              : `Update available: ${update.latestVersion}`}
-      </p>
-      {update.state === 'updating' && update.output ? (
-        <p className="truncate font-mono text-muted-foreground" aria-live="polite">
-          {update.output}
-        </p>
-      ) : null}
-      {/* A failure's output, or a note added to a finished install (a failed cleanup, an
-          unverified version), which never replaces its result. */}
-      {(update.state === 'failed' || update.state === 'outdated') && update.output ? (
-        <pre
-          tabIndex={0}
-          aria-label="Installer output"
-          className="surface-inset focus-ring max-h-32 overflow-auto px-3 py-2 font-mono whitespace-pre-wrap wrap-break-word text-muted-foreground"
-        >
-          {update.output}
-        </pre>
-      ) : null}
-      {command && update.state !== 'updating' ? (
-        <UpdateCommand
-          provider={provider}
-          command={command}
-          fallback={update.state === 'failed' || (update.state === 'outdated' && !update.manualCommand)}
-        />
-      ) : null}
-    </div>
-  )
-}
-
-function UpdateCommand({ provider, command, fallback }: { provider: string; command: string; fallback?: boolean }) {
-  return (
-    <div className="flex flex-col gap-1 text-xs">
-      <span className="text-muted-foreground">
-        {fallback ? 'Update it with its installer:' : 'ByteBite Code cannot update this install. Run:'}
-      </span>
-      <CommandToCopy command={command} label={`Copy the ${provider} update command`} />
-    </div>
-  )
-}
-
-function CommandToCopy({ command, label }: { command: string; label: string }) {
-  return (
-    <div className="surface-inset flex min-w-0 items-center gap-1 py-0.5 pr-0.5 pl-3">
-      <code className="min-w-0 flex-1 py-1 font-mono wrap-anywhere text-foreground select-text">{command}</code>
-      <CopyButton text={command} label={label} />
-    </div>
-  )
-}
-
-/** The way back to a sign-in the CLI opened in the browser, when it printed its address. */
-function SignInPageLink({ url }: { url: string | null }) {
-  if (!url) return null
-  return (
-    <a className="w-fit rounded-xs text-foreground underline focus-ring" href={url} target="_blank" rel="noreferrer">
-      Open sign-in page
-    </a>
-  )
-}
-
-/** Why an action on the row did not happen, under the instance's details. */
-function RowError({ children }: { children: ReactNode }) {
-  return (
-    <p role="alert" className="flex items-start gap-1.5 text-xs text-foreground">
-      <ExclamationMarkCircleIcon className="mt-px size-3.5 shrink-0 text-destructive" />
-      {children}
-    </p>
   )
 }
 
@@ -787,115 +663,5 @@ function SignInStatus({
         ) : null}
       </span>
     </div>
-  )
-}
-
-/**
- * The step after adding an account (GEN-223): the provider's own sign-in starts at once and the
- * dialog follows it until the account checks as ready. Closing leaves a running sign-in going;
- * its row in Providers keeps showing it.
- */
-export function AccountSignInDialog({
-  instance,
-  email,
-  onSignIn,
-  onCancelSignIn,
-  onCheck,
-  onClose
-}: {
-  instance?: ProviderEntryView
-  email?: string
-  onSignIn(id: string, email?: string): Promise<string | undefined>
-  onCancelSignIn?(id: string): void
-  onCheck?(id: string): void
-  onClose(): void
-}) {
-  const [refusal, setRefusal] = useState<string>()
-  const started = useRef(false)
-  const start = (id: string) => {
-    setRefusal(undefined)
-    void onSignIn(id, email).then(setRefusal)
-  }
-  const instanceId = instance?.id
-  useEffect(() => {
-    if (!instanceId || started.current) return
-    started.current = true
-    start(instanceId)
-    // Starts once, when the saved account first appears.
-  }, [instanceId])
-  const signIn = instance?.signIn
-  // The check before the sign-in starts reads signed out; only the one after it counts.
-  const [signedIn, setSignedIn] = useState(false)
-  useEffect(() => {
-    if (signIn?.running) setSignedIn(true)
-  }, [signIn?.running])
-  const ready = instance?.status === 'ready' && !signIn
-  // The sign-in finished but the account's check did not pass: say why instead of waiting on.
-  const checkFailure =
-    signedIn && !signIn && instance && !['ready', 'checking', 'unchecked'].includes(instance.status)
-      ? (instance.reason ?? 'The account check failed.')
-      : undefined
-  const failure = refusal ?? (signIn && !signIn.running ? signIn.error : undefined) ?? checkFailure
-  const provider = instance ? agentName[instance.provider] : 'the provider'
-  return (
-    <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>
-            {instance ? `Sign in to ${agentName[instance.provider]} · ${instance.name}` : 'Sign in'}
-          </DialogTitle>
-          <DialogDescription>
-            {email?.trim()
-              ? `Continue as ${email.trim()} on the sign-in page.`
-              : 'Choose the account on the sign-in page.'}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="flex min-h-control-sm flex-col gap-2 text-row" aria-live="polite">
-          {ready ? (
-            <p className="flex items-center gap-2 text-foreground">
-              <CheckCircleIcon className="size-4 text-status-success" />
-              Signed in. Local checks passed.
-            </p>
-          ) : failure ? (
-            <p role="alert" className="flex items-start gap-2 text-foreground">
-              <ExclamationMarkCircleIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
-              {failure}
-            </p>
-          ) : signIn?.running ? (
-            <>
-              <p className="flex items-center gap-2 text-foreground">
-                <PendingIcon className="size-4" />
-                Finish signing in to {provider} in your browser.
-              </p>
-              <SignInPageLink url={signIn.url} />
-            </>
-          ) : (
-            <p className="flex items-center gap-2 text-muted-foreground">
-              <PendingIcon className="size-4" />
-              {instance?.status === 'checking' ? 'Checking the account…' : 'Preparing the account…'}
-            </p>
-          )}
-        </div>
-        <DialogFooter>
-          {signIn?.running && instance && onCancelSignIn ? (
-            <Button variant="ghost" onClick={() => onCancelSignIn(instance.id)}>
-              Cancel sign-in
-            </Button>
-          ) : null}
-          {checkFailure && !refusal && instance && onCheck ? (
-            <Button variant="outline" onClick={() => onCheck(instance.id)}>
-              Check again
-            </Button>
-          ) : failure && instance ? (
-            <Button variant="outline" onClick={() => start(instance.id)}>
-              Try again
-            </Button>
-          ) : null}
-          <Button variant={ready ? 'default' : 'ghost'} onClick={onClose}>
-            {ready ? 'Done' : 'Finish later'}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   )
 }
