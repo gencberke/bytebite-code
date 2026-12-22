@@ -17,7 +17,10 @@ export function appUpdates(): AppUpdateSource {
   return {
     version: metadata.version,
     history: installedHistory(
-      import.meta.glob<string>('../../releases/*.md', { query: '?raw', import: 'default', eager: true }),
+      // The Node session harness has no Vite module graph.
+      import.meta.env
+        ? import.meta.glob<string>('../../releases/*.md', { query: '?raw', import: 'default', eager: true })
+        : {},
       metadata.version
     ),
     recordUpgrade() {
