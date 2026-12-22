@@ -726,6 +726,28 @@ async fn serve() {
         .map(PathBuf::from)
         .expect("scripted peer requires control directory");
     std::fs::create_dir_all(&dir).unwrap();
+    let update = std::env::var_os("BYTEBITE_CODE_TEST_NPM").map(PathBuf::from);
+    if let Some(control) = &update {
+        let version =
+            std::fs::read_to_string(control.join("swapped")).unwrap_or_else(|_| "0.167.0".into());
+        if std::env::args().any(|a| a == "--version") {
+            if control.join("version-unavailable").exists() {
+                std::process::exit(1);
+            }
+            println!("codex-cli {version}");
+            return;
+        }
+        writeln!(
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(control.join("codex-processes"))
+                .unwrap(),
+            "{} {version}",
+            std::process::id()
+        )
+        .unwrap();
+    }
     if std::env::args().any(|a| a == "--version") {
         let mut probes = OpenOptions::new()
             .create(true)
@@ -812,6 +834,7 @@ async fn serve() {
         json!({
             "cwd": std::env::current_dir().unwrap(),
             "arguments": args,
+            "registered_core": std::env::var_os("CODEX_WINDOWS_REGISTERED_CORE").is_some(),
             "credential_environment": std::env::vars().filter(|(_, value)| value.contains("bbc_")).map(|(key, _)| key).collect::<Vec<_>>(),
         }),
     );
@@ -2006,7 +2029,8 @@ async fn serve() {
                         reply["text"]=json!(format!("[Field notes](specs/field%20notes{separator}phase%23draft.txt:7:3) and [TypeScript notes](src/notes.ts#L7)."));
                     }
                     if scenario=="editor-links" {
-                        reply["text"]=json!("[Field notes](specs/field%20notes%3Aphase%23draft.txt:7:3), [Readme](README.md:5), [Documentation](https://example.invalid/guide), and [Blocked](javascript:alert%281%29).");
+                        let separator = if cfg!(windows) { "-" } else { "%3A" };
+                        reply["text"]=json!(format!("[Field notes](specs/field%20notes{separator}phase%23draft.txt:7:3), [Readme](README.md:5), [Documentation](https://example.invalid/guide), and [Blocked](javascript:alert%281%29)."));
                     }
                     notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":reply})).await;
                     notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","error":null,"items":[]}})).await;

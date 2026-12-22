@@ -4,7 +4,7 @@
  * frames, so a frame wait would hang until the WebDriver script timeout. The shared open
  * path restores the window by the host PID from this launch's control directory, never by
  * application name, and fails fast with the page and macOS state when it cannot. Windows reports
- * the state of the host's own top-level windows through user32 and has no hide or restore.
+ * the state of the host's own top-level windows through user32 and uses minimization for hide.
  */
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -33,7 +33,8 @@ export async function hostWindow(control, mode = 'state') {
   if (process.platform === 'win32') {
     // A hidden HWND may keep drawing. Minimize the owned window and
     // let the caller verify WebView2 visibility independently.
-    if (!['state', 'close', 'hide', 'restore'].includes(mode)) throw new Error(`No Windows window helper for ${mode}`)
+    if (!['state', 'close', 'hide', 'restore', 'maximize'].includes(mode))
+      throw new Error(`No Windows window helper for ${mode}`)
     const { stdout } = await run(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', windowsWindow, String(pid), mode],

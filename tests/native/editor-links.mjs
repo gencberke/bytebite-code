@@ -4,7 +4,8 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { until } from './codex-app.mjs'
 
-const target = 'specs/field notes:phase#draft.txt'
+const windows = process.platform === 'win32'
+const target = windows ? 'specs/field notes-phase#draft.txt' : 'specs/field notes:phase#draft.txt'
 const position = ':7:3'
 
 /** The external Codex peer only supplies genuine assistant Markdown. The host launches System. */
@@ -67,7 +68,10 @@ export async function editorLinks(app, capture) {
   await error.$('button=Retry editor').click()
   const result = browser.$('[data-slot="editor-attempt"][data-editor-status="success"]')
   await result.waitForDisplayed({ timeout: 12000 })
-  assert.match(await result.getText(), /macOS cannot pass it a line or column/)
+  assert.match(
+    await result.getText(),
+    windows ? /Windows cannot pass it a line or column/ : /macOS cannot pass it a line or column/
+  )
   assert.ok((await result.getText()).includes(target + position))
   await capture('editor-system-position')
   assert.equal(await chosen(), 'system')

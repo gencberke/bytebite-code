@@ -224,9 +224,12 @@ export const DOMAINS = [
       },
       {
         id: 'window-close',
-        args: ['--codex', '--case', 'C7-window-close'],
+        args: ['--codex', '--case', process.platform === 'win32' ? 'C7-minimize' : 'C7-window-close'],
         evidenceTier: 'native-scripted-provider',
-        description: 'Closing the last window keeps a working Turn running; Dock reopen, then Dock-style Quit'
+        description:
+          process.platform === 'win32'
+            ? 'Minimizing and restoring the main window keeps the same Turn running'
+            : 'Closing the last window keeps a working Turn running; Dock reopen, then Dock-style Quit'
       },
       {
         id: 'window-close-confirm',

@@ -1,8 +1,44 @@
 import assert from 'node:assert/strict'
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { chmod, readFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { until } from './codex-app.mjs'
+
+// Windows chmod toggles the read-only bit. Hold a non-sharing handle to
+// make the transcript genuinely unreadable until the fixture is released.
+async function denyRead(file) {
+  if (process.platform !== 'win32') {
+    await chmod(file, 0o000)
+    return () => chmod(file, 0o600)
+  }
+  const lock = spawn(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      "$ErrorActionPreference='Stop'; $file=[IO.File]::Open($env:LOCK_FIXTURE,'Open','Read','None'); " +
+        "try { [Console]::WriteLine('locked'); [Console]::ReadLine() | Out-Null } finally { $file.Dispose() }"
+    ],
+    { windowsHide: true, env: { ...process.env, LOCK_FIXTURE: file }, stdio: ['pipe', 'pipe', 'inherit'] }
+  )
+  const ended = once(lock, 'exit')
+  const release = async () => {
+    lock.stdin.end()
+    await ended
+  }
+  try {
+    const [ready] = await Promise.race([once(lock.stdout, 'data'), ended])
+    assert.equal(String(ready).trim(), 'locked')
+    await assert.rejects(readFile(file), { code: 'EBUSY' })
+    return release
+  } catch (error) {
+    await release()
+    throw error
+  }
+}
 
 /**
  * A Codex home of known history, so the case never reads the machine's own (GEN-210 review): one
@@ -36,11 +72,11 @@ export async function seedUsageHome(app) {
   await writeFile(join(day, 'rollout-usage-page.jsonl'), lines.map((line) => JSON.stringify(line)).join('\n'))
   const locked = join(day, 'rollout-locked.jsonl')
   await writeFile(locked, '')
-  await chmod(locked, 0o000)
   await mkdir(join(root, 'claude'), { recursive: true })
+  const release = await denyRead(locked)
   app.environment = { ...app.environment, CODEX_HOME: join(root, 'codex'), CLAUDE_CONFIG_DIR: join(root, 'claude') }
   return async () => {
-    await chmod(locked, 0o600)
+    await release()
     await rm(root, { recursive: true, force: true })
   }
 }

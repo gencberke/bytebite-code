@@ -160,17 +160,20 @@ export function packageForWindows(channel) {
 
 /** The file version (major, minor, build) and Authenticode status Windows reports for `file`. */
 function fileFacts(file) {
+  // Inheriting PowerShell 7's module path can load incompatible modules in Windows PowerShell.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== 'psmodulepath'))
   const result = spawnSync(
     'powershell.exe',
     [
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      '$v = (Get-Item -LiteralPath $env:PACKAGE_FILE).VersionInfo; ' +
+      "$ErrorActionPreference = 'Stop'; " +
+        '$v = (Get-Item -LiteralPath $env:PACKAGE_FILE).VersionInfo; ' +
         '$s = Get-AuthenticodeSignature -LiteralPath $env:PACKAGE_FILE; ' +
         '@{ parts = @($v.FileMajorPart, $v.FileMinorPart, $v.FileBuildPart); signature = [string]$s.Status } | ConvertTo-Json -Compress'
     ],
-    { encoding: 'utf8', env: { ...process.env, PACKAGE_FILE: file } }
+    { encoding: 'utf8', env: { ...env, PACKAGE_FILE: file } }
   )
   if (result.status !== 0) return { parts: undefined, signature: `unknown: ${result.stderr?.trim() ?? result.error}` }
   return JSON.parse(result.stdout)

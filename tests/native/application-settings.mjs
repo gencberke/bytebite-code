@@ -113,12 +113,9 @@ export async function applicationSettings(app, capture) {
   await navigate('Sessions')
   await status('saved')
   assert.equal(await auto().getAttribute('aria-checked'), 'false')
-  assert.equal(
-    await app.browser
-      .$('button[aria-label="Keep sessions running when the window closes"]')
-      .getAttribute('aria-checked'),
-    'true'
-  )
+  const keepRunning = app.browser.$('button[aria-label="Keep sessions running when the window closes"]')
+  if (process.platform === 'win32') assert.equal(await keepRunning.isExisting(), false)
+  else assert.equal(await keepRunning.getAttribute('aria-checked'), 'true')
   await auto().click()
   await status('saved')
   assert.equal(await auto().getAttribute('aria-checked'), 'true')

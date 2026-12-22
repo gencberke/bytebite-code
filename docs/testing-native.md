@@ -177,7 +177,7 @@ the failure state and opens the repaired folder in the system file manager.
 `pnpm test:native --built --ui-parity --case editor-links` saves the real
 preferred editor and clicks actual file links in a scripted Codex reply. It
 checks a missing literal path, creates that file in the disposable workspace,
-then uses Retry to ask macOS to open it in the default text editor. The case
+then retries with the macOS default text editor or Windows Notepad. The case
 opens an editor window. It captures failure and successful position-limitation
 notices against pending fixtures in light and dark. Existing host tests verify
 exact line and column launch arguments for named editors.
@@ -269,8 +269,10 @@ ending inside its Turn folds into the work and can be inspected there. A task
 that outlives its Turn remains visible through Stop and its later end.
 
 `pnpm test:native --ui-parity --case provider-updates` uses a disposable
-Homebrew layout and scripted provider peers. One click in Providers upgrades
-two eligible casks once each. The suite exercises the real installer
+Homebrew layout on macOS or an isolated npm prefix on Windows with scripted
+provider peers. The Windows case denies file creation only in the disposable
+manual prefix and restores access on cleanup. One click in Providers upgrades
+two eligible installations once each. The suite exercises the real installer
 discovery, status bar action, manual command, Retry, per-provider sending,
 old and new process versions, a verified old version, a failed post-install
 version check in both update views, a manual version recheck with automatic
@@ -284,12 +286,17 @@ Command-Q to the acceptance host PID and observes the application's menu
 callback before releasing the blocked installer. `--codex --case C6-menu` presses
 Quit ByteBite Code through the native application menu during a running Codex Turn. The focused Quit cases need a
 visible macOS test session and permission for native keyboard or Accessibility
-input respectively. Routine teardown uses an acceptance-only shutdown command.
+input respectively. Windows uses the owned window’s native Close request for
+`provider-update-quit` and confirms Quit during active work in `C6-window-quit`.
+Routine teardown uses an acceptance-only shutdown command.
 
 `pnpm test:native --codex --case C7-window-layout` ([GEN-317](https://linear.app/gencberke/issue/GEN-317))
 moves and resizes the window, adjusts both panels and hides the sidebar.
 It checks the frame and sidebar after Quit and relaunch, then checks the
-same Session's widths before and after narrowing the window.
+same Session's widths before and after narrowing the window. Windows also
+checks maximizing, minimizing, quitting and relaunching before restoring the
+normal bounds. `C7-minimize` checks continued streaming and completion while
+minimized on Windows. The following Dock case applies to macOS.
 
 `pnpm test:native --codex --case C7-window-close` ([GEN-76](https://linear.app/gencberke/issue/GEN-76))
 starts a scripted streamed Codex Turn, presses the window's own close button
@@ -471,7 +478,7 @@ Run from the repository root:
 | `pnpm test:native` arguments | Every argument must be a suite flag, `--built`, `--release`, `--case <id>` or `--stage <root>` (requires `--built --release`); anything else, such as a misspelt flag or several flags passed as one shell word, exits 2 naming it before anything is built or opened. |
 | `pnpm test:native` | Builds the external peers and the real Tauri binary, then drives the test-adapter skeleton cases A2 and A5 (reported separately as test-adapter evidence), the C, deterministic H, N, PH, T and PJ suites, the controls and [M1 closeout cases](#m1-closeout), scripted Claude (`CS1`–`CS14-late-steer`), scripted Antigravity (`AG1`–`AG5-steps`) and the scripted work modes through the bundled frontend with embedded WebDriver. Every suite runs all of its cases even after a failure. Exit 0 passed, 1 failed, 3 when nothing failed but physical input was not exercised; `results.json` starts as `running` and a run that ends without an outcome is recorded as failed. No Vite server, browser-mode IPC substitute, backend state injection or invoke mock. |
 | `pnpm test:engine` | Real-process lifecycle/approval/discovery/ownership regressions, real SQLite rollback/restart invariants and contract wire serialization. |
-| `pnpm test:codex:native` | Build and run only C1, C1-stream, C1-titled-work, C1-send-retry, C2-command, C2-file, C2-permission, C3, C4, C4-background-tasks, C5-exit, C5-capability, C5-reported, C5-silent-exit, C6, C6-menu, C7-window-layout, C7-window-close, C7-window-close-confirm, C8-notify-completed, C8-notify-approval, C9-skill and C9-subagents with the production Codex adapter and external native-protocol peer. `--codex --case <id>` runs one; C6-menu drives the native application menu and needs Accessibility permission. |
+| `pnpm test:codex:native` | Build and run only C1, C1-stream, C1-titled-work, C1-send-retry, C2-command, C2-file, C2-permission, C3, C4, C4-background-tasks, C5-exit, C5-capability, C5-reported, C5-silent-exit, C6, C6-menu (Windows C6-window-quit), C7-window-layout, C7-window-close (Windows C7-minimize), C7-window-close-confirm, C8-notify-completed, C8-notify-approval, C9-skill and C9-subagents with the production Codex adapter and external native-protocol peer. `--codex --case <id>` runs one; C6-menu drives the native application menu and needs Accessibility permission. |
 | `pnpm test:native --case A2` / `--case A5` | One walking-skeleton case on the test-support fake provider; test-adapter evidence, not product-adapter evidence. |
 | `pnpm test:codex:live` | Explicit L1–L4, L5-background-task, L6-background-continuation, CPL1 and DL1 against installed Codex and existing sign-in; bounded model calls in disposable folders. `--built` reuses the acceptance binary for a matched deterministic/live delivery. `CPL1` compacts from the slash menu and checks a follow-up recalls an earlier word (GEN-73); `DL1` registers the installed OpenCode and has a Full access parent delegate one task to `opencode/deepseek-v4.1-flash-free` at `low`, checking the child's line, one delivery and that the parent names the result in its own final reply (GEN-69). Only `DL2` (wait and acknowledge in a single parent Turn) is opt-in via `--case DL2`. |
 | `pnpm test:native --history` | Only deterministic H cases: H1, H2, H2-terminal-interrupted, H2-terminal-completed, H3-pending, H3-submitted, H4, H5-corrupt, H5-newer, H5-unusable, H5-transaction. `--case <exact id>` focuses one; bare `H3` and `H5` select nothing and fail with "No history case selected". |

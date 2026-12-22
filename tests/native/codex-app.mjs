@@ -193,9 +193,8 @@ export class CodexApp {
         BYTEBITE_CODE_CODEX_SCENARIO: this.scenario,
         BYTEBITE_CODE_CODEX_CONTROL_DIR: this.control
       })
-      // Keep purely scripted Codex runs off the user's ~/.codex cache and session logs,
-      // while preserving ~/.codex when a live case switches executables on relaunch or wraps installed Codex.
-      if (!this.result.live && !this.executable && !this.environment?.BYTEBITE_CODE_CODEX_EXECUTABLE) {
+      // Keep the same home across missing/restored peer launches. Live cases retain their installed home.
+      if (!this.result.live && !this.environment?.BYTEBITE_CODE_CODEX_EXECUTABLE) {
         const codexHome = join(this.output, 'codex-home')
         await mkdir(codexHome, { recursive: true })
         env.CODEX_HOME = codexHome
@@ -399,12 +398,15 @@ export class CodexApp {
     await this.capture('partial')
   }
   async identity() {
-    return {
-      session: await this.browser.$('[data-session-id]').getAttribute('data-session-id'),
-      turn: await this.browser.$('[data-turn-id]').getAttribute('data-turn-id'),
-      items: await this.browser.$$('[data-item-id]').map((element) => element.getAttribute('data-item-id')),
-      requests: await this.browser.$$('[data-request-id]').map((element) => element.getAttribute('data-request-id'))
-    }
+    // Read one DOM snapshot. A streamed update can replace a row between WebDriver element reads.
+    return this.browser.execute(() => ({
+      session: document.querySelector('[data-session-id]')?.getAttribute('data-session-id'),
+      turn: document.querySelector('[data-turn-id]')?.getAttribute('data-turn-id'),
+      items: Array.from(document.querySelectorAll('[data-item-id]'), (node) => node.getAttribute('data-item-id')),
+      requests: Array.from(document.querySelectorAll('[data-request-id]'), (node) =>
+        node.getAttribute('data-request-id')
+      )
+    }))
   }
   async approval() {
     const ready = await until(

@@ -23,6 +23,9 @@ const peerJournal = (app) => jsonLines(join(app.control, 'peer.jsonl'))
 const occurrences = (text, part) => text.split(part).length - 1
 export async function runCodexAcceptance({ service, binary, run, only }) {
   await mkdir(run, { recursive: true })
+  const windowsHost = process.platform === 'win32'
+  const quitCase = windowsHost ? 'C6-window-quit' : 'C6-menu'
+  const backgroundCase = windowsHost ? 'C7-minimize' : 'C7-window-close'
   const results = [
     'C1',
     'C1-stream',
@@ -39,9 +42,9 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     'C5-reported',
     'C5-silent-exit',
     'C6',
-    'C6-menu',
+    quitCase,
     'C7-window-layout',
-    'C7-window-close',
+    backgroundCase,
     'C7-window-close-confirm',
     'C8-notify-completed',
     'C8-notify-approval',
@@ -107,6 +110,11 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       assert.ok(app.result.discoveryExecutable.includes(app.executable))
       await closeProviders(app)
       const passive = await jsonLines(join(app.control, 'peer.jsonl'))
+      if (process.platform === 'win32') {
+        const launches = passive.filter((r) => r.stage === 'spawned')
+        assert.ok(launches.length)
+        for (const launch of launches) assert.equal(launch.value.registered_core, false)
+      }
       // Absence of a start means something only if the peer journaled the passive reads it did receive.
       assert.ok(
         passive.some((r) => r.stage === 'received' && r.value.id === 'bytebite-code:config'),
@@ -170,6 +178,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       await app.browser.$('[data-engine-ready="true"]').waitForExist()
     },
     (app) => {
+      if (process.platform === 'win32') app.environment = { CODEX_WINDOWS_REGISTERED_CORE: 'parent-only' }
       app.discoveryRoot = join(app.control, 'discovery')
       app.executable = join(app.discoveryRoot, 'home', '.local', 'bin', executableName('codex'))
     }
@@ -668,14 +677,26 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       }
     }
   })
-  await scenario('C6-menu', 'ordinary', async (app) => {
+  await scenario(quitCase, 'ordinary', async (app) => {
     await app.setup()
     const prompt = 'Read fixture.txt and keep working until the application quits.'
     await app.send(prompt)
     await app.partial()
     const peer = (await peerJournal(app)).find((r) => r.stage === 'turn-started').pid
     assert.equal(alive(peer), true)
-    await app.quitFromMenu()
+    if (windowsHost) {
+      const host = await hostPid(app.control)
+      await hostWindow(app.control, 'close')
+      const quit = app.browser.$('button=Quit')
+      await quit.waitForDisplayed()
+      await quit.click().catch((error) => {
+        app.result.quitResponse = String(error)
+      })
+      await app.gone({ required: true })
+      await until(() => !alive(host), 'host exits after confirmed close', 10000)
+      await app.service.cleanupWdioSession(app.browser)
+      app.browser = undefined
+    } else await app.quitFromMenu()
     assert.equal(alive(peer), false)
     const records = await app.records()
     await app.open()
@@ -695,7 +716,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     assert.deepEqual(await app.records(), startup, 'reading restored history starts no provider')
     assert.equal((await peerJournal(app)).filter((r) => r.stage === 'turn-started').length, 1)
     app.result.assertions.push(
-      'Quit ByteBite Code in the macOS application menu reaped the live provider; relaunch restores the same interrupted Session with its user message, no unfinished assistant text, the Application closed alert and no provider start'
+      'Native Quit reaped the live provider; relaunch restores the same interrupted Session with its user message, no unfinished assistant text, the Application closed alert and no provider start'
     )
     // Fixture inspection stays separate from the preceding application flow.
     const origin = await app.browser.getUrl()
@@ -756,6 +777,18 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
         async () => (await width('panel')) === panel && (await width('sidebar')) === sidebar,
         'preferred widths return'
       )
+      if (windowsHost) {
+        await hostWindow(app.control, 'maximize')
+        await until(async () => (await hostWindow(app.control)).maximized, 'window maximized')
+        await hostWindow(app.control, 'hide')
+        await until(async () => (await hostWindow(app.control)).minimized, 'window minimized')
+        await app.close()
+        await app.open()
+        assert.equal((await hostWindow(app.control)).maximized, true, 'relaunch restores maximized, not minimized')
+        await hostWindow(app.control, 'restore')
+        await until(async () => (await app.browser.getWindowRect()).width === frame.width, 'normal width restored')
+        assert.deepEqual(await app.browser.getWindowRect(), frame)
+      }
       app.result.layout = { frame, sidebar, panel }
       app.result.assertions.push('Window frame, hidden sidebar and both panel widths survive Quit and relaunch.')
     },
@@ -765,7 +798,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
   )
   // GEN-76: closing the last window keeps work running (the default), the Dock reopens it and Dock Quit
   // still takes the awaited shutdown. Needs a visible session with Accessibility access.
-  await scenario('C7-window-close', 'streamed', async (app) => {
+  await scenario(backgroundCase, 'streamed', async (app) => {
     await app.setup()
     await app.send('Read fixture.txt and keep streaming while the window is closed.')
     await app.partial()
@@ -777,12 +810,13 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       app.browser.execute(() =>
         [...document.querySelectorAll('[data-slot="assistant-message"]')].map((node) => node.textContent).join('')
       )
-    const close = await hostWindow(app.control, 'close')
-    assert.equal(close.requested.close, true, 'the close button was pressed')
+    const close = await hostWindow(app.control, windowsHost ? 'hide' : 'close')
+    assert.equal(windowsHost ? close.requested.minimize : close.requested.close, true)
     await until(async () => (await pageWindow(app.browser)).visibility === 'hidden', 'the closed window reports hidden')
     const closed = await hostWindow(app.control)
     assert.equal(closed.running, true, 'the application keeps running')
-    assert.equal(closed.windows, 0, 'no window is left on screen')
+    if (windowsHost) assert.equal(closed.minimized, true)
+    else assert.equal(closed.windows, 0, 'no window is left on screen')
     assert.equal(alive(host), true)
     assert.equal(alive(peer), true, 'the provider keeps working')
     await app.gate('more')
@@ -794,9 +828,9 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     await app.gate('continue')
     await until(async () => (await app.state()) === 'completed', 'the Turn settles while the window is closed')
     app.result.whileClosed = { host: closed, page: await pageWindow(app.browser), text: await shownText() }
-    const reopen = await hostWindow(app.control, 'reopen')
-    assert.equal(reopen.requested.dock, true, 'the Dock tile was clicked')
-    await until(async () => (await pageWindow(app.browser)).visibility === 'visible', 'the Dock shows the window again')
+    const reopen = await hostWindow(app.control, windowsHost ? 'restore' : 'reopen')
+    assert.equal(windowsHost ? reopen.requested.restore : reopen.requested.dock, true)
+    await until(async () => (await pageWindow(app.browser)).visibility === 'visible', 'the window is visible again')
     assert.equal(alive(host), true, 'the same host process')
     assert.equal(
       await app.browser.$('[data-session-id]').getAttribute('data-session-id'),
@@ -812,6 +846,10 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       'reopening starts no provider process'
     )
     await app.capture('reopened')
+    if (windowsHost) {
+      app.result.assertions.push('Minimizing and restoring preserves the working provider and its completed response.')
+      return
+    }
     await app.quitFromDock()
     app.result.assertions.push(
       'Closing the last window during a working Turn hid it while the same host and provider streamed the later chunks and completed the Turn; the Dock showed the window again on the same Session with no new provider process; Dock Quit reached the awaited shutdown and reaped owned processes'

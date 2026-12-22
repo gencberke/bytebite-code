@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { windowsProvider } from './windows-provider.mjs'
 import { execFileSync } from 'node:child_process'
 import { chmod, copyFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -15,6 +16,7 @@ export const LIVE_MODEL = {
 }
 
 function installedAntigravity() {
+  if (process.platform === 'win32') return windowsProvider('agy')
   try {
     const found = execFileSync('which', ['agy'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
     if (found) return found
@@ -58,7 +60,8 @@ export class AntigravityApp extends CodexApp {
       // The runner's temporary directory is also the app's: the installed CLI may
       // treat files there differently from a project folder, so a live workspace
       // sits outside it.
-      this.workspace = await mkdtemp(`/private/tmp/bytebite-code-antigravity-${this.id}-`)
+      const folder = process.platform === 'win32' ? join(process.env.LOCALAPPDATA, 'Temp') : '/private/tmp'
+      this.workspace = await mkdtemp(join(folder, `bytebite-code-antigravity-${this.id}-`))
       await writeFile(join(this.workspace, 'fixture.txt'), 'BYTEBITE_CODE fixture 42\n')
     }
     await super.open()

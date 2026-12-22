@@ -118,7 +118,7 @@ impl EditorLocations {
         .collect();
         let (search_path, current_directory) = search_locations(search_path);
         Ok(Self {
-            system_open: None,
+            system_open: system_notepad(),
             applications,
             search_path,
             current_directory,
@@ -130,6 +130,25 @@ impl EditorLocations {
         let _ = search_locations(search_path);
         Err("Opening file links in an editor is not available on this platform yet.".into())
     }
+}
+
+// A file association can execute the file. Always send it as a document to
+// the OS text editor, located independently of the workspace and PATH.
+#[cfg(windows)]
+fn system_notepad() -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    let mut directory = [0u16; 32768];
+    // SAFETY: the buffer has the advertised capacity in UTF-16 units.
+    let n = unsafe {
+        windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW(
+            directory.as_mut_ptr(),
+            directory.len() as u32,
+        )
+    } as usize;
+    if n == 0 || n >= directory.len() {
+        return None;
+    }
+    executable_file(&PathBuf::from(OsString::from_wide(&directory[..n])).join("notepad.exe"))
 }
 
 impl EditorLocations {
@@ -153,13 +172,22 @@ impl EditorLocations {
 
         if preference == EditorPreference::System {
             let Some(system_open) = &self.system_open else {
-                return Err("Opening files in the system text editor is not available on Windows yet. Choose VS Code or Cursor in Settings.".into());
+                return Err(
+                    "The system text editor is unavailable. Choose VS Code or Cursor in Settings."
+                        .into(),
+                );
             };
             if request.line.is_some() {
-                result.notice = Some("The system text editor was asked to open the file. macOS cannot pass it a line or column from this link.".into());
+                let platform = if cfg!(windows) { "Windows" } else { "macOS" };
+                result.notice = Some(format!(
+                    "The system text editor was asked to open the file. {platform} cannot pass it a line or column from this link."
+                ));
             }
             return Ok(EditorLaunch {
                 executable: system_open.clone(),
+                #[cfg(windows)]
+                args: vec![path.into_os_string()],
+                #[cfg(not(windows))]
                 args: vec!["-t".into(), "--".into(), path.into_os_string()],
                 editor_name: "the system text editor",
                 result,
@@ -1012,17 +1040,30 @@ mod windows_tests {
     }
 
     #[test]
-    fn the_system_text_editor_is_not_offered_on_windows_yet() {
+    fn system_opens_scripts_with_notepad_as_one_absolute_document_argument() {
         let fixture = Fixture::new();
-        fixture.file("workspace/existing.txt", "text");
-        let error = fixture
-            .prepare(EditorPreference::System, "existing.txt", None, None)
-            .err()
-            .unwrap();
-        assert_eq!(
-            error,
-            "Opening files in the system text editor is not available on Windows yet. Choose VS Code or Cursor in Settings."
-        );
+        fixture.file("workspace/run me & exit.cmd", "exit 1");
+        let target = fixture.workspace.join("run me & exit.cmd");
+        fixture.file("workspace/notepad.exe", "not the editor");
+        let launch =
+            EditorLocations::of_this_system(Some(fixture.workspace.clone().into_os_string()))
+                .unwrap()
+                .prepare(
+                    &fixture.workspace,
+                    EditorPreference::System,
+                    &EditorOpenRequest {
+                        session_id: "saved-session".into(),
+                        path: "run me & exit.cmd".into(),
+                        line: Some(3),
+                        column: None,
+                    },
+                )
+                .unwrap();
+        assert_eq!(launch.executable.file_name().unwrap(), "notepad.exe");
+        assert!(!launch.executable.starts_with(&fixture.workspace));
+        assert_eq!(launch.args, [target.into_os_string()]);
+        assert!(!launch.result.position_forwarded);
+        assert!(launch.result.notice.unwrap().contains("Windows"));
     }
 
     #[test]

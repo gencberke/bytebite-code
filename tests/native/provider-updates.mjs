@@ -5,7 +5,41 @@ import { dirname, join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { alive, chooseHarness, exists, jsonLines, until } from './codex-app.mjs'
 import { requestNativeQuit } from './app-quit.mjs'
-import { bringToFront } from './window-visibility.mjs'
+import { execFileSync } from 'node:child_process'
+import { bringToFront, hostWindow } from './window-visibility.mjs'
+
+const windows = process.platform === 'win32'
+
+// Use the production npm discovery path with an isolated CLI and no real registry or global installs.
+async function prepareNpm(app, prefix, control, { both, claudeManual }) {
+  const script = join(prefix, 'node_modules', 'npm', 'bin', 'npm-cli.js')
+  await mkdir(dirname(script), { recursive: true })
+  await copyFile(process.execPath, join(prefix, 'node.exe'))
+  await writeFile(script, "import('../../../control/installer.mjs')\n")
+  await writeFile(join(prefix, 'npm.cmd'), '@"%~dp0node.exe" "%~dp0node_modules\\npm\\bin\\npm-cli.js" %*\r\n')
+  async function install(root, name, pkg, peer) {
+    const relative = join('node_modules', pkg, 'bin', name + '.exe')
+    const exe = join(root, relative)
+    await mkdir(dirname(exe), { recursive: true })
+    await copyFile(peer, exe)
+    await writeFile(join(root, name + '.cmd'), '@"%~dp0\\' + relative + '" %*\r\n')
+    return exe
+  }
+  app.executable = await install(prefix, 'codex', '@openai/codex', app.scriptedExecutable)
+  app.environment = { ...app.environment, PATH: prefix, BYTEBITE_CODE_TEST_NPM: control }
+  if (!claudeManual && !both) return
+  const root = both ? prefix : join(prefix, 'manual')
+  const peer = join(dirname(app.binary), executableName('bytebite-code-scripted-claude'))
+  app.environment.BYTEBITE_CODE_CLAUDE_EXECUTABLE = await install(root, 'claude', '@anthropic-ai/claude-code', peer)
+  app.environment.BYTEBITE_CODE_CLAUDE_CONTROL_DIR = join(app.output, 'claude-peer')
+  app.environment.BYTEBITE_CODE_CLAUDE_SCENARIO = 'resume'
+  await mkdir(app.environment.BYTEBITE_CODE_CLAUDE_CONTROL_DIR)
+  if (both) return
+  // Deny file creation only on the disposable prefix itself, without inheritance.
+  const acl = (...args) => execFileSync(join(process.env.SystemRoot, 'System32', 'icacls.exe'), [root, ...args])
+  acl('/deny', '*S-1-1-0:(WD)')
+  return () => acl('/remove:d', '*S-1-1-0')
+}
 
 const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`
 const codex = { executable: 'codex', installed: '0.167.0', latest: '0.170.0' }
@@ -21,19 +55,20 @@ const modes = new WeakMap()
 
 async function prepare(app, { initial = 'fail', claudeManual = true, both = false } = {}) {
   await mkdir(app.output, { recursive: true })
-  const prefix = join(await realpath(app.output), 'test-brew')
+  const prefix = join(await realpath(app.output), windows ? 'test-npm' : 'test-brew')
   const control = join(prefix, 'control')
-  await mkdir(join(prefix, 'bin'), { recursive: true })
-  await mkdir(control)
+  await mkdir(control, { recursive: true })
   modes.set(app, control)
   await setMode(app, initial)
   const packages = {
     codex,
     ...(both ? { 'claude-code@latest': claude } : claudeManual ? { 'claude-code': claude } : {})
   }
-  await writeFile(join(control, 'casks.json'), JSON.stringify(packages))
+  await writeFile(join(control, 'releases.json'), JSON.stringify(packages))
   const installer = join(control, 'installer.mjs')
   await copyFile(new URL('./provider-update-installer.mjs', import.meta.url), installer)
+  if (windows) return prepareNpm(app, prefix, control, { both, claudeManual })
+  await mkdir(join(prefix, 'bin'))
   // The fixture's bin contains the only brew the selected executables can prove they belong to.
   await writeFile(
     join(prefix, 'bin', 'brew'),
@@ -79,11 +114,13 @@ async function prepare(app, { initial = 'fail', claudeManual = true, both = fals
 }
 
 const setMode = (app, mode) => writeFile(join(modes.get(app), 'mode'), mode)
-const brewCall = (app, task, cask) =>
+const installerCall = (app, task, cask) =>
   until(
     async () =>
-      (await jsonLines(join(modes.get(app), 'brew.jsonl'))).find((call) => call.task === task && call.cask === cask),
-    `scripted brew ${task} ${cask}`
+      (await jsonLines(join(modes.get(app), 'installer.jsonl'))).find(
+        (call) => call.task === task && call.cask === cask
+      ),
+    `scripted installer ${task} ${cask}`
   )
 const installedVersion = (app, pid) =>
   readFile(join(modes.get(app), 'codex-processes'), 'utf8').then(
@@ -158,7 +195,10 @@ export async function providerUpdates(app, capture) {
   await browser.keys('Escape')
   await openSettings(app)
   await checkState(app, true)
-  assert.match(await row(app, 'claude').getText(), /brew upgrade --cask claude-code/)
+  assert.match(
+    await row(app, 'claude').getText(),
+    windows ? /npm install -g --prefix .*@anthropic-ai\/claude-code@latest/ : /brew upgrade --cask claude-code/
+  )
   assert.equal(await row(app, 'claude').$('button=Update to 2.1.320').isExisting(), false)
   await capture('provider-updates-manual')
   await capture('provider-updates-all')
@@ -249,7 +289,9 @@ export async function providerUpdates(app, capture) {
   assert.equal(await installedVersion(app, next.pid), codex.latest)
   await settled(app, 1)
   assert.equal((await app.identity()).session, id)
-  const installerRuns = (await jsonLines(join(modes.get(app), 'brew.jsonl'))).filter((call) => call.task === 'upgrade')
+  const installerRuns = (await jsonLines(join(modes.get(app), 'installer.jsonl'))).filter(
+    (call) => call.task === 'upgrade'
+  )
   assert.deepEqual(
     installerRuns.map((call) => call.cask),
     ['codex', 'codex']
@@ -265,9 +307,15 @@ export async function providerUpdateQuit(app) {
   try {
     await openUpdate(app, 'Update available')
     await popover(app).$('button=Update all').click()
-    await brewCall(app, 'upgrade', 'codex')
+    await installerCall(app, 'upgrade', 'codex')
     await app.browser.keys('Escape')
-    pid = await requestNativeQuit(app.control, 'shortcut', until)
+    if (windows) {
+      const close = await hostWindow(app.control, 'close')
+      assert.equal(close.requested.close, true)
+      pid = close.pid
+    } else {
+      pid = await requestNativeQuit(app.control, 'shortcut', until)
+    }
     await setTimeout(350)
     assert.equal(alive(pid), true, 'Quit leaves the host running while the installer is blocked')
     assert.equal(await exists(join(modes.get(app), 'swapped')), false)
@@ -281,7 +329,9 @@ export async function providerUpdateQuit(app) {
   assert.equal(await readFile(join(modes.get(app), 'swapped'), 'utf8'), codex.latest)
   assert.equal(alive(pid), false)
   app.result.assertions.push(
-    'macOS Command-Q reaches the app menu, waits for the installer and exits after the update completes.'
+    windows
+      ? 'Windows close waits for the installer to complete before exiting.'
+      : 'macOS Command-Q reaches the app menu, waits for the installer and exits after the update completes.'
   )
 }
 
@@ -294,13 +344,13 @@ export async function providerUpdateOutdated(app, capture) {
   await popover(app).$('button[aria-label="Copy the Codex update command"]').waitForDisplayed()
   assert.match(await popover(app).getText(), /Update it with its installer:/)
   assert.equal(await exists(join(modes.get(app), 'swapped')), false)
-  assert.ok(await brewCall(app, 'upgrade', 'codex'))
+  assert.ok(await installerCall(app, 'upgrade', 'codex'))
   await capture('provider-updates-outdated')
   // ByteBite Code runs this installer, so a still-outdated update can be tried again (GEN-146).
   await popover(app).$('button=Try again').click()
   await until(
     async () =>
-      (await jsonLines(join(modes.get(app), 'brew.jsonl'))).filter((call) => call.task === 'upgrade').length === 2,
+      (await jsonLines(join(modes.get(app), 'installer.jsonl'))).filter((call) => call.task === 'upgrade').length === 2,
     'the second installer run'
   )
   await openUpdate(app, 'Codex still needs an update')
@@ -344,7 +394,7 @@ export async function providerUpdateOutdated(app, capture) {
 }
 
 export async function providerUpdateOffline(app, capture) {
-  await brewCall(app, 'info', 'codex')
+  await installerCall(app, 'info', 'codex')
   await openSettings(app)
   await checkState(app, true)
   await capture('provider-updates-checks')
@@ -391,7 +441,7 @@ export async function providerUpdateOffline(app, capture) {
   await notes().waitForDisplayed({ reverse: true })
   await closeSettings(app)
   await app.close()
-  await rm(join(modes.get(app), 'brew.jsonl'), { force: true })
+  await rm(join(modes.get(app), 'installer.jsonl'), { force: true })
   await app.open()
   await app.browser.$('button[aria-label="Settings"]').click()
   await app.browser.$('aside[aria-label="Settings pages"]').$('button=General').click()
@@ -412,7 +462,7 @@ export async function providerUpdateOffline(app, capture) {
   ])
     await until(async () => (await row(app, id).getText()).includes(provider.installed), `${id} installed version`)
   assert.equal(
-    (await jsonLines(join(modes.get(app), 'brew.jsonl'))).some((call) => call.task === 'info'),
+    (await jsonLines(join(modes.get(app), 'installer.jsonl'))).some((call) => call.task === 'info'),
     false
   )
   await closeSettings(app)
@@ -423,7 +473,7 @@ export async function providerUpdateOffline(app, capture) {
   assert.equal(await updateDot(app).isExisting(), false)
   assert.equal(await popover(app).$('button=Update all').isExisting(), false)
   await capture('provider-updates-unavailable')
-  const releases = join(modes.get(app), 'casks.json')
+  const releases = join(modes.get(app), 'releases.json')
   const available = await readFile(releases, 'utf8')
   await writeFile(
     releases,
@@ -444,7 +494,7 @@ export async function providerUpdateOffline(app, capture) {
   await until(() => refresh(app).isEnabled(), 'manual release check finished')
   assert.ok(await updateDot(app).isDisplayed())
   assert.ok(await popover(app).$('button=Update all').isEnabled())
-  const callsAfterRefresh = await jsonLines(join(modes.get(app), 'brew.jsonl'))
+  const callsAfterRefresh = await jsonLines(join(modes.get(app), 'installer.jsonl'))
   assert.equal(
     callsAfterRefresh.some((call) => call.task === 'upgrade'),
     false
@@ -454,7 +504,7 @@ export async function providerUpdateOffline(app, capture) {
   await app.browser.keys('Escape')
   await openSettings(app)
   await checkState(app, false)
-  // Re-enable checks against two writable casks, including the @latest Claude installation.
+  // Re-enable checks against two writable installations.
   await checks(app).click()
   await checkState(app, true)
   for (const [id, version] of [
@@ -474,7 +524,7 @@ export async function providerUpdateOffline(app, capture) {
     }
     return true
   }, 'both installations verified')
-  const calls = (await jsonLines(join(modes.get(app), 'brew.jsonl'))).filter((call) => call.task === 'upgrade')
+  const calls = (await jsonLines(join(modes.get(app), 'installer.jsonl'))).filter((call) => call.task === 'upgrade')
   assert.deepEqual(calls.map(({ cask }) => cask).sort(), ['claude-code@latest', 'codex'])
   await closeSettings(app)
   app.result.assertions.push(

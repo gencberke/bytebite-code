@@ -14,6 +14,8 @@ A first send requests a durable provider conversation on the instance's app-serv
 
 ## Runtime mode
 
+On Windows, the standalone app-server starts without the parent desktop session’s `CODEX_WINDOWS_REGISTERED_CORE` marker. Its sandbox cannot rely on the parent’s private provisioning service. This leaves the selected workspace and approval policy in force.
+
 D-23 established `workspace-write` / `on-request` as the default. The owner
 extended the selectable modes on 2026-11-16 (GEN-19): **Read only** maps to
 `read-only` / `on-request`, **Accept edits** to `workspace-write` / `on-request`,

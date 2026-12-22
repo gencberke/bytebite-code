@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { windowsProvider } from './windows-provider.mjs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -43,8 +44,9 @@ export async function runLiveAcceptance({ service, binary, run, only }) {
     await app.capture('working')
     app.result.streamedWorkObserved = true
     await app.terminal('completed')
+    const contents = await readFile(join(app.workspace, 'result.txt'), 'utf8')
     assert.equal(
-      await readFile(join(app.workspace, 'result.txt'), 'utf8'),
+      process.platform === 'win32' ? contents.replace(/\r\n$/, '\n') : contents,
       'BYTEBITE_CODE L1: BYTEBITE_CODE fixture 42\n'
     )
     assert.equal(await app.browser.$('[aria-label="Approval request"]').isExisting(), false)
@@ -336,7 +338,10 @@ export async function runLiveAcceptance({ service, binary, run, only }) {
       )
     },
     (app) => {
-      app.environment = { BYTEBITE_CODE_OPENCODE_EXECUTABLE: OPENCODE_EXECUTABLE }
+      app.environment = {
+        BYTEBITE_CODE_OPENCODE_EXECUTABLE:
+          process.platform === 'win32' ? windowsProvider('opencode') : OPENCODE_EXECUTABLE
+      }
     }
   )
   await scenario('L5-background-task', installedBackgroundTask)

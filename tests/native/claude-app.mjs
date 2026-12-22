@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { windowsProvider } from './windows-provider.mjs'
 import { executableName } from '../../scripts/toolchain.mjs'
 import { execFileSync } from 'node:child_process'
 import { chmod, copyFile, mkdir } from 'node:fs/promises'
@@ -24,7 +25,9 @@ export class ClaudeApp extends CodexApp {
       BYTEBITE_CODE_CODEX_SCENARIO: 'ordinary',
       BYTEBITE_CODE_CLAUDE_EXECUTABLE: wrapper,
       BYTEBITE_CODE_CLAUDE_TARGET: live
-        ? '/opt/homebrew/bin/claude'
+        ? process.platform === 'win32'
+          ? windowsProvider('claude')
+          : '/opt/homebrew/bin/claude'
         : join(dirname(binary), executableName('bytebite-code-scripted-claude')),
       BYTEBITE_CODE_CLAUDE_TRACE: join(this.trace, 'claude.jsonl'),
       BYTEBITE_CODE_CLAUDE_CONTROL_DIR: this.control,

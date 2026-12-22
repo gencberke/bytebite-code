@@ -3,6 +3,7 @@
 // alone in the same native webview at the same viewport; both are saved in light and dark and
 // joined into side-by-side pairs for the owner. Captures are evidence, not acceptance.
 import assert from 'node:assert/strict'
+import { executableName } from '../../scripts/toolchain.mjs'
 import { copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -802,7 +803,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     },
     async (app) => {
       app.discoveryRoot = join(app.control, 'discovery')
-      app.executable = join(app.discoveryRoot, 'home', '.local', 'bin', 'codex')
+      app.executable = join(app.discoveryRoot, 'home', '.local', 'bin', executableName('codex'))
     }
   )
 
@@ -1899,7 +1900,7 @@ const updatePairStates = [
   ['all', 'settings/provider-management', 'updateAll', 'providerUpdateAll'],
   ['manual', 'settings/provider-management', 'manualUpdate', 'claudeUpdateRow'],
   ['settings-failed', 'settings/provider-management', 'updateFailed', 'providerRow'],
-  ['checks', 'settings/provider-management', 'updateChecks', 'checksSwitch'],
+  ['checks', 'settings/provider-management', 'ready', 'checksSwitch'],
   ['composer', 'composer/composer', 'providerUpdating', 'root', 'dock']
 ]
 function providerUpdateComparison(states) {

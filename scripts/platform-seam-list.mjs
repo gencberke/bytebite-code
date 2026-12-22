@@ -107,10 +107,15 @@ export const SEAMS = [
     files: ['apps/desktop/src-tauri/src/notifications.rs', 'apps/desktop/src-tauri/src/notifications/windows.rs']
   },
   { seam: 'Exact clipboard text', files: ['apps/desktop/src-tauri/src/clipboard.rs'] },
+  { seam: 'Standalone Codex process environment', files: ['crates/bytebite-code-codex/src/runtime.rs'] },
   { seam: 'Keep awake', files: ['apps/desktop/src-tauri/src/keep_awake.rs'] },
   {
     seam: 'Window: frame, material, close and quit, single instance',
-    files: ['apps/desktop/src-tauri/src/window_appearance.rs', 'apps/desktop/src-tauri/src/window_close.rs']
+    files: [
+      'apps/desktop/src-tauri/src/window_appearance.rs',
+      'apps/desktop/src-tauri/src/window_appearance/frame.rs',
+      'apps/desktop/src-tauri/src/window_close.rs'
+    ]
   },
   {
     seam: 'Test drivers',

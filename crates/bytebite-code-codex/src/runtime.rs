@@ -41,7 +41,7 @@ impl Runtime {
         let sandbox_config = format!("sandbox_mode=\"{sandbox}\"");
         let approval_config = format!("approval_policy=\"{approval}\"");
         let mut communication = Communication::new(registry.as_deref(), Agent::Codex);
-        let (job, input, output) = Job::spawn(
+        let (job, input, output) = Job::spawn_with_policy(
             executable,
             workspace,
             &[
@@ -56,6 +56,13 @@ impl Runtime {
             ],
             registry,
             home_environment,
+            // A parent Codex desktop session's registered core needs its private
+            // provisioning service. This standalone CLI owns its own sandbox.
+            crate::runtime_job::ProcessPolicy {
+                #[cfg(windows)]
+                withheld_environment: Some(|key| key == "CODEX_WINDOWS_REGISTERED_CORE"),
+                ..Default::default()
+            },
         )
         .await
         .inspect_err(|_| communication.record(Event::LaunchFailed))?;

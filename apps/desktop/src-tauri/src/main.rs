@@ -643,9 +643,9 @@ fn main() {
     let startup_errors = Arc::new(OnceLock::<ErrorLog>::new());
     let setup_errors = startup_errors.clone();
     let context = acceptance::configure_context(tauri::generate_context!());
-    // Defer the first visible frame until AppKit has restored its bounds.
+    // Restore the native frame before showing the main window.
     // A deliberately hidden acceptance window stays hidden.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     let (context, show_main) = {
         let mut context = context;
         let show = context
@@ -674,6 +674,12 @@ fn main() {
         .manage(window_close::Lifetime::default())
         .on_window_event(|window, event| {
             attachment_commands::on_window_event(window, event);
+            #[cfg(windows)]
+            if window.label() == "main"
+                && matches!(event, tauri::WindowEvent::CloseRequested { .. })
+            {
+                window_appearance::save_frame(window.app_handle());
+            }
             window_close::on_window_event(window, event);
             notifications::on_window_event(window, event);
             if matches!(event, tauri::WindowEvent::Focused(true))
@@ -694,6 +700,10 @@ fn main() {
                 .and_then(|path| ErrorLog::start(path).ok());
             if let Some(log) = &errors {
                 let _ = setup_errors.set(log.clone());
+            }
+            #[cfg(windows)]
+            if let Ok(folder) = &directory {
+                app.manage(window_appearance::FrameStore::new(folder));
             }
             let engine = match directory {
                 Ok(directory) => Engine::open_with_managed_workspaces_and_errors(
@@ -720,7 +730,7 @@ fn main() {
                 app.handle().clone(),
             ));
             if let Some(window) = app.get_webview_window("main") {
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", windows))]
                 if show_main {
                     window_appearance::show_restored(&window)?;
                 }
@@ -832,6 +842,8 @@ fn main() {
             }
             api.prevent_exit();
             if step == window_close::ExitStep::Start {
+                #[cfg(windows)]
+                window_appearance::save_frame(app);
                 let app = app.clone();
                 // No sleep assertion outlives the app (Keep awake, GEN-44).
                 if let Some(keep_awake) = app.try_state::<keep_awake::KeepAwakeHost>() {

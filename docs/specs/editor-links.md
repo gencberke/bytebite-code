@@ -47,8 +47,10 @@ its start, and a positioned reference forwards its column when present.
 - System sends the file to the macOS default text editor through the system
   text-open action. This sends scripts as documents. A line or column request
   produces an explanation that macOS opens the file without positioning it.
-- On Windows, System is not available yet and asks the user to choose VS Code
-  or Cursor. Named editors resolve from `%LOCALAPPDATA%\Programs` or
+- On Windows, System opens the file as a document in Notepad from the Windows
+  system directory. File associations and PATH do not select the System editor.
+  It reports the same positioning limitation. If Notepad is missing, the user
+  can select VS Code or Cursor. Named editors resolve from `%LOCALAPPDATA%\Programs` or
   `%ProgramFiles%` (`Microsoft VS Code\Code.exe`, `cursor\Cursor.exe`), then
   from a safe PATH entry holding the editor's executable or its `.cmd`
   launcher, which is read, never run, for the executable it starts. A drive's

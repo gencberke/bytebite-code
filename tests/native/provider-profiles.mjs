@@ -113,7 +113,7 @@ export async function providerProfiles(app, capture) {
   const home = join(app.output, 'provider-work')
   await mkdir(home, { recursive: true })
   await openProviders(app)
-  const editor = await pickProvider(app, 'Codex')
+  let editor = await pickProvider(app, 'Codex')
   await editor.$('[aria-label="Account name"]').waitForDisplayed()
   await capture('profile-add')
   await editor.$('[aria-label="Account name"]').setValue('Work')
@@ -141,6 +141,8 @@ export async function providerProfiles(app, capture) {
 
   await openProviders(app)
   await rowAction(app, 'Work', 'Edit')
+  editor = dialog(app)
+  await editor.waitForDisplayed()
   assert.equal(await editor.$('[aria-label="Account provider"]').isEnabled(), false)
   assert.equal(await editor.$('[aria-label="Configuration directory"]').isEnabled(), false)
   assert.equal(await editor.$('[aria-label="Provider executable path"]').isEnabled(), true)

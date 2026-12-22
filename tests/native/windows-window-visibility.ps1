@@ -3,7 +3,7 @@
 # minimizing the one acceptance window backgrounds the WebView2 controller.
 param(
   [Parameter(Mandatory = $true)][int]$HostPid,
-  [Parameter(Mandatory = $true)][ValidateSet('state', 'close', 'hide', 'restore')][string]$Mode
+  [Parameter(Mandatory = $true)][ValidateSet('state', 'close', 'hide', 'restore', 'maximize')][string]$Mode
 )
 $ErrorActionPreference = 'Stop'
 
@@ -19,6 +19,7 @@ public delegate bool EnumWindowsProc(System.IntPtr hwnd, System.IntPtr lParam);
 [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern int GetClassName(System.IntPtr hwnd, System.Text.StringBuilder name, int size);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr hwnd);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr hwnd);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsZoomed(System.IntPtr hwnd);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool CloseDesktop(System.IntPtr desktop);
@@ -73,6 +74,7 @@ if ($Mode -ne 'state') {
   if ($owner -ne $HostPid) { throw "Acceptance window changed owner" }
   switch ($Mode) {
     'close' { $report.requested = @{ close = $user32::PostMessage($shown[0], 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) } }
+    'maximize' { $report.requested = @{ maximize = $user32::ShowWindowAsync($shown[0], 3) } }
     'hide' { $report.requested = @{ minimize = $user32::ShowWindowAsync($shown[0], 6) } }
     'restore' {
       $report.requested = @{ restore = $user32::ShowWindowAsync($shown[0], 9) }
@@ -83,6 +85,7 @@ if ($Mode -ne 'state') {
 $foreground = $user32::GetForegroundWindow()
 $report.running = $true
 $report.hidden = $shown.Count -eq 0
+$report.maximized = @($shown | Where-Object { $user32::IsZoomed($_) }).Count -gt 0
 $report.minimized = @($shown | Where-Object { $user32::IsIconic($_) }).Count -gt 0
 $report.active = $windows -contains $foreground
 $report.windows = $shown.Count

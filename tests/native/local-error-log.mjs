@@ -35,7 +35,7 @@ export async function localErrorLog(app, capture, settle) {
   await open()
   await contents().waitForDisplayed()
   assert.equal(await contents().getText(), 'No errors recorded.')
-  assert.match(await view().getText(), /diagnostics\/errors\.jsonl/)
+  assert.match(await view().getText(), /diagnostics[\\/]errors\.jsonl/)
   await capture('local-log-empty')
   await close()
 
@@ -77,11 +77,13 @@ export async function localErrorLog(app, capture, settle) {
 
   // Redirect only the disposable active file to provoke a real host read error.
   const saved = `${file}.acceptance`
-  const unrelated = join(app.dataDir, 'unrelated.txt')
+  const unrelated = join(process.platform === 'win32' ? app.workspace : app.dataDir, 'unrelated.txt')
   await writeFile(unrelated, 'private unrelated fixture', { mode: 0o600 })
   await rename(file, saved)
   try {
-    await symlink(unrelated, file)
+    // Windows can create directory junctions without symlink privileges.
+    if (process.platform === 'win32') await symlink(app.workspace, file, 'junction')
+    else await symlink(unrelated, file)
     await open()
     const retry = browser.$('button=Retry reading log')
     await retry.waitForDisplayed()

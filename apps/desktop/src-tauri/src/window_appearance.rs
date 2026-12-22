@@ -11,6 +11,11 @@ use tauri::window::{Effect, EffectState};
 use tauri::{Theme, WebviewWindow};
 use tokio::sync::broadcast::error::RecvError;
 
+#[cfg(windows)]
+mod frame;
+#[cfg(windows)]
+pub use frame::{FrameStore, save_frame, show_restored};
+
 /// Minimizing the HWND alone leaves WebView2 drawing and reporting a
 /// visible document. Hide the controller on a zero-sized client area and
 /// show it again on restoration. Ordinary resizes keep the current state.

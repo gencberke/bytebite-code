@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { executableName } from '../../scripts/toolchain.mjs'
-import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { addProfile, closeProviders, openProviders, providerRow } from './provider-profiles.mjs'
 import { until } from './codex-app.mjs'
 
-const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`
+const checkExecutable = (app) => join(app.output, executableName('claude-check-fixture'))
 const claudeHome = (app) => join(app.output, 'claude-check-profile')
 const authFailure = (app) => join(app.output, 'claude-auth-failure')
 const authJournal = (app) => join(app.output, 'claude-auth-checks')
@@ -13,31 +13,12 @@ const authJournal = (app) => join(app.output, 'claude-auth-checks')
 export async function prepareProviderChecks(app) {
   await mkdir(join(app.output, 'claude-peer'), { recursive: true })
   await mkdir(claudeHome(app), { recursive: true })
-  const home = await realpath(claudeHome(app))
-  const target = join(dirname(app.binary), executableName('bytebite-code-scripted-claude'))
-  const executable = join(app.output, 'claude-check-fixture')
-  // The named profile alone observes the controlled signed-out auth result.
-  await writeFile(
-    executable,
-    `#!/bin/sh
-# Adding an account also starts auth login. Only auth status is a readiness check.
-if [ "$1" = auth ] && [ "$2" = login ]; then
-  exit 1
-fi
-if [ "$1" = auth ] && [ "$2" = status ]; then
-  printf '%s\\n' "\${CLAUDE_CONFIG_DIR-}" >> ${quote(authJournal(app))}
-  if [ "\${CLAUDE_CONFIG_DIR-}" = ${quote(home)} ] && [ -f ${quote(authFailure(app))} ]; then
-    printf '%s\\n' '{"loggedIn":false,"authMethod":"none","apiProvider":"firstParty"}'
-    exit 0
-  fi
-fi
-exec ${quote(target)} "$@"
-`,
-    { mode: 0o755 }
-  )
+  const executable = checkExecutable(app)
+  await copyFile(join(dirname(app.binary), executableName('bytebite-code-scripted-claude')), executable)
   app.environment = {
     ...app.environment,
     BYTEBITE_CODE_CLAUDE_EXECUTABLE: executable,
+    BYTEBITE_CODE_TEST_CLAUDE_CHECKS: await realpath(app.output),
     BYTEBITE_CODE_CLAUDE_CONTROL_DIR: join(app.output, 'claude-peer'),
     BYTEBITE_CODE_CLAUDE_SCENARIO: 'resume'
   }
@@ -45,7 +26,8 @@ exec ${quote(target)} "$@"
 
 async function checksForNamedClaude(app) {
   const home = await realpath(claudeHome(app))
-  return (await readFile(authJournal(app), 'utf8')).split('\n').filter((line) => line === home).length
+  return (await readFile(authJournal(app), 'utf8')).split('\n').filter((line) => line && JSON.parse(line) === home)
+    .length
 }
 
 export async function providerChecks(app, capture) {
@@ -53,7 +35,7 @@ export async function providerChecks(app, capture) {
   await providerRow(app, 'Codex', 'ready')
   await providerRow(app, 'Claude', 'ready')
   // Only the scripted peer moves. No browser, package manager or real provider is launched.
-  const executable = join(app.output, 'claude-check-fixture')
+  const executable = checkExecutable(app)
   const hidden = `${executable}-hidden`
   await rename(executable, hidden)
   try {

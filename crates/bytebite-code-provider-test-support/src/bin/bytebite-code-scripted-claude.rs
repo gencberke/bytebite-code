@@ -2571,8 +2571,29 @@ fn run() -> Result<(), String> {
             });
             append_journal(&PathBuf::from(dir).join("version-probes.jsonl"), &probe)?;
         }
-        println!("2.1.311 (Claude Code)");
+        let version = env::var_os("BYTEBITE_CODE_TEST_NPM")
+            .and_then(|dir| std::fs::read_to_string(PathBuf::from(dir).join("swapped-claude")).ok())
+            .unwrap_or_else(|| "2.1.311".into());
+        println!("{version} (Claude Code)");
         return Ok(());
+    }
+    if let Some(control) = env::var_os("BYTEBITE_CODE_TEST_CLAUDE_CHECKS").map(PathBuf::from) {
+        if args.starts_with(&["auth".into(), "login".into()]) {
+            return Err("Scripted login is unavailable".into());
+        }
+        if args == ["auth", "status", "--json"]
+            && let Some(home) = env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from)
+            && home == control.join("claude-check-profile")
+        {
+            append_journal(&control.join("claude-auth-checks"), &json!(home))?;
+            if control.join("claude-auth-failure").exists() {
+                println!(
+                    "{}",
+                    json!({"loggedIn":false,"authMethod":"none","apiProvider":"firstParty"})
+                );
+                return Ok(());
+            }
+        }
     }
     if args == ["auth", "status", "--json"] {
         // A status in a shape this app does not know, without `loggedIn`.
@@ -2592,6 +2613,12 @@ fn run() -> Result<(), String> {
             return Err("scripted authentication failure".into());
         }
         return Ok(());
+    }
+    if let Some(control) = env::var_os("BYTEBITE_CODE_TEST_NPM") {
+        append_journal(
+            &PathBuf::from(control).join("claude-code-processes"),
+            &json!(std::process::id()),
+        )?;
     }
     let directory = env::var_os("BYTEBITE_CODE_CLAUDE_CONTROL_DIR")
         .map(PathBuf::from)

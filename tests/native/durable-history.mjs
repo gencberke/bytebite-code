@@ -813,7 +813,10 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     )
     await app.terminal('completed')
     const contents = await readFile(join(app.workspace, 'history-result.txt'), 'utf8')
-    assert.equal(contents, 'BYTEBITE_CODE H6: BYTEBITE_CODE fixture 42\n')
+    assert.equal(
+      process.platform === 'win32' ? contents.replace(/\r\n$/, '\n') : contents,
+      'BYTEBITE_CODE H6: BYTEBITE_CODE fixture 42\n'
+    )
     const identity = await app.identity()
     const text = await app.text()
     const saved = await saveStore(app, 'completed-live-store')
