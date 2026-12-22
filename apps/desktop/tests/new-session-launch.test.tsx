@@ -168,6 +168,20 @@ test('New session names its Project in the headline, keeps provider actions in t
     )
     assert.equal(heading.textContent, 'What should we work on in Terminal?')
     assert.equal(projectPicker.title, project.root)
+    const saveDefault = [...launch.querySelectorAll('button')].find((b) => b.textContent === 'Set as project default')
+    assert.ok(saveDefault)
+    await React.act(async () => saveDefault.click())
+    assert.match(launch.textContent ?? '', /Clear project default/)
+    const noProject = container.querySelector<HTMLButtonElement>('[aria-label="New session without a project"]')!
+    await React.act(async () => noProject.click())
+    await flush()
+    assert.equal(projectPicker.textContent, 'without a project')
+    await React.act(async () => app.controller.openDraft())
+    await flush()
+    assert.equal(projectPicker.title, project.root)
+    assert.ok(
+      engine.dispatched.some((c) => c.kind === 'configure' && c.projectId === project.id && c.model === 'model-a')
+    )
 
     await React.act(async () => projectPicker.click())
     await flush()
@@ -218,6 +232,18 @@ test('New session names its Project in the headline, keeps provider actions in t
     })
     await flush()
     assert.match(launch.textContent ?? '', /Claude is unavailable.*Please sign in to Claude\./s)
+    const restart = new ScriptedEngine()
+    restart.snapshot.projects = [project]
+    restart.snapshot.draft = { ...restart.snapshot.draft!, workspace: '' }
+    const reopened = await openRealController(restart)
+    try {
+      await flush()
+      assert.ok(
+        restart.dispatched.some((c) => c.kind === 'configure' && c.projectId === project.id && c.model === 'model-a')
+      )
+    } finally {
+      reopened.close()
+    }
   } finally {
     await React.act(async () => root.unmount())
     app.close()

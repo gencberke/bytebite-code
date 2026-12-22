@@ -11,6 +11,7 @@ mod appearance;
 mod branches;
 mod compaction;
 mod editor;
+mod external_sessions;
 mod history;
 mod keep_awake;
 mod limit_recovery;
@@ -30,6 +31,7 @@ pub use appearance::*;
 pub use branches::*;
 pub use compaction::*;
 pub use editor::*;
+pub use external_sessions::*;
 pub use history::*;
 pub use keep_awake::*;
 pub use limit_recovery::*;
@@ -568,6 +570,9 @@ pub struct SteerReceipt {
 pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub external_origin: Option<ExternalOrigin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub provider_config_home: Option<std::path::PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -707,6 +712,7 @@ impl Session {
     pub fn summary(&self) -> SessionSummary {
         let turn = self.turns.last().expect("Session has a Turn");
         SessionSummary {
+            external_origin: None,
             provider_config_home: self.provider_config_home.clone(),
             next_model_selection: self.next_model_selection.clone(),
             steerable_turn_id: None,
@@ -2108,6 +2114,9 @@ pub fn typescript() -> String {
         ArchivedSession::decl(&config),
         ArchivedSessionQuery::decl(&config),
         ArchivedSessionPage::decl(&config),
+        ExternalOrigin::decl(&config),
+        ExternalSession::decl(&config),
+        ExternalSessions::decl(&config),
         SessionSearchQuery::decl(&config),
         SearchRange::decl(&config),
         SessionTitleMatch::decl(&config),

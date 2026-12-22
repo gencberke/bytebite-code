@@ -91,6 +91,7 @@ impl Fixture {
             effort: Some("medium".into()),
         };
         let launch = RuntimeLaunch {
+            reviewed_transcript: None,
             provider_instance: "antigravity".into(),
             generation: RuntimeGeneration::next(),
             model_selection: model_selection.clone(),
@@ -134,6 +135,7 @@ impl Fixture {
             effort: Some("medium".into()),
         };
         let launch = RuntimeLaunch {
+            reviewed_transcript: None,
             provider_instance: "antigravity".into(),
             generation: RuntimeGeneration::next(),
             model_selection: model_selection.clone(),

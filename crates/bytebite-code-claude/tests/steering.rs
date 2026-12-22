@@ -85,6 +85,7 @@ impl Fixture {
         let (events, mut received) = mpsc::unbounded_channel();
         let (commands, mut controls) = mpsc::unbounded_channel();
         let launch = RuntimeLaunch {
+            reviewed_transcript: None,
             provider_instance: "claude".into(),
             generation: RuntimeGeneration::next(),
             workspace: self.root.join("workspace"),

@@ -65,6 +65,10 @@ export interface SessionConnection {
 
 /** Existing domain contracts cross this seam; native transport and setup stay behind it. */
 export interface SessionSource {
+  readonly externalSessions?: {
+    preview(projectId: string, instance: string): Promise<import('../generated/contracts').ExternalSessions>
+    importSession(projectId: string, instance: string, revision: string): Promise<string>
+  }
   readonly backgroundTasks?: BackgroundTasksSource
   readonly historyReader: HistoryReader
   readonly sessionSearch?: import('./session-search-source').SessionSearchSource

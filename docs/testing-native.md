@@ -205,6 +205,13 @@ allowlisted title model and effort, the synthetic title response, and the
 visible saved result. The cases use a disposable workspace and store and never
 run as part of the deterministic suite.
 
+## External sessions
+
+`pnpm test:native --ui-parity --case external-sessions` uses a disposable
+Codex home and scripted CLI. It covers the last Project and default after
+restart, projectless launch, import review, the CLI resume command, Tab
+indentation and editing an interrupted follow-up.
+
 ## Window commands
 
 `pnpm test:native --ui-parity --case window-commands` drives the window from

@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict'
+import { mkdir, realpath, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { until } from './codex-app.mjs'
+
+const id = '4f607aed-bc67-4768-86b7-b598d6ed1cd6'
+export async function prepareImport(app) {
+  app.managedWorkspace = true
+  const home = join(app.output, 'codex')
+  const project = join(app.output, 'ledger-api')
+  const day = join(home, 'sessions', '2026', '12', '11')
+  await mkdir(day, { recursive: true })
+  await mkdir(project, { recursive: true })
+  await mkdir(app.control, { recursive: true })
+  const source = join(day, 'rollout-' + id + '.jsonl')
+  const records = [
+    { type: 'session_meta', payload: { id, cwd: await realpath(project) } },
+    { type: 'event_msg', payload: { type: 'user_message', message: 'Review existing code' } },
+    {
+      type: 'response_item',
+      payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Existing reply' }] }
+    },
+    { type: 'event_msg', payload: { type: 'task_complete' } }
+  ]
+  await writeFile(source, records.map((record) => JSON.stringify(record)).join('\n'))
+  await writeFile(join(app.control, 'conversation-' + id), '')
+  await writeFile(join(app.control, 'resume-path'), await realpath(source))
+  app.environment = { CODEX_HOME: home }
+}
+
+export async function externalSessions(app, { shot }) {
+  await app.setup()
+  await app.seedProject(join(app.output, 'ledger-api'))
+  await app.chooseProject('ledger-api')
+  const button = (label) => app.browser.$('button=' + label)
+  await button('Set as project default').click()
+  await button('Clear project default').waitForDisplayed()
+  await app.browser.$('button[aria-label="New session without a project"]').click()
+  const project = () => app.browser.$('[data-slot="headline-project"]').getText()
+  await until(async () => (await project()) === 'without a project', 'Recents opens without a project')
+  await app.close()
+  await app.open()
+  await app.setup()
+  await until(async () => (await project()) === 'ledger-api', 'last Project restored')
+  await button('Clear project default').waitForDisplayed()
+  await shot(app, 'new-session')
+  await button('Import session').click()
+  const dialog = () => app.browser.$('[role="dialog"]')
+  const choice = dialog().$('[role="checkbox"]')
+  await choice.waitForDisplayed()
+  assert.equal(await choice.getAttribute('aria-checked'), 'false')
+  await choice.click()
+  await shot(app, 'review', { keepFocus: true })
+  await button('Preview import').click()
+  await dialog().$('button=Import session').click()
+  await until(async () => (await app.browser.$('body').getText()).includes('Existing reply'), 'imported reply')
+  await app.browser.$('button[aria-label="Session details"]').click()
+  await button('Copy resume command').waitForDisplayed()
+  assert.ok((await dialog().getText()).includes('codex resume ' + id))
+  await shot(app, 'export', { keepFocus: true })
+  await app.browser.keys('Escape')
+  const field = () => app.browser.$('textarea[aria-label="Message"]')
+  await field().click()
+  await app.browser.keys('Tab')
+  assert.equal(await field().getValue(), '    ')
+  await field().clearValue()
+  await app.send('Continue reviewing')
+  await until(async () => (await app.text()).includes('Codex peer is working.'), 'streamed follow-up')
+  await app.browser.$('button[aria-label="Stop the agent"]').click()
+  await app.gate('interrupt-terminal')
+  await app.browser.$('[data-turn-status="interrupted"]').waitForDisplayed()
+  await button('Edit stopped message').click()
+  assert.equal(await field().getValue(), 'Continue reviewing')
+  await shot(app, 'edit-stopped')
+  app.result.assertions.push(
+    'Restored the Project and default after relaunch, imported an unselected local Codex conversation, showed its resume command and edited a stopped follow-up.'
+  )
+}

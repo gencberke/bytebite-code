@@ -329,6 +329,7 @@ impl Engine {
             replayed: false,
         };
         let mut summary = SessionSummary {
+            external_origin: None,
             provider_config_home: plan.home.clone(),
             next_model_selection: None,
             steerable_turn_id: None,

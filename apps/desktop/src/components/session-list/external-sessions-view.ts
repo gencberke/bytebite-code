@@ -7,6 +7,7 @@ export type ExternalConversation = {
   /** Number of eligible messages in the source, including messages omitted from import. */
   messageCount: number
   omittedCount?: number
+  readOnly?: boolean
   availability: 'available' | 'duplicate' | 'changed'
 }
 
@@ -17,6 +18,7 @@ export type ExternalSessionsView = {
   history:
     | { kind: 'recent'; conversations: readonly ExternalConversation[]; skippedCount?: number }
     | { kind: 'empty' }
+    | { kind: 'loading' }
     | { kind: 'unavailable'; reason: string }
 }
 

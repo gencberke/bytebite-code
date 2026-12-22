@@ -658,6 +658,12 @@ export type ArchivedSessionPage = { sessions: Array<ArchivedSession>,
  */
 nextCursor: string | null, };
 
+export type ExternalOrigin = { conversationId: string, revision: string, resumable: boolean, };
+
+export type ExternalSession = { conversationId: string, title: string, modifiedMs: number, messages: number, omitted: number, revision: string, resumable: boolean, };
+
+export type ExternalSessions = { entries: Array<ExternalSession>, skipped: number, duplicates: number, partial: boolean, };
+
 export type SessionSearchQuery = { query: string,
 /**
  * The Session shown in this window, omitted only from Recent.
@@ -726,7 +732,7 @@ itemId: string, requests: number,
  */
 questions: number, };
 
-export type SessionSummary = { providerConfigHome?: string, nextModelSelection?: ModelSelection, steerableTurnId?: string,
+export type SessionSummary = { externalOrigin?: ExternalOrigin, providerConfigHome?: string, nextModelSelection?: ModelSelection, steerableTurnId?: string,
 /**
  * The active runtime lacks steering even though the adapter supports it.
  */

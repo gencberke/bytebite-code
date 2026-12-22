@@ -100,6 +100,7 @@ impl Fixture {
             effort: Some("medium".into()),
         };
         let launch = RuntimeLaunch {
+            reviewed_transcript: None,
             provider_instance: "claude".into(),
             generation: RuntimeGeneration::next(),
             model_selection: model_selection.clone(),
@@ -148,6 +149,7 @@ impl Fixture {
             effort: Some("medium".into()),
         };
         let launch = RuntimeLaunch {
+            reviewed_transcript: None,
             provider_instance: "claude".into(),
             generation: RuntimeGeneration::next(),
             model_selection: model_selection.clone(),
@@ -525,6 +527,7 @@ async fn unsupported_effort_is_rejected_before_user_message() {
         effort: Some("unavailable".into()),
     };
     let launch = RuntimeLaunch {
+        reviewed_transcript: None,
         provider_instance: "claude".into(),
         generation: RuntimeGeneration::next(),
         model_selection: model_selection.clone(),
@@ -645,6 +648,7 @@ async fn newer_version_starts_without_confirmation() {
         effort: Some("medium".into()),
     };
     let launch = RuntimeLaunch {
+        reviewed_transcript: None,
         provider_instance: "claude".into(),
         generation: RuntimeGeneration::next(),
         model_selection: model_selection.clone(),
@@ -1360,6 +1364,7 @@ async fn a_cleanup_failure_joins_the_first_turn_error() {
         effort: Some("medium".into()),
     };
     let launch = RuntimeLaunch {
+        reviewed_transcript: None,
         provider_instance: "claude".into(),
         generation: RuntimeGeneration::next(),
         model_selection: model_selection.clone(),
@@ -1771,6 +1776,7 @@ async fn drains_frames_outside_a_turn_and_reports_idle_exit() {
             effort: Some("medium".into()),
         };
         let launch = RuntimeLaunch {
+            reviewed_transcript: None,
             provider_instance: "claude".into(),
             generation: RuntimeGeneration::next(),
             workspace: root.join("workspace"),
@@ -1864,6 +1870,7 @@ async fn first_settings_turn<'a>(
 ) -> Box<dyn ProviderRuntime + 'a> {
     let request = settings_turn("scripted-model", "medium", "manual");
     let launch = RuntimeLaunch {
+        reviewed_transcript: None,
         provider_instance: "claude".into(),
         generation: RuntimeGeneration::next(),
         workspace: fixture.root.join("workspace"),

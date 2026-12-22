@@ -141,6 +141,19 @@ impl Engine {
         // retry opens the provider conversation afresh (GEN-74).
         let reference = match &session.detail.provider_conversation_reference {
             Some(reference) => Some(reference.clone()),
+            None if matches!(kind, FollowUp::UserMessage)
+                && session
+                    .summary
+                    .external_origin
+                    .as_ref()
+                    .is_some_and(|origin| origin.resumable) =>
+            {
+                session
+                    .summary
+                    .external_origin
+                    .as_ref()
+                    .map(|origin| origin.conversation_id.clone())
+            }
             None if Self::not_created(&session.summary).is_some() => None,
             None => {
                 receipt.error = Some("This session cannot be continued because its provider conversation was not confirmed. Start a new session.".into());
@@ -183,6 +196,13 @@ impl Engine {
             .next_model_selection
             .as_ref()
             .unwrap_or(&previous.model_selection);
+        if session.summary.external_origin.is_some()
+            && provider_checks::session_catalog(state, &session.summary)
+                .is_none_or(|(availability, _)| !selection.matches_catalog(&availability.models))
+        {
+            receipt.error = Some("Choose an available model before continuing this import".into());
+            return None;
+        }
         if session.summary.next_model_selection.is_some()
             && provider_checks::session_catalog(state, &session.summary)
                 .is_some_and(|(availability, _)| !selection.matches_catalog(&availability.models))

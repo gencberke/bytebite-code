@@ -948,6 +948,9 @@ async fn serve() {
                             notify("thread/settings/updated",json!({"threadId":thread,"threadSettings":{"collaborationMode":{"mode":"default","settings":{"model":p["model"],"reasoning_effort":p["config"]["model_reasoning_effort"]}},"model":p["model"],"effort":p["config"]["model_reasoning_effort"],"cwd":workspace,"approvalPolicy":approval,"approvalsReviewer":"user","sandboxPolicy":sandbox_wire}})).await;
                         }
                         let mut response=json!({"id":id,"result":{"thread":{"id":thread,"sessionId":thread,"cliVersion":"0.167.0","createdAt":0,"updatedAt":0,"cwd":workspace,"ephemeral":false,"modelProvider":"openai","preview":"","projectId":null,"source":"appServer","status":{"type":"idle"},"turns":[]},"modelProvider":"openai","model":resumed_model,"cwd":workspace,"approvalPolicy":p["approvalPolicy"],"approvalsReviewer":"user","sandbox":if network {json!({"type":"workspaceWrite","networkAccess":true,"writableRoots":[]})} else {thread_sandbox.clone()}}});
+                        if let Ok(path)=std::fs::read_to_string(dir.join("resume-path")) {
+                            response["result"]["thread"]["path"]=json!(path);
+                        }
                         if scenario.starts_with("modes-resume-") && scenario != "modes-resume-absent" && scenario != "modes-resume-stale" {
                             let mode = if scenario == "modes-resume-match" || scenario == "modes-resume-effort-conflict" {"default"} else {"plan"};
                             response["result"]["collaborationMode"]=json!({"mode":mode,"settings":{"model":p["model"],"reasoning_effort":p["config"]["model_reasoning_effort"]}});

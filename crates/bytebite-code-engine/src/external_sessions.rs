@@ -1,4 +1,4 @@
-//! Read-only Project-scoped import preview. The adapter, not the renderer,
+//! Project-scoped import review and admission. The adapter, not the renderer,
 //! determines where to look and how to decode one provider's history.
 mod discovery;
 
@@ -21,21 +21,16 @@ const MAX_FILES: usize = 100;
 const READ_LIMIT: u64 = 4 * 1024 * 1024 * 1024;
 const HEADER_LIMIT: u64 = 1024 * 1024;
 
-/// Local summaries only. No filesystem paths or transcript bodies are returned.
-#[derive(Default)]
-pub struct ExternalSessions {
-    pub entries: Vec<ExternalSession>,
-    pub skipped: usize,
-    pub duplicates: usize,
-    pub partial: bool,
-}
+use bytebite_code_contracts::{CommandReceipt, ExternalOrigin, ExternalSession, ExternalSessions};
+use bytebite_code_provider::external_history::ExternalHistory;
+use sha2::{Digest, Sha256};
+mod admission;
 
-pub struct ExternalSession {
-    pub conversation_id: String,
-    pub title: String,
-    pub modified_ms: i64,
-    pub messages: usize,
-    pub omitted: usize,
+#[derive(Default)]
+struct Scan<'a> {
+    scope: String,
+    wanted: Option<&'a str>,
+    selected: Option<(ExternalHistory, Candidate)>,
 }
 
 struct Budget {
@@ -142,8 +137,9 @@ impl Budget {
         home: &OpenWorkspace,
         project: &Path,
         reader: &HistoryReader,
-        candidate: Candidate,
-    ) -> Result<Option<ExternalSession>, WorkspaceEntryError> {
+        candidate: &Candidate,
+        scope: &str,
+    ) -> Result<Option<(ExternalSession, ExternalHistory)>, WorkspaceEntryError> {
         let mut entry = home.entry(&candidate.path, false)?;
         if entry.revision != candidate.revision {
             return Err(WorkspaceEntryError::Changed);
@@ -201,17 +197,30 @@ impl Budget {
             .filter(|ch| !ch.is_control())
             .take(100)
             .collect();
-        Ok(Some(ExternalSession {
-            conversation_id: history.conversation_id,
-            title: if title.is_empty() {
-                "Imported Session".into()
-            } else {
-                title
+        let revision = format!(
+            "{:x}",
+            Sha256::digest(format!(
+                "{scope}:{:?}:{:?}",
+                candidate.path, candidate.revision
+            ))
+        );
+        Ok(Some((
+            ExternalSession {
+                revision,
+                resumable: history.settled
+                    && uuid::Uuid::parse_str(&history.conversation_id).is_ok(),
+                conversation_id: history.conversation_id.clone(),
+                title: if title.is_empty() {
+                    "Imported Session".into()
+                } else {
+                    title
+                },
+                modified_ms: candidate.modified_ms,
+                messages: history.messages.len(),
+                omitted: history.omitted,
             },
-            modified_ms: candidate.modified_ms,
-            messages: history.messages.len(),
-            omitted: history.omitted,
-        }))
+            history,
+        )))
     }
 
     fn summarize(
@@ -220,6 +229,7 @@ impl Budget {
         project: &Path,
         reader: &HistoryReader,
         found: discovery::Discovery,
+        scan: &mut Scan,
     ) -> ExternalSessions {
         let mut result = ExternalSessions {
             partial: found.partial,
@@ -237,12 +247,24 @@ impl Budget {
                 result.partial = true;
                 break;
             }
-            match self.inspect(home, project, reader, candidate) {
+            match self.inspect(home, project, reader, &candidate, &scan.scope) {
                 Ok(None) => {}
-                Ok(Some(entry)) if seen.insert(entry.conversation_id.clone()) => {
+                Ok(Some((entry, history))) if seen.insert(entry.conversation_id.clone()) => {
+                    if scan.wanted == Some(&entry.revision) {
+                        scan.selected = Some((history, candidate));
+                    }
                     result.entries.push(entry)
                 }
-                Ok(Some(_)) => result.duplicates += 1,
+                Ok(Some((duplicate, _))) => {
+                    result.duplicates += 1;
+                    if let Some(entry) = result
+                        .entries
+                        .iter_mut()
+                        .find(|entry| entry.conversation_id == duplicate.conversation_id)
+                    {
+                        entry.resumable = false;
+                    }
+                }
                 Err(WorkspaceEntryError::TimedOut) => {
                     result.partial = true;
                     break;
@@ -270,6 +292,17 @@ impl Engine {
         project_id: &str,
         instance: &str,
     ) -> Result<ExternalSessions, String> {
+        self.scan_external(project_id, instance, None, None)
+            .map(|(preview, _)| preview)
+    }
+
+    fn scan_external(
+        &self,
+        project_id: &str,
+        instance: &str,
+        revision: Option<&str>,
+        import: Option<&str>,
+    ) -> Result<(ExternalSessions, Option<std::path::PathBuf>), String> {
         let (epoch, project, adapter, binding, saved_home) = {
             let state = self.0.lock_state()?;
             let project = state.projects.get(project_id).ok_or(STALE)?;
@@ -318,7 +351,21 @@ impl Engine {
             remaining: READ_LIMIT,
             deadline,
         };
-        let mut result = budget.summarize(&home, project_root, &reader, found);
+        let workspace_id = workspace.identity().map_err(|_| STALE)?;
+        let home_id = home.identity().map_err(|_| STALE)?;
+        let mut scan = Scan {
+            scope: format!(
+                "{project_id:?}:{project:?}:{workspace_id:?}:{instance:?}:{binding:?}:{home_path:?}:{home_id:?}"
+            ),
+            wanted: revision,
+            selected: None,
+        };
+        let mut result = budget.summarize(&home, project_root, &reader, found, &mut scan);
+        if result.partial {
+            for entry in &mut result.entries {
+                entry.resumable = false;
+            }
+        }
         workspace.verify().map_err(|_| STALE)?;
         home.verify().map_err(|_| STALE)?;
         if adapter.configuration_directory(project_root).as_ref() != Some(&home_path)
@@ -328,7 +375,18 @@ impl Engine {
         {
             return Err(STALE.into());
         }
-        let state = self.0.lock_state()?;
+        if revision.is_some() {
+            let (_, candidate) = scan.selected.as_ref().ok_or(STALE)?;
+            if home
+                .entry(&candidate.path, false)
+                .map_err(|_| STALE)?
+                .revision
+                != candidate.revision
+            {
+                return Err(STALE.into());
+            }
+        }
+        let mut state = self.0.lock_state()?;
         if state.epoch != epoch
             || state
                 .projects
@@ -343,6 +401,10 @@ impl Engine {
         {
             return Err(STALE.into());
         }
+        if revision.is_some() && import.is_none() {
+            let (_, candidate) = scan.selected.ok_or(STALE)?;
+            return Ok((result, Some(home_path.join(candidate.path))));
+        }
         // Include archived Sessions and other profiles pointing at the same native home.
         let existing: HashSet<_> = state
             .sessions
@@ -354,7 +416,15 @@ impl Engine {
                 {
                     return None;
                 }
-                summary.provider_conversation_reference.as_deref()
+                summary
+                    .provider_conversation_reference
+                    .as_deref()
+                    .or_else(|| {
+                        summary
+                            .external_origin
+                            .as_ref()
+                            .map(|origin| origin.conversation_id.as_str())
+                    })
             })
             .collect();
         let count = result.entries.len();
@@ -362,7 +432,105 @@ impl Engine {
             .entries
             .retain(|item| !existing.contains(item.conversation_id.as_str()));
         result.duplicates += count - result.entries.len();
-        Ok(result)
+        if let Some(command_id) = import {
+            let (history, _) = scan.selected.ok_or(STALE)?;
+            let entry = result
+                .entries
+                .iter()
+                .find(|item| Some(item.revision.as_str()) == revision)
+                .ok_or(STALE)?;
+            let mut changes = admission::history_changes(
+                entry, history, project_id, project, instance, family, home_path,
+            )?;
+            let Some(bytebite_code_contracts::EntityUpdate::SessionChanged { session }) =
+                changes.first_mut()
+            else {
+                return Err(STALE.into());
+            };
+            if session.continuation_unavailable_reason.is_none() {
+                session.next_model_selection = state
+                    .draft
+                    .as_ref()
+                    .filter(|draft| {
+                        draft.provider_instance == instance
+                            && draft.project_id.as_deref() == Some(project_id)
+                    })
+                    .and_then(|draft| draft.selection.clone());
+            }
+            if state.closing || Self::storage_failed(&state) {
+                return Err("History is unavailable".into());
+            }
+            let receipt = CommandReceipt {
+                command_id: command_id.into(),
+                session_id: Some(session.id.clone()),
+                accepted: true,
+                project_id: Some(project_id.into()),
+                turn_id: None,
+                error: None,
+                provider_profile_id: None,
+                archive_blocker: None,
+            };
+            if !self.transition(&mut state, changes, Some(&receipt), true) {
+                return Err("Could not save the imported session".into());
+            }
+        }
+        Ok((result, None))
+    }
+
+    pub fn import_external_session(
+        &self,
+        project_id: &str,
+        instance: &str,
+        revision: &str,
+    ) -> Result<String, String> {
+        if revision.len() != 64 || !revision.bytes().all(|ch| ch.is_ascii_hexdigit()) {
+            return Err(STALE.into());
+        }
+        let command_id = format!("import:{revision}");
+        let saved = || -> Result<Option<String>, String> {
+            let state = self.0.lock_state()?;
+            let receipt = state
+                .store
+                .as_ref()
+                .ok_or("History is unavailable")?
+                .receipt(&command_id)?;
+            Ok(receipt.and_then(|r| r.session_id).filter(|id| {
+                state.sessions.get(id).is_some_and(|s| {
+                    s.summary.project_id.as_deref() == Some(project_id)
+                        && s.summary.provider_instance == instance
+                })
+            }))
+        };
+        if let Some(id) = saved()? {
+            return Ok(id);
+        }
+        let outcome = self.scan_external(project_id, instance, Some(revision), Some(&command_id));
+        if let Some(id) = saved()? {
+            return Ok(id);
+        }
+        outcome?;
+        Err(STALE.into())
+    }
+
+    pub(super) fn verify_external(
+        &self,
+        project: &str,
+        instance: &str,
+        origin: &ExternalOrigin,
+    ) -> Option<std::path::PathBuf> {
+        if !origin.resumable {
+            return None;
+        }
+        let (scan, path) = self
+            .scan_external(project, instance, Some(&origin.revision), None)
+            .ok()?;
+        path.filter(|_| {
+            scan.entries.iter().any(|entry| {
+                entry.resumable
+                    && entry.revision == origin.revision
+                    && entry.conversation_id == origin.conversation_id
+            })
+        })
     }
 }
 

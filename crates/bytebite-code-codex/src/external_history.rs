@@ -162,6 +162,7 @@ pub(super) fn workspace(line: &[u8]) -> Result<Option<String>, HistoryError> {
 pub(super) fn read(source: Transcript<'_>) -> Result<ExternalHistory, HistoryError> {
     let mut history = History::default();
     let mut users = UserBatch::default();
+    let mut settled = false;
     read_records(source.input, |record: Record| {
         let Some(payload) = record.payload else {
             return Ok(());
@@ -194,14 +195,20 @@ pub(super) fn read(source: Transcript<'_>) -> Result<ExternalHistory, HistoryErr
                 }
             }
             ("event_msg", Some("turn_aborted" | "task_started" | "task_complete")) => {
+                settled = matches!(
+                    payload.kind.as_deref(),
+                    Some("task_complete" | "turn_aborted")
+                );
                 users.flush(&mut history)?;
             }
             ("turn_context", _) => {
+                settled = false;
                 if let Some(model) = payload.model.filter(|s| !s.trim().is_empty()) {
                     history.model = Some(model);
                 }
             }
             ("event_msg", Some("user_message")) => {
+                settled = false;
                 let text = payload.message.unwrap_or_default();
                 if !text.trim().is_empty() {
                     users.push(
@@ -215,6 +222,7 @@ pub(super) fn read(source: Transcript<'_>) -> Result<ExternalHistory, HistoryErr
                 }
             }
             ("response_item", Some("message")) => {
+                settled = false;
                 let text = payload.content.0;
                 match payload.role.as_deref() {
                     Some("user") if !text.is_empty() => {
@@ -249,7 +257,9 @@ pub(super) fn read(source: Transcript<'_>) -> Result<ExternalHistory, HistoryErr
         history.check_budget(users.bytes)
     })?;
     users.flush(&mut history)?;
-    history.finish()
+    let mut result = history.finish()?;
+    result.settled = settled;
+    Ok(result)
 }
 
 #[cfg(test)]

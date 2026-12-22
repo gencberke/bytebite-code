@@ -259,16 +259,24 @@ pub(crate) async fn attach(
         if reference != &thread_id {
             return Err("Codex resumed a different conversation".into());
         }
-    } else {
-        if thread["thread"]["ephemeral"] != false {
-            return Err("Codex did not confirm a durable conversation".into());
+        if let Some(expected) = request.reviewed_transcript.as_deref()
+            && (thread["thread"]["path"].as_str().map(std::path::Path::new) != Some(expected)
+                || thread["thread"]["ephemeral"] != false
+                || thread["thread"]["status"]["type"] != "idle")
+        {
+            return Err("Codex could not confirm the reviewed, idle conversation.".into());
         }
-        events
-            .send(ProviderEvent::ConversationConfirmed {
-                reference: thread_id.clone(),
-            })
-            .map_err(|_| "Engine is unavailable".to_string())?;
+        if thread["thread"]["status"]["type"] == "active" {
+            return Err("This Codex conversation is already active. Close the other client before continuing.".into());
+        }
+    } else if thread["thread"]["ephemeral"] != false {
+        return Err("Codex did not confirm a durable conversation".into());
     }
+    events
+        .send(ProviderEvent::ConversationConfirmed {
+            reference: thread_id.clone(),
+        })
+        .map_err(|_| "Engine is unavailable".to_string())?;
     runtime.tasks.thread = Some(thread_id.clone());
     let resumed = method == "thread/resume";
     let predecessor = if resumed {

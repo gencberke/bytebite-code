@@ -161,6 +161,7 @@ impl Engine {
             session_id: new.session_id,
             turn_id,
             launch: Box::new(RuntimeLaunch {
+                reviewed_transcript: None,
                 provider_instance: new.provider_instance.clone(),
                 generation: RuntimeGeneration::next(),
                 workspace: new.workspace,

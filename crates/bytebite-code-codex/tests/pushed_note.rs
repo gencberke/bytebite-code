@@ -55,6 +55,7 @@ async fn push(control_files: &[&str], text: &str) -> Pushed {
         effort: Some("low".into()),
     };
     let launch = RuntimeLaunch {
+        reviewed_transcript: None,
         provider_instance: "codex".into(),
         generation: RuntimeGeneration::next(),
         workspace: dir.path().canonicalize().unwrap(),

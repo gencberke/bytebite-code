@@ -1,5 +1,6 @@
 import { changedFilesSummary } from '@/components/side-panel/panel-tool-wording'
 import {
+  CopyIcon,
   BranchIcon,
   CompareIcon,
   FolderGit2Icon,
@@ -188,6 +189,9 @@ export function SessionInspector({
           </div>
           <Context view={view} />
         </section>
+        {view.resumeCommand && !running ? (
+          <SessionExport key={view.resumeCommand} command={view.resumeCommand} />
+        ) : null}
       </PopoverContent>
     </Popover>
   )
@@ -432,3 +436,31 @@ const tasksLabel = (n: number) => (n === 1 ? '1 background task' : `${n} backgro
 
 const stayOpen = (event: Event) => event.preventDefault()
 const subagentsRunningLabel = (n: number) => (n === 1 ? '1 subagent running' : `${n} subagents running`)
+
+function SessionExport({ command }: { command: string }) {
+  const [message, setMessage] = useState('')
+  return (
+    <Section label="Export session">
+      <RowButton
+        variant="menu"
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(command)
+            setMessage('Resume command copied')
+          } catch {
+            setMessage('Copy failed. Select the command below.')
+          }
+        }}
+      >
+        <CopyIcon /> Copy resume command
+      </RowButton>
+      <p role="status" className="px-2 text-xs text-muted-foreground">
+        {message}
+      </p>
+      <code className="px-2 py-1 text-xs wrap-anywhere select-text">{command}</code>
+      <p className="px-2 py-1 text-xs text-muted-foreground">
+        Quit ByteBite first. Run in this folder with the same profile. Later CLI messages won’t sync here.
+      </p>
+    </Section>
+  )
+}

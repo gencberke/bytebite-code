@@ -2,6 +2,12 @@ import { useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { ProviderState } from '@/app-source/provider-source'
 import type { SessionController } from '@/app/session-controller'
+import { ImportSession } from '@/components/session-list/import-session'
+import { providerMark } from './provider-mapping'
+import type { ExternalSessions } from '@/generated/contracts'
+import type { ExternalSessionsView } from '@/components/session-list/external-sessions-view'
+import { ProjectDefault } from '@/components/new-session/project-default'
+import { projectModel, saveProjectModel } from '@/app/project-preferences'
 import { LaunchConnectionNotice } from '@/components/new-session/launch-connection'
 import { NewSessionLaunch, newSessionPlaceholder } from '@/components/new-session/new-session-launch'
 import { workspaceLead } from '@/components/new-session/workspace-picker'
@@ -61,9 +67,47 @@ export function LaunchPane({
         managed: managedDraft
       }
   const waiting = waitingSessions(controller)
+  const external = controller.source.externalSessions
   return (
     <NewSessionLaunch
       waiting={{ count: waiting.length, onOpen: () => void controller.select(waiting[0]?.id) }}
+      actions={
+        currentProject && providers ? (
+          <>
+            {external &&
+            workspaceChecked &&
+            setup.projectId === currentProject.id &&
+            (setup.provider === 'Claude' || setup.provider === 'Codex') ? (
+              <ImportSession
+                key={JSON.stringify([currentProject.id, setup.providerInstance, target.instance?.profile?.revision])}
+                preview={async () => importPreview(await external.preview(currentProject.id, setup.providerInstance))}
+                importSession={(revision) =>
+                  external.importSession(currentProject.id, setup.providerInstance, revision)
+                }
+                project={currentProject.root ?? currentProject.name}
+                profile={target.instance?.name ?? setup.provider}
+                provider={providerMark(setup.provider)}
+                onOpen={controller.select}
+              />
+            ) : null}
+            <ProjectDefault
+              key={currentProject.id}
+              saved={projectModel(currentProject.id)}
+              current={
+                setup.selection && !setup.checking && !setup.error && setup.projectId === currentProject.id
+                  ? { instance: setup.providerInstance, model: setup.selection.model }
+                  : undefined
+              }
+              onSave={(choice) => {
+                const saved = saveProjectModel(currentProject.id, choice)
+                if (!saved) controller.setError('Could not save the project default.')
+                else if (!workspaceChecked || setup.error) void chooseTarget(currentProject.root!, currentProject.id)
+                return saved
+              }}
+            />
+          </>
+        ) : undefined
+      }
       location={location}
       gitKnown={false}
       covered={covered}
@@ -133,4 +177,29 @@ export function LaunchPane({
       }
     />
   )
+}
+
+function importPreview(result: ExternalSessions): Pick<ExternalSessionsView, 'history'> & { notice: string } {
+  const notice = [
+    result.partial ? 'Only part of the history could be checked.' : null,
+    result.duplicates ? result.duplicates + ' already imported or duplicate.' : null,
+    result.skipped ? result.skipped + ' skipped.' : null
+  ]
+    .filter(Boolean)
+    .join(' ')
+  const history: ExternalSessionsView['history'] = result.entries.length
+    ? {
+        kind: 'recent',
+        conversations: result.entries.map((entry) => ({
+          id: entry.revision,
+          title: entry.title,
+          age: new Date(entry.modifiedMs).toLocaleString(),
+          messageCount: entry.messages + entry.omitted,
+          omittedCount: entry.omitted,
+          availability: 'available',
+          readOnly: !entry.resumable
+        }))
+      }
+    : { kind: 'empty' }
+  return { notice, history }
 }

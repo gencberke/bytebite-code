@@ -31,6 +31,8 @@ impl RuntimeGeneration {
 }
 
 pub struct RuntimeLaunch {
+    /// For the first attachment to an import, require the provider to confirm this exact file.
+    pub reviewed_transcript: Option<PathBuf>,
     pub provider_instance: String,
     pub generation: RuntimeGeneration,
     pub workspace: PathBuf,
