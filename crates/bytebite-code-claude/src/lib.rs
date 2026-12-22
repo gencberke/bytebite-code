@@ -1188,6 +1188,8 @@ async fn read_turn(
         // A steer still waiting would start a Turn of its own: the Turn failed, was
         // stopped, or Claude did not start it as the Turn's next turn in time.
         Ok(Some(end)) if end.cessation_confirmed => {
+            attached.runtime.tasks.limited =
+                matches!(end.outcome, Outcome::Failed { limit: Some(_), .. });
             if !attached
                 .steers
                 .withdraw_leftovers(
@@ -1241,6 +1243,7 @@ async fn read_turn_frames(
     let reference = reference.as_str();
     let resolved = turn_settings::resolve(catalog, selection)?;
     let autonomous = prompt.is_none();
+    let mut wake_init = rt.tasks.wake_init.take();
     // A continuation inherits the already-verified attachment. Some versions
     // send another init before model frames, while a request can come first.
     let mut saw_init = false;
@@ -1305,7 +1308,7 @@ async fn read_turn_frames(
             _=async {if let Some((d, _))=&awaiting_steer {time::sleep_until(*d).await} else {std::future::pending::<()>().await}}, if awaiting_steer.is_some() => Incoming::SteerWait,
             _=time::sleep_until(startup_deadline), if !verified && !stopping => Incoming::StartupDeadline,
             frame=async {
-                match first_frame.take() {
+                match wake_init.take().or_else(|| first_frame.take()) {
                     Some(frame) => Ok(frame),
                     None => rt.read().await,
                 }
@@ -1559,8 +1562,11 @@ async fn read_turn_frames(
                     // idle read and its receipt of a follow-up prompt.
                     let preceding_wake = (init_may_be_wake
                         || (!autonomous && !saw_init && rt.tasks.has_wake_candidate()))
-                        && prompt_result::task_notification(&frame)
-                        && frame["num_turns"].as_u64().is_some_and(|count| count > 0)
+                        && ((prompt_result::task_notification(&frame)
+                            && frame["num_turns"].as_u64().is_some_and(|count| count > 0))
+                            || (rt.tasks.limited
+                                && init_may_be_wake
+                                && prompt_result::empty_notification(&frame)))
                         && !prompt_result::has_prompt_echo(&frame)
                         && frame["session_id"].as_str() == Some(reference);
                     if preceding_wake && !stopping {

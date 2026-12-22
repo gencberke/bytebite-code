@@ -98,6 +98,19 @@ pub fn task_notification(frame: &Value) -> bool {
     frame["origin"]["kind"] == "task-notification"
 }
 
+/// A task envelope without any model work. Only checked for a pending wake.
+pub fn empty_notification(frame: &Value) -> bool {
+    frame["subtype"] == "success"
+        && frame["is_error"] != true
+        && !interrupted(frame)
+        && failure(frame).is_none()
+        && frame["origin"]["kind"] != "human"
+        && frame["result"]
+            .as_str()
+            .is_none_or(|text| text.trim().is_empty())
+        && frame["num_turns"].as_u64().unwrap_or_default() == 0
+}
+
 fn echoed(frame: &Value) -> Vec<&str> {
     match frame["user_message_uuids"].as_array() {
         Some(uuids) => uuids.iter().filter_map(Value::as_str).collect(),

@@ -74,7 +74,20 @@ export const OpenSessionTimeline = memo(function OpenSessionTimeline({
   useSyncExternalStore(page?.subscribe ?? subscribeToNothing, () => page?.version())
   const turns = page?.entries() ?? []
   const continuedTasks = new Set<string>()
+  // Older Claude histories saved empty child notifications after a limited Turn.
+  const afterLimit = new Set<string>()
+  let limited = false
   for (const turn of turns) {
+    if (
+      limited &&
+      turn.origin === 'provider' &&
+      turn.backgroundTaskId &&
+      turn.status === 'completed' &&
+      turn.itemCount === turn.noticeCount &&
+      !turn.progress?.usage
+    )
+      afterLimit.add(turn.id)
+    else limited = !!turn.limit
     if (turn.origin === 'provider' && turn.backgroundTaskId) continuedTasks.add(turn.backgroundTaskId)
   }
   const latest = view.control?.latestTurn
@@ -163,6 +176,7 @@ export const OpenSessionTimeline = memo(function OpenSessionTimeline({
                           }
                           history={timeline}
                           turn={row}
+                          afterLimit={afterLimit.has(row.id)}
                           onOpenChanges={onOpenChanges}
                           active={active}
                           creatingWorktree={

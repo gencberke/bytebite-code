@@ -17,6 +17,8 @@ pub(crate) struct TaskFrames {
     pending: HashMap<String, (BackgroundControl, Instant)>,
     awaiting_notification: HashSet<String>,
     wake_task: Option<String>,
+    pub limited: bool,
+    pub wake_init: Option<Value>,
 }
 
 impl TaskFrames {
@@ -166,6 +168,27 @@ impl TaskFrames {
             return None;
         }
 
+        // Claude can send init followed by an empty success for every sibling
+        // after a limit. Keep init for verification if actual work follows.
+        if self.limited
+            && frame["type"] == "system"
+            && frame["subtype"] == "init"
+            && frame["session_id"].as_str() == self.conversation.as_deref()
+            && self.wake_init.is_none()
+        {
+            self.wake_init = Some(frame.clone());
+            return None;
+        }
+        if self.limited
+            && frame["type"] == "result"
+            && (self.wake_init.is_some() || crate::prompt_result::task_notification(frame))
+        {
+            if crate::prompt_result::empty_notification(frame) {
+                self.clear_wake_candidate();
+                return None;
+            }
+            return self.wake_task.take();
+        }
         let starts = match frame["type"].as_str() {
             Some("system") => {
                 frame["subtype"] == "init"
@@ -199,6 +222,7 @@ impl TaskFrames {
     }
 
     pub fn clear_wake_candidate(&mut self) {
+        self.wake_init = None;
         self.wake_task = None;
     }
 }

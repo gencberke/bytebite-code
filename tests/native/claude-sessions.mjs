@@ -116,6 +116,7 @@ const scripted = {
   CS9: 'approval-cancel',
   'CS10-background-continuation': 'text',
   'CS11-skill': 'text',
+  'CS11-subagent-limit': 'usage-limit',
   'CS11-subagents': 'subagents',
   'CS12-hosted': 'result-only',
   'CS12-hosted-shell': 'result-only',
@@ -710,6 +711,41 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           app.result.assertions.push(
             'A provider-withdrawn approval left the live controls with a Cancelled receipt, nothing was answered, and the Turn completed'
           )
+        } else if (id === 'CS11-subagent-limit') {
+          await app.gate('limit-children')
+          await app.send('Review the reader with three background agents.')
+          const liveGroup = app.browser.$('[data-turn-origin="provider"] [data-slot="child-work-group"]')
+          await liveGroup.waitForDisplayed()
+          await until(
+            async () => (await liveGroup.getText()).includes('3 failed'),
+            'failed children grouped at the limit'
+          )
+          const { session } = await app.identity()
+          await app.reload()
+          await app.selectSession(session, { expand: false })
+          const wake = app.browser.$('[data-turn-origin="provider"]')
+          await wake.waitForDisplayed()
+          await wake.$('button=Resume at reset').waitForDisplayed()
+          assert.deepEqual(
+            inspect(app).history.sessions[0].turns.map((turn) => turn.status),
+            ['completed', 'failed']
+          )
+          assert.equal((await app.browser.$$('[data-slot="limit-notice"]')).length, 1)
+          assert.match(await wake.getText(), /3 subagents.*3 failed/s)
+          assert.doesNotMatch(await wake.getText(), /hit your 5-hour limit|Usage not reported|without a reply/)
+          assert.equal(await app.browser.$('[data-slot="session-state-icon"]').getText(), 'Usage limit reached')
+          await app.appearance('limited-children')
+          await wake.$('button[aria-expanded="false"]').click()
+          await wake.$('button*=Review 3').click()
+          const panel = app.browser.$('[data-slot="child-work-panel"]')
+          await panel.waitForDisplayed()
+          await until(async () => (await panel.getText()).includes('Allowance exhausted'), 'child failure in detail')
+          await app.capture('limited-child-detail')
+          await wake.$('button=Resume').click()
+          await until(async () => (await userMessages(app)).length === 2, 'one manual continuation')
+          await until(() => inspect(app).history.sessions[0].turns[2]?.status === 'completed', 'Resume completed')
+          assert.equal((await userMessages(app)).length, 2)
+          app.result.assertions.push('Empty child notifications kept one recoverable limit across reload and Resume.')
         } else if (id === 'CS11-subagents') {
           // GEN-68: two `Agent` children, one backgrounded; the foreground child asks to run a command.
           await app.send('Explore the reader with two subagents.')

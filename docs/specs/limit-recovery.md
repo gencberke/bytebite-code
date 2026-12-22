@@ -183,6 +183,12 @@ the reset reached and the current run's timer.
   provider's own message is not shown. An earlier limited Turn, and the
   limit of an archived Session until it is restored, keep the notice without
   actions. The notice follows the clock.
+- When a failed Claude subagent wakes the parent and the only outcome is a
+  limit, show the failed background siblings from that launch Turn as one
+  collapsed group above the notice. Their details stay in Subagents. A
+  subsequent notification with only initialization and an empty success
+  reports the child's end without starting a Turn or clearing the limit
+  and its arm. Real provider work still opens a Turn.
 - Actions: Resume; Resume at reset while the reset lies ahead and arming is
   possible. While armed the
   notice reads "Resumes at" the reset time and offers Resume now and Cancel.

@@ -1,5 +1,5 @@
 import { FindSelection } from '@/components/session-search/find-highlight'
-import { useContext, type ReactNode } from 'react'
+import { useContext, useSyncExternalStore, type ReactNode } from 'react'
 import type { SessionHistoryState } from '@/app/session-history-state'
 import type { TurnOverview } from '@/generated/contracts'
 import { TurnChangesLine } from '@/components/session-timeline/turn-changes-line'
@@ -14,7 +14,16 @@ import { HistoryContent } from '@/components/session-timeline/history-content'
 import { AnswerReplySlot, ReplyPlacement } from '@/components/session-timeline/reply-placement'
 import { useHistoryText } from '@/app/use-history-text'
 import { HistoryMessage, HistoryReply } from './history-messages'
-import { HistoryNotices, HistoryOpeningNotice, HistoryPlans, HistoryWork, KeptBackgroundTasks } from './history-work'
+import { HistoryCollection } from './history-collection'
+import {
+  useTurnNotices,
+  limitEcho,
+  HistoryNotices,
+  HistoryOpeningNotice,
+  HistoryPlans,
+  HistoryWork,
+  KeptBackgroundTasks
+} from './history-work'
 import { SessionBackgroundTaskEnd, StandaloneBackgroundTaskEnds } from './session-background-tasks'
 import { HistoryReceipts } from './history-receipts'
 import {
@@ -22,6 +31,9 @@ import {
   DelegatedEndLines,
   KeptSubagents,
   SessionSubagentIds,
+  SessionSubagents,
+  SessionChildTasks,
+  SubagentLines,
   SubagentEndLine
 } from './subagent-lines'
 import { turnChangesView } from './turn-changes-mapping'
@@ -44,7 +56,65 @@ export function LiveLimitNotice({ limit }: { limit: LimitSlot }) {
   return view ? <LimitNotice {...limit} view={view} /> : null
 }
 
-export function HistoryTurn({
+type HistoryTurnProps = Parameters<typeof FullHistoryTurn>[0]
+
+export function HistoryTurn(props: HistoryTurnProps) {
+  const { turn } = props
+  if (
+    turn.origin === 'provider' &&
+    turn.backgroundTaskId &&
+    turn.modelProvider.preview === 'Claude' &&
+    (props.limit || (props.afterLimit && turn.status === 'completed')) &&
+    turn.openingNotice &&
+    turn.itemCount === turn.noticeCount &&
+    turn.noticeCount <= 2 &&
+    !turn.requestCount &&
+    !turn.progress?.tasks &&
+    !turn.progress?.usage &&
+    !turn.hasUnfinishedContent &&
+    (!turn.changes || turn.changes.status === 'unavailable')
+  ) {
+    return <ChildNotification {...props} />
+  }
+  return <FullHistoryTurn {...props} />
+}
+
+function ChildNotification(props: HistoryTurnProps) {
+  const { history, turn, limit } = props
+  const tasks = useContext(SessionChildTasks)
+  const list = useContext(SessionSubagents)
+  const children = useSyncExternalStore(list.subscribe, list.entries)
+  const notices = useTurnNotices(history, turn)
+  const source = children.find((item) => tasks.get(item.id)?.id === turn.backgroundTaskId)
+  if (source?.subagent?.state !== 'failed') return <FullHistoryTurn {...props} />
+  const siblings = children.filter(
+    (item) => item.turnId === source.turnId && item.subagent?.state === 'failed' && tasks.has(item.id)
+  )
+  return (
+    <HistoryCollection page={notices}>
+      {(rows) => {
+        if (rows.length !== turn.noticeCount) return null
+        const extra = rows.find((item) => item.id !== turn.openingNotice?.id)
+        if (!limit && extra?.text.complete && extra.text.preview === 'Claude completed without a reply.') return null
+        if (!limit || (extra && !limitEcho(turn, extra))) return <FullHistoryTurn {...props} />
+        return (
+          <div
+            data-session-id={turn.sessionId}
+            data-turn-id={turn.id}
+            data-turn-status={turn.status}
+            data-turn-origin={turn.origin}
+          >
+            <SubagentLines items={siblings} defaultExpanded={false} />
+            <LiveLimitNotice limit={limit} />
+            {props.kept}
+          </div>
+        )
+      }}
+    </HistoryCollection>
+  )
+}
+
+function FullHistoryTurn({
   history,
   turn,
   active,
@@ -63,6 +133,7 @@ export function HistoryTurn({
   onOpenChanges
 }: {
   history: SessionHistoryState
+  afterLimit?: boolean
   turn: TurnOverview
   active: boolean
   modelLabel(id: string): string
