@@ -182,6 +182,7 @@ impl Fixture {
             effort: None,
         });
         let launch = RuntimeLaunch {
+            fork: None,
             reviewed_transcript: None,
             provider_instance: "opencode".into(),
             generation: RuntimeGeneration::next(),
@@ -424,6 +425,7 @@ async fn manual_and_full_access_require_different_launches() {
 
     let key = |runtime_mode: &str, interaction_mode| {
         fixture.provider.runtime_reuse_key(&RuntimeLaunch {
+            fork: None,
             reviewed_transcript: None,
             provider_instance: "opencode".into(),
             generation: RuntimeGeneration::next(),

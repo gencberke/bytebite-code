@@ -259,6 +259,9 @@ pub enum TurnChanges {
 pub struct Turn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub native_boundary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub changes: Option<TurnChanges>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -574,6 +577,15 @@ pub struct SteerReceipt {
 pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub fork: Option<Box<SessionFork>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub fork_markers: Option<Vec<ForkMarker>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub earlier_fork_point: Option<Box<str>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub external_origin: Option<ExternalOrigin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -691,6 +703,23 @@ pub struct ChildRequests {
     pub questions: u32,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionFork {
+    pub source_id: String,
+    pub source_reference: String,
+    pub turn_id: String,
+    pub position: u32,
+    pub boundary: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ForkMarker {
+    pub fork_id: String,
+    pub after_position: u32,
+}
+
 /// A child Session's lineage: the parent Session that delegated it and the
 /// task it was started for. The parent may since have been deleted.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -716,6 +745,9 @@ impl Session {
     pub fn summary(&self) -> SessionSummary {
         let turn = self.turns.last().expect("Session has a Turn");
         SessionSummary {
+            fork: None,
+            fork_markers: None,
+            earlier_fork_point: None,
             external_origin: None,
             provider_config_home: self.provider_config_home.clone(),
             next_model_selection: self.next_model_selection.clone(),
@@ -1466,6 +1498,12 @@ pub enum Command {
         #[ts(optional)]
         skills: Option<Vec<SkillSelection>>,
     },
+    CreateFork {
+        command_id: String,
+        session_id: String,
+        /// Omitted for the latest available point in a Session menu.
+        turn_id: Option<String>,
+    },
     SendMessage {
         command_id: String,
         session_id: String,
@@ -1547,6 +1585,7 @@ impl Command {
             | Self::ResumeLimitedTurn { command_id, .. }
             | Self::SetLimitAutoResume { command_id, .. }
             | Self::SubmitAttachedMessage { command_id, .. }
+            | Self::CreateFork { command_id, .. }
             | Self::SendMessage { command_id, .. }
             | Self::StartSession { command_id, .. }
             | Self::StopBackgroundTask { command_id, .. }
@@ -1568,6 +1607,7 @@ impl Command {
             | Self::EditQueuedMessage { session_id, .. }
             | Self::PauseQueue { session_id, .. }
             | Self::ResumeQueue { session_id, .. }
+            | Self::CreateFork { session_id, .. }
             | Self::SendMessage { session_id, .. }
             | Self::ContinueInterruptedTurn { session_id, .. }
             | Self::CancelRestartContinuation { session_id, .. }
@@ -2201,6 +2241,8 @@ pub fn typescript() -> String {
         SessionFindQuery::decl(&config),
         SessionFindTarget::decl(&config),
         SessionFindResults::decl(&config),
+        SessionFork::decl(&config),
+        ForkMarker::decl(&config),
         DelegatedBy::decl(&config),
         ChildRequests::decl(&config),
         SessionSummary::decl(&config),

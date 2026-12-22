@@ -221,6 +221,7 @@ async fn warm_turns(
         effort: (scenario != "modes-warm-partial").then(|| "low".into()),
     };
     let launch = RuntimeLaunch {
+        fork: None,
         reviewed_transcript: None,
         provider_instance: "codex".into(),
         generation: RuntimeGeneration::next(),

@@ -1018,3 +1018,39 @@ test('a restored receipt cannot change the action or Session of an attached draf
     second.close()
   }
 })
+
+test('an accepted fork receipt after reload preserves file intent when the provider refused the fork', async (t) => {
+  keepStorage(t)
+  const engine = startEngine({ sessions: [session] })
+  const decide = engine.decide
+  engine.decide = (command) => ({ ...decide(command), turnId: 'opening' })
+  engine.loseReply = (_, attempt) => attempt === 1
+  const context = () => ({
+    target,
+    waitForFork: async (turnId) => {
+      assert.equal(turnId, 'opening')
+      return 'failed-message'
+    }
+  })
+  const first = await composerFor(engine, context)
+  try {
+    first.flow.setDraft('Read this file')
+    first.flow.files('paste', [new File(['notes'], 'notes.txt', { type: 'text/plain' })])
+    await first.flow.send()
+    assert.equal(engine.messages.length, 1)
+  } finally {
+    first.close()
+  }
+  connectTransport(engine)
+  const second = await composerFor(engine, context)
+  try {
+    await second.flow.send()
+    assert.match(second.flow.restoredAttachmentRefusal(), /Reattach the original files/)
+    assert.equal(second.flow.readDraft(), 'Read this file')
+    await second.flow.send()
+    assert.equal(engine.dispatched.length, 2)
+    assert.deepEqual(engine.dispatched[1], engine.dispatched[0])
+  } finally {
+    second.close()
+  }
+})

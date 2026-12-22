@@ -1061,6 +1061,7 @@ impl HistoryStore {
             value_epoch(value, &self.epoch);
         }
         Ok(TurnOverview {
+            native_boundary: turn.native_boundary,
             changes: turn.changes.clone(),
             background_task_id: turn.background_task_id,
             delegated_task_ids: turn.delegated_task_ids,

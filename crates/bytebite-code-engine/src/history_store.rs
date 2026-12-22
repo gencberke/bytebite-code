@@ -109,7 +109,8 @@ impl From<String> for CommitError {
     }
 }
 
-const CURRENT_SCHEMA: u32 = 16;
+// Older readers require a Turn per Session and discard fork lineage on writes.
+const CURRENT_SCHEMA: u32 = 17;
 const READ_WAIT: Duration = Duration::from_millis(250);
 const WRITE_WAIT: Duration = Duration::from_secs(2);
 
@@ -542,6 +543,10 @@ impl HistoryStore {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
             migrate_delegated_tasks(&tx)?;
             tx.commit().map_err(|e| e.to_string())?;
+        } else if version == 16 {
+            connection
+                .pragma_update(None, "user_version", CURRENT_SCHEMA)
+                .map_err(|e| e.to_string())?;
         }
         // Existing stores have no changes field. Index only pending measurements
         // so startup can resolve orphaned captures without paging settled history.
@@ -625,7 +630,10 @@ impl HistoryStore {
             )?
             .into_iter()
             .map(|id| super::history_canonical::turn(&self.connection, &id))
-            .collect::<Result<_, _>>()?;
+            .collect::<Result<Vec<_>, _>>()?;
+            if turns.is_empty() && summary.fork.is_none() {
+                return Err("Missing Session history".into());
+            }
             let items = read_ids(
                 &self.connection,
                 "SELECT id FROM paging_items WHERE session_id=?1 ORDER BY position",
@@ -685,7 +693,8 @@ impl HistoryStore {
         }
         Ok(summaries)
     }
-    pub(super) fn positions(&self, session: &str) -> Result<(u64, u64), String> {
+    pub(super) fn positions(&self, summary: &SessionSummary) -> Result<(u64, u64), String> {
+        let session = &summary.id;
         let (turn, item, latest_turn, latest_item): (i64, i64, Option<i64>, Option<i64>) = self
             .connection
             .query_row(
@@ -694,6 +703,13 @@ impl HistoryStore {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .map_err(|e| e.to_string())?;
+        if summary.fork.is_some()
+            && summary.provider_conversation_reference.is_none()
+            && summary.latest_turn_started_at_ms.is_none()
+            && (turn, item, latest_turn, latest_item) == (0, 0, None, None)
+        {
+            return Ok((0, 0));
+        }
         let limit = i64::from(u32::MAX) + 1;
         if !(1..=limit).contains(&turn)
             || !(1..=limit).contains(&item)
@@ -1058,7 +1074,7 @@ fn read_receipts(connection: &Connection) -> Result<HashMap<String, CommandRecei
 fn validate(sessions: &[Session]) -> Result<(), String> {
     let mut identities = std::collections::HashSet::new();
     for s in sessions {
-        if s.id.is_empty() || !identities.insert(&s.id) || s.turns.is_empty() {
+        if s.id.is_empty() || !identities.insert(&s.id) {
             return Err("Invalid saved Session identity".into());
         }
         let turns: std::collections::HashSet<_> = s.turns.iter().map(|t| &t.id).collect();
@@ -1095,6 +1111,9 @@ fn read_legacy(connection: &Connection) -> Result<SavedHistory, String> {
         sequence: 0,
         sessions: vec![],
     });
+    if saved.sessions.iter().any(|s| s.turns.is_empty()) {
+        return Err("Missing legacy Session history".into());
+    }
     validate(&saved.sessions)?;
     for s in &mut saved.sessions {
         s.provider_instance = "default".into();
@@ -1522,6 +1541,7 @@ mod tests {
         let path = dir.path().join("history.sqlite3");
         let mut store = HistoryStore::open(dir.path()).unwrap();
         let turn = bytebite_code_contracts::Turn {
+            native_boundary: None,
             changes: None,
             background_task_id: None,
             origin: Default::default(),
@@ -1673,7 +1693,7 @@ mod tests {
             .connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 16);
+        assert_eq!(version, CURRENT_SCHEMA);
         for (table, before) in tables.iter().zip(payloads) {
             assert_eq!(raw_payloads(&store.connection, table), before, "{table}");
         }

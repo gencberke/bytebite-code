@@ -141,10 +141,10 @@ export class RealAttachments implements NativeAttachmentSource {
     return { ids, reason: inputs.length > slots ? 'A message can contain up to 100 attachments.' : undefined }
   }
 
-  private async prepare(record: IntakeRecord) {
+  private async prepare(record: IntakeRecord, saved?: MessageAttachmentInput) {
     const id = record.view.id
     try {
-      const input = await inputFor(record.input)
+      const input = saved ?? (await inputFor(record.input))
       if (this.records.get(id) !== record || this.closed) return
       const prepared = await this.port.prepare(owner(record.target), input)
       if (this.records.get(id) !== record || this.closed) {
@@ -256,6 +256,17 @@ export class RealAttachments implements NativeAttachmentSource {
       attachmentIds.push(record.prepared.id)
     }
     return { ready: true, attachmentIds, clientIds }
+  }
+
+  async restoreForkFiles(target: AttachmentTarget, ids: string[], itemId: string) {
+    for (const id of ids) {
+      const record = this.owned(target, id)
+      if (!record?.prepared) continue
+      const attachmentId = record.prepared.id
+      record.prepared = undefined
+      record.task = this.prepare(record, { kind: 'forkRetry', itemId, attachmentId })
+      await record.task
+    }
   }
 
   /** A positive receipt transfers ownership to the engine. It now serves the queue or history. */

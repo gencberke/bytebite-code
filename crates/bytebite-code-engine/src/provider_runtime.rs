@@ -207,6 +207,7 @@ impl Engine {
             id: id.clone(),
             controls,
             offered_results: Default::default(),
+            native_boundary: None,
             final_usage: None,
             confirmed_work: false,
             started: false,
@@ -291,7 +292,21 @@ impl Engine {
         let (shutdown, close) = oneshot::channel();
         let (completion, finished) = watch::channel(false);
         let (task_controls, receive_tasks) = mpsc::unbounded_channel();
+        if admitted.launch.conversation_reference.is_none()
+            && let Some(lineage) = state
+                .sessions
+                .get(&session_id)
+                .and_then(|s| s.summary.fork.as_deref())
+        {
+            admitted.launch.fork = Some(self.fork_launch(
+                lineage,
+                session_id.clone(),
+                admitted.id.clone(),
+                generation,
+            ));
+        }
         let title_seed = (admitted.generate_title
+            && admitted.launch.fork.is_none()
             && admitted.launch.conversation_reference.is_none()
             && !admitted.request.text.trim().is_empty())
         .then(|| admitted.request.text.clone());

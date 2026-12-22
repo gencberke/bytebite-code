@@ -281,6 +281,7 @@ async fn drains_frames_outside_a_turn_and_reports_idle_exit() {
             effort: Some("low".into()),
         };
         let launch = RuntimeLaunch {
+            fork: None,
             reviewed_transcript: None,
             provider_instance: "codex".into(),
             generation: RuntimeGeneration::next(),

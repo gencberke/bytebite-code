@@ -295,6 +295,16 @@ impl Engine {
             None if child_item_event => {}
             _ => return,
         }
+        if let ProviderEvent::NativeBoundary { reference } = &event {
+            if child.is_none()
+                && let Some(turn) = state.runtime_turn_mut(session_id)
+                && turn.id == turn_id
+            {
+                turn.native_boundary =
+                    (!reference.is_empty() && reference.len() <= 256).then(|| reference.clone());
+            }
+            return;
+        }
         if let ProviderEvent::UsageFinalized { usage } = &event {
             if usage.is_valid()
                 && let Some(turn) = state.runtime_turn_mut(session_id)
@@ -473,6 +483,7 @@ impl Engine {
                     turn,
                 });
             }
+            ProviderEvent::NativeBoundary { .. } => unreachable!(),
             ProviderEvent::ConversationConfirmed { reference } => {
                 if reference.is_empty() {
                     return;
@@ -907,6 +918,15 @@ impl Engine {
                         stopped_by_user,
                     ))
                 });
+                if turn.status == TurnStatus::Completed {
+                    turn.native_boundary = state.runtime_turn(session_id).filter(|t| t.id == turn_id).and_then(|t| t.native_boundary.clone());
+                    if turn.native_boundary.is_some() {
+                        summary.earlier_fork_point = Some(turn.id.clone().into());
+                    }
+                } else if turn.status == TurnStatus::Failed && summary.fork.is_some() && !continuable {
+                    turn.failure_detail = turn.failure_detail.or_else(|| turn.error.take());
+                    turn.error = Some("This fork could not be started.".into());
+                }
                 summary.latest_turn_status = turn.status;
                 summary.steerable_turn_id = None;
                 summary.steering_unavailable = None;

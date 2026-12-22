@@ -288,6 +288,7 @@ impl Peer {
     }
 
     fn serve(mut self) {
+        let mut forked = false;
         while let Some(frame) = self.receive() {
             let id = frame["id"].clone();
             let params = &frame["params"];
@@ -311,6 +312,16 @@ impl Peer {
                 Some("session/new" | "session/load") if self.refuses_agent_server(params) => {
                     send(json!({"jsonrpc":"2.0","id":id,"error":{
                         "code":-32602,"message":"Invalid mcpServers: unsupported transport"}}));
+                }
+                Some("session/fork") => {
+                    assert_eq!(params["sessionId"], SESSION);
+                    self.cwd = params["cwd"].as_str().map(PathBuf::from).unwrap();
+                    self.receive_servers("session/fork", params);
+                    forked = true;
+                    reply(
+                        &id,
+                        json!({"sessionId":"forked-session","configOptions":self.config_options()}),
+                    );
                 }
                 Some("session/new") => {
                     self.cwd = params["cwd"].as_str().map(PathBuf::from).unwrap();
@@ -360,6 +371,12 @@ impl Peer {
                     reply(&id, json!({"configOptions":self.config_options()}));
                     notify(json!({"sessionUpdate":"config_option_update",
                                   "configOptions":self.config_options()}));
+                }
+                Some("session/prompt") if forked => {
+                    assert_eq!(params["sessionId"], "forked-session");
+                    send(json!({"jsonrpc":"2.0","method":"session/update","params":{
+                        "sessionId":"forked-session","update":text("agent_message_chunk","Independent answer.")}}));
+                    self.end(&id, "end_turn");
                 }
                 Some("session/prompt") => self.prompt(&id),
                 Some("session/close") => reply(&id, json!({})),

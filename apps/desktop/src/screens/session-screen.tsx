@@ -64,6 +64,10 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const providers = useProviders(controller.source.providers)
   const appearance = useAppearance(controller.source.appearance)?.draft
   const { selected, setup, workspaceDraft } = frame
+  const forkable = useSyncExternalStore(controller.selectedSession.subscribe, () =>
+    controller.canFork(controller.selectedSession.read().control?.summary)
+  )
+
   const updateRequests = useMemo(
     () =>
       new ProviderUpdateRequests(controller.action, controller.commandId, () => controller.source.providers?.read()),
@@ -413,6 +417,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
           titlebarActions={
             !frame.dashboard && (
               <SessionActions
+                onFork={selected && forkable ? () => void controller.createFork(selected) : undefined}
                 inspector={
                   selected && (
                     <SessionInspectorPane

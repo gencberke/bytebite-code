@@ -877,7 +877,15 @@ async fn serve() {
                         })).collect();
                         send(json!({"id":id,"result":{"data":data}})).await;
                     },
-                    Some("thread/start")=>{
+                    Some("thread/start" | "thread/fork")=>{
+                        let fork = message["method"] == "thread/fork";
+                        if fork {
+                            assert_eq!(p["excludeTurns"], true);
+                            assert!(p["model"].is_string() && p["sandbox"].is_string() && p["approvalPolicy"].is_string());
+                            assert!(dir.join(format!("conversation-{}", p["threadId"].as_str().unwrap())).exists());
+                            journal(&dir,"conversation-fork",json!({"source":p["threadId"],"boundary":p["lastTurnId"]}));
+                        }
+                        let ephemeral = !fork && p["ephemeral"] == true;
                         if dir.join("start-failure").exists() { send(json!({"id":id,"error":{"code":-32603,"message":"scripted conversation start failed"}})).await; continue; }
                         // A Codex that refuses the app's server entry (GEN-300).
                         if dir.join("refuse-agent-server").exists() && !p["config"]["mcp_servers.bytebite-code"].is_null() {
@@ -894,12 +902,12 @@ async fn serve() {
                         let mut thread=format!("native-thread-{}",std::process::id());
                         attachments += 1;
                         if attachments > 1 { thread.push_str(&format!("-{attachments}")); }
-                        if p["ephemeral"] == false { std::fs::write(dir.join(format!("conversation-{thread}")), workspace.to_string_lossy().as_bytes()).unwrap(); }
+                        if !ephemeral { std::fs::write(dir.join(format!("conversation-{thread}")), workspace.to_string_lossy().as_bytes()).unwrap(); }
                         journal(&dir,"conversation-started",json!({"id":thread,"ephemeral":p["ephemeral"]}));
                         let agent_server = p["config"]["mcp_servers.bytebite-code"].clone();
                         journal(&dir,"agent-server",json!({"thread":thread,"server":agent_server}));
                         if !agent_server.is_null() { agent_servers.push((thread.clone(), agent_server)); }
-                        send(json!({"id":id,"result":{"thread":{"id":thread,"sessionId":thread,"cliVersion":"0.167.0","createdAt":0,"updatedAt":0,"cwd":workspace,"ephemeral":p["ephemeral"],"modelProvider":"openai","preview":"","projectId":null,"source":"appServer","status":{"type":"idle"},"turns":[]},"modelProvider":"openai","model":p["model"],"cwd":workspace,"approvalPolicy":p["approvalPolicy"],"approvalsReviewer":"user","sandbox":if scenario=="modes-thread-conflict" {json!({"type":"dangerFullAccess"})} else {thread_sandbox.clone()}}})).await;
+                        send(json!({"id":id,"result":{"thread":{"id":thread,"sessionId":thread,"cliVersion":"0.167.0","createdAt":0,"updatedAt":0,"cwd":workspace,"forkedFromId":p["threadId"],"ephemeral":ephemeral,"modelProvider":"openai","preview":"","projectId":null,"source":"appServer","status":{"type":"idle"},"turns":[]},"modelProvider":"openai","model":p["model"],"cwd":workspace,"approvalPolicy":p["approvalPolicy"],"approvalsReviewer":"user","sandbox":if scenario=="modes-thread-conflict" {json!({"type":"dangerFullAccess"})} else {thread_sandbox.clone()}}})).await;
                         let namespace_requests = !threads.is_empty();
                         threads.insert(thread.clone(), ScriptedThread {
                             workspace, thread_sandbox, turn: initial_turn.clone(),

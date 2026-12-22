@@ -581,6 +581,15 @@ export class ScriptedEngine implements EngineTransport {
       case 'read_history_text':
         return this.text(args.sessionId, args.textRef as HistoryTextRef, args.window as HistoryTextWindow)
       case 'prepare_message_attachment': {
+        if (args.input.kind === 'forkRetry') {
+          const { itemId, attachmentId } = args.input
+          const item = [...this.items.values()]
+            .flat()
+            .find((item) => item.id === itemId && item.sessionId === args.draftSessionId)
+          const saved = item?.attachments?.find((file) => file.id === attachmentId)
+          if (!saved) throw new Error('Missing fork attachment')
+          return { ...saved, id: `retry-${attachmentId}` }
+        }
         const fileName: string =
           args.input.kind === 'selectedPath' ? args.input.path.split('/').at(-1) : args.input.name
         const attachment: MessageAttachment = {

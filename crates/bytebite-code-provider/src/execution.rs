@@ -30,7 +30,15 @@ impl RuntimeGeneration {
     }
 }
 
+/// A first attachment must save its independent conversation before prompting.
+pub struct NativeFork {
+    pub source: String,
+    pub boundary: Option<String>,
+    pub bind: Box<dyn Fn(&str) -> Result<(), String> + Send + Sync>,
+}
+
 pub struct RuntimeLaunch {
+    pub fork: Option<NativeFork>,
     /// For the first attachment to an import, require the provider to confirm this exact file.
     pub reviewed_transcript: Option<PathBuf>,
     pub provider_instance: String,

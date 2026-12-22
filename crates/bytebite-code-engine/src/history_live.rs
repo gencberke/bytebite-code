@@ -244,15 +244,20 @@ impl Engine {
                     "Session not found",
                 )
             })?;
-            let latest_turn = store.latest_turn(session_id)?;
-            if u64::from(latest_turn.position) + 1 != session.next_turn
-                || latest_turn.status != session.summary.latest_turn_status
-            {
-                return Err(HistoryStore::storage_error(
-                    session_id,
-                    Some(&latest_turn.id),
-                ));
-            }
+            let latest_turn = if session.next_turn == 0 && session.summary.fork.is_some() {
+                None
+            } else {
+                let latest_turn = store.latest_turn(session_id)?;
+                if u64::from(latest_turn.position) + 1 != session.next_turn
+                    || latest_turn.status != session.summary.latest_turn_status
+                {
+                    return Err(HistoryStore::storage_error(
+                        session_id,
+                        Some(&latest_turn.id),
+                    ));
+                }
+                Some(latest_turn)
+            };
             Ok(SessionControl {
                 restart_continuation: state.restart_view(session_id),
                 checkout: None,
@@ -260,7 +265,7 @@ impl Engine {
                 sequence: state.sequence,
                 session_id: session_id.into(),
                 summary: session.visible_summary(),
-                latest_turn: Some(latest_turn),
+                latest_turn,
                 runtime_present: state.runtime_blocks(session_id),
                 has_background_tasks: Some(state.has_background_tasks(session_id)),
                 waiting_for_background_tasks: Some(state.waiting_for_background_tasks(session_id)),

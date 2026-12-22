@@ -219,7 +219,14 @@ pub(crate) async fn attach(
             "tool_timeout_sec": AGENT_TOOL_TIMEOUT_SECONDS,
         });
     }
-    let method = if let Some(reference) = &request.conversation_reference {
+    let method = if let Some(fork) = &request.fork {
+        params["threadId"] = json!(fork.source);
+        params["excludeTurns"] = json!(true);
+        if let Some(boundary) = &fork.boundary {
+            params["lastTurnId"] = json!(boundary);
+        }
+        "thread/fork"
+    } else if let Some(reference) = &request.conversation_reference {
         params["threadId"] = json!(reference);
         // The Turn needs no earlier history; a long conversation's turns can exceed a frame.
         params["excludeTurns"] = json!(true);
@@ -232,6 +239,7 @@ pub(crate) async fn attach(
         .rpc_or_refusal("bytebite-code:thread", method, params.clone())
         .await?;
     if reply.is_err()
+        && request.fork.is_none()
         && let Some(grant) = &request.agent_endpoint
     {
         // The app's tools are optional: when Codex refuses the request that
@@ -272,13 +280,20 @@ pub(crate) async fn attach(
     } else if thread["thread"]["ephemeral"] != false {
         return Err("Codex did not confirm a durable conversation".into());
     }
-    events
-        .send(ProviderEvent::ConversationConfirmed {
-            reference: thread_id.clone(),
-        })
-        .map_err(|_| "Engine is unavailable".to_string())?;
+    if let Some(fork) = &request.fork {
+        if thread["thread"]["forkedFromId"] != fork.source {
+            return Err("Codex did not confirm the fork source".into());
+        }
+        (fork.bind)(&thread_id)?;
+    } else {
+        events
+            .send(ProviderEvent::ConversationConfirmed {
+                reference: thread_id.clone(),
+            })
+            .map_err(|_| "Engine is unavailable".to_string())?;
+    }
     runtime.tasks.thread = Some(thread_id.clone());
-    let resumed = method == "thread/resume";
+    let resumed = method != "thread/start";
     let predecessor = if resumed {
         latest_turn(runtime, &thread_id).await
     } else {
@@ -604,6 +619,11 @@ impl TurnLoop<'_> {
             self.runtime.tasks.publish_origin(origin);
             if let Some(outcome) = outcome {
                 self.state.refuse_child_approvals(self.runtime).await;
+                if matches!(outcome, Outcome::Completed) {
+                    let _ = self.events.send(ProviderEvent::NativeBoundary {
+                        reference: self.state.turn_id.clone(),
+                    });
+                }
                 let usage = matches!(outcome, Outcome::Completed)
                     .then(|| self.state.usage.final_usage())
                     .flatten();

@@ -28,8 +28,17 @@ pub struct MessageAttachment {
     rename_all_fields = "camelCase"
 )]
 pub enum MessageAttachmentInput {
-    SelectedPath { path: String },
-    Bytes { name: String, data_base64: String },
+    ForkRetry {
+        item_id: String,
+        attachment_id: String,
+    },
+    SelectedPath {
+        path: String,
+    },
+    Bytes {
+        name: String,
+        data_base64: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]

@@ -35,7 +35,7 @@ Steering additionally needs a live Turn in a
 supported mode. An operation requires an adapter declaration and the relevant
 admission checks.
 
-Rollback and fork remain unavailable with both adapters. The scripted fake
+Rollback remains unavailable. [Fork](session-fork.md) depends on the adapter and the reply. The scripted fake
 question scenario declares questions for its simulated flow. Queued continuation
 uses the recorded instance and its own version checks. An absent instance holds
 the retained queue.

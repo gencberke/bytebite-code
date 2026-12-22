@@ -47,6 +47,7 @@ pub(super) fn history_changes(
         let user = message.author == Author::User;
         if user || detail.turns.is_empty() {
             detail.turns.push(Turn {
+                native_boundary: None,
                 changes: None,
                 compaction: None,
                 origin: if user {

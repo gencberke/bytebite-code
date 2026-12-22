@@ -50,6 +50,7 @@ export interface NativeAttachmentSource {
   retry(target: AttachmentTarget, id: string, isCurrent: () => boolean): Promise<void>
   removeSession(sessionId: string): void
   prepareSend(target: AttachmentTarget, clientIds: string[]): Promise<PreparedNativeSend>
+  restoreForkFiles?(target: AttachmentTarget, ids: string[], itemId: string): Promise<void>
   consume(target: AttachmentTarget, clientIds: string[]): void
   listSent(sessionId: string, offset: number): Promise<SessionAttachmentPage>
   preview(source: AttachmentPreviewTarget): Promise<AttachmentSample>

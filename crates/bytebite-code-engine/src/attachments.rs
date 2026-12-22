@@ -286,6 +286,26 @@ impl Engine {
         self.prepare_message_attachment(draft_session_id, name, bytes)
     }
 
+    /// The failed Turn retains its files. Retry gets new draft IDs without reopening user paths.
+    pub fn prepare_fork_retry(
+        &self,
+        session: &str,
+        item: &str,
+        id: &str,
+    ) -> Result<MessageAttachment, String> {
+        let (attachment,_,file) = self.with_attachments(|state,db,dir| {
+            let summary = &state.sessions.get(session).ok_or("Session not found")?.summary;
+            if summary.fork.is_none() || summary.provider_conversation_reference.is_some() {
+                return Err("The fork has already started.".into());
+            }
+            let (raw,blob):(String,Vec<u8>) = db.query_row(
+                "SELECT metadata,original FROM message_attachments WHERE id=?1 AND session_id=?2 AND item_id=?3 AND length(CAST(metadata AS BLOB))<=2048",
+                params![id,session,item], |row| Ok((row.get(0)?,row.get(1)?))).map_err(|e|e.to_string())?;
+            open_saved(dir,id,&raw,&blob)
+        })?;
+        self.prepare_message_attachment_file(Some(session), &attachment.name, file)
+    }
+
     pub fn prepare_message_attachment_bytes(
         &self,
         draft_session_id: Option<&str>,

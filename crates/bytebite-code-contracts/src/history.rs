@@ -156,6 +156,9 @@ pub struct HistoryItem {
 pub struct TurnOverview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub native_boundary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub changes: Option<super::TurnChanges>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

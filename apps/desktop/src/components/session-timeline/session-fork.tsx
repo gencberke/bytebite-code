@@ -1,5 +1,4 @@
-// Pending (GEN-67): the timeline's parts of a Session fork, in the variants the owner compares
-// (docs/specs/session-fork.md, "What is visible"). Nothing here is wired to the engine yet.
+// GEN-67 uses the inline reply action and marker. Transfer variants remain design candidates.
 import { useState, type ReactNode } from 'react'
 import { BranchAltIcon, DotsHorizontalIcon } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'

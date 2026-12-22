@@ -490,6 +490,7 @@ impl Provider for CodexProvider {
                 title_generation: Some(true),
                 image_steering: Some(true),
                 attachments: true,
+                fork: true,
                 continuation: true,
                 interrupt: true,
                 approvals: true,
@@ -2120,7 +2121,7 @@ fn codex_advertises_the_supported_operations_only() {
     assert!(
         available.continuation && available.interrupt && available.approvals && available.questions
     );
-    assert!(available.steering && available.attachments && !available.rollback && !available.fork);
+    assert!(available.steering && available.attachments && !available.rollback && available.fork);
 }
 
 #[cfg(test)]

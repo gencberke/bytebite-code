@@ -107,6 +107,12 @@ impl Engine {
             receipt.error = Some("This session is being deleted".into());
             return None;
         }
+        if session.summary.fork.is_some()
+            && session.summary.provider_conversation_reference.is_none()
+        {
+            receipt.error = Some("Wait until the fork has started to queue a message.".into());
+            return None;
+        }
         if session.summary.external_origin.is_some() {
             receipt.error =
                 Some("This import has no confirmed provider connection for queued work".into());

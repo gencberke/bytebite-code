@@ -50,6 +50,7 @@ impl StartRequest {
         compaction: bool,
     ) -> Result<(), String> {
         let launch = RuntimeLaunch {
+            fork: None,
             reviewed_transcript: None,
             provider_instance: self.model_selection.provider.clone(),
             generation: RuntimeGeneration::next(),

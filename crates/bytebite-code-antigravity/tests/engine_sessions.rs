@@ -120,9 +120,7 @@ fn replies(engine: &Engine, session: &str) -> Vec<String> {
         .collect()
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_session_keeps_its_runtime_between_turns_and_reopens_its_conversation() {
-    let fixture = Fixture::new();
+async fn first_turn(fixture: &Fixture) -> (Engine, String) {
     let engine = fixture.open();
     engine.start_provider_checks();
     wait(|| engine.snapshot().draft.is_some_and(|setup| !setup.checking)).await;
@@ -145,6 +143,52 @@ async fn a_session_keeps_its_runtime_between_turns_and_reopens_its_conversation(
     assert!(started.accepted, "{started:?}");
     let session = started.session_id.unwrap();
     wait_turn(&engine, &session, 1).await;
+    (engine, session)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fork_opens_only_at_the_latest_turn_and_prompts_the_new_session() {
+    let fixture = Fixture::new();
+    let (engine, source) = first_turn(&fixture).await;
+    follow(&engine, &source, "second");
+    wait_turn(&engine, &source, 2).await;
+    let original = engine.detail(&source).unwrap().session;
+    let create = |index: usize| {
+        engine.dispatch(Command::CreateFork {
+            command_id: format!("fork-{index}"),
+            session_id: source.clone(),
+            turn_id: Some(original.turns[index].id.clone()),
+        })
+    };
+    assert!(!create(0).accepted);
+    let fork = create(1).session_id.unwrap();
+    follow(&engine, &fork, "branch");
+    wait_turn(&engine, &fork, 1).await;
+    assert_eq!(replies(&engine, &fork), ["Independent answer."]);
+    assert_eq!(
+        engine
+            .detail(&fork)
+            .unwrap()
+            .session
+            .provider_conversation_reference
+            .as_deref(),
+        Some("forked-session")
+    );
+    assert_eq!(
+        fixture
+            .received()
+            .iter()
+            .filter(|f| f["method"] == "session/fork")
+            .count(),
+        1
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_keeps_its_runtime_between_turns_and_reopens_its_conversation() {
+    let fixture = Fixture::new();
+    let (engine, session) = first_turn(&fixture).await;
     let first = engine.detail(&session).unwrap().session;
     assert_eq!(
         first.turns[0].status,

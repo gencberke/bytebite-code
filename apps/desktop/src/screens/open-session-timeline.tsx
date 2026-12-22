@@ -1,3 +1,5 @@
+import { ForkReply, ForkLink, InheritedHistory } from './session-fork'
+import { historyEdges } from '@/app/history-window'
 import { Fragment, useMemo, type ReactNode } from 'react'
 import type { SelectedSessionView, SessionController } from '@/app/session-controller'
 import { WorkspaceSessionNotice } from '@/components/session-list/workspace-session-notice'
@@ -112,6 +114,16 @@ export function OpenSessionTimeline({
             {session && managed && !session.projectId ? <WorkspaceSessionNotice workspace={session.workspace} /> : null}
             {timeline ? (
               <SessionSubagentsProvider history={timeline}>
+                {session?.fork && !historyEdges(timeline.turns).first?.hasOlder ? (
+                  <InheritedHistory
+                    key={session.id}
+                    controller={controller}
+                    lineage={session.fork}
+                    savedMessageAttachments={savedMessageAttachments}
+                    epoch={timeline.scope.epoch}
+                    modelLabel={modelLabel}
+                  />
+                ) : null}
                 {turns.map((row) => {
                   // Saved status can outlive the runtime after a write fault.
                   const active = (row.status === 'working' || row.status === 'stopping') && !view.workEndedUnsaved
@@ -130,6 +142,11 @@ export function OpenSessionTimeline({
                   return (
                     <Fragment key={row.id}>
                       <HistoryTurn
+                        replyActions={
+                          controller.canFork(session, row) ? (
+                            <ForkReply controller={controller} turn={row} />
+                          ) : undefined
+                        }
                         history={timeline}
                         turn={row}
                         onOpenChanges={onOpenChanges}
@@ -190,6 +207,11 @@ export function OpenSessionTimeline({
                         }
                       />
                       {row.id === archiveWaitAt ? archiveWaitLine : null}
+                      {session?.forkMarkers
+                        ?.filter((marker) => marker.afterPosition === row.position)
+                        .map((marker) => (
+                          <ForkLink key={marker.forkId} id={marker.forkId} controller={controller} />
+                        ))}
                     </Fragment>
                   )
                 })}

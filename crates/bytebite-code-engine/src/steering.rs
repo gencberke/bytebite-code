@@ -519,6 +519,7 @@ impl Engine {
         let timestamp = now();
         let next_id = id();
         let next = Turn {
+            native_boundary: None,
             id: next_id.clone(),
             position,
             started_at_ms: timestamp,
@@ -534,6 +535,10 @@ impl Engine {
             // A Stop racing the acknowledgement still owns this control channel.
             ..previous.clone()
         };
+        previous.native_boundary = state.runtime_turn(session_id)?.native_boundary.clone();
+        if previous.native_boundary.is_some() {
+            summary.earlier_fork_point = Some(previous.id.clone().into());
+        }
         previous.status = TurnStatus::Completed;
         previous.settled_at_ms = Some(timestamp);
         if let Some(usage) = previous_usage {
@@ -597,6 +602,7 @@ impl Engine {
         let active = runtime.turn.as_mut()?;
         active.id = next_id.clone();
         active.final_usage = None;
+        active.native_boundary = None;
         active.confirmed_work = true;
         if let Some(attachment) = runtime.attachment.as_mut() {
             attachment.last_verified_turn = Some(next);

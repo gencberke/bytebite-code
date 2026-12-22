@@ -157,7 +157,7 @@ pub async fn prepare_message_attachment(
 ) -> Result<MessageAttachment, String> {
     let file = match &input {
         MessageAttachmentInput::SelectedPath { path } => Some(selections.take(path)?),
-        MessageAttachmentInput::Bytes { .. } => None,
+        MessageAttachmentInput::Bytes { .. } | MessageAttachmentInput::ForkRetry { .. } => None,
     };
     let permit = selections
         .preparation
@@ -170,6 +170,12 @@ pub async fn prepare_message_attachment(
         let _permit = permit;
         let session = draft_session_id.as_deref();
         match input {
+            MessageAttachmentInput::ForkRetry {
+                item_id,
+                attachment_id,
+            } => {
+                engine.prepare_fork_retry(session.ok_or("Missing fork")?, &item_id, &attachment_id)
+            }
             MessageAttachmentInput::SelectedPath { path } => {
                 let path = Path::new(&path);
                 let name = path

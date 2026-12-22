@@ -233,22 +233,13 @@ mark. Click or Enter goes to that Turn. The owner approved the compact
 
 The Session title lives in its sidebar row and its tab, its status in both. The panel has no header: the side panel and fork icons sit at the right end of the window bar. A Session's actions are behind the "···" on its tab, shown on hover and focus, and its sidebar row's menus repeat them; Quit is ⌘Q and the app menu (D-55). Only supported actions appear. The user's message is a borderless bubble. A Turn is headed by one quiet left-aligned line without rules ("Worked for 22s · GPT-6.2 · 18k tokens", D-62); settled, it shows duration and, when supplied, model and token count, and its chevron folds the work. A Markdown table in a reply sits on the canvas with header and row rules and scrolls sideways when wider than the column; a folded tool run reads "Read 4 files, ran 2 commands"; a model switch is a one-line notice. The expired Request receipt says “No longer answerable”. The composer stays below a pending Request; planned queue/steer availability follows provider capabilities and the Request takes focus when it appears. See `components/session-timeline/` and `components/session-requests/` fixtures.
 
-Session fork has no approved design; pending variants wait for the owner on
-[GEN-67](https://linear.app/gencberke/issue/GEN-67) ([spec](../specs/session-fork.md)),
-none built. Recommended (A): Fork from this response as a quiet icon after a
-settled reply's Copy and time, shown on hover and focus; the marker as one
-faint line, "Forked from <source>" or "Forked to <fork>" with Open inline;
-inherited Turns as ordinary Turns that keep the reply's time without its
-actions; a control labelled "Bring back" at the window bar's end, named
-"Bring back to <source title>" ("Merge back" drawn beside it for the spec's
-open question 4); the staged transfer as a pill in the source's draft, "From
-<fork>" with Remove, a refused Send saying why in the composer's own line;
-and "Brought back from <fork>" opening the carrying message's bubble. For
-comparison (B): a More actions menu, a boundary well, earlier inherited Turns
-folded behind a line, a Session menu item, a tray on the composer and the
-line above the bubble. An independent design review (2026-12-07) agrees with
-A on all six. Fixtures: `session-timeline/session-fork`,
-`composer/fork-transfer`, `session-view/bring-back`.
+For [Session fork](../specs/session-fork.md) the owner chose A on December 8
+([GEN-67](https://linear.app/gencberke/issue/GEN-67)). Fork from this response
+appears after Copy and time on hover and focus. A faint line names the other
+Session with Open inline. Inherited Turns keep their reply time without reply
+actions. The owner deferred Bring back on December 22, retaining A for the
+action and staged pill and B for the carried line. Fixtures:
+`session-timeline/session-fork`, `composer/fork-transfer`, `session-view/bring-back`.
 
 Inside a running Turn, a provider's “Context compacted” notice is a quiet
 divider with inward chevrons. It folds with the work, as do settled questions.

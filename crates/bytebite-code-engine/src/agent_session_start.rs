@@ -329,6 +329,9 @@ impl Engine {
             replayed: false,
         };
         let mut summary = SessionSummary {
+            fork: None,
+            fork_markers: None,
+            earlier_fork_point: None,
             external_origin: None,
             provider_config_home: plan.home.clone(),
             next_model_selection: None,

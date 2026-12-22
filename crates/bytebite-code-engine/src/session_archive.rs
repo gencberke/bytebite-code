@@ -296,6 +296,7 @@ impl State {
         }
         match command {
             Command::SelectSession { .. }
+            | Command::CreateFork { .. }
             | Command::DeleteSession { .. }
             | Command::ArchiveSession { .. }
             | Command::ArchiveWithDelegatedTasks { .. }

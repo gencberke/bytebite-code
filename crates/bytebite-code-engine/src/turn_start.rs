@@ -115,6 +115,7 @@ impl Engine {
             None => (None, notice(new.item_position + 1)),
         };
         let turn = Turn {
+            native_boundary: None,
             changes: None,
             compaction,
             origin,
@@ -161,6 +162,7 @@ impl Engine {
             session_id: new.session_id,
             turn_id,
             launch: Box::new(RuntimeLaunch {
+                fork: None,
                 reviewed_transcript: None,
                 provider_instance: new.provider_instance.clone(),
                 generation: RuntimeGeneration::next(),

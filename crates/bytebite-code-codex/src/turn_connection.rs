@@ -298,8 +298,10 @@ impl TurnConnection {
         params: Value,
         response_timeout: Duration,
     ) -> Result<Option<Result<Value, String>>, String> {
-        let preparing = matches!(method, "thread/start" | "thread/settings/update")
-            || (method == "thread/resume" && params.get("cwd").is_some());
+        let preparing = matches!(
+            method,
+            "thread/start" | "thread/fork" | "thread/settings/update"
+        ) || (method == "thread/resume" && params.get("cwd").is_some());
         let request = json!({"id": id, "method": method, "params": params});
         let permit = if matches!(method, "turn/start" | "thread/compact/start") {
             self.prompt_guard.clone().map(WritePermit::Prompt)
