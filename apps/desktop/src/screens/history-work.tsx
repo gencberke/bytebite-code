@@ -720,6 +720,7 @@ export function HistoryNotices({ history, turn }: { history: SessionHistoryState
           .filter(
             (item) =>
               item.id !== turn.openingNotice?.id &&
+              item.text.preview !== 'Steering continued in the next turn.' &&
               !inlineCompaction(item) &&
               !isSteerItem(item) &&
               !pushedResult(item) &&

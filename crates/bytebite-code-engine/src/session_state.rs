@@ -16,6 +16,9 @@ pub(super) struct SessionState {
     /// Stop can race a successful terminal. Late background events on the same
     /// runtime must still wait for Resume, until a new Turn replaces this one.
     pub latest_stop_requested: bool,
+    /// A Stop from the previous view follows a late steer, even if it just
+    /// finished. An independent Send clears this link.
+    pub previous_steer_turn: Option<Box<str>>,
     completed_assistant_position: Option<u32>,
     pub live_headers: HashMap<String, HistoryItem>,
     pub live_revisions: HashMap<String, LiveRevisions>,
@@ -116,6 +119,7 @@ impl SessionState {
             next_item: 0,
             question_anchor: None,
             latest_stop_requested: false,
+            previous_steer_turn: None,
             completed_assistant_position: None,
             live_headers: HashMap::new(),
             live_revisions: HashMap::new(),
@@ -143,6 +147,7 @@ impl SessionState {
             self.question_anchor = None;
             self.completed_assistant_position = None;
             self.latest_stop_requested = false;
+            self.previous_steer_turn = None;
         }
         self.latest_stop_requested |= turn.status == bytebite_code_contracts::TurnStatus::Stopping;
         self.next_turn = self.next_turn.max(u64::from(turn.position) + 1);

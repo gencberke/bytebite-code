@@ -8,7 +8,7 @@ use bytebite_code_claude::ClaudeProvider;
 use bytebite_code_contracts::{ItemKind, ModelSelection, WorkStatus};
 use bytebite_code_provider::{
     AttachmentStatus, Provider, ProviderControl, ProviderRuntime, RuntimeGeneration, RuntimeLaunch,
-    SteerPermit, TurnEnd, TurnRequest,
+    SteerOrigin, SteerPermit, TurnEnd, TurnRequest,
     execution::RuntimeActivity,
     protocol::{Outcome, ProviderEvent, SteerResult},
 };
@@ -74,7 +74,7 @@ impl Fixture {
     /// runtime, still open.
     async fn steered_turn(
         &self,
-        app_composed: bool,
+        origin: SteerOrigin,
         stop: bool,
     ) -> (
         TurnEnd,
@@ -129,7 +129,7 @@ impl Fixture {
                                 text: "Also check the tests.".into(),
                                 skills: vec![],
                                 permit: SteerPermit::default(),
-                                app_composed,
+                                origin,
                             })
                             .unwrap();
                     }
@@ -203,7 +203,7 @@ async fn a_users_steer_is_written_as_next_and_applied_when_claude_takes_it_in() 
     let f = Fixture::new();
     // The capability is what offers the user's steer in the composer (D-83).
     assert!(f.provider.descriptor().capabilities.steering);
-    let (end, result, seen, _runtime) = f.steered_turn(false, false).await;
+    let (end, result, seen, _runtime) = f.steered_turn(SteerOrigin::User, false).await;
     assert!(matches!(result, SteerResult::Applied), "{result:?}");
     assert!(
         matches!(end.outcome, Outcome::Completed),
@@ -224,7 +224,7 @@ async fn a_users_steer_is_written_as_next_and_applied_when_claude_takes_it_in() 
 #[tokio::test]
 async fn an_app_composed_steer_is_marked_synthetic_and_client_composed() {
     let f = Fixture::new();
-    let (_, result, _, _runtime) = f.steered_turn(true, false).await;
+    let (_, result, _, _runtime) = f.steered_turn(SteerOrigin::App, false).await;
     assert!(matches!(result, SteerResult::Applied), "{result:?}");
     let steer = &f.journal("steers.jsonl")[0];
     assert_eq!(
@@ -239,7 +239,7 @@ async fn an_app_composed_steer_is_marked_synthetic_and_client_composed() {
 async fn a_refused_steer_is_rejected_and_the_turn_completes() {
     let f = Fixture::new();
     f.mode("refuse");
-    let (end, result, _, _runtime) = f.steered_turn(false, false).await;
+    let (end, result, _, _runtime) = f.steered_turn(SteerOrigin::User, false).await;
     assert!(
         matches!(&result, SteerResult::Rejected { reason } if reason.contains("refused")),
         "{result:?}"
@@ -251,17 +251,13 @@ async fn a_refused_steer_is_rejected_and_the_turn_completes() {
     );
 }
 
-/// The steer arrives as Claude writes its final answer: Claude begins it as
-/// its next turn right after the result. The Turn goes on into that turn
-/// instead of ending: the steer is applied, both replies show once, nothing
-/// is withdrawn or stopped, and the one Turn end carries the later turn's
-/// outcome and both turns' usage.
+/// A synthetic delivery remains part of the original Turn.
 #[tokio::test]
-async fn a_steer_waiting_at_the_result_is_read_in_the_same_turn() {
+async fn a_late_synthetic_delivery_stays_in_the_same_turn() {
     let f = Fixture::new();
     f.mode("late");
     f.touch("steer-continues");
-    let (end, result, seen, mut runtime) = f.steered_turn(false, false).await;
+    let (end, result, seen, mut runtime) = f.steered_turn(SteerOrigin::App, false).await;
     assert!(matches!(result, SteerResult::Applied), "{result:?}");
     assert!(
         matches!(end.outcome, Outcome::Completed),
@@ -280,14 +276,55 @@ async fn a_steer_waiting_at_the_result_is_read_in_the_same_turn() {
     f.stays_idle(&mut runtime).await;
 }
 
+#[tokio::test]
+async fn an_agent_message_is_ordinary_input_but_keeps_its_original_receipt() {
+    let f = Fixture::new();
+    f.mode("late");
+    f.touch("steer-continues");
+    let (_, result, _, _runtime) = f.steered_turn(SteerOrigin::Agent, false).await;
+    assert!(matches!(result, SteerResult::Applied));
+    assert!(f.journal("steers.jsonl")[0].get("isSynthetic").is_none());
+}
+
+/// The first result must survive even when Claude starts the next prompt immediately.
+#[tokio::test]
+async fn late_user_steer_reports_the_boundary_and_separate_usage() {
+    let f = Fixture::new();
+    f.mode("late");
+    f.touch("steer-continues");
+    let (end, result, seen, mut runtime) = f.steered_turn(SteerOrigin::User, false).await;
+    let SteerResult::StartedNextTurn {
+        previous_usage: Some(previous),
+    } = result
+    else {
+        panic!("missing first result: {result:?}");
+    };
+    let next = end.usage.unwrap();
+    assert_eq!(
+        (previous.counts.input_tokens, previous.counts.output_tokens),
+        (Some(3), Some(2))
+    );
+    assert_eq!(
+        (next.counts.input_tokens, next.counts.output_tokens),
+        (Some(5), Some(4))
+    );
+    assert_eq!(replies(&seen, "Hello, world."), 1);
+    assert_eq!(replies(&seen, "Checked the tests too."), 1);
+    assert_eq!(f.journal("steers.jsonl").len(), 1);
+    f.stays_idle(&mut runtime).await;
+}
+
 /// Stop during the turn a waiting steer began stops the Turn, as in any Turn.
 #[tokio::test]
 async fn stop_stops_the_turn_a_waiting_steer_began() {
     let f = Fixture::new();
     f.mode("late");
     f.touch("steer-runs-at-once");
-    let (end, result, _, mut runtime) = f.steered_turn(false, true).await;
-    assert!(matches!(result, SteerResult::Applied), "{result:?}");
+    let (end, result, _, mut runtime) = f.steered_turn(SteerOrigin::User, true).await;
+    assert!(
+        matches!(result, SteerResult::StartedNextTurn { .. }),
+        "{result:?}"
+    );
     assert!(
         matches!(end.outcome, Outcome::Interrupted),
         "{:?}",
@@ -299,6 +336,39 @@ async fn stop_stops_the_turn_a_waiting_steer_began() {
     f.stays_idle(&mut runtime).await;
 }
 
+/// The start wins against withdrawal, even though its receipt comes late.
+#[tokio::test]
+async fn a_user_steer_starting_during_withdrawal_keeps_the_completed_reply() {
+    let f = Fixture::new();
+    f.mode("late");
+    f.touch("steer-never-starts");
+    f.touch("steer-start-on-withdraw");
+    let (end, result, seen, _runtime) = f.steered_turn(SteerOrigin::User, false).await;
+    assert!(matches!(
+        result,
+        SteerResult::StartedNextTurn {
+            previous_usage: Some(_)
+        }
+    ));
+    assert!(matches!(end.outcome, Outcome::Interrupted));
+    assert_eq!(replies(&seen, "Hello, world."), 1);
+    assert_eq!(f.journal("interrupts.jsonl").len(), 1);
+    assert_eq!(f.journal("withdrawals.jsonl").len(), 1);
+}
+
+#[tokio::test]
+async fn a_completed_steer_racing_withdrawal_keeps_its_reply_by_prompt_id() {
+    let f = Fixture::new();
+    f.mode("late");
+    f.touch("steer-never-starts");
+    f.touch("steer-start-on-withdraw");
+    f.touch("steer-wins-interrupt");
+    let (end, result, seen, _runtime) = f.steered_turn(SteerOrigin::User, false).await;
+    assert!(matches!(result, SteerResult::StartedNextTurn { .. }));
+    assert!(matches!(end.outcome, Outcome::Completed) && end.cessation_confirmed);
+    assert!(seen.iter().any(|event| matches!(event, ProviderEvent::TextCompleted { text } if text == "Finished before Stop.")));
+}
+
 /// Claude never begins the waiting steer: after the start limit it is
 /// withdrawn, reported rejected, the Turn completes, and no Turn of its own
 /// ever runs.
@@ -307,7 +377,7 @@ async fn a_waiting_steer_claude_never_begins_is_withdrawn_after_the_limit() {
     let f = Fixture::new();
     f.mode("late");
     f.touch("steer-never-starts");
-    let (end, result, _, mut runtime) = f.steered_turn(false, false).await;
+    let (end, result, _, mut runtime) = f.steered_turn(SteerOrigin::User, false).await;
     assert!(matches!(result, SteerResult::Rejected { .. }), "{result:?}");
     assert!(
         matches!(end.outcome, Outcome::Completed),
@@ -331,7 +401,7 @@ async fn a_failed_turn_stops_the_turn_a_waiting_steer_began() {
     f.mode("late");
     f.touch("steer-result-fails");
     f.touch("steer-runs-at-once");
-    let (end, result, _, mut runtime) = f.steered_turn(false, false).await;
+    let (end, result, _, mut runtime) = f.steered_turn(SteerOrigin::User, false).await;
     assert!(
         matches!(result, SteerResult::Uncertain { .. }),
         "{result:?}"

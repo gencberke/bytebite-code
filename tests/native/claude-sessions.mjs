@@ -118,7 +118,8 @@ const scripted = {
   'CS11-subagents': 'subagents',
   'CS12-hosted': 'result-only',
   'CS12-hosted-shell': 'result-only',
-  'CS13-steer': 'steer'
+  'CS13-steer': 'steer',
+  'CS14-late-steer': 'steer'
 }
 
 export async function runClaudeAcceptance({ service, binary, run, only, live }) {
@@ -132,7 +133,57 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
     try {
       await app.run(async () => {
         await app.setup()
-        if (id === 'CS13-steer') {
+        if (id === 'CS14-late-steer') {
+          await writeFile(join(app.control, 'steer-mode'), 'late')
+          await app.gate('steer-continues')
+          await app.send('Run the long command')
+          const composer = app.browser.$('textarea[aria-label="Message"]')
+          await until(
+            async () => (await app.state()) === 'working' && !(await composer.getProperty('readOnly')),
+            'Claude Turn working and the composer open'
+          )
+          const guidance = 'Also check the tests.'
+          await enqueue(app, guidance, 1)
+          const steer = app.browser.$('[data-slot="queued-messages"]').$('button=Steer')
+          await until(() => steer.isEnabled(), 'Claude accepts steering')
+          await steer.click()
+          await until(async () => {
+            const turns = await app.browser.$$('[data-turn-status]')
+            return turns.length === 2 && (await turns[1].getAttribute('data-turn-status')) === 'completed'
+          }, 'the steer has a separate completed Turn')
+          await waitForHistoryContent(app.browser)
+          await app.appearance('separate-replies')
+          await app.terminal('completed')
+          const saved = inspect(app).history.sessions[0]
+          assert.deepEqual(
+            saved.turns.map((turn) => turn.status),
+            ['completed', 'completed']
+          )
+          assert.equal(saved.queue.entries.length, 0)
+          assert.deepEqual(
+            (await userMessages(app)).map((r) => r.message.priority ?? 'normal'),
+            ['normal', 'next']
+          )
+          await waitForHistoryContent(app.browser)
+          const turns = await app.browser.$$('[data-turn-status]')
+          assert.equal(turns.length, 2)
+          assert.equal((await app.browser.$$('[data-slot="user-message"]')).length, 2)
+          assert.match(await turns[0].getText(), /Hello, world\./)
+          assert.equal(await turns[1].$('[data-slot="user-message"] [data-slot="chat-markdown"]').getText(), guidance)
+          assert.ok(!(await turns[0].getText()).includes(guidance))
+          assert.match(await turns[1].getText(), /Checked the tests too\./)
+          await captureFixtures(app, [['session-timeline/session-turn', 'settledFolded', 'fixture-settled']])
+          await app.selectSession(saved.id, { expand: false })
+          await until(async () => (await app.browser.$$('[data-turn-status]')).length === 2, 'both Turns on reload')
+          await waitForHistoryContent(app.browser)
+          const restored = await app.browser.$$('[data-turn-status]')
+          assert.match(await restored[0].getText(), /Hello, world\./)
+          assert.match(await restored[1].getText(), /Also check the tests\.[\s\S]*Checked the tests too\./)
+          assert.equal((await userMessages(app)).length, 2, 'reloading does not send any input')
+          app.result.assertions.push(
+            'Claude started the queued steer after its result. Two Turns keep their replies with one native steer and no resend.'
+          )
+        } else if (id === 'CS13-steer') {
           // D-83: the user's guidance enters the working Turn as a `next` frame. The scripted
           // peer runs a long command until it arrives, takes it in when the command ends and
           // then finishes the same Turn.

@@ -3290,6 +3290,14 @@ impl Engine {
                     ..
                 } => {
                     if let Some(session) = state.sessions.get(&session_id) {
+                        let turn_id = match session.detail.turns.last() {
+                            Some(latest)
+                                if session.previous_steer_turn.as_deref() == Some(&turn_id) =>
+                            {
+                                latest.id.clone()
+                            }
+                            _ => turn_id,
+                        };
                         if let Some(turn) = session
                             .turns
                             .get(&turn_id)

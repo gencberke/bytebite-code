@@ -189,8 +189,17 @@ Turn settles. Stop, native terminal
 events and application recovery settle any outstanding request. Stop revokes
 the steer permit together with the Turn's answer permits before Stop is
 recorded: guidance not yet sent is rejected, and guidance the provider is
-already sending ends uncertain. The command never starts a new Turn or retries
+already sending ends uncertain. ByteBite never resends the message or retries
 an uncertain delivery.
+
+When Claude completes its prompt first and then starts the user's waiting
+steer (GEN-354), commit the completed Turn and the new active Turn together.
+The first reply stays visible as a final answer. The guidance and its Skills
+open the next Turn once, in the order Claude read them. This uses the same
+runtime and control channel. A Stop from the preceding view still reaches
+that work until it settles. Keep each result's usage separate and mark the
+[missing checkpoint boundary](turn-changes.md) honestly. Agent messages
+and app-composed deliveries keep their original Turn and receipt.
 
 For a queued message, admission reserves that entry in place while delivery is
 pending. A rejection releases it in its original position. Applied or uncertain

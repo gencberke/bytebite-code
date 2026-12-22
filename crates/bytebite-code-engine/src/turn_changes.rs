@@ -93,6 +93,18 @@ impl Window {
 }
 
 impl TurnChangesState {
+    /// One continuous writer. Retain its overlap window through the new
+    /// prompt, but never compare a baseline from before the previous one.
+    pub(super) fn advance_steer(&mut self, previous: &str, next: &str) {
+        if let Some(mut window) = self.windows.remove(previous) {
+            window.discard_capture();
+            if window.outcome != Some(TurnChanges::Ambiguous) {
+                window.outcome = Some(unavailable(Reason::MissingBaseline));
+            }
+            self.windows.insert(next.into(), window);
+        }
+    }
+
     pub(super) fn bind_generation(&mut self, turn: &str, generation: RuntimeGeneration) {
         if let Some(window) = self.windows.get_mut(turn) {
             window.generation = generation;

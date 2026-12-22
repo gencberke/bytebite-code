@@ -14,19 +14,17 @@
 //! the Turn's `result`; about 10 ms later Claude starts it as a new turn of its
 //! own (`started`, its frames, a second `result`), and `cancel_async_message`
 //! by then always loses that race (verified live on 2.1.330). So a successful
-//! result with steers still waiting does not end the Turn: the Turn goes on
-//! into the turn Claude starts for them, as a Codex Turn stays open until its
-//! pending input is read, the steer is applied when it starts, and that turn's
-//! result ends the Turn (or waits again, by the same rule). Results state
-//! `usage` per turn, so the Turn's usage is their sum. If no waiting steer
+//! result waits for the matching start. A user's message opens a new history
+//! Turn without a second write. Synthetic deliveries stay in the original
+//! Turn and combine the per-result usage. If no waiting steer
 //! starts within [`START_LIMIT`], or the result is a failure or an
 //! interruption, the leftovers are withdrawn instead and a turn Claude began
 //! for one anyway is stopped.
-use crate::{command_catalog, runtime::Runtime};
+use crate::{command_catalog, prompt_result, runtime::Runtime};
 use bytebite_code_contracts::SkillSelection;
 use bytebite_code_provider::{
-    SteerPermit,
-    protocol::{ProviderEvent, SteerResult},
+    SteerOrigin, SteerPermit, TurnEnd,
+    protocol::{Outcome, ProviderEvent, SteerResult},
 };
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -49,6 +47,7 @@ const STRAY_STOP_LIMIT: Duration = Duration::from_secs(3);
 struct PendingSteer {
     uuid: String,
     command_id: String,
+    origin: SteerOrigin,
 }
 
 /// The steers written into this Turn that Claude has not yet taken in.
@@ -64,7 +63,11 @@ pub(crate) enum Observed {
     /// A pending steer's lifecycle frame, handled.
     Settled,
     /// The Turn took this steer in: its uuid now names this Turn's work too.
-    Started(String),
+    Started {
+        uuid: String,
+        command_id: String,
+        origin: SteerOrigin,
+    },
 }
 
 pub(crate) fn reject(
@@ -81,7 +84,11 @@ pub(crate) fn reject(
     );
 }
 
-fn report(events: &mpsc::UnboundedSender<ProviderEvent>, command_id: String, result: SteerResult) {
+pub(super) fn report(
+    events: &mpsc::UnboundedSender<ProviderEvent>,
+    command_id: String,
+    result: SteerResult,
+) {
     let _ = events.send(ProviderEvent::SteerResult { command_id, result });
 }
 
@@ -98,7 +105,7 @@ fn lifecycle(frame: &Value) -> Option<(&str, &str)> {
 /// The guidance as a Claude input frame: the text and Skills as a first
 /// message carries them (attachments never steer), read at the next tool
 /// boundary.
-fn steer_frame(uuid: &str, text: &str, skills: &[SkillSelection], app_composed: bool) -> Value {
+fn steer_frame(uuid: &str, text: &str, skills: &[SkillSelection], origin: SteerOrigin) -> Value {
     let mut frame = json!({
         "type": "user",
         "uuid": uuid,
@@ -107,7 +114,7 @@ fn steer_frame(uuid: &str, text: &str, skills: &[SkillSelection], app_composed: 
         // Never `now`: that interrupts the running tool.
         "priority": "next",
     });
-    if app_composed {
+    if origin == SteerOrigin::App {
         frame["isSynthetic"] = json!(true);
         frame["client_composed"] = json!(true);
     }
@@ -126,10 +133,10 @@ impl Steers {
         text: &str,
         skills: &[SkillSelection],
         permit: SteerPermit,
-        app_composed: bool,
+        origin: SteerOrigin,
     ) -> Result<(), String> {
         let uuid = Uuid::new_v4().to_string();
-        let frame = steer_frame(&uuid, text, skills, app_composed);
+        let frame = steer_frame(&uuid, text, skills, origin);
         if bytebite_code_runtime::encode_jsonl_line(&frame).is_err() {
             reject(
                 events,
@@ -156,7 +163,11 @@ impl Steers {
             );
             return Err(error);
         }
-        self.pending.push(PendingSteer { uuid, command_id });
+        self.pending.push(PendingSteer {
+            uuid,
+            command_id,
+            origin,
+        });
         Ok(())
     }
 
@@ -172,20 +183,26 @@ impl Steers {
         let Some(index) = self.pending.iter().position(|steer| steer.uuid == uuid) else {
             return Observed::Other;
         };
-        let result = match state {
-            "started" | "completed" => SteerResult::Applied,
-            "cancelled" | "discarded" | "refused" => SteerResult::Rejected {
-                reason: format!("Claude {state} the steer"),
-            },
+        match state {
+            "started" | "completed" => {
+                let steer = self.pending.remove(index);
+                Observed::Started {
+                    uuid: steer.uuid,
+                    command_id: steer.command_id,
+                    origin: steer.origin,
+                }
+            }
+            "cancelled" | "discarded" | "refused" => {
+                let steer = self.pending.remove(index);
+                reject(
+                    events,
+                    steer.command_id,
+                    &format!("Claude {state} the steer"),
+                );
+                Observed::Settled
+            }
             // `queued`, or a state this adapter does not know: still waiting.
-            _ => return Observed::Settled,
-        };
-        let steer = self.pending.remove(index);
-        report(events, steer.command_id, result);
-        if state == "started" || state == "completed" {
-            Observed::Started(steer.uuid)
-        } else {
-            Observed::Settled
+            _ => Observed::Settled,
         }
     }
 
@@ -210,6 +227,9 @@ impl Steers {
         &mut self,
         rt: &mut Runtime,
         events: &mpsc::UnboundedSender<ProviderEvent>,
+        end: &mut TurnEnd,
+        fresh: bool,
+        session: &str,
     ) -> bool {
         if self.pending.is_empty() {
             return true;
@@ -226,6 +246,7 @@ impl Steers {
         }
         // A Turn Claude started for a steer after the result, being stopped.
         let mut stray = false;
+        let mut started_user = None;
         while written && (!self.pending.is_empty() || stray) {
             let frame = match timeout_at(deadline, rt.read()).await {
                 Ok(Ok(frame)) => frame,
@@ -240,19 +261,21 @@ impl Steers {
                         reason: "The turn ended before Claude read the steer".into(),
                     },
                     "started" => {
-                        // Claude took the steer as a Turn of its own: stop it.
-                        if !stray
-                            && rt
-                                .write(&json!({"type":"control_request","request_id":"bytebite-code:steer-interrupt","request":{"subtype":"interrupt"}}))
-                                .await
-                                .is_err()
+                        // Stop may reach the adapter just before the queued start
+                        // receipt. It still belongs to a separate user Turn.
+                        if self.pending[index].origin == SteerOrigin::User
+                            && matches!(end.outcome, Outcome::Completed)
                         {
-                            break;
-                        }
-                        stray = true;
-                        deadline = Instant::now() + STRAY_STOP_LIMIT;
-                        SteerResult::Uncertain {
-                            reason: "The turn ended before Claude read the steer, and Claude began it on its own; that work was stopped".into(),
+                            started_user = Some(prompt_result::Prompt::from_uuid(uuid.to_owned()));
+                            end.cessation_confirmed = false;
+                            end.outcome = Outcome::Interrupted;
+                            SteerResult::StartedNextTurn {
+                                previous_usage: end.usage.take(),
+                            }
+                        } else {
+                            SteerResult::Uncertain {
+                                reason: "The turn ended before Claude read the steer, and Claude began it on its own; that work was stopped".into(),
+                            }
                         }
                     }
                     "completed" => SteerResult::Uncertain {
@@ -261,7 +284,15 @@ impl Steers {
                     _ => continue,
                 };
                 let steer = self.pending.remove(index);
+                // Record a matching start even if the interrupt write fails.
                 report(events, steer.command_id, result);
+                if state == "started" && !stray {
+                    stray = true;
+                    deadline = Instant::now() + STRAY_STOP_LIMIT;
+                    if rt.write(&json!({"type":"control_request","request_id":"bytebite-code:steer-interrupt","request":{"subtype":"interrupt"}})).await.is_err() {
+                        break;
+                    }
+                }
                 continue;
             }
             let response = &frame["response"];
@@ -285,8 +316,24 @@ impl Steers {
                 continue;
             }
             if stray {
-                // The stray Turn's own work is never shown, and asks nothing.
+                // The prompt can complete before the interrupt reaches it.
                 if frame["type"] == "result" {
+                    if let Some(prompt) = &started_user {
+                        if prompt.owner(&frame, session, true) != prompt_result::Owner::Turn {
+                            continue;
+                        }
+                        end.cessation_confirmed = true;
+                        let completed = prompt_result::confirmed_completion(&frame)
+                            && prompt_result::failure(&frame).is_none();
+                        end.usage = crate::turn_progress::result_usage(&frame, fresh, completed);
+                        if completed {
+                            end.outcome = Outcome::Completed;
+                            if let Some(text) = prompt_result::reply(&frame) {
+                                let _ =
+                                    events.send(ProviderEvent::TextCompleted { text: text.into() });
+                            }
+                        }
+                    }
                     stray = false;
                 } else if rt.refuse_idle_request(&frame).await.is_err() {
                     break;

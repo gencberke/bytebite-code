@@ -1330,7 +1330,7 @@ async fn push(controls: &Controls, events: &mut Events, text: &str) {
             text: text.into(),
             skills: Default::default(),
             permit: SteerPermit::default(),
-            app_composed: true,
+            origin: bytebite_code_provider::SteerOrigin::App,
         })
         .unwrap();
 }
@@ -1490,7 +1490,7 @@ async fn a_second_push_can_steer_the_handed_over_prompt_after_the_receipt_deadli
             text: "Second".into(),
             skills: Default::default(),
             permit: SteerPermit::default(),
-            app_composed: false,
+            origin: bytebite_code_provider::SteerOrigin::User,
         })
         .unwrap();
     let (events, result) = finish(events, task).await;

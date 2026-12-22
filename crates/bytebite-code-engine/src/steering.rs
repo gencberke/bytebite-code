@@ -1,11 +1,12 @@
 use super::command_catalog::SkillResolution;
 use super::{Effect, Engine, State, history_canonical, id, now};
 use bytebite_code_contracts::{
-    CommandReceipt, EntityUpdate, Item, ItemKind, SessionSummary, SkillSelection, SteerReceipt,
-    SteerStatus, TurnStatus,
+    CommandReceipt, EntityUpdate, Item, ItemKind, RequestStatus, SessionSummary, SkillSelection,
+    SteerReceipt, SteerStatus, Turn, TurnChangesUnavailableReason, TurnOrigin, TurnStatus,
+    TurnUsage,
 };
 use bytebite_code_provider::protocol::SteerResult;
-use bytebite_code_provider::{ProviderControl, SteerPermit};
+use bytebite_code_provider::{ProviderControl, RuntimeGeneration, SteerOrigin, SteerPermit};
 
 pub(super) enum SteerInput {
     /// Typed guidance with its resolved Skills.
@@ -275,7 +276,13 @@ impl Engine {
                     true,
                 )
             });
-        let app_composed = shown_as_is || child_message.is_some();
+        let origin = if shown_as_is || child_message.is_some() {
+            SteerOrigin::App
+        } else if sender_session_id.is_some() {
+            SteerOrigin::Agent
+        } else {
+            SteerOrigin::User
+        };
         let (provider_text, delegated_task_ids) = match pushed {
             Some((text, task_ids)) => (text, task_ids),
             None => (child_message.unwrap_or_else(|| steer.text.clone()), None),
@@ -309,7 +316,7 @@ impl Engine {
             text: provider_text,
             skills,
             permit: SteerPermit::default(),
-            app_composed,
+            origin,
         };
         summary.last_activity_at_ms = timestamp;
         summary.latest_steer = Some(Box::new(steer));
@@ -417,6 +424,145 @@ impl Engine {
             }
         };
         self.settle_steer(state, session_id, turn_id, &steer.command_id, result);
+    }
+
+    /// A provider started a submitted message after completing the old prompt.
+    /// Commit both sides together. There is no idle interval, Send or queue dispatch.
+    pub(super) fn advance_steer(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+        generation: RuntimeGeneration,
+        command_id: &str,
+        previous_usage: Option<TurnUsage>,
+    ) -> Option<String> {
+        let mut state = self.0.lock_state().ok()?;
+        if state.closing || Self::storage_failed(&state) {
+            return None;
+        }
+        let runtime = state.runtime(session_id)?;
+        if runtime.generation != generation || runtime.turn.as_ref()?.id != turn_id {
+            return None;
+        }
+        let session = state.sessions.get(session_id)?;
+        let mut previous = session.detail.turns.last()?.clone();
+        if previous.id != turn_id
+            || !previous.status.is_active()
+            || pending(&session.summary, turn_id)?.command_id != command_id
+        {
+            return None;
+        }
+        // A successful result proves delivery even without text or a tool.
+        if !self.confirm_delivery(&mut state, session_id, turn_id) {
+            return None;
+        }
+        let session = state.sessions.get(session_id)?;
+        let (Ok(position), Ok(first_item)) = (
+            u32::try_from(session.next_turn),
+            u32::try_from(session.next_item),
+        ) else {
+            self.fail_storage_read(&mut state, "History position limit reached");
+            return None;
+        };
+        let mut summary = session.summary.clone();
+        let mut notice = match settle_item(
+            &state.store.as_ref()?.connection,
+            &mut summary,
+            SteerResult::StartedNextTurn { previous_usage },
+        ) {
+            Ok(settled) => settled.item,
+            Err(error) => {
+                self.fail_storage_read(&mut state, &error);
+                return None;
+            }
+        };
+        let timestamp = now();
+        let next_id = id();
+        let next = Turn {
+            id: next_id.clone(),
+            position,
+            started_at_ms: timestamp,
+            origin: TurnOrigin::User,
+            background_task_id: None,
+            delegated_task_ids: None,
+            automatic_restart_chain: None,
+            limit_continuation: None,
+            progress: None,
+            changes: Some(super::turn_changes::unavailable(
+                TurnChangesUnavailableReason::MissingBaseline,
+            )),
+            // A Stop racing the acknowledgement still owns this control channel.
+            ..previous.clone()
+        };
+        previous.status = TurnStatus::Completed;
+        previous.settled_at_ms = Some(timestamp);
+        if let Some(usage) = previous_usage {
+            previous.progress.get_or_insert_with(Default::default).usage = Some(usage);
+        }
+        // The next prompt is already running. A fresh Git snapshot would
+        // incorrectly attribute changes across the boundary.
+        previous.changes = super::turn_changes::lost_boundary(previous.changes);
+        let steer = summary.latest_steer.as_ref()?;
+        let message = Item {
+            id: id(),
+            position: first_item,
+            session_id: session_id.into(),
+            turn_id: next_id.clone(),
+            created_at_ms: timestamp,
+            kind: ItemKind::UserMessage,
+            text: steer.text.clone(),
+            skills: notice.skills.take(),
+            sender_session_id: notice.sender_session_id.take(),
+            ..notice.clone()
+        };
+        summary.latest_turn_started_at_ms = Some(timestamp);
+        summary.last_activity_at_ms = timestamp;
+        summary.pending_requests = 0;
+        summary.pending_questions = 0;
+        summary.steerable_turn_id =
+            (next.status == TurnStatus::Working).then(|| next_id.as_str().into());
+        let mut changes = vec![
+            EntityUpdate::ItemChanged {
+                session_id: session_id.into(),
+                item: notice,
+            },
+            EntityUpdate::TurnChanged {
+                session_id: session_id.into(),
+                turn: previous,
+            },
+        ];
+        super::close_requests(session, turn_id, RequestStatus::Expired, &mut changes);
+        let settled = super::subagents::settle_children(session, turn_id, &mut changes);
+        changes.extend([
+            EntityUpdate::TurnChanged {
+                session_id: session_id.into(),
+                turn: next.clone(),
+            },
+            EntityUpdate::ItemChanged {
+                session_id: session_id.into(),
+                item: message,
+            },
+            EntityUpdate::SessionChanged { session: summary },
+        ]);
+        if !self.transition(&mut state, changes, None, true) {
+            return None;
+        }
+        super::subagents::forget_settled(&mut state, session_id, &settled);
+        super::revoke(&mut state, session_id);
+        state.update_live(session_id, |live| live.steer_permit = None);
+        state.sessions.get_mut(session_id)?.previous_steer_turn = Some(turn_id.into());
+        state.turn_changes.advance_steer(turn_id, &next_id);
+        let runtime = state.runtime_mut(session_id)?;
+        let active = runtime.turn.as_mut()?;
+        active.id = next_id.clone();
+        active.final_usage = None;
+        active.confirmed_work = true;
+        if let Some(attachment) = runtime.attachment.as_mut() {
+            attachment.last_verified_turn = Some(next);
+        }
+        state.bind_agent_progress(session_id);
+        self.push_deliveries(&mut state, session_id);
+        Some(next_id)
     }
 
     pub(super) fn settle_steer(
@@ -555,8 +701,9 @@ pub(super) fn settle_item(
     {
         return Err("Steering history item identity differs".into());
     }
+    let continued = matches!(result, SteerResult::StartedNextTurn { .. });
     (steer.status, steer.reason) = match result {
-        SteerResult::Applied => (SteerStatus::Applied, None),
+        SteerResult::Applied | SteerResult::StartedNextTurn { .. } => (SteerStatus::Applied, None),
         SteerResult::Rejected { reason } => (SteerStatus::Rejected, Some(reason)),
         SteerResult::Uncertain { reason } => (SteerStatus::Uncertain, Some(reason)),
     };
@@ -611,7 +758,13 @@ pub(super) fn settle_item(
         // replayed by the ordinary Resume action.
         summary.queue.entries.retain(|entry| &entry.id != id);
     }
-    item.text = notice_text(steer);
+    // Item positions are immutable. Keep the admission slot as a receipt
+    // without duplicating a late message in search or the conversation.
+    item.text = if continued {
+        "Steering continued in the next turn.".into()
+    } else {
+        notice_text(steer)
+    };
     Ok(SettledSteer {
         item,
         pushed,

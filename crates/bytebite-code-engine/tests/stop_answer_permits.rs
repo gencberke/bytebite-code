@@ -11,7 +11,7 @@ use bytebite_code_contracts::{
 use bytebite_code_engine::Engine;
 use bytebite_code_provider::{
     Provider, ProviderControl, ProviderDescriptor, RuntimeRegistry,
-    protocol::{Outcome, ProviderEvent},
+    protocol::{Outcome, ProviderEvent, SteerResult},
 };
 use std::{
     path::PathBuf,
@@ -135,9 +135,21 @@ impl Provider for Peer {
                     loop {
                         self.0.reads.acquire().await.unwrap().forget();
                         match controls.recv().await {
-                            Some(ProviderControl::Steer { permit, .. }) => {
-                                // Submitted steers are never acknowledged here.
-                                self.0.steers.lock().unwrap().push(permit.try_submit());
+                            Some(ProviderControl::Steer {
+                                command_id, permit, ..
+                            }) => {
+                                let submitted = permit.try_submit();
+                                self.0.steers.lock().unwrap().push(submitted);
+                                if submitted && request.text == "late" {
+                                    events
+                                        .send(ProviderEvent::SteerResult {
+                                            command_id,
+                                            result: SteerResult::StartedNextTurn {
+                                                previous_usage: None,
+                                            },
+                                        })
+                                        .unwrap();
+                                }
                             }
                             Some(ProviderControl::AnswerQuestion {
                                 reference, permit, ..
@@ -362,6 +374,34 @@ async fn stop_leaves_a_sent_steer_uncertain() {
         steer.reason.as_deref(),
         Some("The turn ended before the provider acknowledged the steer")
     );
+    fx.engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_from_the_previous_view_reaches_the_already_started_steer() {
+    let fx = Fixture::working("late").await;
+    fx.accepted(fx.steer("steer"));
+    fx.peer.0.reads.add_permits(1);
+    wait(|| fx.steer_receipt().status == SteerStatus::Applied).await;
+    let session = fx.engine.detail(&fx.session).unwrap().session;
+    assert_eq!(session.turns.len(), 2);
+    assert_eq!(session.turns[0].status, TurnStatus::Completed);
+    let next = &session.turns[1];
+    assert_eq!(next.status, TurnStatus::Working);
+    fx.accepted(fx.steer("steer")); // replay of the original command
+    let stop = fx.engine.dispatch(Command::Interrupt {
+        command_id: "stop".into(),
+        session_id: fx.session.clone(),
+        turn_id: fx.turn.clone(),
+    });
+    assert!(stop.accepted);
+    assert_eq!(stop.turn_id.as_ref(), Some(&next.id));
+    fx.peer.0.reads.add_permits(1);
+    wait(|| {
+        fx.engine.detail(&fx.session).unwrap().session.turns[1].status == TurnStatus::Interrupted
+    })
+    .await;
+    assert_eq!(*fx.peer.0.steers.lock().unwrap(), [true]);
     fx.engine.shutdown().await;
 }
 

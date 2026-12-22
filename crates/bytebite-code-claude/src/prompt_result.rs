@@ -27,8 +27,12 @@ pub struct Prompt {
 
 impl Prompt {
     pub fn new() -> Self {
+        Self::from_uuid(Uuid::new_v4().to_string())
+    }
+
+    pub(super) fn from_uuid(uuid: String) -> Self {
         Self {
-            uuid: Uuid::new_v4().to_string(),
+            uuid,
             steers: Vec::new(),
         }
     }

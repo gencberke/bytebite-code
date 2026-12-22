@@ -720,11 +720,11 @@ impl TurnLoop<'_> {
                 text,
                 skills,
                 permit,
-                app_composed,
+                origin,
             }) => {
                 if !self.steering_ready || self.stopping || self.pending_steer.is_some() {
                     steering::reject(self.events, command_id, "Codex cannot steer this turn now");
-                } else if app_composed {
+                } else if origin == bytebite_code_provider::SteerOrigin::App {
                     self.pending_steer = steering::send_note(
                         self.runtime,
                         self.events,

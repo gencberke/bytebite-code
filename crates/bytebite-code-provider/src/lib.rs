@@ -119,6 +119,15 @@ impl SteerPermit {
     }
 }
 
+/// An agent can send ordinary text without being the user. Only app-composed
+/// deliveries use synthetic input on providers that support it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SteerOrigin {
+    User,
+    Agent,
+    App,
+}
+
 #[derive(Clone, Debug)]
 pub enum ProviderControl {
     Steer {
@@ -127,10 +136,7 @@ pub enum ProviderControl {
         /// The resolved Skills the guidance carries (GEN-75).
         skills: Vec<bytebite_code_contracts::SkillSelection>,
         permit: SteerPermit,
-        /// The app composed this text itself (a delegated task's pushed
-        /// result, D-79), not the user: a provider that can mark input as
-        /// not the user's does so. Others ignore it.
-        app_composed: bool,
+        origin: SteerOrigin,
     },
     Interrupt,
     Shutdown,

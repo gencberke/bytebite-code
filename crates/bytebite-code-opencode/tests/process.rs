@@ -1554,7 +1554,7 @@ fn steer(command_id: &str, text: &str) -> (ProviderControl, SteerPermit) {
         text: text.into(),
         skills: vec![],
         permit: permit.clone(),
-        app_composed: false,
+        origin: bytebite_code_provider::SteerOrigin::User,
     };
     (control, permit)
 }

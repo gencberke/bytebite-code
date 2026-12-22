@@ -31,7 +31,7 @@ use bytebite_code_provider::{
     ProviderVersion, RuntimeLaunch, RuntimeRegistry, TurnEnd, TurnRequest,
     execution::{FollowupSettings, PromptReadiness, RuntimeActivity},
     is_agent_tool,
-    protocol::{Outcome, ProviderEvent},
+    protocol::{Outcome, ProviderEvent, SteerResult},
 };
 use bytebite_code_runtime::{Job, ProbeFailure, ProviderExecutable, with_cleanup_error};
 use runtime::Runtime;
@@ -1153,6 +1153,7 @@ async fn read_turn(
     events: &mpsc::UnboundedSender<ProviderEvent>,
 ) -> Result<Option<TurnEnd>, String> {
     attached.runtime.set_busy(true);
+    let fresh = turn.fresh;
     let mut result = read_turn_frames(attached, turn, controls, events).await;
     let mut busy = !matches!(&result, Ok(Some(end)) if end.cessation_confirmed);
     match &mut result {
@@ -1161,7 +1162,13 @@ async fn read_turn(
         Ok(Some(end)) if end.cessation_confirmed => {
             if !attached
                 .steers
-                .withdraw_leftovers(&mut attached.runtime, events)
+                .withdraw_leftovers(
+                    &mut attached.runtime,
+                    events,
+                    end,
+                    fresh,
+                    &attached.reference,
+                )
                 .await
             {
                 // Claude may still run it: this runtime takes no more work.
@@ -1323,13 +1330,13 @@ async fn read_turn_frames(
                     text,
                     skills,
                     permit,
-                    app_composed,
+                    origin,
                 }) => {
                     if !steering_ready || stopping {
                         steering::reject(events, command_id, "Claude cannot steer this turn now");
                     } else {
                         steers
-                            .send(rt, events, command_id, &text, &skills, permit, app_composed)
+                            .send(rt, events, command_id, &text, &skills, permit, origin)
                             .await?;
                     }
                 }
@@ -1440,17 +1447,44 @@ async fn read_turn_frames(
                         }
                         continue;
                     }
-                    steering::Observed::Started(uuid) => {
-                        if let Some(prompt) = &mut prompt {
+                    steering::Observed::Started {
+                        uuid,
+                        command_id,
+                        origin,
+                    } => {
+                        if awaiting_steer.is_some()
+                            && origin == bytebite_code_provider::SteerOrigin::User
+                        {
+                            prompt = Some(prompt_result::Prompt::from_uuid(uuid));
+                        } else if let Some(prompt) = &mut prompt {
                             prompt.adopt(uuid);
                         }
-                        // Claude began a waiting steer as its next turn: the Turn goes on into it.
-                        if awaiting_steer.take().is_some() {
+                        let mut result = SteerResult::Applied;
+                        if let Some((_, end)) = awaiting_steer.take() {
                             continuations += 1;
                             continuation_init = true;
                             streams.next_turn();
                             limits.next_prompt();
+                            if origin != bytebite_code_provider::SteerOrigin::User {
+                                carried_usage = Some(end.usage);
+                            } else {
+                                deny_child_requests(rt, &pending, &child_requests).await;
+                                child_requests.clear();
+                                pending.clear();
+                                submitted.clear();
+                                seen.clear();
+                                carried_usage = None;
+                                usage = turn_progress::Usage::new(
+                                    context_windows.clone(),
+                                    &selection.model,
+                                );
+                                tasks = turn_progress::Tasks::default();
+                                result = SteerResult::StartedNextTurn {
+                                    previous_usage: end.usage,
+                                };
+                            }
                         }
+                        steering::report(events, command_id, result);
                         continue;
                     }
                 }
@@ -1642,13 +1676,10 @@ async fn read_turn_frames(
                             let _ = events.send(ProviderEvent::RequestExpired { reference });
                         }
                     }
-                    // Claude states a result's `usage` per turn of a
-                    // streaming-input session (its `modelUsage` and cost are
-                    // running totals), so a Turn that went on into a waiting
-                    // steer's turn sums its results.
-                    if continuations > 0 {
+                    // Only synthetic deliveries share the preceding Turn's usage.
+                    if let Some(earlier) = carried_usage {
                         final_usage =
-                            bytebite_code_provider::turn_usage::summed(carried_usage, final_usage);
+                            bytebite_code_provider::turn_usage::summed(earlier, final_usage);
                     }
                     let end = TurnEnd {
                         cessation_confirmed: true,
@@ -1663,7 +1694,7 @@ async fn read_turn_frames(
                         },
                     };
                     // A steer still waits: Claude starts it as its next turn at once, and
-                    // the Turn goes on into that turn, as a Codex Turn reads pending input.
+                    // wait for its receipt before choosing the history boundary.
                     if steerable
                         && !stopping
                         && matches!(end.outcome, Outcome::Completed)
@@ -1671,7 +1702,6 @@ async fn read_turn_frames(
                     {
                         // Replies already settled by this result are not settled again.
                         submitted.retain(|_, answer| answer.tool_id.is_some());
-                        carried_usage = end.usage;
                         awaiting_steer = Some((Instant::now() + steering::START_LIMIT, end));
                         continue;
                     }
@@ -1737,7 +1767,7 @@ async fn read_turn_frames(
                         let _ = rt.write(&json!({"type":"control_request","request_id":"bytebite-code:interrupt","request":{"subtype":"interrupt"}})).await;
                         return Err(error);
                     }
-                    // The turn a waiting steer began opens as any turn does; it is still this Turn.
+                    // A waiting steer can start a new prompt on this attachment.
                     if saw_init && continuation_init {
                         continuation_init = false;
                         continue;

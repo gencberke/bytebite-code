@@ -98,7 +98,7 @@ async fn push(control_files: &[&str], text: &str) -> Pushed {
                 text: text.into(),
                 skills: Default::default(),
                 permit: SteerPermit::default(),
-                app_composed: true,
+                origin: bytebite_code_provider::SteerOrigin::App,
             })
             .unwrap();
         // The grace for a recorded note is one second.

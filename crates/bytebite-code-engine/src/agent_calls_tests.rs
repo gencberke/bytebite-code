@@ -582,11 +582,11 @@ impl ProviderRuntime for Connection {
                         Some(ProviderControl::Interrupt) | None => {
                             return Ok(Some(Outcome::Interrupted.into()));
                         }
-                        Some(ProviderControl::Steer { command_id, text, permit, app_composed, .. })
+                        Some(ProviderControl::Steer { command_id, text, permit, origin, .. })
                             if permit.try_submit() =>
                         {
                             self.script.steers.lock().unwrap().push(text);
-                            self.script.app_composed_steers.lock().unwrap().push(app_composed);
+                            self.script.app_composed_steers.lock().unwrap().push(origin == bytebite_code_provider::SteerOrigin::App);
                             if request.text.starts_with(SILENT) {
                                 continue;
                             }

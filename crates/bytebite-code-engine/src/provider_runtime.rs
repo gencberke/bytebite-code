@@ -13,7 +13,7 @@ use bytebite_code_provider::{
         AttachmentClose, FollowupSettings, PromptReadiness, RuntimeActivity, RuntimeReuseKey,
         RuntimeTurnInput, drive_runtime_turn,
     },
-    protocol::{Outcome, ProviderEvent},
+    protocol::{Outcome, ProviderEvent, SteerResult},
 };
 use std::{
     future::pending,
@@ -516,25 +516,45 @@ impl Engine {
             // One bounded batch in flight per attachment. Poll the adapter
             // again only after the commit, keeping its events ahead of its
             // outcome without making other Tokio tasks wait on SQLite.
-            let target = Arc::new((engine.clone(), session_id.clone(), turn_id.clone()));
-            let ingest = async |batch: Vec<ProviderEvent>, confirmed| {
+            let mut target = Arc::new((engine.clone(), session_id.clone(), turn_id));
+            let mut ingest = async |batch: Vec<ProviderEvent>, confirmed| {
                 #[cfg(feature = "measure")]
                 for event in &batch {
                     observer.observe(event);
                 }
-                let target = target.clone();
-                tokio::task::spawn_blocking(move || {
-                    let (engine, session, turn) = target.as_ref();
+                let mut cursor = target.clone();
+                target = tokio::task::spawn_blocking(move || {
                     for event in batch {
+                        let (engine, session, turn) = cursor.as_ref();
                         let Some(inner) = engine.upgrade() else { break };
-                        Self(inner).ingest_runtime_event(
-                            session,
-                            turn,
-                            Some(generation),
-                            event,
-                            confirmed,
-                        );
+                        let engine = Self(inner);
+                        // Claude can already be sending the next reply in this batch.
+                        // Retarget only this driver, after the boundary commits.
+                        if let ProviderEvent::SteerResult {
+                            command_id,
+                            result: SteerResult::StartedNextTurn { previous_usage },
+                        } = event
+                        {
+                            if let Some(next) = engine.advance_steer(
+                                session,
+                                turn,
+                                generation,
+                                &command_id,
+                                previous_usage,
+                            ) {
+                                Arc::make_mut(&mut cursor).2 = next;
+                            }
+                        } else {
+                            engine.ingest_runtime_event(
+                                session,
+                                turn,
+                                Some(generation),
+                                event,
+                                confirmed,
+                            );
+                        }
                     }
+                    cursor
                 })
                 .await
                 .expect("provider event ingestion failed");

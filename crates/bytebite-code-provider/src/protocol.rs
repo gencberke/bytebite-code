@@ -200,8 +200,18 @@ pub struct SubagentEvent {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SteerResult {
     Applied,
-    Rejected { reason: String },
-    Uncertain { reason: String },
+    /// The provider finished the previous prompt and has already started
+    /// this steer as a new prompt on the same control channel.
+    #[serde(skip)]
+    StartedNextTurn {
+        previous_usage: Option<TurnUsage>,
+    },
+    Rejected {
+        reason: String,
+    },
+    Uncertain {
+        reason: String,
+    },
 }
 
 /// Maximum UTF-8 bytes for a Turn's private process failure excerpt.

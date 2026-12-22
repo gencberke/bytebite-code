@@ -2177,6 +2177,10 @@ impl Peer {
 
     fn stop_stray(&mut self, id: &str) -> Result<(), String> {
         let uuid = self.stray.take().unwrap_or_default();
+        if self.directory.join("steer-wins-interrupt").exists() {
+            return send(json!({"type":"result","subtype":"success","is_error":false,
+                "user_message_uuid":uuid,"terminal_reason":"completed","result":"Finished before Stop."}));
+        }
         // Recorded before the result, so the adapter cannot finish first.
         publish(&self.directory.join("stray-interrupted"), "").map_err(|e| e.to_string())?;
         control_response(id, json!({"still_queued":[]}))?;
@@ -2196,6 +2200,10 @@ impl Peer {
             &self.directory.join("withdrawals.jsonl"),
             &json!({"uuid": uuid}),
         )?;
+        if self.directory.join("steer-start-on-withdraw").exists() && !self.steers_queued.is_empty()
+        {
+            self.start_stray()?;
+        }
         match self.steers_queued.iter().position(|queued| queued == uuid) {
             Some(index) => {
                 self.steers_queued.remove(index);
