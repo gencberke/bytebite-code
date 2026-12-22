@@ -534,12 +534,12 @@ expand the implementation scope above.
   period (24 hours, 7 days, 30 days, 90 days) and Refresh on the right; on Limits
   the right side names the last limits read. As in T3 Code it opens on Limits and
   30 days; the choice lasts for the application run. Cost shows the estimated total
-  with "N sessions · API estimate" and an info tooltip saying it is an
+  with a session count, an API estimate label (partial when reports or prices are incomplete), pricing coverage for mixed totals and an info tooltip saying it is an
   API-equivalent estimate, not a bill; a row per provider (series dot, mark, name and
   amount, with sessions and share below, or a note when no usage was reported); a stacked area chart per
   provider over the period's hours or days in the chart inks (`--chart-1` …
-  `--chart-4`, steps of the text color); Totals (processed, cached and uncached
-  input, output, cache savings); Cost by type as a segmented bar; and a Breakdown
+  `--chart-4`, steps of the text color); Totals (processed, input, cache reads and writes,
+  output, estimated cache savings); Cost by type as a segmented bar; and a Breakdown
   by Model (rank, mark, model, a thin bar by share, cost or Unpriced, share,
   tokens) or by Day/Hour (hours or days with usage, newest first). Tokens is the
   same page measured in tokens. Limits shows the popover's cards, two columns when

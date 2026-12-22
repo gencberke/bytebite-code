@@ -32,6 +32,7 @@ import {
   noUsageLabel,
   periodChoices,
   periodLabel,
+  pricingCoverage,
   providerShareLabel,
   readFailedLabel,
   readingLabel,
@@ -240,19 +241,26 @@ function HistorySummary({ view, metric }: { view: UsageHistoryView; metric: Usag
   )
   const empty = view.tokens.total === 0
   const unpriced = !empty && view.tokens.total === view.unpricedTokens
+  const incomplete = view.sources.some((source) => source.state.kind !== 'missing')
   const showChart = !empty && !(metric === 'cost' && unpriced)
   return (
     <section className={cn('grid gap-8', showChart && '@xl:grid-cols-[minmax(0,15rem)_minmax(0,1fr)]')}>
       <div className="flex min-w-0 flex-col gap-4">
         <div className="flex flex-col gap-1">
           <span data-slot="usage-total" className="text-title leading-none font-medium text-foreground tabular-nums">
-            {metric === 'cost' ? (unpriced ? unpricedLabel : formatUsd(view.costUsd)) : formatTokens(view.tokens.total)}
+            {empty && incomplete
+              ? '—'
+              : metric === 'cost'
+                ? unpriced
+                  ? unpricedLabel
+                  : formatUsd(view.costUsd)
+                : formatTokens(view.tokens.total)}
           </span>
           <span className="flex items-center gap-1 text-xs text-muted-foreground">
             {sessionsLabel(view.sessions)}
-            {metric === 'cost' && !unpriced ? (
+            {metric === 'cost' && !empty && !unpriced ? (
               <>
-                {` · ${apiEstimateLabel}`}
+                {` · ${apiEstimateLabel(incomplete || view.unpricedTokens > 0)}`}
                 <IconButton
                   label={estimateInfoLabel}
                   tooltip={estimateNote(view.unpricedTokens)}
@@ -267,11 +275,9 @@ function HistorySummary({ view, metric }: { view: UsageHistoryView; metric: Usag
           </span>
         </div>
         {view.unpricedTokens > 0 && (
-          <p className="text-xs text-muted-foreground">
-            {formatTokens(view.unpricedTokens)} tokens excluded from cost estimates.
-          </p>
+          <p className="text-xs text-muted-foreground">{pricingCoverage(view.tokens.total, view.unpricedTokens)}</p>
         )}
-        {empty ? <p className="text-row text-muted-foreground">{emptyPeriodLabel}</p> : null}
+        {empty ? <p className="text-row text-muted-foreground">{emptyPeriodLabel(incomplete)}</p> : null}
         {providers.map(([index, entry]) => (
           <div key={entry.provider.name} className="flex flex-col gap-1">
             <div className="flex items-baseline gap-2">
@@ -330,19 +336,20 @@ function HistorySummary({ view, metric }: { view: UsageHistoryView; metric: Usag
 function Totals({ view }: { view: UsageHistoryView }) {
   const metrics: [string, string][] = [
     [totalsLabels.processed, formatTokens(view.tokens.total)],
-    [totalsLabels.cached, formatTokens(view.tokens.cacheRead)],
     [totalsLabels.uncached, formatTokens(view.tokens.input)],
+    [totalsLabels.cached, formatTokens(view.tokens.cacheRead)],
+    [totalsLabels.written, formatTokens(view.tokens.cacheWrite)],
     [totalsLabels.output, formatTokens(view.tokens.output)],
     [totalsLabels.savings, view.tokens.total === view.unpricedTokens ? unpricedLabel : formatUsd(view.cacheSavingsUsd)]
   ]
   return (
     <section aria-label={totalsTitle} className="flex flex-col gap-3">
       <h3 className="text-row font-medium text-foreground">{totalsTitle}</h3>
-      <dl className="grid grid-cols-2 gap-x-6 gap-y-4 @xl:grid-cols-5">
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-4 @md:grid-cols-3 @2xl:grid-cols-6">
         {metrics.map(([label, value]) => (
           <div key={label} className="flex flex-col gap-1">
             <dt className="text-xs text-muted-foreground">{label}</dt>
-            <dd className="text-row font-medium text-foreground tabular-nums">{value}</dd>
+            <dd className="mt-auto text-row font-medium text-foreground tabular-nums">{value}</dd>
           </div>
         ))}
       </dl>

@@ -84,6 +84,9 @@ Every finding carries one of three labels:
 - The prompt result is `{stopReason, usage {inputTokens, outputTokens,
   cachedReadTokens, cachedWriteTokens, thoughtTokens, totalTokens}}`.
   A two-tool Turn finished in 4.6 s.
+- **Observed** in the December 16 AL1 real CLI trace (GEN-318). One result
+  had 2,334 input, 8,920 cache reads and 34 output including 28 thoughts.
+  Its `totalTokens` was 11,288. All three results followed this convention.
 
 ## Approvals and questions
 

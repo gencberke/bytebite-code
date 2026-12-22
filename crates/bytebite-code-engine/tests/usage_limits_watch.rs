@@ -282,7 +282,7 @@ async fn history_counts_only_complete_local_prompt_reports_without_guessing_pric
             "settledAtMs":at, "modelProvider":{"preview":provider}, "modelId":{"preview":"alias"},
             "resolvedModel":"claude-opus-5-5", "progress":{"usage":{
                 "source":source, "scope":"mainAgent", "coverage":coverage,
-                "counts":{"inputTokens":500,"outputTokens":70,"cachedInputTokens":400,
+                "counts":{"inputTokens":500,"outputTokens":if provider == "Antigravity" {120} else {70},"cachedInputTokens":400,
                     "cacheCreationInputTokens":30,"reasoningOutputTokens":50}
             }}
         });

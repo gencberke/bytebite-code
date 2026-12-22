@@ -123,7 +123,11 @@ pub(super) struct TurnHeader {
     pub model_effort: Option<HistoryTextValue>,
     #[serde(default)]
     pub resolved_model: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "stored_progress"
+    )]
     pub progress: Option<bytebite_code_contracts::TurnProgress>,
     #[serde(default)]
     pub work_modes: Option<bytebite_code_contracts::WorkModes>,
@@ -135,6 +139,62 @@ pub(super) struct TurnHeader {
     pub limit: Option<bytebite_code_contracts::TurnLimit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_continuation: Option<bytebite_code_contracts::LimitContinuation>,
+}
+
+// Older headers added Antigravity thoughts to an already inclusive output.
+// Mark corrected reports on disk so reopening and saving cannot subtract twice.
+pub(super) mod stored_progress {
+    use bytebite_code_contracts::{TurnProgress, TurnUsageSource};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    struct Stored<T> {
+        #[serde(flatten)]
+        progress: T,
+        #[serde(
+            default,
+            rename = "antigravityInclusiveOutput",
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        antigravity_inclusive_output: bool,
+    }
+
+    pub fn serialize<S: Serializer>(
+        value: &Option<TurnProgress>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        value
+            .as_ref()
+            .map(|progress| Stored {
+                progress,
+                antigravity_inclusive_output: progress
+                    .usage
+                    .is_some_and(|u| u.source == TurnUsageSource::AntigravityPromptResult),
+            })
+            .serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<TurnProgress>, D::Error> {
+        let Some(stored) = Option::<Stored<TurnProgress>>::deserialize(deserializer)? else {
+            return Ok(None);
+        };
+        let mut progress = stored.progress;
+        if !stored.antigravity_inclusive_output
+            && let Some(usage) = &mut progress.usage
+            && usage.source == TurnUsageSource::AntigravityPromptResult
+            && let (Some(output), Some(thought)) = (
+                usage.counts.output_tokens,
+                usage.counts.reasoning_output_tokens,
+            )
+            && let Some(inclusive) = output.checked_sub(thought)
+            && inclusive >= thought
+        {
+            usage.counts.output_tokens = Some(inclusive);
+        }
+        Ok(Some(progress))
+    }
 }
 
 impl TurnHeader {

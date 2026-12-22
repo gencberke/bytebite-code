@@ -264,6 +264,29 @@ fn instances_sharing_a_directory_count_once() {
 }
 
 #[test]
+fn reopening_legacy_antigravity_usage_corrects_thoughts_only_once() {
+    use crate::history_index::stored_progress;
+    use bytebite_code_contracts::TurnProgress;
+    #[derive(serde::Deserialize, serde::Serialize)]
+    struct Header {
+        #[serde(with = "stored_progress")]
+        progress: Option<TurnProgress>,
+    }
+    let mut header: Header = serde_json::from_value(json!({
+        "progress":{"usage":{"source":"antigravityPromptResult","scope":"mainAgent",
+            "coverage":"complete","counts":{"inputTokens":11133,"outputTokens":92,
+                "reasoningOutputTokens":30}}}
+    }))
+    .unwrap();
+    for _ in 0..2 {
+        let counts = header.progress.as_ref().unwrap().usage.unwrap().counts;
+        assert_eq!(counts.output_tokens, Some(62));
+        assert_eq!(counts.reasoning_output_tokens, Some(30));
+        header = serde_json::from_str(&serde_json::to_string(&header).unwrap()).unwrap();
+    }
+}
+
+#[test]
 fn known_models_are_priced_and_unknown_models_count_unpriced() {
     let root = tempfile::tempdir().unwrap();
     let now = DAY_START + HOUR_MS;

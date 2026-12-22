@@ -5,7 +5,7 @@
 //! Rates are US dollars per million tokens, standard tier. OpenAI rates are
 //! from developers.openai.com/api/docs/pricing (cache write is the 30-minute
 //! write) and Anthropic rates from Anthropic's published model pricing (cache
-//! write is the 5-minute write), both as of 2026-11-22. Anthropic bills a
+//! write is the 5-minute write), updated 2026-12-22. Anthropic bills a
 //! 1-hour cache write at twice the input rate for every model; only Claude
 //! transcripts report such writes.
 use bytebite_code_contracts::UsageCostSplit;
@@ -65,6 +65,7 @@ const fn tiered(model: &'static str, standard: Rates, above: u64, long: Rates) -
 #[rustfmt::skip]
 const PRICES: &[ModelPrice] = &[
     // OpenAI (input, cached input, cache write, output).
+    tiered("gpt-6.3-astra", rates(8.0, 0.40, 10.0, 40.0), OPENAI_LONG_CONTEXT, rates(16.0, 0.80, 20.0, 60.0)),
     tiered("gpt-6.2-astra", rates(8.0, 0.40, 10.0, 40.0), OPENAI_LONG_CONTEXT, rates(16.0, 0.80, 20.0, 60.0)),
     tiered("gpt-6.2-sol", rates(2.0, 0.10, 2.5, 10.0), OPENAI_LONG_CONTEXT, rates(4.0, 0.20, 5.0, 15.0)),
     tiered("gpt-6.1-sol", rates(2.0, 0.10, 2.5, 10.0), OPENAI_LONG_CONTEXT, rates(4.0, 0.20, 5.0, 15.0)),
@@ -90,12 +91,14 @@ const PRICES: &[ModelPrice] = &[
     price("claude-fable-5-1", rates(10.0, 0.25, 12.5, 50.0)),
     price("claude-mythos-5-1", rates(10.0, 0.25, 12.5, 50.0)),
     price("claude-fable-5", rates(10.0, 1.0, 12.5, 50.0)),
+    price("claude-opus-5-6", rates(4.0, 0.20, 5.0, 20.0)),
     price("claude-opus-5-5", rates(4.0, 0.20, 5.0, 20.0)),
     price("claude-opus-5", rates(5.0, 0.50, 6.25, 25.0)),
     price("claude-opus-4-8", rates(5.0, 0.50, 6.25, 25.0)),
     price("claude-opus-4-7", rates(5.0, 0.50, 6.25, 25.0)),
     price("claude-opus-4-6", rates(5.0, 0.50, 6.25, 25.0)),
     price("claude-opus-4-5", rates(5.0, 0.50, 6.25, 25.0)),
+    price("claude-sonnet-5-6", rates(2.0, 0.10, 2.5, 10.0)),
     price("claude-sonnet-5-5", rates(2.0, 0.10, 2.5, 10.0)),
     price("claude-sonnet-5", rates(2.0, 0.20, 2.5, 10.0)),
     price("claude-sonnet-4-6", rates(3.0, 0.30, 3.75, 15.0)),
@@ -223,6 +226,24 @@ mod tests {
             .cost
             .input_usd;
         assert!((cost - 0.0625).abs() < 1e-12);
+    }
+
+    #[test]
+    fn december_prices_include_cache_and_long_context_rates() {
+        let short = tokens(100_000, 100_000, 50_000, 10_000);
+        for (model, expected) in [
+            ("gpt-6.3-astra", 1.74),
+            ("claude-opus-5-6", 0.87),
+            ("claude-sonnet-5-6", 0.435),
+        ] {
+            let cost = price_request(model, &short).unwrap().cost;
+            let total =
+                cost.input_usd + cost.cache_read_usd + cost.cache_write_usd + cost.output_usd;
+            assert!((total - expected).abs() < 1e-9, "{model}");
+        }
+        let long = price_request("gpt-6.3-astra", &tokens(100_000, 200_000, 0, 10_000)).unwrap();
+        assert!((long.cost.output_usd - 0.60).abs() < 1e-9);
+        assert!((long.cache_savings_usd - 3.04).abs() < 1e-9);
     }
 
     #[test]

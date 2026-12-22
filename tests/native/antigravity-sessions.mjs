@@ -316,11 +316,7 @@ const cases = {
       .filter((r) => r.direction === 'in' && r.message.result?.usage)
       .map((r) => r.message.result.usage)
     assert.equal(reports.length, 3, 'one real prompt usage report per reply')
-    const expected = reports.reduce(
-      (sum, usage) =>
-        sum + usage.inputTokens + (usage.cachedReadTokens ?? 0) + usage.outputTokens + (usage.thoughtTokens ?? 0),
-      0
-    )
+    const expected = reports.reduce((sum, usage) => sum + usage.totalTokens, 0)
     assert.ok(expected > 0)
     const [history] = await app.browser.execute(async () => [
       await window.__TAURI_INTERNALS__.invoke('read_usage_history', { query: { period: 'past30Days' } })

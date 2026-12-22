@@ -231,7 +231,7 @@ stays declined. A shutdown leaves them to startup recovery.
 | Other tool calls | Tool activity, titled from `title`. Expand to read captured input and output. The shared ACP adapter keeps up to 8,000 bytes of serialized input, including a notice counting any omitted bytes. |
 | `plan`, or `tool_call` / `tool_call_update` named `update_steps` | Turn tasks under [Turn progress](turn-progress.md), shown in the composer tray (D-60). `update_steps` is not shown as a tool item |
 | `usage_update {used, size}` | Latest context usage |
-| Prompt result `usage` | Turn usage, summed over the prompts of a Turn that took input. Antigravity counts in Gemini's way (read from T3 Code): cached reads are added to input and thinking to output |
+| Prompt result `usage` | Turn usage, summed over the prompts of a Turn that took input. Add cached reads to input. Output already includes thinking. When present, `totalTokens` must equal inclusive input plus output. A malformed report prevents the Turn from counting as complete |
 | `available_commands_update` | Slash commands for the [Slash menu](slash-menu.md) when that lands |
 | `config_option_update`, `session_info_update` | No item |
 

@@ -72,7 +72,12 @@ including in archived Sessions. Prefer the resolved model and otherwise the
 selected model. Exclude missing, partial, invalid or mismatched reports and
 context sizes. Show how many settled local Turns were excluded, even when
 none of their reports could be counted. Subtract cache reads and writes from inclusive input, and keep
-reasoning inside output. Turn totals combine requests whose individual prices
+reasoning inside output. Antigravity includes thoughts in reported output.
+When reading an older Antigravity header that added them again, remove the
+extra copy if the remaining output can contain the thoughts. Mark the
+inclusive output on newly saved progress to prevent repeated corrections.
+OpenCode reports visible output separately and still adds reasoning once.
+Turn totals combine requests whose individual prices
 are unknown, even for a familiar model name. They count as unpriced and have
 no transcript directory. Cost shows the excluded token count, marks providers
 with no priced tokens Unpriced, and omits the cost chart when all are unpriced.
@@ -154,13 +159,13 @@ charged twice.
 
 A built-in table of public per-million-token USD list prices (standard tier)
 for current OpenAI GPT and Anthropic Claude models, in
-`crates/bytebite-code-engine/src/usage_pricing.rs`, dated 2026-11-22:
+`crates/bytebite-code-engine/src/usage_pricing.rs`, updated 2026-12-22:
 
-- OpenAI rates from the OpenAI API pricing page. Cache write is the 30-minute
+- OpenAI rates from [API pricing](https://developers.openai.com/api/docs/pricing/), including GPT-6.3 Astra. Cache write is the 30-minute
   write; a request whose input including cached tokens exceeds 272K uses the
   long-context rates. A model without a cache-write price bills writes at the
   input rate.
-- Anthropic rates from Anthropic's model pricing. Cache write is the 5-minute
+- Anthropic rates from [model pricing](https://platform.claude.com/docs/en/about-claude/pricing), including Opus and Sonnet 5.6. Cache write is the 5-minute
   write; the 1-hour part of a write is billed at twice the input rate, as
   Anthropic prices 1-hour writes for every model, and adds to the cache-write
   cost. Claude Haiku 5.5 above 100K input tokens uses its long-prompt rates.
@@ -170,7 +175,11 @@ for current OpenAI GPT and Anthropic Claude models, in
   **unpriced**: their tokens count everywhere and in `unpricedTokens`, and they
   add no cost.
 
-Updating a price is a code change to that table.
+Updating a price is a code change to that table. Apply this snapshot to the
+whole window. When usage is skipped or lacks a price, label the API estimate
+as partial. Show pricing coverage among counted tokens, the unpriced count
+by provider and the cache-write count separately. Only priced tokens contribute
+to estimated cache savings. Positive costs that round to zero display as `<$0.01`.
 
 ## Bounded reading
 

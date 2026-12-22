@@ -227,6 +227,10 @@ export async function usageProviders(app, { shot }) {
   assert.match(await summary.getText(), /Antigravity\s*Unpriced/)
   assert.match(await summary.getText(), /OpenCode\s*Unpriced/)
   assert.equal(await browser.$('[data-slot="usage-total"]').getText(), '$0.16')
+  const cost = await summary.getText()
+  assert.match(cost, /Partial API estimate/)
+  assert.match(cost, /96% of tokens priced · 2.29K unpriced/)
+  assert.match(cost, /Codex[\s\S]*1.1K unpriced/)
   await shot(app, 'usage-providers-unpriced')
   app.result.assertions.push(
     'Antigravity and OpenCode stay visible before their first report, then add 570 and 620 tokens without inventing prices.',

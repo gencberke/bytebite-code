@@ -7,10 +7,9 @@
 use super::usage_pricing::ModelPrice;
 use super::{Engine, now};
 use bytebite_code_contracts::{
-    TurnUsage, TurnUsageCoverage, TurnUsageSource, UsageBucketProvider, UsageBucketSize,
-    UsageCostSplit, UsageHistory, UsageHistoryBucket, UsageHistoryQuery, UsageModelHistory,
-    UsagePeriod, UsageProviderHistory, UsageSource, UsageSourceState, UsageTokenTotals,
-    UsageTotals,
+    TurnUsageCoverage, TurnUsageSource, UsageBucketProvider, UsageBucketSize, UsageCostSplit,
+    UsageHistory, UsageHistoryBucket, UsageHistoryQuery, UsageModelHistory, UsagePeriod,
+    UsageProviderHistory, UsageSource, UsageSourceState, UsageTokenTotals, UsageTotals,
 };
 use bytebite_code_provider::usage_history::{UsageHistorySource, UsageRecord, UsageTokens};
 use chrono::{Datelike, Duration as Days, LocalResult, NaiveDate, TimeZone};
@@ -570,8 +569,10 @@ fn prompt_record(
     source: TurnUsageSource,
     header: &mut serde_json::Value,
 ) -> Option<UsageRecord> {
-    let usage = header.pointer_mut("/progress/usage")?.take();
-    let report = serde_json::from_value::<TurnUsage>(usage).ok()?;
+    let progress = header.get_mut("progress")?.take();
+    let report = super::history_index::stored_progress::deserialize(progress)
+        .ok()??
+        .usage?;
     if report.coverage != TurnUsageCoverage::Complete
         || !report.is_valid()
         || report.source != source

@@ -3,13 +3,19 @@
 import type { UsageMetric, UsagePeriodId, UsageSourceNoticeView, UsageTab, UsageTypeSplit } from './usage-page-view'
 
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 })
+const tickAmount = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 10 })
 const integer = new Intl.NumberFormat('en-US')
 const dayFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' })
 const hourFormat = new Intl.DateTimeFormat('en-US', { hour: 'numeric' })
 
-export const formatUsd = (value: number) => currency.format(value)
+export const formatUsd = (value: number) => (value > 0 && value < 0.005 ? '<$0.01' : currency.format(value))
 export const formatCount = (value: number) => integer.format(Math.round(value))
-export const formatPercent = (share: number) => `${Math.round(share * 100)}%`
+export function formatPercent(share: number) {
+  const rounded = Math.round(share * 100)
+  if (rounded === 0 && share > 0) return '<1%'
+  if (rounded === 100 && share < 1) return '>99%'
+  return `${rounded}%`
+}
 
 /** Compact token counts, as T3 Code writes them: 950, 12.4K, 3.1M. */
 export function formatTokens(value: number) {
@@ -28,9 +34,12 @@ export function formatTokens(value: number) {
   return integer.format(Math.round(value))
 }
 
-/** An axis tick: whole dollars once the scale passes ten. */
-export const formatUsdTick = (value: number, max: number) =>
-  value === 0 ? '$0' : max >= 10 ? `$${integer.format(Math.round(value))}` : `$${value.toFixed(2)}`
+/** Preserve distinct ticks even when the entire period costs less than a cent. */
+export function formatUsdTick(value: number, max: number) {
+  if (value === 0) return '$0'
+  if (max >= 10) return `$${integer.format(Math.round(value))}`
+  return `$${tickAmount.format(value)}`
+}
 
 export const formatMetric = (metric: UsageMetric, value: number) =>
   metric === 'cost' ? formatUsd(value) : formatTokens(value)
@@ -70,12 +79,15 @@ const scanTime = new Intl.DateTimeFormat('en-US', {
 export const lastScan = (ms: number) => `Last read ${scanTime.format(ms)}.`
 export const historyCoverage =
   'Codex and Claude Code include local history from other apps. Antigravity and OpenCode include main agent usage reported in ByteBite Code only.'
-export const apiEstimateLabel = 'API estimate'
+export const apiEstimateLabel = (partial: boolean) => (partial ? 'Partial API estimate' : 'API estimate')
+export const pricingCoverage = (tokens: number, unpriced: number) =>
+  `${formatPercent((tokens - unpriced) / tokens)} of tokens priced · ${formatTokens(unpriced)} unpriced`
 export const estimateInfoLabel = 'About the estimate'
 
 /** The info tooltip beside the total: what the estimate is and what it leaves out. */
 export function estimateNote(unpricedTokens: number) {
-  const note = 'Estimates use public API prices. Your bill may differ with subscriptions and discounts.'
+  const note =
+    'Cost and cache savings use standard API rates for priced tokens only. Subscriptions and discounts can change your bill.'
   return unpricedTokens > 0 ? `${note} ${formatTokens(unpricedTokens)} tokens are excluded from this estimate.` : note
 }
 
@@ -83,24 +95,28 @@ export function estimateNote(unpricedTokens: number) {
 export function providerShareLabel(metric: UsageMetric, share: number, costUsd: number, tokens: number, unpriced = 0) {
   if (unpriced > 0 && unpriced === tokens)
     return metric === 'cost' ? `${formatTokens(tokens)} tokens` : `${formatPercent(share)} of tokens · Unpriced`
-  return metric === 'cost'
-    ? `${formatPercent(share)} of cost · ${formatTokens(tokens)} tokens`
-    : `${formatPercent(share)} of tokens · ${formatUsd(costUsd)}`
+  const summary =
+    metric === 'cost'
+      ? `${formatPercent(share)} of cost · ${formatTokens(tokens)} tokens`
+      : `${formatPercent(share)} of tokens · ${formatUsd(costUsd)}`
+  return unpriced > 0 ? `${summary} · ${formatTokens(unpriced)} unpriced` : summary
 }
 
 export const chartTitle = (metric: UsageMetric, size: 'hour' | 'day') =>
   `${size === 'hour' ? 'Hourly' : 'Daily'} ${metric === 'cost' ? 'cost' : 'tokens'}`
 
 export const noUsageLabel = 'No usage reported in this period.'
-export const emptyPeriodLabel = 'No provider session history in this period.'
+export const emptyPeriodLabel = (incomplete: boolean) =>
+  incomplete ? 'No complete usage reports in this period.' : 'No provider session history in this period.'
 
 export const totalsTitle = 'Totals'
 export const totalsLabels = {
   processed: 'Processed tokens',
-  cached: 'Cached input',
-  uncached: 'Uncached input',
+  cached: 'Cache read',
+  written: 'Cache write',
+  uncached: 'Input',
   output: 'Output',
-  savings: 'Cache savings'
+  savings: 'Est. cache savings'
 }
 
 export const typeTitle = (metric: UsageMetric) => (metric === 'cost' ? 'Cost by type' : 'Tokens by type')
@@ -126,7 +142,7 @@ export const columnLabels = {
   total: 'Total'
 }
 export const unpricedLabel = 'Unpriced'
-export const unpricedNote = 'There is no reliable per-request price for these tokens.'
+export const unpricedNote = 'The model rate or per-request usage is unavailable.'
 
 export const sourcesLabel = 'History sources'
 

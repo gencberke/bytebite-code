@@ -530,7 +530,7 @@ impl Peer {
         reply(
             id,
             json!({"stopReason":stop_reason,"usage":{
-                "inputTokens":100,"outputTokens":20,"cachedReadTokens":400,
+                "inputTokens":100,"outputTokens":70,"cachedReadTokens":400,
                 "cachedWriteTokens":0,"thoughtTokens":50,"totalTokens":570
             }}),
         );

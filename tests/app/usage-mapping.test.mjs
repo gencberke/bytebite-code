@@ -3,7 +3,18 @@ import { test } from 'node:test'
 import { usageView } from '../../apps/desktop/src/screens/usage-limits-mapping.ts'
 import { closestLimit } from '../../apps/desktop/src/components/usage/usage-limits-wording.ts'
 
-import { formatTokens } from '../../apps/desktop/src/components/usage/usage-wording.ts'
+import {
+  formatTokens,
+  formatPercent,
+  formatUsd,
+  formatUsdTick
+} from '../../apps/desktop/src/components/usage/usage-wording.ts'
+
+test('small costs and shares remain distinct from zero and full coverage', () => {
+  assert.deepEqual([0, 0.00179, 0.01].map(formatUsd), ['$0.00', '<$0.01', '$0.01'])
+  assert.deepEqual([0, 0.0001, 0.9999, 1].map(formatPercent), ['0%', '<1%', '>99%', '100%'])
+  assert.equal(new Set([0, 0.001, 0.002].map((v) => formatUsdTick(v, 0.002))).size, 3)
+})
 
 test('token counts preserve significant zeros at every scale', () => {
   assert.deepEqual([950, 12400, 100000, 120000000, 300000000000, 1000000000000].map(formatTokens), [

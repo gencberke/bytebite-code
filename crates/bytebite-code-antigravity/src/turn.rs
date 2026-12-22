@@ -136,6 +136,7 @@ pub(crate) async fn run_turn(
         pushed: None,
         draining: None,
         counted_usage: None,
+        invalid_usage: false,
     };
     let end = turn.read(&mut attached.connection, prompt, controls).await;
     turn.settle_open_tools(&end);
@@ -202,6 +203,7 @@ struct Turn<'a> {
     /// The usage of the prompts this Turn has run under so far; each
     /// prompt's result counts only its own part (observed).
     counted_usage: Option<TurnUsage>,
+    invalid_usage: bool,
 }
 
 enum Event {
@@ -418,7 +420,7 @@ impl Turn<'_> {
                 {
                     // agy hands off immediately. The new prompt can run for
                     // minutes or itself hand off before the Turn ends.
-                    self.count_usage(prompt_usage(&result["usage"]));
+                    self.count_usage(&result["usage"]);
                     prompt = pushed.request();
                     pushed.confirm(self.events);
                 }
@@ -886,7 +888,7 @@ impl Turn<'_> {
                 .events
                 .send(ProviderEvent::RequestResolved { reference });
         }
-        self.count_usage(prompt_usage(&result["usage"]));
+        self.count_usage(&result["usage"]);
         Ok(TurnEnd {
             cessation_confirmed: true,
             outcome: Outcome::Completed,
@@ -898,11 +900,18 @@ impl Turn<'_> {
     /// Add one prompt's usage to the Turn's. A prompt that ended before any
     /// model request of its own states none, and that part is counted in the
     /// prompt that took over (observed), so a missing one adds nothing.
-    fn count_usage(&mut self, usage: Option<TurnUsage>) {
+    fn count_usage(&mut self, report: &Value) {
+        let usage = prompt_usage(report);
+        self.invalid_usage |= usage.is_none() && !report.is_null();
         self.counted_usage = match (self.counted_usage.take(), usage) {
             (Some(counted), Some(usage)) => turn_usage::summed(Some(counted), Some(usage)),
             (counted, usage) => counted.or(usage),
         };
+        if self.invalid_usage
+            && let Some(usage) = &mut self.counted_usage
+        {
+            usage.coverage = TurnUsageCoverage::Partial;
+        }
     }
 
     /// The first update shows the prompt running: from here a second prompt
@@ -940,27 +949,33 @@ impl Turn<'_> {
     }
 }
 
-/// The prompt result's usage as Turn usage. Antigravity counts in Gemini's
-/// way: input leaves out cached reads and output leaves out thinking (read
-/// from T3 Code). Turn usage counts both inside their totals.
+/// agy excludes cache reads from input but includes thoughts in output.
+/// Check the independently reported total before merging prompt reports.
 fn prompt_usage(usage: &Value) -> Option<TurnUsage> {
-    let count = |name: &str| {
-        usage[name]
-            .as_u64()
-            .map(|count| count.min(u32::MAX as u64) as u32)
+    let count = |key: &str| u32::try_from(usage[key].as_u64()?).ok();
+    let optional = |key: &str| {
+        if usage[key].is_null() {
+            Some(None)
+        } else {
+            count(key).map(Some)
+        }
     };
-    let cached = count("cachedReadTokens");
-    let thought = count("thoughtTokens");
-    let input = count("inputTokens")?.saturating_add(cached.unwrap_or(0));
-    let output = count("outputTokens")?.saturating_add(thought.unwrap_or(0));
+    let cached = optional("cachedReadTokens")?;
+    let written = optional("cachedWriteTokens")?;
+    let input = count("inputTokens")?.checked_add(cached.unwrap_or(0))?;
+    let output = count("outputTokens")?;
+    if written.unwrap_or(0) > input - cached.unwrap_or(0)
+        || optional("totalTokens")?.is_some_and(|total| input.checked_add(output) != Some(total))
+    {
+        return None;
+    }
     let usage = TurnUsage {
         counts: TokenCounts {
             input_tokens: Some(input),
             output_tokens: Some(output),
             cached_input_tokens: cached,
-            cache_creation_input_tokens: count("cachedWriteTokens")
-                .map(|written| written.min(input - cached.unwrap_or(0))),
-            reasoning_output_tokens: thought,
+            cache_creation_input_tokens: written,
+            reasoning_output_tokens: optional("thoughtTokens")?,
         },
         source: TurnUsageSource::AntigravityPromptResult,
         coverage: TurnUsageCoverage::Complete,
@@ -1073,10 +1088,35 @@ mod tests {
     }
 
     #[test]
+    fn prompt_usage_matches_the_reported_total_without_readding_thoughts() {
+        // Captured agy response. Of the 34 output tokens, 28 were thinking.
+        let report = json!({
+            "inputTokens": 2334, "outputTokens": 34, "cachedReadTokens": 8920,
+            "cachedWriteTokens": 0, "thoughtTokens": 28, "totalTokens": 11288
+        });
+        let usage = prompt_usage(&report).unwrap();
+        assert_eq!(usage.counts.output_tokens, Some(34));
+        assert_eq!(usage.counts.reasoning_output_tokens, Some(28));
+        assert_eq!(usage.counts.input_tokens, Some(11254));
+        let mut wrong = report;
+        wrong["totalTokens"] = json!(11289);
+        assert!(prompt_usage(&wrong).is_none());
+
+        let (events, _) = mpsc::unbounded_channel();
+        let mut turn = test_turn(&events);
+        turn.count_usage(&wrong);
+        turn.count_usage(&json!({"inputTokens": 3, "outputTokens": 2, "totalTokens": 5}));
+        assert_eq!(
+            turn.counted_usage.unwrap().coverage,
+            TurnUsageCoverage::Partial
+        );
+    }
+
+    #[test]
     fn prompt_usage_counts_cached_and_thinking_tokens_inside_their_totals() {
         let usage = prompt_usage(&json!({
-            "inputTokens": 100, "outputTokens": 20, "cachedReadTokens": 400,
-            "cachedWriteTokens": 30, "thoughtTokens": 50, "totalTokens": 600
+            "inputTokens": 100, "outputTokens": 70, "cachedReadTokens": 400,
+            "cachedWriteTokens": 30, "thoughtTokens": 50, "totalTokens": 570
         }))
         .unwrap();
         assert_eq!(
@@ -1119,6 +1159,7 @@ mod tests {
             pushed: None,
             draining: None,
             counted_usage: None,
+            invalid_usage: false,
         }
     }
 
