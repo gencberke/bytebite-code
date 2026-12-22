@@ -1356,8 +1356,12 @@ export class SessionController {
       // SessionChanged may update the reason or shift the row's position.
       if (sessions[this.selectedSummaryIndex]?.id !== selected)
         this.selectedSummaryIndex = sessions.findIndex((row) => row.id === selected)
-      const reason = sessions[this.selectedSummaryIndex]?.continuationUnavailableReason
-      if (reason) return { kind: 'engine', reason, continuable: false }
+      const row = sessions[this.selectedSummaryIndex]
+      const reason = row?.continuationUnavailableReason
+      // The provider confirms a new conversation after its first Turn starts. Until then the reason is not final.
+      const confirming =
+        !row?.providerConversationReference && (turn?.status === 'working' || turn?.status === 'stopping')
+      if (reason && !confirming) return { kind: 'engine', reason, continuable: false }
     }
     if (
       providers?.updates?.entries.some((entry) => entry.providerInstance === instanceId && entry.state === 'updating')

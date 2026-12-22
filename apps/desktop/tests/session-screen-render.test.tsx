@@ -23,7 +23,10 @@ type Harness = {
     snapshot: Snapshot
     dispatched: Command[]
     handlers: Map<string, (args: Record<string, unknown>) => unknown>
-    addSession(id: string, options?: { turns?: number; summary?: Partial<SessionSummary> }): unknown
+    addSession(
+      id: string,
+      options?: { turns?: number; status?: TurnOverview['status']; summary?: Partial<SessionSummary> }
+    ): unknown
     latestTurn(id: string): TurnOverview | undefined
     changeTurn(turn: TurnOverview): void
     emit(update: EngineUpdate): void
@@ -349,6 +352,41 @@ test("another Session's title change renders its sidebar row, not the open Sessi
     const message = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!
     assert.equal(message.readOnly, true, 'the composer is read-only under the block the snapshot introduced')
     assert.equal(message.placeholder, 'This Session can no longer continue.')
+  } finally {
+    await screen.close()
+  }
+})
+
+test('the first turn keeps the composer open until it ends without a confirmed provider conversation', async () => {
+  const unconfirmed: Partial<SessionSummary> = {
+    title: 'New Session',
+    latestTurnStatus: 'working',
+    providerConversationReference: null,
+    continuationUnavailableReason: 'The conversation was not confirmed.'
+  }
+  const screen = await mountScreen((engine) => {
+    engine.addSession('new', { turns: 1, status: 'working', summary: unconfirmed })
+  })
+  const { React, container, engine, harness, app, flush } = screen
+  try {
+    await React.act(async () => {
+      await app.controller.select('new')
+    })
+    await flush()
+    const message = () => container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!
+    assert.equal(message().readOnly, false, 'the composer takes a message while the provider confirms')
+    assert.doesNotMatch(message().placeholder, /not confirmed/)
+
+    await React.act(async () => {
+      engine.changeTurn({ ...engine.latestTurn('new')!, status: 'failed', settledAtMs: 2 })
+      engine.emit({
+        kind: 'sessionChanged',
+        session: harness.sessionSummary('new', { ...unconfirmed, latestTurnStatus: 'failed' })
+      })
+    })
+    await flush()
+    assert.equal(message().readOnly, true, 'a first turn that ended unconfirmed cannot be continued')
+    assert.equal(message().placeholder, 'The conversation was not confirmed.')
   } finally {
     await screen.close()
   }
