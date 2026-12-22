@@ -48,8 +48,9 @@ was published at `3f35b869` with known engine check failures
 ([GEN-338](https://linear.app/gencberke/issue/GEN-338)). Stable includes the
 Akıntı hammerhead icon and sent-image previews. Local main also contains
 the [Codex idle exit fix](https://linear.app/gencberke/issue/GEN-344),
-which is absent from both builds. See the [release workflow](workflows/release.md)
-for signed Stable and Beta updates.
+which is absent from both builds, and the
+[whole-app review of December 22](https://linear.app/gencberke/issue/GEN-348),
+pending owner review. See the [release workflow](workflows/release.md) for signed Stable and Beta updates.
 
 The installed build guards against repeated agent messages and quota
 retries without progress, handles uncertain Steer receipts and withdraws
