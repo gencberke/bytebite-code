@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { until } from './codex-app.mjs'
 import { browserFiles, imageBase64 } from './attachments.mjs'
 import { commitWorkspaceBaseline } from './workspace-changes.mjs'
+import { bringToFront } from './window-visibility.mjs'
 
 // GEN-29 release parity: the composer, working-composer and Edited-line states changed after
 // 0.1.11, captured in the app for comparison with their fixtures. Geometry is recorded, not judged.
@@ -169,6 +170,7 @@ export async function m1EditedTooltip(app, { shot }) {
   const line = browser.$('[data-slot="turn-changes-line"]')
   await line.waitForDisplayed()
   const scroll = () => browser.execute(() => document.querySelector('[data-slot="history-scroll"]')?.scrollTop)
+  await bringToFront(app)
   await browser.execute(() => document.querySelector('[data-slot="turn-changes-line"]').focus({ preventScroll: true }))
   const tooltip = browser.$('[data-slot="tooltip-content"]')
   await tooltip.waitForDisplayed({ timeout: 5000 })

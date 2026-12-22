@@ -45,6 +45,16 @@ export async function hostWindow(control, mode = 'state') {
   return JSON.parse(stdout)
 }
 
+/** For a step that needs the window in front: another app may have taken it since launch. */
+export async function bringToFront(app) {
+  await hostWindow(app.control, 'restore')
+  const end = Date.now() + 5000
+  while (!(await pageWindow(app.browser)).focused) {
+    if (Date.now() > end) throw new Error('The acceptance window could not come to the front')
+    await setTimeout(30)
+  }
+}
+
 async function pageUntil(browser, wanted, timeout) {
   const end = Date.now() + timeout
   let page = await pageWindow(browser)

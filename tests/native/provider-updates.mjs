@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { alive, chooseHarness, exists, jsonLines, until } from './codex-app.mjs'
 import { requestNativeQuit } from './app-quit.mjs'
+import { bringToFront } from './window-visibility.mjs'
 
 const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`
 const codex = { executable: 'codex', installed: '0.167.0', latest: '0.170.0' }
@@ -234,6 +235,7 @@ export async function providerUpdates(app, capture) {
   await browser.keys('Escape')
   // Updated passes on its own once it has shown for three seconds with the window focused (T3 Code, GEN-146).
   // Claude's release stays offered: Update all ran only the automatic installer.
+  await bringToFront(app)
   await until(async () => {
     const label = (await entry(app).isExisting()) ? await entry(app).getAttribute('aria-label') : ''
     return !label.includes('Codex updated') && label.includes('Update available: Claude Code 2.1.320')

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { pressCloseShortcut } from './app-quit.mjs'
 import { until } from './codex-app.mjs'
-import { hostWindow, pageWindow } from './window-visibility.mjs'
+import { bringToFront, hostWindow, pageWindow } from './window-visibility.mjs'
 
 const prompt = 'Add a comment to src/a.ts.'
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
@@ -112,6 +112,7 @@ export async function windowCommands(app, { shot }) {
   // open and leaves it to the system with one.
   let systemKey = 'Not covered here: Mod+W as a key press of the system.'
   if (process.platform === 'darwin') {
+    await bringToFront(app)
     await press('t')
     await until(async () => (await tabs()) === 2, 'a second tab')
     await pressCloseShortcut(app.control)
