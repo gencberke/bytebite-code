@@ -17,6 +17,15 @@ Stable draft. In SemVer, `0.2.23 > 0.2.23-beta.N > 0.2.22`, so both Stable and
 Beta users upgrade cleanly, and new Stable installs keep the Stable default
 channel. Changing the prerelease checkbox on an old Beta release is not used.
 
+## What's New
+
+Before preparing a release, run the preparation dry run to learn the next
+version. Commit `apps/desktop/releases/<version>.md` with the user-facing
+changes since the prior build. Use short Markdown headings and bullets.
+The draft and offline history use this file. Keep downloads, platform caveats
+and installation steps below `### Install or update` on GitHub. The app
+displays only the preceding text and never loads external media or links.
+
 ## Manual release checklist
 
 Use a clean `main` synced with GitHub, an authenticated GitHub CLI with
@@ -182,8 +191,8 @@ Push, tag, install or publish only with the [owner's authorization](../working-a
 1. Edit the verified draft. Confirm `v<version>` targets the tested commit.
    Keep **Set as a pre-release** checked for Beta and clear for Stable.
    If the channel is wrong, rebuild for the intended channel.
-2. Replace the placeholder notes with changes since each target's previous
-   build, supported systems, [installation and update steps](#signed-app-updates),
+2. Check that the draft starts with the bundled changes for this version.
+   Append a `### Install or update` heading, supported systems, [installation and update steps](#signed-app-updates),
    known limitations and omitted platforms.
    Mention possible Gatekeeper or SmartScreen prompts. The preview uses
    ad-hoc macOS signing and lacks Windows Authenticode.

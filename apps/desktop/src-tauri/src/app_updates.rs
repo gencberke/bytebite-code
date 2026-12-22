@@ -17,6 +17,7 @@ const UNSUPPORTED: &str = "Install a release build to receive app updates.";
 #[derive(Deserialize)]
 struct Release {
     tag_name: String,
+    body: Option<String>,
     prerelease: bool,
     draft: bool,
     assets: Vec<Asset>,
@@ -67,8 +68,23 @@ fn client() -> Result<reqwest::Client, &'static str> {
         .map_err(|_| NETWORK)
 }
 
+fn offer(
+    releases: &[Release],
+    current: &Version,
+    beta: bool,
+    file: &str,
+) -> Option<(String, String)> {
+    let version = candidate(releases, current, beta, file)?.to_string();
+    let tag = format!("v{version}");
+    let release = releases.iter().find(|r| r.tag_name == tag)?;
+    Some((version, release.body.clone().unwrap_or_default()))
+}
+
 #[tauri::command]
-pub async fn check_app_update(app: AppHandle, beta: bool) -> Result<Option<String>, &'static str> {
+pub async fn check_app_update(
+    app: AppHandle,
+    beta: bool,
+) -> Result<Option<(String, String)>, &'static str> {
     if !app.config().plugins.0.contains_key("updater") {
         return Err(UNSUPPORTED);
     }
@@ -82,7 +98,7 @@ pub async fn check_app_update(app: AppHandle, beta: bool) -> Result<Option<Strin
         .json::<Vec<Release>>()
         .await
         .map_err(|_| NETWORK)?;
-    Ok(candidate(&releases, &app.package_info().version, beta, file).map(|v| v.to_string()))
+    Ok(offer(&releases, &app.package_info().version, beta, file))
 }
 
 #[derive(Default)]
@@ -120,7 +136,12 @@ pub async fn install_app_update(
     if engine.has_live_work() || engine.installer_running() {
         return Err(BUSY);
     }
-    if check_app_update(app.clone(), beta).await?.as_ref() != Some(&version) {
+    if check_app_update(app.clone(), beta)
+        .await?
+        .as_ref()
+        .map(|(v, _)| v)
+        != Some(&version)
+    {
         return Err("The release changed. Check again.");
     }
     let url = format!("{DOWNLOADS}/v{version}/{}", package()?);
@@ -198,6 +219,7 @@ mod tests {
     fn channel_selection_requires_a_complete_newer_release_for_this_machine() {
         let release = |version: &str, prerelease| Release {
             tag_name: format!("v{version}"),
+            body: Some(format!("Notes for {version}")),
             prerelease,
             draft: false,
             assets: ["app", "app.sig"]
@@ -222,6 +244,8 @@ mod tests {
             candidate(&releases, &current, true, "app"),
             Some(Version::new(1, 4, 0))
         );
+        let (version, notes) = offer(&releases, &current, true, "app").unwrap();
+        assert_eq!(notes, format!("Notes for {version}"));
         assert_eq!(candidate(&releases, &current, true, "other"), None);
         assert_eq!(
             candidate(&releases, &Version::new(1, 4, 0), false, "app"),
@@ -238,6 +262,7 @@ mod tests {
     fn beta_prereleases_progress_independently_and_promote_cleanly_to_stable() {
         let release = |version: &str, prerelease| Release {
             tag_name: format!("v{version}"),
+            body: Some(format!("Notes for {version}")),
             prerelease,
             draft: false,
             assets: ["app", "app.sig"]

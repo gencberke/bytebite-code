@@ -14,6 +14,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { PendingIcon } from '@/components/ui/pending-icon'
 import { StatusBarIcon } from './status-bar'
 import { outdatedUpdateLabel, updateImpact } from './provider-update-wording'
+import { UpgradeNotice } from './whats-new'
 import { AppUpdateRow } from './app-update-row'
 import type {
   AppUpdateView,
@@ -106,6 +107,7 @@ export function ProviderUpdateIndicator({
   const unresolved = updates.entries.filter((entry) => entry.state === 'failed' || entry.state === 'outdated')
   return (
     <Popover open={open} onOpenChange={setOpen}>
+      {appUpdate?.upgraded && <UpgradeNotice app={appUpdate} />}
       <PopoverTrigger asChild>
         <StatusBarIcon
           label={`Provider updates, ${summary}`}
@@ -171,7 +173,9 @@ export function ProviderUpdateIndicator({
                 hasCommand={unresolved.some((entry) => !!(entry.manualCommand ?? entry.fallbackCommand))}
               />
             ) : null}
-            {settled ? <UpdateEntries entries={updates.entries.filter((entry) => !unresolved.includes(entry))} /> : null}
+            {settled ? (
+              <UpdateEntries entries={updates.entries.filter((entry) => !unresolved.includes(entry))} />
+            ) : null}
             <Footer
               state={state}
               runnable={runnable}

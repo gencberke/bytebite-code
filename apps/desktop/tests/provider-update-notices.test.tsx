@@ -482,6 +482,8 @@ test('app checks follow the saved channel, mark the trigger and never run a prov
     const calls: string[] = []
     const source = {
       version: '1.0.0',
+      history: [{ version: '1.0.0', notes: 'Offline release' }],
+      recordUpgrade: () => false,
       channel: 'stable' as const,
       automatic: false,
       save(value: string) {
@@ -489,7 +491,9 @@ test('app checks follow the saved channel, mark the trigger and never run a prov
       },
       async check(value: string) {
         calls.push('check ' + value)
-        return value === 'beta' ? '1.1.0' : null
+        return value === 'beta'
+          ? { version: '1.1.0', notes: '### New features\n- Preview changes ![pixel](https://example.org/image)' }
+          : null
       },
       async install(value: string, version: string) {
         calls.push(value + ' ' + version)
@@ -520,6 +524,11 @@ test('app checks follow the saved channel, mark the trigger and never run a prov
       assert.match(document.body.textContent!, /No newer app version/)
       await React.act(async () => button(document, 'Beta')!.click())
       assert.ok(document.querySelector('[data-slot="provider-update-dot"]'))
+      await React.act(async () => button(document, "What's New?")!.click())
+      const dialog = document.querySelector('[data-slot="dialog-content"]')!
+      assert.match(dialog.querySelector('details[open]')!.textContent!, /1.1.0Available.*Preview changes/s)
+      assert.equal(dialog.querySelector('img'), null)
+      await React.act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click())
       const install = button(document, 'Update & restart')!
       await React.act(async () => {
         install.click()
@@ -528,6 +537,9 @@ test('app checks follow the saved channel, mark the trigger and never run a prov
       assert.match(document.body.textContent!, /Finish active work/)
       await React.act(async () => button(document, 'Stable')!.click())
       assert.equal(document.querySelector('[data-slot="provider-update-dot"]'), null)
+      await React.act(async () => button(document, 'View changelog')!.click())
+      assert.match(document.querySelector('details[open]')!.textContent!, /1.0.0Installed.*Offline release/s)
+      assert.doesNotMatch(document.body.textContent!, /Preview changes/)
       assert.deepEqual(calls, [
         'check stable',
         'save beta',
@@ -537,6 +549,77 @@ test('app checks follow the saved channel, mark the trigger and never run a prov
         'save stable',
         'check stable'
       ])
+    } finally {
+      await React.act(async () => root.unmount())
+    }
+  })
+})
+
+test('upgrade notices skip first launch, repeated launches and rollback, including beta promotion', async () => {
+  const { recordUpgrade, installedHistory } = await import('../src/lib/release-notes')
+  const dom = new JSDOM('', { url: 'http://localhost/' })
+  try {
+    const seen = (version: string) => recordUpgrade(dom.window.localStorage, version)
+    assert.deepEqual(['1.0.0-beta.2', '1.0.0-beta.10', '1.0.0', '1.0.0', '0.9.0', '1.0.0'].map(seen), [
+      false,
+      true,
+      true,
+      false,
+      false,
+      false
+    ])
+    assert.deepEqual(
+      installedHistory(
+        { '/1.0.0-beta.2.md': 'beta', '/1.0.0.md': 'stable', '/1.1.0.md': 'future', '/0.9.0.md': 'older' },
+        '1.0.0'
+      ).map((r) => r.notes),
+      ['stable', 'older']
+    )
+  } finally {
+    dom.window.close()
+  }
+})
+
+test('the post-update notice opens installed notes once, even with a newer offer', async (t) => {
+  await withDom(t, async (window) => {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { useAppUpdates } = await import('../src/app/use-app-updates')
+    const { recordUpgrade } = await import('../src/lib/release-notes')
+    const { UpgradeNotice } = await import('../src/components/status-bar/whats-new')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const source = {
+      version: '1.0.0',
+      history: [{ version: '1.0.0', notes: 'Already installed' }],
+      channel: 'stable' as const,
+      automatic: true,
+      recordUpgrade: () => recordUpgrade(window.localStorage, '1.0.0', true),
+      save() {},
+      async check() {
+        return { version: '1.1.0', notes: 'Available later' }
+      },
+      async install() {}
+    }
+    function Notice() {
+      const app = useAppUpdates(source)!
+      return app.upgraded ? (
+        <TooltipProvider>
+          <UpgradeNotice app={app} />
+        </TooltipProvider>
+      ) : null
+    }
+    const root = createRoot(document.body.appendChild(document.createElement('div')))
+    try {
+      await React.act(async () => root.render(<Notice />))
+      await React.act(frame)
+      assert.match(document.body.textContent!, /Updated to 1.0.0/)
+      await React.act(async () => button(document, "What's New?")!.click())
+      assert.match(document.querySelector('details[open]')!.textContent!, /Already installed/)
+      assert.match(document.body.textContent!, /Available later/)
+      await React.act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click())
+      assert.doesNotMatch(document.body.textContent!, /Updated to/)
+      await React.act(async () => root.render(<Notice key="relaunch" />))
+      assert.doesNotMatch(document.body.textContent!, /Updated to/)
     } finally {
       await React.act(async () => root.unmount())
     }

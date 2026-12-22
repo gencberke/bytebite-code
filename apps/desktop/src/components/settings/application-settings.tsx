@@ -1,3 +1,4 @@
+import { WhatsNew } from '../status-bar/whats-new'
 import { useId } from 'react'
 import type { SettingsPageId } from './settings-view'
 import { FileLinkSettings, type FileLinkTarget } from './file-link-settings'
@@ -24,7 +25,7 @@ const permissionChoices: { value: DefaultPermissionView; label: string }[] = [
 
 type ChannelSetting = Pick<
   import('../status-bar/status-bar-view').AppUpdateView,
-  'channel' | 'select' | 'phase' | 'saveError'
+  'channel' | 'select' | 'phase' | 'saveError' | 'history' | 'version' | 'notes' | 'latest'
 >
 
 export function AppUpdateSettings({ appUpdate }: { appUpdate: ChannelSetting }) {
@@ -44,6 +45,9 @@ export function AppUpdateSettings({ appUpdate }: { appUpdate: ChannelSetting }) 
           disabled={appUpdate.phase === 'installing' || appUpdate.phase === 'checking'}
           onValueChange={appUpdate.select}
         />
+      </SettingsRow>
+      <SettingsRow label="Release notes" description={`Installed version ${appUpdate.version}`}>
+        <WhatsNew app={appUpdate} label="View changelog" />
       </SettingsRow>
       {appUpdate.saveError && <SettingsNote>Could not save the update channel. Try again.</SettingsNote>}
     </SettingsGroup>

@@ -228,6 +228,15 @@ the channel locally, including before restart, so a newer stable binary does not
 opt a Beta user out. Switching back to Stable waits for a newer stable version.
 An unreachable catalog is a failed check, never a claim that the app is current.
 
+What's New in the popover opens the selected offer's notes or, without an
+offer, the installed version. Settings → General → View changelog always
+expands the installed version. Include bundled history offline. Treat remote
+Markdown as read-only text without navigation or media. The upgrade notice
+opens installed notes and can be dismissed. Distribution builds remember
+the highest version seen locally. Skip first launch and downgrades. For the
+first upgrade from older builds a saved update channel indicates a prior
+installation. See [release notes](../workflows/release.md#whats-new).
+
 Recheck the offer on install. Verify the signature and signed version before
 closing admission. Refuse restart for active work, sign-in, worktree creation
 or provider installation, including work started during download. Take the

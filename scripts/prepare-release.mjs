@@ -53,6 +53,8 @@ function prepare(channel, mode, ...extra) {
   console.log(`${base}: ${version()} -> ${next}. Prepare both packages as an unpublished draft.`)
   if (mode !== '--push') return
 
+  if (!readFileSync(`apps/desktop/releases/${next}.md`, 'utf8').trim())
+    throw new Error(`Write release notes in apps/desktop/releases/${next}.md first.`)
   pnpm('release', channel)
   if (version() !== next) throw new Error('Release selection changed. Inspect the working tree.')
   git('add', '--', ...files)

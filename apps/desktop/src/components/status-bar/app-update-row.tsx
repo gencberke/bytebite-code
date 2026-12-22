@@ -4,6 +4,8 @@ import { IconButton } from '@/components/ui/icon-button'
 import { PendingIcon } from '@/components/ui/pending-icon'
 import type { AppUpdateView } from './status-bar-view'
 
+import { WhatsNew } from './whats-new'
+
 export function AppUpdateRow({ app, providerBusy }: { app: AppUpdateView; providerBusy: boolean }) {
   const busy = app.phase === 'checking' || app.phase === 'installing'
   const status = {
@@ -32,11 +34,14 @@ export function AppUpdateRow({ app, providerBusy }: { app: AppUpdateView; provid
       <p role="status" className="text-muted-foreground empty:hidden">
         {status}
       </p>
-      {app.phase === 'available' && (
-        <Button size="sm" disabled={providerBusy} onClick={app.install}>
-          Update &amp; restart
-        </Button>
-      )}
+      <div className="flex items-center justify-between gap-2">
+        <WhatsNew app={app} preview />
+        {app.phase === 'available' && (
+          <Button size="sm" disabled={providerBusy} onClick={app.install}>
+            Update &amp; restart
+          </Button>
+        )}
+      </div>
     </div>
   )
 }

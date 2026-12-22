@@ -88,6 +88,10 @@ export type ProviderUpdatesView = {
 }
 
 export type AppUpdateView = {
+  history: import('@/lib/release-notes').ReleaseNotes[]
+  notes?: string
+  upgraded?: boolean
+  dismissUpgrade?: () => void
   version: string
   channel: 'stable' | 'beta'
   phase: 'idle' | 'checking' | 'available' | 'current' | 'failed' | 'installing'

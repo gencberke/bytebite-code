@@ -103,6 +103,9 @@ refresh states and Update all. Use `settings/provider-management:updateAll`,
 The app section in `status-bar/status-bar:appUpdateAvailable` is a new proposal
 ([GEN-338](https://linear.app/gencberke/issue/GEN-338)). The previous approval
 covers the provider controls alone.
+The What's New dialog and Updates entry in
+`status-bar/status-bar:releaseHistory` and `appUpdateAvailable` are provisional
+pending owner review ([GEN-358](https://linear.app/gencberke/issue/GEN-358)).
 
 **Subagents in chat and the side panel ([GEN-319](https://linear.app/gencberke/issue/GEN-319)).**
 The two-line rows in `session-timeline/child-work:narrowColumn`,

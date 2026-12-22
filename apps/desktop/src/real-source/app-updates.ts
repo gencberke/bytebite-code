@@ -2,10 +2,12 @@ import { invoke } from '@tauri-apps/api/core'
 import metadata from '../../package.json' with { type: 'json' }
 import type { AppUpdateSource } from '../app-source/app-updates'
 
+import { installedHistory, recordUpgrade } from '../lib/release-notes'
+
 const key = 'bytebite.appUpdateChannel'
 
 export function appUpdates(): AppUpdateSource {
-  let setting
+  let setting: string | null = null
   try {
     setting = localStorage.getItem(key)
   } catch {
@@ -14,10 +16,28 @@ export function appUpdates(): AppUpdateSource {
   const channel = import.meta.env?.VITE_RELEASE_CHANNEL
   return {
     version: metadata.version,
+    history: installedHistory(
+      import.meta.glob<string>('../../releases/*.md', { query: '?raw', import: 'default', eager: true }),
+      metadata.version
+    ),
+    recordUpgrade() {
+      try {
+        // Builds before What's New saved the channel before every in-app restart.
+        return recordUpgrade(localStorage, metadata.version, setting === 'stable' || setting === 'beta')
+      } catch {
+        return false
+      }
+    },
     channel: setting === 'stable' || setting === 'beta' ? setting : channel === 'beta' ? 'beta' : 'stable',
     automatic: channel === 'stable' || channel === 'beta',
     save: (value) => localStorage.setItem(key, value),
-    check: (value) => invoke('check_app_update', { beta: value === 'beta' }),
+    async check(value) {
+      const offer = await invoke<[string, string] | null>('check_app_update', { beta: value === 'beta' })
+      if (!offer) return null
+      const [version, body] = offer
+      // The public page also carries platform-specific installation instructions.
+      return { version, notes: body.split(/^#{2,3} Install(?: or update)?\s*$/im)[0]!.trim() }
+    },
     install: (value, version) => invoke('install_app_update', { beta: value === 'beta', version })
   }
 }

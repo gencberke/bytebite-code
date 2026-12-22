@@ -2,6 +2,9 @@ import type { ReactNode } from 'react'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { cn } from '@/lib/class-names'
 import { ProviderUpdateIndicator } from './provider-update-indicator'
+import { WhatsNew } from './whats-new'
+import { installedHistory } from '@/lib/release-notes'
+import metadata from '../../../package.json' with { type: 'json' }
 import { StatusBar } from './status-bar'
 import { StatusBarDemo } from './status-bar-demo'
 import {
@@ -122,6 +125,8 @@ function Updates({ updates, preview = false }: { updates: ProviderUpdatesView; p
               preview
                 ? {
                     version: '0.2.21',
+                    history: [{ version: '0.2.21', notes: '### Archive\n- Set separate archive and deletion timers.' }],
+                    notes: '### Updates\n- Check for new versions from the status bar.',
                     latest: '0.2.22',
                     channel: 'beta',
                     phase: 'available',
@@ -144,6 +149,22 @@ function Updates({ updates, preview = false }: { updates: ProviderUpdatesView; p
     </Frame>
   )
 }
+
+export const releaseHistory = defineFixture({
+  width: 800,
+  render: () => (
+    <WhatsNew
+      app={{
+        version: metadata.version,
+        history: installedHistory(
+          import.meta.glob<string>('../../../releases/*.md', { query: '?raw', import: 'default', eager: true }),
+          metadata.version
+        )
+      }}
+      defaultOpen
+    />
+  )
+})
 
 export const appUpdateAvailable = defineFixture({
   width: 800,

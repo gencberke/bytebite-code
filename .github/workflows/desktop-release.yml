@@ -52,8 +52,10 @@ jobs:
           tag="v$version"
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq "length")" = 0
+          notes="apps/desktop/releases/$version.md"
+          test -s "$notes" || { echo "Missing release notes: $notes"; exit 1; }
           gh release create "$tag" --target "$GITHUB_SHA" --draft "${flags[@]}" \
-            --title "ByteBite Code $version ($channel)" --notes "Candidate $GITHUB_SHA. Review both packages before publication."
+            --title "ByteBite Code $version ($channel)" --notes-file "$notes"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
 

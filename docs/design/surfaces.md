@@ -385,6 +385,11 @@ these connected states remains open.
   Keep the same background and a thin divider above the provider list.
   Settings → General → App updates owns the Stable/Beta channel choice. An available app update shares the availability dot. The CLI
   list keeps its own refresh and Update all. The extension awaits visual review.
+- What's New? ([GEN-358](https://linear.app/gencberke/issue/GEN-358)) opens
+  the offered version from Updates. Without an offer, or from General →
+  View changelog and the dismissible upgrade notice, expand the installed
+  version first. The same scrollable dialog labels Available and Installed
+  and lets readers expand earlier versions without leaving the app.
 - Provider updates stays beside Settings in the status bar (D-85). Its
   popover offers Refresh even with automatic checks off. A dot marks any
   available release, including a manual one. The icon uses an arrow at rest, a still clock for a running installer, a green check for success, a red
