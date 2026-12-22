@@ -312,7 +312,6 @@ export function SettingsScreen({
           automatic: Boolean(automatic),
           archived: Boolean(archived),
           updates: Boolean(appUpdate && view),
-          dashboard: Boolean(controller.source.dashboard),
           diagnostics: Boolean(diagnostics)
         })}
         saveStatus={
@@ -368,8 +367,8 @@ export function SettingsScreen({
         ) : null}
         {automatic ? <SettingsAutomaticArchive controller={controller} source={automatic} /> : null}
         {archived ? <SettingsArchivedSessions source={archived} onOpenSession={onOpenArchived} /> : null}
-        {general && controller.source.dashboard ? (
-          <DashboardPreferences controller={controller} source={controller.source.dashboard} />
+        {shown === 'dashboard' && controller.source.dashboard ? (
+          <DashboardPreferences controller={controller} source={controller.source.dashboard} providers={providers} />
         ) : null}
         {general && diagnostics ? <SettingsDiagnostics source={diagnostics} /> : null}
         {settings && settingsState && !settingsState.load && shown === 'session-view' ? (

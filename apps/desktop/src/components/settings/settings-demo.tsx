@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { defaultTimelineDetail } from '@/components/session-timeline/timeline-detail'
+import { DashboardSettings } from '@/components/dashboard/dashboard-settings'
+import { sampleDashboard } from '@/components/dashboard/dashboard-samples'
 import { Button } from '@/components/ui/button'
 import { UsagePage } from '@/components/usage/usage-page'
 import { readyPanel, sampleLimits } from '@/components/usage/usage-samples'
@@ -23,6 +25,8 @@ export function SettingsDemo({
   pageId?: SettingsPageId
   failed?: boolean
 }) {
+  const [dashboard, setDashboard] = useState(sampleDashboard)
+  const [minutes, setMinutes] = useState(0)
   const [saveFailed, setSaveFailed] = useState(failed)
   const [period, setPeriod] = useState(readyPanel.period)
   const [page, setPage] = useState(initial)
@@ -67,6 +71,18 @@ export function SettingsDemo({
           onSidebar={(sidebar) => setGeneral({ ...general, sidebar })}
           onFileLinkTarget={(fileLinkTarget) => setGeneral({ ...general, fileLinkTarget })}
           onEditor={(editor) => setGeneral({ ...general, editor })}
+        />
+      )}
+      {page === 'dashboard' && (
+        <DashboardSettings
+          view={dashboard}
+          minutes={minutes}
+          onChange={setMinutes}
+          actions={{
+            setFocus: (focusProject) => setDashboard({ ...dashboard, focusProject }),
+            update: (change) => setDashboard({ ...dashboard, ...change }),
+            setEffort: (effort) => setDashboard({ ...dashboard, effort })
+          }}
         />
       )}
       {page === 'sessions' && (

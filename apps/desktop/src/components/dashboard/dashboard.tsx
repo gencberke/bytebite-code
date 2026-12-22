@@ -266,7 +266,7 @@ export const DashboardSessions = memo(
           key={filter}
           aria-label="Session list"
           role="region"
-          className="-mx-2 h-0 min-h-52 flex-auto overflow-y-auto"
+          className="relative -mx-2 h-0 min-h-52 flex-auto overflow-y-auto"
         >
           {rows.slice(0, limit).map((r) => (
             <RowButton key={r.id} className="items-start px-2 py-1.5" onClick={() => actions.open(r.id)}>
@@ -297,7 +297,7 @@ export function Dashboard(props: Props) {
   return (
     <div
       data-slot="dashboard"
-      className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto @min-[65rem]/panel:[[data-slot=app-panel]:has(>[data-slot=status-bar])_&]:mb-12"
+      className="@container relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto @min-[65rem]/panel:[[data-slot=app-panel]:has(>[data-slot=status-bar])_&]:mb-12"
     >
       <div
         className={cn(

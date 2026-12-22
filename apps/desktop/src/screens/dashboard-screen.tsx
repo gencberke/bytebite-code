@@ -18,10 +18,65 @@ import { usageHistoryView } from './usage-history-mapping'
 import { subscribeToNothing } from './session-background-tasks'
 
 type Connection = { controller: SessionController; source: DashboardSource }
-export function DashboardPreferences({ controller, source }: Connection) {
+function useDashboardModels(providers: ProviderState | undefined, state: Pick<DashboardView, 'model' | 'effort'>) {
+  const catalogs = useMemo(
+    () =>
+      providers?.instances
+        .filter(
+          (instance) =>
+            instance.dashboardGeneration &&
+            instance.status === 'ready' &&
+            !instance.catalogStale &&
+            !instance.titleUnavailableReason &&
+            instance.models.length
+        )
+        .map((instance) => ({
+          id: instance.id,
+          name: instance.name,
+          provider: { ...providerMark(instance.provider), branded: true },
+          models: instance.models.map((m) => ({
+            id: m.id,
+            label: m.label,
+            choiceId: JSON.stringify([instance.id, m.id]),
+            defaultEffort: m.defaultEffort,
+            effortLevels: m.efforts.map((id) => ({ id, label: effortLabel(id) }))
+          }))
+        })) ?? [],
+    [providers]
+  )
+  const selection = useMemo(() => {
+    for (const catalog of catalogs) {
+      const model = catalog.models.find((m) => m.choiceId === state.model)
+      if (model)
+        return {
+          providerInstance: catalog.id,
+          model: model.id,
+          effort: model.effortLevels.find((level) => level.id === state.effort)?.id ?? model.defaultEffort
+        }
+    }
+  }, [catalogs, state.model, state.effort])
+  return { catalogs, selection }
+}
+
+export function DashboardPreferences({ controller, source, providers }: Connection & { providers?: ProviderState }) {
   const flow = dashboardFor(controller, source)
   const state = useSyncExternalStore(flow.view.subscribe, flow.view.read)
-  return <DashboardSettings minutes={state.interval} onChange={flow.configure} error={state.storageError} />
+  const { catalogs, selection } = useDashboardModels(providers, state)
+  return (
+    <DashboardSettings
+      view={{
+        catalogs,
+        model: selection ? state.model : '',
+        effort: selection?.effort,
+        busy: state.busy,
+        focusProject: state.focusProject
+      }}
+      actions={flow}
+      minutes={state.interval}
+      onChange={flow.configure}
+      error={state.storageError}
+    />
+  )
 }
 
 export function DashboardScreen({
@@ -84,42 +139,7 @@ export function DashboardScreen({
   }, [sidebar.sessions, sidebar.projects, background, minute])
   const recentCount = projects.findIndex((p) => p.sessions[0]!.time < now - 7 * 86400000)
   const recent = useMemo(() => (recentCount < 0 ? projects : projects.slice(0, recentCount)), [projects, recentCount])
-  const catalogs = useMemo(
-    () =>
-      providers?.instances
-        .filter(
-          (instance) =>
-            instance.dashboardGeneration &&
-            instance.status === 'ready' &&
-            !instance.catalogStale &&
-            !instance.titleUnavailableReason &&
-            instance.models.length
-        )
-        .map((instance) => ({
-          id: instance.id,
-          name: instance.name,
-          provider: providerMark(instance.provider),
-          models: instance.models.map((m) => ({
-            id: m.id,
-            label: m.label,
-            choiceId: JSON.stringify([instance.id, m.id]),
-            defaultEffort: m.defaultEffort,
-            effortLevels: m.efforts.map((id) => ({ id, label: effortLabel(id) }))
-          }))
-        })) ?? [],
-    [providers]
-  )
-  const selection = useMemo(() => {
-    for (const catalog of catalogs) {
-      const model = catalog.models.find((m) => m.choiceId === state.model)
-      if (model)
-        return {
-          providerInstance: catalog.id,
-          model: model.id,
-          effort: model.effortLevels.find((level) => level.id === state.effort)?.id ?? model.defaultEffort
-        }
-    }
-  }, [catalogs, state.model, state.effort])
+  const { catalogs, selection } = useDashboardModels(providers, state)
   const resume =
     providers?.instances.find((instance) => instance.id === selection?.providerInstance)?.provider === 'Antigravity'
   const { open, refresh } = useDashboardRefresh(controller, flow, state, selection, recent, covered, onSelect)

@@ -1011,11 +1011,18 @@ export async function runUiParityCapture({ service, binary, run, only }) {
                 ['dashboard/dashboard', 'conversation'],
                 ['dashboard/dashboard', 'focus']
               ],
-              pairs: ['overview', 'conversation', 'focus'].map((state) => ({
-                id: 'dashboard-' + state,
-                design: [shotName('dashboard/dashboard', state), 'dashboard'],
-                app: ['dashboard-' + state, 'dashboard']
-              }))
+              pairs: [
+                ...['overview', 'conversation', 'focus'].map((state) => ({
+                  id: 'dashboard-' + state,
+                  design: [shotName('dashboard/dashboard', state), 'dashboard'],
+                  app: ['dashboard-' + state, 'dashboard']
+                })),
+                {
+                  id: 'dashboard-settings',
+                  design: [shotName('settings/settings-directions', 'groupedDashboard'), 'settingsPage'],
+                  app: ['dashboard-settings', 'settingsPage']
+                }
+              ]
             }
           : undefined) ??
         (selection === 'usage-limits' ? usageComparison : undefined) ??
@@ -1046,6 +1053,10 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           const frame = app.result.captures.find((capture) => capture.name === id).rects.settingsPage
           await fixture(file, state, frame, suffix)
         }
+      } else if (selection === 'dashboard') {
+        const frame = app.result.captures.find((capture) => capture.name === 'dashboard-settings').rects.settingsPage
+        await fixture('settings/settings-directions', 'groupedDashboard', frame)
+        for (const [file, state] of comparison.fixtures) await fixture(file, state)
       } else if (selection === 'titles') {
         for (const [, state] of titleSettingsFixtures) await fixture(settingsFixture, state)
       } else if (selection === 'editor-links') {
@@ -1674,13 +1685,37 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         )
         await shot(app, 'dashboard-tall')
         await viewport(browser, VIEWPORT.width, VIEWPORT.height)
+        await settle(browser)
+        const excess = await browser.execute(() => {
+          const dashboard = document.querySelector('[data-slot="dashboard"]')
+          const panel = dashboard.closest('[data-slot="app-panel"]')
+          const end = dashboard.querySelector('section[aria-label="Usage"]').getBoundingClientRect().bottom
+          const padding = parseFloat(getComputedStyle(dashboard.firstElementChild).paddingBottom)
+          const contentHeight = end - dashboard.getBoundingClientRect().top + dashboard.scrollTop + padding
+          return {
+            panel: panel.scrollHeight - panel.clientHeight,
+            dashboard: dashboard.scrollHeight - Math.max(contentHeight, dashboard.clientHeight)
+          }
+        })
+        assert.ok(
+          excess.panel <= 1 && excess.dashboard <= 1,
+          'no blank space below the panels: ' + JSON.stringify(excess)
+        )
         const sessions = browser.$('section[aria-label="Sessions"]')
         await sessions.$('button*=Working').click()
         assert.match(await sessions.getText(), /No sessions here/)
         await sessions.$('button*=All').click()
         assert.match(await sessions.getText(), /Review portfolio/)
+        const daily = (label) => browser.$('[aria-label="' + label + '"] [role="img"][aria-label*="Claude"]')
+        const costs = daily('Daily API estimates')
+        await costs.waitForExist()
+        assert.match(await costs.getAttribute('aria-label'), /Claude · \$0\.24 · 60%/)
         await browser.$('[data-slot="dashboard"]').$('button*=tokens').click()
-        await browser.$('[aria-label="Daily tokens"]').waitForDisplayed()
+        const tokens = daily('Daily tokens')
+        await tokens.waitForDisplayed()
+        assert.match(await tokens.getAttribute('aria-label'), /Claude · 40K · 40%/)
+        assert.match(await tokens.getAttribute('aria-label'), /Codex · 61.1K · 60%/)
+        await shot(app, 'dashboard-tokens')
         await browser.$('button=What needs approval?').click()
         const log = () => browser.$('[aria-label="Dashboard conversation"]')
         await log().waitForDisplayed({ timeout: 30000 })
@@ -1744,9 +1779,28 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         assert.equal(await browser.$('[data-session-id]').getAttribute('data-session-id'), target)
         assert.match(await browser.$('main').getText(), /Check a second pause/)
         await browser.$('button[aria-label="Settings"]').click()
-        await browser.$('aside[aria-label="Settings pages"]').$('button=General').click()
+        await browser.$('aside[aria-label="Settings pages"]').$('button=Dashboard').click()
+        const settings = browser.$('[data-slot="settings-content"]')
+        const settingsModel = settings.$('[data-model-picker]')
+        assert.equal(await settingsModel.getAttribute('title'), 'Alternate · High')
+        await settingsModel.click()
+        const settingsEffort = browser.$('[role="slider"][aria-label="Effort"]')
+        await settingsEffort.waitForDisplayed()
+        await settingsEffort.click()
+        await browser.keys('Home')
+        await until(
+          async () => (await settingsEffort.getAttribute('aria-valuetext')) !== 'High',
+          'Settings effort changed'
+        )
+        await browser.keys('Escape')
+        await settle(browser)
+        const title = await settingsModel.getAttribute('title')
+        assert.equal(title, 'Alternate · Low')
+        const focusLayout = settings.$('button=Focus')
+        await focusLayout.click()
+        await until(async () => (await focusLayout.getAttribute('data-state')) === 'on', 'Focus selected in Settings')
         const interval = (value) => browser.$('button[aria-label="Automatic recap, ' + value + '"]')
-        await interval('Off').scrollIntoView({ block: 'center' })
+        // The embedded driver's click omits pointerdown. Open the Radix menu from the keyboard.
         await browser.execute((button) => button.focus(), await interval('Off'))
         await browser.keys('Enter')
         await browser.$('[role="menuitemradio"]').waitForDisplayed()
@@ -1767,10 +1821,16 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         await browser.$('//*[@role="menuitemradio" and normalize-space(.)="3 hours"]').click()
         await interval('3 hours').waitForDisplayed()
         await shot(app, 'dashboard-settings')
+        await viewport(browser, settingsNarrow.width, settingsNarrow.height)
+        assert.equal(await browser.$('select[aria-label="Settings page"]').getValue(), 'dashboard')
+        assert.ok(await browser.execute((page) => page.scrollWidth <= page.clientWidth + 1, await settings))
+        await shot(app, 'dashboard-settings-narrow')
         await browser.$('button[aria-label="Close settings"]').click()
         await open()
+        assert.equal(await browser.$('button=Focus').getAttribute('aria-pressed'), 'true')
+        assert.equal(await picker().getAttribute('title'), title)
+        await browser.$('button=Overview').click()
         assert.equal((await calls()).length, 6)
-        await viewport(browser, 760, 700)
         await shot(app, 'dashboard-narrow')
         assert.ok(
           await browser.execute(() => {
@@ -1821,7 +1881,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         app.workspace = paths.scratch
         app.environment.BYTEBITE_CODE_ANTIGRAVITY_SCENARIO = 'dashboard'
         await prepareScriptedTitles(app)
-        return seedUsageHome(app)
+        return seedUsageHome(app, { includeClaude: true })
       },
       UsageProvidersApp
     )

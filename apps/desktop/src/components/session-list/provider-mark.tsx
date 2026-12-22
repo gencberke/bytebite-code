@@ -1,3 +1,4 @@
+import antigravityColor from '@/assets/provider-marks/antigravity-color.svg'
 import antigravityMark from '@/assets/provider-marks/antigravity.svg'
 import claudeMark from '@/assets/provider-marks/claude.svg'
 import openaiMark from '@/assets/provider-marks/openai.svg'
@@ -6,7 +7,7 @@ import { cn } from '@/lib/class-names'
 import type { ProviderMarkId, ProviderView } from './session-list-view'
 
 // The model makers' marks, not the harnesses' (orca-screens.md, answer 20), in the
-// surrounding text color: color stays for state. OpenCode, which runs many makers' models,
+// surrounding text color except in Dashboard. OpenCode, which runs many makers' models,
 // shows its own mark (owner, 2026-12-06). Every provider gets the same size and treatment (D-9).
 const shape: Record<ProviderMarkId, string> = {
   antigravity: antigravityMark,
@@ -25,14 +26,22 @@ export function ProviderMark({
   iconClassName?: string
 }) {
   if (!provider.mark) return <span className="sr-only">{provider.name}</span>
+  const colorMark = provider.branded && provider.mark === 'antigravity'
   return (
     <span data-slot="provider-mark" title={provider.name} className={cn('flex shrink-0', className)}>
-      {/* A mask paints the mark's shape in the current text color. */}
-      <span
-        aria-hidden="true"
-        className={cn('size-3.5 bg-current', iconClassName)}
-        style={maskStyle(shape[provider.mark])}
-      />
+      {colorMark ? (
+        <img alt="" src={antigravityColor} className={cn('size-3.5', iconClassName)} />
+      ) : (
+        <span
+          aria-hidden="true"
+          className={cn(
+            'size-3.5 bg-current',
+            provider.branded && (provider.mark === 'claude' ? 'bg-provider-claude' : 'bg-foreground'),
+            iconClassName
+          )}
+          style={maskStyle(shape[provider.mark])}
+        />
+      )}
       <span className="sr-only">{provider.name}</span>
     </span>
   )

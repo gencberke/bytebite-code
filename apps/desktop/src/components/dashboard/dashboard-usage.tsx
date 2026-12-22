@@ -1,13 +1,30 @@
 import { memo, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import type { ProviderMarkId, ProviderView } from '@/components/session-list/session-list-view'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/class-names'
 import { CRITICAL_LEFT, useUsageLimits } from '@/components/usage/usage-limit-cards'
 import { percent } from '@/components/usage/usage-limits-wording'
-import { formatTokens, formatUsd, bucketLabel, formatMetric, unpricedLabel } from '@/components/usage/usage-wording'
+import {
+  formatTokens,
+  formatUsd,
+  bucketLabel,
+  formatMetric,
+  formatPercent,
+  unpricedLabel
+} from '@/components/usage/usage-wording'
 import type { UsageMetric } from '@/components/usage/usage-page-view'
 import type { DashboardView } from './dashboard-view'
+
+const inks: Record<ProviderMarkId, string> = {
+  antigravity: 'bg-provider-antigravity',
+  claude: 'bg-provider-claude',
+  codex: 'bg-foreground',
+  opencode: 'bg-chart-3'
+}
+
+const seriesInk = ({ mark }: ProviderView) => (mark ? inks[mark] : 'bg-chart-4')
 
 export const DashboardUsage = memo(function DashboardUsage({
   usage: limits,
@@ -24,14 +41,14 @@ export const DashboardUsage = memo(function DashboardUsage({
   const unpriced = history && history.tokens.total > 0 && history.tokens.total === history.unpricedTokens
   const max = Math.max(0, ...values)
   return (
-    <section aria-label="Usage" className="surface-inset flex min-w-0 flex-col gap-3 p-4 text-xs text-muted-foreground">
+    <section aria-label="Usage" className="surface-inset flex min-w-0 flex-col gap-2 p-4 text-xs text-muted-foreground">
       <header className="flex items-center justify-between gap-2">
         <h2 className="text-label text-foreground">Usage</h2>Plan limits · remaining
       </header>
       {!usage.providers.length && <p>No plan limits reported yet.</p>}
       <div className="overflow-x-auto">
         <div
-          className="grid items-center gap-x-4 gap-y-3"
+          className="grid items-center gap-x-4 gap-y-2"
           style={{ gridTemplateColumns: 'max-content ' + columns.map(() => 'minmax(5rem, 1fr)').join(' ') }}
         >
           {columns.length > 0 && (
@@ -45,7 +62,9 @@ export const DashboardUsage = memo(function DashboardUsage({
           {usage.providers.map(({ provider, windows, unavailable }) => (
             <div key={provider.name} className="contents">
               <span className="flex items-center gap-2 text-row text-foreground">
-                <ProviderMark provider={provider} />
+                <span aria-hidden="true">
+                  <ProviderMark provider={{ ...provider, branded: true }} />
+                </span>
                 {provider.name}
               </span>
               {columns.map((c) => {
@@ -96,7 +115,7 @@ export const DashboardUsage = memo(function DashboardUsage({
       {!history && !usageError && <p>Reading usage…</p>}
       {history && (
         <>
-          <div className="flex flex-wrap items-end gap-4 pt-2">
+          <div className="flex flex-wrap items-end gap-4 pt-1">
             {(['cost', 'tokens'] as const).map((m) => (
               <Button
                 key={m}
@@ -121,6 +140,17 @@ export const DashboardUsage = memo(function DashboardUsage({
           {Boolean(history.sources.length || history.unpricedTokens) && (
             <p>Partial history or missing prices. See Settings → Usage.</p>
           )}
+          <div className="flex flex-wrap gap-x-3 gap-y-1 tabular-nums empty:hidden">
+            {history.providers.map(({ provider, costShare, tokenShare }) => {
+              const share = metric === 'cost' ? costShare : tokenShare
+              return share > 0 ? (
+                <span key={provider.name} className="inline-flex items-center gap-1.5">
+                  <span className={cn('size-2 rounded-xs', seriesInk(provider))} />
+                  {provider.name} {formatPercent(share)}
+                </span>
+              ) : null
+            })}
+          </div>
           <div
             className="flex min-h-20 max-h-56 flex-1 items-stretch gap-2"
             aria-label={metric === 'cost' ? 'Daily API estimates' : 'Daily tokens'}
@@ -146,7 +176,10 @@ export const DashboardUsage = memo(function DashboardUsage({
                 label + ' · ' + amount,
                 ...shares.map(
                   ({ provider, part }) =>
-                    provider.name + ' · ' + (part === undefined ? unpricedLabel : formatMetric(metric, part))
+                    provider.name +
+                    ' · ' +
+                    (part === undefined ? unpricedLabel : formatMetric(metric, part)) +
+                    (part !== undefined && value > 0 ? ' · ' + formatPercent(part / value) : '')
                 )
               ].join('\n')
               return (
@@ -160,12 +193,20 @@ export const DashboardUsage = memo(function DashboardUsage({
                     >
                       <span className="relative min-h-12 flex-1">
                         <span
-                          className={cn(
-                            'absolute inset-x-0 bottom-0 rounded-t-xs',
-                            today ? 'bg-foreground' : 'bg-muted-foreground/60'
-                          )}
+                          className="absolute inset-x-0 bottom-0 flex flex-col-reverse overflow-hidden rounded-t-xs"
                           style={{ height: (max ? (100 * value) / max : 0) + '%' }}
-                        />
+                        >
+                          {value > 0 &&
+                            shares.map(({ provider, part }) =>
+                              part !== undefined && part > 0 ? (
+                                <span
+                                  key={provider.name}
+                                  className={seriesInk(provider)}
+                                  style={{ height: (100 * part) / value + '%' }}
+                                />
+                              ) : null
+                            )}
+                        </span>
                       </span>
                       <span className={cn(today && 'font-medium text-foreground')}>
                         {today ? 'Today' : new Date(bucket.startMs).getDate()}

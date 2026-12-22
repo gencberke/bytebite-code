@@ -61,6 +61,7 @@ const providerKeywords = 'codex claude antigravity agy opencode'
 const settingsKeywords: Partial<Record<SettingsPageId, string>> = {
   appearance: 'theme color dark light font text size transparency motion contrast',
   notifications: 'alerts sound',
+  dashboard: 'layout overview focus model effort automatic recap interval',
   sessions: 'worktree title follow-up compaction',
   'session-view': 'tool calls thinking timeline',
   providers: `account sign in login install update ${providerKeywords}`,

@@ -58,25 +58,29 @@ export const sampleDashboard: DashboardView = {
   history: { ...sampleHistory, buckets: sampleHistory.buckets.slice(-7) },
   model: 'sonnet',
   effort: 'medium',
-  catalogs: [
-    {
-      id: 'claude',
-      provider: { name: 'Claude', mark: 'claude' },
-      models: [
-        {
-          id: 'sonnet',
-          choiceId: 'sonnet',
-          label: 'Sonnet 5.5',
-          defaultEffort: 'medium',
-          effortLevels: [
-            { id: 'low', label: 'Low' },
-            { id: 'medium', label: 'Medium' },
-            { id: 'high', label: 'High' }
-          ]
-        }
-      ]
-    }
-  ],
+  catalogs: (
+    [
+      ['claude', 'Claude', 'sonnet', 'Sonnet 5.5'],
+      ['codex', 'Codex', 'gpt', 'GPT-6.3-Astra'],
+      ['antigravity', 'Antigravity', 'gemini', 'Gemini']
+    ] as const
+  ).map(([mark, name, id, label]) => ({
+    id: mark,
+    provider: { name, mark, branded: true },
+    models: [
+      {
+        id,
+        choiceId: id,
+        label,
+        defaultEffort: 'medium',
+        effortLevels: [
+          { id: 'low', label: 'Low' },
+          { id: 'medium', label: 'Medium' },
+          { id: 'high', label: 'High' }
+        ]
+      }
+    ]
+  })),
   prompt: '',
   draft: '',
   target: '',
@@ -170,16 +174,60 @@ export const sampleTurn = {
     'The payments session wants to list pending migrations. It won’t apply them. The retry tests have passed, so this is the last check before review.',
   notes: [sampleDashboard.notes[1]!]
 }
-const buckets = sampleHistory.buckets.slice(-7)
+// Different sample rates make the mix change when switching metrics.
+const week = [
+  { name: 'Antigravity', mark: 'antigravity', limits: [0.68, 0.72], rate: 0.7, millions: [3, 1, 2, 0, 1, 2, 4] },
+  { name: 'Claude', mark: 'claude', limits: [1, 0.85], rate: 2.3, millions: [1, 2, 1, 1, 0, 2, 3] },
+  { name: 'Codex', mark: 'codex', limits: [0.42, 0.76], rate: 1.1, millions: [4, 1, 1, 2, 1, 3, 2] },
+  { name: 'OpenCode', mark: 'opencode', limits: [1, 0.96], rate: 1.5, millions: [1, 0, 3, 1, 0, 0, 1] }
+] as const
+const sum = (numbers: readonly number[]) => numbers.reduce((total, n) => total + n, 0)
+const buckets = week[0].millions.map((_, day) => {
+  const costByProvider = week.map(({ millions, rate }) => millions[day]! * rate)
+  const tokensByProvider = week.map(({ millions }) => millions[day]! * 1_000_000)
+  return {
+    startMs: new Date(2026, 11, 16 + day).getTime(),
+    costByProvider,
+    tokensByProvider,
+    costUsd: sum(costByProvider),
+    tokens: sum(tokensByProvider)
+  }
+})
+const costUsd = sum(buckets.map((b) => b.costUsd))
+const total = sum(buckets.map((b) => b.tokens))
+
 export const directionSample: DashboardView = {
   ...sampleDashboard,
   cards: directionCards,
   rows,
+  usage: {
+    providers: week.map(({ name, mark, limits }) => ({
+      provider: { name, mark },
+      windows: limits.map((left, i) => ({
+        label: i ? 'Weekly' : 'Session',
+        left,
+        lowest: left,
+        meters: [{ left }]
+      }))
+    }))
+  },
   history: {
     ...sampleHistory,
-    buckets: buckets.map((bucket, day) => ({ ...bucket, startMs: new Date(2026, 11, 16 + day).getTime() })),
-    costUsd: buckets.reduce((total, b) => total + b.costUsd, 0),
-    tokens: { ...sampleHistory.tokens, total: buckets.reduce((total, b) => total + b.tokens, 0) }
+    buckets,
+    costUsd,
+    tokens: { ...sampleHistory.tokens, total },
+    providers: week.map(({ name, mark, millions, rate }) => {
+      const tokens = sum(millions) * 1_000_000
+      const cost = sum(millions) * rate
+      return {
+        provider: { name, mark },
+        sessions: 37,
+        costUsd: cost,
+        tokens,
+        costShare: cost / costUsd,
+        tokenShare: tokens / total
+      }
+    })
   },
   suggestions: [sampleTurn.question, 'Why is Chapter 3 blocked?', 'What can I review?']
 }

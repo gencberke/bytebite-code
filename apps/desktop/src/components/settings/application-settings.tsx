@@ -95,7 +95,6 @@ export function settingsSections(
   page: SettingsPageId,
   view?: ApplicationSettingsView,
   extras: {
-    dashboard?: boolean
     updates?: boolean
     automatic?: boolean
     archived?: boolean
@@ -107,7 +106,6 @@ export function settingsSections(
     if (view?.sidebar) sections.push('Sidebar')
     if (view?.editor !== undefined) sections.push('Editor')
     if (extras.updates) sections.push('App updates')
-    if (extras.dashboard) sections.push('Dashboard')
     if (extras.diagnostics) sections.push('Diagnostics')
   } else if (page === 'sessions' && view) {
     sections.push('Sessions')

@@ -563,11 +563,14 @@ this choice. Connected app parity and acceptance remain separate.
 The connected composite is `dashboard/dashboard` (overview and conversation).
 Compare it in the native `dashboard` case and check the note editor against
 the approved preview. The model selector names the available account and
-model. The Session link names its real target. Settings → General and direct
+model. The Session link names its real target. Scheduled recaps and direct
 delivery are additions under D-90. The revised Overview, Focus and conversation
 states are provisional. Compare the full recap, layout controls, Session list
-height, monochrome Usage chart and persistent sidebar shortcuts in the Dashboard case.
-The owner rejected provider-specific colors on 2026-12-22. Compare the
+height and persistent sidebar shortcuts in the Dashboard case.
+Following the 2026-12-22 owner request, compare brand marks and the stacked
+cost and token shares in both themes. Check Settings → Dashboard against
+`settings/settings-directions:groupedDashboard`. The colors and Settings
+page are pending visual review. Compare the
 provisional `dashboard/dashboard-directions` fixtures (balanced, priorities
 and reading, each empty and with a reply) before choosing any layout change.
 Only the balanced layout is wired to the app.

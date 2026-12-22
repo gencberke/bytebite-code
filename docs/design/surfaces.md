@@ -80,9 +80,12 @@ Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberk
   link still opens the latest Session. Returning to Overview restores the
   list and chart. Use the Session card composer for a multiline question.
   Enter asks or requests a draft. Shift+Enter starts a new line.
-- Keep provider marks and daily Usage bars monochrome. Emphasize today
-  by tone and give the numeric provider breakdown on hover and keyboard
-  focus. Keep normal meters neutral. Use the same critical threshold
+- In Dashboard, use the full-color Antigravity mark, coral Claude, a
+  theme-contrasting OpenAI mark and the two-tone OpenCode mark. Stack
+  daily bars by provider using Antigravity blue, Claude coral, foreground
+  for Codex and gray for OpenCode. Show week shares by name and daily
+  amounts and shares on hover and keyboard focus. Label today. Keep normal
+  remaining-limit meters neutral. Use the same critical threshold
   as Settings (10% or less on any meter in the window).
 - Show up to three recent Project recaps across the top. Scroll horizontally
   or use the arrows to reach more. The first version uses the last seven days of
@@ -95,7 +98,8 @@ Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberk
   accounts, search models and adjust reasoning effort. Dashboard keeps its
   selection separate from the Session composer. Clear model removes the choice.
 - Use @ Session for a draft or one direct send
-  to a chosen Session. General settings controls [automatic recap](../specs/dashboard.md).
+  to a chosen Session. Settings → Dashboard holds the same layout, model
+  and effort choices and controls [automatic recap](../specs/dashboard.md).
 - Below, Sessions on the left defaults to All, newest activity first. Keep
   Needs you, To review, Working and Done with counts. Let the rows fill the
   panel below the filters and scroll inside it. Usage on the right shows
@@ -454,7 +458,7 @@ expand the implementation scope above.
   product menu (GEN-75).
 - Settings opens as a window over the app (D-59), which stays visible behind a
   blurred overlay so every appearance change shows at once: General, Appearance,
-  Notifications, Sessions, Transcript, Archive, Providers and Usage on the chrome, the page in
+  Notifications, Dashboard, Sessions, Transcript, Archive, Providers and Usage on the chrome, the page in
   the inset panel, the breadcrumb and close action on its bar, and Escape or the
   overlay to dismiss it, with focus kept inside while it is open.
   For M1 the owner chose (2026-11-20, [GEN-130](https://linear.app/gencberke/issue/GEN-130))

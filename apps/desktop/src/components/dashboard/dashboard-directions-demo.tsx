@@ -7,6 +7,8 @@ import { ArrowRightIcon, BarChartIcon, BookOpenIcon, ChevronDownMdIcon, GridIcon
 import { ProjectIcon } from '@/components/session-list/project-icon'
 import { SessionStateIcon } from '@/components/session-list/session-state-icon'
 import { Dashboard, DashboardSessions } from './dashboard'
+import { SettingsPage } from '@/components/settings/settings-page'
+import { DashboardSettings } from './dashboard-settings'
 import { DashboardChat } from './dashboard-chat'
 import { DashboardUsage } from './dashboard-usage'
 import { sampleActions, directionSample as sample, sampleTurn, recaps } from './dashboard-samples'
@@ -99,7 +101,7 @@ function Priorities({ view, actions }: Props) {
       <div className="flex min-h-0 min-w-0 flex-col gap-3 [&>section]:flex-1">
         <section className="surface-inset flex min-h-52 min-w-0 flex-col gap-2 p-4">
           <h2 className="text-label">Other sessions</h2>
-          <div className="-mx-2 overflow-y-auto">
+          <div className="relative -mx-2 overflow-y-auto">
             {rows
               .filter((row) => row.group !== 'Needs you')
               .map((row) => (
@@ -208,7 +210,16 @@ function Reading({ view, actions }: Props) {
   )
 }
 
-export function DashboardStudy({ direction, withReply = false }: { direction: Direction; withReply?: boolean }) {
+export function DashboardStudy({
+  direction,
+  withReply = false,
+  onCloseSettings
+}: {
+  direction: Direction
+  withReply?: boolean
+  onCloseSettings?: () => void
+}) {
+  const [minutes, setMinutes] = useState(0)
   const [shared, setView] = useState<DashboardView>(() => ({ ...sample, turns: withReply ? [sampleTurn] : [] }))
   const [focus, setFocus] = useState<Partial<Record<Direction, string>>>({})
   const view = { ...shared, focusProject: focus[direction] }
@@ -251,12 +262,19 @@ export function DashboardStudy({ direction, withReply = false }: { direction: Di
     write: (direct) => (direct ? setMessage('Preview only. No message was sent.') : update({ draft: view.prompt })),
     send: () => setMessage('Preview only. No message was sent.')
   }
+  if (onCloseSettings) {
+    return (
+      <SettingsPage pageId="dashboard" pages={['dashboard']} onPageChange={() => {}} onClose={onCloseSettings}>
+        <DashboardSettings view={view} actions={actions} minutes={minutes} onChange={setMinutes} />
+      </SettingsPage>
+    )
+  }
   return (
     <div className="surface-panel @container relative flex h-full min-h-0 w-full flex-col overflow-hidden text-foreground">
       {direction === 'overview' ? (
         <Dashboard view={view} actions={actions} />
       ) : (
-        <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4 @4xl:min-h-0 @4xl:p-6">
+        <div className="relative flex flex-1 flex-col gap-4 overflow-y-auto p-4 @4xl:min-h-0 @4xl:p-6">
           <header className="flex shrink-0 flex-wrap items-center justify-between gap-2">
             <h1 className="text-title">{view.date}</h1>
             <span className="text-xs text-muted-foreground">Recap · Last 7 days</span>
