@@ -4,6 +4,7 @@
 mod catalog;
 mod command_catalog;
 mod compatibility;
+mod dashboard;
 mod permission_mode;
 mod request;
 mod steering;
@@ -349,6 +350,19 @@ impl Provider for AntigravityProvider {
                 ..Default::default()
             },
         }
+    }
+
+    fn supports_dashboard(&self, version: &str) -> bool {
+        // This is the first agy version verified for the isolated JSON CLI.
+        bytebite_code_provider::compatibility::stable_release(version)
+            .is_some_and(|release| release >= [1, 6, 2])
+    }
+    async fn dashboard(
+        &self,
+        request: bytebite_code_provider::title::TitleRequest,
+        conversation: Option<&str>,
+    ) -> Result<(bytebite_code_contracts::DashboardReply, Option<String>), String> {
+        self.dashboard_reply(request, conversation).await
     }
 
     fn reap_runtime(&self, token: &str) -> Result<(), String> {

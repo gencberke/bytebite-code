@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import { useDashboardRefresh } from '@/app/use-dashboard-refresh'
-import { dashboardFor, revision, type SummaryInput } from '@/app/dashboard'
+import { dashboardExcerpt, dashboardFor, revision, type SummaryInput } from '@/app/dashboard'
 import type { SessionController } from '@/app/session-controller'
 import type { DashboardSource } from '@/app-source/dashboard-source'
 import type { ProviderState } from '@/app-source/provider-source'
@@ -64,9 +64,9 @@ export function DashboardScreen({
             entry.sessions.push({
               id: s.id,
               time: s.lastActivityAtMs,
-              title: s.title.slice(0, 160),
+              title: dashboardExcerpt(s.title, 160),
               status: sessionStateLabel[row.state],
-              preview: row.preview?.slice(0, 420) ?? ''
+              preview: dashboardExcerpt(row.preview ?? '', 420)
             })
           groups.set(s.projectId, entry)
         }
@@ -89,7 +89,7 @@ export function DashboardScreen({
       providers?.instances
         .filter(
           (instance) =>
-            ['Claude', 'Codex'].includes(instance.provider) &&
+            instance.dashboardGeneration &&
             instance.status === 'ready' &&
             !instance.catalogStale &&
             !instance.titleUnavailableReason &&
@@ -120,6 +120,8 @@ export function DashboardScreen({
         }
     }
   }, [catalogs, state.model, state.effort])
+  const resume =
+    providers?.instances.find((instance) => instance.id === selection?.providerInstance)?.provider === 'Antigravity'
   const { open, refresh } = useDashboardRefresh(controller, flow, state, selection, recent, covered, onSelect)
   const cards = useMemo(
     () =>
@@ -161,7 +163,8 @@ export function DashboardScreen({
         retryUsage: flow.usage,
         update: flow.update,
         setEffort: flow.setEffort,
-        ask: (q) => selection && void flow.ask(selection, q, projects),
+        setFocus: flow.setFocus,
+        ask: (q, focusSuggestion) => selection && void flow.ask(selection, q, projects, { focusSuggestion, resume }),
         write: (direct) => selection && void flow.write(selection, direct),
         send: flow.send,
         cancel: flow.cancel,

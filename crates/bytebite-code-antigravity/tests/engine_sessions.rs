@@ -393,3 +393,117 @@ async fn an_invoked_subagent_is_a_child_that_ends_with_its_turn() {
     assert_eq!(replies(&engine, &session), ["The researcher is done."]);
     engine.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dashboard_resumes_only_the_last_confirmed_matching_question() {
+    use bytebite_code_contracts::{DashboardQuery, TitleModelSelection};
+    use serde_json::{Value, json};
+    let fixture = Fixture::with_scenario("dashboard");
+    let engine = fixture.open();
+    engine.start_provider_checks();
+    wait(|| engine.snapshot().draft.is_some_and(|setup| !setup.checking)).await;
+    let ask = |id: &str, previous: Option<&str>, question: &str, history: Value, notes: Value| {
+        let input = json!({
+            "task": "ask", "projects": [], "notes": notes, "history": history, "question": question
+        });
+        DashboardQuery {
+            request_id: id.into(),
+            previous_request_id: previous.map(str::to_owned),
+            selection: TitleModelSelection {
+                provider_instance: "antigravity".into(),
+                model: "scripted-model".into(),
+                effort: Some("medium".into()),
+            },
+            input: input.to_string(),
+        }
+    };
+    let calls = || {
+        fs::read_to_string(fixture.control.join("dashboard.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let mut history = vec![];
+    let mut previous = None;
+    for id in ["a", "b", "c", "d", "e", "f"] {
+        let question = if id == "a" { "Name?" } else { "Color?" };
+        let answer = engine
+            .dashboard_request(ask(id, previous, question, json!(history), json!(["plum"])))
+            .await
+            .unwrap()
+            .answer;
+        history.push(json!({"question":question, "answer":answer}));
+        previous = Some(id);
+    }
+    let stopped = ask(
+        "g",
+        previous,
+        "Hold this question",
+        json!(history),
+        json!(["plum"]),
+    );
+    let running = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.dashboard_request(stopped).await }
+    });
+    wait(|| {
+        fs::read_to_string(fixture.control.join("dashboard.jsonl"))
+            .unwrap_or_default()
+            .matches('\n')
+            .count()
+            == 7
+    })
+    .await;
+    engine.cancel_dashboard_request("g").unwrap();
+    assert!(running.await.unwrap().is_err());
+    engine
+        .dashboard_request(ask(
+            "retry",
+            previous,
+            "Retry?",
+            json!(history),
+            json!(["plum"]),
+        ))
+        .await
+        .unwrap();
+    engine
+        .dashboard_request(ask("new", None, "Name?", json!([]), json!(["plum"])))
+        .await
+        .unwrap();
+    engine
+        .dashboard_request(ask(
+            "edited",
+            Some("new"),
+            "Without notes?",
+            json!([{"question":"Name?", "answer":"Scripted Antigravity answer"}]),
+            json!([]),
+        ))
+        .await
+        .unwrap();
+    let records = calls();
+    assert_eq!(records.len(), 10);
+    for (i, record) in records.iter().enumerate() {
+        let args = record["args"].as_array().unwrap();
+        let resumed = args.contains(&json!("--conversation"));
+        assert_eq!(resumed, matches!(i, 1..=6));
+        assert_ne!(record["cwd"], json!(fixture.workspace));
+        assert!(!args.contains(&json!("--dangerously-skip-permissions")));
+        assert!(args.iter().any(|v| {
+            v.as_str()
+                .is_some_and(|s| s.contains("command(*)") && s.contains("mcp(*)"))
+        }));
+        if resumed {
+            assert_eq!(record["cwd"], records[0]["cwd"]);
+            assert!(record["payload"].get("history").is_none());
+            assert!(record["payload"].get("notes").is_none());
+        }
+    }
+    assert_eq!(records[1]["payload"]["question"], "Color?");
+    assert_eq!(
+        records[7]["payload"]["history"].as_array().unwrap().len(),
+        6
+    );
+    assert_eq!(fixture.acp_launches(), 0);
+    engine.shutdown().await;
+}

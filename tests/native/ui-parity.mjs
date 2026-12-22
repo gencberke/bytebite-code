@@ -1008,9 +1008,10 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           ? {
               fixtures: [
                 ['dashboard/dashboard', 'overview'],
-                ['dashboard/dashboard', 'conversation']
+                ['dashboard/dashboard', 'conversation'],
+                ['dashboard/dashboard', 'focus']
               ],
-              pairs: ['overview', 'conversation'].map((state) => ({
+              pairs: ['overview', 'conversation', 'focus'].map((state) => ({
                 id: 'dashboard-' + state,
                 design: [shotName('dashboard/dashboard', state), 'dashboard'],
                 app: ['dashboard-' + state, 'dashboard']
@@ -1546,7 +1547,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
               ),
             label + ' ready'
           )
-        const input = () => browser.$('input[aria-label="Dashboard question"]')
+        const input = () => browser.$('textarea[aria-label="Dashboard question"]')
         const calls = async () =>
           (await jsonLines(join(app.control, 'peer.jsonl'))).filter((r) => r.stage === 'title-exec')
         await app.setup()
@@ -1556,18 +1557,37 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           await app.seedProject(join(app.workspace, '..', project))
           await app.chooseProject(project)
           await ready(app)
+          if (project === 'bytebite-code') {
+            for (const task of [
+              'Verify settings',
+              'Review uploads',
+              'Test focus',
+              'Check usage',
+              'Run migration tests',
+              'Review keyboard shortcuts',
+              'Check session recovery',
+              'Update labels'
+            ]) {
+              await start(app, task)
+              await settledTurns(app, 1)
+              await app.newSession()
+              await ready(app)
+            }
+          }
           target = await start(app, 'Review ' + project)
           await settledTurns(app, 1)
           await app.newSession()
           await ready(app)
         }
-        await open()
+        await browser.keys([process.platform === 'darwin' ? 'Meta' : 'Control', 'd'])
+        await browser.$('[data-slot="dashboard"]').waitForDisplayed()
         assert.equal((await calls()).length, 0)
         const picker = () => browser.$('[data-slot="dashboard"] [data-model-picker]')
         await picker().waitForDisplayed()
         await picker().click()
         const search = await showModelList(browser)
         await shot(app, 'dashboard-model-list', { keepFocus: true })
+        await browser.$('[aria-label="Harness"] button[aria-label="Codex"]').click()
         await search.setValue('Alternate')
         await browser.$('[role="option"]*=Alternate').click()
         const effort = browser.$('[role="slider"][aria-label="Effort"]')
@@ -1596,6 +1616,64 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         await shot(app, 'dashboard-notes')
         await browser.$('button=Close').click()
         await shot(app, 'dashboard-overview')
+        for (const palette of ['warm', 'cool']) {
+          await browser.execute((value) => {
+            document.documentElement.dataset.palette = value
+          }, palette)
+          await shot(app, 'dashboard-' + palette)
+        }
+        await browser.execute(() => {
+          delete document.documentElement.dataset.palette
+        })
+        await input().setValue('Keep this question')
+        await browser.$('button[aria-label="Read full recap for portfolio"]').click()
+        assert.equal(await browser.$('button=Focus').getAttribute('aria-pressed'), 'true')
+        assert.equal(await input().getValue(), 'Keep this question')
+        assert.ok(!(await browser.$('section[aria-label="Sessions"]').isDisplayed()))
+        await browser.$('button*=Continue reading').waitForDisplayed()
+        await shot(app, 'dashboard-focus')
+        await browser.$('button*=Continue reading').click()
+        await browser.$('button*=Back to top').waitForDisplayed()
+        assert.ok(
+          await browser.execute(() => {
+            const reader = document.querySelector('[data-slot="dashboard"] article p')
+            const prompt = document.querySelector('[aria-label="Dashboard question"]')
+            return (
+              reader.textContent.endsWith('The final accessibility review is still pending.') &&
+              reader.scrollTop > 0 &&
+              reader.scrollTop + reader.clientHeight >= reader.scrollHeight - 1 &&
+              prompt.getBoundingClientRect().bottom < innerHeight
+            )
+          }),
+          'a long recap scrolls to its last sentence with the question still in view'
+        )
+        await shot(app, 'dashboard-reading-end')
+        await browser.$('button*=Back to top').click()
+        await browser.$('button*=Continue reading').waitForDisplayed()
+        await browser.$('button=Overview').click()
+        assert.equal(await input().getValue(), 'Keep this question')
+        await input().clearValue()
+        assert.equal((await calls()).length, 1)
+        await viewport(browser, VIEWPORT.width, 1100)
+        await settle(browser)
+        assert.ok(
+          await browser.execute(() => {
+            const box = document.querySelector('section[aria-label="Sessions"]')
+            const list = box.querySelector('[aria-label="Session list"]')
+            return (
+              list.clientHeight > 256 &&
+              list.scrollHeight > list.clientHeight &&
+              Math.abs(
+                box.getBoundingClientRect().bottom -
+                  list.getBoundingClientRect().bottom -
+                  parseFloat(getComputedStyle(box).paddingBottom)
+              ) < 2
+            )
+          }),
+          'the list reaches the panel padding even in a tall window'
+        )
+        await shot(app, 'dashboard-tall')
+        await viewport(browser, VIEWPORT.width, VIEWPORT.height)
         const sessions = browser.$('section[aria-label="Sessions"]')
         await sessions.$('button*=Working').click()
         assert.match(await sessions.getText(), /No sessions here/)
@@ -1609,6 +1687,25 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         assert.match(await log().getText(), /scripted Dashboard answer/)
         assert.match((await calls()).at(-1).value.input, /Check migrations first/)
         await shot(app, 'dashboard-conversation')
+        await browser.$('button[aria-label="Read full recap for portfolio"]').click()
+        await input().setValue('What should I check before publishing?')
+        await input().click()
+        await browser.keys('Enter')
+        await until(async () => (await input().getValue()) === '', 'focused follow-up answered', 30000)
+        await shot(app, 'dashboard-reading')
+        assert.ok(
+          await browser.execute(() => {
+            const box = document.querySelector('[data-slot="dashboard"]')
+            return (
+              box.querySelector('article p').clientHeight > 60 &&
+              box.querySelector('[role="log"]').clientHeight > 80 &&
+              box.querySelector('[data-slot="composer-foot"]').getBoundingClientRect().bottom <=
+                box.getBoundingClientRect().bottom
+            )
+          }),
+          'reading, chat and composer all fit together'
+        )
+        await browser.$('button=Overview').click()
         await app.newSession()
         await ready(app)
         await open()
@@ -1623,9 +1720,25 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         await change('Target session', target)
         await input().setValue('Check another pause')
         await shot(app, 'dashboard-target', { keepFocus: true })
+        await input().click()
+        await browser.keys('Enter')
+        const draft = browser.$('textarea[aria-label="Message draft"]')
+        await draft.waitForDisplayed({ timeout: 30000 })
+        await app.gate('hold-dashboard')
+        await browser.$('button[aria-label="Refresh recap"]').click()
+        const stop = browser.$('button[aria-label="Stop Dashboard request"]')
+        await stop.waitForDisplayed()
+        await until(async () => (await calls()).length === 5, 'recap running during draft')
+        await stop.click()
+        await stop.waitForExist({ reverse: true })
+        await rm(join(app.control, 'hold-dashboard'))
+        assert.equal(await draft.getValue(), 'Check a second pause.')
+        await browser.$('button[aria-label="Cancel message"]').click()
+        await browser.$('button=@ Session').click()
+        await change('Target session', target)
         await browser.$('button=Write and send').click()
         await browser.$('button*=Sent to').waitForDisplayed({ timeout: 30000 })
-        assert.equal((await calls()).length, 3)
+        assert.equal((await calls()).length, 6)
         await browser.$('button*=Sent to').click()
         await settledTurns(app, 2)
         assert.equal(await browser.$('[data-session-id]').getAttribute('data-session-id'), target)
@@ -1656,13 +1769,18 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         await shot(app, 'dashboard-settings')
         await browser.$('button[aria-label="Close settings"]').click()
         await open()
-        assert.equal((await calls()).length, 3)
+        assert.equal((await calls()).length, 6)
         await viewport(browser, 760, 700)
         await shot(app, 'dashboard-narrow')
         assert.ok(
           await browser.execute(() => {
             const dashboard = document.querySelector('[data-slot="dashboard"]')
-            return dashboard.scrollWidth <= dashboard.clientWidth + 1
+            const send = dashboard.querySelector('[aria-label="Send"]').getBoundingClientRect()
+            const picker = dashboard.querySelector('[data-model-picker]').getBoundingClientRect()
+            return (
+              dashboard.scrollWidth <= dashboard.clientWidth + 1 &&
+              Math.abs(send.y + send.height / 2 - picker.y - picker.height / 2) < 2
+            )
           })
         )
         await viewport(browser, VIEWPORT.width, VIEWPORT.height)
@@ -1673,16 +1791,39 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           async () => !(await browser.$('button[aria-label="Refresh recap"]').isEnabled()),
           'cleared model stops refresh'
         )
-        assert.equal((await calls()).length, 3)
+        assert.equal((await calls()).length, 6)
+        await picker().click()
+        await showModelList(browser)
+        await browser.$('[aria-label="Harness"] button[aria-label="Antigravity"]').click()
+        await browser.$('[role="option"]*=Gemini').click()
+        await until(async () => {
+          if ((await picker().getAttribute('aria-expanded')) !== 'true') return true
+          await browser.keys('Escape')
+          return false
+        }, 'Antigravity selected')
+        await browser.$('button=Focus').click()
+        for (const prompt of ['First question', 'Follow up']) {
+          await input().setValue(prompt)
+          await browser.$('[data-slot="dashboard"] button[aria-label="Send"]').click()
+          await until(async () => (await input().getValue()) === '', 'Antigravity answered', 30000)
+          assert.match(await log().getText(), /Scripted Antigravity answer/)
+        }
+        const agy = await jsonLines(join(app.control, 'dashboard.jsonl'))
+        assert.equal(agy.length, 2)
+        assert.ok(agy[1].args.includes('--conversation'))
+        assert.deepEqual(agy[1].payload, { task: 'ask', question: 'Follow up' })
+        await shot(app, 'dashboard-agy')
         await captureFixtures(app, 'dashboard')
         assert.deepEqual(app.result.missingPairs ?? [], [])
       },
       async (app) => {
         const paths = await folders(['bytebite-code', 'ledger-api', 'thesis-notes', 'portfolio', 'scratch'])
         app.workspace = paths.scratch
+        app.environment.BYTEBITE_CODE_ANTIGRAVITY_SCENARIO = 'dashboard'
         await prepareScriptedTitles(app)
         return seedUsageHome(app)
-      }
+      },
+      UsageProvidersApp
     )
   }
   if (only === 'titles') {

@@ -390,9 +390,29 @@ async fn title_exec(directory: &std::path::Path, arguments: &[String]) {
         json!({"arguments":arguments,"input":input,"workspace":workspace}),
     );
     if input.starts_with("You are the read-only ByteBite Dashboard.") {
+        while directory.join("hold-dashboard").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         let payload: Value = serde_json::from_str(input.lines().last().unwrap()).unwrap();
         let recaps: Vec<_> = payload["projects"].as_array().into_iter().flatten()
-            .map(|project| json!({"projectId": project["projectId"], "text":"The scripted project recap."})).collect();
+            .map(|project| {
+                let text = match project["name"].as_str() {
+                    Some("portfolio") => concat!(
+                        "The project index now groups recent work by year and opens each case study at its first section. ",
+                        "The filter keeps its selection when a reader returns from a project. The mobile layout now puts the project name above the image.\n\n",
+                        "The review found a gap in keyboard navigation. Moving back from a case study used to place focus at the top of the page. ",
+                        "The project link now gets focus again, even when it was reached from a filtered list.\n\n",
+                        "The image pass replaced oversized previews with responsive exports and added descriptions for the diagrams. ",
+                        "Two older projects still use the original exports. Their source files need a review before the next build.\n\n",
+                        "The remaining work is to check the narrow layout on a phone, verify the contact link and confirm the public titles with the authors. ",
+                        "The final accessibility review is still pending."
+                    ),
+                    Some("thesis-notes") => "Chapter three now links the interviews to the research questions. Two citations still need page numbers.",
+                    Some("ledger-api") => "The payment retry path now checks the existing idempotency key. Migration tests passed locally.",
+                    _ => "The scripted project recap.",
+                };
+                json!({"projectId": project["projectId"], "text":text})
+            }).collect();
         println!(
             "{}",
             json!({"usedNotes": [0],"answer":"The scripted Dashboard answer.","draft":"Check a second pause.","recaps":recaps,"suggestions":["What needs approval?"]})

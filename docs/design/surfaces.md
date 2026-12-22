@@ -71,6 +71,19 @@ Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberk
 [First design, D-89](../decisions.md#d-89-keep-recent-project-recaps-visible-while-asking-questions)
 · [Visual reference](ui-implementation-checkpoint.md#dashboard).
 
+- Keep the New session and Dashboard shortcuts visible in the sidebar.
+  Dashboard uses Cmd+D on macOS and Ctrl+D elsewhere. Include Dashboard in
+  Search and actions and the keyboard reference.
+- Overview and Focus share one chat and draft. Read & ask opens the full
+  recap above the chat in Focus. Offer Continue reading and Back to top
+  when the text overflows. Arrows switch Projects. The separate Session
+  link still opens the latest Session. Returning to Overview restores the
+  list and chart. Use the Session card composer for a multiline question.
+  Enter asks or requests a draft. Shift+Enter starts a new line.
+- The Usage chart stacks daily costs or tokens by provider. Match the series
+  to the marks in the limits list and give a numeric breakdown on hover and
+  keyboard focus. Keep normal meters neutral. Use the same critical threshold
+  as Settings (10% or less on any meter in the window).
 - Show up to three recent Project recaps across the top. Scroll horizontally
   or use the arrows to reach more. The first version uses the last seven days of
   activity. Older Projects remain available by asking for them by name.
@@ -84,7 +97,8 @@ Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberk
 - Use @ Session for a draft or one direct send
   to a chosen Session. General settings controls [automatic recap](../specs/dashboard.md).
 - Below, Sessions on the left defaults to All, newest activity first. Keep
-  Needs you, To review, Working and Done with counts. Usage on the right shows
+  Needs you, To review, Working and Done with counts. Let the rows fill the
+  panel below the filters and scroll inside it. Usage on the right shows
   remaining subscription limits and a seven-day chart that switches between
   tokens and estimated API cost.
 
@@ -128,7 +142,8 @@ tries again (`onboarding/onboarding:basicsSaveFailed`,
 [Visual replies](../specs/visual-replies.md) use the conversation width and
 the code inset with its source and copy controls. A diagram opens on click.
 A visual has local inputs and a larger view. Tables stay on the canvas with
-copy and expand actions. Quote appears over selected answer text. The
+Expand visible. Reveal Markdown and CSV on hover or keyboard focus. Keep
+them visible on touch devices and in the expanded table. Quote appears over selected answer text. The
 `visualReply` and `technicalReply` examples in `chat-markdown.fixture.tsx`
 are provisional for [GEN-357](https://linear.app/gencberke/issue/GEN-357).
 

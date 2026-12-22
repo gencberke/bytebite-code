@@ -564,7 +564,10 @@ The connected composite is `dashboard/dashboard` (overview and conversation).
 Compare it in the native `dashboard` case and check the note editor against
 the approved preview. The model selector names the available account and
 model. The Session link names its real target. Settings → General and direct
-delivery are additions under D-90.
+delivery are additions under D-90. The revised Overview, Focus and conversation
+states are provisional. Compare the full recap, layout controls, Session list
+height, color accents and persistent sidebar shortcuts in the Dashboard case.
+Use the visual replies case for keyboard and resting table controls.
 
 ## Visual replies
 

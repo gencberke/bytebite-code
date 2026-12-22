@@ -26,6 +26,8 @@ Monochrome and quiet. Neutral grays carry the chrome; color is reserved for stat
 One identity exception to "color is for state":
 
 - Use the model maker's original mark (such as OpenAI or Claude), monochrome in the surrounding text color. Treat providers equally.
+  In Dashboard Usage the marks double as the chart legend. Each provider has
+  one series color in both places, with the name and values available in text.
 - The ocean scene's water light, `--ocean-water`, used by the scene alone: the text color in the neutral themes, blue in Cool and Midnight, green in Forest ([D-68](../decisions.md#d-68-the-ocean-scene-replaces-the-turn-sketch-behind-new-session)).
 
 The hammerhead is monochrome in the app and on its icon.

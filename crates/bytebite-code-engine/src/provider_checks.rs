@@ -710,6 +710,9 @@ impl Engine {
                             });
                             check.catalog_revision = Some(id());
                         }
+                        check.capabilities.dashboard_generation = provider
+                            .supports_dashboard(&availability.version)
+                            .then_some(true);
                         check.availability = Some(availability.clone());
                     }
                     Err(error) => {

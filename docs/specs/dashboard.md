@@ -10,8 +10,8 @@ has no equivalent cross-project recap and chat.
 
 ## Purpose
 
-Open Dashboard from the sidebar to catch up, ask a question or send one
-follow-up. Opening a Session returns to its normal controls. Reading the
+Open Dashboard from the sidebar, Search and actions or Cmd/Ctrl+D to catch up,
+ask a question or send one follow-up. Opening a Session returns to its normal controls. Reading the
 overview does not mark every Session read.
 
 ## Behavior
@@ -20,16 +20,24 @@ overview does not mark every Session read.
   Session preview is available before generation. Refresh sends a batch of
   changed Projects or, when caught up, regenerates recent work. The same
   response supplies suggested questions. Starter questions are local.
-- Choose a ready Codex or Claude model in Dashboard. General settings offers
-  Off and the intervals in D-90. The proposed default is Off. Once due,
+- Read & ask switches to Focus and shows the saved text in full, including
+  the end of a long recap. Overview restores Sessions and Usage. Remember
+  the layout and focused Project per store. Switching layouts preserves the
+  question, notes editor, target, draft and chat without generating a reply.
+- Choose a ready Codex, Claude or Antigravity (agy 1.6.2+) model in Dashboard.
+  General settings offers Off and the intervals in D-90. The proposed default is Off. Once due,
   automatic refresh runs only while Dashboard is visible and uncovered,
   for changed activity. Daily means 24 hours. Missed intervals never stack.
 - Questions use recent Projects unless the question names a Project, in
-  which case older work is eligible. Include up to eight Projects with the
-  five latest listed, unarchived Session titles, states, timestamps and
-  short previews per Project. Include up to four previous exchanges with
-  that model. The conversation lasts through navigation until Clear chat
-  or reload. Saved notes go with recaps and questions. Show the notes
+  which case older work is eligible. Focus defaults to the visible Project
+  and its recap. Preset Focus questions always refer to that Project.
+  Include up to eight Projects with the five latest listed, unarchived Session titles, states, timestamps and
+  short previews per Project. A fresh request includes excerpts from up to
+  four previous exchanges for Codex and Claude. An unchanged Antigravity chat
+  continues until Clear chat or reload. To restart it safely, include the
+  newest confirmed exchanges with that model that fit the 96 Ki UTF-16
+  input budget. Limit each excerpt to 800 question and 1,200 answer units.
+  The conversation lasts through navigation until Clear chat or reload. Saved notes go with recaps and questions. Show the notes
   the model identifies as relevant. Keep notes, preferences and recap
   results locally per store across launches. Offer ten seconds to undo
   clearing the conversation or deleting a note.
@@ -49,6 +57,19 @@ Generation has no Session tools or access to a Project folder. One request
 can run at a time. A reply cannot pick a destination, invoke a slash command
 or authorize another send. Stop suppresses delivery even if a reply races it.
 A retry after a lost receipt reuses the original command ID, text and target.
+
+## Antigravity follow-ups
+
+The [headless CLI](https://antigravity.google/docs/cli/headless/) receives
+one JSON user event through stdin in a private workspace. Use strict
+[tool permissions](https://antigravity.google/docs/permissions/?tab=cli)
+with explicit denials for files, shell commands, URLs and MCP. The engine
+keeps the CLI conversation ID in memory. Only the previous confirmed question
+can supply it. Send just the new question on a match. A new context, changed
+selection or provider check, canceled or uncertain request requires a fresh
+prompt. Never automatically resend a failed request. Recap and draft requests
+stay separate. Clear and reload break the link to earlier answers. They do
+not delete provider-owned history. Cache hits depend on the provider.
 
 ## Failure modes
 

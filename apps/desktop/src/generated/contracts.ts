@@ -61,7 +61,7 @@ reason?: string, };
 
 export type TitleModelSelection = { providerInstance: string, model: string, effort: string | null, };
 
-export type DashboardQuery = { requestId: string, selection: TitleModelSelection, input: string, };
+export type DashboardQuery = { previousRequestId?: string, requestId: string, selection: TitleModelSelection, input: string, };
 
 export type ProjectRecap = { projectId: string, text: string, };
 
@@ -107,7 +107,7 @@ export type ProviderProfileConfig = { driver: ProviderDriver, displayName: strin
 
 export type ProviderProfile = { id: string, revision: string, providerInstance: string, driver: ProviderDriver, displayName: string, configHome: string, executablePath: string | null, };
 
-export type ProviderCapabilities = { titleGeneration?: boolean, imageSteering?: boolean, continuation: boolean, interrupt: boolean, approvals: boolean, steering: boolean, questions: boolean, rollback: boolean, fork: boolean, attachments: boolean, };
+export type ProviderCapabilities = { dashboardGeneration?: boolean, titleGeneration?: boolean, imageSteering?: boolean, continuation: boolean, interrupt: boolean, approvals: boolean, steering: boolean, questions: boolean, rollback: boolean, fork: boolean, attachments: boolean, };
 
 export type ModelInfo = { id: string, label: string, efforts: Array<string>, defaultEffort: string, isDefault: boolean, };
 

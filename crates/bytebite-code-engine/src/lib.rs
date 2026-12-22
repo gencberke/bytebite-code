@@ -269,6 +269,7 @@ struct State {
     /// no Turn starts in them until it ends (GEN-74).
     recovering_worktrees: HashSet<String>,
     dashboard: Option<dashboard::Pending>,
+    dashboard_chat: Option<dashboard::Chat>,
     dashboard_cancelled: Option<String>,
     finishing_title_jobs: Vec<JoinHandle<()>>,
     admissions: HashMap<String, Admission>,
@@ -636,6 +637,7 @@ impl AdmissionResult {
 type AdmissionWorker = std::thread::JoinHandle<AdmissionResult>;
 /// The race fences admission captures before the provider version probe and
 /// checks after it, once the lock is held again.
+#[derive(Clone)]
 struct AdmissionFences {
     draft_generation: u64,
     binding_revision: Option<String>,
@@ -1005,6 +1007,7 @@ impl Engine {
             provider_check_jobs: HashMap::new(),
             finishing_check_jobs: vec![],
             dashboard: None,
+            dashboard_chat: None,
             dashboard_cancelled: None,
             finishing_title_jobs: vec![],
             admissions: HashMap::new(),

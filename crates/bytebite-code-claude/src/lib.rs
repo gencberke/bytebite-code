@@ -523,11 +523,17 @@ impl Provider for ClaudeProvider {
             },
         }
     }
+    fn supports_dashboard(&self, _version: &str) -> bool {
+        true
+    }
     async fn dashboard(
         &self,
         request: bytebite_code_provider::title::TitleRequest,
-    ) -> Result<bytebite_code_contracts::DashboardReply, String> {
-        self.dashboard_reply(request).await
+        _conversation: Option<&str>,
+    ) -> Result<(bytebite_code_contracts::DashboardReply, Option<String>), String> {
+        self.dashboard_reply(request)
+            .await
+            .map(|reply| (reply, None))
     }
     async fn generate_title(
         &self,

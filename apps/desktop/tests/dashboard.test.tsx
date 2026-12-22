@@ -108,6 +108,40 @@ test('only explicit questions include old projects, notes survive Clear and hist
   flow.undo()
   assert.equal(flow.view.read().turns.length, 2)
 })
+test('Focus retains the full recap and draft without a new request and asks about the visible project', async () => {
+  const { flow, source, reload, requests } = setup()
+  const text = 'Recent activity. '.repeat(40) + 'The final decision was green.'
+  const list = [project('today'), project('other')]
+  source.request = async (q) => {
+    requests.push(q)
+    return { ...reply, recaps: list.map((p) => ({ projectId: p.projectId, text })) }
+  }
+  await flow.refresh(selection, list)
+  flow.update({ prompt: 'What color?' })
+  flow.setFocus('other')
+  assert.equal(flow.view.read().prompt, 'What color?')
+  assert.equal(reload().view.read().focusProject, 'other')
+  assert.equal(reload().view.read().recaps.other?.text, text)
+  assert.equal(requests.length, 1)
+  await flow.ask(selection, 'a'.repeat(799) + '🌊', list)
+  await flow.ask(selection, 'What should I do next?', [...list, project('Next', 1)], {
+    focusSuggestion: true,
+    resume: true
+  })
+  const followup = JSON.parse(requests[2]!.input)
+  assert.deepEqual(followup.projects, [list[1]])
+  assert.equal(followup.reading.recap, text)
+  assert.equal(followup.history[0].question, 'a'.repeat(799))
+  assert.equal(requests[2]!.previousRequestId, requests[1]!.requestId)
+  flow.clear()
+  flow.setFocus()
+  await flow.ask(selection, 'Start again', list, { resume: true })
+  assert.equal(requests[3]!.previousRequestId, undefined)
+  assert.deepEqual(JSON.parse(requests[3]!.input).projects, list)
+  assert.equal(reload().view.read().focusProject, undefined)
+  flow.undo()
+})
+
 test('a lost delivery receipt retries the identical queued command without generating or targeting again', async () => {
   const { controller, flow, reload, requests, deliveries } = setup()
   const submit = controller.source.submit
@@ -171,7 +205,9 @@ test('automatic recap requires focus and stops on blur, hiding, coverage or unmo
   for (const reason of ['blur', 'hidden', 'covered', 'unmount']) {
     const { flow, controller, source, requests } = setup()
     const stops: string[] = []
-    source.cancel = async (id) => { stops.push(id) }
+    source.cancel = async (id) => {
+      stops.push(id)
+    }
     source.request = (query) => {
       requests.push(query)
       return new Promise<DashboardReply>(() => {})
@@ -190,8 +226,12 @@ test('automatic recap requires focus and stops on blur, hiding, coverage or unmo
     const root = createRoot(document.body.appendChild(document.createElement('div')))
     await act(async () => root.render(<Screen covered={false} />))
     document.hasFocus = () => true
-    await act(async () => { window.dispatchEvent(new window.Event('focus')) })
-    await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 0)) })
+    await act(async () => {
+      window.dispatchEvent(new window.Event('focus'))
+    })
+    await act(async () => {
+      await new Promise((resolve) => window.setTimeout(resolve, 0))
+    })
     assert.equal(requests.length, 1)
     await act(async () => {
       if (reason === 'blur') window.dispatchEvent(new window.Event('blur'))
@@ -209,7 +249,7 @@ test('automatic recap requires focus and stops on blur, hiding, coverage or unmo
 })
 
 test('automatic cancellation leaves explicit requests alone and Undo clear survives a late answer', async () => {
-  const { flow, source } = setup()
+  const { flow, source, requests } = setup()
   source.cancel = async () => assert.fail('explicit request cancelled')
   await flow.ask(selection, 'first', [])
   flow.clear()
@@ -217,13 +257,34 @@ test('automatic cancellation leaves explicit requests alone and Undo clear survi
   flow.cancelAutomatic()
   flow.undo()
   await answer
-  assert.deepEqual(flow.view.read().turns.map((turn) => turn.question), ['first', 'second'])
+  assert.deepEqual(
+    flow.view.read().turns.map((turn) => turn.question),
+    ['first', 'second']
+  )
+  await flow.ask(selection, 'third', [], { resume: true })
+  assert.equal(requests[2]!.previousRequestId, undefined)
+  assert.equal(JSON.parse(requests[2]!.input).history.length, 2)
+})
+
+test('Antigravity can recover more than four confirmed exchanges after merging a cleared chat', async () => {
+  const { flow, requests } = setup()
+  for (const q of ['one', 'two', 'three', 'four', 'five']) await flow.ask(selection, q, [], { resume: true })
+  flow.clear()
+  await flow.ask(selection, 'six', [], { resume: true })
+  flow.undo()
+  await flow.ask(selection, 'seven', [], { resume: true })
+  assert.equal(requests[6]!.previousRequestId, undefined)
+  assert.equal(JSON.parse(requests[6]!.input).history.length, 6)
+  await flow.ask(selection, 'eight', [], { resume: true })
+  assert.equal(requests[7]!.previousRequestId, requests[6]!.requestId)
 })
 
 test('storage failure blocks Ask and Write until preferences can be saved', async (t) => {
   const { flow, requests } = setup()
   flow.update({ target: 'chosen', prompt: 'Run tests' })
-  const save = t.mock.method(window.Storage.prototype, 'setItem', () => { throw Error('full') })
+  const save = t.mock.method(window.Storage.prototype, 'setItem', () => {
+    throw Error('full')
+  })
   flow.configure(5)
   assert.ok(flow.view.read().storageError)
   await flow.ask(selection, 'question', [])
@@ -237,7 +298,9 @@ test('storage failure blocks Ask and Write until preferences can be saved', asyn
 
 test('failed receipt cleanup does not turn an accepted delivery into a retry', async (t) => {
   const { flow, deliveries, reload } = setup()
-  t.mock.method(window.Storage.prototype, 'removeItem', () => { throw Error('denied') })
+  t.mock.method(window.Storage.prototype, 'removeItem', () => {
+    throw Error('denied')
+  })
   flow.update({ target: 'chosen', prompt: 'Run tests' })
   await flow.write(selection, true)
   assert.equal(flow.view.read().pending, undefined)

@@ -159,6 +159,24 @@ export async function visualReplies(app, shot, themes, settle) {
   assert.equal(await field().getValue(), 'Preserve this draft\n\n> 18 requests/s\n\n')
   await center('[data-slot="canvas-table"]')
   await capture('technical-app', ['formula', 'code', 'table'])
+  const copyVisibility = (focused) =>
+    browser.execute((focused) => {
+      const table = document.querySelector('[data-slot="canvas-table"]')
+      const copy = [...table.querySelectorAll('button')].find((b) => b.textContent.includes('Copy as CSV'))
+      if (focused && !table.matches(':focus-within')) return false
+      const visible = !matchMedia('(hover: hover)').matches || focused || table.matches(':hover')
+      return getComputedStyle(copy.parentElement).opacity === (visible ? '1' : '0')
+    }, focused)
+  assert.ok(await copyVisibility(false), 'copy controls are quiet at rest on hover devices')
+  await browser.execute(() => document.querySelector('[data-slot="canvas-table"] button').focus())
+  await settle(browser)
+  assert.equal(await browser.execute(() => document.activeElement?.textContent.trim()), 'Copy as Markdown')
+  // An inactive WebKit window can change activeElement without matching :focus-within.
+  app.result.tableFocusVerified = await browser.execute(() => document.hasFocus())
+  if (app.result.tableFocusVerified) {
+    assert.ok(await copyVisibility(true), 'keyboard focus reveals the copy controls')
+    await shot(app, 'table-copy', { keepFocus: true })
+  }
   await browser.$('[aria-label="Expand table"]').click()
   await browser.$('[aria-label="Sort Connections ascending"]').click()
   await browser.$('[aria-label="Sort Connections descending"]').click()

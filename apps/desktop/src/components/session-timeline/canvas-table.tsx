@@ -54,7 +54,7 @@ export function CanvasTable({
   }, [])
   const scrolls = hidden.start || hidden.end
   return (
-    <div data-slot="canvas-table" className="my-4 focus-ring-inset has-[>:focus-visible]:outline-ring">
+    <div data-slot="canvas-table" className="group/table my-4 focus-ring-inset has-[>:focus-visible]:outline-ring">
       {enhance && node && <ChatTableActions node={node}>{props.children}</ChatTableActions>}
       <div
         ref={area}

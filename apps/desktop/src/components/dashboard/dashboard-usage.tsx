@@ -1,14 +1,26 @@
 import { memo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { ProviderMark } from '@/components/session-list/provider-mark'
-import { useUsageLimits } from '@/components/usage/usage-limit-cards'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import type { ProviderMarkId } from '@/components/session-list/session-list-view'
+import { cn } from '@/lib/class-names'
+import { CRITICAL_LEFT, useUsageLimits } from '@/components/usage/usage-limit-cards'
 import { percent } from '@/components/usage/usage-limits-wording'
 import { formatTokens, formatUsd, bucketLabel, formatMetric, unpricedLabel } from '@/components/usage/usage-wording'
 import type { UsageMetric } from '@/components/usage/usage-page-view'
 import type { DashboardView } from './dashboard-view'
 
+const series: Record<ProviderMarkId, string> = {
+  antigravity: 'text-usage-antigravity',
+  claude: 'text-usage-claude',
+  codex: 'text-usage-codex',
+  opencode: 'text-usage-opencode'
+}
+
 export const DashboardUsage = memo(function DashboardUsage({
-  usage: limits, history, usageError,
+  usage: limits,
+  history,
+  usageError,
   retry
 }: Pick<DashboardView, 'usage' | 'history' | 'usageError'> & {
   retry: () => void
@@ -41,25 +53,38 @@ export const DashboardUsage = memo(function DashboardUsage({
           {usage.providers.map(({ provider, windows, unavailable }) => (
             <div key={provider.name} className="contents">
               <span className="flex items-center gap-2 text-row text-foreground">
-                <ProviderMark provider={provider} />
+                <ProviderMark provider={provider} className={provider.mark && series[provider.mark]} />
                 {provider.name}
               </span>
               {columns.map((c) => {
                 const w = windows.find((entry) => entry.label === c)
                 if (!w) return <span key={c}>—</span>
                 const amount = percent(w.left)
+                const critical = w.lowest <= CRITICAL_LEFT
+                const stale = w.meters.some((m) => m.stale)
                 return (
                   <span
                     key={c}
-                    className="flex items-center gap-2 tabular-nums"
+                    className={cn('flex items-center gap-2 tabular-nums', critical && 'text-destructive')}
                     title={w.meters
-                      .map((m) => [m.label, percent(m.left) + '%', m.resetLabel].filter(Boolean).join(' · '))
+                      .map((m) =>
+                        [m.label, percent(m.left) + '%', m.resetLabel, m.stale && 'last known']
+                          .filter(Boolean)
+                          .join(' · ')
+                      )
                       .join('\n')}
                   >
                     <span className="h-1.5 flex-1 rounded-full bg-foreground/10">
-                      <span className="block h-full rounded-full bg-foreground/75" style={{ width: amount + '%' }} />
+                      <span
+                        className={cn(
+                          'block h-full rounded-full',
+                          critical ? 'bg-destructive' : 'bg-foreground/55',
+                          stale && 'opacity-50'
+                        )}
+                        style={{ width: amount + '%' }}
+                      />
                     </span>
-                    {amount}%
+                    {amount}%{stale && <span className="sr-only"> last known</span>}
                   </span>
                 )
               })}
@@ -90,7 +115,11 @@ export const DashboardUsage = memo(function DashboardUsage({
                 onClick={() => setMetric(m)}
               >
                 <span className="text-title tabular-nums">
-                  {m === 'cost' ? unpriced ? unpricedLabel : formatUsd(history.costUsd) : formatTokens(history.tokens.total)}
+                  {m === 'cost'
+                    ? unpriced
+                      ? unpricedLabel
+                      : formatUsd(history.costUsd)
+                    : formatTokens(history.tokens.total)}
                 </span>
                 {m === 'cost' ? 'API estimate' : 'tokens'}
               </Button>
@@ -101,34 +130,68 @@ export const DashboardUsage = memo(function DashboardUsage({
             <p>Partial history or missing prices. See Settings → Usage.</p>
           )}
           <div
-            className="flex min-h-20 flex-1 items-stretch gap-2"
+            className="flex min-h-20 max-h-56 flex-1 items-stretch gap-2"
             aria-label={metric === 'cost' ? 'Daily API estimates' : 'Daily tokens'}
           >
             {history.buckets.map((bucket, i) => {
               const value = values[i] ?? 0
-              const amount = metric === 'cost' && bucket.tokens > 0 && !bucket.tokensByProvider.some(
-                (tokens, index) => tokens > 0 && bucket.costByProvider[index] !== undefined
-              ) ? unpricedLabel : formatMetric(metric, value)
+              const amount =
+                metric === 'cost' &&
+                bucket.tokens > 0 &&
+                !bucket.tokensByProvider.some(
+                  (tokens, index) => tokens > 0 && bucket.costByProvider[index] !== undefined
+                )
+                  ? unpricedLabel
+                  : formatMetric(metric, value)
               const label = bucketLabel(bucket.startMs, history.bucketSize)
               const today = new Date(bucket.startMs).toDateString() === new Date().toDateString()
+              const shares = history.providers.flatMap(({ provider }, index) => {
+                if (!bucket.tokensByProvider[index]) return []
+                const part = metric === 'cost' ? bucket.costByProvider[index] : bucket.tokensByProvider[index]
+                return [{ provider, part }]
+              })
+              const details = [
+                label + ' · ' + amount,
+                ...shares.map(
+                  ({ provider, part }) =>
+                    provider.name + ' · ' + (part === undefined ? unpricedLabel : formatMetric(metric, part))
+                )
+              ].join('\n')
               return (
-                <div
-                  key={bucket.startMs}
-                  className="flex min-w-0 flex-1 flex-col gap-1 text-center"
-                  title={label + ' · ' + amount}
-                >
-                  <span className="relative min-h-12 flex-1">
-                    <span
-                      className={
-                        'absolute inset-x-0 bottom-0 rounded-t-xs ' +
-                        (today ? 'bg-foreground' : 'bg-muted-foreground/70')
-                      }
-                      style={{ height: (max ? (100 * value) / max : 0) + '%' }}
-                    />
-                  </span>
-                  <span className="sr-only">{amount} </span>
-                  {today ? 'Today' : new Date(bucket.startMs).getDate()}
-                </div>
+                <Tooltip key={bucket.startMs}>
+                  <TooltipTrigger asChild>
+                    <div
+                      role="img"
+                      tabIndex={0}
+                      aria-label={details}
+                      className="flex min-w-0 flex-1 flex-col gap-1 rounded-xs text-center focus-ring-inset"
+                    >
+                      <span className="relative min-h-12 flex-1">
+                        <span
+                          className="absolute inset-x-0 bottom-0 flex flex-col-reverse overflow-hidden rounded-t-xs"
+                          style={{ height: (max ? (100 * value) / max : 0) + '%' }}
+                        >
+                          {shares.map(({ provider, part }) =>
+                            part ? (
+                              <span
+                                key={provider.name}
+                                className={cn(
+                                  'bg-current/80',
+                                  provider.mark ? series[provider.mark] : 'text-muted-foreground'
+                                )}
+                                style={{ height: (100 * part) / value + '%' }}
+                              />
+                            ) : null
+                          )}
+                        </span>
+                      </span>
+                      <span className={cn(today && 'font-medium text-foreground')}>
+                        {today ? 'Today' : new Date(bucket.startMs).getDate()}
+                      </span>
+                    </div>
+                  </TooltipTrigger>
+                  <TooltipContent className="whitespace-pre-line">{details}</TooltipContent>
+                </Tooltip>
               )
             })}
           </div>

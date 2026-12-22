@@ -11,6 +11,7 @@ const actions: DashboardActions = {
   retry: noop,
   retryUsage: noop,
   update: noop,
+  setFocus: noop,
   setEffort: noop,
   ask: noop,
   clear: noop,
@@ -104,4 +105,19 @@ export const conversation = preview({
         'The payments session wants to list pending migrations. It will not apply them. Keep the feature behind its flag until the audit.'
     }
   ]
+})
+
+export const focus = preview({
+  ...view,
+  focusProject: names[0],
+  cards: cards.map((card, i) =>
+    i
+      ? card
+      : {
+          ...card,
+          text:
+            card.text +
+            ' The second stress run finished without dropped output. The team still needs to check slow readers and cancellation before the change ships.'
+        }
+  )
 })

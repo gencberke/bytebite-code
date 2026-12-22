@@ -12,6 +12,7 @@ export type SummaryInput = {
 type Delivery = Extract<Command, { kind: 'queueMessage' | 'sendMessage' }>
 type Recap = { text: string; revision: string }
 type Saved = {
+  focusProject?: string
   model: string
   effort?: string
   interval: number
@@ -43,6 +44,7 @@ function restore(key: string): Saved {
     if (
       s &&
       typeof s.model === 'string' &&
+      (s.focusProject === undefined || typeof s.focusProject === 'string') &&
       (s.effort === undefined || typeof s.effort === 'string') &&
       recapMinutes.includes(s.interval) &&
       Number.isFinite(s.lastAttempt) &&
@@ -60,6 +62,11 @@ function restore(key: string): Saved {
   }
   return empty
 }
+// Never split a UTF-16 pair at the context boundary. The host parses the
+// serialized JSON again before matching it to a provider conversation.
+export function dashboardExcerpt(text: string, limit: number) {
+  return text.slice(0, limit).replace(/[\uD800-\uDBFF]$/, '')
+}
 export function revision(project: SummaryInput) {
   return JSON.stringify(project.sessions.map((s) => [s.id, s.time, s.status]))
 }
@@ -73,6 +80,7 @@ export class DashboardFlow {
   readonly view: ViewStore<State>
   private readonly key: string
   private requestId?: string
+  private previousRequestId?: string
   private stopping = false
   private automatic = false
   private readonly undos: { label: string; action: () => void; expire: () => void }[] = []
@@ -102,14 +110,14 @@ export class DashboardFlow {
     this.view.publish({ ...this.view.read(), ...change })
   }
   private save(change: Partial<Saved>) {
-    const { model, effort, interval, notes, recaps, suggestions, lastAttempt, attempted } = {
+    const { model, effort, interval, notes, recaps, suggestions, lastAttempt, attempted, focusProject } = {
       ...this.view.read(),
       ...change
     }
     try {
       window.localStorage.setItem(
         this.key,
-        JSON.stringify({ model, effort, interval, notes, recaps, suggestions, lastAttempt, attempted })
+        JSON.stringify({ model, effort, interval, notes, recaps, suggestions, lastAttempt, attempted, focusProject })
       )
       this.patch({ ...change, storageError: undefined })
       return true
@@ -117,6 +125,9 @@ export class DashboardFlow {
       this.patch({ storageError: 'Dashboard preferences could not be saved.' })
       return false
     }
+  }
+  setFocus = (focusProject?: string) => {
+    if (!this.save({ focusProject })) this.patch({ focusProject })
   }
   configure = (interval: number) => {
     if (recapMinutes.some((value) => value === interval)) this.save({ interval, lastAttempt: Date.now() })
@@ -159,8 +170,13 @@ export class DashboardFlow {
   clear = () => {
     if (this.view.read().busy) return
     const { turns } = this.view.read()
+    this.previousRequestId = undefined
     this.patch({ turns: [], prompt: '', error: undefined })
-    this.offer('Undo clear', () => this.patch({ turns: [...turns, ...this.view.read().turns] }))
+    this.offer('Undo clear', () => {
+      // A post-Clear conversation cannot know the exchanges restored here.
+      this.previousRequestId = undefined
+      this.patch({ turns: [...turns, ...this.view.read().turns] })
+    })
   }
   addNote = (value: string) => {
     const text = value.trim()
@@ -212,8 +228,9 @@ export class DashboardFlow {
     selection: DashboardQuery['selection'],
     task: string,
     input: object,
-    apply: (result: Awaited<ReturnType<DashboardSource['request']>>) => void | Promise<void>,
-    automatic = false
+    apply: (result: Awaited<ReturnType<DashboardSource['request']>>, requestId: string) => void | Promise<void>,
+    automatic = false,
+    previousRequestId?: string
   ) {
     if (this.view.read().busy || this.view.read().storageError) return
     this.automatic = automatic
@@ -221,10 +238,15 @@ export class DashboardFlow {
     this.requestId = requestId
     this.patch({ busy: task, error: undefined })
     try {
-      const result = await this.source.request({ requestId, selection, input: JSON.stringify(input) })
+      const result = await this.source.request({
+        requestId,
+        previousRequestId,
+        selection,
+        input: JSON.stringify(input)
+      })
       if (this.stopping) return
       this.requestId = undefined
-      await apply(result)
+      await apply(result, requestId)
     } catch (error) {
       if (!this.stopping) this.patch({ error: String(error) })
     } finally {
@@ -272,7 +294,7 @@ export class DashboardFlow {
             incomplete = true
             continue
           }
-          recaps[p.projectId] = { text: summary.slice(0, 600), revision: revision(p) }
+          recaps[p.projectId] = { text: summary, revision: revision(p) }
         }
         if (incomplete) this.patch({ error: 'Incomplete recap. Refresh to try missing projects again.' })
         this.save({ recaps, suggestions: result.suggestions.filter((s) => s.trim()).slice(0, 3) })
@@ -280,30 +302,62 @@ export class DashboardFlow {
       auto
     )
   }
-  ask = (selection: DashboardQuery['selection'], question: string, projects: SummaryInput[]) => {
+  ask = (
+    selection: DashboardQuery['selection'],
+    question: string,
+    projects: SummaryInput[],
+    { focusSuggestion, resume }: { focusSuggestion?: boolean; resume?: boolean } = {}
+  ) => {
     const state = this.view.read()
     if (!question.trim()) return
     const named = projects.filter((p) => question.toLowerCase().includes(p.name.toLowerCase()))
-    const context = named.length ? named : projects.filter((p) => p.sessions[0]!.time > Date.now() - 7 * 86400000)
+    const recent = projects.filter((p) => p.sessions[0]!.time >= Date.now() - 7 * 86400000)
+    const focused =
+      state.focusProject === undefined
+        ? undefined
+        : (recent.find((p) => p.projectId === state.focusProject) ?? recent[0])
+    const context = focused && (focusSuggestion || !named.length) ? [focused] : named.length ? named : recent
+    const history: { question: string; answer: string }[] = []
+    const input = {
+      task: 'ask',
+      notes: state.notes,
+      projects: context.slice(0, 8),
+      ...(focused && context.includes(focused)
+        ? { reading: { projectId: focused.projectId, recap: state.recaps[focused.projectId]?.text } }
+        : {}),
+      history,
+      question
+    }
+    // On a failed or invalidated resume the engine must restart from confirmed
+    // exchanges only. Fit the newest ones inside the host's UTF-16 budget.
+    let remaining = 96 * 1024 - JSON.stringify(input).length
+    for (let i = state.turns.length - 1; i >= 0 && (resume || history.length < 4); i--) {
+      const t = state.turns[i]!
+      if (t.model !== state.model) continue
+      const turn = { question: dashboardExcerpt(t.question, 800), answer: dashboardExcerpt(t.answer, 1200) }
+      remaining -= JSON.stringify(turn).length + (history.length ? 1 : 0)
+      if (remaining < 0) break
+      history.push(turn)
+    }
+    history.reverse()
     return this.generate(
       selection,
       'Thinking…',
-      {
-        task: 'ask',
-        question,
-        projects: context.slice(0, 8),
-        notes: state.notes,
-        history: state.turns
-          .filter((t) => t.model === state.model)
-          .slice(-4)
-          .map((t) => ({ question: t.question.slice(0, 800), answer: t.answer.slice(0, 1200) }))
-      },
-      (result) => {
+      input,
+      (result, requestId) => {
         const answer = result.answer.trim()
         if (!answer) throw new Error('The model returned no answer.')
         const notes = state.notes.filter((_, index) => result.usedNotes.includes(index))
-        this.patch({ turns: [...this.view.read().turns, { model: state.model, question, answer, notes }], prompt: '' })
-      }
+        const turns = this.view.read().turns
+        // Undo may have changed the transcript while this answer was running.
+        this.previousRequestId = turns === state.turns ? requestId : undefined
+        this.patch({
+          turns: [...turns, { model: state.model, question, answer, notes }],
+          prompt: state.prompt === question ? '' : state.prompt
+        })
+      },
+      false,
+      resume ? this.previousRequestId : undefined
     )
   }
   private target(id: string) {

@@ -14,6 +14,7 @@ import {
   FolderIcon,
   FolderPlusIcon,
   FoldersIcon,
+  GridIcon,
   MoonIcon,
   PulseIcon,
   QuestionMarkCircleIcon,
@@ -27,6 +28,7 @@ import type { PaletteCommand } from './palette-commands'
 
 /** What the window can do now. An action that is absent is not offered. */
 export type AppCommandActions = {
+  dashboard?: () => void
   newSession: () => void
   projects: { id: string; name: string; newSession: () => void }[]
   addProject: () => void
@@ -87,6 +89,14 @@ export function appCommands(actions: AppCommandActions): PaletteCommand[] {
       shortcut: 'new-session',
       suggested: true,
       run: actions.newSession
+    },
+    actions.dashboard && {
+      id: 'dashboard',
+      label: 'Dashboard',
+      icon: GridIcon,
+      keywords: 'overview recap usage',
+      shortcut: 'dashboard',
+      run: actions.dashboard
     },
     ...actions.projects.map((project) => ({
       id: `new-session:${project.id}`,

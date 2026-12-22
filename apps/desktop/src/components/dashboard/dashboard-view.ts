@@ -24,6 +24,7 @@ export type DashboardCard = {
   stale: boolean
 }
 export type DashboardView = {
+  focusProject?: string
   date: string
   rows: DashboardRow[]
   cards: DashboardCard[]
@@ -50,9 +51,10 @@ export type DashboardActions = {
   refresh: () => void
   retry: () => void
   retryUsage: () => void
+  setFocus: (project?: string) => void
   setEffort: (effort: string) => void
   update: (change: Partial<Pick<DashboardView, 'prompt' | 'target' | 'draft' | 'model'>>) => void
-  ask: (question: string) => void
+  ask: (question: string, focusSuggestion?: boolean) => void
   clear: () => void
   undo: () => void
   cancel: () => void
