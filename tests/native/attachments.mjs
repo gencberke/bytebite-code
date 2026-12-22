@@ -337,6 +337,7 @@ export async function codexAttachments(app, capture) {
     'reply zooms around the click'
   )
   await capture('attachments-zoomed-reply')
+  await checkImageCaption(app.browser, capture)
   await app.browser.keys('ArrowLeft')
   await app.browser.$(`[role="dialog"] img[alt="Preview of ${queuedImage}"]`).waitForDisplayed()
   await app.browser.keys('ArrowLeft')
@@ -366,6 +367,38 @@ export async function codexAttachments(app, capture) {
   app.result.assertions.push(
     'Codex receives a native image and saved paths with exact bytes for the image, CSV and long paste. Send waits for preparation. A retained queue image survives Stop and Quit and dispatches once. Saved previews decode after reopening without the fixture original.'
   )
+}
+
+// A pointer can reveal the file information without shifting a zoomed image.
+async function checkImageCaption(browser, capture) {
+  const caption = () =>
+    browser.execute(() => {
+      const dialog = document.querySelector('[role="dialog"]')
+      const header = dialog.querySelector('[data-slot="dialog-header"]')
+      const image = dialog.querySelector('img').getBoundingClientRect()
+      return {
+        opacity: Number(getComputedStyle(header).opacity),
+        text: header.textContent,
+        position: [image.x, image.y, image.width, image.height]
+      }
+    })
+  if (!(await browser.execute(() => matchMedia('(hover: hover)').matches))) return
+  await until(async () => (await caption()).opacity === 0, 'unobstructed image at rest')
+  const { position } = await caption()
+  await browser.execute(() => {
+    document
+      .querySelector('[role="dialog"] img')
+      .dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientY: innerHeight / 2 }))
+  })
+  await until(async () => (await caption()).opacity === 1, 'image information appears on motion')
+  const visible = await caption()
+  assert.match(visible.text, /app icon.png · 256 × 256/)
+  assert.deepEqual(visible.position, position)
+  await capture('attachments-reply-info')
+  await until(async () => (await caption()).opacity === 0, 'image information fades when idle')
+  // The embedded driver dispatches key events without the browser's default Tab traversal.
+  await browser.keys('Tab')
+  await until(async () => (await caption()).opacity === 1, 'Tab reveals image information')
 }
 
 // Open the same verified picture through Files, independently of the conversation gallery.

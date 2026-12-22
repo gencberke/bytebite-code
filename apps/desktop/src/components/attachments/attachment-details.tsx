@@ -181,13 +181,22 @@ export function AttachmentPreview({ onClose, ...props }: PreviewProps & { onClos
 }
 
 export function AttachmentContent({ view, onRetry, retryLabel = 'Retry preparation' }: PreviewProps) {
-  return (
+  const detail = `${view.typeLabel} · ${view.sizeLabel} · ${view.saved ? 'Saved with message' : view.originLabel}`
+  if (view.status === 'ready' && view.previewUrl)
+    return (
+      <ZoomableImage
+        src={view.previewUrl}
+        alt={`Preview of ${view.name}`}
+        title={view.name}
+        detail={view.previewNotice ? `${detail} · ${view.previewNotice}` : detail}
+      />
+    )
+
+  const content = (
     <>
       <DialogHeader>
         <DialogTitle className="break-words pr-6">{view.name}</DialogTitle>
-        <DialogDescription>
-          {view.typeLabel} · {view.sizeLabel} · {view.saved ? 'Saved with message' : view.originLabel}
-        </DialogDescription>
+        <DialogDescription>{detail}</DialogDescription>
       </DialogHeader>
       {view.status === 'preparing' ? (
         <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -205,9 +214,7 @@ export function AttachmentContent({ view, onRetry, retryLabel = 'Retry preparati
         </div>
       ) : (
         <>
-          {view.previewUrl ? (
-            <ZoomableImage src={view.previewUrl} alt={`Preview of ${view.name}`} />
-          ) : view.text ? (
+          {view.text ? (
             <pre
               aria-label="Prepared attachment text"
               className="surface-inset max-h-96 overflow-auto p-3 font-mono text-chat-code whitespace-pre-wrap text-chat-code-foreground"
@@ -222,6 +229,11 @@ export function AttachmentContent({ view, onRetry, retryLabel = 'Retry preparati
       )}
     </>
   )
+  // Only the picture itself pans. A long filename or error still needs a
+  // scrollable surface, including the Retry action below the error.
+  return view.kind === 'image' ? (
+    <div className="grid max-h-full w-full max-w-lg gap-4 overflow-y-auto wrap-anywhere">{content}</div>
+  ) : content
 }
 
 export function EditorAttemptNotice({ view, onRetry }: { view: EditorAttemptView; onRetry(): void }) {
