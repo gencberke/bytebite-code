@@ -66,6 +66,7 @@ export type UsageHistoryView = {
   unpricedTokens: number
   /** Providers with usage in the period, in the engine's order; each keeps its chart series. */
   providers: UsageProviderSummaryView[]
+  inactiveProviders?: ProviderView[]
   buckets: UsageBucketView[]
   /** Ordered by cost, then tokens. */
   models: UsageModelView[]

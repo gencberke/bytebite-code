@@ -102,7 +102,13 @@ import {
 import { OpenCodeApp, openCodeComparison, openCodeStates } from './opencode-app.mjs'
 import { CompactionApp, compactionComparison, compactionStates } from './idle-compaction.mjs'
 import { keepAwakeStates, resourceStates, StatusBarApp, statusBarComparison } from './keep-awake-and-resources.mjs'
-import { usageComparison, usageLimits, usageProviders, UsageProvidersApp } from './usage-limits.mjs'
+import {
+  usageComparison,
+  usageLimits,
+  usageProviders,
+  UsageProvidersApp,
+  usageProvidersComparison
+} from './usage-limits.mjs'
 import { prepareImport, externalSessions } from './external-sessions.mjs'
 import { seedUsageHome, usagePage } from './usage-page.mjs'
 import { draftCoveredMotion } from './draft-covered-motion.mjs'
@@ -217,6 +223,7 @@ const regions = {
   loadingReply: '[data-slot="loading-reply"]',
   sidebar: 'aside[aria-label="Sessions"]',
   window: 'html',
+  usageSummary: '[data-slot="usage-page"] section:has([data-slot="usage-total"]) > div:first-child',
   settingsPage: '[data-slot="settings-page"]',
   center: '[data-slot="app-panel"]',
   timeline: '[data-slot="session-view"] > div:first-child',
@@ -992,6 +999,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
             }
           : undefined) ??
         (selection === 'usage-limits' ? usageComparison : undefined) ??
+        (selection === 'usage-providers' ? usageProvidersComparison : undefined) ??
         (selection === 'composer-design' ? composerDesignComparison : undefined) ??
         (selection === 'window-commands' ? windowCommandsComparison : undefined) ??
         progressComparisons[selection] ??
@@ -1431,7 +1439,17 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       assert.deepEqual(app.result.missingPairs ?? [], [])
     })
   if (only === 'usage-providers')
-    await scenario('usage-providers', 'ordinary', (app) => usageProviders(app, { shot }), undefined, UsageProvidersApp)
+    await scenario(
+      'usage-providers',
+      'ordinary',
+      async (app) => {
+        await usageProviders(app, { shot })
+        await captureFixtures(app, 'usage-providers')
+        assert.deepEqual(app.result.missingPairs ?? [], [])
+      },
+      seedUsageHome,
+      UsageProvidersApp
+    )
   if (only === 'draft-covered-motion') await scenario('draft-covered-motion', 'ordinary', draftCoveredMotion)
   if (only === 'covered-replacement')
     await scenario('covered-replacement', 'large-content', async (app) => {

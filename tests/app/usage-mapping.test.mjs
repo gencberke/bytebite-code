@@ -36,10 +36,10 @@ const limits = (providerInstance, provider, windows, extra = {}) => ({
   unavailable: null,
   ...extra
 })
-const instances = [
-  { id: 'codex-personal', name: 'Personal' },
-  { id: 'codex-work', name: 'Work' },
-  { id: 'claude', name: 'Claude' }
+/** @type {Parameters<typeof usageView>[1]} */
+const codexAccounts = [
+  { id: 'codex-personal', name: 'Personal', provider: 'Codex', status: 'ready' },
+  { id: 'codex-work', name: 'Work', provider: 'Codex', status: 'ready' }
 ]
 
 test('accounts of one provider share a card per window, with what is left across them', () => {
@@ -48,7 +48,7 @@ test('accounts of one provider share a card per window, with what is left across
       limits('codex-personal', 'Codex', [window('weekly', 31, 24 * 6, 10080), window('session', 62, 2, 300)]),
       limits('codex-work', 'Codex', [window('session', 0, 5, 300)])
     ],
-    instances,
+    codexAccounts,
     now
   )
   const [codex] = view.providers
@@ -81,7 +81,7 @@ test('a model-scoped week names the unscoped one, and an API-key account says it
         unavailable: { kind: 'unsupported' }
       })
     ],
-    instances,
+    [codexAccounts[1]],
     now
   )
   const [claude, codex] = view.providers
@@ -100,7 +100,7 @@ test('a model-scoped week names the unscoped one, and an API-key account says it
 test('a nearly spent account-wide week is not hidden by an unused model-only week', () => {
   const view = usageView(
     [limits('claude', 'Claude', [window('weekly', 92, 81, 10080), window('weekly', 0, 81, 10080, 'Opus')])],
-    instances,
+    [],
     now
   )
   const [week] = view.providers[0].windows
@@ -111,7 +111,7 @@ test('a nearly spent account-wide week is not hidden by an unused model-only wee
 test('the icon identifies a nearly spent model even when the weekly pool has room', () => {
   const view = usageView(
     [limits('claude', 'Claude', [window('weekly', 20, 81, 10080), window('weekly', 95, 81, 10080, 'Opus')])],
-    instances,
+    [],
     now
   )
   assert.equal(closestLimit(view).hint, 'Claude weekly · Opus · 5% left')
@@ -123,7 +123,7 @@ test('two accounts of one model-only window pool together', () => {
       limits('codex-personal', 'Codex', [window('weekly', 20, 24, 10080, 'Spark')]),
       limits('codex-work', 'Codex', [window('weekly', 60, 24, 10080, 'Spark')])
     ],
-    instances,
+    codexAccounts,
     now
   )
   const [week] = view.providers[0].windows
@@ -141,7 +141,7 @@ test('model families metered apart are never averaged into one figure', () => {
         { plan: null }
       )
     ],
-    instances,
+    [],
     now
   )
   const [session] = view.providers[0].windows
@@ -164,7 +164,7 @@ test('distinct buckets on one account never pool even when their family names ma
         { ...window('session', 0, 5, 300, 'Gemini'), id: 'gemini-argon-5h' }
       ])
     ],
-    instances,
+    [],
     now
   )
   const [session] = view.providers[0].windows
@@ -177,7 +177,7 @@ test('distinct buckets on one account never pool even when their family names ma
 test('a window past its reset reads full, without a refill time, and turns nothing red', () => {
   const view = usageView(
     [limits('claude', 'Claude', [window('session', 97, -0.5, 300), window('weekly', 40, 81, 10080)])],
-    instances,
+    [],
     now
   )
   const [session, week] = view.providers[0].windows
@@ -197,7 +197,7 @@ test('a failed account refresh stays visible beside new readings and never inven
         unavailable: failure
       })
     ],
-    instances,
+    codexAccounts,
     now
   )
   const [codex] = view.providers
@@ -208,4 +208,49 @@ test('a failed account refresh stays visible beside new readings and never inven
   )
   assert.equal(view.updatedLabel, 'Refresh incomplete')
   assert.match(closestLimit(view).hint, /Work.*2% left.*last known/i)
+})
+
+test('configured providers stay visible before limits arrive and after a failed check', () => {
+  /** @type {Parameters<typeof usageView>[1]} */
+  const providers = [
+    { id: 'agy', provider: 'Antigravity', name: 'Default', status: 'checking' },
+    { id: 'open', provider: 'OpenCode', name: 'Default', status: 'signed-out' },
+    { id: 'work', provider: 'Codex', name: 'Work', status: 'ready' },
+    { id: 'other', provider: 'Codex', name: 'Other', status: 'failed' }
+  ]
+  const reports = [limits('work', 'Codex', [window('weekly', 40, 24, 10080)])]
+  const view = usageView(reports, providers, now)
+  assert.deepEqual(
+    view.providers.map((p) => p.provider.name),
+    ['Antigravity', 'OpenCode', 'Codex']
+  )
+  assert.match(view.providers[0].unavailable, /Checking/)
+  assert.match(view.providers[1].unavailable, /Sign in/)
+  assert.match(view.providers[2].unavailable, /Other.*check failed/i)
+  assert.equal(view.providers[2].windows[0].meters[0].label, 'Work')
+  assert.equal(closestLimit(view).left, 0.6)
+
+  const recovered = usageView(
+    [...reports, limits('open', 'OpenCode', [window('monthly', 80, 24, 43200)])],
+    providers.map((p) => ({ ...p, status: 'ready' })),
+    now
+  )
+  assert.equal(recovered.providers[1].unavailable, undefined)
+  assert.equal(recovered.providers[1].windows[0].label, 'Monthly')
+  assert.equal(recovered.providers.length, 3)
+})
+
+test('a failed provider check keeps the last known balance without claiming a refill', () => {
+  const view = usageView(
+    [limits('agy', 'Antigravity', [window('session', 100, -1, 300), window('weekly', 90, 10, 10080)])],
+    [{ id: 'agy', provider: 'Antigravity', name: 'Default', status: 'failed' }],
+    now
+  )
+  assert.deepEqual(
+    view.providers[0].windows.map((entry) => entry.label),
+    ['Weekly']
+  )
+  assert.match(view.providers[0].unavailable, /check failed.*2m ago/)
+  assert.match(closestLimit(view).hint, /last known/)
+  assert.equal(view.updatedLabel, 'Refresh incomplete')
 })

@@ -83,3 +83,11 @@ test('a shortcut on punctuation works where the keyboard types it with Shift or 
   assert.ok(!matchesShortcut(press('n', { shiftKey: true }), 'new-session'))
   assert.ok(!matchesShortcut(press('d'), 'toggle-changes'))
 })
+
+test('provider names and CLI commands find Providers and Usage', () => {
+  const given: AppCommandActions = { ...actions, settings: { pages: ['providers', 'usage'], open: nothing } }
+  for (const name of ['codex', 'claude', 'antigravity', 'agy', 'opencode']) {
+    assert.ok(found(name, given).includes('settings:providers'))
+    assert.deepEqual(found(name + ' limits', given), ['settings:usage'])
+  }
+})

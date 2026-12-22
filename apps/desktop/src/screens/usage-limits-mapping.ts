@@ -9,6 +9,8 @@ import type { ProviderUsageLimits } from '@/generated/contracts'
 import {
   allModelsLabel,
   incompleteRefreshLabel,
+  limitCheckLabels,
+  readingLimitsLabel,
   noPlanLimitsLabel,
   planLabel,
   refillLabel,
@@ -28,29 +30,47 @@ const kindOrder = { session: 0, weekly: 1, monthly: 2, other: 3 }
  */
 export function usageView(
   limits: ProviderUsageLimits[],
-  instances: Pick<ProviderInstance, 'id' | 'name'>[],
+  instances: Pick<ProviderInstance, 'id' | 'name' | 'provider' | 'status'>[],
   nowMs: number
 ): UsageView {
-  const byProvider = new Map<string, ProviderUsageLimits[]>()
-  // A stable order: the source moves an entry to the end whenever its read lands.
-  const ordered = [...limits].sort((a, b) => a.providerInstance.localeCompare(b.providerInstance))
-  for (const entry of ordered) byProvider.set(entry.provider, [...(byProvider.get(entry.provider) ?? []), entry])
+  // A provider can be checking or signed out before its first limits report.
+  // Keep its place as reports arrive, without manufacturing a balance.
+  const byProvider = new Map<string, string[]>()
+  const checks = new Map(instances.map((instance) => [instance.id, instance]))
+  const reports = new Map(limits.map((report) => [report.providerInstance, report]))
+  const ids = [...new Set([...checks.keys(), ...reports.keys()])].sort()
+  for (const id of ids) {
+    const provider = checks.get(id)?.provider ?? reports.get(id)?.provider
+    if (provider) byProvider.set(provider, [...(byProvider.get(provider) ?? []), id])
+  }
 
+  let incomplete = false
   let nextResetAtMs: number | undefined
   const providers = [...byProvider].map(([provider, accounts]): ProviderUsageView => {
     const several = accounts.length > 1
     const windows = new Map<string, { order: number; meters: (UsageMeterView & { bucket: string | null })[] }>()
     const notices: string[] = []
-    for (const account of accounts) {
-      const name = instances.find((instance) => instance.id === account.providerInstance)?.name
-      const failure = account.unavailable
-      if (failure) {
-        const detail = failure.kind === 'unsupported' ? noPlanLimitsLabel : failure.message
-        const age = account.windows.length ? usageUpdatedLabel(false, account.checkedAtMs ?? 0, nowMs) : undefined
-        notices.push(
-          [several ? (name ?? account.providerInstance) : undefined, detail, age].filter(Boolean).join(' · ')
-        )
+    const plans = new Set<string>()
+    for (const id of accounts) {
+      const check = checks.get(id)
+      const account = reports.get(id)
+      const name = check?.name ?? id
+      const notice = (detail: string, age?: string) => {
+        notices.push([several ? name : undefined, detail, age].filter(Boolean).join(' · '))
       }
+      if (!account) {
+        if (check) notice(limitCheckLabels[check.status])
+        continue
+      }
+      if (account.plan) plans.add(planLabel(account.plan))
+      const status = check?.status
+      const blocked = status && status !== 'ready' && status !== 'checking' ? limitCheckLabels[status] : undefined
+      const problem = account.unavailable
+      const failure = blocked ?? (problem?.kind === 'unsupported' ? noPlanLimitsLabel : problem?.message)
+      if (failure) {
+        if (blocked || problem?.kind === 'readFailed') incomplete = true
+        notice(failure, account.windows.length ? usageUpdatedLabel(false, account.checkedAtMs ?? 0, nowMs) : undefined)
+      } else if (account.reading && !account.windows.length) notice(readingLimitsLabel)
       for (const window of account.windows) {
         const label = usageWindowLabel(window.kind, window.windowDurationMins)
         const card = windows.get(label) ?? { order: kindOrder[window.kind], meters: [] }
@@ -79,10 +99,9 @@ export function usageView(
         windows.set(label, card)
       }
     }
-    const plans = [...new Set(accounts.flatMap((account) => (account.plan ? [planLabel(account.plan)] : [])))]
     return {
       provider: providerMark(provider),
-      plan: plans.length ? plans.join(', ') : undefined,
+      plan: plans.size ? [...plans].join(', ') : undefined,
       windows: [...windows]
         .sort(([, a], [, b]) => a.order - b.order)
         .map(([label, card]): UsageWindowView => {
@@ -115,7 +134,6 @@ export function usageView(
   })
 
   const reading = limits.some((entry) => entry.reading)
-  const incomplete = limits.some((entry) => entry.unavailable?.kind === 'readFailed')
   const times = limits.flatMap((entry) =>
     entry.checkedAtMs && entry.unavailable?.kind !== 'unsupported' ? [entry.checkedAtMs] : []
   )

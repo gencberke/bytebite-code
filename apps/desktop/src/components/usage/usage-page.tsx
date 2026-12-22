@@ -29,6 +29,7 @@ import {
   formatUsd,
   historyCoverage,
   lastScan,
+  noUsageLabel,
   periodChoices,
   periodLabel,
   providerShareLabel,
@@ -281,9 +282,6 @@ function HistorySummary({ view, metric }: { view: UsageHistoryView; metric: Usag
                 />
                 <ProviderMark provider={entry.provider} />
                 <span className="truncate">{entry.provider.name}</span>
-                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                  {sessionsLabel(entry.sessions)}
-                </span>
               </span>
               <span className="shrink-0 text-row font-medium text-foreground tabular-nums">
                 {metric === 'cost' && entry.tokens > 0 && entry.unpricedTokens === entry.tokens
@@ -292,6 +290,7 @@ function HistorySummary({ view, metric }: { view: UsageHistoryView; metric: Usag
               </span>
             </div>
             <span className="text-xs text-muted-foreground tabular-nums">
+              {sessionsLabel(entry.sessions)} ·{' '}
               {providerShareLabel(
                 metric,
                 metric === 'cost' ? entry.costShare : entry.tokenShare,
@@ -300,6 +299,15 @@ function HistorySummary({ view, metric }: { view: UsageHistoryView; metric: Usag
                 entry.unpricedTokens
               )}
             </span>
+          </div>
+        ))}
+        {view.inactiveProviders?.map((provider) => (
+          <div key={provider.name} className="flex flex-col gap-1">
+            <span className="flex items-center gap-2 text-row text-foreground">
+              <ProviderMark provider={provider} />
+              {provider.name}
+            </span>
+            <span className="text-xs text-muted-foreground">{noUsageLabel}</span>
           </div>
         ))}
       </div>

@@ -1,8 +1,19 @@
 import assert from 'node:assert/strict'
 import { rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { CodexApp, until } from './codex-app.mjs'
+import { executableName } from '../../scripts/toolchain.mjs'
+import { chooseHarness, CodexApp, until } from './codex-app.mjs'
 import { passiveStartup } from './durable-history.mjs'
+
+export const usageProvidersComparison = {
+  fixtures: ['mixedCost', 'mixedTokens'].map((state) => ['usage/usage-page', state]),
+  pairs: ['Cost', 'Tokens'].map((tab) => ({
+    id: 'usage-providers-' + tab.toLowerCase(),
+    design: ['usage_usage-page-mixed' + tab, 'usageSummary'],
+    app: ['usage-providers-' + tab.toLowerCase(), 'usageSummary'],
+    labels: ['Provisional fixture', 'Test app']
+  }))
+}
 
 const states = ['beforeRefill', 'afterRefill']
 export const usageComparison = {
@@ -92,10 +103,13 @@ export class UsageProvidersApp extends CodexApp {
   constructor(service, binary, run, id) {
     super(service, binary, run, id, 'ordinary')
     this.environment = {
-      BYTEBITE_CODE_ANTIGRAVITY_EXECUTABLE: join(dirname(binary), 'bytebite-code-scripted-antigravity'),
+      BYTEBITE_CODE_CLAUDE_EXECUTABLE: join(dirname(binary), executableName('bytebite-code-scripted-claude')),
+      BYTEBITE_CODE_CLAUDE_SCENARIO: 'text',
+      BYTEBITE_CODE_CLAUDE_CONTROL_DIR: this.control,
+      BYTEBITE_CODE_ANTIGRAVITY_EXECUTABLE: join(dirname(binary), executableName('bytebite-code-scripted-antigravity')),
       BYTEBITE_CODE_ANTIGRAVITY_SCENARIO: 'text',
       BYTEBITE_CODE_ANTIGRAVITY_CONTROL_DIR: this.control,
-      BYTEBITE_CODE_OPENCODE_EXECUTABLE: join(dirname(binary), 'bytebite-code-scripted-opencode'),
+      BYTEBITE_CODE_OPENCODE_EXECUTABLE: join(dirname(binary), executableName('bytebite-code-scripted-opencode')),
       BYTEBITE_CODE_OPENCODE_SCENARIO: 'text',
       BYTEBITE_CODE_OPENCODE_CONTROL_DIR: this.control
     }
@@ -104,7 +118,7 @@ export class UsageProvidersApp extends CodexApp {
 
 /**
  * Antigravity's quota groups and OpenCode's Go allowance in the Usage popover and on Settings →
- * Usage, over each adapter's real usage read (GEN-318). Only the two executables are scripted:
+ * Usage, over each adapter's real usage read (GEN-318). All four CLIs are scripted.
  * Antigravity reports Gemini at 60% of its five hours and 25% of its week with an untouched Claude
  * and GPT group, OpenCode 12%, 30% and 55% of its session, week and month.
  */
@@ -174,8 +188,48 @@ export async function usageProviders(app, { shot }) {
     /OpenCodeGoSession88%left.*Weekly70%left.*Monthly45%left/,
     observed.page.openCode
   )
+  assert.match(await page('Codex').getProperty('textContent'), /Session58%left/)
+  assert.match(await page('Claude').getProperty('textContent'), /Session80%left/)
   await shot(app, 'usage-providers-page')
+  // Only Codex has records in the seeded history. A missing report is not a zero-dollar bill.
+  const tabs = browser.$('[aria-label="Usage view"]')
+  for (const tab of ['Cost', 'Tokens']) {
+    await tabs.$('button=' + tab).click()
+    const total = browser.$('[data-slot="usage-total"]')
+    await until(async () => (await total.getText()) === (tab === 'Cost' ? '$0.16' : '61.1K'), tab + ' total')
+    const summary = await browser.$('[data-slot="usage-page"]').getText()
+    for (const provider of ['Antigravity', 'OpenCode', 'Claude']) {
+      assert.match(summary, new RegExp(provider + '\\s*No usage reported in this period'), summary)
+    }
+    await shot(app, 'usage-providers-' + tab.toLowerCase())
+  }
+  await browser.$('button[aria-label="Close settings"]').click()
+  for (const provider of ['Antigravity', 'OpenCode']) {
+    if (provider === 'OpenCode') await app.newSession()
+    await chooseHarness(browser, provider)
+    await until(
+      async () => !(await browser.$('textarea[aria-label="Message"]').getProperty('readOnly')),
+      provider + ' ready'
+    )
+    await app.send('Report usage for this prompt.')
+    await until(async () => (await app.state()) === 'completed', provider + ' completed')
+  }
+  await browser.$('button[aria-label="Settings"]').click()
+  await browser.$('aside[aria-label="Settings pages"]').$('button=Usage').click()
+  const history = browser.$('[aria-label="Usage view"]')
+  await history.$('button=Tokens').click()
+  const summary = browser.$('section:has(> div [data-slot="usage-total"])')
+  await until(async () => (await summary.getText()).includes('62.3K'), 'both prompt reports added to 61.1K')
+  assert.match(await summary.getText(), /Antigravity\s*570/)
+  assert.match(await summary.getText(), /OpenCode\s*620/)
+  await shot(app, 'usage-providers-reported')
+  await history.$('button=Cost').click()
+  assert.match(await summary.getText(), /Antigravity\s*Unpriced/)
+  assert.match(await summary.getText(), /OpenCode\s*Unpriced/)
+  assert.equal(await browser.$('[data-slot="usage-total"]').getText(), '$0.16')
+  await shot(app, 'usage-providers-unpriced')
   app.result.assertions.push(
+    'Antigravity and OpenCode stay visible before their first report, then add 570 and 620 tokens without inventing prices.',
     'Antigravity shows Gemini and Claude and GPT apart in Session and Weekly, leading with Gemini Session 40%. OpenCode shows its Go allowance, leading with Monthly 45%. Settings → Usage shows the same figures.'
   )
 }

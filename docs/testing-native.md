@@ -242,10 +242,13 @@ Usage popover over the scripted Codex peer's plan limits and checks its card,
 meters and Refresh. It counts actual limit RPCs on startup, opening and
 Refresh, compares both sides of a local reset against the fixtures and
 checks that the next read replaces the estimate.
-`--ui-parity --case usage-providers` registers the scripted Antigravity and
-OpenCode peers and checks their limits in the popover and on Settings → Usage:
-Antigravity's two model families apart, OpenCode's Go allowance, and each
-provider leading with its lowest window (GEN-318). It compares no fixture.
+`--ui-parity --case usage-providers` registers all four scripted providers.
+It checks separate Antigravity buckets and the OpenCode Go allowance in
+the popover and all four providers in Settings → Usage. Cost and Tokens
+keep providers without records visible alongside the seeded Codex total.
+Two scripted prompts then add 570 and 620 tokens without changing the
+estimate (GEN-318). Compare the four provider rows with mixedCost and
+mixedTokens. The fixture has two active providers, the seeded app has one.
 `--ui-parity --case usage-page` opens Settings → Usage
 over a seeded Codex home (never the machine's own history): Limits shows the
 Codex card, Cost reads the seeded session's exact estimate with an unpriced

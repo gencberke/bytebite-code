@@ -8,6 +8,7 @@ import {
   loadingPanel,
   partialHistory,
   readyPanel,
+  sampleHistory,
   sampleLimits,
   unpricedHistory
 } from './usage-samples'
@@ -36,6 +37,21 @@ const ready = (history: UsageHistoryView): UsageHistoryPanelView => ({ ...readyP
 export const cost = defineFixture({ width: 960, render: () => <Frame history={readyPanel} tab="cost" /> })
 
 export const tokens = defineFixture({ width: 960, render: () => <Frame history={readyPanel} tab="tokens" /> })
+
+/** Four configured providers, two with reports in this period. */
+const mixedHistory: UsageHistoryView = {
+  ...sampleHistory,
+  inactiveProviders: [
+    { name: 'Antigravity', mark: 'antigravity' },
+    { name: 'OpenCode', mark: 'opencode' }
+  ]
+}
+
+export const mixedCost = defineFixture({ width: 960, render: () => <Frame history={ready(mixedHistory)} tab="cost" /> })
+export const mixedTokens = defineFixture({
+  width: 960,
+  render: () => <Frame history={ready(mixedHistory)} tab="tokens" />
+})
 
 export const limits = defineFixture({ width: 960, render: () => <Frame history={readyPanel} tab="limits" /> })
 

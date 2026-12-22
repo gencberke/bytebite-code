@@ -229,3 +229,36 @@ test('missing local prompt totals remain visible even without a complete session
     [['Antigravity', { kind: 'skippedPromptTurns', count: 2 }]]
   )
 })
+
+test('configured providers without complete reports remain visible outside the chart series', () => {
+  const view = usageHistoryPanelView(
+    {
+      period: history.period,
+      reading: false,
+      history: {
+        ...history,
+        providers: [
+          ...history.providers,
+          {
+            provider: 'OpenCode',
+            sessions: 0,
+            totals: totals(tokens(0, 0, 0, 0), 0),
+            sources: [],
+            skippedPromptTurns: 2
+          }
+        ]
+      }
+    },
+    ['Claude', 'Claude', 'Antigravity', 'OpenCode']
+  ).history
+  assert.deepEqual(
+    view.inactiveProviders.map((provider) => provider.name),
+    ['Antigravity', 'OpenCode']
+  )
+  assert.deepEqual(
+    view.providers.map((entry) => entry.provider.name),
+    ['Claude']
+  )
+  assert.deepEqual(view.sources.at(-1).state, { kind: 'skippedPromptTurns', count: 2 })
+  assert.equal(view.sessions, 4)
+})

@@ -138,7 +138,7 @@ Applied across the whole read, first copy wins, before the period filter:
   `cacheWriteTokens`, `outputTokens`, `reasoningTokens`, `totalTokens` = input
   + cache read + cache write + output), `costUsd`, `costByType` (input, cache
   read, cache write, output), `cacheSavingsUsd` and `unpricedTokens`.
-- `providers`: per provider name (`Codex`, `Claude`), distinct provider
+- `providers`: per provider name, distinct provider
   `sessions` with usage in the period, the same totals and its `sources`.
 - `buckets`: every bucket of the period, empty or not, with `startMs`, local
   `day`, tokens, cost and a per-provider split.
@@ -190,6 +190,11 @@ Settings reads history when Cost or Tokens is first shown on a visit. Opening Li
   scan timestamp even when reusing the totals.
 
 ## Failure and partial states
+
+Cost and Tokens list each configured provider once, even when it has no
+complete reports for the period. Such rows say no usage was reported and
+add no series, sessions or amounts. Historical usage remains visible after
+removal. A complete report without a reliable price still shows its tokens.
 
 Each source reports `state`:
 

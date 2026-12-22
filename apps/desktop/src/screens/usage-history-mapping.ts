@@ -26,10 +26,10 @@ const costTypes = (cost: UsageCostSplit): UsageTypeSplit => ({
 
 /**
  * The Settings Usage page from the engine's history read (GEN-210, usage-history spec). Numbers
- * pass through unchanged; shares are derived from them. Providers without usage in the period are
- * left out of the summary and chart, and only sources that were not read completely are listed.
+ * pass through unchanged; shares are derived from them. Configured providers with no records stay in the
+ * summary but never contribute chart series or zero-dollar estimates.
  */
-export function usageHistoryView(history: UsageHistory): UsageHistoryView {
+export function usageHistoryView(history: UsageHistory, configured: string[] = []): UsageHistoryView {
   const { totals } = history
   const active = history.providers.filter((entry) => entry.sessions > 0 || entry.totals.tokens.totalTokens > 0)
   const sources = history.providers.flatMap((entry) => {
@@ -51,6 +51,9 @@ export function usageHistoryView(history: UsageHistory): UsageHistoryView {
     costByType: costTypes(totals.costByType),
     cacheSavingsUsd: totals.cacheSavingsUsd,
     unpricedTokens: totals.unpricedTokens,
+    inactiveProviders: [...new Set(configured)]
+      .filter((name) => !active.some((entry) => entry.provider === name))
+      .map(providerMark),
     providers: active.map((entry) => ({
       provider: providerMark(entry.provider),
       sessions: entry.sessions,
@@ -82,10 +85,10 @@ export function usageHistoryView(history: UsageHistory): UsageHistoryView {
   }
 }
 
-export function usageHistoryPanelView(state: UsageHistoryState): UsageHistoryPanelView {
+export function usageHistoryPanelView(state: UsageHistoryState, configured: string[] = []): UsageHistoryPanelView {
   return {
     period: state.period,
-    history: state.history ? usageHistoryView(state.history) : undefined,
+    history: state.history ? usageHistoryView(state.history, configured) : undefined,
     reading: state.reading,
     error: state.error
   }

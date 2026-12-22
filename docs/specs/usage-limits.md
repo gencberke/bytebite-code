@@ -227,6 +227,11 @@ failures get a suggested action. Raw CLI diagnostics stay out of the report.
 
 ## Display
 
+Settings, Dashboard and the status bar list each configured provider, including
+accounts whose first read has not started. Show the check or sign-in state
+until limits arrive. A failed check marks retained windows as last known and
+cannot confirm a refill. Only reported windows enter the lowest balance.
+
 A card names one window kind and holds a meter per account and scope. Its
 figure is what is left on the account-wide meters, averaged across accounts.
 Without an account-wide meter, the card averages each bucket by window id

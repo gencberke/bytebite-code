@@ -526,8 +526,8 @@ expand the implementation scope above.
   the right side names the last limits read. As in T3 Code it opens on Limits and
   30 days; the choice lasts for the application run. Cost shows the estimated total
   with "N sessions · API estimate" and an info tooltip saying it is an
-  API-equivalent estimate, not a bill; a row per provider with usage (series dot,
-  mark, sessions, cost, share of cost and tokens); a stacked area chart per
+  API-equivalent estimate, not a bill; a row per provider (series dot, mark, name and
+  amount, with sessions and share below, or a note when no usage was reported); a stacked area chart per
   provider over the period's hours or days in the chart inks (`--chart-1` …
   `--chart-4`, steps of the text color); Totals (processed, cached and uncached
   input, output, cache savings); Cost by type as a segmented bar; and a Breakdown

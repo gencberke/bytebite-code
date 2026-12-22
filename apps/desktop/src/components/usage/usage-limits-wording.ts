@@ -1,6 +1,18 @@
 // The words of the plan limit cards, shared by the status bar's popover and the Settings Usage page.
 import type { UsageView } from './usage-limits-view'
 
+export const limitCheckLabels = {
+  unchecked: 'Provider not checked yet.',
+  checking: 'Checking provider…',
+  ready: 'Waiting for plan limits…',
+  missing: 'CLI not found. Check Settings → Providers.',
+  'signed-out': 'Sign in from Settings → Providers.',
+  incompatible: 'Incompatible CLI. Check Settings → Providers.',
+  unsupported: 'Unsupported CLI. Check Settings → Providers.',
+  failed: 'Provider check failed. Retry in Settings → Providers.'
+}
+export const readingLimitsLabel = 'Reading plan limits…'
+
 export const noProviderLimitsLabel = 'No provider has reported plan limits yet.'
 
 /** Read before a meter's refill time by assistive technology. */

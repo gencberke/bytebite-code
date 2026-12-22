@@ -1,4 +1,8 @@
-import { sessionMenuEntries, type SessionMenuActions, type SessionMenuView } from '@/components/session-list/session-menu'
+import {
+  sessionMenuEntries,
+  type SessionMenuActions,
+  type SessionMenuView
+} from '@/components/session-list/session-menu'
 import { settingsDestinations } from '@/components/settings/settings-destinations'
 import type { SettingsPageId } from '@/components/settings/settings-view'
 import {
@@ -49,14 +53,16 @@ const themes = [
   { mode: 'system', label: 'Match the system theme', icon: ColorThemeIcon }
 ] as const
 
+const providerKeywords = 'codex claude antigravity agy opencode'
+
 /** What a reader may type for a page besides its name. */
 const settingsKeywords: Partial<Record<SettingsPageId, string>> = {
   appearance: 'theme color dark light font text size transparency motion contrast',
   notifications: 'alerts sound',
   sessions: 'worktree title follow-up compaction',
   'session-view': 'tool calls thinking timeline',
-  providers: 'account sign in login codex claude install update',
-  usage: 'limits tokens cost'
+  providers: `account sign in login install update ${providerKeywords}`,
+  usage: `limits tokens cost ${providerKeywords}`
 }
 
 /** The app's actions for the ⌘K palette, in the order a blank query and an equal match list them. */

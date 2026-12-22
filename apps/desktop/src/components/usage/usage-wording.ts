@@ -91,6 +91,7 @@ export function providerShareLabel(metric: UsageMetric, share: number, costUsd: 
 export const chartTitle = (metric: UsageMetric, size: 'hour' | 'day') =>
   `${size === 'hour' ? 'Hourly' : 'Daily'} ${metric === 'cost' ? 'cost' : 'tokens'}`
 
+export const noUsageLabel = 'No usage reported in this period.'
 export const emptyPeriodLabel = 'No provider session history in this period.'
 
 export const totalsTitle = 'Totals'
