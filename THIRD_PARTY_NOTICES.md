@@ -215,6 +215,89 @@ SOFTWARE.
 - Used through its public root and React APIs in `apps/desktop/src/components/session-timeline/file-change-diff.tsx` for file-card rendering and local row virtualization. ByteBite Code supplies token styling and a presentation-model adapter; no library fork/internal import or T3 package patch is shipped. The dependency retains its upstream license material.
 - The file viewer's `--syntax-*` colors in `apps/desktop/src/styles/main.css` adapt hues from the `pierre-light` and `pierre-dark` themes of `@pierre/theme@2.0.0` (Apache-2.0, Copyright 2025 Pierre Computer Company; a dependency of `@pierre/diffs`), darkened or lightened for contrast on ByteBite Code's editor surface. The scope mapping in `apps/desktop/src/components/files-panel/file-code-view.tsx` is ByteBite Code's own.
 
+## Visual replies
+
+Chat uses the public APIs of the following unmodified packages. The renderers load on demand.
+
+- [Pele 1.8.0](https://unpkg.com/pele@1.8.0/LICENSE), MIT, Copyright (c) 2026 kepano.
+- [KaTeX 0.18.10](https://unpkg.com/katex@0.18.10/LICENSE), MIT, Copyright (c) 2013-2020 Khan Academy and other contributors.
+- [parse5 8.0.1](https://unpkg.com/parse5@8.0.1/LICENSE), MIT, Copyright (c) 2013-2019 Ivan Nikulin.
+- [DOMPurify 3.4.17](https://unpkg.com/dompurify@3.4.17/LICENSE), Apache-2.0 or MPL-2.0, Copyright (c) Cure53 and other contributors.
+- [highlight.js 11.13.0](https://unpkg.com/highlight.js@11.13.0/LICENSE) for explicitly named languages in completed replies.
+
+```
+BSD 3-Clause License
+
+Copyright (c) 2006, Ivan Sagalaev.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+* Neither the name of the copyright holder nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+The following MIT terms apply to Pele, KaTeX and parse5.
+
+```
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+The reset icon of the zoom controls is "rotate-ccw" from Lucide v1.14.0
+(https://lucide.dev), under the ISC License:
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+```
+
 ## Apple macOS process interfaces
 
 - `crates/bytebite-code-codex/src/runtime_job.rs` independently declares Rust FFI layouts/constants for process unique identity, resource-coalition membership and audit-token signalling. References checked on 2026-11-12: Apple's [process-info declarations](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/proc_info_private.h), [process-info and signal implementation](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/proc_info.c), [process identity lookup](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_proc.c), [fork inheritance](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_fork.c) and [coalitions](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/kern/coalition.c).

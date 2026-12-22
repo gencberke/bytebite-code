@@ -572,3 +572,11 @@ Compare it in the native `dashboard` case and check the note editor against
 the approved preview. The model selector names the available account and
 model. The Session link names its real target. Settings → General and direct
 delivery are additions under D-90.
+
+## Visual replies
+
+The [GEN-357](https://linear.app/gencberke/issue/GEN-357) comparison uses
+`session-timeline/chat-markdown` states `visualReply` and `technicalReply`
+in the native `visual-replies` case. These are provisional examples at
+the desktop conversation width. The [surface](surfaces.md#conversation-and-requests)
+describes the affected states. Previous chat acceptance did not cover them.

@@ -40,6 +40,7 @@ import { limitRecovery, prepareLimitRecovery } from './limit-recovery.mjs'
 import { largeFileDiff, unavailableFileDiff } from './file-diff.mjs'
 import { applyMeasuredAppearance } from './measurement-appearance.mjs'
 import { macCounters } from './measurement-macos.mjs'
+import { visualReplies } from './visual-replies.mjs'
 import { chatScroll } from './chat-scroll.mjs'
 import { pagingSmoke } from './paging-smoke.mjs'
 import { diffComments, workspaceChanges } from './workspace-changes.mjs'
@@ -512,6 +513,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     })
   await scenario('diff-large', 'diff-large', largeFileDiff)
   await scenario('diff-unavailable', 'diff-unavailable', unavailableFileDiff)
+  if (only === 'visual-replies')
+    await scenario('visual-replies', 'measure-reply', (app) => visualReplies(app, shot, themes, settle))
   await scenario('chat-scroll', 'ordinary', chatScroll)
   await scenario('paging-smoke', 'ordinary', pagingSmoke)
   await scenario('workspace-changes', 'ordinary', workspaceChanges)

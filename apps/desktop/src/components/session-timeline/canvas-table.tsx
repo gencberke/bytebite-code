@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ComponentProps } from 'react'
+import type { Element } from 'hast'
 import { cn } from '@/lib/class-names'
+import { ChatTableActions } from './chat-table-actions'
 
 /** A header cell: the strong step over the rule that ends the header. */
 const headerCell =
@@ -24,7 +26,11 @@ export function CanvasTableCell(props: ComponentProps<'td'>) {
  * reply. Then the scroll area takes keyboard focus as a named region, and an edge that hides
  * columns fades, as the side panel's tab strip does, so a cut column reads as more to reach.
  */
-export function CanvasTable(props: ComponentProps<'table'>) {
+export function CanvasTable({
+  node,
+  enhance,
+  ...props
+}: ComponentProps<'table'> & { node?: Element; enhance?: boolean }) {
   const area = useRef<HTMLDivElement>(null)
   const [hidden, setHidden] = useState({ start: false, end: false })
   useEffect(() => {
@@ -49,6 +55,7 @@ export function CanvasTable(props: ComponentProps<'table'>) {
   const scrolls = hidden.start || hidden.end
   return (
     <div data-slot="canvas-table" className="my-4 focus-ring-inset has-[>:focus-visible]:outline-ring">
+      {enhance && node && <ChatTableActions node={node}>{props.children}</ChatTableActions>}
       <div
         ref={area}
         {...(scrolls ? { tabIndex: 0, role: 'region', 'aria-label': 'Scrollable table' } : {})}

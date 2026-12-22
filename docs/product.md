@@ -18,6 +18,27 @@ The look is ByteBite Code's own: monochrome, with the hammerhead as its mark. Th
 4. **Small on purpose.** Built for a small group’s daily work. A feature without a place in that work is not built.
 5. **First-class providers.** M1 required Codex and Claude Code. The M2 release also supports Antigravity and OpenCode. A delegated task can run on a different provider in its own child Session. Every supported provider is a first-class integration; differences in capabilities are reflected honestly rather than favoring a provider.
 
+## Everyday conversation quality
+
+The conversation is the owner's most frequent workflow. Apply these principles
+to the composer, history, tool results, agent instructions and every new reply
+surface together. See [D-91](decisions.md#d-91-keep-explanatory-visuals-local-to-the-reply).
+
+- Prefer the simplest answer that explains the result. A visual should clarify
+  a choice, relationship or calculation. Avoid decorative output and repeating
+  the same information in several formats.
+- Keep typing, scrolling, selecting and stopping responsive during generation
+  and in long history. Load optional work when it becomes useful. Bound processing,
+  reuse existing data and release work when the reader leaves. Compare ordinary
+  and demanding cases, including first use, before claiming a performance win.
+- Treat provider requests, repeated prompt text, disk reads, memory, CPU and
+  package size as real costs. Prefer local interactions. Verify request counts
+  and measure costs where they arise. Disclose what has not been measured.
+- A tool belongs in the conversation. Respect its existing focus, navigation,
+  draft, copy, cancellation and recovery behavior. Preserve the user's place
+  and the original result when an enhancement fails. Check the assembled app
+  through completion and reopening, including failure and interruption paths.
+
 ## Desktop updates
 
 People install one local [release](workflows/release.md#signed-app-updates) and

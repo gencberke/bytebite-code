@@ -6,6 +6,7 @@ import type { WorkModes } from '@/app-source/work-control-source'
 import type { SessionController } from '@/app/session-controller'
 import { AttachmentFeedback } from '@/components/attachments/attachment-details'
 import { AttachmentIntake } from '@/components/attachments/attachment-intake'
+import { ReplyQuote } from '@/components/session-timeline/reply-quote'
 import { CardComposer } from '@/components/composer/card-composer'
 import {
   archivedChangeReason,
@@ -409,14 +410,36 @@ export function ComposerPane({
   ) : (
     composerContent
   )
+  const content = (
+    <>
+      {selected && !edit && !archived && !composerStatus.sending && !composerReadOnly(block) && (
+        <ReplyQuote
+          key={selected}
+          append={(quote) => {
+            const current = controller.read()
+            if (
+              current.selectionPending ||
+              current.selected !== selected ||
+              controller.composer.editing() ||
+              controller.composerStatus.sending
+            )
+              return
+            const before = controller.composer.readDraft() ?? ''
+            setDraft(before + (before && !before.endsWith('\n') ? '\n\n' : '') + quote)
+          }}
+        />
+      )}
+      {intake}
+    </>
+  )
   return native ? (
     <ComposerDropOwner
       listenDrag={controller.composer.listenDrag}
       accepts={() => !archived && !controller.read().selectionPending && !controller.composer.editing()}
     >
-      {intake}
+      {content}
     </ComposerDropOwner>
   ) : (
-    intake
+    content
   )
 }

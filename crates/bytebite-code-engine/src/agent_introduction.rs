@@ -11,12 +11,18 @@ use super::{Engine, State};
 
 // Codex 0.178 shortens deferred tool descriptions to 250 characters.
 // Keep both the reporting instruction and each role's essentials in that prefix.
-const PROGRESS: &str = "Multi-step work: list steps first in the user's language via task tool or \
+const PROGRESS: &str = "Multi-step: list steps first in user's language via task tool or \
     `update_progress`. Mark each done as soon as it finishes.";
-const MAIN: &str = "[ByteBite Code] marks app messages. `capabilities` lists models and limits.";
+const MAIN: &str = "[ByteBite Code] = app messages. `capabilities`: models, limits.";
 const CHILD: &str =
     "Child Session. Final goes to parent. `send_message` with session_id \"parent\".";
-const IMAGES: &str = "Workspace images: ![alt](path.png)";
+const IMAGES: &str = "![alt](path.png)";
+const VISUALS: &str = " mermaid/math/visual fences only if clearer.";
+// Keep the optional format in the main Session introduction, never in every prompt or tool result.
+const FORMAT: &str = " Prefer text or a table. Only when changing inputs or views aids understanding, \
+    use one small `visual` fence with HTML: p, strong, details/summary, section data-tab, \
+    label with input type=range name/min/max/value, output or meter data-expr (names, + - * /, min, max). \
+    No JS, CSS or URLs. No decorative or duplicate visuals.";
 const DETAILS: &str = "Keep one step active. Update the list immediately on changes and before your \
     final reply. Leave blocked steps open. Skip simple requests.";
 
@@ -37,7 +43,12 @@ pub(super) fn introduction(state: &State, session_id: &str) -> String {
             "You are working in ByteBite Code. Its tools support Session management, messaging, delegation and provider discovery. Unread task results arrive as messages.",
         )
     };
-    format!("{PROGRESS} {role} {IMAGES}\n{DETAILS} {context}")
+    let (hint, format) = if delegated {
+        ("", "")
+    } else {
+        (VISUALS, FORMAT)
+    };
+    format!("{PROGRESS} {role} {IMAGES}{hint}\n{DETAILS} {context}{format}")
 }
 
 impl Engine {

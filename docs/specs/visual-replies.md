@@ -1,0 +1,82 @@
+# Visual replies
+
+Status: agreed
+
+The owner asked on December 22 to improve explanation while avoiding unnecessary visuals and provider work. Use constrained local HTML, including views, disclosures, charts and calculations. No browser download. See [GEN-357](https://linear.app/gencberke/issue/GEN-357) and the [chat design](../design/surfaces.md).
+
+## Purpose
+
+An ordinary answer stays ordinary. The agent should use a diagram when relationships are hard to follow, a formula for math, or a small interactive view when changing a value or switching views teaches something. Prefer prose and tables when equally clear. Do not repeat the display in prose. An explicit request for source code stays source code.
+
+## Behavior
+
+The assistant's Markdown is the saved version and the whole-reply copy source. Normal HTML fences are code. A settled assistant answer can show Mermaid, math and a limited HTML fragment in a dedicated `visual` fence. The user can inspect the source and expand a view. Viewing and manipulating a result are local operations. A reader can quote part of a reply into the current draft and edit it before sending. No automatic follow-up, no additional workspace read, and no mutable provider-side record.
+
+### Supported formats
+
+- Use a `mermaid` fence for a relationship or process. Click the diagram to see it at full size. A `math` or `latex` fence contains one display expression. Dollar signs in prose keep their ordinary Markdown meaning.
+- A `visual` fence accepts plain text, small headings, paragraphs, lists, emphasis, code, `details` with `summary`, and top-level `section data-tab="…"` views. Shared content appears above the tabs. Use labeled `input type="range"` controls, `output` for a number and `meter` for a bar. A `data-expr` can combine slider names, decimal numbers, parentheses, unary minus, +, -, *, /, and binary min or max. Undefined results display a dash. For example, when varying pool capacity helps the user understand queue growth, the body of one fence could be
+
+  ```html
+  <label>Connections<input type="range" name="pool" min="1" max="12" value="5"></label>
+  <section data-tab="Capacity">
+    <meter aria-label="Requests per second" max="30" data-expr="pool / 0.4"></meter>
+    <p>Queue growth: <output data-expr="max(0,18-pool/0.4)"></output> requests/s</p>
+  </section>
+  <section data-tab="Assumptions">18 arrivals/s. Each query holds a connection for 400 ms.</section>
+  ```
+
+- Inputs, disclosure state and the selected tab stay local across source inspection and expansion. Reset restores the supplied numbers. Reopening history starts from saved source. The agent never learns changes through the view.
+- In a settled table, copy normalized Markdown with link destinations or CSV with labels and spreadsheet formula protection. In the expanded view, sort by a column, copy the current order or reset it. The inline table stays in the author's order. Expanding uses only cached workspace thumbnails.
+- Select a passage within one completed reply to quote it. Tab, then Enter, or click Quote. Append a Markdown blockquote to the writable draft. Escape dismisses it. Editing an earlier message, a cross-message selection and read-only Sessions do not offer that action.
+
+## Invariants and failures
+
+Never execute model code, follow links or use the network to render a visual. Parse a bounded fragment as data and construct only known elements with application-controlled attributes. Preserve source if a renderer is unavailable, over budget or cannot interpret its input. User messages, file previews, plans and tool logs do not create active visual replies. Preserve the [history and streaming contract](paged-history-contract.md).
+
+Only enhance eligible final replies near the viewport. During streaming, partial history loads and Find reveals, keep the source readable. Cap syntax highlighting at 32,000 characters and keep the block plain if a line exceeds 2,000 characters or the highlighter returns over 3,000 spans. Limit each diagram to 12,000 characters, 160 edges and a 512,000 output budget. Limit formulas to 4,096 characters and disable custom definitions and trusted commands. A visual has at most 16,384 source characters, 384 parsed nodes, 12 levels, 12 sliders and 8 tabs. Each expression allows 240 characters and 64 tokens.
+
+## Library evaluation
+
+The versioned [dependencies](../architecture.md#libraries-for-generic-interface-work) provide maintained parsers and a sanitizer through their public APIs. Update the diagram renderer and SVG filter together and repeat the hostile-input check. Pele's on-demand diagram families and CSS variables fit the webview. DOMPurify strips active SVG elements before insertion, followed by a local-reference check. KaTeX uses native MathML without web fonts. parse5 constructs a detached tree without a DOM or resource fetch. Only the app constructs elements from its allowlist. None owns React state, history or a provider lifetime. In native macOS WebKit the queue example rendered from a saved reply and the script/image example stayed source. Unsupported syntax stays readable. No browser download or document server is required.
+
+The owner approved highlight.js for chat. A cold TypeScript example stopped
+partway through a line with the file viewer's Shiki engine, even at its
+default 500 ms line budget in WebKit. A worker trial duplicated grammar
+assets and produced no colors in the native window. The existing WebAssembly
+alternative was blocked by the webview policy. Keep the policy intact.
+Load highlight.js core and one explicitly selected grammar. Filter spans,
+verify source text equality, and pass only text and known syntax colors to
+React. Unknown languages remain plain code. Keep this dependency and its
+grammar allowlist under the same upgrade checks as the diagram renderer.
+
+The December 22 production comparison used the same clean source layout,
+Vite 8.3.7 and `vite build --manifest` for baseline `9e388964` and the
+GEN-357 changes. Traverse static imports and CSS from `index.html`, count
+each asset once, and gzip each at level 6. Exclude fixtures and dynamic
+imports from startup. These are assets, not latency or memory measurements.
+
+| What loads | Bytes | Gzip bytes |
+| --- | ---: | ---: |
+| Startup before | 1,599,117 | 527,657 |
+| Startup after | 1,611,171 | 532,303 |
+| Added at startup | 12,054 | 4,646 |
+| First highlighted TypeScript fence including the shared sanitizer | 60,788 | 23,894 |
+| Interactive view and HTML parser | 157,578 | 44,138 |
+| Formula and renderer | 259,376 | 76,841 |
+| Diagram entry including the shared sanitizer, before the requested family | 57,378 | 22,854 |
+
+The same sanitizer chunk (29,023 bytes) is reused. highlight.js core and all
+24 supported grammars together add 119,676 deferred bytes. All diagram
+families and their shared modules total 717,004 deferred bytes. The complete
+output grew by 1,270,702 bytes excluding the manifest. The webview reported
+no module resource timings, so use the production graph for byte counts and
+viewport tests for timing of activation.
+
+## Reference
+
+T3 Code at `469edb64a7` (ahead of the historical inventory pin) documents the distinction between visual replies and MCP Apps in `docs/user/html-renders.md`. Its `apps/server/src/mcp/toolkits/html/{tools,handlers}.ts` preview and publish executable documents. `packages/provider-core/src/server/orchestrationInstructions.ts` teaches the agent when to use them. ByteBite uses one message for the owner's restricted subset and avoids a mandatory preview request, browser or asset server. The source toggle, on-demand diagram rendering, table copy and selected-passage comments follow `apps/web/src/components/chat/{MarkdownMermaidCodeBlock,MermaidDiagram,MarkdownTable,AssistantCitationCommentEditor}.tsx`.
+
+## Acceptance
+
+Exercise a streamed reply, re-open the saved result, use a control, copy the original and quote into an existing draft. Verify no new provider turn. Test plain HTML and malformed and hostile fragments, and compare ordinary answer rendering and bundle size.

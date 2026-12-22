@@ -24,6 +24,7 @@ For a change that crosses boundaries, follow links to the owning rules.
 - [Question Requests](question-requests-draft.md)
 - [Message attachments](message-attachments.md)
 - [Turn progress](turn-progress.md)
+- [Visual replies](visual-replies.md)
 - [Slash menu](slash-menu.md)
 - [Idle compaction](idle-compaction.md)
 

@@ -125,6 +125,13 @@ tries again (`onboarding/onboarding:basicsSaveFailed`,
 
 ## Conversation and Requests
 
+[Visual replies](../specs/visual-replies.md) use the conversation width and
+the code inset with its source and copy controls. A diagram opens on click.
+A visual has local inputs and a larger view. Tables stay on the canvas with
+copy and expand actions. Quote appears over selected answer text. The
+`visualReply` and `technicalReply` examples in `chat-markdown.fixture.tsx`
+are provisional for [GEN-357](https://linear.app/gencberke/issue/GEN-357).
+
 The live Turn starts with still, left-aligned text alone, such as “Working for
 12s”. Completion and failure can carry their outcome mark. Show provider
 reasoning as “Thinking”, including the Session view setting. Fold consecutive

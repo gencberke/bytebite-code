@@ -90,6 +90,7 @@ provider lifetime or outcome store.
 | File viewer | Pierre Diffs 1.6.4 `CodeView` (Apache-2.0) | Virtualized, read-only highlighting for complete text. Large files use bounded plain-text windows. Native WebKit scroll and wrap behavior, performance and bundle impact are pending verification. |
 | Resizable panels | [react-resizable-panels](https://react-resizable-panels.vercel.app/), candidate | Only if it removes meaningful maintenance. |
 | Streaming Markdown | react-markdown in use; [Streamdown](https://streamdown.ai/docs) if a named gap remains | Preserve Markdown, file links, copy and design semantics. |
+| [Visual replies](specs/visual-replies.md) | Pele 1.8.0 (MIT), DOMPurify 3.4.17 (Apache-2.0 or MPL-2.0), KaTeX 0.18.10 (MIT), parse5 8.0.1 (MIT), highlight.js 11.13.0 (BSD-3-Clause) | On-demand, renderer-specific modules. Pele loads one diagram family, DOMPurify filters its SVG, KaTeX emits native MathML, parse5 reads inert fragments. React owns the controls. highlight.js loads the named grammar and maps tokens to the existing syntax palette. The file viewer keeps Shiki. See [evaluation](specs/visual-replies.md#library-evaluation). |
 | Component previews and pattern checks | React Cosmos and the UI SDK test helper, development only | See [UI tooling](workflows/ui-tooling.md). Radix remains the runtime. |
 
 Record each evaluation where the decision lands (this table, and

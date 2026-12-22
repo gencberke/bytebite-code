@@ -17,7 +17,7 @@ The system exists so that the next screen already looks like the rest without an
 
 ## Identity
 
-Monochrome and quiet. Neutral grays carry the chrome; color is reserved for state (focus ring, destructive, agent status, diff) and for the syntax of code in the file viewer. The app frames a conversation and the work an agent does, so its own chrome should recede. When in doubt:
+Monochrome and quiet. Neutral grays carry the chrome; color is reserved for state (focus ring, destructive, agent status, diff) and for code syntax and diagram series in content. The app frames a conversation and the work an agent does, so its own chrome should recede. When in doubt:
 
 - Reach for a step of tone before a line, and `muted` / `accent` before color.
 - Reach for a CSS variable before a hex value.
@@ -77,7 +77,7 @@ Tokens pair a surface with a foreground that meets contrast on it; use them toge
 | `agent-working`, `agent-question`  | Agent run state: working, waiting on the user                                                            | Generic warning or emphasis            |
 | `status-success`, `status-warning` | Result and needs-attention states                                                                        | Decoration                             |
 | `git-decoration-*`, `diff-*`       | Git status and diff lines                                                                                | Any other state                        |
-| `syntax-*`                         | Keywords, types, functions, strings, numbers and constants in the file viewer (`FileCodeView`); each keeps 4.5:1 on the editor surface and a highlighted line | Chrome, state, the transcript's tool icons |
+| `syntax-*`                         | Keywords, types, functions, strings, numbers and constants in the file viewer and reply code, plus diagram series. Each keeps 4.5:1 on the editor surface and a highlighted line | Chrome, state, the transcript's tool icons |
 | `chart-1` … `chart-4`              | Chart series and legends (the Usage page): steps of the text color, strongest first                      | State, surfaces, text                  |
 
 List rows: idle transparent, hover `bg-accent`, the persistent current row is `bg-accent` plus `data-current="true"`. Never invent a "selected" color. `RowButton` carries these states ([Controls](#controls)).

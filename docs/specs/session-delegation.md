@@ -1802,7 +1802,10 @@ live). Codex 0.178 shows a shortened first line for a deferred server.
 Keep the checklist request and essential role information within its first
 247 characters. Both roles also receive the [workspace image
 syntax](workspace-files.md#images-in-conversation-replies) in this prefix
-so they can show a local image in a reply.
+so they can show a local image in a reply. The main agent also learns to
+prefer plain answers and use [visual replies](visual-replies.md) when they
+clarify a relationship or calculation. The format guidance is part of the
+introduction only, with no new tool or per-Turn instruction.
 
 Antigravity ignores server instructions, so its adapter
 sends the same text, carried

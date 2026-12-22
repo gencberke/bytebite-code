@@ -2002,3 +2002,17 @@ Settings controls automatic Dashboard refresh and its interval. Offer 5, 10,
 20 or 30 minutes, 1, 3 or 5 hours and daily. When the owner explicitly chooses
 a target Session and asks to write and send, the model may generate and
 deliver one message without further confirmation. See [Dashboard](specs/dashboard.md).
+
+## D-91: Keep explanatory visuals local to the reply
+
+Status: accepted
+
+2026-12-22 · Owner, [GEN-357](https://linear.app/gencberke/issue/GEN-357).
+The owner chose limited local HTML interactions, disclosures, tabs, charts
+and safe calculations. Avoid a browser download. Load diagram and formula
+dependencies on demand and measure them. Use rich presentation only when
+it makes the answer easier to understand. The [reply contract](specs/visual-replies.md)
+records the format, boundaries and asset cost. The owner also approved lazy
+highlight.js after the native syntax trial and made the [conversation quality
+principles](product.md#everyday-conversation-quality) a standing standard.
+Visual acceptance is separate.

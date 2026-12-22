@@ -122,6 +122,7 @@ export const HistoryMessage = memo(function HistoryMessage({
                 message={{ text, timeLabel: finalControls ? time(item.createdAtMs) : '' }}
                 streaming={active && !item.completed}
                 holdText={!ready}
+                enhance={finalControls && ready && !reveal}
                 showControls={finalControls && ready}
               />
             )

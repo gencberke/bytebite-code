@@ -8,6 +8,7 @@ type AssistantMessageProps = {
   message: AssistantMessageView
   /** Copy and time appear only under the last reply of a settled turn. */
   showControls?: boolean
+  enhance?: boolean
   /** The reply is still arriving: reveal it at a steady pace. */
   streaming?: boolean
   /** Keep the words already revealed while a replacement is still unavailable. */
@@ -25,6 +26,7 @@ type AssistantMessageProps = {
 export function AssistantMessage({
   message,
   showControls,
+  enhance = true,
   streaming = false,
   holdText = false,
   actions,
@@ -34,12 +36,14 @@ export function AssistantMessage({
   return (
     <div
       data-slot="assistant-message"
+      data-quotable={(showControls && !inherited && !streaming) || undefined}
       data-reply-pacing={text !== message.text || undefined}
       className="group/reply flex flex-col gap-1"
     >
       <ChatMarkdown
         text={text}
         workspaceImages
+        enhance={enhance && !holdText && !inherited}
         streaming={streaming}
         coveredSource={coveredSource}
         className="text-reading text-chat-foreground"

@@ -1131,6 +1131,11 @@ async fn a_parent_and_its_child_are_each_introduced_to_their_role() {
         assert!(text.contains("![alt](path.png)"), "{text}");
     }
     assert!(visible[0].contains("`capabilities`") && visible[0].contains("[ByteBite Code]"));
+    assert!(
+        visible[0].contains("visual fences only if clearer"),
+        "{visible:?}"
+    );
+    assert!(told[0].contains("data-expr") && !told[1].contains("data-expr"));
     assert!(visible[1].contains("`send_message`") && visible[1].contains("session_id \"parent\""));
     let launched: Vec<String> = fixture
         .script

@@ -36,6 +36,10 @@ import {
   type PreparedMarkdownBlock
 } from './markdown-blocks'
 
+// Context also reaches the pre-parsed terminal tail and sections prepared under Settings.
+// Only the few components with a richer settled state subscribe to this change.
+const RichReply = createContext(false)
+
 // Headings and tables keep the size and line of the text around them (STYLEGUIDE, Chat surface):
 // weight and spacing set a heading apart, not size.
 // ui-check-ignore font-weight: an author's Markdown emphasis
@@ -76,19 +80,21 @@ export const markdownDocumentComponents: Components = {
   blockquote: ({ node: _node, ...props }) => (
     <blockquote className="my-2 border-l-2 pl-3 text-chat-foreground-faint" {...props} />
   ),
-  table: ({ node: _node, ...props }) => <CanvasTable {...props} />,
+  table: ({ node, ...props }) => <CanvasTable node={node} enhance={useContext(RichReply)} {...props} />,
   th: ({ node: _node, ...props }) => <CanvasTableHeaderCell {...props} />,
   td: ({ node: _node, ...props }) => <CanvasTableCell {...props} />,
   pre: ({ children }) => <>{children}</>,
   code: ({ node: _node, className, children, ...props }: ComponentProps<'code'> & { node?: unknown }) => {
+    const enhance = useContext(RichReply)
+    const insideLink = useContext(InsideLink)
     const language = /language-(\S+)/.exec(className ?? '')?.[1]
     const text = String(children ?? '')
     // Fenced blocks end with a newline or carry a language; inline code does neither.
     if (language || text.endsWith('\n')) {
-      return <ChatCodeBlock code={text.replace(/\n$/, '')} language={language} />
+      return <ChatCodeBlock code={text.replace(/\n$/, '')} language={language} enhance={enhance} />
     }
     // Inside a file link already, so no button nests in another.
-    const reference = useContext(InsideLink) ? undefined : parsePathWithLine(text)
+    const reference = insideLink ? undefined : parsePathWithLine(text)
     const code = (
       <code
         className="rounded-xs bg-chat-inline-code-surface px-1 py-px font-mono text-chat-code text-chat-code-foreground"
@@ -146,6 +152,7 @@ function FileLink({ reference, children }: { reference: FileReference; children:
 type ChatMarkdownProps = {
   text: string
   className?: string
+  enhance?: boolean
   workspaceImages?: boolean
   /** The reply is still arriving: render it block by block, so each update parses only what can change. */
   streaming?: boolean
@@ -381,6 +388,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
   className,
   streaming,
   coveredSource,
+  enhance = false,
   workspaceImages
 }: ChatMarkdownProps) {
   const imageSource = useContext(ChatImageContext)
@@ -388,13 +396,15 @@ export const ChatMarkdown = memo(function ChatMarkdown({
   if (streaming) streamed.current = true
   return (
     <ChatImageContext.Provider value={workspaceImages ? imageSource : undefined}>
-      {streamed.current ? (
-        <div data-slot="chat-markdown" className={cn('min-w-0 break-words', className)}>
-          <StreamedMarkdown text={text} streaming={streaming} coveredSource={coveredSource} />
-        </div>
-      ) : (
-        <ChatMarkdownDocument text={text} className={className} />
-      )}
+      <RichReply.Provider value={enhance && !streaming}>
+        {streamed.current ? (
+          <div data-slot="chat-markdown" className={cn('min-w-0 break-words', className)}>
+            <StreamedMarkdown text={text} streaming={streaming} coveredSource={coveredSource} />
+          </div>
+        ) : (
+          <ChatMarkdownDocument text={text} className={className} />
+        )}
+      </RichReply.Provider>
     </ChatImageContext.Provider>
   )
 })
