@@ -166,16 +166,11 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
     }
     if (!this.activeSessions.has(sessionId)) return
     const live = session.state.tasks.filter((task) => task.state.kind !== 'ended')
-    const commands = live.filter((task) => task.kind !== 'agent').map((task) => task.shortLabel || task.label)
+    const hasCommand = live.some((task) => task.kind !== 'agent')
     const hasAgent = live.some((task) => task.kind === 'agent')
     const previous = this.activeSessions.get(sessionId)
-    if (
-      previous?.hasAgent === hasAgent &&
-      previous.commands.length === commands.length &&
-      commands.every((label, i) => label === previous.commands[i])
-    )
-      return
-    this.activeSessions = new Map(this.activeSessions).set(sessionId, { hasAgent, commands })
+    if (previous?.hasAgent === hasAgent && previous.hasCommand === hasCommand) return
+    this.activeSessions = new Map(this.activeSessions).set(sessionId, { hasAgent, hasCommand })
   }
 
   snapshot(value: Snapshot) {
@@ -219,7 +214,7 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
     if (this.activeSessions.has(sessionId) === present) return false
     const next = new Map(this.activeSessions)
     // Keep live work visible until its headers identify the agent or commands.
-    if (present) next.set(sessionId, { hasAgent: true, commands: [] })
+    if (present) next.set(sessionId, { hasAgent: true, hasCommand: false })
     else next.delete(sessionId)
     this.activeSessions = next
     if (present) {

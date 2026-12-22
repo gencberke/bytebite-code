@@ -170,11 +170,11 @@ test('an unopened Session separates its preview from a running agent and follows
   reply(10, [task('server', { kind: 'command', label: 'serve' }), task('child', { kind: 'agent' })])
   await setImmediate()
   const activity = () => source.backgroundTaskSessions().get('a')
-  assert.deepEqual(activity(), { hasAgent: true, commands: ['serve'] })
+  assert.deepEqual(activity(), { hasAgent: true, hasCommand: true })
   change(11, task('child', { kind: 'agent', state: ended }))
-  assert.deepEqual(activity(), { hasAgent: false, commands: ['serve'] })
+  assert.deepEqual(activity(), { hasAgent: false, hasCommand: true })
   change(12, task('server', { state: ended }))
-  assert.deepEqual(activity()?.commands, [])
+  assert.deepEqual(activity(), { hasAgent: false, hasCommand: false })
 })
 
 test('a fresh snapshot reloads a selected roster and close fences pending reads', async () => {

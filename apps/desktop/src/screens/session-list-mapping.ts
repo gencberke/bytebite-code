@@ -38,6 +38,8 @@ function sessionState(session: SessionSummary, backgroundActivity?: BackgroundAc
   if (status === 'failed') return 'failed'
   // A delegated child runs in its own Session, so its parent shows it as background work (GEN-69).
   if (backgroundActivity?.hasAgent || session.runningDelegatedTasks) return 'background'
+  // A queued follow-up still has work to do. A preview left open on its own does not.
+  if (backgroundActivity?.hasCommand && session.queue.entries.length > 0) return 'background'
   // Removing its provider was the user's choice, not a fault: the composer says why it cannot continue (GEN-352).
   const unavailable = session.continuationUnavailableReason
   if (unavailable && !providerRemovedReasons.includes(unavailable)) return 'error'
@@ -47,7 +49,7 @@ function sessionState(session: SessionSummary, backgroundActivity?: BackgroundAc
 export function sessionRow(
   session: SessionSummary,
   backgroundActivity?: BackgroundActivity
-): Omit<SessionRowView, 'project' | 'timeLabel'> & { lastActivityAtMs: number } {
+): Omit<SessionRowView, 'project' | 'timeLabel'> & { lastActivityAtMs: number; hasBackgroundTask: boolean } {
   const state = sessionState(session, backgroundActivity)
   return {
     title: session.title,
@@ -55,7 +57,7 @@ export function sessionRow(
     state,
     lastActivityAtMs: session.lastActivityAtMs,
     preview: session.latestTurnPreview ?? undefined,
-    backgroundCommands: backgroundActivity?.commands,
+    hasBackgroundTask: !!backgroundActivity?.hasCommand,
     childCount: 0,
     provider: providerMark(session.provider)
   }
@@ -198,12 +200,15 @@ export function sessionTabs(
     if (id === draftTab) return { id, title: draftTabTitle, draft: true }
     const session = rows.get(id) ?? (archived?.id === id ? archived : undefined)
     if (!session) return { id, title: unknownSessionTabTitle }
-    const { state, unread, lastActivityAtMs } = sessionRow(session, sidebar.backgroundTaskSessions?.get(id))
+    const { state, unread, lastActivityAtMs, hasBackgroundTask } = sessionRow(
+      session,
+      sidebar.backgroundTaskSessions?.get(id)
+    )
     return {
       id,
       title: session.title,
       provider: providerMark(session.provider),
-      activity: { state, unread, lastActivityAtMs, readAtMs: sidebar.readAtMs?.[id] }
+      activity: { state, unread, lastActivityAtMs, hasBackgroundTask, readAtMs: sidebar.readAtMs?.[id] }
     }
   })
   return { tabs, rows }

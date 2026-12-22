@@ -1,4 +1,4 @@
-import { ArrowCurvedRightIcon, TerminalIcon } from '@/components/ui/icons'
+import { ArrowCurvedRightIcon } from '@/components/ui/icons'
 import type { KeyboardEvent, MouseEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { ProviderMark } from './provider-mark'
@@ -35,28 +35,8 @@ export function ChildSessionsToggle({ count, expanded, onToggle }: ChildSessions
   )
 }
 
-export function commandDescription(commands?: readonly string[]) {
-  return commands?.length
-    ? `${commands.length} background command${commands.length === 1 ? '' : 's'} running`
-    : undefined
-}
-
-export function BackgroundCommands({ commands }: { commands?: readonly string[] }) {
-  if (!commands?.length) return null
-  return (
-    <span
-      data-slot="background-commands"
-      title={commands.join('\n')}
-      className="inline-flex shrink-0 items-center gap-0.5 text-xs tabular-nums text-sidebar-secondary-foreground"
-    >
-      <TerminalIcon aria-hidden="true" className="size-3.5" />
-      {commands.length}
-    </span>
-  )
-}
-
 type SessionMetaLineProps = {
-  session: Pick<SessionRowView, 'childCount' | 'backgroundCommands' | 'preview' | 'provider'>
+  session: Pick<SessionRowView, 'childCount' | 'preview' | 'provider'>
   childrenExpanded?: boolean
   onToggleChildren?: () => void
 }
@@ -74,7 +54,6 @@ export function SessionMetaLine({ session, childrenExpanded, onToggleChildren }:
         {childCount > 0 && (
           <ChildSessionsToggle count={childCount} expanded={childrenExpanded} onToggle={onToggleChildren} />
         )}
-        <BackgroundCommands commands={session.backgroundCommands} />
         <ProviderMark provider={provider} />
       </span>
     </div>

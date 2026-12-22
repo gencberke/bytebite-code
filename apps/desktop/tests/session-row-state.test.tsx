@@ -167,6 +167,7 @@ test('a tab shows its Session state as the sidebar row does, and a read Done dro
     const sessions = [
       sessionSummary('working', { latestTurnStatus: 'working', lastActivityAtMs: finishedAt }),
       sessionSummary('tasks', { lastActivityAtMs: finishedAt - 60_000 }),
+      sessionSummary('preview', { lastActivityAtMs: finishedAt }),
       sessionSummary('asking', { pendingRequests: 1, pendingQuestions: 1, lastActivityAtMs: finishedAt }),
       sessionSummary('read', { lastActivityAtMs: finishedAt - 60_000 }),
       sessionSummary('unread', { unread: true, lastActivityAtMs: finishedAt - 60_000 })
@@ -176,7 +177,13 @@ test('a tab shows its Session state as the sidebar row does, and a read Done dro
       sessions.map((session) => session.id),
       sessions,
       undefined,
-      { backgroundTaskSessions: new Map([['tasks', { hasAgent: true, commands: [] }]]), readAtMs: { read: finishedAt } }
+      {
+        backgroundTaskSessions: new Map([
+          ['tasks', { hasAgent: true, hasCommand: false }],
+          ['preview', { hasAgent: false, hasCommand: true }]
+        ]),
+        readAtMs: { read: finishedAt }
+      }
     )
     const container = document.getElementById('root')!
     const root = createRoot(container)
@@ -203,8 +210,10 @@ test('a tab shows its Session state as the sidebar row does, and a read Done dro
       assert.equal(mark('asking'), 'Needs answer')
       assert.equal(mark('read'), 'Done', 'the current tab keeps its Done mark for a while after it was read')
       assert.equal(mark('unread'), 'Done')
+      assert.equal(mark('preview'), 'Done')
 
       await React.act(async () => t.mock.timers.tick(30_000))
+      assert.equal(mark('preview'), 'Background tasks running')
       assert.equal(mark('read'), undefined, 'a read Done drops its mark 30 seconds after it was read')
       assert.equal(mark('unread'), 'Done', 'an unread Done keeps its mark')
       assert.equal(mark('working'), 'Working')
@@ -295,7 +304,7 @@ test('a held queue with messages shows Queue paused on the row and the tab, read
         lastActivityAtMs: finishedAt
       })
     ]
-    const background = new Map([['tasks', { hasAgent: true, commands: [] }]])
+    const background = new Map([['tasks', { hasAgent: true, hasCommand: false }]])
     const container = document.getElementById('root')!
     const root = createRoot(container)
     const render = (queue: SessionSummary['queue']) => {

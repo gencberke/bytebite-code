@@ -6,7 +6,7 @@ import { ProjectIcon } from './project-icon'
 import { SessionAge, useShownState, type SessionActivity } from './session-activity-time'
 import { sessionStateLabel, type BranchView, type ProjectView, type SessionRowView } from './session-list-view'
 import { activityLabels } from './session-list-wording'
-import { commandDescription, SessionMetaLine } from './session-meta-line'
+import { SessionMetaLine } from './session-meta-line'
 import { SessionStateIcon } from './session-state-icon'
 import { SessionSurface } from './session-surface'
 import { SessionTitleEditor } from './session-title-editor'
@@ -56,7 +56,6 @@ export function SessionCard({
       label={session.title}
       description={[
         state === 'idle' ? undefined : sessionStateLabel[state],
-        commandDescription(session.backgroundCommands),
         session.project?.name ?? activityLabels.withoutProject,
         session.branch?.kind === 'worktree' ? `Worktree ${session.branch.name}` : undefined
       ]

@@ -7,7 +7,7 @@ import { SessionRow } from './session-row'
 const devServer = {
   ...sessions.literature,
   state: 'done' as const,
-  backgroundCommands: ['npm run dev'],
+  hasBackgroundTask: true,
   title: 'Composer load check',
   timeLabel: '3m',
   preview: 'The dev server is running at http://127.0.0.1:5179/ and the composer loads.'
@@ -31,7 +31,7 @@ export const current = defineFixture({
   render: () => (
     <SidebarFrame>
       <SessionRow session={sessions.flakyTest} />
-      <SessionRow session={devServer} current />
+      <SessionRow session={{ ...devServer, state: 'idle' }} current />
       <SessionRow session={sessions.engineIpc} />
     </SidebarFrame>
   )
@@ -41,6 +41,14 @@ export const completedPreview = defineFixture({
   render: () => (
     <SidebarFrame>
       <SessionCard session={{ ...devServer, unread: true }} />
+    </SidebarFrame>
+  )
+})
+
+export const readPreview = defineFixture({
+  render: () => (
+    <SidebarFrame>
+      <SessionCard session={{ ...devServer, state: 'idle' }} />
     </SidebarFrame>
   )
 })

@@ -25,9 +25,9 @@ export async function backgroundTasksUi(app, capture) {
   assert.equal(await details.getText(), '2')
 
   const { session } = await app.identity()
-  const commands = browser.$(`[data-session-row-id="${session}"] [data-slot="background-commands"]`)
-  await commands.waitForDisplayed()
-  assert.equal(await commands.getText(), '2')
+  const rowState = browser.$(`[data-session-row-id="${session}"] [data-slot="session-state-icon"]`)
+  await rowState.$('[data-slot="working-ring"]').waitForDisplayed()
+  assert.match(await rowState.getProperty('textContent'), /Background tasks running/)
 
   await details.click()
   const popup = browser.$(inspector)
@@ -142,8 +142,24 @@ export async function backgroundTasksUi(app, capture) {
   await finished.waitForDisplayed()
   assert.match(await finished.getText(), /job-1\s*exit 0/)
   await capture('background-task-in-work')
+  const preview = (await app.identity()).session
+  const toggle = browser.$('button[aria-label="Activity view"]')
+  if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click()
+  const recentMark = () =>
+    browser.$(
+      `[data-slot="session-section"][aria-label="Recent"] [data-session-row-id="${preview}"] [data-slot="session-state-icon"]`
+    )
+  await recentMark().waitForExist()
+  assert.equal(await recentMark().getProperty('textContent'), 'Done')
+  await capture('preview-done')
+  await browser.waitUntil(async () => (await recentMark().getProperty('textContent')) === 'Background tasks running', {
+    timeout: 40000,
+    interval: 500,
+    timeoutMsg: 'the read completion in Recent gives way to its still-running command'
+  })
+  await capture('preview-background')
   app.result.assertions.push(
-    'A command that finished during its Turn folds into the work with its exit code. Its running sibling stays above the composer.'
+    'A command that finished during its Turn folds into the work with its exit code. Its running sibling stays above the composer. In Recent the read Done mark gives way to the background ring.'
   )
 }
 

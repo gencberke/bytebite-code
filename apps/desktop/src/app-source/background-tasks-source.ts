@@ -11,7 +11,7 @@ export type BackgroundTaskOutputState = BackgroundTaskOutput & {
   error?: string
 }
 
-export type BackgroundActivity = { hasAgent: boolean; commands: readonly string[] }
+export type BackgroundActivity = { hasAgent: boolean; hasCommand: boolean }
 export type BackgroundSessions = ReadonlyMap<string, BackgroundActivity>
 
 export interface BackgroundTasksSource {

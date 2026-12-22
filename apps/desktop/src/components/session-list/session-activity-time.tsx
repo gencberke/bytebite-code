@@ -8,7 +8,10 @@ import type { SessionState } from './session-list-view'
  * Session read (`readAtMs`, its unread mark cleared); a fixture gives a label and no clock, and its
  * state shows as given.
  */
-export type SessionActivity = { timeLabel: string } | { lastActivityAtMs: number; readAtMs?: number }
+export type SessionActivity = ({ timeLabel: string } | { lastActivityAtMs: number; readAtMs?: number }) & {
+  /** Restore the grey ring when no Turn or attention mark is visible. This never changes the Activity group. */
+  hasBackgroundTask?: boolean
+}
 
 const unsubscribed = () => () => {}
 
@@ -31,7 +34,7 @@ export const readMarkMs = 30_000
 
 /**
  * The state a row or card shows, as its icon alone. Done and Failed show while the Session is
- * unread and fade to idle 30 seconds after it was read (or finished, if it finished while read),
+ * unread and give way to the background ring or idle 30 seconds after it was read (or finished, if it finished while read),
  * so a mark is news, after T3 Code's unseen completion and failure. A Session still waiting on
  * the user keeps its mark however often it is opened.
  */
@@ -44,7 +47,8 @@ export function useShownState(session: { state: SessionState; unread: boolean } 
   // Only a read mark that has not faded yet waits on the clock for the second that fades it.
   const fading = until !== undefined && clock.now() < until
   const fresh = useTickValue((now) => now < (until ?? now), fading)
-  return until === undefined || (fading && fresh) ? session.state : 'idle'
+  const shown = until === undefined || (fading && fresh) ? session.state : 'idle'
+  return shown === 'idle' && session.hasBackgroundTask ? 'background' : shown
 }
 
 /** Only a visible age subscribes. Read marks use the independent, faster clock above. */

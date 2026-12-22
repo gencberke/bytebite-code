@@ -57,14 +57,16 @@ const sessions = [
   session('old', { lastActivityAtMs: at(12, 31, 18, 0, 2025) })
 ]
 const background = new Map([
-  ['bg', { hasAgent: false, commands: ['npm run dev'] }],
-  ['run', { hasAgent: false, commands: ['watch'] }]
+  ['bg', { hasAgent: false, hasCommand: true }],
+  ['run', { hasAgent: false, hasCommand: true }]
 ])
 
 type ShownProps = {
   view?: 'projects' | 'activity'
   order?: 'attention' | 'last-activity'
   rows?: SessionSummary[]
+  readAtMs?: Record<string, number>
+  background?: typeof background
   selected?: string
   renaming?: string
   checkouts?: ReadonlyMap<string, WorkspaceCheckout>
@@ -147,7 +149,8 @@ async function withSidebar(
               <SessionSidebar
                 projects={projects}
                 sessions={current.rows ?? sessions}
-                backgroundTaskSessions={background}
+                backgroundTaskSessions={current.background ?? background}
+                readAtMs={current.readAtMs}
                 selected={'selected' in current ? current.selected : 'loose'}
                 renaming={current.renaming}
                 view={current.view}
@@ -240,8 +243,7 @@ test('Attention puts errors, then approvals, then questions in Needs you, runnin
     const cardText = (id: string) => container.querySelector(`[data-session-row-id="${id}"]`)!.textContent!
     assert.doesNotMatch(cardText('run'), /10m/, 'a working card shows its state without an age, as its row does')
     assert.match(cardText('bg'), /20m/)
-    assert.match(card('bg').getAttribute('aria-description')!, /1 background command running/)
-    assert.equal(card('bg').querySelector('[data-slot="background-commands"]')?.getAttribute('title'), 'npm run dev')
+    assert.equal(card('bg').getAttribute('aria-description'), 'Background tasks running, app')
     assert.match(cardText('loose'), /1h/, 'a settled card dates its last activity')
     for (const id of ['approve', 'question']) {
       assert.equal(card(id).querySelector('[data-slot="activity-age"]'), null)
@@ -276,6 +278,25 @@ test('Attention puts errors, then approvals, then questions in Needs you, runnin
       ['Working', 'Recent'],
       'an empty section disappears'
     )
+  })
+})
+
+test('a preview stays in Recent as Done gives way to the background ring 30 seconds after reading', async () => {
+  await withSidebar(async ({ show, sections, card, tick }) => {
+    const preview = session('bg', { lastActivityAtMs: now, unread: true })
+    const mark = () => card('bg').querySelector('[data-slot="session-state-icon"]')?.textContent
+    await show({ view: 'activity', order: 'attention', rows: [preview] })
+    await tick(now + 60_000)
+    assert.equal(mark(), 'Done', 'unread completion does not expire')
+    assert.deepEqual(sections(), [['Recent', ['bg']]])
+    await show({ rows: [{ ...preview, unread: false }], readAtMs: { bg: now + 60_000 } })
+    await tick(now + 89_999)
+    assert.equal(mark(), 'Done')
+    await tick(now + 90_000)
+    assert.equal(mark(), 'Background tasks running')
+    assert.deepEqual(sections(), [['Recent', ['bg']]])
+    await show({ background: new Map() })
+    assert.equal(mark(), undefined, 'ending the preview clears the ring')
   })
 })
 

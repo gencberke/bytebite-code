@@ -137,7 +137,7 @@ test('the selected Session shows, opens, stops and follows background tasks thro
   })
   engine.addSession('folder', { summary: { workspace: '/projects/folder' } })
   const stateFor = (patch: Partial<typeof server>, hasAgent = false) =>
-    sessionRow({ ...server, ...patch }, { hasAgent, commands: ['npm run dev'] }).state
+    sessionRow({ ...server, ...patch }, { hasAgent, hasCommand: true }).state
   assert.equal(stateFor({ latestTurnStatus: 'working' }), 'working')
   assert.equal(stateFor({ latestTurnStatus: 'stopping' }), 'working')
   assert.equal(stateFor({ latestTurnStatus: 'failed' }), 'failed')
@@ -288,8 +288,11 @@ test('the selected Session shows, opens, stops and follows background tasks thro
   assert.equal(activeRow.closest('[data-slot="turn-work"]'), null)
   assert.match(activeRow.textContent!, /running\s*\d+s/)
   const sidebarRow = ui.container.querySelector('[data-session-row-id="server"]')!
-  assert.equal(sidebarRow.getAttribute('data-session-state'), 'completed')
-  assert.equal(sidebarRow.querySelector('[data-slot="background-commands"]')?.getAttribute('title'), 'npm run dev')
+  assert.equal(
+    sidebarRow.querySelector('[data-slot="session-state-icon"]')?.textContent,
+    'Background tasks running',
+    'the next message still waits for the task, so the Session keeps its ring'
+  )
   assert.match(ui.container.textContent!, /Waiting for background tasks/)
   // The hold names the task that pins the runtime, in plain words (provider-runtime-lifetime spec).
   assert.match(ui.container.textContent!, /"npm run dev" is still running\. This sends when it ends\./)

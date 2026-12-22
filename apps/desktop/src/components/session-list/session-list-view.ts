@@ -57,7 +57,6 @@ export type SessionRowView = {
   timeLabel: string
   project: ProjectView
   branch?: BranchView
-  backgroundCommands?: readonly string[]
   childCount: number
   provider: ProviderView
   /** Why the session needs the user, or its latest reply: the start of an activity card's last line. */
