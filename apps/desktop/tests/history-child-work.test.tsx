@@ -310,6 +310,7 @@ test('a subagent is one line in its Turn and opens its own work in the Subagents
   assert.ok(group, 'children launched together share one header')
   assert.match(group.textContent!, /2 subagents/)
   assert.match(group.textContent!, /1 awaiting approval/, 'a child with a pending Request waits')
+  assert.match(row('ping').textContent!, /Explore/, 'a reported role still identifies the child')
   assert.match(row('ping').textContent!, /awaiting approval/)
   assert.ok(row('ping').textContent!.includes(`Checking main.rs ${'a'.repeat(222)}😀…`))
   assert.match(row('pong').textContent!, /failed/)
@@ -513,6 +514,7 @@ test("a child's progress renders its own line, not settled Turns or the closed p
     })
   }
   const line = ui.container.querySelector('[data-slot="child-work-row"][data-child-id="bg"]')!
+  assert.doesNotMatch(line.textContent!, /Subagent/, 'a standalone row needs no generic label')
   assert.match(line.textContent!, /Reading b\.rs/, "the child's line shows its progress")
   const named = (name: string) => renders.filter((entry) => entry.name === name)
   assert.deepEqual(

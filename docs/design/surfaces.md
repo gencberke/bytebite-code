@@ -165,17 +165,22 @@ A provider's own subagent is one row in the parent's Turn where it was
 launched, as delivered under [GEN-68](https://linear.app/gencberke/issue/GEN-68)
 and [GEN-308](https://linear.app/gencberke/issue/GEN-308)
 ([spec](../specs/provider-subagents.md)): its provider's mark with a state
-badge, its kind, title and time above its state and latest work. It never opens in place:
-it opens the side panel's single Subagents tab on its detail (brief, work,
-result, what its provider does not report; no Stop of its own, as in the
-providers' apps), with Back to the
+badge, its reported role and title, and its state and elapsed time on the right.
+Selecting the row opens the detail in the side panel's single Subagents tab.
+It includes the brief, outcome, activity and what the provider cannot report.
+The parent controls Stop. Back returns to the
 `Active · N` / `Done · N` list. The two-line list design under
 [GEN-319](https://linear.app/gencberke/issue/GEN-319) gives each group its
-own inset. Each row in chat and in the list pairs the agent title with elapsed time, then its state
-with the last completed public message, the labeled brief before it speaks,
-or the settled outcome. The pinned detail title wraps above a muted model ·
-effort line, followed by state, time and optional Open Session. Missing fields
-are named in the tooltip. When neither is available the line reads "Not reported".
+own inset. Chat reserves the second line for the last completed public message,
+the labeled brief before it speaks, or the settled outcome. The panel list
+keeps its state beside the preview and elapsed time beside the title.
+The pinned detail title wraps above a muted model ·
+effort line. State and time sit at the top right, with a text-only
+`Open session` action below for delegated children. It underlines on hover
+and retains the keyboard focus ring. Missing fields are named in the tooltip.
+When neither is available the line reads "Not reported". The brief uses an
+inset. A reported result or failure appears in reading text before Activity
+so the answer stays near the assignment even with a long tool history.
 Children launched together share one header
 with their counts and a stack of their marks, up to five; subagent lines
 stand a step taller than transcript lines; a child that outlives its Turn stays in view under the

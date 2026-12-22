@@ -14,7 +14,7 @@ export type ChildWorkView = {
   id: string
   /** The provider's name for it: "Ping", "Find where the reader handles errors". */
   title: string
-  /** The provider's kind for it when reported ("Explore"); the entry says "Subagent" otherwise. */
+  /** The provider's role, such as "Explore". Omitted on chat rows when unreported. */
   role?: string
   /** A delegated task's child (GEN-69): its title alone names it, with no kind before it. */
   delegated?: boolean

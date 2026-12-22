@@ -1113,11 +1113,12 @@ open:
   with no kind and no role before it (owner, 2026-12-07: "No need to write
   Task"); so has the end line that opens a delivery Turn, which truncates a
   long title and keeps how the child ended in sight. A provider's own
-  subagent keeps its kind. Chat and list rows share a second line with
-  the state and latest completed assistant message or outcome. The live
+  subagent keeps its reported role. Chat puts the state beside the clock
+  so the latest completed assistant message or outcome has its own line.
+  The panel list keeps the state beside that preview. The live
   preview falls back to the labeled brief. Tool activity remains available
-  to the parent agent through `task_status`. Open Session sits
-  below the detail title so it can wrap at narrow panel widths.
+  to the parent agent through `task_status`. Open session sits below the
+  state and elapsed time on the right. The title wraps independently.
 - **Model and effort.** The pinned detail header uses the child provider's
   model label and its starting effort. The tooltip identifies missing fields.
 - **After the parent's Turn** a running child stays below the folded Turn

@@ -84,7 +84,7 @@ function ChildWorkStateText({ child }: { child: ChildWorkView }) {
       data-slot="child-work-state"
       data-state={visual}
       className={cn(
-        'shrink-0',
+        'max-w-full shrink-0',
         visual === 'waiting' && !child.stop && 'text-agent-question-text pulse-once',
         visual === 'failed' && 'text-destructive'
       )}
@@ -109,7 +109,12 @@ export function ChildWorkMeta({
   className?: string
 }) {
   return (
-    <span className={cn('flex shrink-0 items-center gap-2 text-xs tabular-nums', className)}>
+    <span
+      className={cn(
+        'flex max-w-1/2 shrink-0 flex-wrap items-center justify-end gap-x-2 text-right text-xs tabular-nums',
+        className
+      )}
+    >
       <ChildWorkStateText child={child} />
       {childWorkShowsElapsed(child.state) && (elapsed ?? child.elapsedLabel) ? (
         <span>{elapsed ?? child.elapsedLabel}</span>
@@ -118,51 +123,63 @@ export function ChildWorkMeta({
   )
 }
 
-/** Keep the title and clock clear of the work preview, including in narrow chat columns. */
+/** The panel list keeps the state beside its preview. Chat reserves that line for the message. */
 export function ChildWorkSummary({
   child,
   elapsed: clock,
-  chat = false,
-  inGroup = false
+  chat = false
 }: {
   child: ChildWorkView
   elapsed?: ReactNode
   chat?: boolean
-  inGroup?: boolean
 }) {
-  const kind = chat && (!inGroup || child.role) ? childWorkKind(child) : undefined
+  const role = chat ? childWorkKind(child) : undefined
   const preview = childWorkPreview(child)
   const elapsed = childWorkShowsElapsed(child.state) && (clock ?? child.elapsedLabel)
   return (
     <span className="flex min-w-0 flex-1 flex-col gap-1">
       <span className="flex min-w-0 items-center gap-2">
-        {kind ? <span className="max-w-1/3 truncate">{kind}</span> : null}
-        <span
-          className={cn(
-            'min-w-0 flex-1 truncate',
-            chat ? 'text-chat-foreground' : 'text-row font-medium text-foreground'
-          )}
-        >
-          {child.title}
+        <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+          {role ? (
+            <span className="max-w-1/3 truncate" title={role}>
+              {role}
+            </span>
+          ) : null}
+          <span
+            title={child.title}
+            className={cn('truncate font-medium', chat ? 'text-chat-foreground' : 'text-row text-foreground')}
+          >
+            {child.title}
+          </span>
         </span>
-        {elapsed ? <span className="shrink-0 text-xs tabular-nums">{elapsed}</span> : null}
-      </span>
-      <span className="flex min-w-0 items-center gap-1.5 text-xs">
-        <ChildWorkStateText child={child} />
-        {preview ? (
-          <>
-            <span aria-hidden="true">·</span>
-            <span className="min-w-0 flex-1 text-fade">{preview}</span>
-          </>
+        {chat ? (
+          <ChildWorkMeta child={child} elapsed={clock} />
+        ) : elapsed ? (
+          <span className="shrink-0 text-xs tabular-nums">{elapsed}</span>
         ) : null}
       </span>
+      {chat ? (
+        preview ? (
+          <span className="text-fade text-xs text-chat-foreground">{preview}</span>
+        ) : null
+      ) : (
+        <span className="flex min-w-0 items-center gap-1.5 text-xs">
+          <ChildWorkStateText child={child} />
+          {preview ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="min-w-0 flex-1 text-fade">{preview}</span>
+            </>
+          ) : null}
+        </span>
+      )}
     </span>
   )
 }
 
-/** The child's own text, at the reading size of activity rather than of a reply. */
+/** The child's own text uses the same reading size as a chat reply. */
 export function ChildWorkMessage({ text }: { text: string }) {
-  return <ChatMarkdown text={text} className="px-1 text-sm text-chat-foreground" />
+  return <ChatMarkdown text={text} className="px-1 text-reading text-chat-foreground" />
 }
 
 /** The brief, folded to three lines with a fade when longer, and a control to read all of it. */
@@ -187,7 +204,7 @@ export function ChildWorkBrief({ text }: { text: string }) {
     <div className="flex flex-col items-start">
       {/* Cut by height, not by line clamp, so a list or code block fades out instead of breaking mid-block. */}
       <div ref={bodyRef} className={cn('w-full', !unfolded && 'max-h-16 overflow-hidden', folded && 'mask-b-from-60%')}>
-        <ChatMarkdown text={text} className="px-1 text-sm text-chat-foreground-faint" />
+        <ChatMarkdown text={text} className="px-1 text-sm text-chat-foreground" />
       </div>
       {overflows ? (
         <Button
@@ -206,7 +223,7 @@ export function ChildWorkBrief({ text }: { text: string }) {
 
 /**
  * What a child did (rendered inside the right side panel detail tab, GEN-308): the brief it was
- * given, its own work, its result or failure, any outcome/unreported note, and its token usage.
+ * given, its result or failure, its own work, any outcome/unreported note, and its token usage.
  */
 export function ChildWorkDetails({
   child,
@@ -218,29 +235,29 @@ export function ChildWorkDetails({
 }) {
   const outcomeNote = childWorkOutcomeNote(child)
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-4">
       {child.brief ? (
-        <section className="flex flex-col gap-1">
+        <section className="surface-inset flex flex-col gap-1 px-2 py-2">
           <h4 className="px-1 text-xs font-medium text-muted-foreground">{childWorkWording.briefHeading}</h4>
           <ChildWorkBrief text={child.brief} />
+        </section>
+      ) : null}
+      {child.result && childWorkSettled(child.state) ? (
+        <section className="flex flex-col gap-1">
+          <h4 className="px-1 text-label text-foreground">{childWorkWording.resultHeading}</h4>
+          <ChildWorkMessage text={child.result} />
+        </section>
+      ) : null}
+      {child.failure ? (
+        <section className="flex flex-col gap-1">
+          <h4 className="px-1 text-label text-destructive">{childWorkWording.failureHeading}</h4>
+          <p className="px-1 text-reading whitespace-pre-wrap wrap-anywhere text-chat-foreground">{child.failure}</p>
         </section>
       ) : null}
       {activity ? (
         <section className="flex flex-col gap-1">
           <h4 className="px-1 text-xs font-medium text-muted-foreground">{childWorkWording.workHeading}</h4>
           <div className="flex flex-col gap-1">{activity}</div>
-        </section>
-      ) : null}
-      {child.result && childWorkSettled(child.state) ? (
-        <section className="flex flex-col gap-1">
-          <h4 className="px-1 text-xs font-medium text-muted-foreground">{childWorkWording.resultHeading}</h4>
-          <ChildWorkMessage text={child.result} />
-        </section>
-      ) : null}
-      {child.failure ? (
-        <section className="flex flex-col gap-1">
-          <h4 className="px-1 text-xs font-medium text-destructive">{childWorkWording.failureHeading}</h4>
-          <p className="px-1 text-sm whitespace-pre-wrap text-chat-foreground">{child.failure}</p>
         </section>
       ) : null}
       {outcomeNote ? <p className="px-1 text-xs text-muted-foreground">{outcomeNote}</p> : null}
@@ -260,8 +277,7 @@ export function ChildWorkRow({
   selected = false,
   onSelect,
   providerMark,
-  elapsed,
-  inGroup = false
+  elapsed
 }: {
   child: ChildWorkView
   /** True when this subagent is currently open in the right side panel. */
@@ -272,8 +288,6 @@ export function ChildWorkRow({
   providerMark?: ReactNode
   /** A running child's ticking clock, in place of `elapsedLabel`. */
   elapsed?: ReactNode
-  /** A line under a group's header. */
-  inGroup?: boolean
 }) {
   return (
     <div data-slot="child-work-row" data-child-id={child.id} className="flex flex-col">
@@ -288,7 +302,7 @@ export function ChildWorkRow({
         )}
       >
         <ChildWorkMark state={childWorkBadge(child)} providerMark={providerMark} className="mt-0.5 self-start" />
-        <ChildWorkSummary child={child} elapsed={elapsed} chat inGroup={inGroup} />
+        <ChildWorkSummary child={child} elapsed={elapsed} chat />
         <ChevronRightMdIcon
           aria-hidden="true"
           className={cn(
@@ -380,7 +394,6 @@ export function ChildWorkGroup({
               onSelect={item.onSelect}
               providerMark={item.providerMark}
               elapsed={item.elapsed}
-              inGroup
             />
           ))}
         </div>

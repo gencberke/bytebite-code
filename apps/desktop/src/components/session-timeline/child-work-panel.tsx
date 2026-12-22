@@ -1,4 +1,4 @@
-import { ArrowCurvedRightIcon, ArrowLeftIcon } from '@/components/ui/icons'
+import { ArrowLeftIcon } from '@/components/ui/icons'
 import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
@@ -249,49 +249,50 @@ export function ChildWorkPanel({
       className="flex min-h-0 flex-1 flex-col"
       onClickCapture={retryDetail}
     >
-      <div className="flex shrink-0 flex-col gap-2 border-b border-border px-2 py-2">
-        <div className="flex min-w-0 items-start gap-1.5">
-          {onBack ? (
-            <IconButton
-              ref={back}
-              size="xs"
-              label={childWorkWording.backToList}
-              tooltip={childWorkWording.backToList}
-              onClick={onBack}
-              className="text-muted-foreground"
-            >
-              <ArrowLeftIcon />
-            </IconButton>
-          ) : null}
-          {child ? (
-            <>
-              <ChildWorkMark
-                state={childWorkBadge(child)}
-                providerMark={providerMark}
-                className="mt-1 text-muted-foreground"
-              />
-              <div className="min-w-0">
-                <h3
-                  className="line-clamp-3 min-w-0 text-sm font-medium wrap-anywhere text-foreground"
-                  title={child.title}
-                >
-                  {child.title}
-                </h3>
-                <ChildSettings child={child} />
-              </div>
-            </>
-          ) : null}
-        </div>
+      <div className="flex shrink-0 items-start gap-1.5 border-b border-border py-2 pr-4 pl-2">
+        {onBack ? (
+          <IconButton
+            ref={back}
+            size="xs"
+            label={childWorkWording.backToList}
+            tooltip={childWorkWording.backToList}
+            onClick={onBack}
+            className="text-muted-foreground"
+          >
+            <ArrowLeftIcon />
+          </IconButton>
+        ) : null}
         {child ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-            <ChildWorkMeta child={child} elapsed={elapsed} className="text-muted-foreground" />
-            {onOpenSession ? (
-              <Button variant="outline" size="xs" onClick={onOpenSession}>
-                <ArrowCurvedRightIcon aria-hidden="true" />
-                {childWorkWording.openSessionLabel}
-              </Button>
-            ) : null}
-          </div>
+          <>
+            <ChildWorkMark
+              state={childWorkBadge(child)}
+              providerMark={providerMark}
+              className="mt-1 text-muted-foreground"
+            />
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <h3 className="line-clamp-3 text-sm font-medium wrap-anywhere text-foreground" title={child.title}>
+                {child.title}
+              </h3>
+              <ChildSettings child={child} />
+            </div>
+            <div className="flex max-w-1/2 flex-col items-end text-right">
+              <ChildWorkMeta
+                child={child}
+                elapsed={elapsed}
+                className="min-h-control-2xs max-w-full text-muted-foreground"
+              />
+              {onOpenSession ? (
+                <Button
+                  variant="link"
+                  size="xs"
+                  className="-mr-1 px-1 text-row font-medium text-foreground"
+                  onClick={onOpenSession}
+                >
+                  {childWorkWording.openSessionLabel}
+                </Button>
+              ) : null}
+            </div>
+          </>
         ) : null}
       </div>
       {/* The child's own work reads page by page as the reader scrolls, as a Turn's does. */}

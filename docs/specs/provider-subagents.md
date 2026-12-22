@@ -185,8 +185,8 @@ its detail; the app never derives it from a title, a guess or a private file.
 
 **What the user sees** ([design](#presentation)): each child is one row
 in the parent's Turn where it was launched, with its title, time, state and latest work;
-it opens in the side panel's Subagents tab to the brief, its activity, its
-result and what its provider cannot report. A child's Request
+it opens in the side panel's Subagents tab to the brief, any result or
+failure, its activity and what its provider cannot report. A child's Request
 appears in the composer's place with the shared card, its title naming the
 child, and the Session counts as waiting for the user. A background child's
 line stays in view under its folded Turn while it runs.
@@ -306,8 +306,9 @@ governs appearance; the owner settled the flow on 2026-12-06:
   `Done · N` list; clicking any row in the chat Turn or in that list drills
   into that subagent's detail view with a `←` back button to return to the
   list. The Session popover also shows a `Subagents` entry with live counts
-  that opens the `Subagents` tab. Both chat and list rows pair the title and
-  duration above the state and a preview. A running child shows its last
+  that opens the `Subagents` tab. Chat rows show the reported role when present, title, state and
+  duration above a full-width preview. The panel list pairs the title and
+  duration above the state and preview. A running child shows its last
   completed, nonempty assistant message for this task, or the labeled brief
   until one arrives. Tool activity, reasoning and streaming fragments never
   replace it. A settled child shows its failure, result or known outcome.

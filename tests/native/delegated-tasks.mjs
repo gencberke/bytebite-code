@@ -527,7 +527,8 @@ const pending = ['Pending fixture', 'Test app']
 const delegationPairs = [
   ['delegation-child-approval', 'center', childWork, 'waitingForApproval'],
   ['delegation-delivered', 'center', childWork, 'delegatedChild'],
-  ['delegation-delivered', 'center', childWork, 'deliveryStackedA']
+  ['delegation-delivered', 'center', childWork, 'deliveryStackedA'],
+  ['delegation-delivered', 'childDetail', childWork, 'splitPanelSettled', 'childDetail']
 ]
 const archivePairs = [
   // The dialog is portalled out of the fixture root; both sides are measured by the dialog itself.
@@ -551,11 +552,19 @@ const pushPairs = ['reported', 'working', 'folded', 'opened'].map((state) => ({
   labels: pending
 }))
 export const delegationComparison = comparison(delegationPairs)
-delegationComparison.pairs.push({
-  id: 'delegation-model-effort',
-  design: [shotName(childWork, 'delegatedChild'), 'childDetailHeader'],
-  app: ['delegation-child-approval', 'childDetailHeader'],
-  labels: pending
-})
+delegationComparison.pairs.push(
+  {
+    id: 'delegation-model-effort',
+    design: [shotName(childWork, 'delegatedChild'), 'childDetailHeader'],
+    app: ['delegation-child-approval', 'childDetailHeader'],
+    labels: pending
+  },
+  {
+    id: 'delegation-chat-row',
+    design: [shotName(childWork, 'waitingForApproval'), 'childChatRow'],
+    app: ['delegation-child-approval', 'childChatRow'],
+    labels: pending
+  }
+)
 export const delegationPushComparison = { fixtures: [[childWork, 'eventLinesReceivedC']], pairs: pushPairs }
 export const delegationArchiveComparison = comparison(archivePairs)

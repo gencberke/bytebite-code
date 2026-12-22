@@ -7,7 +7,7 @@ export const missingChildDetail = 'Could not find this subagent in the conversat
  * task's child has none: its title names it (owner, 2026-12-07).
  */
 export const childWorkKind = (child: Pick<ChildWorkView, 'role' | 'delegated'>) =>
-  child.delegated ? undefined : (child.role ?? 'Subagent')
+  child.delegated ? undefined : child.role
 
 /** The four visible states shown on a subagent row (GEN-308). */
 export type ChildWorkVisualState = 'running' | 'waiting' | 'done' | 'failed'

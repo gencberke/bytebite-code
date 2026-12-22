@@ -448,6 +448,12 @@ test('a delegated child is followed, answered and opened from its parent, never 
   )
   assert.match(panel().textContent!, /No missed restart cases\./, 'the detail shows the result')
 
+  assert.deepEqual(
+    [...panel().querySelectorAll('h4')].map((heading) => heading.textContent),
+    ['Brief', 'Result', 'Activity'],
+    'the answer follows its assignment before the tool history'
+  )
+
   // Open session goes to the child, which still is no sidebar row.
   const open = [...panel().querySelectorAll('button')].find((button) => /Open session/.test(button.textContent!))!
   assert.ok(open, 'the detail offers Open session')
