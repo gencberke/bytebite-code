@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
+acceptance = []
 diagnostics = []
 # Measurement builds only (GEN-62): lock, commit and event recording.
 measure = []

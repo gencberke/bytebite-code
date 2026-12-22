@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-acceptance = ["dep:tauri-plugin-wdio-webdriver", "dep:bytebite-code-provider-test-support", "bytebite-code-codex/acceptance"]
+acceptance = ["dep:tauri-plugin-wdio-webdriver", "dep:bytebite-code-provider-test-support", "bytebite-code-codex/acceptance", "bytebite-code-engine/acceptance"]
 # Measurement builds only (GEN-62); see docs/testing-native.md.
 measure = ["bytebite-code-engine/measure", "bytebite-code-codex/measure"]
 

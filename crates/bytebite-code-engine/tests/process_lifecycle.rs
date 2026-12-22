@@ -430,19 +430,20 @@ fn hold_history_read(h: &Harness) -> rusqlite::Connection {
 }
 
 #[tokio::test]
-async fn persistent_history_reader_refuses_the_command_without_starting_work() {
+async fn persistent_history_writer_refuses_the_command_without_starting_work() {
     let h = Harness::new("success", |_| {});
-    let reader = hold_history_read(&h);
+    let writer = rusqlite::Connection::open(h.folder.path().join("store/history.sqlite3")).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
     let start = std::time::Instant::now();
-    let receipt = h.submit("blocked-by-reader");
+    let receipt = h.submit("blocked-by-writer");
     assert!(start.elapsed() < Duration::from_secs(5));
     assert!(!receipt.accepted);
-    reader.execute_batch("ROLLBACK").unwrap();
+    writer.execute_batch("ROLLBACK").unwrap();
     let error = h.engine.snapshot().storage.unwrap().error.unwrap();
     assert!(error.contains("database is locked"), "{error}");
-    let rows: (u32, u32) = reader
+    let rows: (u32, u32) = writer
         .query_row(
-            "SELECT (SELECT count(*) FROM sessions), (SELECT count(*) FROM receipts WHERE command_id='blocked-by-reader')",
+            "SELECT (SELECT count(*) FROM sessions), (SELECT count(*) FROM receipts WHERE command_id='blocked-by-writer')",
             [],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -458,13 +459,16 @@ async fn recorded_duplicate_receipt_survives_restart_without_starting_again() {
     let receipt = h.submit("durable-duplicate");
     assert!(receipt.accepted);
     h.partial().await;
-    // An external inspection can overlap the provider's completion and last
-    // longer than the normal 250 ms read timeout.
+    // Keep the diagnostic snapshot open through the commit, even past the write timeout.
     let reader = hold_history_read(&h);
-    let release = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(600));
-        reader.execute_batch("ROLLBACK").unwrap();
-    });
+    let sequence = || {
+        reader
+            .query_row("SELECT sequence FROM metadata", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    let before = sequence();
     h.release("continue");
     let completed = h
         .wait(|s| {
@@ -472,7 +476,6 @@ async fn recorded_duplicate_receipt_survives_restart_without_starting_again() {
                 || !s.sessions[0].turns[0].status.is_active()
         })
         .await;
-    release.join().unwrap();
     assert_eq!(completed.storage.as_ref().unwrap().error, None);
     assert_eq!(completed.sessions[0].turns[0].status, TurnStatus::Completed);
     h.engine.shutdown().await;
@@ -484,6 +487,12 @@ async fn recorded_duplicate_receipt_survives_restart_without_starting_again() {
         provider,
         folder.path().join("store"),
     );
+    // A lingering reader can keep committed pages in the WAL across relaunch.
+    assert_eq!(restored.snapshot().storage.unwrap().error, None);
+    assert_eq!(sequence(), before);
+    reader.execute_batch("ROLLBACK").unwrap();
+    assert!(sequence() > before);
+    drop(reader);
     assert_eq!(restored.snapshot().sessions, completed.sessions);
     assert_eq!(
         restored.dispatch(Command::StartSession {

@@ -135,12 +135,18 @@ indefinite frozen window. Ordinary development defaults to its own application
 store; every acceptance scenario uses an explicitly isolated disposable store.
 The normal app has no test-only data-path selector, failure injection or listener.
 
-A brief external read that overlaps a live history or runtime write can finish
-within the [write wait](../architecture.md#current-durable-history-boundary).
-SQLite waits in the original operation. The engine publishes only after commit
-and never resends a provider command to recover from contention. An exhausted
-wait still follows the failed-write policy. For longer inspections, query a
-consistent SQLite backup off the live store.
+The local file-backed store uses SQLite WAL with FULL synchronization. A
+diagnostic read transaction can stay open through a live history or runtime
+commit. It sees its original snapshot until it ends. A competing writer still
+has a [bounded wait](../architecture.md#current-durable-history-boundary).
+The engine publishes only after commit and never resends a provider command
+to recover from contention. An exhausted wait follows the failed-write policy.
+
+For long inspections, use SQLite's backup API to take a consistent copy.
+A reader can delay checkpointing and grow the WAL. Copying just the live
+main file can omit committed work. Reopen the original path with its SQLite
+sidecars during recovery. A hard link to the main file in another directory
+does not include the WAL.
 
 Schema v9 adds the original bytes and prepared content for
 [message attachments](message-attachments.md). Attachment ownership commits with

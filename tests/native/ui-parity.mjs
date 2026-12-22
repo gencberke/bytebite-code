@@ -469,6 +469,9 @@ export async function runUiParityCapture({ service, binary, run, only }) {
   const scenario = async (id, script, body, prepare, App = CodexApp) => {
     if (selected && !selected.includes(id)) return
     const app = new App(service, binary, run, id, script)
+    if (id === 'history-read-retry' || id === 'history-nested-resync') {
+      app.environment = { ...app.environment, BYTEBITE_CODE_TEST_READ_LOCK: '1' }
+    }
     app.result.captures = []
     let cleanFixture
     try {

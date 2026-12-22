@@ -583,8 +583,8 @@ selector exists only in acceptance builds. The normal host resolves its own
 application-local directory. C6 and C6-menu retain runtime-cleanup assertions and
 expect restored interrupted history rather than an empty relaunch.
 
-H1 holds a read-only SQLite transaction for 600 ms across the scripted
-approval resolution and checks that the Turn finishes with saving available.
+H1 holds a read-only SQLite transaction across the scripted approval
+resolution until the Turn finishes and checks that saving stays available.
 It checks the private provider log after Quit for one prompt write and
 a terminal result without message content, paths or Session and Turn IDs.
 It checks Session search and Find against the same saved reply before
@@ -1299,7 +1299,9 @@ Retry in the same Session. An idle saved Session
 has four completed Turns; reselecting loads only the latest three. The runner
 delays the actual cold body request before forwarding it, holds a real external
 SQLite `BEGIN EXCLUSIVE` beyond the existing busy timeout, then forwards the
-unchanged request. It separately exercises an older-page failure. No fake IPC
+unchanged request. Only the acceptance build allows the two read-lock cases
+(`history-read-retry` and `history-nested-resync`) to use DELETE journaling on
+their disposable stores. WAL lets readers continue through an exclusive writer. It separately exercises an older-page failure. No fake IPC
 response, store content or domain event is injected.
 
 Require a readable local Retry, no global storage failure, preserved validated

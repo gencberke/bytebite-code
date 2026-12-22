@@ -5,7 +5,6 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
 import { backup, DatabaseSync } from 'node:sqlite'
-import { setTimeout as delay } from 'node:timers/promises'
 import { CodexApp, until, jsonLines, alive, waitForPopoverControl } from './codex-app.mjs'
 import { inspectHistoryStore } from './history-store-inspection.mjs'
 
@@ -13,6 +12,12 @@ import { inspectHistoryStore } from './history-store-inspection.mjs'
 export const currentHistorySchema = 17
 
 const database = (app) => join(app.dataDir, 'history.sqlite3')
+// The active database can contain committed pages in either file.
+async function liveStoreBytes(app) {
+  const path = database(app)
+  return Buffer.concat(await Promise.all([readFile(path), readFile(`${path}-wal`)]))
+}
+
 export function inspect(app) {
   return inspectHistoryStore(database(app))
 }
@@ -269,11 +274,10 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     try {
       reader.exec('BEGIN; SELECT sequence FROM metadata')
       await app.gate('resolution')
-      await delay(600)
+      await app.terminal('completed')
     } finally {
       reader.close()
     }
-    await app.terminal('completed')
     assert.equal(await app.browser.$('[data-slot="storage-error"]').isExisting(), false)
     const identity = await app.identity()
     const text = await app.text()
@@ -497,7 +501,7 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
       'Completed before application loss.'
     )
     assert.equal(session.items.find((i) => i.providerReference === 'unfinished-message').text, '')
-    const bytes = await readFile(database(app))
+    const bytes = await liveStoreBytes(app)
     assert.equal(bytes.includes(Buffer.from('UNFINISHED_SECRET_FRAGMENT_H2')), false)
     assert.equal(bytes.includes(Buffer.from('UNFINISHED_COMMAND_FRAGMENT_H2')), false)
     assert.equal(JSON.stringify(before).includes('UNFINISHED_'), false)
@@ -557,7 +561,7 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
       await app.terminal(outcome)
       const terminal = await saveStore(app, 'terminal-store')
       const identity = await app.identity()
-      const terminalBytesContainFragment = (await readFile(database(app))).includes(Buffer.from('UNFINISHED_TERMINAL_'))
+      const terminalBytesContainFragment = (await liveStoreBytes(app)).includes(Buffer.from('UNFINISHED_TERMINAL_'))
       await app.close()
       let records = await app.records()
       await app.open()

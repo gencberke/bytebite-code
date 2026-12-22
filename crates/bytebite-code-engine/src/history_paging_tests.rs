@@ -4268,6 +4268,19 @@ fn transient_history_read_lock_retries_without_poisoning_storage() {
         .text
         .text_ref
         .clone();
+    // Force real read contention on this disposable store. In WAL even an
+    // exclusive writer leaves the prior snapshot readable.
+    engine
+        .0
+        .state
+        .lock()
+        .unwrap()
+        .store
+        .as_ref()
+        .unwrap()
+        .connection
+        .pragma_update(None, "journal_mode", "DELETE")
+        .unwrap();
     let db = Connection::open(dir.path().join("history.sqlite3")).unwrap();
     db.execute_batch("BEGIN EXCLUSIVE").unwrap();
     for _ in 0..2 {

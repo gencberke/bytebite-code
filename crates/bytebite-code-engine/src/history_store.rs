@@ -114,7 +114,7 @@ const CURRENT_SCHEMA: u32 = 17;
 const READ_WAIT: Duration = Duration::from_millis(250);
 const WRITE_WAIT: Duration = Duration::from_secs(2);
 
-// In DELETE mode an external reader can block a write even at COMMIT.
+// WAL separates readers from commits, but another writer can still hold the lock.
 // Let SQLite wait in place, without replaying a transition or its effects.
 // The engine lock gives this operation sole use of the connection.
 pub(super) struct WriteWait<'a>(&'a Connection);
@@ -604,9 +604,28 @@ impl HistoryStore {
             [],
         ).map_err(|error| error.to_string())?;
         super::attachments::remove_disk_files(&attachments_dir, &abandoned);
-        connection
-            .pragma_update(None, "journal_mode", "DELETE")
-            .map_err(|e| e.to_string())?;
+        // Switching journal modes changes the file header. Only do this after
+        // migration succeeds so a rejected legacy store remains byte-for-byte intact.
+        if ownership.is_some() {
+            // A diagnostic snapshot must not hold up commits across all Sessions.
+            // SQLite can report the old mode without returning an error.
+            let mode = "wal";
+            #[cfg(feature = "acceptance")]
+            let mode = if std::env::var_os("BYTEBITE_CODE_TEST_READ_LOCK").is_some() {
+                // Native Retry cases need BEGIN EXCLUSIVE to block reads.
+                "delete"
+            } else {
+                mode
+            };
+            let actual: String = connection
+                .pragma_update_and_check(None, "journal_mode", mode, |row| row.get(0))
+                .map_err(|e| e.to_string())?;
+            if actual != mode {
+                return Err(format!(
+                    "Cannot enable history journal mode {mode}: got {actual}"
+                ));
+            }
+        }
         connection
             .pragma_update(None, "synchronous", "FULL")
             .map_err(|e| e.to_string())?;
