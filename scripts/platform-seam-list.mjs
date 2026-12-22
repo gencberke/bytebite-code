@@ -272,5 +272,14 @@ export const TESTS_OF_ONE_PLATFORM = [
     reason:
       'an open Windows defect: a refusal closes the connection with the request body unread, Windows resets it and the client loses the answer (W3)',
     files: ['crates/bytebite-code-agent-endpoint/tests/endpoint.rs']
+  },
+  {
+    reason: 'symlink-redirection tests use Unix symlinks, and the verbatim Windows CWD test runs only on Windows',
+    files: [
+      'crates/bytebite-code-codex/tests/external_sessions.rs',
+      'crates/bytebite-code-engine/src/external_sessions/discovery/tests.rs',
+      'crates/bytebite-code-engine/src/external_sessions/tests.rs',
+      'crates/bytebite-code-engine/src/workspace_files/mentions.rs'
+    ]
   }
 ]

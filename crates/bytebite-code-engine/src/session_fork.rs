@@ -158,46 +158,57 @@ impl Engine {
                 if reference.is_empty() || reference == lineage.source_reference {
                     return Err("The provider did not create a separate conversation.".into());
                 }
-                let engine = Engine(weak.upgrade().ok_or("Engine unavailable")?);
-                {
+                let bind = || {
+                    let engine = Engine(weak.upgrade().ok_or("Engine unavailable")?);
+                    {
+                        let state = engine.0.lock_state()?;
+                        let instance = &state
+                            .sessions
+                            .get(&session)
+                            .ok_or("Session not found")?
+                            .summary
+                            .provider_instance;
+                        // The head can move during the RPC. Never send to a copy of a later turn.
+                        if lineage.boundary.is_none() {
+                            state.validate_fork(&lineage, instance)?;
+                        }
+                        if state.sessions.values().any(|s| {
+                            s.summary.provider_instance == *instance
+                                && s.summary.provider_conversation_reference.as_deref()
+                                    == Some(reference)
+                        }) {
+                            return Err("The provider returned an existing conversation.".into());
+                        }
+                    }
+                    engine.ingest_for_runtime(
+                        &session,
+                        &turn,
+                        Some(generation),
+                        ProviderEvent::ConversationConfirmed {
+                            reference: reference.into(),
+                        },
+                    );
                     let state = engine.0.lock_state()?;
-                    let instance = &state
-                        .sessions
-                        .get(&session)
-                        .ok_or("Session not found")?
-                        .summary
-                        .provider_instance;
-                    // The head can move during the RPC. Never send to a copy of a later turn.
-                    if lineage.boundary.is_none() {
-                        state.validate_fork(&lineage, instance)?;
+                    if Engine::storage_failed(&state)
+                        || state
+                            .sessions
+                            .get(&session)
+                            .and_then(|s| s.summary.provider_conversation_reference.as_deref())
+                            != Some(reference)
+                    {
+                        return Err("Could not save the fork conversation.".into());
                     }
-                    if state.sessions.values().any(|s| {
-                        s.summary.provider_instance == *instance
-                            && s.summary.provider_conversation_reference.as_deref()
-                                == Some(reference)
-                    }) {
-                        return Err("The provider returned an existing conversation.".into());
-                    }
+                    Ok(())
+                };
+                // Binding must commit before the adapter may send a prompt.
+                // Let Tokio replace this worker while SQLite waits for a lock.
+                if tokio::runtime::Handle::try_current().is_ok_and(|handle| {
+                    handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread
+                }) {
+                    tokio::task::block_in_place(bind)
+                } else {
+                    bind()
                 }
-                engine.ingest_for_runtime(
-                    &session,
-                    &turn,
-                    Some(generation),
-                    ProviderEvent::ConversationConfirmed {
-                        reference: reference.into(),
-                    },
-                );
-                let state = engine.0.lock_state()?;
-                if Engine::storage_failed(&state)
-                    || state
-                        .sessions
-                        .get(&session)
-                        .and_then(|s| s.summary.provider_conversation_reference.as_deref())
-                        != Some(reference)
-                {
-                    return Err("Could not save the fork conversation.".into());
-                }
-                Ok(())
             }),
         }
     }

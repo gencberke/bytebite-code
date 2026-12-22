@@ -857,6 +857,7 @@ async fn ownership_checks_share_the_latest_lookup_window_and_short_offline_retry
     // The poller has had time to run without calling the installer again.
     sleep(Duration::from_millis(1)).await;
     assert_eq!(discoveries.load(SeqCst), 1);
+    let forced = codex.installed.fresh_probes.load(SeqCst);
     let recheck = engine.dispatch(Command::RecheckProvider {
         command_id: "fresh-check".into(),
         provider_instance: "codex".into(),
@@ -865,6 +866,7 @@ async fn ownership_checks_share_the_latest_lookup_window_and_short_offline_retry
     codex.installed.offline.store(1, SeqCst);
     wait(|| (discoveries.load(SeqCst) == 2 && entry(&engine, "codex").is_none()).then_some(()))
         .await;
+    assert_eq!(codex.installed.fresh_probes.load(SeqCst), forced);
     tokio::time::advance(Duration::from_secs(60 * 2)).await;
     wait(|| (discoveries.load(SeqCst) == 3).then_some(())).await;
     codex.installed.offline.store(0, SeqCst);

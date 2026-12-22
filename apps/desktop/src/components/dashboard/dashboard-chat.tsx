@@ -88,9 +88,9 @@ export function DashboardChat({ view, actions }: Props) {
             </p>
             <div className="max-h-44 overflow-y-auto">
               {view.notes.map((n, i) => (
-                <div key={i} className="flex items-center justify-between gap-2 py-1">
+                <div key={n} className="flex items-center justify-between gap-2 py-1">
                   <span className="min-w-0 break-words">{n}</span>
-                  <IconButton label={'Delete note ' + (i + 1)} size="xs" onClick={() => actions.removeNote(i)}>
+                  <IconButton label={'Delete note ' + (i + 1)} size="xs" onClick={() => actions.removeNote(n)}>
                     <XIcon />
                   </IconButton>
                 </div>

@@ -126,6 +126,8 @@ export const DOMAINS = [
     componentTests: [
       'apps/desktop/tests/session-search.test.tsx',
       'apps/desktop/tests/palette-commands.test.tsx',
+      'apps/desktop/tests/shortcut-macos.test.tsx',
+      'apps/desktop/tests/dashboard.test.tsx',
       'apps/desktop/tests/session-row-state.test.tsx',
       'apps/desktop/tests/model-labels.test.tsx',
       'apps/desktop/tests/session-screen-render.test.tsx',
@@ -302,6 +304,10 @@ export const DOMAINS = [
     componentTests: [
       'apps/desktop/tests/chat-markdown-blocks.test.tsx',
       'apps/desktop/tests/chat-markdown-stream-cost.test.tsx',
+      'apps/desktop/tests/chat-code-visuals.test.tsx',
+      'apps/desktop/tests/chat-table.test.tsx',
+      'apps/desktop/tests/chat-visual.test.tsx',
+      'apps/desktop/tests/reply-quote.test.tsx',
       'apps/desktop/tests/chat-workspace-image.test.tsx',
       'apps/desktop/tests/command-output.test.tsx',
       'apps/desktop/tests/history-child-work.test.tsx',
@@ -477,7 +483,8 @@ export const DOMAINS = [
     componentTests: [
       'apps/desktop/tests/provider-account-sign-in.test.tsx',
       'apps/desktop/tests/provider-guidance.test.tsx',
-      'apps/desktop/tests/provider-update-notices.test.tsx'
+      'apps/desktop/tests/provider-update-notices.test.tsx',
+      'apps/desktop/tests/app-updates.test.tsx'
     ],
     toolingTests: [],
     engineSuites: [

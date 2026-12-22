@@ -22,6 +22,7 @@ struct ObservedRun {
 
 #[derive(Clone)]
 struct Peer {
+    history_reader: Option<fn() -> bytebite_code_provider::external_history::HistoryReader>,
     config_home: Option<PathBuf>,
     name: &'static str,
     requires_setup: bool,
@@ -40,6 +41,7 @@ impl Peer {
     fn new(name: &'static str) -> Self {
         Self {
             name,
+            history_reader: None,
             config_home: None,
             requires_setup: false,
             broken: false,
@@ -56,6 +58,12 @@ impl Peer {
 
 #[async_trait]
 impl Provider for Peer {
+    fn external_history_reader(
+        &self,
+    ) -> Option<bytebite_code_provider::external_history::HistoryReader> {
+        self.history_reader.map(|reader| reader())
+    }
+
     fn configuration_directory(&self, _: &std::path::Path) -> Option<PathBuf> {
         self.config_home.clone()
     }
@@ -134,7 +142,7 @@ impl Provider for Peer {
                 launch,
                 move |request, mut controls, events| async move {
                     self.runs.lock().unwrap().push(ObservedRun {
-                        conversation_reference: request.conversation_reference,
+                        conversation_reference: request.conversation_reference.clone(),
 
                         model_selection: request.model_selection,
                     });
@@ -143,7 +151,9 @@ impl Provider for Peer {
                     }
                     events
                         .send(ProviderEvent::ConversationConfirmed {
-                            reference: format!("{}-conversation", self.name),
+                            reference: request
+                                .conversation_reference
+                                .unwrap_or_else(|| format!("{}-conversation", self.name)),
                         })
                         .unwrap();
                     if self.retain_runtime {
@@ -1379,6 +1389,13 @@ async fn a_removed_built_in_provider_stays_out_after_restart_and_restoring_it_co
     );
     assert!(enqueue(&engine, "queue", &session, "alpha").accepted);
 
+    let pause = engine
+        .read_session_control(&session)
+        .unwrap()
+        .summary
+        .queue
+        .pause_reason;
+    assert!(pause.is_some());
     assert!(!remove_provider(&engine, "unknown", "nobody").accepted);
     let removed = remove_provider(&engine, "remove", "alpha-id");
     assert!(removed.accepted, "{removed:?}");
@@ -1401,6 +1418,7 @@ async fn a_removed_built_in_provider_stays_out_after_restart_and_restoring_it_co
             .contains("Add it back")
     );
     assert!(blocked.queue.paused);
+    assert_eq!(blocked.queue.pause_reason, pause);
     for refused in [
         engine.dispatch(Command::SelectProvider {
             command_id: "select-removed".into(),
@@ -1453,6 +1471,7 @@ async fn a_removed_built_in_provider_stays_out_after_restart_and_restoring_it_co
     let back = engine.read_session_control(&session).unwrap().summary;
     assert_eq!(back.continuation_unavailable_reason, None);
     assert!(back.queue.paused, "only the user resumes held messages");
+    assert_eq!(back.queue.pause_reason, pause);
     assert_eq!(alpha.runs.lock().unwrap().len(), 1);
     assert!(
         engine
@@ -1511,6 +1530,7 @@ async fn a_conversation_confirmed_after_its_provider_was_removed_continues_once_
     );
     let session = start(&engine, "first").session_id.unwrap();
     wait(|| alpha.runs.lock().unwrap().len() == 1).await;
+    assert!(enqueue(&engine, "queue", &session, "alpha").accepted);
     assert!(remove_provider(&engine, "remove", "alpha-id").accepted);
     confirm.notify_one();
     settled(&engine, &session, 1).await;
@@ -1525,8 +1545,148 @@ async fn a_conversation_confirmed_after_its_provider_was_removed_continues_once_
     assert!(!send(&engine, "while-removed", &session).accepted);
     assert!(restore_provider(&engine, "restore", "alpha-id").accepted);
     assert_eq!(reason(&engine), None);
-    assert!(send(&engine, "after", &session).accepted);
+    let queue = engine.read_session_control(&session).unwrap().summary.queue;
+    assert!(queue.paused);
+    assert_eq!(queue.pause_reason, None);
+    assert!(
+        engine
+            .dispatch(Command::ResumeQueue {
+                command_id: "after".into(),
+                session_id: session.clone(),
+            })
+            .accepted
+    );
     confirm.notify_one();
+    settled(&engine, &session, 2).await;
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn removing_codex_prefers_claude_before_antigravity_on_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let open = || {
+        let provider = Arc::new(Peer {
+            requires_setup: true,
+            ..Peer::new("peer")
+        });
+        let mut providers = ProviderRegistry::new("default", provider.clone()).unwrap();
+        for id in ["antigravity", "opencode", "claude"] {
+            providers.register(id, provider.clone()).unwrap();
+        }
+        Engine::open_with_registry(work.path().into(), providers, root.path().into())
+    };
+    let engine = open();
+    assert!(remove_provider(&engine, "remove", "default").accepted);
+    engine.shutdown().await;
+    drop(engine);
+    let engine = open();
+    assert_eq!(engine.snapshot().draft.unwrap().provider_instance, "claude");
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn renamed_profile_resumes_an_import_after_restart_with_one_transcript_read() {
+    use bytebite_code_provider::external_history::{
+        Author, ExternalHistory, HistoryError, HistoryMessage, HistoryReader, TranscriptLayout,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static READS: AtomicUsize = AtomicUsize::new(0);
+    fn reader() -> HistoryReader {
+        HistoryReader {
+            layout: TranscriptLayout::Codex,
+            workspace: |line| Ok(Some(String::from_utf8_lossy(line).into_owned())),
+            decode: |source| {
+                READS.fetch_add(1, Ordering::SeqCst);
+                let mut workspace = String::new();
+                source
+                    .input
+                    .read_to_string(&mut workspace)
+                    .map_err(|_| HistoryError::Malformed)?;
+                Ok(ExternalHistory {
+                    settled: true,
+                    conversation_id: "4f607aed-bc67-4768-86b7-b598d6ed1cd6".into(),
+                    workspace: workspace.into(),
+                    title: None,
+                    model: Some("model".into()),
+                    messages: vec![HistoryMessage {
+                        author: Author::User,
+                        text: "original".into(),
+                        timestamp_ms: source.modified_ms,
+                    }],
+                    omitted: 0,
+                })
+            },
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = bytebite_code_contracts::path_spelling::canonical(dir.path()).unwrap();
+    let home = root.join("home");
+    let folder = home.join("sessions/2026/12/11");
+    std::fs::create_dir_all(&folder).unwrap();
+    let work = root.join("work");
+    std::fs::create_dir(&work).unwrap();
+    std::fs::write(
+        folder.join("rollout-original.jsonl"),
+        work.to_str().unwrap(),
+    )
+    .unwrap();
+    let open = || {
+        let providers = registry("default", &Peer::new("builtin"), None)
+            .with_named_provider_factory(|profile| {
+                Arc::new(Peer {
+                    history_reader: Some(reader),
+                    requires_setup: true,
+                    config_home: Some(profile.config_home.clone().into()),
+                    ..Peer::new("Codex")
+                })
+            });
+        Engine::open_with_registry(work.clone(), providers, root.join("store"))
+    };
+    let engine = open();
+    let project = engine
+        .dispatch(Command::AddProject {
+            command_id: "project".into(),
+            folder: work.to_str().unwrap().into(),
+        })
+        .project_id
+        .unwrap();
+    assert!(
+        engine
+            .dispatch(Command::AddProviderProfile {
+                command_id: "add".into(),
+                config: profile_config("Original", &home),
+            })
+            .accepted
+    );
+    let profile = active_profiles(&engine).pop().unwrap();
+    let instance = &profile.provider_instance;
+    let entry = engine
+        .preview_external_sessions(&project, instance)
+        .unwrap()
+        .entries
+        .remove(0);
+    let session = engine
+        .import_external_session(&project, instance, &entry.revision)
+        .unwrap();
+    assert!(
+        edit_profile(
+            &engine,
+            "rename",
+            &profile,
+            profile_config("Renamed", &home)
+        )
+        .accepted
+    );
+    engine.shutdown().await;
+    drop(engine);
+    let engine = open();
+    engine.start_provider_checks();
+    named_check_version(&engine, instance, "same-version").await;
+    let before = READS.load(Ordering::SeqCst);
+    let sent = send(&engine, "follow-up", &session);
+    assert!(sent.accepted, "{sent:?}");
+    assert_eq!(READS.load(Ordering::SeqCst) - before, 1);
     settled(&engine, &session, 2).await;
     engine.shutdown().await;
 }

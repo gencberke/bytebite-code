@@ -932,7 +932,11 @@ export class ComposerFlow {
         pending = dispatching(message)
         receipt = await this.source.submit(message)
       }
-      await this.settle(receipt, context, capturedText, pending)
+      // Once dispatch returned a receipt, a failed fork read or file restore must
+      // leave the saved command available for an idempotent retry.
+      const dispatched = pending
+      pending = undefined
+      await this.settle(receipt, context, capturedText, dispatched)
     } catch (error) {
       if (pending) {
         if (error instanceof UnconfirmedCommand && this.state.drafts[key] === capturedText) {
@@ -1039,15 +1043,16 @@ export class ComposerFlow {
       this.patch(key, { error: `${restoredAttachmentRefusal} ${receipt.error ?? 'Message was rejected.'}` })
       return
     }
+    if (failedItem && consumeIds) {
+      await this.native?.restoreForkFiles?.(target, consumeIds, failedItem)
+      if (this.closed || !(key in this.state.targets)) return
+    }
     if (pending) this.forget(key, pending)
     if (!receipt.accepted) {
       this.patch(key, { error: receipt.error ?? 'Message was rejected' })
       return
     }
-    if (failedItem) {
-      if (consumeIds) await this.native?.restoreForkFiles?.(target, consumeIds, failedItem)
-      return
-    }
+    if (failedItem) return
     if (this.state.targets[key]?.error === attachmentWhileSending) this.patch(key, { error: undefined })
     if (consumeIds) this.native?.consume(target, consumeIds)
     const current = this.state.drafts

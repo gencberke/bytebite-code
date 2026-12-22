@@ -27,7 +27,7 @@ export type DashboardView = {
   date: string
   rows: DashboardRow[]
   cards: DashboardCard[]
-  usage: UsageView
+  usage: UsageView | ((nowMs: number) => UsageView)
   history?: UsageHistoryView
   usageError?: string
   catalogs: (ProviderInstanceView & { models: (ModelView & { choiceId: string; defaultEffort: string })[] })[]
@@ -57,7 +57,7 @@ export type DashboardActions = {
   undo: () => void
   cancel: () => void
   addNote: (note: string) => boolean
-  removeNote: (index: number) => void
+  removeNote: (note: string) => void
   write: (send: boolean) => void
   send: () => void
 }

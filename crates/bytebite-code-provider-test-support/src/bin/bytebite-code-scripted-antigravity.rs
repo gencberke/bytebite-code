@@ -309,7 +309,9 @@ impl Peer {
                         }),
                     )
                 }
-                Some("session/new" | "session/load") if self.refuses_agent_server(params) => {
+                Some("session/new" | "session/load" | "session/fork")
+                    if self.refuses_agent_server(params) =>
+                {
                     send(json!({"jsonrpc":"2.0","id":id,"error":{
                         "code":-32602,"message":"Invalid mcpServers: unsupported transport"}}));
                 }

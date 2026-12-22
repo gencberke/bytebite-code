@@ -34,3 +34,31 @@ export function useNearViewport<T extends HTMLElement>(enabled: boolean): [RefOb
   }, [enabled, seen])
   return [ref, enabled && seen]
 }
+
+// A viewport notification can reveal a whole page at once. Yield between renderers
+// even when all dynamic imports are warm and would otherwise run in one microtask chain.
+type PreviewJob = { signal: AbortSignal; run: () => Promise<void> }
+const previews = new Set<PreviewJob>()
+
+export function enqueuePreview(signal: AbortSignal, run: () => Promise<void>) {
+  if (signal.aborted) return
+  const job = { signal, run }
+  previews.add(job)
+  if (previews.size === 1) setTimeout(runNextPreview, 0)
+}
+
+async function runNextPreview() {
+  for (const job of previews) {
+    if (job.signal.aborted) {
+      previews.delete(job)
+      continue
+    }
+    try {
+      await job.run()
+    } finally {
+      previews.delete(job)
+      if (previews.size) setTimeout(runNextPreview, 0)
+    }
+    return
+  }
+}

@@ -1,4 +1,4 @@
-import { useMemo, useSyncExternalStore } from 'react'
+import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import { useDashboardRefresh } from '@/app/use-dashboard-refresh'
 import { dashboardFor, revision, type SummaryInput } from '@/app/dashboard'
 import type { SessionController } from '@/app/session-controller'
@@ -33,7 +33,11 @@ export function DashboardScreen({
 }: Connection & { providers?: ProviderState; covered: boolean; onSelect: (id: string) => void }) {
   const flow = dashboardFor(controller, source)
   const state = useSyncExternalStore(flow.view.subscribe, flow.view.read)
+  const limits = providers?.usageLimits
+  const instances = providers?.instances
+  const usage = useCallback((time: number) => usageView(limits ?? [], instances ?? [], time), [limits, instances])
   const now = usePresentationTimeUntilChange((time) => time - (time % 60_000) + 60_000)
+  const minute = now - (now % 60_000)
   const sidebar = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
   const tasks = controller.source.backgroundTasks
   const background = useSyncExternalStore(tasks?.subscribe ?? subscribeToNothing, () => tasks?.backgroundTaskSessions())
@@ -69,7 +73,7 @@ export function DashboardScreen({
         return {
           id: s.id,
           title: s.title,
-          time: activityTimeLabel(row.lastActivityAtMs, now),
+          time: activityTimeLabel(row.lastActivityAtMs, minute),
           preview: row.preview,
           project,
           state: row.state,
@@ -77,8 +81,9 @@ export function DashboardScreen({
         }
       })
     return { rows, projects: [...groups.values()] }
-  }, [sidebar, background, now])
-  const recent = useMemo(() => projects.filter((p) => p.sessions[0]!.time >= now - 7 * 86400000), [projects, now])
+  }, [sidebar.sessions, sidebar.projects, background, minute])
+  const recentCount = projects.findIndex((p) => p.sessions[0]!.time < now - 7 * 86400000)
+  const recent = useMemo(() => (recentCount < 0 ? projects : projects.slice(0, recentCount)), [projects, recentCount])
   const catalogs = useMemo(
     () =>
       providers?.instances
@@ -115,20 +120,24 @@ export function DashboardScreen({
         }
     }
   }, [catalogs, state.model, state.effort])
-  useDashboardRefresh(controller, flow, state, selection, recent, covered)
-  const cards = recent.map((p) => {
-    const first = p.sessions[0]!
-    const cached = state.recaps[p.projectId]
-    return {
-      id: p.projectId,
-      name: p.name,
-      time: activityTimeLabel(first.time, now),
-      text: cached?.text ?? (first.preview || first.status),
-      sessionId: first.id,
-      title: first.title,
-      stale: cached?.revision !== revision(p)
-    }
-  })
+  const { open, refresh } = useDashboardRefresh(controller, flow, state, selection, recent, covered, onSelect)
+  const cards = useMemo(
+    () =>
+      recent.map((p) => {
+        const first = p.sessions[0]!
+        const cached = state.recaps[p.projectId]
+        return {
+          id: p.projectId,
+          name: p.name,
+          time: activityTimeLabel(first.time, minute),
+          text: cached?.text ?? (first.preview || first.status),
+          sessionId: first.id,
+          title: first.title,
+          stale: cached?.revision !== revision(p)
+        }
+      }),
+    [recent, state.recaps, minute]
+  )
   const history = useMemo(() => state.history && usageHistoryView(state.history), [state.history])
   const view: DashboardView = {
     ...state,
@@ -139,15 +148,15 @@ export function DashboardScreen({
     model: selection ? state.model : '',
     effort: selection?.effort,
     error: state.storageError ?? state.error,
-    usage: usageView(providers?.usageLimits ?? [], providers?.instances ?? [], now),
+    usage,
     date: new Date(now).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })
   }
   return (
     <Dashboard
       view={view}
       actions={{
-        open: onSelect,
-        refresh: () => selection && void flow.refresh(selection, recent),
+        open,
+        refresh,
         retry: flow.retry,
         retryUsage: flow.usage,
         update: flow.update,

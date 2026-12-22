@@ -17,6 +17,7 @@ struct Peer {
     prompts: Arc<Mutex<Vec<(String, String)>>>,
     finish: Arc<tokio::sync::Notify>,
     hold_open: bool,
+    reject_fork: bool,
 }
 
 #[async_trait]
@@ -44,6 +45,12 @@ impl Provider for Peer {
         if let Some(fork) = launch.fork.take() {
             assert_eq!(fork.source, "original");
             assert_eq!(fork.boundary.as_deref(), Some("point-A"));
+            if self.reject_fork {
+                return Err(format!(
+                    "Fork refused:\nprovider\tbusy\r{}",
+                    "界".repeat(300)
+                ));
+            }
             if self.hold_open {
                 std::future::pending::<()>().await;
             }
@@ -144,7 +151,10 @@ async fn fork_is_lazy_idempotent_and_independent_across_restarts() {
     };
     let receipt = engine.dispatch(create.clone());
     assert!(receipt.accepted, "{receipt:?}");
-    assert_eq!(engine.dispatch(create).session_id, receipt.session_id);
+    assert_eq!(
+        engine.dispatch(create.clone()).session_id,
+        receipt.session_id
+    );
     let fork = receipt.session_id.unwrap();
     assert!(
         engine
@@ -199,6 +209,14 @@ async fn fork_is_lazy_idempotent_and_independent_across_restarts() {
     let moved = send(&engine, &latest, "must not run");
     assert!(!moved.accepted && moved.error.unwrap().contains("moved on"));
     assert_eq!(peer.prompts.lock().unwrap().len(), 6);
+    let deleted = engine.dispatch(Command::DeleteSession {
+        command_id: "delete-fork".into(),
+        session_id: fork.clone(),
+        remove_worktree: false,
+    });
+    assert!(deleted.accepted, "{deleted:?}");
+    assert_eq!(engine.dispatch(create).session_id, Some(fork.clone()));
+    assert!(engine.read_session_control(&fork).is_err());
     engine.shutdown().await;
 }
 
@@ -255,6 +273,7 @@ async fn busy_deleted_and_cancelled_forks_never_submit_a_prompt() {
             let view = engine.read_session_control(&fork).unwrap();
             if !view.runtime_present && !view.summary.latest_turn_status.is_active() {
                 assert!(view.summary.provider_conversation_reference.is_none());
+                assert_eq!(view.summary.latest_turn_status, TurnStatus::Interrupted);
                 break;
             }
             tokio::task::yield_now().await;
@@ -271,5 +290,48 @@ async fn busy_deleted_and_cancelled_forks_never_submit_a_prompt() {
     let blocked = send(&engine, &fork, "missing");
     assert!(!blocked.accepted && blocked.error.unwrap().contains("deleted"));
     assert_eq!(peer.prompts.lock().unwrap().len(), 2);
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn multiline_fork_refusal_leaves_history_readable_and_writable() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = Peer {
+        reject_fork: true,
+        ..Peer::default()
+    };
+    let engine = open(&dir, &peer);
+    let first = engine.dispatch(Command::StartSession {
+        command_id: "first".into(),
+        text: "A".into(),
+        expected_draft_revision: None,
+    });
+    let source = settle(&engine, first).await;
+    let fork = engine
+        .dispatch(Command::CreateFork {
+            command_id: "fork".into(),
+            session_id: source.clone(),
+            turn_id: None,
+        })
+        .session_id
+        .unwrap();
+    assert!(send(&engine, &fork, "branch").accepted);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let view = engine.read_session_control(&fork).unwrap();
+            if !view.summary.latest_turn_status.is_active() && !view.runtime_present {
+                let turn = view.latest_turn.unwrap();
+                assert_eq!(turn.status, TurnStatus::Failed);
+                let detail = turn.failure_detail.unwrap();
+                assert!(detail.contains("Fork refused: provider busy"), "{detail}");
+                assert!(detail.len() <= 512 && !detail.chars().any(char::is_control));
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    settle(&engine, send(&engine, &source, "still writable")).await;
     engine.shutdown().await;
 }

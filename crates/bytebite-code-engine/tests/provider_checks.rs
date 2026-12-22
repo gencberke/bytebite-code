@@ -69,13 +69,22 @@ impl Provider for Peer {
             title_unavailable_reason: None,
             version: model.into(),
             compatibility: Default::default(),
-            models: vec![ModelInfo {
-                id: model.into(),
-                label: model.into(),
-                efforts: vec!["medium".into()],
-                default_effort: "medium".into(),
-                is_default: true,
-            }],
+            models: vec![
+                ModelInfo {
+                    id: model.into(),
+                    label: model.into(),
+                    efforts: vec!["medium".into()],
+                    default_effort: "medium".into(),
+                    is_default: true,
+                },
+                ModelInfo {
+                    id: "project-model".into(),
+                    label: "Project model".into(),
+                    efforts: vec!["medium".into(), "high".into()],
+                    default_effort: "medium".into(),
+                    is_default: false,
+                },
+            ],
         })
     }
     async fn open_runtime(
@@ -1731,5 +1740,36 @@ async fn a_report_taking_away_the_drafts_effort_keeps_its_model() {
             "after {report}"
         );
     }
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_project_selected_during_inspection_keeps_its_requested_model_and_effort() {
+    let workspace = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let gate = Arc::new(Gate::default());
+    let (engine, _peer) = draft(gate.clone(), workspace.path().into());
+    let added = engine.dispatch(Command::AddProject {
+        command_id: "project".into(),
+        folder: project.path().to_string_lossy().into_owned(),
+    });
+    let project_id = added.project_id.unwrap();
+    engine.start_provider_checks();
+    wait(|| gate.entered.load(Ordering::SeqCst)).await;
+    let configured = engine.dispatch(Command::Configure {
+        command_id: "switch".into(),
+        project_id: Some(project_id),
+        workspace: String::new(),
+        model: Some("project-model".into()),
+        effort: Some("high".into()),
+    });
+    *gate.released.lock().unwrap() = true;
+    gate.resume.notify_one();
+    assert!(configured.accepted, "{configured:?}");
+    wait(|| engine.snapshot().draft.is_some_and(|draft| !draft.checking)).await;
+    let selection = engine.snapshot().draft.unwrap().selection.unwrap();
+    assert_eq!(selection.model, "project-model");
+    assert_eq!(selection.effort.as_deref(), Some("high"));
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 1);
     engine.shutdown().await;
 }

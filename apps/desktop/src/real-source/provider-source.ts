@@ -35,6 +35,10 @@ const fallbackCommand: Record<ProviderDriver, string> = {
   Antigravity: 'agy',
   OpenCode: 'opencode'
 }
+const providerOrder: ProviderDriver[] = ['Codex', 'Claude', 'Antigravity', 'OpenCode']
+const preference = (entry: ProviderInstance) =>
+  entry.profile ? providerOrder.length : providerOrder.indexOf(entry.provider)
+
 const isDriver = (provider: string | undefined): provider is ProviderDriver =>
   provider !== undefined && Object.keys(fallbackCommand).includes(provider)
 
@@ -249,7 +253,8 @@ export class RealProviders implements ProviderSource {
       return false
     }
     const settled = instances.every((entry) => !['checking', 'unchecked'].includes(entry.status))
-    const next = instances.find((entry) => entry.status === 'ready') ?? (settled ? instances[0] : undefined)
+    const preferred = [...instances].sort((a, b) => preference(a) - preference(b))
+    const next = preferred.find((entry) => entry.status === 'ready') ?? (settled ? preferred[0] : undefined)
     if (!next || this.leaving === selectedId) return true
     this.leaving = selectedId
     void this.submit({ kind: 'selectProvider', commandId: this.commandId(), providerInstance: next.id }).catch(

@@ -228,7 +228,7 @@ function Section({ label, count, children }: { label: string; count?: number; ch
 }
 
 function Attachments({ load }: { load: LoadAttachments }) {
-  const [page, setPage] = useState<AttachmentPage>()
+  const [page, setPage] = useState<AttachmentPage & { next: number }>()
   const [offset, setOffset] = useState(0)
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -238,10 +238,13 @@ function Attachments({ load }: { load: LoadAttachments }) {
     void read(offset).then(
       (result) => {
         if (active)
-          setPage((previous) => ({
-            total: result.total,
-            entries: [...(previous?.entries ?? []), ...result.entries]
-          }))
+          setPage((previous) => {
+            const entries = new Map(previous?.entries.map((entry) => [entry.detail.id, entry]))
+            for (const entry of result.entries) entries.set(entry.detail.id, entry)
+            // The offset counts source rows, including overlap with a previous page.
+            const next = result.entries.length ? offset + result.entries.length : result.total
+            return { total: result.total, entries: [...entries.values()], next }
+          })
       },
       () => {
         if (active) setFailed(true)
@@ -280,11 +283,11 @@ function Attachments({ load }: { load: LoadAttachments }) {
           </RowButton>
         ) : (
           page &&
-          page.entries.length < page.total && (
+          page.next < page.total && (
             <RowButton
               variant="menu"
-              disabled={offset === page.entries.length}
-              onClick={() => setOffset(page.entries.length)}
+              disabled={offset === page.next}
+              onClick={() => setOffset(page.next)}
             >
               Show more
             </RowButton>

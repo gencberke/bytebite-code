@@ -61,6 +61,24 @@ pub fn shown(path: &str, folder: &Path) -> String {
     }
 }
 
+/// Whether `left` and `right` spell the same path lexically. On Windows this
+/// compares names case-insensitively and treats a plain prefix as equal to its
+/// verbatim prefix unless a component ends in a dot or space (which Win32
+/// alters in the plain spelling).
+pub fn same_path(left: &Path, right: &Path) -> bool {
+    if left == right {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        windows::same_path(left, right)
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 #[cfg(windows)]
 mod windows {
     use std::{
@@ -104,7 +122,7 @@ mod windows {
     /// The rest of `path` after `folder`, compared as Windows compares
     /// names: without letter case, and with a verbatim prefix equal to the
     /// plain one it spells.
-    fn within<'a>(path: &'a Path, folder: &Path) -> Option<&'a Path> {
+    pub(super) fn within<'a>(path: &'a Path, folder: &Path) -> Option<&'a Path> {
         if folder.as_os_str().is_empty() {
             return None;
         }
@@ -115,6 +133,35 @@ mod windows {
             }
         }
         Some(rest.as_path())
+    }
+
+    fn is_verbatim(path: &Path) -> bool {
+        matches!(
+            path.components().next(),
+            Some(Component::Prefix(prefix))
+                if matches!(
+                    prefix.kind(),
+                    Prefix::Verbatim(_) | Prefix::VerbatimDisk(_) | Prefix::VerbatimUNC(_, _)
+                )
+        )
+    }
+
+    fn has_win32_altered_name(path: &Path) -> bool {
+        path.components().any(|part| match part {
+            Component::Normal(name) => name
+                .to_str()
+                .is_some_and(|text| text.ends_with('.') || text.ends_with(' ')),
+            _ => false,
+        })
+    }
+
+    pub(super) fn same_path(left: &Path, right: &Path) -> bool {
+        if is_verbatim(left) != is_verbatim(right)
+            && (has_win32_altered_name(left) || has_win32_altered_name(right))
+        {
+            return false;
+        }
+        within(left, right).is_some_and(|rest| rest.as_os_str().is_empty())
     }
 
     fn same_component(left: Component<'_>, right: Component<'_>) -> bool {

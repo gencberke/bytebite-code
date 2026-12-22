@@ -362,6 +362,8 @@ impl Engine {
             if validate(state, db, attachments_dir)? != path {
                 return Err("Attachment storage is unavailable.".into());
             }
+            let store = state.store.as_ref().ok_or("Attachment storage is unavailable.")?;
+            let _wait = store.write_wait()?;
             db.execute(
                 "INSERT INTO message_attachments(id,session_id,metadata,original,prepared_text) VALUES (?1,?2,?3,?4,?5)",
                 params![
@@ -391,7 +393,9 @@ impl Engine {
         draft_session_id: Option<&str>,
         attachment_id: &str,
     ) -> Result<(), String> {
-        self.with_attachments(|_, db, attachments_dir| {
+        self.with_attachments(|state, db, attachments_dir| {
+            let store = state.store.as_ref().ok_or("Attachment storage is unavailable.")?;
+            let _wait = store.write_wait()?;
             let rows = collect_rows(
                 db,
                 "SELECT id, metadata FROM message_attachments WHERE id=?1 AND session_id IS ?2 AND item_id IS NULL AND queued_message_id IS NULL",
@@ -564,7 +568,7 @@ pub(super) fn load_queued(
         .iter()
         .map(|file| file.id.clone())
         .collect::<Vec<_>>();
-    let loaded = load(state, Some(session_id), Some(entry_id), &ids, text)?;
+    let loaded = load(state, Some(session_id), Some(entry_id), &ids, Some(text))?;
     if loaded.metadata != expected {
         return Err("The queued attachment metadata changed.".into());
     }
@@ -576,7 +580,8 @@ fn load(
     session: Option<&str>,
     queued_message: Option<&str>,
     ids: &[String],
-    _user_text: &str,
+    // Queue admission and edits only need metadata, delivery needs native blocks.
+    delivery_text: Option<&str>,
 ) -> Result<LoadAttachments, String> {
     if ids.is_empty() {
         return Ok(LoadAttachments::new());
@@ -592,6 +597,7 @@ fn load(
     let attachments_dir = &store.attachments_dir;
     let mut result = LoadAttachments::new();
     let mut image_bytes = 0usize;
+    let mut encoded_bytes = 0usize;
     for id in ids {
         let (raw, legacy_blob): (String, Vec<u8>) = db
             .query_row(
@@ -605,10 +611,24 @@ fn load(
             .map_err(|error| error.to_string())?
             .ok_or("An attachment is missing, not ready, or belongs to another draft.")?;
         let (attachment, path, file) = open_saved(attachments_dir, id, &raw, &legacy_blob)?;
-        if sends_as_image(&attachment) {
+        let image = sends_as_image(&attachment);
+        if image {
             image_bytes += attachment.size_bytes as usize;
             if image_bytes > MAX_TOTAL_IMAGE_BYTES {
                 return Err(IMAGES_OVER_LIMIT.into());
+            }
+        }
+        let Some(text) = delivery_text else {
+            result.metadata.push(attachment);
+            continue;
+        };
+        if image {
+            // Base64 pads each image independently.
+            encoded_bytes += (attachment.size_bytes as usize).div_ceil(3) * 4;
+            if image_bytes > attachment_content::IMAGE_LIMIT
+                || encoded_bytes + text.len() >= bytebite_code_runtime::FRAME_LIMIT
+            {
+                return Err("These images exceed the provider message size limit. Send fewer or smaller images at a time.".into());
             }
             result.input.push(PreparedAttachment::Image {
                 name: attachment.name.clone(),
@@ -657,12 +677,18 @@ pub(super) fn edited(
         match kept {
             Some(attachment) => result.push(attachment.clone()),
             None => result.extend(
-                load(state, Some(session_id), None, std::slice::from_ref(id), "")?.metadata,
+                load(
+                    state,
+                    Some(session_id),
+                    None,
+                    std::slice::from_ref(id),
+                    None,
+                )?
+                .metadata,
             ),
         }
     }
-    // The edited message must still start: dispatch loads all of its images together, so the
-    // limit a send applies across a message applies to the kept and the added ones here.
+    // Count both retained and newly prepared images against queue storage.
     let image_bytes: usize = result
         .iter()
         .filter(|attachment| sends_as_image(attachment))
@@ -900,6 +926,6 @@ impl Engine {
         }) {
             return Err("This provider cannot send attachments.".into());
         }
-        load(state, session_id, None, ids, text)
+        load(state, session_id, None, ids, provider_id.map(|_| text))
     }
 }

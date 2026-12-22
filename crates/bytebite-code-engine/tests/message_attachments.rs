@@ -3,7 +3,8 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bytebite_code_contracts::{
     AttachedMessageTarget, Command, HistoryReadErrorCode, HistoryTextWindow, HistoryWindow,
     MessageAttachment, ModelInfo, ModelSelection, ProviderAvailability, ProviderCapabilities,
-    Setting, StorageFault, TurnStatus,
+    ProviderCommand, ProviderCommandKind, ProviderCommandSource, Setting, SkillSelection,
+    StorageFault, TurnStatus,
 };
 use bytebite_code_engine::Engine;
 use bytebite_code_provider::{
@@ -77,6 +78,28 @@ impl Provider for Peer {
         }
     }
 
+    fn lists_commands(&self) -> bool {
+        self.requires_setup
+    }
+
+    async fn read_command_catalog(
+        &self,
+        _: PathBuf,
+        _: Option<Arc<dyn RuntimeRegistry>>,
+        _: bytebite_code_provider::catalog_cancel::CatalogCancel,
+    ) -> Result<Vec<ProviderCommand>, String> {
+        Ok(vec![ProviderCommand {
+            kind: ProviderCommandKind::Skill,
+            name: "review".into(),
+            description: None,
+            argument_hint: None,
+            source: ProviderCommandSource::Project,
+            plugin: None,
+            skill_path: Some("/skills/review/SKILL.md".into()),
+            user_invocation_only: false,
+        }])
+    }
+
     async fn inspect(
         &self,
         _: PathBuf,
@@ -121,7 +144,10 @@ impl Provider for Peer {
                             let _ = events.send(ProviderEvent::Terminal { outcome: Outcome::Completed });
                         }
                         control = controls.recv() => {
-                            if let Some(bytebite_code_provider::ProviderControl::Steer { attachments, permit, .. }) = control {
+                            if let Some(bytebite_code_provider::ProviderControl::Steer { attachments, skills, permit, .. }) = control {
+                                if self.requires_setup {
+                                    assert_eq!(skills[0].path.as_deref(), Some("/skills/review/SKILL.md"));
+                                }
                                 assert!(matches!(attachments.as_slice(), [PreparedAttachment::Image { bytes, .. }] if bytes == &png()));
                                 assert!(permit.try_submit());
                                 // The provider exits after writing, before acknowledging the image.
@@ -399,37 +425,162 @@ async fn originals_and_prepared_content_are_claimed_once_and_reopen_with_the_mes
     engine.shutdown().await;
 }
 
-#[tokio::test]
-async fn uncertain_image_only_steer_survives_reopen_without_replay() {
-    let folder = TempDir::new().unwrap();
-    let peer = Arc::new(Peer::default());
-    let engine = open(folder.path(), peer.clone());
+async fn queued_photo(engine: &Engine, skill: bool) -> (Command, MessageAttachment) {
     let first = engine.dispatch(Command::StartSession {
         command_id: "first".into(),
         text: "first".into(),
         expected_draft_revision: None,
     });
-    let session = first.session_id.as_deref().unwrap();
-    let summary = || engine.read_session_control(session).unwrap().summary;
+    let session = first.session_id.unwrap();
+    let summary = || engine.read_session_control(&session).unwrap().summary;
     wait(|| summary().steerable_turn_id.is_some()).await;
-    let image = attach(&engine, Some(session), "photo.png", &png());
-    let queued = engine.dispatch(attached(
-        "queue",
-        AttachedMessageTarget::Queue {
-            session_id: session.into(),
+    let image = attach(engine, Some(&session), "photo.png", &png());
+    let queued = engine.dispatch(Command::SubmitAttachedMessage {
+        command_id: "queue".into(),
+        target: AttachedMessageTarget::Queue {
+            session_id: session.clone(),
             model_selection: summary().latest_model_selection,
             stopping_turn_id: None,
         },
-        std::slice::from_ref(&image),
-    ));
+        text: String::new(),
+        attachment_ids: vec![image.id.clone()],
+        skills: skill.then(|| {
+            vec![SkillSelection {
+                provider_instance: summary().provider_instance,
+                workspace: summary().workspace,
+                name: "review".into(),
+                path: None,
+                source: ProviderCommandSource::Project,
+                user_invocation_only: false,
+            }]
+        }),
+    });
     assert!(queued.accepted, "{queued:?}");
-    let command = Command::SteerQueuedMessage {
-        command_id: "promote".into(),
-        session_id: session.into(),
-        expected_turn_id: first.turn_id.unwrap(),
-        expected_provider_instance: summary().provider_instance,
-        message_id: summary().queue.entries[0].id.clone(),
+    (
+        Command::SteerQueuedMessage {
+            command_id: "promote".into(),
+            session_id: session.clone(),
+            expected_turn_id: first.turn_id.unwrap(),
+            expected_provider_instance: summary().provider_instance,
+            message_id: summary().queue.entries[0].id.clone(),
+        },
+        image,
+    )
+}
+
+#[test]
+fn interrupted_queued_photo_belongs_to_the_recovered_notice_after_another_commit() {
+    let folder = TempDir::new().unwrap();
+    let runtime = || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
     };
+    let (session, image) = runtime().block_on(async {
+        let engine = open(folder.path(), Arc::new(Peer::default()));
+        let (command, image) = queued_photo(&engine, false).await;
+        let receipt = engine.dispatch(command);
+        assert!(receipt.accepted, "{receipt:?}");
+        let session = engine.subscribe().snapshot.sessions[0].clone();
+        assert_eq!(
+            session.latest_steer.unwrap().status,
+            bytebite_code_contracts::SteerStatus::Submitting
+        );
+        // Drop the runtime without yielding to the provider or calling shutdown.
+        (session.id, image)
+    });
+    runtime().block_on(async {
+        let engine = open(folder.path(), Arc::new(Peer::default()));
+        let summary = engine.read_session_control(&session).unwrap().summary;
+        assert!(summary.queue.entries.is_empty());
+        let notice = summary.latest_steer.unwrap();
+        assert_eq!(
+            notice.status,
+            bytebite_code_contracts::SteerStatus::Uncertain
+        );
+        let read = || {
+            let saved = engine
+                .read_message_attachment(&session, &notice.item_id, &image.id)
+                .unwrap();
+            assert_eq!(STANDARD.decode(saved.data_base64).unwrap(), png());
+        };
+        read();
+        let rename = engine.dispatch(Command::RenameSession {
+            command_id: "rename".into(),
+            session_id: session.clone(),
+            title: "Recovered".into(),
+        });
+        assert!(rename.accepted, "{rename:?}");
+        read();
+        engine.shutdown().await;
+    });
+}
+
+#[tokio::test]
+async fn queued_photo_steer_reads_a_missing_skill_catalog_before_retry() {
+    let folder = TempDir::new().unwrap();
+    let engine = open(
+        folder.path(),
+        Arc::new(Peer {
+            requires_setup: true,
+            ..Default::default()
+        }),
+    );
+    engine.start_provider_checks();
+    wait(|| {
+        engine
+            .subscribe()
+            .snapshot
+            .provider_checks
+            .iter()
+            .any(|check| check.availability.is_some())
+    })
+    .await;
+    let (mut command, _) = queued_photo(&engine, true).await;
+    let reading = engine.dispatch(command.clone());
+    assert!(
+        !reading.accepted
+            && reading
+                .error
+                .as_deref()
+                .is_some_and(|error| error.contains("Steer again")),
+        "{reading:?}"
+    );
+    wait(|| {
+        engine
+            .subscribe()
+            .snapshot
+            .command_catalogs
+            .iter()
+            .any(|catalog| !catalog.entries.is_empty())
+    })
+    .await;
+    let Command::SteerQueuedMessage { command_id, .. } = &mut command else {
+        unreachable!()
+    };
+    *command_id = "retry".into();
+    let receipt = engine.dispatch(command);
+    assert!(receipt.accepted, "{receipt:?}");
+    wait(|| {
+        engine.subscribe().snapshot.sessions[0]
+            .queue
+            .entries
+            .is_empty()
+    })
+    .await;
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn uncertain_image_only_steer_survives_reopen_without_replay() {
+    let folder = TempDir::new().unwrap();
+    let peer = Arc::new(Peer::default());
+    let engine = open(folder.path(), peer.clone());
+    let (command, image) = queued_photo(&engine, false).await;
+    let session_id = engine.subscribe().snapshot.sessions[0].id.clone();
+    let session = session_id.as_str();
+    let summary = || engine.read_session_control(session).unwrap().summary;
     let receipt = engine.dispatch(command.clone());
     assert!(receipt.accepted, "{receipt:?}");
     wait(|| {
@@ -1147,8 +1298,7 @@ async fn editing_a_queued_message_keeps_adds_and_drops_its_attachments_durably()
     engine.shutdown().await;
 }
 
-/// A 1x1 PNG carrying `size` bytes in total, padded with a private ancillary chunk, so it is
-/// kept as sent (at most 10 MiB and 2000 px) and counts its full size toward the image limit.
+/// A 1x1 PNG padded to the requested size with a private ancillary chunk.
 fn padded_png(size: usize) -> Vec<u8> {
     let mut table = [0u32; 256];
     for (n, entry) in table.iter_mut().enumerate() {
@@ -1177,6 +1327,40 @@ fn padded_png(size: usize) -> Vec<u8> {
 }
 
 #[tokio::test]
+async fn native_images_are_reencoded_before_base64_and_bounded_together() {
+    let folder = TempDir::new().unwrap();
+    let peer = Arc::new(Peer::default());
+    let engine = open(folder.path(), peer.clone());
+    let small = attach(&engine, None, "large.png", &padded_png(7 * 1024 * 1024));
+    assert!(small.size_bytes < 1024);
+    let bytes = padded_png(4 * 1024 * 1024);
+    let pair = [
+        attach(&engine, None, "one.png", &bytes),
+        attach(&engine, None, "two.png", &bytes),
+    ];
+    let draft = || AttachedMessageTarget::Draft {
+        expected_draft_revision: None,
+    };
+    let refused = engine.dispatch(attached("pair", draft(), &pair));
+    assert!(!refused.accepted);
+    assert!(
+        refused
+            .error
+            .unwrap()
+            .contains("provider message size limit")
+    );
+    let sent = engine.dispatch(attached("one", draft(), &[small]));
+    assert!(sent.accepted, "{sent:?}");
+    wait(|| !peer.requests.lock().unwrap().is_empty()).await;
+    assert!(
+        matches!(peer.requests.lock().unwrap()[0].attachments.as_slice(),
+        [PreparedAttachment::Image { bytes, .. }] if image::load_from_memory(bytes).is_ok())
+    );
+    peer.finish.notify_one();
+    engine.shutdown().await;
+}
+
+#[tokio::test]
 async fn an_edit_that_would_carry_more_than_80_mib_of_images_is_refused_up_front() {
     let folder = TempDir::new().unwrap();
     let peer = Arc::new(Peer::default());
@@ -1196,8 +1380,8 @@ async fn an_edit_that_would_carry_more_than_80_mib_of_images_is_refused_up_front
             .is_some()
     })
     .await;
-    // Nine of these come to 85.5 MiB; each one alone, or eight together, is within the limits.
-    let image = padded_png(9 * 1024 * 1024 + 512 * 1024);
+    // Sixteen fit in queue storage. A seventeenth crosses the 80 MiB limit.
+    let image = padded_png(5 * 1024 * 1024);
     let kept = attach(&engine, Some(session), "kept.png", &image);
     assert_eq!(kept.size_bytes as usize, image.len());
     let model_selection = engine
@@ -1223,7 +1407,7 @@ async fn an_edit_that_would_carry_more_than_80_mib_of_images_is_refused_up_front
         .entries[0]
         .id
         .clone();
-    let added: Vec<_> = (0..8)
+    let added: Vec<_> = (0..16)
         .map(|n| attach(&engine, Some(session), &format!("added-{n}.png"), &image))
         .collect();
     let edit = |command: &str, added: &[MessageAttachment]| {
@@ -1257,7 +1441,7 @@ async fn an_edit_that_would_carry_more_than_80_mib_of_images_is_refused_up_front
             .is_ok(),
         "the refused edit claimed none of the draft's images"
     );
-    let accepted = edit("within", &added[..7]);
+    let accepted = edit("within", &added[..15]);
     assert!(accepted.accepted, "{accepted:?}");
     engine.shutdown().await;
 }

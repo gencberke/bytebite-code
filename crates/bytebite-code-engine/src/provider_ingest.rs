@@ -20,6 +20,14 @@ pub(super) fn valid_failure_detail(detail: &str) -> bool {
         && !detail.chars().any(char::is_control)
 }
 
+fn fork_failure_detail(message: &str) -> Option<String> {
+    let clean = message.replace(char::is_control, " ");
+    let clean = clean.trim();
+    let end = clean.floor_char_boundary(bytebite_code_provider::protocol::MAX_FAILURE_DETAIL_BYTES);
+    let detail = clean[..end].trim_end();
+    valid_failure_detail(detail).then(|| detail.to_owned())
+}
+
 pub(super) fn valid_resolved_model(model: &str) -> bool {
     !model.trim().is_empty() && model.len() <= 256
 }
@@ -832,6 +840,12 @@ impl Engine {
                 turn.status = match outcome {
                     Outcome::Completed => TurnStatus::Completed,
                     Outcome::Interrupted => TurnStatus::Interrupted,
+                    Outcome::Failed { .. }
+                        if stopped_by_user && summary.fork.is_some()
+                            && summary.provider_conversation_reference.is_none() =>
+                    {
+                        TurnStatus::Interrupted
+                    }
                     Outcome::Failed {
                         message,
                         detail,
@@ -924,7 +938,14 @@ impl Engine {
                         summary.earlier_fork_point = Some(turn.id.clone().into());
                     }
                 } else if turn.status == TurnStatus::Failed && summary.fork.is_some() && !continuable {
-                    turn.failure_detail = turn.failure_detail.or_else(|| turn.error.take());
+                    if let Some(message) = turn.error.take() {
+                        let reason = match turn.failure_detail.take() {
+                            Some(detail) if message.trim().is_empty() => detail,
+                            Some(detail) => format!("{message} — {detail}"),
+                            None => message,
+                        };
+                        turn.failure_detail = fork_failure_detail(&reason);
+                    }
                     turn.error = Some("This fork could not be started.".into());
                 }
                 summary.latest_turn_status = turn.status;

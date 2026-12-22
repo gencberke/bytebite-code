@@ -3,6 +3,7 @@ import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { JSDOM } from 'jsdom'
+import { saveProjectModel } from '../src/app/project-preferences'
 import type { SessionController } from '../src/app/session-controller'
 import type { Command, EngineUpdate, ProviderCheck, Snapshot } from '../src/generated/contracts'
 
@@ -258,6 +259,14 @@ test('New session names its Project in the headline, keeps provider actions in t
       assert.ok(
         restart.dispatched.some((c) => c.kind === 'configure' && c.projectId === project.id && c.model === 'model-a')
       )
+      saveProjectModel(project.id, { instance: 'removed', model: 'gone' })
+      const before = restart.dispatched.length
+      await reopened.controller.chooseTarget(project.root, project.id)
+      assert.ok(restart.dispatched.slice(before).some(
+        (c) => c.kind === 'configure' && c.projectId === project.id && c.model === null
+      ))
+      assert.equal(reopened.controller.read().workspaceDraft.checked, true)
+      assert.match(reopened.controller.actionError ?? '', /Project provider unavailable/)
     } finally {
       reopened.close()
     }

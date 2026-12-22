@@ -30,11 +30,14 @@ impl RuntimeGeneration {
     }
 }
 
+/// Commits a newly created fork conversation before the adapter sends its prompt.
+pub type ForkBind = Box<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
+
 /// A first attachment must save its independent conversation before prompting.
 pub struct NativeFork {
     pub source: String,
     pub boundary: Option<String>,
-    pub bind: Box<dyn Fn(&str) -> Result<(), String> + Send + Sync>,
+    pub bind: ForkBind,
 }
 
 pub struct RuntimeLaunch {

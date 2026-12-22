@@ -21,6 +21,7 @@ const MAX_FILES: usize = 100;
 const READ_LIMIT: u64 = 4 * 1024 * 1024 * 1024;
 const HEADER_LIMIT: u64 = 1024 * 1024;
 
+use bytebite_code_contracts::path_spelling::same_path as matches_project;
 use bytebite_code_contracts::{CommandReceipt, ExternalOrigin, ExternalSession, ExternalSessions};
 use bytebite_code_provider::external_history::ExternalHistory;
 use sha2::{Digest, Sha256};
@@ -53,36 +54,6 @@ impl Read for TimedFile<'_> {
         }
         self.file.read(bytes)
     }
-}
-
-// Compare only against the pinned canonical Project. Resolving a reported
-// cwd could traverse links or contact a network share.
-fn matches_project(cwd: &Path, project: &Path) -> bool {
-    if cwd == project {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::path::{Component, Prefix};
-
-        // The app stores a plain path only when it round-trips to the
-        // canonical verbatim path. Accept that exact spelling from a provider.
-        let (Some(cwd), Some(plain)) = (cwd.to_str(), project.to_str()) else {
-            return false;
-        };
-        let Some(Component::Prefix(prefix)) = project.components().next() else {
-            return false;
-        };
-        match prefix.kind() {
-            Prefix::Disk(_) if project.is_absolute() => cwd.strip_prefix(r"\\?\") == Some(plain),
-            Prefix::UNC(_, _) => plain
-                .strip_prefix(r"\\")
-                .is_some_and(|share| cwd.strip_prefix(r"\\?\UNC\") == Some(share)),
-            _ => false,
-        }
-    }
-    #[cfg(not(windows))]
-    false
 }
 
 impl Budget {
@@ -303,7 +274,7 @@ impl Engine {
         revision: Option<&str>,
         import: Option<&str>,
     ) -> Result<(ExternalSessions, Option<std::path::PathBuf>), String> {
-        let (epoch, project, adapter, binding, saved_home) = {
+        let (epoch, project, adapter, binding, history_revision, saved_home) = {
             let state = self.0.lock_state()?;
             let project = state.projects.get(project_id).ok_or(STALE)?;
             let adapter = state.providers.adapter(instance).ok_or(STALE)?;
@@ -315,6 +286,7 @@ impl Engine {
                     .providers
                     .binding_revision(instance)
                     .map(str::to_owned),
+                state.providers.history_revisions.get(instance).cloned(),
                 state.providers.profile_home(instance),
             )
         };
@@ -353,9 +325,10 @@ impl Engine {
         };
         let workspace_id = workspace.identity().map_err(|_| STALE)?;
         let home_id = home.identity().map_err(|_| STALE)?;
+        let history_binding = history_revision.or_else(|| binding.clone());
         let mut scan = Scan {
             scope: format!(
-                "{project_id:?}:{project:?}:{workspace_id:?}:{instance:?}:{binding:?}:{home_path:?}:{home_id:?}"
+                "{project_id:?}:{project:?}:{workspace_id:?}:{instance:?}:{history_binding:?}:{home_path:?}:{home_id:?}"
             ),
             wanted: revision,
             selected: None,

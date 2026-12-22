@@ -175,11 +175,9 @@ impl History {
         if !path.is_absolute() || cwd.contains('\0') {
             return Err(HistoryError::Malformed);
         }
-        if self
-            .workspace
-            .as_ref()
-            .is_some_and(|existing| *existing != path)
-        {
+        if self.workspace.as_ref().is_some_and(|existing| {
+            !bytebite_code_contracts::path_spelling::same_path(existing, &path)
+        }) {
             return Err(HistoryError::Ambiguous);
         }
         self.workspace = Some(path);

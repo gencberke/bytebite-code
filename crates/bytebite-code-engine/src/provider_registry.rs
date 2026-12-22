@@ -19,6 +19,7 @@ pub struct ProviderRegistry {
     removed: BTreeSet<String>,
     named: BTreeMap<String, Arc<dyn Provider>>,
     factory: Option<NamedFactory>,
+    pub(super) history_revisions: BTreeMap<String, String>,
     pub(crate) active_profiles: Vec<ProviderProfile>,
     pub(crate) retired_profiles: Vec<ProviderProfile>,
 }
@@ -37,6 +38,7 @@ impl ProviderRegistry {
             removed: BTreeSet::new(),
             named: BTreeMap::new(),
             factory: None,
+            history_revisions: BTreeMap::new(),
             active_profiles: vec![],
             retired_profiles: vec![],
         })
@@ -137,12 +139,8 @@ impl ProviderRegistry {
             .collect()
     }
 
-    /// The instance a new draft starts on: the primary, or the first one left once
-    /// the user removed it. None when every provider was removed.
+    /// The first available instance in draft preference order.
     pub(crate) fn starting_id(&self) -> Option<String> {
-        if self.built_in(&self.primary).is_some() {
-            return Some(self.primary.clone());
-        }
         self.instance_ids().into_iter().next()
     }
 
@@ -170,6 +168,11 @@ impl ProviderRegistry {
                 })
                 .collect();
         }
+        self.history_revisions = super::provider_profiles::history_revisions(
+            &self.active_profiles,
+            &self.history_revisions,
+            &active,
+        );
         self.active_profiles = active;
         self.retired_profiles = retired;
     }
@@ -273,14 +276,24 @@ impl ProviderRegistry {
             .filter_map(|id| self.check(&id).map(|check| (id, check)))
     }
 
-    /// Built-in and named instance ids, built-in first.
+    /// Draft preference order, with named profiles after all built-ins.
     pub(crate) fn instance_ids(&self) -> Vec<String> {
-        self.instances
+        let mut ids: Vec<_> = self
+            .instances
             .keys()
             .filter(|id| !self.removed.contains(*id))
-            .chain(self.named.keys())
             .cloned()
-            .collect()
+            .collect();
+        ids.sort_by_key(|id| match id.as_str() {
+            id if id == self.primary.as_str() => 0,
+            "default" | "codex" => 1,
+            "claude" => 2,
+            "antigravity" => 3,
+            "opencode" => 4,
+            _ => 5,
+        });
+        ids.extend(self.named.keys().cloned());
+        ids
     }
 }
 

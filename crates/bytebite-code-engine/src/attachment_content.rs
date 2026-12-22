@@ -4,7 +4,8 @@ use quick_xml::{Reader, events::Event};
 use std::io::{Cursor, Read};
 
 pub(super) const FILE_LIMIT: usize = 50 * 1024 * 1024;
-pub(super) const IMAGE_LIMIT: usize = 10 * 1024 * 1024;
+// Reserve 768 KiB for text, paths, Skills and protocol fields after base64.
+pub(super) const IMAGE_LIMIT: usize = (bytebite_code_runtime::FRAME_LIMIT - 768 * 1024) / 4 * 3;
 pub(super) const IMAGE_MAX_EDGE: u32 = 2000;
 pub(super) const PREVIEW_LIMIT: usize = 64 * 1024;
 const XML_LIMIT: usize = 4 * 1024 * 1024;

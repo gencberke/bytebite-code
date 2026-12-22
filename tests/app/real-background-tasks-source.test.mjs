@@ -174,7 +174,7 @@ test('an unopened Session separates its preview from a running agent and follows
   change(11, task('child', { kind: 'agent', state: ended }))
   assert.deepEqual(activity(), { hasAgent: false, hasCommand: true })
   change(12, task('server', { state: ended }))
-  assert.deepEqual(activity(), { hasAgent: false, hasCommand: false })
+  assert.equal(activity(), undefined)
 })
 
 test('a fresh snapshot reloads a selected roster and close fences pending reads', async () => {
@@ -228,7 +228,7 @@ test('real Session connection publishes the live sidebar set and sends scoped ho
     invoke(name, args) {
       if (name === 'read_background_tasks') {
         calls.push(args)
-        return Promise.resolve({ epoch: 'e1', sequence: 10, sessionId: args.sessionId, tasks: [] })
+        return Promise.resolve({ epoch: 'e1', sequence: 10, sessionId: args.sessionId, tasks: [task()] })
       }
       return engine.invoke(name, args)
     }
@@ -307,4 +307,19 @@ test('Retry recovers a failed ended-task read while its output is watched', asyn
   source.retryOutput('a', 'job')
   await setImmediate()
   assert.equal(tails.length, 0)
+})
+
+test('an unopened session drops speculative activity on failure and retires its headers on archive', async () => {
+  const { source, headers, change } = fixture()
+  await setImmediate()
+  headers.shift().reject(new Error('Unavailable'))
+  await setImmediate()
+  assert.equal(source.backgroundTaskSessions().has('a'), false)
+  change(11, task())
+  assert.deepEqual(source.backgroundTaskSessions().get('a'), { hasAgent: false, hasCommand: true })
+  source.event({ sequence: 12, update: { kind: 'sessionArchived', sessionId: 'a' } })
+  change(13, task())
+  assert.equal(source.backgroundTaskSessions().has('a'), false)
+  assert.deepEqual(source.readSession('a').tasks, [])
+  source.close()
 })

@@ -1,21 +1,23 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { ProviderMark } from '@/components/session-list/provider-mark'
+import { useUsageLimits } from '@/components/usage/usage-limit-cards'
 import { percent } from '@/components/usage/usage-limits-wording'
-import { formatTokens, formatUsd, bucketLabel, formatMetric } from '@/components/usage/usage-wording'
+import { formatTokens, formatUsd, bucketLabel, formatMetric, unpricedLabel } from '@/components/usage/usage-wording'
 import type { UsageMetric } from '@/components/usage/usage-page-view'
 import type { DashboardView } from './dashboard-view'
 
-export function DashboardUsage({
-  view: { usage, history, usageError },
+export const DashboardUsage = memo(function DashboardUsage({
+  usage: limits, history, usageError,
   retry
-}: {
-  view: DashboardView
+}: Pick<DashboardView, 'usage' | 'history' | 'usageError'> & {
   retry: () => void
 }) {
+  const usage = useUsageLimits(limits, true)
   const [metric, setMetric] = useState<UsageMetric>('cost')
   const columns = [...new Set(usage.providers.flatMap((p) => p.windows.map((w) => w.label)))]
   const values = history?.buckets.map((b) => (metric === 'cost' ? b.costUsd : b.tokens)) ?? []
+  const unpriced = history && history.tokens.total > 0 && history.tokens.total === history.unpricedTokens
   const max = Math.max(0, ...values)
   return (
     <section aria-label="Usage" className="surface-inset flex min-w-0 flex-col gap-3 p-4 text-xs text-muted-foreground">
@@ -88,7 +90,7 @@ export function DashboardUsage({
                 onClick={() => setMetric(m)}
               >
                 <span className="text-title tabular-nums">
-                  {m === 'cost' ? formatUsd(history.costUsd) : formatTokens(history.tokens.total)}
+                  {m === 'cost' ? unpriced ? unpricedLabel : formatUsd(history.costUsd) : formatTokens(history.tokens.total)}
                 </span>
                 {m === 'cost' ? 'API estimate' : 'tokens'}
               </Button>
@@ -104,13 +106,16 @@ export function DashboardUsage({
           >
             {history.buckets.map((bucket, i) => {
               const value = values[i] ?? 0
+              const amount = metric === 'cost' && bucket.tokens > 0 && !bucket.tokensByProvider.some(
+                (tokens, index) => tokens > 0 && bucket.costByProvider[index] !== undefined
+              ) ? unpricedLabel : formatMetric(metric, value)
               const label = bucketLabel(bucket.startMs, history.bucketSize)
               const today = new Date(bucket.startMs).toDateString() === new Date().toDateString()
               return (
                 <div
                   key={bucket.startMs}
                   className="flex min-w-0 flex-1 flex-col gap-1 text-center"
-                  title={label + ' · ' + formatMetric(metric, value)}
+                  title={label + ' · ' + amount}
                 >
                   <span className="relative min-h-12 flex-1">
                     <span
@@ -121,7 +126,7 @@ export function DashboardUsage({
                       style={{ height: (max ? (100 * value) / max : 0) + '%' }}
                     />
                   </span>
-                  <span className="sr-only">{formatMetric(metric, value)} </span>
+                  <span className="sr-only">{amount} </span>
                   {today ? 'Today' : new Date(bucket.startMs).getDate()}
                 </div>
               )
@@ -131,4 +136,4 @@ export function DashboardUsage({
       )}
     </section>
   )
-}
+})

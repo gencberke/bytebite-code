@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
+import type { ComponentProps } from 'react'
 
 // ⌘↑ and ⌘↓ (Ctrl off macOS) choose the previous and next Session. While a draft is written they
 // moved the selection in the sidebar instead of the caret to the draft's start or end.
 test('⌘↑ and ⌘↓ move the caret in a written draft and change the Session from an empty one', async () => {
   const dom = new JSDOM('<!doctype html><div id="composer-root"></div>', { url: 'http://localhost/' })
   const window = dom.window
+  Object.defineProperty(window.navigator, 'platform', { value: 'Win32' })
   const globals = new Map<string, unknown>([
     ['window', window],
     ['document', window.document],
@@ -44,6 +46,13 @@ test('⌘↑ and ⌘↓ move the caret in a written draft and change the Session
     const { useShortcuts } = await import('../src/lib/use-shortcuts')
     const { isMacPlatform } = await import('../src/lib/platform-keys')
 
+    const { matchesShortcut } = await import('../src/lib/shortcuts')
+    for (const [key, id] of [['[', 'navigate-back'], [']', 'navigate-forward'], ['/', 'show-shortcuts']] as const) {
+      const altGr = { key, ctrlKey: true, altKey: true, metaKey: false, shiftKey: false }
+      assert.equal(matchesShortcut(altGr, id), false)
+      assert.ok(matchesShortcut({ ...altGr, altKey: false }, id))
+    }
+
     const moves: string[] = []
     const drafts: string[] = []
     function SessionShortcuts() {
@@ -52,12 +61,13 @@ test('⌘↑ and ⌘↓ move the caret in a written draft and change the Session
     }
     const container = document.getElementById('composer-root')!
     const root = createRoot(container)
-    const render = (draft: string) =>
+    const render = (draft: string, staged: Partial<ComponentProps<typeof Composer>> = {}) =>
       React.act(async () =>
         root.render(
           <TooltipProvider>
             <SessionShortcuts />
             <Composer
+              {...staged}
               draft={draft}
               turn="idle"
               sendMode="send"
@@ -99,7 +109,33 @@ test('⌘↑ and ⌘↓ move the caret in a written draft and change the Session
       await render('First line\n    second line')
       assert.equal(field.selectionStart, 15)
       assert.equal(press('Tab').defaultPrevented, false)
+      await render('one\ntwo\nthree')
+      field.setSelectionRange(1, 8, 'backward')
+      press('Tab', false)
+      assert.equal(drafts.pop(), '    one\n    two\nthree')
+      await render('    one\n    two\nthree')
+      assert.deepEqual([field.selectionStart, field.selectionEnd, field.selectionDirection], [5, 16, 'backward'])
+
+      const stagedItems: Partial<ComponentProps<typeof Composer>>[] = [
+        { restoredAttachmentCount: 1 },
+        { attachments: [{ id: 'a', name: 'notes', status: 'pending', kind: 'file' }] },
+        { skills: [{ id: 'review', label: 'Review' }] },
+        { comments: [{ path: 'a', sectionIndex: 0, label: '1', layer: 'staged', diff: '+x', comment: 'Why?' }] }
+      ]
+      for (const staged of stagedItems) {
+        await render('', staged)
+        assert.equal(press('ArrowUp', false).defaultPrevented, false)
+        assert.deepEqual(drafts, [])
+      }
       await render('')
+      for (const slot of ['dropdown-menu-content', 'popover-content', 'context-menu-content']) {
+        const overlay = document.createElement('div')
+        overlay.dataset.slot = slot
+        document.body.append(overlay)
+        assert.equal(press('ArrowUp').defaultPrevented, false)
+        assert.deepEqual(moves, [])
+        overlay.remove()
+      }
       const edit = [...container.querySelectorAll('button')].find((button) =>
         button.textContent?.includes('Edit stopped message')
       )

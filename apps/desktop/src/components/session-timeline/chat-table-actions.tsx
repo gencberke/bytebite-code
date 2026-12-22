@@ -21,6 +21,10 @@ import { cellValue, compareValues, exportTable, tableRows, type TableFormat } fr
 type TableProps = { node: Element; children: ReactNode }
 type Sort = { column: number; direction: 'ascending' | 'descending' }
 
+// CanvasTable unmounts its actions during Find. MarkdownSource keeps the same
+// parsed node until the source changes, so eviction also releases the saved sort.
+const tableSort = new WeakMap<Element, Sort>()
+
 function TableCopy({ rows }: { rows: () => Element[][] }) {
   const write = useContext(ClipboardWriter)
   const [message, setMessage] = useState('')
@@ -55,7 +59,9 @@ export function ChatTableActions({ node, children }: TableProps) {
   return (
     <div className="flex flex-wrap items-center justify-end text-chat-foreground-faint select-none">
       <TableCopy rows={() => tableRows(node)} />
-      <Dialog>
+      <Dialog onOpenChange={(open) => {
+        if (!open) tableSort.delete(node)
+      }}>
         <DialogTrigger asChild>
           <Button variant="ghost" size="xs" aria-label="Expand table">
             Expand
@@ -83,7 +89,12 @@ function ExpandedTable({ node, children }: TableProps) {
   // Opening a second view may subscribe to a thumbnail, but cannot request the file again.
   const images = useContext(ChatImageContext)
   const cachedImages = useMemo(() => images && { ...images, load: () => {} }, [images])
-  const [sort, setSort] = useState<Sort>()
+  const [sort, updateSort] = useState(() => tableSort.get(node))
+  function setSort(next: Sort | undefined) {
+    if (next) tableSort.set(node, next)
+    else tableSort.delete(node)
+    updateSort(next)
+  }
   const [head, body] = Children.toArray(children)
   const header = childrenOf(childrenOf(head)[0])
   const bodyRows = childrenOf(body)

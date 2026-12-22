@@ -369,3 +369,13 @@ test('a held queue with messages shows Queue paused on the row and the tab, read
     }
   }
 })
+
+test('an empty background activity record does not keep a read session listed', async () => {
+  const { keepsListed } = await import('../src/screens/session-list-mapping')
+  const { sessionSummary } = (await import(
+    new URL('../../../tests/app/scripted-engine-connection.ts', import.meta.url).href
+  )) as { sessionSummary(id: string, patch?: Partial<SessionSummary>): SessionSummary }
+  const session = sessionSummary('read', { latestTurnStatus: 'completed', unread: false })
+  assert.equal(keepsListed(session, { hasAgent: false, hasCommand: false }), false)
+  assert.equal(keepsListed(session, { hasAgent: false, hasCommand: true }), true)
+})

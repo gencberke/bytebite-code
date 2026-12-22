@@ -1,5 +1,5 @@
 import type { BackgroundSessions } from '@/app-source/background-tasks-source'
-import { useSyncExternalStore } from 'react'
+import { useMemo, useSyncExternalStore } from 'react'
 import { useSessionSearch, type SearchRequest } from '@/app/use-session-search'
 import type { SidebarView } from '@/app/session-controller'
 import { activityTimeLabel } from '@/components/session-list/session-list-wording'
@@ -70,6 +70,11 @@ function resultRows(
 export function SessionSearch({ actions, ...props }: Omit<SearchRequest, 'searches'> & { actions: FrameActions }) {
   const { controller } = props
   const sidebar = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
+  const selection = useSyncExternalStore(controller.selectedSession.subscribe, controller.selectedSession.read)
+  const commands = useMemo(
+    () => windowCommands(controller, actions, sidebar, selection),
+    [controller, actions, sidebar, selection]
+  )
   const { query, result, missing, opening, failed, reset, open, dismiss, transfer } = useSessionSearch({
     ...props,
     searches
@@ -90,7 +95,7 @@ export function SessionSearch({ actions, ...props }: Omit<SearchRequest, 'search
       query={query}
       onQueryChange={(value) => reset(Array.from(value).slice(0, 200).join(''))}
       missing={missing}
-      commands={windowCommands(controller, actions)}
+      commands={commands}
       onCommand={run}
       onOpen={(id, messageId) => void open(id, messageId)}
       results={

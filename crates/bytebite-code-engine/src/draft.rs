@@ -68,6 +68,11 @@ fn apply_cached_check(
         return false;
     };
     if check.checking {
+        // The in-flight check captured the old target's selection. Its answer
+        // must revalidate this folder and use the new target's preferences.
+        state.draft_generation += 1;
+        state.draft_model = model;
+        state.draft_effort = effort;
         draft.checking = true;
         draft.availability = None;
         draft.selection = None;

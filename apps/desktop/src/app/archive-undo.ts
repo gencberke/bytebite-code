@@ -1,5 +1,5 @@
 /** The Session the user just archived, while its archive can be taken back in one step. */
-export type ArchivedJustNow = { sessionId: string; title: string; wasOpen: boolean }
+export type ArchivedJustNow = { sessionId: string; title: string; wasOpen: boolean; selectionGeneration: number }
 
 /** Long enough to notice the row is gone and act; the archived list keeps Restore after it. */
 export const undoOfferMs = 8_000

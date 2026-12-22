@@ -5,7 +5,7 @@ use super::{Effect, Engine, State, id};
 use bytebite_code_contracts::{
     CommandReceipt, EntityUpdate, PROFILE_RETIRED_REASON, ProviderProfile, ProviderProfileConfig,
 };
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use uuid::Uuid;
 
@@ -18,10 +18,34 @@ pub(super) fn owns_setting(key: &str) -> bool {
     [SETTING_KEY, super::provider_removal::SETTING_KEY].contains(&key)
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Default, serde::Deserialize)]
 pub(super) struct SavedProfiles {
+    #[serde(default)]
+    pub history_revisions: BTreeMap<String, String>,
     pub active: Vec<ProviderProfile>,
     pub retired: Vec<ProviderProfile>,
+}
+
+// A label edit still advances the optimistic edit revision. Keep the original
+// verification revision until the provider instance or executable changes,
+// including for imports saved before these revisions were tracked separately.
+pub(super) fn history_revisions(
+    previous: &[ProviderProfile],
+    revisions: &BTreeMap<String, String>,
+    active: &[ProviderProfile],
+) -> BTreeMap<String, String> {
+    active
+        .iter()
+        .filter_map(|profile| {
+            let instance = &profile.provider_instance;
+            let old = previous.iter().find(|prior| {
+                prior.provider_instance == *instance
+                    && prior.executable_path == profile.executable_path
+            })?;
+            let revision = revisions.get(instance).unwrap_or(&old.revision);
+            (revision != &profile.revision).then(|| (instance.clone(), revision.clone()))
+        })
+        .collect()
 }
 
 pub(super) fn decode(

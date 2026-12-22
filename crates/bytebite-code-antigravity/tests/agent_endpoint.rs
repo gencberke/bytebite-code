@@ -551,3 +551,34 @@ async fn live_antigravity_calls_capabilities_as_its_own_session_without_a_reques
     );
     fixture.finish().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_optional_server_retries_the_same_native_fork() {
+    let scripted = Scripted::new("text");
+    let fixture = scripted.open();
+    fixture.ready("scripted-model", "medium").await;
+    let source = fixture.start("source").await;
+    assert_eq!(
+        fixture.settled(&source, 0, SCRIPTED).await,
+        TurnStatus::Completed
+    );
+    std::fs::write(scripted.control.join("refuse-agent-server"), "").unwrap();
+    let receipt = fixture.engine.dispatch(Command::CreateFork {
+        command_id: "fork".into(),
+        session_id: source,
+        turn_id: None,
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+    let fork = receipt.session_id.unwrap();
+    fixture.follow(&fork, "branch");
+    assert_eq!(
+        fixture.settled(&fork, 0, SCRIPTED).await,
+        TurnStatus::Completed
+    );
+    assert_eq!(scripted.journal("agent-servers-refused.jsonl").len(), 1);
+    let servers = scripted.servers();
+    let (_, method, server) = servers.last().unwrap();
+    assert_eq!(method, "session/fork");
+    assert!(server.is_null(), "{servers:?}");
+    fixture.finish().await;
+}

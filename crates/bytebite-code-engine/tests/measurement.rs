@@ -153,7 +153,7 @@ async fn measured_send_and_stop_record_locks_commits_and_events() {
     let opened = find(&lines, "startup.storeOpened", |_| true);
     assert_eq!(opened["detail"]["created"], true);
     assert_eq!(opened["detail"]["migrated"], false);
-    assert_eq!(opened["detail"]["toSchema"], 16);
+    assert_eq!(opened["detail"]["toSchema"], 17);
     let ready = find(&lines, "startup.engineReady", |_| true);
     assert!(at(opened) <= at(ready));
 

@@ -56,9 +56,19 @@ export function matchCommands(commands: PaletteCommand[], query: string): Comman
 
 function labelRanges(label: string, typed: string[]): MatchRange[] {
   const ranges: MatchRange[] = []
-  for (const word of label.matchAll(/[\p{L}\p{N}]+/gu)) {
+  for (const word of label.matchAll(/[\p{L}\p{N}\p{M}]+/gu)) {
     const length = Math.max(0, ...typed.filter((part) => folded(word[0]).startsWith(part)).map((p) => p.length))
-    if (length) ranges.push({ start: word.index, end: word.index + length })
+    if (!length) continue
+    // Match lengths are folded. Highlight the corresponding original UTF-16
+    // range, including combining marks attached to the last matched letter.
+    let remaining = length
+    for (const cluster of word[0].matchAll(/[^\p{M}]\p{M}*/gu)) {
+      remaining -= folded(cluster[0]).length
+      if (remaining <= 0) {
+        ranges.push({ start: word.index, end: word.index + cluster.index + cluster[0].length })
+        break
+      }
+    }
   }
   return ranges
 }

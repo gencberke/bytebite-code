@@ -57,7 +57,15 @@ export function SubagentsPane({
     [waiting, provider, mark, onSelect, selectedId]
   )
   const providerName = providerDisplayName(provider)
+  // A progress update replaces just one immutable Item. Keep the other list rows
+  // (including their clock elements) stable. Detail actions are always read live.
+  const rowCache = useMemo(
+    () => new WeakMap<(typeof entries)[number], SubagentListEntry>(),
+    [waiting, tasks, providerName, modelLabel, mark]
+  )
   const list: SubagentListEntry[] = entries.flatMap((item) => {
+    const cached = !selectedId && rowCache.get(item)
+    if (cached) return [cached]
     const child = childWorkView(item, {
       waitingFor: waiting.get(item.id),
       task: tasks.get(item.id),
@@ -79,15 +87,15 @@ export function SubagentsPane({
       ) : (
         <HistorySubagentActivity history={history} child={item} />
       )
-    return [
-      {
-        child,
-        providerMark: childMark(item, navigation),
-        elapsed: childRunning(item) ? <ChildElapsed startedAtMs={item.subagent!.startedAtMs} /> : undefined,
-        activity,
-        onOpenSession: delegated ? onOpenSession?.(delegated.sessionId) : undefined
-      }
-    ]
+    const entry: SubagentListEntry = {
+      child,
+      providerMark: childMark(item, navigation),
+      elapsed: childRunning(item) ? <ChildElapsed startedAtMs={item.subagent!.startedAtMs} /> : undefined,
+      activity,
+      onOpenSession: selectedId && delegated ? onOpenSession?.(delegated.sessionId) : undefined
+    }
+    if (!selectedId) rowCache.set(item, entry)
+    return [entry]
   })
   const feedback = pending || error ? <HistoryContent view={{ pending, error }} onRetry={retry} /> : undefined
   return (

@@ -58,10 +58,42 @@ pub fn mode_transition(request: &Value) -> Result<Option<Option<(String, String)
 /// Longest tool input an approval shows. A new file's whole text can be the input.
 const SHOWN_INPUT_CHARS: usize = 8_000;
 
+#[derive(Default)]
+struct ApprovalPreview {
+    bytes: Vec<u8>,
+    chars: usize,
+}
+
+impl std::io::Write for ApprovalPreview {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        // Count UTF-8 leading bytes even if writes split a code point.
+        for (index, byte) in bytes.iter().enumerate() {
+            if byte & 0xc0 != 0x80 {
+                if self.chars == SHOWN_INPUT_CHARS {
+                    if index > 0 {
+                        self.bytes.extend_from_slice(&bytes[..index]);
+                        return Ok(index);
+                    }
+                    return Err(std::io::Error::other("approval preview full"));
+                }
+                self.chars += 1;
+            }
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 fn shown_input(input: &Value) -> String {
-    let mut text = serde_json::to_string_pretty(input).expect("a JSON value serializes");
-    if let Some((end, _)) = text.char_indices().nth(SHOWN_INPUT_CHARS) {
-        text.truncate(end);
+    let mut preview = ApprovalPreview::default();
+    let truncated = serde_json::to_writer_pretty(&mut preview, input).is_err();
+    let mut text =
+        String::from_utf8(preview.bytes).expect("JSON preview ends at a character boundary");
+    if truncated {
         text.push_str("\n… The rest is not shown.");
     }
     text
@@ -323,6 +355,25 @@ pub type Requests = HashMap<String, Pending>;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_write_preview_stops_serialization_at_a_character_boundary() {
+        let input = json!({"content": "😀".repeat(500_000)});
+        let mut preview = ApprovalPreview::default();
+        assert!(serde_json::to_writer_pretty(&mut preview, &input).is_err());
+        assert_eq!(
+            String::from_utf8(preview.bytes).unwrap().chars().count(),
+            SHOWN_INPUT_CHARS
+        );
+        let shown = shown_input(&input);
+        assert!(shown.starts_with("{\n  \"content\": \"😀"));
+        assert!(shown.ends_with("😀\n… The rest is not shown."));
+        let exact = Value::String("ç".repeat(SHOWN_INPUT_CHARS - 2));
+        assert_eq!(
+            shown_input(&exact),
+            serde_json::to_string_pretty(&exact).unwrap()
+        );
+    }
 
     #[test]
     fn live_question_without_interaction_hint_still_requires_an_answer() {

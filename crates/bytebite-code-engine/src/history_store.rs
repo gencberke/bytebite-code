@@ -117,7 +117,7 @@ const WRITE_WAIT: Duration = Duration::from_secs(2);
 // In DELETE mode an external reader can block a write even at COMMIT.
 // Let SQLite wait in place, without replaying a transition or its effects.
 // The engine lock gives this operation sole use of the connection.
-struct WriteWait<'a>(&'a Connection);
+pub(super) struct WriteWait<'a>(&'a Connection);
 
 impl Drop for WriteWait<'_> {
     fn drop(&mut self) {
@@ -346,8 +346,9 @@ impl HistoryStore {
         attachments_dir: PathBuf,
         temporary_attachments_dir: bool,
     ) -> Result<Self, String> {
+        // Initialization owns the connection through migration and startup cleanup.
         connection
-            .busy_timeout(READ_WAIT)
+            .busy_timeout(WRITE_WAIT)
             .map_err(|e| e.to_string())?;
         let version: u32 = connection
             .pragma_query_value(None, "user_version", |r| r.get(0))
@@ -543,7 +544,11 @@ impl HistoryStore {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
             migrate_delegated_tasks(&tx)?;
             tx.commit().map_err(|e| e.to_string())?;
-        } else if version == 16 {
+        }
+        // Earlier migrations need mutable access to the connection. From here
+        // the same write timeout can be scoped by the ordinary reset guard.
+        let wait = WriteWait(&connection);
+        if version == 16 {
             connection
                 .pragma_update(None, "user_version", CURRENT_SCHEMA)
                 .map_err(|e| e.to_string())?;
@@ -559,6 +564,10 @@ impl HistoryStore {
             .execute_batch(
                 "CREATE INDEX IF NOT EXISTS paging_turn_changes_pending ON paging_turns(id)
              WHERE json_valid(header) AND json_extract(header,'$.changes.status')='pending';
+             CREATE INDEX IF NOT EXISTS paging_turns_local_usage
+               ON paging_turns(json_extract(header,'$.settledAtMs'))
+               WHERE json_valid(header)
+                 AND json_extract(header,'$.modelProvider.preview') IN ('Antigravity','OpenCode');
              CREATE INDEX IF NOT EXISTS paging_items_own
                ON paging_items(session_id,turn_id,position) WHERE child_item_id IS NULL;
              CREATE INDEX IF NOT EXISTS paging_subagent_priority
@@ -601,6 +610,7 @@ impl HistoryStore {
         connection
             .pragma_update(None, "synchronous", "FULL")
             .map_err(|e| e.to_string())?;
+        drop(wait);
         Ok(Self {
             connection,
             _ownership: ownership,
@@ -736,7 +746,7 @@ impl HistoryStore {
                 CommitError::Write(error) | CommitError::Projection(error) => error,
             })
     }
-    fn write_wait(&self) -> Result<WriteWait<'_>, String> {
+    pub(super) fn write_wait(&self) -> Result<WriteWait<'_>, String> {
         self.connection
             .busy_timeout(WRITE_WAIT)
             .map_err(|e| e.to_string())?;
@@ -810,9 +820,21 @@ impl HistoryStore {
         }
         removed_attachments.extend(super::attachments::claim(&tx, &updates)?);
         if let Some(receipt) = receipt {
+            // CreateFork returns the new id, but its marker and replay protection
+            // belong to the source. Other commands keep their usual owner.
+            let owner = updates
+                .iter()
+                .find_map(|update| {
+                    let EntityUpdate::SessionChanged { session } = update else {
+                        return None;
+                    };
+                    let marker = session.fork_markers.as_ref()?.last()?;
+                    (receipt.session_id.as_ref() == Some(&marker.fork_id)).then_some(&session.id)
+                })
+                .or(receipt.session_id.as_ref());
             tx.execute(
                 "INSERT INTO receipts(command_id,payload,session_id) VALUES (?1,?2,?3)",
-                params![receipt.command_id, json(receipt)?, receipt.session_id],
+                params![receipt.command_id, json(receipt)?, owner],
             )
             .map_err(|e| e.to_string())?;
         }
@@ -1011,10 +1033,21 @@ fn read_ids(connection: &Connection, sql: &str, id: &str) -> Result<Vec<String>,
 }
 fn write_update(tx: &Transaction<'_>, update: &EntityUpdate) -> Result<(), String> {
     let result = match update {
-        EntityUpdate::ProviderProfilesChanged { profiles: active, retired } => tx.execute(
-            "INSERT INTO settings VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            params![super::provider_profiles::SETTING_KEY, json(&serde_json::json!({ "active": active, "retired": retired }))?],
-        ),
+        EntityUpdate::ProviderProfilesChanged { profiles: active, retired } => {
+            use super::provider_profiles::{SETTING_KEY, SavedProfiles, history_revisions};
+            let saved: Option<String> = tx.query_row(
+                "SELECT value FROM settings WHERE key=?1", [SETTING_KEY], |row| row.get(0),
+            ).optional().map_err(|error| error.to_string())?;
+            let old = saved.as_deref().map(serde_json::from_str::<SavedProfiles>)
+                .transpose().map_err(|error| error.to_string())?.unwrap_or_default();
+            let revisions = history_revisions(&old.active, &old.history_revisions, active);
+            tx.execute(
+                "INSERT INTO settings VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                params![SETTING_KEY, json(&serde_json::json!({
+                    "active": active, "retired": retired, "history_revisions": revisions,
+                }))?],
+            )
+        }
         EntityUpdate::RemovedProvidersChanged { removed } => tx.execute(
             "INSERT INTO settings VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             params![super::provider_removal::SETTING_KEY, json(&removed.iter().map(|entry| &entry.provider_instance).collect::<Vec<_>>())?],
@@ -1212,6 +1245,35 @@ fn lock_owner(_file: &File) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn schema_16_upgrade_waits_for_a_reader_then_restores_the_read_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = HistoryStore::open(dir.path()).unwrap();
+        store
+            .connection
+            .pragma_update(None, "user_version", 16)
+            .unwrap();
+        let reader = Connection::open(&store.path).unwrap();
+        drop(store);
+        reader
+            .execute_batch("BEGIN; SELECT * FROM metadata;")
+            .unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            reader.execute_batch("ROLLBACK").unwrap();
+        });
+        let store = HistoryStore::open(dir.path()).unwrap();
+        release.join().unwrap();
+        let pragma = |name| {
+            store
+                .connection
+                .pragma_query_value(None, name, |row| row.get::<_, u32>(0))
+                .unwrap()
+        };
+        assert_eq!(pragma("user_version"), CURRENT_SCHEMA);
+        assert_eq!(pragma("busy_timeout"), READ_WAIT.as_millis() as u32);
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn ownership_is_released_on_close_while_children_are_being_spawned() {

@@ -6,6 +6,22 @@ import { installedHistory, recordUpgrade } from '../lib/release-notes'
 
 const key = 'bytebite.appUpdateChannel'
 
+export function updateNotes(body: string) {
+  let fence: string | undefined
+  for (const line of body.matchAll(/[^\r\n]+/g)) {
+    const text = line[0]
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(text)?.[1]
+    if (fence) {
+      if (marker?.startsWith(fence) && text.trim() === marker) fence = undefined
+    } else if (marker) {
+      fence = marker
+    } else if (/^ {0,3}#{2,3}[ \t]+Install or update(?:[ \t]+#+)?[ \t]*$/i.test(text)) {
+      return body.slice(0, line.index).trim()
+    }
+  }
+  return body.trim()
+}
+
 export function appUpdates(): AppUpdateSource {
   let setting: string | null = null
   try {
@@ -39,7 +55,7 @@ export function appUpdates(): AppUpdateSource {
       if (!offer) return null
       const [version, body] = offer
       // The public page also carries platform-specific installation instructions.
-      return { version, notes: body.split(/^#{2,3} Install(?: or update)?\s*$/im)[0]!.trim() }
+      return { version, notes: updateNotes(body) }
     },
     install: (value, version) => invoke('install_app_update', { beta: value === 'beta', version })
   }

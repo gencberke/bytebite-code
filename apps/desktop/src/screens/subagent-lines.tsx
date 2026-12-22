@@ -166,7 +166,12 @@ export function KeptSubagents({ turnId }: { turnId: string }) {
 
 /** A settled Turn's task list. Its current step is still at work while the Turn's children are. */
 export function SettledTaskList({ turnId, list }: { turnId: string; list: TaskListView }) {
-  return <TaskList list={list} foldId={turnId} working={!!useRunningChildren(turnId)} />
+  const children = useContext(SessionSubagents)
+  const working = useSyncExternalStore(
+    children.subscribe,
+    () => !!childIndex(children.entries()).runningByTurn.get(turnId)?.length
+  )
+  return <TaskList list={list} foldId={turnId} working={working} />
 }
 
 /**

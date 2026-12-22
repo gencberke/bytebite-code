@@ -120,6 +120,7 @@ export function HistoryTurn({
       <div
         data-session-id={history.scope.sessionId}
         data-turn-id={turn.id}
+        data-inherited={inherited || undefined}
         data-turn-status={status}
         data-turn-origin={turn.origin}
       >
@@ -132,6 +133,7 @@ export function HistoryTurn({
       <div
         data-session-id={history.scope.sessionId}
         data-turn-id={turn.id}
+        data-inherited={inherited || undefined}
         data-turn-status={status}
         data-turn-origin={turn.origin}
       >

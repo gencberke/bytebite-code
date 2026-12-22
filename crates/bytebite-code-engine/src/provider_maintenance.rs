@@ -79,6 +79,13 @@ impl CheckedExecutable {
         }
     }
 
+    fn same_installation(&self, other: &Self) -> bool {
+        self.path == other.path
+            && self.launcher == other.launcher
+            && self.canonical == other.canonical
+            && self.file == other.file
+    }
+
     fn matches_availability(&self, executable: &str) -> bool {
         if self.path == executable {
             return true;
@@ -160,7 +167,7 @@ pub(super) struct Maintenance {
     /// Check generation started by `provider_maintenance` itself, so completing
     /// that check advances the existing `ProbeStamp` instead of re-probing.
     recheck_generations: HashMap<String, u64>,
-    last_focus_check: Option<tokio::time::Instant>,
+    last_focus_check: Option<(tokio::time::Instant, SystemTime)>,
     finishing_probes: Vec<JoinHandle<()>>,
     refreshing: Option<ReleaseRefresh>,
     last_refresh: Option<ProviderUpdateCheckState>,
@@ -176,6 +183,20 @@ pub(super) struct Maintenance {
 }
 
 impl Maintenance {
+    fn begin_focus_check(&mut self) -> bool {
+        let now = tokio::time::Instant::now();
+        let wall = SystemTime::now();
+        // Some monotonic clocks pause while the machine sleeps.
+        if self.last_focus_check.is_some_and(|(at, then)| {
+            now.saturating_duration_since(at) < FOCUS_CHECK_FLOOR
+                && wall.duration_since(then).unwrap_or_default() < FOCUS_CHECK_FLOOR
+        }) {
+            return false;
+        }
+        self.last_focus_check = Some((now, wall));
+        true
+    }
+
     pub(super) fn record_maintenance_recheck(&mut self, instance: String, generation: u64) {
         self.recheck_generations.insert(instance, generation);
     }
@@ -533,16 +554,8 @@ impl Engine {
             if state.closing || Self::storage_failed(&state) {
                 return;
             }
-            if focus {
-                let now = tokio::time::Instant::now();
-                if state
-                    .maintenance
-                    .last_focus_check
-                    .is_some_and(|at| now.saturating_duration_since(at) < FOCUS_CHECK_FLOOR)
-                {
-                    return;
-                }
-                state.maintenance.last_focus_check = Some(now);
+            if focus && !state.maintenance.begin_focus_check() {
+                return;
             }
             let checks_enabled = state.update_checks_enabled();
             state
@@ -614,7 +627,7 @@ impl Engine {
                         let current = CheckedExecutable::inspect(generation, &executable, launcher);
                         match baseline {
                             None => Some((instance, ScanAction::Seed(current))),
-                            Some(previous) if previous != current => {
+                            Some(previous) if !previous.same_installation(&current) => {
                                 Some((instance, ScanAction::LocalChange(current)))
                             }
                             Some(_) => None,
@@ -990,11 +1003,6 @@ impl Engine {
                             && stamp.checked.file == checked.file
                             && stamp.checked.canonical == checked.canonical
                     });
-                let fresh_since = refresh.or_else(|| {
-                    previous
-                        .is_some_and(|stamp| stamp.checked != checked)
-                        .then(Instant::now)
-                });
                 let availability_canonical = tokio::task::spawn_blocking({
                     let executable = executable.clone();
                     move || {
@@ -1028,6 +1036,13 @@ impl Engine {
                         } else {
                             checked
                         };
+                        let fresh_since = refresh.or_else(|| {
+                            previous
+                                .is_some_and(|stamp| {
+                                    !stamp.checked.same_installation(&updated_checked)
+                                })
+                                .then(Instant::now)
+                        });
                         let current = Self::installation_version(
                             provider.clone(),
                             target.as_ref(),
@@ -1900,4 +1915,18 @@ async fn timeout_launches(weak: &Weak<Inner>, kind: &str) -> Result<(), String> 
     })
     .await
     .map_err(|_| "A running turn is still starting. Retry when it is ready.".to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn sleep_expires_the_focus_floor_even_when_monotonic_time_stops() {
+        let mut maintenance = Maintenance::default();
+        assert!(maintenance.begin_focus_check());
+        assert!(!maintenance.begin_focus_check());
+        maintenance.last_focus_check.as_mut().unwrap().1 -= Duration::from_secs(3600);
+        assert!(maintenance.begin_focus_check());
+    }
 }

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import React, { act, useSyncExternalStore } from 'react'
+import { createRoot } from 'react-dom/client'
+import { useDashboardRefresh } from '../src/app/use-dashboard-refresh'
 import { JSDOM } from 'jsdom'
 import { DashboardFlow, type SummaryInput } from '../src/app/dashboard.ts'
 import type { SessionController } from '../src/app/session-controller'
@@ -19,7 +22,8 @@ function project(name: string, time = Date.now()): SummaryInput {
 }
 function setup() {
   const dom = new JSDOM('', { url: 'https://app.local', pretendToBeVisual: true })
-  Object.assign(globalThis, { window: dom.window, document: dom.window.document })
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true })
+  document.hasFocus = () => true
   const requests: DashboardQuery[] = []
   const deliveries: Command[] = []
   const sessions = [
@@ -34,6 +38,7 @@ function setup() {
   ]
   let sequence = 0
   const controller = {
+    watchUsageLimits: () => () => {},
     commandId: () => String(++sequence),
     frame: { read: () => ({ dashboard: true }) },
     sidebar: { read: () => ({ sessions }) },
@@ -159,4 +164,106 @@ test('Dashboard remembers effort across reload and returns to the catalog defaul
   assert.equal(restored.view.read().effort, 'high')
   restored.update({ model: 'other' })
   assert.equal(reload().view.read().effort, undefined)
+})
+
+test('automatic recap requires focus and stops on blur, hiding, coverage or unmount', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  for (const reason of ['blur', 'hidden', 'covered', 'unmount']) {
+    const { flow, controller, source, requests } = setup()
+    const stops: string[] = []
+    source.cancel = async (id) => { stops.push(id) }
+    source.request = (query) => {
+      requests.push(query)
+      return new Promise<DashboardReply>(() => {})
+    }
+    flow.configure(5)
+    t.mock.timers.tick(300000)
+    document.hasFocus = () => false
+    const activity = project('active')
+    await flow.refresh(selection, [activity], true)
+    assert.equal(requests.length, 0)
+    function Screen({ covered }: { covered: boolean }) {
+      const state = useSyncExternalStore(flow.view.subscribe, flow.view.read)
+      useDashboardRefresh(controller as unknown as SessionController, flow, state, selection, [activity], covered)
+      return null
+    }
+    const root = createRoot(document.body.appendChild(document.createElement('div')))
+    await act(async () => root.render(<Screen covered={false} />))
+    document.hasFocus = () => true
+    await act(async () => { window.dispatchEvent(new window.Event('focus')) })
+    await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 0)) })
+    assert.equal(requests.length, 1)
+    await act(async () => {
+      if (reason === 'blur') window.dispatchEvent(new window.Event('blur'))
+      if (reason === 'hidden') {
+        Object.defineProperty(document, 'visibilityState', { value: 'hidden' })
+        document.dispatchEvent(new window.Event('visibilitychange'))
+      }
+      if (reason === 'covered') root.render(<Screen covered />)
+      if (reason === 'unmount') root.unmount()
+    })
+    assert.deepEqual(stops, [requests[0]!.requestId])
+    if (reason !== 'unmount') await act(async () => root.unmount())
+    window.close()
+  }
+})
+
+test('automatic cancellation leaves explicit requests alone and Undo clear survives a late answer', async () => {
+  const { flow, source } = setup()
+  source.cancel = async () => assert.fail('explicit request cancelled')
+  await flow.ask(selection, 'first', [])
+  flow.clear()
+  const answer = flow.ask(selection, 'second', [])
+  flow.cancelAutomatic()
+  flow.undo()
+  await answer
+  assert.deepEqual(flow.view.read().turns.map((turn) => turn.question), ['first', 'second'])
+})
+
+test('storage failure blocks Ask and Write until preferences can be saved', async (t) => {
+  const { flow, requests } = setup()
+  flow.update({ target: 'chosen', prompt: 'Run tests' })
+  const save = t.mock.method(window.Storage.prototype, 'setItem', () => { throw Error('full') })
+  flow.configure(5)
+  assert.ok(flow.view.read().storageError)
+  await flow.ask(selection, 'question', [])
+  await flow.write(selection, true)
+  assert.equal(requests.length, 0)
+  save.mock.restore()
+  flow.configure(5)
+  await flow.ask(selection, 'question', [])
+  assert.equal(requests.length, 1)
+})
+
+test('failed receipt cleanup does not turn an accepted delivery into a retry', async (t) => {
+  const { flow, deliveries, reload } = setup()
+  t.mock.method(window.Storage.prototype, 'removeItem', () => { throw Error('denied') })
+  flow.update({ target: 'chosen', prompt: 'Run tests' })
+  await flow.write(selection, true)
+  assert.equal(flow.view.read().pending, undefined)
+  assert.equal(flow.view.read().receipt?.label, 'Queued for Selected')
+  assert.equal(reload().view.read().pending, undefined)
+  await flow.retry()
+  assert.equal(deliveries.length, 1)
+})
+
+test('repeated deletion cannot hit a neighbor and each note has its own undo window', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { flow, reload } = setup()
+  for (const note of ['first', 'second', 'third']) flow.addNote(note)
+  const restored = reload()
+  restored.removeNote('first')
+  restored.removeNote('first')
+  assert.deepEqual(restored.view.read().notes, ['second', 'third'])
+  restored.removeNote('second')
+  restored.undo()
+  restored.undo()
+  assert.deepEqual(reload().view.read().notes, ['first', 'second', 'third'])
+  restored.removeNote('first')
+  t.mock.timers.tick(5000)
+  restored.removeNote('second')
+  t.mock.timers.tick(5001)
+  restored.undo()
+  assert.deepEqual(restored.view.read().notes, ['second', 'third'])
+  assert.equal(restored.view.read().undo, undefined)
 })

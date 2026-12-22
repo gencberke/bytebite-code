@@ -15,9 +15,43 @@ export function useForkReply(controller: SessionController, turn: TurnOverview) 
   }
 }
 
+// Share simultaneous marker reads. Only confirmed deletions survive a completed read.
+const relatives = new WeakMap<
+  SessionController,
+  {
+    epoch?: string
+    reads: Map<string, Promise<SessionSummary | null>>
+  }
+>()
+
+function readRelative(controller: SessionController, id: string, epoch?: string) {
+  let cache = relatives.get(controller)
+  if (!cache || cache.epoch !== epoch) {
+    cache = { epoch, reads: new Map() }
+    relatives.set(controller, cache)
+  }
+  const { reads } = cache
+  const existing = reads.get(id)
+  if (existing) return existing
+  const read = controller.source.historyReader.control(id).then(
+    (value) => {
+      reads.delete(id)
+      return value.summary
+    },
+    (reason) => {
+      if (reason?.code === 'sessionNotFound') return null
+      reads.delete(id)
+      throw reason
+    }
+  )
+  reads.set(id, read)
+  return read
+}
+
 // Archived sessions are absent from the sidebar. Only a missing control proves deletion.
 export function useForkRelative(controller: SessionController, id: string) {
-  const { sidebar, source } = controller
+  const { sidebar } = controller
+  const epoch = useSyncExternalStore(controller.subscribe, () => controller.read().snapshot?.epoch)
   const active = useSyncExternalStore(sidebar.subscribe, () => sidebar.read().sessions.find((row) => row.id === id))
   const [saved, setSaved] = useState<SessionSummary | null>()
   const [error, setError] = useState<string>()
@@ -27,20 +61,19 @@ export function useForkRelative(controller: SessionController, id: string) {
     let current = true
     setError(undefined)
     setSaved(undefined)
-    void source.historyReader.control(id).then(
+    void readRelative(controller, id, epoch).then(
       (value) => {
-        if (current) setSaved(value.summary)
+        if (current) setSaved(value)
       },
       (reason) => {
         if (!current) return
-        if (reason?.code === 'sessionNotFound') setSaved(null)
-        else setError(String(reason))
+        setError(String(reason))
       }
     )
     return () => {
       current = false
     }
-  }, [active, id, source, retry])
+  }, [active, id, controller, epoch, retry])
   return { session: active ?? saved, error, retry: () => setRetry((n) => n + 1) }
 }
 

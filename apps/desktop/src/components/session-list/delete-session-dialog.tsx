@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -71,9 +71,25 @@ export function DeleteSessionDialog({
     onOpenChange(false)
   }
 
+  const opener = useRef<HTMLElement | null>(null)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent showCloseButton={false} className="sm:max-w-md">
+      <DialogContent
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          const target = opener.current?.isConnected
+            ? opener.current
+            : (document.querySelector<HTMLElement>('textarea[aria-label="Message"]') ??
+              document.querySelector<HTMLElement>('button[aria-label="Archived"]'))
+          target?.focus({ preventScroll: true })
+        }}
+        onOpenAutoFocus={() => {
+          const active = document.activeElement
+          opener.current = active instanceof HTMLElement && active !== document.body ? active : null
+        }}
+        showCloseButton={false}
+        className="sm:max-w-md"
+      >
         <DialogHeader>
           <DialogTitle>Delete “{title}”?</DialogTitle>
           <DialogDescription>

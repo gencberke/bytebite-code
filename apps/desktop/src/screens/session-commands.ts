@@ -168,13 +168,13 @@ export function sessionMenuActions(
     onArchive: controller.source.sessionArchive
       ? () => {
           const archive = controller.source.sessionArchive!
-          const wasOpen = controller.selectedSession.read().selected === row.id
+          const offerUndo = controller.prepareArchiveUndo(row.id, row.title)
           const restoreFocus = rememberSessionNeighbors(row.id)
           const returnFocus = rememberMenuOpener(row.id)
           void controller.workAction(async () => {
             const receipt = await archive.archive(row.id)
             if (receipt.accepted) {
-              controller.archiveUndo.offer({ sessionId: row.id, title: row.title, wasOpen })
+              offerUndo()
               restoreFocus()
               return receipt
             }

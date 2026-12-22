@@ -587,9 +587,9 @@ impl AttachedRuntime {
                 self.session = Some(reference);
             }
             None if self.launch.fork.is_some() => {
-                let fork = self.launch.fork.as_ref().expect("fork launch");
+                let fork = self.launch.fork.take().expect("fork launch");
                 forking.store(true, std::sync::atomic::Ordering::Relaxed);
-                let session = self
+                let mut forked = self
                     .connection
                     .fork_session(
                         &fork.source,
@@ -597,11 +597,27 @@ impl AttachedRuntime {
                         &servers,
                         introduction.as_ref(),
                     )
-                    .await
-                    .map_err(CallFailure::into_message)?;
+                    .await;
+                if matches!(forked, Err(CallFailure::Refused(_)))
+                    && forking.load(std::sync::atomic::Ordering::Relaxed)
+                    && self.withdraw_agent_server()
+                {
+                    servers.clear();
+                    forked = self
+                        .connection
+                        .fork_session(&fork.source, &self.launch.workspace, &servers, None)
+                        .await;
+                }
+                // Stop clears this flag while draining the outstanding RPC.
+                // Save a successful bind, but never start settings in that drain.
+                let stopped = !forking.swap(false, std::sync::atomic::Ordering::Relaxed);
+                let session = forked.map_err(CallFailure::into_message)?;
                 (fork.bind)(&session.id)?;
                 self.options = session.config_options;
                 self.session = Some(session.id);
+                if stopped {
+                    return Ok(());
+                }
             }
             None => {
                 let mut started = self
@@ -712,7 +728,7 @@ impl ProviderRuntime for AttachedRuntime {
                 result = &mut opening => result?,
                 interrupted = stopped(controls) => {
                     // Drain an outstanding fork reply on Stop without dispatching the prompt.
-                    if interrupted && forking.load(std::sync::atomic::Ordering::Relaxed) {
+                    if interrupted && forking.swap(false, std::sync::atomic::Ordering::Relaxed) {
                         let _ = time::timeout(Duration::from_secs(10), opening).await;
                     }
                     let terminal = interrupted.then(|| Outcome::Interrupted.into());

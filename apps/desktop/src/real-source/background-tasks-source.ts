@@ -46,6 +46,7 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
   private listeners = new Set<() => void>()
   private sessions = new Map<string, SessionTasks>()
   private outputs = new Map<string, OutputWatch>()
+  private liveSessions = new Set<string>()
   private activeSessions = new Map<string, BackgroundActivity>()
   private selected?: string
   private epoch?: string
@@ -127,6 +128,8 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
           loading: lookup ? session.state.loading : false,
           error: errorMessage(error)
         }
+        // Retire speculative activity, but let a later header event restore it.
+        if (!lookup) this.updateTasks(sessionId, session)
       })
       .finally(() => {
         if (!current()) return
@@ -164,11 +167,18 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
           return b.state.atMs - a.state.atMs || b.id.localeCompare(a.id)
         })
     }
-    if (!this.activeSessions.has(sessionId)) return
+    if (!this.liveSessions.has(sessionId)) return
     const live = session.state.tasks.filter((task) => task.state.kind !== 'ended')
     const hasCommand = live.some((task) => task.kind !== 'agent')
     const hasAgent = live.some((task) => task.kind === 'agent')
     const previous = this.activeSessions.get(sessionId)
+    if (!hasAgent && !hasCommand) {
+      if (previous) {
+        this.activeSessions = new Map(this.activeSessions)
+        this.activeSessions.delete(sessionId)
+      }
+      return
+    }
     if (previous?.hasAgent === hasAgent && previous.hasCommand === hasCommand) return
     this.activeSessions = new Map(this.activeSessions).set(sessionId, { hasAgent, hasCommand })
   }
@@ -189,7 +199,7 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
   event({ sequence, update }: EngineEvent) {
     if (!this.epoch || sequence <= this.sequence) return
     this.sequence = sequence
-    if (update.kind === 'sessionRemoved') {
+    if (update.kind === 'sessionRemoved' || update.kind === 'sessionArchived') {
       this.sessions.delete(update.sessionId)
       if (this.selected === update.sessionId) this.selected = undefined
       for (const [key, watch] of this.outputs) {
@@ -211,7 +221,9 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
   }
 
   private setActive(sessionId: string, present: boolean) {
-    if (this.activeSessions.has(sessionId) === present) return false
+    if (this.liveSessions.has(sessionId) === present && (!present || this.activeSessions.has(sessionId))) return false
+    if (present) this.liveSessions.add(sessionId)
+    else this.liveSessions.delete(sessionId)
     const next = new Map(this.activeSessions)
     // Keep live work visible until its headers identify the agent or commands.
     if (present) next.set(sessionId, { hasAgent: true, hasCommand: false })
@@ -329,6 +341,7 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
     this.epoch = undefined
     this.sequence = -1
     this.activeSessions = new Map()
+    this.liveSessions.clear()
     this.sessions.clear()
     for (const watch of this.outputs.values()) this.resetOutput(watch)
     this.publish()

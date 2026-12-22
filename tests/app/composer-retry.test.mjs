@@ -1054,3 +1054,69 @@ test('an accepted fork receipt after reload preserves file intent when the provi
     second.close()
   }
 })
+
+test('a failed opening turn read keeps the original fork command for retry', async (t) => {
+  keepStorage(t)
+  const engine = startEngine({ sessions: [session] })
+  const decide = engine.decide
+  engine.decide = (command) => ({ ...decide(command), turnId: 'opening' })
+  let unavailable = true
+  const { flow, close } = await composerFor(engine, () => ({
+    target,
+    waitForFork: async () => {
+      if (unavailable) throw new Error('Lost connection')
+    }
+  }))
+  try {
+    flow.setDraft('Open the fork')
+    await flow.send()
+    assert.match(flow.status().error ?? '', /Lost connection/)
+    assert.equal(flow.readDraft(), 'Open the fork')
+    unavailable = false
+    await flow.send()
+    assert.deepEqual(engine.dispatched[1], engine.dispatched[0])
+    assert.equal(engine.messages.length, 1)
+    assert.equal(flow.readDraft(), '')
+  } finally {
+    close()
+  }
+})
+
+test('reloading during fork file restoration keeps the attachment on the pending send', async (t) => {
+  keepStorage(t)
+  const engine = startEngine({ sessions: [session] })
+  const decide = engine.decide
+  engine.decide = (command) => ({ ...decide(command), turnId: 'opening' })
+  const context = () => ({ target, waitForFork: async () => 'failed-message' })
+  const first = await composerFor(engine, context)
+  let restoring = false
+  let release = () => {}
+  const held = new Promise((resolve) => {
+    release = () => resolve(undefined)
+  })
+  first.source.attachments.restoreForkFiles = async () => {
+    restoring = true
+    await held
+  }
+  first.flow.setDraft('Read this file')
+  first.flow.files('paste', [new File(['notes'], 'notes.txt', { type: 'text/plain' })])
+  const sending = first.flow.send()
+  try {
+    await setImmediate()
+    assert.ok(restoring)
+  } finally {
+    first.close()
+    release()
+    await sending
+  }
+  connectTransport(engine)
+  const second = await composerFor(engine, context)
+  try {
+    assert.equal(second.flow.restoredAttachmentCount('send'), 1)
+    await second.flow.send()
+    assert.match(second.flow.restoredAttachmentRefusal(), /Reattach the original files/)
+    assert.deepEqual(engine.dispatched[1], engine.dispatched[0])
+  } finally {
+    second.close()
+  }
+})

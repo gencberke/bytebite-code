@@ -1,5 +1,5 @@
 import { ArrowLeftIcon } from '@/components/ui/icons'
-import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react'
+import { memo, useCallback, useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
@@ -19,10 +19,18 @@ export type SubagentListEntry = {
 }
 
 /** The title and clock share the first line. The second identifies the state and latest work. */
-function SubagentListRow({ entry, onOpen }: { entry: SubagentListEntry; onOpen: () => void }) {
+const SubagentListRow = memo(function SubagentListRow({
+  entry,
+  onOpen,
+  trackFocus
+}: {
+  entry: SubagentListEntry
+  onOpen: (id: string) => void
+  trackFocus: (row: HTMLButtonElement | null) => void | (() => void)
+}) {
   const { child } = entry
   return (
-    <RowButton data-child-id={child.id} onClick={onOpen} className="items-start gap-2 px-2 py-2 text-muted-foreground">
+    <RowButton ref={trackFocus} data-child-id={child.id} onClick={() => onOpen(child.id)} className="items-start gap-2 px-2 py-2 text-muted-foreground">
       <ChildWorkMark
         state={childWorkBadge(child)}
         providerMark={entry.providerMark}
@@ -31,7 +39,7 @@ function SubagentListRow({ entry, onOpen }: { entry: SubagentListEntry; onOpen: 
       <ChildWorkSummary child={child} elapsed={entry.elapsed} />
     </RowButton>
   )
-}
+})
 
 function SubagentListSection({ heading, children }: { heading: string; children: ReactNode }) {
   return (
@@ -112,6 +120,26 @@ export function SubagentsPanel({
       returnTo.current = undefined
     }
   }, [selectedId, entries, feedback, emptyWithFeedback])
+  // Capture focus before removal, while the browser still knows the active row.
+  const focusedRow = useRef<HTMLButtonElement | null>(null)
+  const trackFocus = useCallback((row: HTMLButtonElement | null) => {
+    if (!row) return
+    return () => {
+      if (document.activeElement === row) focusedRow.current = row
+    }
+  }, [])
+  useLayoutEffect(() => {
+    const row = focusedRow.current
+    if (!row || row.isConnected) return
+    focusedRow.current = null
+    if (!selectedId && document.activeElement === document.body && row.dataset.childId)
+      list.current?.querySelector<HTMLButtonElement>(`button[data-child-id="${CSS.escape(row.dataset.childId)}"]`)?.focus()
+  }, [entries, selectedId])
+  const open = useCallback((id: string) => {
+    listScroll.current = list.current?.scrollTop ?? 0
+    openedFromList.current = true
+    onSelect(id)
+  }, [onSelect])
   if (selectedId) {
     return (
       <ChildWorkPanel
@@ -144,11 +172,6 @@ export function SubagentsPanel({
 
   const active = entries.filter((entry) => !childWorkSettled(entry.child.state))
   const done = entries.filter((entry) => childWorkSettled(entry.child.state))
-  const open = (id: string) => {
-    listScroll.current = list.current?.scrollTop ?? 0
-    openedFromList.current = true
-    onSelect(id)
-  }
 
   return (
     <div
@@ -160,7 +183,7 @@ export function SubagentsPanel({
       <SubagentListSection heading={childWorkWording.activeHeading(active.length)}>
         {active.length ? (
           active.map((entry) => (
-            <SubagentListRow key={entry.child.id} entry={entry} onOpen={() => open(entry.child.id)} />
+            <SubagentListRow key={entry.child.id} entry={entry} onOpen={open} trackFocus={trackFocus} />
           ))
         ) : (
           <p className="flex h-control-md items-center px-2 text-xs text-muted-foreground">
@@ -171,7 +194,7 @@ export function SubagentsPanel({
       {done.length ? (
         <SubagentListSection heading={childWorkWording.doneHeading(done.length)}>
           {done.map((entry) => (
-            <SubagentListRow key={entry.child.id} entry={entry} onOpen={() => open(entry.child.id)} />
+            <SubagentListRow key={entry.child.id} entry={entry} onOpen={open} trackFocus={trackFocus} />
           ))}
         </SubagentListSection>
       ) : null}

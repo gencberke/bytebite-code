@@ -831,7 +831,7 @@ fn schema_thirteen_stores_migrate_and_are_fenced_from_older_readers() {
     let version: u32 = db
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 16);
+    assert_eq!(version, 17);
     let linked: Vec<(String, String)> = db
         .prepare("SELECT kind,child_item_id FROM paging_items WHERE child_item_id IS NOT NULL")
         .unwrap()

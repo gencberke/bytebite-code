@@ -10,7 +10,12 @@ pub fn short_label(label: &str, cwd: Option<&Path>) -> Option<String> {
     if !(first.starts_with('/')
         || first.starts_with("./")
         || is_assignment(first)
-        || command.contains(" -")
+        || windows_path(first)
+        || command.split_whitespace().any(|word| {
+            word.strip_prefix('-').is_some_and(|flag| {
+                flag.starts_with(|ch: char| ch.is_ascii_alphanumeric() || ch == '-')
+            })
+        })
         || command.contains(['|', ';', '&', '\n'])
         || (command.len() > 64 && takes_subcommand(first)))
     {
@@ -22,6 +27,15 @@ pub fn short_label(label: &str, cwd: Option<&Path>) -> Option<String> {
     (target != label).then_some(target)
 }
 
+fn windows_path(word: &str) -> bool {
+    let word = word.trim_start_matches(['\'', '"']);
+    [".\\", "..\\", "\\\\"]
+        .iter()
+        .any(|prefix| word.starts_with(*prefix))
+        || (word.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+            && word.as_bytes().get(1..3) == Some(b":\\"))
+}
+
 // Shell syntax is only read for display. When the executable is computed or missing,
 // the timeline falls back to "command".
 pub fn command_target(command: &str, cwd: Option<&Path>) -> Option<String> {
@@ -29,6 +43,14 @@ pub fn command_target(command: &str, cwd: Option<&Path>) -> Option<String> {
     let mut unwrapped;
     loop {
         let (step, rest) = first_step(line);
+        // POSIX shlex consumes unquoted Windows separators as escapes.
+        let normalized;
+        let step = if step.split_whitespace().any(windows_path) {
+            normalized = step.replace('\\', "/");
+            normalized.as_str()
+        } else {
+            step
+        };
         let words = shlex::split(step)?;
         if words.is_empty() && !rest.is_empty() {
             line = rest;
@@ -89,7 +111,8 @@ pub fn command_target(command: &str, cwd: Option<&Path>) -> Option<String> {
         }
         let path = program.strip_prefix("./").unwrap_or(program);
         let relative_path = relative(path, cwd);
-        let mut target = if Path::new(&relative_path).is_relative() {
+        let mut target = if Path::new(&relative_path).is_relative() && !relative_path.contains(":/")
+        {
             relative_path
         } else {
             name.to_owned()
@@ -154,7 +177,14 @@ fn literal_program(word: &str) -> bool {
 }
 
 fn script_target(script: &str, cwd: Option<&Path>) -> Option<String> {
-    literal_program(script).then(|| relative(script.strip_prefix("./").unwrap_or(script), cwd))
+    literal_program(script).then(|| {
+        let path = relative(script.strip_prefix("./").unwrap_or(script), cwd);
+        if path.as_bytes().get(1..3) == Some(b":/") || path.starts_with("//") {
+            path.rsplit('/').next().unwrap_or(&path).to_owned()
+        } else {
+            path
+        }
+    })
 }
 
 // Shlex handles the words; shell operators also delimit steps when no spaces surround them.
@@ -198,7 +228,11 @@ mod tests {
     #[test]
     fn command_labels_preserve_prose_and_hide_shell_wrappers() {
         assert_eq!(short_label("Run the desktop checks", None), None);
+        assert_eq!(short_label("Run tests - watch mode", None), None);
         for (line, target) in [
+            (r"C:\Tools\cargo.exe --version", "cargo.exe"),
+            (r"python C:\Tools\check.py -q", "check.py"),
+            (r#""C:\Program Files\tool.exe" -q"#, "tool.exe"),
             (
                 "Running /bin/zsh -lc 'cd apps/desktop && pnpm exec vite build --port 8321'",
                 "vite build",

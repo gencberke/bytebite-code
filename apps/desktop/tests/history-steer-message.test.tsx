@@ -86,7 +86,7 @@ test('steering, question receipts and inline compactions stay in order and fold 
     userMessage,
     finalAssistantMessage: null,
     itemCount: entries.length,
-    requestCount: 3,
+    requestCount: 4,
     noticeCount: 5,
     planCount: 0,
     hasUnfinishedContent: false,
@@ -107,12 +107,12 @@ test('steering, question receipts and inline compactions stay in order and fold 
   const reader = {
     async requests() {
       return page(
-        ['legacy', 'answered', 'waiting'].map((id, position) => ({
+        ['legacy', 'answered', 'waiting', 'orphan'].map((id, position) => ({
           id,
           position,
           turnId: 'turn',
           isQuestion: true,
-          itemId: position ? 'steer' : null,
+          itemId: id === 'orphan' ? 'evicted' : position ? 'steer' : null,
           title: text(id, id),
           subject: text(id + ':subject', ''),
           status: position === 2 ? 'pending' : 'resolved',
@@ -171,7 +171,7 @@ test('steering, question receipts and inline compactions stay in order and fold 
       container.querySelectorAll('[data-slot="turn-work"] :is([data-item-id], [data-question-receipt])'),
       (row) => row.getAttribute('data-item-id') ?? row.getAttribute('data-question-receipt')
     )
-  const expected = ['legacy', 'work', 'steer', 'answered', 'refused', 'compact', 'later', 'again']
+  const expected = ['legacy', 'orphan', 'work', 'steer', 'answered', 'refused', 'compact', 'later', 'again']
   try {
     await show(turn)
     assert.deepEqual(order(), expected)

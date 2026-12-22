@@ -821,7 +821,8 @@ impl Engine {
             .draft
             .clone()
             .filter(|draft| draft.provider_instance == instance)?;
-        if answer.draft_generation != Some(state.draft_generation) {
+        let target_changed = answer.draft_generation != Some(state.draft_generation);
+        if target_changed {
             if !draft.checking {
                 return None;
             }
@@ -841,12 +842,17 @@ impl Engine {
         draft.checking = false;
         match &answer.result {
             Ok(availability) => {
+                let (requested_model, requested_effort) = if target_changed {
+                    (state.draft_model.clone(), state.draft_effort.clone())
+                } else {
+                    (answer.model.clone(), answer.effort.clone())
+                };
                 let (model, effort) = model_memory::recall(
                     state,
                     instance,
                     availability,
-                    answer.model.clone(),
-                    answer.effort.clone(),
+                    requested_model,
+                    requested_effort,
                 );
                 match draft::select(availability, &draft.provider, model, effort) {
                     Ok(selection) => {

@@ -8,22 +8,22 @@ import { attachmentDetail, durableAttachmentDetail } from './attachment-mapping'
 import { NativeAttachmentPreview } from './native-attachment-preview'
 import type { AttachmentDetailView } from '@/components/attachments/attachment-view'
 
-type Inspection = AttachmentPreviewTarget & { detail?: AttachmentDetailView }
+type Inspection = AttachmentPreviewTarget & { detail?: AttachmentDetailView; inheritedBy?: string }
 
 /**
  * The attachment the reader inspects in a native preview: a draft, queued or sent message's.
  * Inspection ends when the composer's attachment target changes or Settings opens or closes.
  */
-export function useAttachmentInspection(controller: SessionController, settingsOpen: boolean) {
+export function useAttachmentInspection(controller: SessionController, settingsOpen: boolean, selected?: string) {
   const [nativeInspection, setNativeInspection] = useState<Inspection>()
   const native = controller.composer.native
   const attachmentKey = attachmentTargetKey(controller.attachmentTarget)
   useEffect(() => {
     setNativeInspection(undefined)
-  }, [attachmentKey, settingsOpen])
+  }, [attachmentKey, settingsOpen, selected])
   const closeNativeInspection = useCallback(() => setNativeInspection(undefined), [])
   const savedMessageAttachments = useCallback(
-    (message: HistoryItem) => {
+    (message: HistoryItem, inheritedFrom?: string) => {
       const items = message.attachments?.map((item) => durableAttachmentDetail(item, 'message'))
       // UserMessage suppresses an empty text bubble when given an attachment slot.
       if (!items?.length) return <></>
@@ -31,15 +31,29 @@ export function useAttachmentInspection(controller: SessionController, settingsO
       return (
         <SavedAttachments
           items={items}
+          renderImage={
+            native
+              ? (detail) => (
+                  <NativeAttachmentPreview
+                    key={detail.id}
+                    source={native}
+                    target={{ ...target, attachmentId: detail.id }}
+                    detail={detail}
+                  />
+                )
+              : undefined
+          }
           onThumbnail={(attachmentId, show) => native?.messageThumbnail({ ...target, attachmentId }, show)}
           onInspect={(attachmentId) => {
             const detail = items.find((item) => item.id === attachmentId)
-            if (detail) setNativeInspection({ ...target, attachmentId, detail })
+            // Only the recursive source reader supplies the verified ancestor id.
+            const inheritedBy = inheritedFrom === message.sessionId ? selected : undefined
+            if (detail) setNativeInspection({ ...target, attachmentId, detail, inheritedBy })
           }}
         />
       )
     },
-    [native]
+    [native, selected]
   )
   return {
     target: nativeInspection,
@@ -81,7 +95,12 @@ export function InspectedAttachment({
           .find((item) => item.id === target.queuedMessageId)
           ?.attachments?.find((item) => item.id === target.attachmentId)
       : undefined
-  if (target.kind === 'message' && target.sessionId === selected && target.detail) {
+  if (
+    target.kind === 'message' &&
+    selected &&
+    (target.sessionId === selected || target.inheritedBy === selected) &&
+    target.detail
+  ) {
     return <NativeAttachmentPreview source={native} target={target} detail={target.detail} onClose={onClose} />
   }
   return inspectedDraft || inspectedQueue ? (

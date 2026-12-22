@@ -72,6 +72,9 @@ type SessionViewProps = {
   latestRequest?: number
 }
 type Anchor = {
+  sessionId?: string
+  inherited: boolean
+  block?: { node: Element; offset: number }
   turnId: string
   itemId?: string
   entryId?: string
@@ -88,8 +91,12 @@ function scrollGeometry(element: HTMLElement) {
 
 /** How far the saved anchor is from its place in the viewport; absent when its Turn is not mounted. */
 function anchorDrift(element: HTMLElement, saved: Anchor) {
+  if (saved.block && element.contains(saved.block.node)) {
+    const box = saved.block.node.getBoundingClientRect()
+    if (box.height > 0) return box.top - element.getBoundingClientRect().top - saved.block.offset
+  }
   const turn = [...element.querySelectorAll<HTMLElement>('[data-turn-id]')].find(
-    (row) => row.dataset.turnId === saved.turnId
+    (row) => row.dataset.turnId === saved.turnId && row.dataset.sessionId === saved.sessionId
   )
   if (!turn) return undefined
   const item = saved.itemId
@@ -169,12 +176,33 @@ export function SessionView({ timeline, dock, composer, history, latestRequest, 
       if (itemId || !entry || box.top <= top) entry = candidate
       if (itemId || box.top > top) break
     }
+    const offset = (row ?? turn).getBoundingClientRect().top - top
+    // A fence can grow above the reader without moving the message itself.
+    let block: Anchor['block']
+    if (row && itemId && offset < 0) {
+      const blocks = row.querySelector('[data-slot="chat-markdown"]')?.children
+      // Markdown blocks are stacked. Avoid measuring every paragraph on each scroll.
+      let start = 0
+      let end = blocks?.length ?? 0
+      while (blocks && start < end) {
+        const middle = (start + end) >>> 1
+        const node = blocks[middle]!
+        const box = node.getBoundingClientRect()
+        if (box.height > 0 && box.bottom > top) {
+          block = { node, offset: box.top - top }
+          end = middle
+        } else start = middle + 1
+      }
+    }
     anchor.current = {
+      block,
+      sessionId: turn.dataset.sessionId,
+      inherited: turn.dataset.inherited === 'true',
       turnId: turn.dataset.turnId,
       itemId,
       entryId: entry?.dataset.historyEntry,
       entryOffset: entry ? historyEntryBounds(entry).top - top : undefined,
-      offset: (row ?? turn).getBoundingClientRect().top - top,
+      offset,
       turnOffset: turn.getBoundingClientRect().top - top
     }
   }, [])
@@ -191,7 +219,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest, 
       if (insertion.current === saved) insertion.current = undefined
     }
   }, [])
-  const restoreAnchor = useCallback(() => {
+  const restoreAnchor = useCallback((measured?: { anchor: Anchor; drift?: number }) => {
     const element = scroller.current,
       saved = anchor.current
     if (!element || following.current) return
@@ -213,8 +241,9 @@ export function SessionView({ timeline, dock, composer, history, latestRequest, 
       }
     }
     if (!saved) return
-    const delta = anchorDrift(element, saved)
+    const delta = measured?.anchor === saved ? measured.drift : anchorDrift(element, saved)
     if (delta === undefined) return
+    if (!held && Math.abs(delta) <= 0.5) return
     const previous = element.scrollTop
     traceHistoryLayout('restore', { top: previous, previousTop: previousTop.current, delta, anchor: saved })
     if (Math.abs(delta) > 0.5) element.scrollTop += delta
@@ -234,7 +263,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest, 
     const element = scroller.current
     if (!element || !onViewport || latestHistory.current?.task) return
     const viewport = element.getBoundingClientRect()
-    const turns = element.querySelectorAll<HTMLElement>('[data-turn-id]')
+    const turns = element.querySelectorAll<HTMLElement>('[data-turn-id]:not([data-inherited="true"])')
     const visibleIds: string[] = []
     const nav = latestHistory.current?.navigator
     let first = 0
@@ -273,7 +302,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest, 
     if (follows || (chosen.current && !visibleIds.includes(chosen.current))) chosen.current = undefined
     if (latestHistory.current?.navigator)
       setReading(follows ? undefined : (chosen.current ?? readingId ?? visibleIds[0]))
-    const saved = !follows && anchor.current?.turnId === visibleIds[0] ? anchor.current : undefined
+    const saved = !follows && !anchor.current?.inherited && anchor.current?.turnId === visibleIds[0] ? anchor.current : undefined
     const next: HistoryViewport = {
       visibleIds,
       anchorId: visibleIds[0],
@@ -446,8 +475,10 @@ export function SessionView({ timeline, dock, composer, history, latestRequest, 
     // A replaced page can drop rows above a reader and add others below in one commit. WebKit may
     // clamp at the short layout in between. The anchor then sits higher in the content, which the
     // reader's own scroll never causes, so the anchor is restored instead of forgotten.
+    let measured: { anchor: Anchor; drift?: number } | undefined
     if (!following.current && anchor.current && top < previousTop.current && automaticTop.current !== top) {
       const drift = anchorDrift(element, anchor.current)
+      measured = { anchor: anchor.current, drift }
       if (drift !== undefined && drift + top - previousTop.current < -0.5) {
         traceHistoryLayout('clamp', { top, maximum })
         previousTop.current = automaticTop.current = top
@@ -471,9 +502,9 @@ export function SessionView({ timeline, dock, composer, history, latestRequest, 
       anchor.current = undefined
       setAwayFromEnd(false)
     } else {
-      restoreAnchor()
+      restoreAnchor(measured)
       // Content growing below a reader who left from the near-end zone carries them away from it.
-      setAwayFromEnd(scrollGeometry(element).maximum - element.scrollTop > FOLLOW_THRESHOLD)
+      setAwayFromEnd(maximum - element.scrollTop > FOLLOW_THRESHOLD)
     }
     previousGeometry.current = { height, client }
   }, [acceptScroll, restoreAnchor, scrollToEnd, recordGeometryClamp])

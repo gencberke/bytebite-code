@@ -66,8 +66,9 @@ fn verbatim_cwd_must_spell_the_same_canonical_project() {
         Path::new(r"\\?\UNC\host\share\Repo"),
         Path::new(r"\\host\share\Repo")
     ));
+    assert!(matches_project(Path::new(r"\\?\c:\Work\repo"), drive));
+    assert!(matches_project(Path::new(r"c:\WORK\repo"), drive));
     for cwd in [
-        r"\\?\C:\Work\repo",
         r"\\?\C:\Work\Repo.",
         r"\\?\C:\Work\other\..\Repo",
         r"\\.\C:\Work\Repo",

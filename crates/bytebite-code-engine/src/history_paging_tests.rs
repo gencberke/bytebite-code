@@ -1064,7 +1064,7 @@ fn current_v6_fixture_migrates_atomically_and_preserves_original_records() {
                 .connection
                 .pragma_query_value(None, "user_version", |r| r.get(0))
                 .unwrap();
-            assert_eq!(version, 16);
+            assert_eq!(version, 17);
             for (id, payload) in payloads {
                 let original: Item = serde_json::from_str(&payload).unwrap();
                 assert_eq!(
@@ -1644,7 +1644,7 @@ fn genuine_runtime_v6_fixtures_preserve_records_and_question_receipts() {
                 .connection
                 .pragma_query_value(None, "user_version", |row| row.get(0))
                 .unwrap();
-            assert_eq!(actual_version, 16);
+            assert_eq!(actual_version, 17);
             let stored_summary: SessionSummary = serde_json::from_str(
                 &store
                     .connection
@@ -2041,7 +2041,7 @@ fn v8_canonical_migration_preserves_genuine_v6_records_and_request_foreign_key()
             .connection
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 16);
+        assert_eq!(version, 17);
         for table in ["turns", "items"] {
             let exists: bool = store
                 .connection
@@ -2716,7 +2716,7 @@ fn r5_j06_r3_existing_v8_recovery_refuses_corrupt_active_headers_atomically() {
             .connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 16);
+        assert_eq!(version, 17);
         let command: String = store
             .connection
             .query_row(
@@ -6806,7 +6806,7 @@ fn v10_history_migrates_with_implicit_user_origin_and_preserves_missing_message_
         .connection
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 16);
+    assert_eq!(version, 17);
     let migrated: String = store
         .connection
         .query_row(

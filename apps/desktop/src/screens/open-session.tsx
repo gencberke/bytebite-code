@@ -1,4 +1,4 @@
-import { memo, useSyncExternalStore, type ReactNode } from 'react'
+import { memo, useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { ProviderState } from '@/app-source/provider-source'
 import type { SessionController } from '@/app/session-controller'
@@ -46,7 +46,7 @@ export const OpenSession = memo(function OpenSession({
   /** Opens the side panel's Subagents tab on a child, or on its list (GEN-308). */
   onOpenSubagent?: (childItemId?: string) => void
   selectedSubagentId?: string
-  savedMessageAttachments: (message: HistoryItem) => ReactNode
+  savedMessageAttachments: (message: HistoryItem, inheritedFrom?: string) => ReactNode
   onInspect: (target: AttachmentPreviewTarget) => void
   versionWarnings: VersionWarnings
   composer: ReactNode
@@ -56,15 +56,18 @@ export const OpenSession = memo(function OpenSession({
   const session = view.control?.summary
   const target = providerTarget(controller, providers, selected, session, setup)
   const versionNotice = versionNoticeOf(controller, target, versionWarnings)
-  const modelLabel = modelLabelFor(target.instanceId)
+  const modelLabel = useMemo(() => modelLabelFor(target.instanceId), [modelLabelFor, target.instanceId])
   const search = useSessionFind(controller, view, find)
   const paging = useSessionPaging(view.timeline, controller, taskRequest ?? search.navigation)
   // A delegated child's question shows in its parent, where the user follows the child (GEN-69).
-  const questions =
-    conversation?.questions.filter(
-      (request) => request.sessionId === selected || request.parentSessionId === selected
-    ) ?? []
-  const block = shownBlock(view.block, !!control)
+  const questions = useMemo(
+    () =>
+      conversation?.questions.filter(
+        (request) => request.sessionId === selected || request.parentSessionId === selected
+      ) ?? [],
+    [conversation?.questions, selected]
+  )
+  const block = useMemo(() => shownBlock(view.block, !!control), [view.block, control])
   return (
     <SenderSessions.Provider value={controller}>
       <SessionView

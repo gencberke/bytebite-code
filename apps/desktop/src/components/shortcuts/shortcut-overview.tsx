@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Kbd } from '@/components/ui/kbd'
 import { composerKeys, shortcutKeys, shortcuts, shortcutSections } from '@/lib/shortcuts'
@@ -12,13 +13,24 @@ const sections = [
 
 /** Every shortcut in one place, by what it acts on. ⌘/ opens it. */
 export function ShortcutOverview({ onClose }: { onClose: () => void }) {
+  const opener = useRef<HTMLElement | null>(null)
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
       <DialogContent
         aria-describedby={undefined}
         className="max-h-[calc(100%-4rem)] overflow-y-auto sm:max-w-2xl"
         // There is nothing to act on, so the list itself takes focus instead of its Close button.
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          const target = opener.current?.isConnected
+            ? opener.current
+            : document.querySelector<HTMLElement>('textarea[aria-label="Message"]') ??
+              document.querySelector<HTMLElement>('button[aria-label="Archived"]')
+          target?.focus({ preventScroll: true })
+        }}
         onOpenAutoFocus={(event) => {
+          const active = document.activeElement
+          opener.current = active instanceof HTMLElement && active !== document.body ? active : null
           event.preventDefault()
           if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus()
         }}

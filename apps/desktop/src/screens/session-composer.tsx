@@ -67,6 +67,7 @@ export function followUpModes(
 /** What the user wrote to start the last Turn. A text too long for its preview is not brought back cut short. */
 function lastSentText(turn: TurnOverview | undefined) {
   const message = turn?.userMessage
+  if (message && /(?:^|\n\n)Review comments\n\n`{3,}\n/.test(message.text.preview)) return
   return message && !message.senderSessionId && !message.childRequest && message.text.complete
     ? message.text.preview
     : undefined

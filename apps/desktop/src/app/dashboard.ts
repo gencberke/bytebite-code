@@ -66,13 +66,16 @@ export function revision(project: SummaryInput) {
 export function due(state: Pick<Saved, 'interval' | 'lastAttempt' | 'model'>, now: number) {
   return !!state.model && state.interval > 0 && now - state.lastAttempt >= state.interval * 60_000
 }
+export function dashboardFocused() {
+  return document.visibilityState === 'visible' && document.hasFocus()
+}
 export class DashboardFlow {
   readonly view: ViewStore<State>
   private readonly key: string
   private requestId?: string
   private stopping = false
-  private undoAction?: () => void
-  private undoTimer?: ReturnType<typeof setTimeout>
+  private automatic = false
+  private readonly undos: { label: string; action: () => void; expire: () => void }[] = []
   private reading = false
   private readonly controller: SessionController
   private readonly source: DashboardSource
@@ -138,20 +141,20 @@ export class DashboardFlow {
     if (!this.view.read().busy && this.view.read().model) this.save({ effort })
   }
   private offer(label: string, action: () => void) {
-    clearTimeout(this.undoTimer)
-    this.undoAction = action
+    const expire = () => {
+      clearTimeout(timer)
+      this.undos.splice(this.undos.indexOf(entry), 1)
+      this.patch({ undo: this.undos.at(-1)?.label })
+    }
+    const entry = { label, action, expire }
+    const timer = setTimeout(expire, 10000)
+    this.undos.push(entry)
     this.patch({ undo: label })
-    this.undoTimer = setTimeout(() => {
-      this.undoAction = undefined
-      this.patch({ undo: undefined })
-    }, 10000)
   }
   undo = () => {
-    const action = this.undoAction
-    this.undoAction = undefined
-    clearTimeout(this.undoTimer)
-    this.patch({ undo: undefined })
-    action?.()
+    const entry = this.undos.at(-1)
+    entry?.expire()
+    entry?.action()
   }
   clear = () => {
     if (this.view.read().busy) return
@@ -168,10 +171,11 @@ export class DashboardFlow {
     }
     return !!text && !notes.includes(text) && this.save({ notes: [...notes, text] })
   }
-  removeNote = (index: number) => {
+  // Notes are immutable and unique, so their text is also their persistent identity.
+  removeNote = (note: string) => {
     const { notes } = this.view.read()
-    const note = notes[index]
-    if (note && this.save({ notes: notes.filter((_, i) => i !== index) }))
+    const index = notes.indexOf(note)
+    if (index >= 0 && this.save({ notes: notes.filter((_, i) => i !== index) }))
       this.offer('Undo delete', () => {
         const next = [...this.view.read().notes]
         if (!next.includes(note)) {
@@ -201,13 +205,18 @@ export class DashboardFlow {
       if (this.requestId === id) this.patch({ error: 'Could not confirm cancellation. Try Stop again.' })
     })
   }
+  cancelAutomatic = () => {
+    if (this.automatic && !this.stopping) this.cancel()
+  }
   private async generate(
     selection: DashboardQuery['selection'],
     task: string,
     input: object,
-    apply: (result: Awaited<ReturnType<DashboardSource['request']>>) => void | Promise<void>
+    apply: (result: Awaited<ReturnType<DashboardSource['request']>>) => void | Promise<void>,
+    automatic = false
   ) {
-    if (this.view.read().busy) return
+    if (this.view.read().busy || this.view.read().storageError) return
+    this.automatic = automatic
     const requestId = this.controller.commandId()
     this.requestId = requestId
     this.patch({ busy: task, error: undefined })
@@ -220,6 +229,7 @@ export class DashboardFlow {
       if (!this.stopping) this.patch({ error: String(error) })
     } finally {
       this.requestId = undefined
+      this.automatic = false
       this.stopping = false
       this.patch({ busy: undefined })
     }
@@ -232,10 +242,7 @@ export class DashboardFlow {
     )
     if (
       auto &&
-      (!changed.length ||
-        !due(state, Date.now()) ||
-        document.visibilityState !== 'visible' ||
-        !this.controller.frame.read().dashboard)
+      (!changed.length || !due(state, Date.now()) || !dashboardFocused() || !this.controller.frame.read().dashboard)
     )
       return
     const projects = (changed.length ? changed : recent).slice(0, 8)
@@ -248,24 +255,30 @@ export class DashboardFlow {
     }
     for (const p of projects) attempted[p.projectId] = revision(p)
     if (!this.save({ lastAttempt: Date.now(), attempted })) return
-    return this.generate(selection, 'Updating recap…', { task: 'recap', projects, notes: state.notes }, (result) => {
-      const recaps: Saved['recaps'] = {}
-      for (const project of recent) {
-        const previous = state.recaps[project.projectId]
-        if (previous) recaps[project.projectId] = previous
-      }
-      let incomplete = false
-      for (const p of projects) {
-        const summary = result.recaps.find((r) => r.projectId === p.projectId)?.text.trim()
-        if (!summary) {
-          incomplete = true
-          continue
+    return this.generate(
+      selection,
+      'Updating recap…',
+      { task: 'recap', projects, notes: state.notes },
+      (result) => {
+        const recaps: Saved['recaps'] = {}
+        for (const project of recent) {
+          const previous = state.recaps[project.projectId]
+          if (previous) recaps[project.projectId] = previous
         }
-        recaps[p.projectId] = { text: summary.slice(0, 600), revision: revision(p) }
-      }
-      if (incomplete) this.patch({ error: 'Incomplete recap. Refresh to try missing projects again.' })
-      this.save({ recaps, suggestions: result.suggestions.filter((s) => s.trim()).slice(0, 3) })
-    })
+        let incomplete = false
+        for (const p of projects) {
+          const summary = result.recaps.find((r) => r.projectId === p.projectId)?.text.trim()
+          if (!summary) {
+            incomplete = true
+            continue
+          }
+          recaps[p.projectId] = { text: summary.slice(0, 600), revision: revision(p) }
+        }
+        if (incomplete) this.patch({ error: 'Incomplete recap. Refresh to try missing projects again.' })
+        this.save({ recaps, suggestions: result.suggestions.filter((s) => s.trim()).slice(0, 3) })
+      },
+      auto
+    )
   }
   ask = (selection: DashboardQuery['selection'], question: string, projects: SummaryInput[]) => {
     const state = this.view.read()
@@ -289,7 +302,7 @@ export class DashboardFlow {
         const answer = result.answer.trim()
         if (!answer) throw new Error('The model returned no answer.')
         const notes = state.notes.filter((_, index) => result.usedNotes.includes(index))
-        this.patch({ turns: [...state.turns, { model: state.model, question, answer, notes }], prompt: '' })
+        this.patch({ turns: [...this.view.read().turns, { model: state.model, question, answer, notes }], prompt: '' })
       }
     )
   }
@@ -355,23 +368,34 @@ export class DashboardFlow {
     const id = command.sessionId
     const title = this.target(id)?.title ?? id
     this.patch({ busy: 'Sending…', error: undefined })
+    let result
     try {
-      const result = await this.controller.source.submit(command)
-      window.localStorage.removeItem(this.key + '.delivery')
-      if (!result.accepted) {
-        this.patch({ pending: undefined, error: result.error ?? 'Message refused.', target: id, draft: command.text })
-        return
-      }
-      this.patch({
-        pending: undefined,
-        receipt: { id, label: (command.kind === 'queueMessage' ? 'Queued for ' : 'Sent to ') + title },
-        target: '',
-        draft: '',
-        prompt: ''
-      })
+      result = await this.controller.source.submit(command)
     } catch {
       this.patch({ pending: command, receipt: { id, label: title }, target: '', draft: '', prompt: '' })
+      return
     }
+    const key = this.key + '.delivery'
+    try {
+      window.localStorage.removeItem(key)
+    } catch {
+      try {
+        window.localStorage.setItem(key, 'null')
+      } catch {
+        this.patch({ storageError: 'Could not clear the saved delivery. Its status may appear pending after reload.' })
+      }
+    }
+    if (!result.accepted) {
+      this.patch({ pending: undefined, error: result.error ?? 'Message refused.', target: id, draft: command.text })
+      return
+    }
+    this.patch({
+      pending: undefined,
+      receipt: { id, label: (command.kind === 'queueMessage' ? 'Queued for ' : 'Sent to ') + title },
+      target: '',
+      draft: '',
+      prompt: ''
+    })
   }
 }
 

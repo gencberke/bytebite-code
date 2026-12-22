@@ -1052,6 +1052,7 @@ impl Engine {
             if let Some(saved) = settings.remove(provider_profiles::SETTING_KEY) {
                 let profiles = provider_profiles::decode(saved.value, &state.providers)?;
                 state.providers.replace_profiles(profiles.active, profiles.retired);
+                state.providers.history_revisions = profiles.history_revisions;
                 state.provider_checks.extend(state.providers.checks());
             }
             if let Some(saved) = settings.remove(provider_removal::SETTING_KEY) {
@@ -2106,7 +2107,7 @@ impl Engine {
         restart_ticket: Option<String>,
         carried: Option<folder_reads::ResolvedLaunch>,
     ) -> CommandReceipt {
-        let mut verified = None;
+        let mut verified: Option<(_, PathBuf)> = None;
         let mut reads = folder_reads::FolderReads::default();
         for attempt in 0..=FOLDER_READ_ATTEMPTS {
             let Ok(state) = self.0.lock_state() else {
@@ -2114,7 +2115,11 @@ impl Engine {
             };
             let operation = attachments::message_operation(&command).0;
             let request = self.folder_request(&state, &operation);
-            if let Command::SendMessage { session_id, .. } = operation.as_ref()
+            // Verify once, on the final pass after version admission. No prompt
+            // can be launched on the speculative pass, and a long version probe
+            // must not leave us relying on an earlier transcript snapshot.
+            if prepared.is_some()
+                && let Command::SendMessage { session_id, .. } = operation.as_ref()
                 && !Self::answers_without_folders(&state, &command)
                 && let Some(session) = state.sessions.get(session_id)
                 && let Some(origin) = &session.summary.external_origin
@@ -2124,7 +2129,7 @@ impl Engine {
                     session.summary.provider_instance.clone(),
                     origin.clone(),
                 );
-                if verified.as_ref() != Some(&binding) {
+                if verified.as_ref().is_none_or(|(prior, _)| prior != &binding) {
                     drop(state);
                     let Some(path) = self.verify_external(&binding.0, &binding.1, &binding.2)
                     else {
@@ -2133,10 +2138,12 @@ impl Engine {
                             "The original conversation changed or cannot safely resume. Continue in the original client.",
                         );
                     };
-                    reads.reviewed_transcript = Some(path);
-                    verified = Some(binding);
+                    verified = Some((binding, path));
                     continue;
                 }
+                reads.reviewed_transcript = verified.as_ref().map(|(_, path)| path.clone());
+            } else {
+                reads.reviewed_transcript = None;
             }
             if reads.covers(request.query()) || Self::answers_without_folders(&state, &command) {
                 return self.dispatch_locked(
@@ -2930,6 +2937,7 @@ impl Engine {
                         .sessions
                         .get(&session_id)
                         .is_some_and(|s| s.summary.external_origin.is_some())
+                        && prepared.is_some()
                         && reads.reviewed_transcript.is_none()
                     {
                         return Self::refused(

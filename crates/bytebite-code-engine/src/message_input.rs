@@ -145,10 +145,14 @@ fn refused_anyway(state: &State, operation: &Command) -> bool {
                             entry.background_task_id.is_some()
                                 || entry.delegated_task_ids.is_some()
                                 || entry.child_request_id.is_some()
-                                || entry
-                                    .attachments
-                                    .as_ref()
-                                    .is_some_and(|inputs| !inputs.is_empty())
+                                || entry.attachments.as_ref().is_some_and(|inputs| {
+                                    !inputs.is_empty()
+                                        && !super::steering::accepts_images(
+                                            state,
+                                            &session.summary.provider_instance,
+                                            inputs,
+                                        )
+                                })
                         })
                 })
         }

@@ -543,6 +543,10 @@ function WorkRows({
   }
   // Older histories have no anchor. Preserve their Request order at the start of work.
   insertQuestions(null)
+  if (questions?.size) {
+    const mounted = new Set(rows.map((item) => item.id))
+    for (const id of questions.keys()) if (id !== null && !mounted.has(id)) insertQuestions(id)
+  }
   for (const [index, item] of rows.entries()) {
     if (index) insertQuestions(rows[index - 1]!.id)
     // A subagent's own work is read by the child, in the Subagents tab (GEN-308); a child never

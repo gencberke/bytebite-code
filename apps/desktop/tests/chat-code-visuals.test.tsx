@@ -20,6 +20,9 @@ test('settled fences enhance in place, keep source available and never activate 
     'Document',
     'Element',
     'HTMLElement',
+    'HTMLFormElement',
+    'HTMLInputElement',
+    'Event',
     'SVGElement',
     'DocumentFragment',
     'customElements',
@@ -139,6 +142,80 @@ test('settled fences enhance in place, keep source available and never activate 
     await show(true, 'unknown diagram')
     assert.equal(graph.querySelector('code')?.textContent, 'unknown diagram')
     assert.equal(graph.querySelector('[aria-label="Expand diagram"]'), null)
+
+    const { default: purifier } = await import('dompurify')
+    let stripDrawing = false
+    let injected = false
+    purifier.addHook('beforeSanitizeElements', (element) => {
+      if (element.nodeName.toLowerCase() !== 'svg') return
+      if (stripDrawing) {
+        element.parentNode?.removeChild(element)
+        return
+      }
+      for (const tag of ['animateColor', 'animateMotion', 'mpath']) {
+        element.appendChild(document.createElementNS('http://www.w3.org/2000/svg', tag))
+      }
+      injected = true
+    })
+    async function waitFor(ready: () => boolean) {
+      for (let i = 0; i < 200 && !ready(); i++) {
+        await React.act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 10))
+        })
+      }
+      assert.ok(ready())
+    }
+    try {
+      await show(true, 'flowchart LR\nA --> B')
+      await waitFor(() => !!graph.querySelector('[aria-label="Expand diagram"] svg'))
+      assert.ok(injected)
+      const drawing = graph.querySelector('[aria-label="Expand diagram"] svg')!
+      assert.equal(drawing.querySelector('animateColor, animateMotion, mpath'), null)
+      stripDrawing = true
+      const empty = 'flowchart LR\nA --> C'
+      await show(true, empty)
+      await waitFor(() => !!graph.textContent?.includes('Preview unavailable'))
+      assert.equal(graph.querySelector('pre')?.textContent, empty)
+    } finally {
+      purifier.removeHook('beforeSanitizeElements')
+    }
+
+    const visual = [
+      '<label>Connections<input type="range" name="pool" min="1" max="12" value="5"></label>',
+      '<section data-tab="Queue">Queue size</section>',
+      '<section data-tab="Capacity"><output data-expr="pool*2"></output></section>'
+    ].join('')
+    async function view(enhance: boolean, source = visual) {
+      await React.act(async () => {
+        root.render(<TooltipProvider><ChatCodeBlock code={source} language="visual" enhance={enhance} /></TooltipProvider>)
+      })
+    }
+    await view(true)
+    await React.act(async () => {
+      for (const reveal of enter.values()) reveal()
+    })
+    await waitFor(() => !!container.querySelector('[role="slider"]'))
+    const slider = container.querySelector<HTMLElement>('[role="slider"]')!
+    await React.act(async () => {
+      slider.focus()
+      slider.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    })
+    const capacity = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Capacity')!
+    await React.act(async () => capacity.click())
+    assert.equal(container.querySelector('output')?.textContent, '12')
+    await view(false)
+    assert.equal(container.querySelector('pre')?.textContent, visual)
+    assert.ok(slider.closest('[hidden][aria-hidden="true"]'))
+    const { findRange } = await import('../src/components/session-search/find-range')
+    assert.equal(findRange(container, 'Connections', 0)?.toString(), 'Connections')
+    assert.equal(findRange(container, 'Connections', 1), undefined)
+    await view(true)
+    assert.equal(container.querySelector('pre'), null)
+    assert.equal(container.querySelector('output')?.textContent, '12')
+    assert.equal(container.querySelector('[role="slider"]')?.getAttribute('aria-valuenow'), '6')
+    await view(true, visual.replace('value="5"', 'value="3"'))
+    await waitFor(() => container.querySelector('[role="slider"]')?.getAttribute('aria-valuenow') === '3')
+    assert.equal(container.querySelector('output'), null)
   } finally {
     await React.act(async () => root.unmount())
     for (const [name, descriptor] of saved) {
@@ -147,4 +224,28 @@ test('settled fences enhance in place, keep source available and never activate 
     }
     window.close()
   }
+})
+
+test('preview jobs yield between blocks and skip work aborted in the queue', async () => {
+  const { enqueuePreview } = await import('../src/components/session-timeline/use-near-viewport')
+  const live = new AbortController()
+  const cancelled = new AbortController()
+  const events: string[] = []
+  await new Promise<void>((resolve) => {
+    enqueuePreview(live.signal, async () => {
+      events.push('first')
+      setTimeout(() => events.push('yield'), 0)
+      await Promise.resolve()
+      cancelled.abort()
+      events.push('finished')
+    })
+    enqueuePreview(cancelled.signal, async () => {
+      events.push('cancelled')
+    })
+    enqueuePreview(live.signal, async () => {
+      events.push('last')
+      resolve()
+    })
+  })
+  assert.deepEqual(events, ['first', 'finished', 'yield', 'last'])
 })

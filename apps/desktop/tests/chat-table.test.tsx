@@ -30,12 +30,9 @@ test('settled tables export Markdown and safe CSV, and sorting stays local to th
   }
   const React = await import('react')
   const { createRoot } = await import('react-dom/client')
-  const { default: Markdown } = await import('react-markdown')
-  const { default: gfm } = await import('remark-gfm')
+  const { ChatMarkdown } = await import('../src/components/session-timeline/chat-markdown')
   const { TooltipProvider } = await import('../src/components/ui/tooltip')
-  const { ChatImageContext, ChatWorkspaceImage } =
-    await import('../src/components/session-timeline/chat-workspace-image')
-  const { CanvasTable } = await import('../src/components/session-timeline/canvas-table')
+  const { ChatImageContext } = await import('../src/components/session-timeline/chat-workspace-image')
   const { ClipboardWriter } = await import('../src/components/session-timeline/copy-button')
   const main = document.querySelector('main')!
   const root = createRoot(main)
@@ -68,17 +65,7 @@ test('settled tables export Markdown and safe CSV, and sorting stays local to th
             }}
           >
             <ChatImageContext.Provider value={images}>
-              <Markdown
-                remarkPlugins={[gfm]}
-                components={{
-                  img: ({ src, alt }) => (
-                    <ChatWorkspaceImage src={typeof src === 'string' ? src : undefined} alt={alt} />
-                  ),
-                  table: (props) => <CanvasTable {...props} enhance={enhance} />
-                }}
-              >
-                {text}
-              </Markdown>
+              <ChatMarkdown text={text} enhance={enhance} workspaceImages />
             </ChatImageContext.Provider>
           </ClipboardWriter>
         </TooltipProvider>
@@ -100,7 +87,7 @@ test('settled tables export Markdown and safe CSV, and sorting stays local to th
   await click(main, 'Copy as CSV')
   assert.equal(copies.pop(), '"Name","Count"\r\n"a|b","10"\r\n"\'=SUM(1,2)","-3"\r\n"""c""","2"')
   await click(main, 'Expand table')
-  const dialog = document.querySelector('[role="dialog"]')!
+  let dialog = document.querySelector('[role="dialog"]')!
   const counts = (area: ParentNode) => [...area.querySelectorAll('tbody td:last-child')].map((cell) => cell.textContent)
   await click(dialog, 'Sort Count ascending')
   assert.deepEqual(counts(dialog), ['-3', '2', '10'])
@@ -109,6 +96,12 @@ test('settled tables export Markdown and safe CSV, and sorting stays local to th
   await click(dialog, 'Copy as CSV')
   assert.equal(copies.pop()?.split('\r\n')[1], '"\'=SUM(1,2)","-3"')
   await click(dialog, 'Sort Count descending')
+  assert.deepEqual(counts(dialog), ['10', '2', '-3'])
+  await render(false)
+  assert.equal(document.querySelector('[role="dialog"]'), null)
+  await render(true)
+  await click(main, 'Expand table')
+  dialog = document.querySelector('[role="dialog"]')!
   assert.deepEqual(counts(dialog), ['10', '2', '-3'])
   await click(dialog, 'Reset order')
   assert.deepEqual(counts(dialog), counts(main))

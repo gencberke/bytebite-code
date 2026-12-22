@@ -95,7 +95,7 @@ function holdsText(target: EventTarget | null | undefined): boolean {
 
 /**
  * Punctuation sits on different keys, some behind Shift or Option: a Turkish keyboard types "/" with
- * Shift and "[" with Option. The key already says which character was typed, so those two do not count.
+ * Shift and "[" with Option. The key already says which character was typed, so allow Shift and macOS Option. Elsewhere Ctrl+Alt can be AltGr typing text.
  */
 const isPunctuation = (key: string) => key.length === 1 && !/[\p{L}\p{N}]/u.test(key)
 
@@ -105,7 +105,7 @@ export function matchesShortcut(event: KeyEventLike, id: ShortcutId): boolean {
   return (
     event.key.toLowerCase() === key.toLowerCase() &&
     hasModKey(event) === mod &&
-    (isPunctuation(key) || (event.shiftKey === shift && !event.altKey)) &&
+    (isPunctuation(key) ? isMacPlatform || !event.altKey : event.shiftKey === shift && !event.altKey) &&
     // The other platform's modifier must not be held.
     (isMacPlatform ? !event.ctrlKey : !event.metaKey)
   )
@@ -114,7 +114,7 @@ export function matchesShortcut(event: KeyEventLike, id: ShortcutId): boolean {
 /** The app's shortcuts as the reference lists them, by what they act on. */
 export const shortcutSections: { title: string; ids: ShortcutId[] }[] = [
   { title: 'Go to', ids: ['search-sessions', 'next-waiting', 'previous-session', 'next-session', 'navigate-back', 'navigate-forward'] },
-  { title: 'Sessions', ids: ['new-session', 'new-tab', 'close-tab', 'find-in-session', 'toggle-changes', 'stop-turn'] },
+  { title: 'Sessions', ids: ['new-session', 'new-tab', 'close-tab', 'find-in-session', 'toggle-changes'] },
   { title: 'Window', ids: ['toggle-sidebar', 'projects-view', 'activity-view', 'open-settings', 'show-shortcuts'] }
 ]
 
@@ -123,6 +123,7 @@ export const composerKeys: { title: string; keys: string[] }[] = [
   { title: 'Send', chord: { key: 'Enter', glyph: '↵' } },
   { title: 'New line', chord: { key: 'Enter', glyph: '↵', shift: true } },
   { title: 'Queue or steer instead', chord: { key: 'Enter', glyph: '↵', mod: true } },
+  shortcuts['stop-turn'],
   { title: 'Commands and skills', chord: { key: '/', glyph: '/' } },
   { title: 'Bring back the last turn’s message', chord: { key: 'ArrowUp', glyph: '↑' } },
   { title: 'Mention a file', chord: { key: '@', glyph: '@' } }

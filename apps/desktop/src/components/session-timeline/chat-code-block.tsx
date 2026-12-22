@@ -3,7 +3,7 @@ import { IconButton } from '@/components/ui/icon-button'
 import { CodeSquareSlashIcon, EyeIcon } from '@/components/ui/icons'
 import { BlockHeader } from './block-header'
 import { CopyButton } from './copy-button'
-import { useNearViewport } from './use-near-viewport'
+import { enqueuePreview, useNearViewport } from './use-near-viewport'
 
 type CodeBlockProps = { code: string; language?: string; enhance?: boolean }
 type Preview = { code: string; language: string; body: ReactNode }
@@ -26,34 +26,40 @@ async function prepare(code: string, language: string, signal: AbortSignal) {
 
 /** A live fence stays plain. Enrich settled blocks independently, keeping Copy tied to the source. */
 export function ChatCodeBlock({ code, language, enhance = false }: CodeBlockProps) {
-  const lang = enhance && language && language.length <= 48 ? language.toLowerCase() : ''
+  const lang = language && language.length <= 48 ? language.toLowerCase() : ''
   const diagram = lang === 'mermaid'
   const formula = lang === 'math' || lang === 'latex'
   const visual = lang === 'visual'
   const rich = diagram || formula || visual
-  const [failed, setFailed] = useState<string>()
+  const [failed, setFailed] = useState<{ code: string; language: string }>()
   const limit = visual ? 16384 : diagram ? 12000 : formula ? 4096 : 32000
   const eligible = !!lang && lang !== 'text' && lang !== 'plaintext' && code.length <= limit && !!code.trim()
-  const [ref, near] = useNearViewport<HTMLDivElement>(eligible)
+  const [ref, near] = useNearViewport<HTMLDivElement>(enhance && eligible)
   const [result, setResult] = useState<Preview>()
   const preview = eligible && result?.language === lang && result.code === code ? result : undefined
   const [showingSource, setShowingSource] = useState(false)
+  const unavailable = !eligible || (failed?.code === code && failed.language === lang)
+  const sourceVisible = !enhance || showingSource
 
   useEffect(() => {
     if (!eligible || !near || preview) return
     const controller = new AbortController()
-    void prepare(code, lang, controller.signal).then(
-      (body) => {
-        if (!controller.signal.aborted && body) {
-          setFailed(undefined)
-          setShowingSource(false)
-          setResult({ code, language: lang, body })
+    const { signal } = controller
+    enqueuePreview(signal, async () => {
+      try {
+        const body = await prepare(code, lang, signal)
+        if (signal.aborted) return
+        if (!body) {
+          if (rich) setFailed({ code, language: lang })
+          return
         }
-      },
-      () => {
-        if (rich && !controller.signal.aborted) setFailed(code)
+        setFailed(undefined)
+        setShowingSource(false)
+        setResult({ code, language: lang, body })
+      } catch {
+        if (rich && !signal.aborted) setFailed({ code, language: lang })
       }
-    )
+    })
     return () => controller.abort()
   }, [code, lang, eligible, near, preview, rich])
 
@@ -63,7 +69,7 @@ export function ChatCodeBlock({ code, language, enhance = false }: CodeBlockProp
         <BlockHeader
           actions={
             <>
-              {preview && rich && (
+              {enhance && preview && rich && (
                 <IconButton
                   size="xs"
                   label={
@@ -78,8 +84,8 @@ export function ChatCodeBlock({ code, language, enhance = false }: CodeBlockProp
             </>
           }
         >
-          {visual ? 'Visual' : language}
-          {rich && (failed === code || !eligible) && <span className="ml-2 font-normal">Preview unavailable</span>}
+          {enhance && visual ? 'Visual' : language}
+          {enhance && rich && unavailable && <span className="ml-2 font-normal">Preview unavailable</span>}
         </BlockHeader>
       ) : (
         <CopyButton
@@ -88,10 +94,10 @@ export function ChatCodeBlock({ code, language, enhance = false }: CodeBlockProp
           className="absolute top-1 right-1 opacity-0 group-focus-within/code:opacity-100 group-hover/code:opacity-100"
         />
       )}
-      {preview && rich && <div hidden={showingSource}>{preview.body}</div>}
-      {(!preview || !rich || showingSource) && (
+      {preview && rich && <div hidden={sourceVisible} aria-hidden={sourceVisible}>{preview.body}</div>}
+      {(!preview || !rich || sourceVisible) && (
         <pre className="overflow-x-auto px-3 py-2 font-mono text-chat-code text-chat-code-foreground">
-          <code>{preview && !showingSource ? preview.body : code}</code>
+          <code>{preview && !sourceVisible ? preview.body : code}</code>
         </pre>
       )}
     </div>

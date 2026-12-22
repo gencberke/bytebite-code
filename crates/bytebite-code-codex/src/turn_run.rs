@@ -239,7 +239,6 @@ pub(crate) async fn attach(
         .rpc_or_refusal("bytebite-code:thread", method, params.clone())
         .await?;
     if reply.is_err()
-        && request.fork.is_none()
         && let Some(grant) = &request.agent_endpoint
     {
         // The app's tools are optional: when Codex refuses the request that
@@ -268,8 +267,12 @@ pub(crate) async fn attach(
             return Err("Codex resumed a different conversation".into());
         }
         if let Some(expected) = request.reviewed_transcript.as_deref()
-            && (thread["thread"]["path"].as_str().map(std::path::Path::new) != Some(expected)
-                || thread["thread"]["ephemeral"] != false
+            && (!thread["thread"]["path"].as_str().is_some_and(|path| {
+                bytebite_code_contracts::path_spelling::same_path(
+                    std::path::Path::new(path),
+                    expected,
+                )
+            }) || thread["thread"]["ephemeral"] != false
                 || thread["thread"]["status"]["type"] != "idle")
         {
             return Err("Codex could not confirm the reviewed, idle conversation.".into());

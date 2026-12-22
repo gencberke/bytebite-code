@@ -64,7 +64,10 @@ export function usageView(
       }
       if (account.plan) plans.add(planLabel(account.plan))
       const status = check?.status
-      const blocked = status && status !== 'ready' && status !== 'checking' ? limitCheckLabels[status] : undefined
+      const blocked =
+        status && status !== 'ready' && status !== 'checking' && status !== 'unsupported'
+          ? limitCheckLabels[status]
+          : undefined
       const problem = account.unavailable
       const failure = blocked ?? (problem?.kind === 'unsupported' ? noPlanLimitsLabel : problem?.message)
       if (failure) {

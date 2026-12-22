@@ -1172,3 +1172,138 @@ test("a Turn's running children and unfinished tasks stay as the reader left the
   assert.equal(find('[data-slot="child-work-group"]'), null, 'ended children fold with the work')
   assert.ok(tasks().querySelector('[aria-label="Completion not reported"]'), 'no agent works on the step any more')
 })
+
+test('the focused subagent follows its row from Active to Done', async (t) => {
+  const ui = await renderApp(t)
+  const { SubagentsPanel } = await import('../src/components/session-timeline/child-work-panel')
+  const show = (state: 'running' | 'completed') => ui.render(
+    <SubagentsPanel
+      entries={[{ child: { id: 'child', title: 'Child', state } }]}
+      onSelect={() => {}}
+      onBack={() => {}}
+    />
+  )
+  await show('running')
+  const row = () => ui.container.querySelector<HTMLButtonElement>('button[data-child-id="child"]')!
+  row().focus()
+  await show('completed')
+  assert.equal(ui.document.activeElement, row())
+})
+
+test('reading a fork keeps an inherited paragraph in place without reporting source ids', async (t) => {
+  const ui = await renderApp(t)
+  const { SessionView } = await import('../src/components/session-view/session-view')
+  const reports: import('../src/components/session-view/session-view').HistoryViewport[] = []
+  const show = () => ui.render(
+    <SessionView
+      composer={null}
+      history={{ firstVisiblePosition: 0, hasOlder: false, loading: false, onLoad() {}, onViewport: (view) => reports.push(view) }}
+      timeline={
+        <>
+          <div data-turn-id="original" data-session-id="source" data-inherited="true">
+            <div data-item-id="reply">
+              <div data-slot="chat-markdown"><pre>Diagram</pre><p>Reading here</p></div>
+            </div>
+          </div>
+          <div data-turn-id="local" data-session-id="fork" />
+        </>
+      }
+    />
+  )
+  await show()
+  const scroll = ui.container.querySelector<HTMLElement>('[data-slot="history-scroll"]')!
+  Object.defineProperties(scroll, { scrollHeight: { value: 2000 }, clientHeight: { value: 400 } })
+  const rect = (top: number, height: number) => new DOMRect(0, top, 600, height)
+  scroll.getBoundingClientRect = () => rect(0, 400)
+  let growth = 0
+  const place = (selector: string, top: number, height: number) => {
+    const node = scroll.querySelector<HTMLElement>(selector)!
+    node.getBoundingClientRect = () => rect(top + (top ? growth : 0) - scroll.scrollTop, height)
+  }
+  place('[data-turn-id="original"]', 0, 900)
+  place('[data-item-id]', 0, 900)
+  place('pre', 0, 500)
+  place('p', 500, 400)
+  place('[data-turn-id="local"]', 900, 900)
+  const move = async (top: number) => ui.act(async () => {
+    scroll.scrollTop = top
+    scroll.dispatchEvent(new window.Event('scroll'))
+  })
+  await move(800)
+  assert.deepEqual(reports.at(-1)?.visibleIds, ['local'])
+  assert.equal(reports.at(-1)?.anchorId, 'local')
+  await move(500)
+  assert.deepEqual(reports.at(-1)?.visibleIds, [])
+  assert.equal(reports.at(-1)?.anchorId, undefined)
+  assert.equal(reports.at(-1)?.anchorItemId, undefined)
+  growth = 120
+  await show()
+  assert.equal(scroll.scrollTop, 620)
+})
+
+test('a fork opens the source message attachment in its own preview', async (t) => {
+  const ui = await renderApp(t)
+  const { SessionScreen } = await import('../src/screens/session-screen')
+  const { ScriptedEngine, openRealController, settle } = (await import(harnessUrl)) as Harness
+  const engine = new ScriptedEngine({})
+  const source = engine.addSession('source', { summary: {} })
+  const turn = engine.latestTurn(source.id)!
+  const attachment = { id: 'file', name: 'draft.txt', kind: 'text' as const, mimeType: 'text/plain', sizeBytes: 5 }
+  engine.changeTurn({ ...turn, userMessage: { ...turn.userMessage!, attachments: [attachment] } })
+  const fork = engine.addSession('fork', {
+    summary: { fork: { sourceId: source.id, sourceReference: 'ref', turnId: turn.id, position: turn.position, boundary: null } }
+  })
+  engine.handlers.set('read_message_attachment', ({ sessionId }) => ({
+    attachment, textPreview: sessionId === source.id ? 'hello' : 'wrong session', dataBase64: ''
+  }))
+  const app = await openRealController(engine)
+  t.after(() => app.close())
+  await ui.render(<SessionScreen controller={app.controller} />)
+  await ui.act(async () => {
+    await app.controller.select(fork.id)
+    await settle()
+  })
+  await ui.act(async () => {
+    ui.container.querySelector<HTMLButtonElement>('button[aria-label="Inspect draft.txt"]')!.click()
+    await settle()
+  })
+  assert.equal(ui.document.querySelector('[aria-label="Prepared attachment text"]')?.textContent, 'hello')
+})
+
+test('open Session details refreshes when a queued photo steer settles on the same item', async (t) => {
+  const ui = await renderApp(t)
+  const { SessionScreen } = await import('../src/screens/session-screen')
+  const { ScriptedEngine, openRealController, settle } = (await import(harnessUrl)) as Harness
+  const engine = new ScriptedEngine({})
+  const steer = {
+    commandId: 'command', itemId: 'notice', turnId: 'reader-t1', queueMessageId: 'queued',
+    text: '', reason: null, status: 'submitting' as const
+  }
+  const session = engine.addSession('reader', { status: 'working', summary: { latestSteer: steer } })
+  let applied = false
+  const photo = { id: 'photo', name: 'photo.png', kind: 'image', mimeType: 'image/png', sizeBytes: 50 }
+  engine.handlers.set('session_attachments', () => applied
+    ? { total: 1, entries: [[steer.itemId, photo]] }
+    : { total: 0, entries: [] })
+  engine.handlers.set('read_message_attachment', () => ({ attachment: photo, dataBase64: '', textPreview: null }))
+  const app = await openRealController(engine)
+  t.after(() => app.close())
+  await ui.render(<SessionScreen controller={app.controller} />)
+  await ui.act(async () => {
+    await app.controller.select(session.id)
+    await settle()
+  })
+  await ui.act(async () => {
+    ui.container.querySelector<HTMLButtonElement>('button[aria-label^="Session details"]')!.click()
+    await settle()
+  })
+  const inspect = () => ui.document.querySelector('[aria-label="Inspect photo.png"]')
+  assert.equal(inspect(), null)
+  assert.ok(engine.calls.some((call) => call.name === 'session_attachments'))
+  await ui.act(async () => {
+    applied = true
+    engine.emit({ kind: 'sessionChanged', session: { ...session, latestSteer: { ...steer, status: 'applied' } } })
+    await settle()
+  })
+  assert.ok(inspect())
+})

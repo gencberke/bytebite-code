@@ -1,3 +1,4 @@
+import { ImageGalleryContext, useImageGallery } from '@/components/attachments/image-gallery'
 import { ChatImageContext } from '@/components/session-timeline/chat-workspace-image'
 import { OpenFileContext, type FileReference } from '@/components/session-timeline/file-reference'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -64,9 +65,10 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const providers = useProviders(controller.source.providers)
   const appearance = useAppearance(controller.source.appearance)?.draft
   const { selected, setup, workspaceDraft } = frame
-  const forkable = useSyncExternalStore(controller.selectedSession.subscribe, () =>
-    controller.canFork(controller.selectedSession.read().control?.summary)
-  )
+  const forkable = useSyncExternalStore(controller.subscribe, () => {
+    const { control, selected } = controller.read()
+    return !!control && control.sessionId === selected && controller.canFork(control.summary)
+  })
 
   const updateRequests = useMemo(
     () =>
@@ -250,11 +252,15 @@ export function SessionScreen({ controller }: { controller: SessionController })
       void openDraft()
     }
   })
-  const inspection = useAttachmentInspection(controller, settingsOpen)
+  const inspection = useAttachmentInspection(controller, settingsOpen, selected)
+  const { gallery, dialog, closeGallery } = useImageGallery()
+  useEffect(() => {
+    closeGallery()
+  }, [savedSession, settingsOpen, frame.dashboard, closeGallery])
   const archiveChoice = useSyncExternalStore(controller.archiveChoice.subscribe, controller.archiveChoice.read)
   // A dialog over the window keeps the window's shortcuts from acting behind it (sixth outside review).
   const shortcutsEnabled =
-    !searchOpen && !shortcutsOpen && !settingsOpen && !inspection.target && !archiveChoice && !deleting
+    !searchOpen && !shortcutsOpen && !settingsOpen && !inspection.target && !dialog && !archiveChoice && !deleting
   useShortcuts({ 'search-sessions': showSearch, 'find-in-session': showFind }, shortcutsEnabled)
   useEffect(() => {
     if (!find || !shortcutsEnabled) return
@@ -284,7 +290,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
     onToggleSidebar: toggleSidebar,
     onToggleChanges: toggleChanges,
     onNewTab: frame.dashboard ? () => void openDraft() : tabs.openDraftTab,
-    onCloseTab: !frame.dashboard && tabs.ids.length > 1 ? () => tabs.close(tabs.current) : undefined,
+    onCloseTab: tabs.ids.length > 1 ? () => tabs.close(tabs.current) : undefined,
     onShowShortcuts: showShortcuts
   })
   const sessionActions = sessionMenuActions(controller, {
@@ -297,7 +303,24 @@ export function SessionScreen({ controller }: { controller: SessionController })
       setDeleting(row)
     }
   })
-  const modelLabelFor = useMemo(() => modelLabels(providers, setup), [providers, setup])
+  // Provider snapshots can rebuild instances without changing model names. Keep the labeller stable
+  // until the catalog information it reads changes.
+  const catalog = useMemo(
+    () =>
+      JSON.stringify(
+        providers?.instances.map(({ id, provider, models }) => [
+          id,
+          provider,
+          models.map((model) => [model.id, model.label])
+        ])
+      ),
+    [providers?.instances]
+  )
+  const fallback = providers ? undefined : setup
+  const [labels, setLabels] = useState(() => ({ catalog, fallback, label: modelLabels(providers, fallback) }))
+  if (labels.catalog !== catalog || labels.fallback !== fallback)
+    setLabels({ catalog, fallback, label: modelLabels(providers, fallback) })
+  const modelLabelFor = labels.label
   const storagePath = frame.storage?.path
   const savingStopped = frame.storage?.fault === 'writeFailed'
   const notices = useMemo(
@@ -374,6 +397,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
     shortcutsOpen ||
     settingsCovered ||
     Boolean(native && inspection.target) ||
+    Boolean(dialog) ||
     Boolean(deleting) ||
     Boolean(archiveChoice)
 
@@ -539,6 +563,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 }}
               />
             ) : null}
+            {dialog}
             {native && inspection.target ? (
               <InspectedAttachment
                 controller={controller}
@@ -576,28 +601,30 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 onInspect={inspection.inspect}
               />
             ) : (
-              <ChatImageContext.Provider value={chatImages}>
-                <ReplyCoveredContext.Provider value={settingsCovered}>
-                  <OpenSession
-                    find={find?.sessionId === selected ? find : undefined}
-                    taskRequest={inspectorOpen ? taskRequest : undefined}
-                    controller={controller}
-                    providers={providers}
-                    setup={setup}
-                    storageError={storageError}
-                    managed={managed}
-                    notices={notices}
-                    modelLabelFor={modelLabelFor}
-                    onOpenChanges={onOpenChanges}
-                    onOpenSubagent={selected ? sidePanel.showSubagent : undefined}
-                    selectedSubagentId={selectedSubagentId}
-                    savedMessageAttachments={inspection.savedMessageAttachments}
-                    onInspect={inspection.inspect}
-                    versionWarnings={versionWarnings}
-                    composer={composer}
-                  />
-                </ReplyCoveredContext.Provider>
-              </ChatImageContext.Provider>
+              <ImageGalleryContext.Provider value={gallery}>
+                <ChatImageContext.Provider value={chatImages}>
+                  <ReplyCoveredContext.Provider value={settingsCovered}>
+                    <OpenSession
+                      find={find?.sessionId === selected ? find : undefined}
+                      taskRequest={inspectorOpen ? taskRequest : undefined}
+                      controller={controller}
+                      providers={providers}
+                      setup={setup}
+                      storageError={storageError}
+                      managed={managed}
+                      notices={notices}
+                      modelLabelFor={modelLabelFor}
+                      onOpenChanges={onOpenChanges}
+                      onOpenSubagent={selected ? sidePanel.showSubagent : undefined}
+                      selectedSubagentId={selectedSubagentId}
+                      savedMessageAttachments={inspection.savedMessageAttachments}
+                      onInspect={inspection.inspect}
+                      versionWarnings={versionWarnings}
+                      composer={composer}
+                    />
+                  </ReplyCoveredContext.Provider>
+                </ChatImageContext.Provider>
+              </ImageGalleryContext.Provider>
             )}
           </>
         </AppShell>

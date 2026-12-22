@@ -105,10 +105,14 @@ export function useSessionSubagents(history: SessionHistoryState, selectedId?: s
       page.clear()
     }
   }, [target, attempt])
+  const entries = useMemo(() => {
+    const current = target ? resolved : value
+    return !current ? [] : Array.isArray(current) ? current : [current]
+  }, [target, resolved, value])
   if (target) {
     const detailError = !child && failure?.target === target ? failure.message : undefined
     return {
-      entries: resolved ? [resolved] : [],
+      entries,
       pending: !child && !detailError,
       error: detailError,
       retry: () => {
@@ -117,6 +121,5 @@ export function useSessionSubagents(history: SessionHistoryState, selectedId?: s
       }
     }
   }
-  const entries = !value ? [] : Array.isArray(value) ? value : [value]
   return { entries, pending: reading && !error && !entries.length, error, retry }
 }

@@ -130,6 +130,7 @@ export function SessionInspectorPane({
   )
   const branches = controller.branches
   if (!control || control.sessionId !== selected) return null
+  const steer = control.summary.latestSteer
   const turnStatus = control.latestTurn?.status
   return (
     <WithSubagentSummary history={history} latest={control.latestTurn}>
@@ -137,7 +138,13 @@ export function SessionInspectorPane({
         <SessionInspector
           view={sessionInspectorView(control, context, changes, tasks ?? [], now, modelLabelFor, subagents)}
           loadAttachments={native ? loadAttachments : undefined}
-          attachmentRevision={JSON.stringify([selected, control.latestTurn?.id, control.summary.latestSteer?.itemId])}
+          attachmentRevision={JSON.stringify([
+            selected,
+            control.latestTurn?.id,
+            steer?.itemId,
+            steer?.commandId,
+            steer?.status
+          ])}
           open={open}
           onOpenChange={onOpenChange}
           branchControl={

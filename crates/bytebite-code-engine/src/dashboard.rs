@@ -23,6 +23,12 @@ impl Drop for Slot {
     }
 }
 
+fn context_too_large(input: &str) -> bool {
+    // JavaScript measures UTF-16 units. Each takes at most three UTF-8 bytes.
+    const LIMIT: usize = 96 * 1024;
+    input.len() > 3 * LIMIT || input.encode_utf16().count() > LIMIT
+}
+
 impl Engine {
     pub fn cancel_dashboard_request(&self, id: &str) -> Result<(), String> {
         let mut state = self.0.lock_state()?;
@@ -36,7 +42,7 @@ impl Engine {
     }
 
     pub async fn dashboard_request(&self, query: DashboardQuery) -> Result<DashboardReply, String> {
-        if query.input.len() > 96 * 1024
+        if context_too_large(&query.input)
             || query.input.trim().is_empty()
             || query.request_id.is_empty()
             || query.request_id.len() > 128
@@ -126,5 +132,18 @@ impl Engine {
                 reply.map_err(|_|"Dashboard request timed out.".to_string())?
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dashboard_context_uses_the_composers_utf16_budget() {
+        assert!(!context_too_large(&"界".repeat(96 * 1024)));
+        assert!(!context_too_large(&"😀".repeat(48 * 1024)));
+        assert!(context_too_large(&"😀".repeat(48 * 1024 + 1)));
+        assert!(context_too_large(&"a".repeat(96 * 1024 + 1)));
     }
 }

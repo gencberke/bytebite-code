@@ -1,5 +1,5 @@
-import { useEffect } from 'react'
-import type { DashboardFlow, SummaryInput } from './dashboard'
+import { useEffect, useEffectEvent, useLayoutEffect, useState } from 'react'
+import { dashboardFocused, revision, type DashboardFlow, type SummaryInput } from './dashboard'
 import type { SessionController } from './session-controller'
 import type { DashboardQuery } from '../generated/contracts'
 
@@ -9,20 +9,53 @@ export function useDashboardRefresh(
   state: ReturnType<DashboardFlow['view']['read']>,
   selection: DashboardQuery['selection'] | undefined,
   recent: SummaryInput[],
-  covered: boolean
+  covered: boolean,
+  onSelect?: (id: string) => void
 ) {
   useEffect(() => controller.watchUsageLimits(), [controller])
   useEffect(() => {
     void flow.usage()
   }, [flow])
-  useEffect(() => {
-    if (!selection || !state.interval || state.busy || state.storageError || covered) return
-    const run = () => void flow.refresh(selection, recent, true)
-    const id = window.setTimeout(run, Math.max(0, state.lastAttempt + state.interval * 60000 - Date.now()))
-    document.addEventListener('visibilitychange', run)
-    return () => {
-      clearTimeout(id)
-      document.removeEventListener('visibilitychange', run)
+  const [focused, setFocused] = useState(dashboardFocused)
+  useLayoutEffect(() => {
+    const sync = () => {
+      const active = dashboardFocused()
+      setFocused(active)
+      if (!active) flow.cancelAutomatic()
     }
-  }, [selection, flow, recent, state.interval, state.busy, state.lastAttempt, state.storageError, covered])
+    const blur = () => {
+      setFocused(false)
+      flow.cancelAutomatic()
+    }
+    sync()
+    document.addEventListener('visibilitychange', sync)
+    window.addEventListener('focus', sync)
+    window.addEventListener('blur', blur)
+    return () => {
+      document.removeEventListener('visibilitychange', sync)
+      window.removeEventListener('focus', sync)
+      window.removeEventListener('blur', blur)
+      flow.cancelAutomatic()
+    }
+  }, [flow])
+  useLayoutEffect(() => {
+    if (covered) flow.cancelAutomatic()
+  }, [covered, flow])
+
+  const enabled = !!selection && !!state.interval && !state.busy && !state.storageError && !covered && focused
+  const changed = enabled && recent.some((p) => state.attempted?.[p.projectId] !== revision(p))
+  const run = useEffectEvent(() => {
+    if (changed && selection) void flow.refresh(selection, recent, true)
+  })
+  useLayoutEffect(() => {
+    if (!changed) return
+    const id = window.setTimeout(() => run(), Math.max(0, state.lastAttempt + state.interval * 60000 - Date.now()))
+    return () => window.clearTimeout(id)
+  }, [changed, flow, state.interval, state.lastAttempt])
+
+  const open = useEffectEvent((id: string) => onSelect?.(id))
+  const refresh = useEffectEvent(() => {
+    if (selection) void flow.refresh(selection, recent)
+  })
+  return { open, refresh }
 }

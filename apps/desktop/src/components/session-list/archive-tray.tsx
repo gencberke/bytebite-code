@@ -66,7 +66,10 @@ export function ArchiveTray({
         {justArchived !== undefined && onUndo ? (
           <div className="flex items-center gap-2 pb-1 pl-2 text-xs text-sidebar-secondary-foreground">
             <span className="min-w-0 flex-1 truncate">{archivedNow(justArchived)}</span>
-            <Button variant="ghost" size="xs" onClick={onUndo}>
+            <Button variant="ghost" size="xs" onClick={() => {
+              heading.current?.focus({ preventScroll: true })
+              onUndo()
+            }}>
               {labels.undo}
             </Button>
           </div>

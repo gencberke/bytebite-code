@@ -51,9 +51,7 @@ impl Engine {
             summary
                 .continuation_unavailable_reason
                 .get_or_insert_with(|| REMOVED_REASON.into());
-            if !summary.queue.entries.is_empty() {
-                summary.queue = bytebite_code_queue::paused(&summary.queue, REMOVED_REASON.into());
-            }
+            summary.queue = bytebite_code_queue::hold_waiting(&summary.queue, REMOVED_REASON);
             changes.push(EntityUpdate::SessionChanged { session: summary });
         }
         Some(Effect::RefreshProviderProfile {
@@ -97,11 +95,17 @@ impl Engine {
         });
         for session in state.sessions.values().filter(|session| {
             session.summary.provider_instance == instance
-                && session.summary.continuation_unavailable_reason.as_deref()
+                && (session.summary.continuation_unavailable_reason.as_deref()
                     == Some(REMOVED_REASON)
+                    || session.summary.queue.pause_reason.as_deref() == Some(REMOVED_REASON))
         }) {
             let mut summary = session.summary.clone();
-            summary.continuation_unavailable_reason = None;
+            if summary.continuation_unavailable_reason.as_deref() == Some(REMOVED_REASON) {
+                summary.continuation_unavailable_reason = None;
+            }
+            if summary.queue.pause_reason.as_deref() == Some(REMOVED_REASON) {
+                summary.queue.pause_reason = None;
+            }
             changes.push(EntityUpdate::SessionChanged { session: summary });
         }
         Some(Effect::RefreshProviderProfile {

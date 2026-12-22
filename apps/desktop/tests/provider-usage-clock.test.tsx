@@ -10,7 +10,7 @@ registerHooks({
   }
 })
 
-test('Usage wakes at the reset on the closed icon, in the popover and in Settings', async (t) => {
+test('Usage wakes at reset across views and preserves pricing and provider colors', async (t) => {
   const { window } = new JSDOM('<!doctype html><div id="root"></div>', {
     url: 'http://localhost/',
     pretendToBeVisual: true
@@ -153,6 +153,42 @@ test('Usage wakes at the reset on the closed icon, in the popover and in Setting
       const count = sampled.length
       await React.act(async () => t.mock.timers.tick(60_000))
       assert.equal(sampled.length, count, 'hidden limits need no minute clock')
+
+      const { sampleHistory } = await import('../src/components/usage/usage-samples')
+      const { DashboardUsage } = await import('../src/components/dashboard/dashboard-usage')
+      resetsAtMs = Date.now() + 5000
+      await React.act(async () => root.render(
+        <DashboardUsage
+          usage={usage}
+          history={{ ...sampleHistory, costUsd: 0, unpricedTokens: sampleHistory.tokens.total }}
+          retry={() => {}}
+        />
+      ))
+      const dashboard = document.querySelector('section[aria-label="Usage"]')!
+      assert.match(dashboard.textContent!, /1%/)
+      assert.match(dashboard.textContent!, /Unpriced/)
+      await React.act(async () => t.mock.timers.tick(5000))
+      assert.match(dashboard.textContent!, /100%/)
+
+      // Force the second series to rank first without changing chart order.
+      const providers = sampleHistory.providers.map((entry, index) => ({ ...entry, costUsd: index + 1 }))
+      await React.act(async () => root.render(
+        <TooltipProvider>
+          <UsagePage
+            defaultTab="cost"
+            limits={usage}
+            history={{ period: 'past7Days', reading: false, history: { ...sampleHistory, providers } }}
+            onPeriodChange={() => {}}
+            onRefreshHistory={() => {}}
+          />
+        </TooltipProvider>
+      ))
+      const dots = document.querySelectorAll('span[aria-hidden="true"][class*="bg-chart-"]')
+      assert.match(dots[0]!.parentElement!.textContent!, /Claude/)
+      const color = [...dots[0]!.classList].find((name) => name.startsWith('bg-chart-'))!
+      assert.ok(document.querySelector('[data-model="claude-opus-5-5"] .' + color))
+      const strokes = document.querySelectorAll('path[class*="stroke-chart-"]')
+      assert.ok(strokes[1]!.classList.contains(color.replace('bg-', 'stroke-')))
     } finally {
       await React.act(async () => root.unmount())
       assert.equal(watched, 0)

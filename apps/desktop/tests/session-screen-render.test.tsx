@@ -325,6 +325,14 @@ test("another Session's title change renders its sidebar row, not the open Sessi
     )
     assert.deepEqual(openSession, [], "the open Session's timeline, dock and composer do not render")
 
+    clearRenders()
+    await React.act(async () => {
+      engine.emit({ kind: 'usageLimitsRemoved', providerInstance: 'other' })
+    })
+    await flush()
+    assert.ok(renders().includes('SessionScreen'), 'the frame receives the usage update')
+    assert.equal(renders().includes('HistoryTurn'), false, 'account usage leaves mounted turns alone')
+
     // Typing renders the composer, not the timeline or the sidebar.
     clearRenders()
     await React.act(async () => {

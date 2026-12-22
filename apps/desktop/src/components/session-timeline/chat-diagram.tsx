@@ -17,7 +17,7 @@ export async function renderDiagram(code: string, signal: AbortSignal) {
   if (signal.aborted) return
   const fragment = DOMPurify.sanitize(svg, {
     USE_PROFILES: { svg: true },
-    FORBID_TAGS: ['a', 'image', 'style', 'foreignObject', 'use', 'animate', 'animateTransform', 'set'],
+    FORBID_TAGS: ['a', 'image', 'style', 'foreignObject', 'use', 'animate', 'animateColor', 'animateMotion', 'mpath', 'animateTransform', 'set'],
     FORBID_ATTR: ['href', 'xlink:href', 'src', 'srcset'],
     RETURN_DOM_FRAGMENT: true
   })

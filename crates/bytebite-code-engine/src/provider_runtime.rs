@@ -531,7 +531,7 @@ impl Engine {
             // One bounded batch in flight per attachment. Poll the adapter
             // again only after the commit, keeping its events ahead of its
             // outcome without making other Tokio tasks wait on SQLite.
-            let mut target = Arc::new((engine.clone(), session_id.clone(), turn_id));
+            let mut target = Arc::new((engine.clone(), session_id.clone(), turn_id.clone()));
             let mut ingest = async |batch: Vec<ProviderEvent>, confirmed| {
                 #[cfg(feature = "measure")]
                 for event in &batch {

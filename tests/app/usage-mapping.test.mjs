@@ -265,3 +265,9 @@ test('a failed provider check keeps the last known balance without claiming a re
   assert.match(closestLimit(view).hint, /last known/)
   assert.equal(view.updatedLabel, 'Refresh incomplete')
 })
+
+test('a usable CLI below the supported version floor keeps successful limits fresh', () => {
+  const reports = [limits('codex-personal', 'Codex', [window('session', 62, 2, 300)])]
+  const account = codexAccounts[0]
+  assert.deepEqual(usageView(reports, [{ ...account, status: 'unsupported' }], now), usageView(reports, [account], now))
+})

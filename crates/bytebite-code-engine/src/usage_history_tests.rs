@@ -466,8 +466,40 @@ async fn usage_reads_do_not_contend_with_the_engine_for_the_store_writer() {
             "coverage":"complete","counts":{"inputTokens":40,"outputTokens":2}}}
     })
     .to_string();
+    let session = engine
+        .dispatch(Command::StartSession {
+            command_id: "usage-session".into(),
+            text: "usage".into(),
+            expected_draft_revision: None,
+        })
+        .session_id
+        .unwrap();
     {
-        let state = engine.0.lock_state().unwrap();
+        let mut state = engine.0.lock_state().unwrap();
+        let mut saved = state.sessions[&session].summary.clone();
+        let mut unrelated = saved.clone();
+        unrelated.id = "other".into();
+        state.sessions.insert(
+            unrelated.id.clone(),
+            crate::session_state::SessionState::new(unrelated),
+        );
+        saved.provider = "OpenCode".into();
+        let mut inactive = saved.clone();
+        inactive.id = "inactive".into();
+        inactive.last_activity_at_ms = now() - 48.0 * 3_600_000.0;
+        state.sessions.insert(
+            inactive.id.clone(),
+            crate::session_state::SessionState::new(inactive),
+        );
+        saved.archive = Some(bytebite_code_contracts::SessionArchive {
+            archived_at_ms: now(),
+            reason: bytebite_code_contracts::ArchiveReason::Manual,
+        });
+        saved.id = "saved".into();
+        state.sessions.insert(
+            saved.id.clone(),
+            crate::session_state::SessionState::new(saved),
+        );
         let db = &state.store.as_ref().unwrap().connection;
         // Hold exclusive ownership between commits. A second reader would
         // contend with this same engine instead of yielding to its writes.
@@ -477,6 +509,15 @@ async fn usage_reads_do_not_contend_with_the_engine_for_the_store_writer() {
              INSERT INTO paging_turns(id,session_id,position,status,header)
              SELECT 'usage-'||i,'saved',i,'completed',?1 FROM ids",
             [&header],
+        )
+        .unwrap();
+        // Neither an unrelated provider nor an inactive session should
+        // require parsing any header, even a damaged one mentioning OpenCode.
+        db.execute(
+            "INSERT INTO paging_turns(id,session_id,position,status,header)
+             VALUES ('unrelated','other',1,'completed','invalid OpenCode header'),
+                    ('old','inactive',1,'completed','invalid OpenCode header')",
+            [],
         )
         .unwrap();
     }

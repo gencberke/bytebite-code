@@ -38,6 +38,20 @@ pub(super) struct SteerTarget {
     pub provider_instance: String,
 }
 
+pub(super) fn accepts_images(
+    state: &State,
+    instance: &str,
+    inputs: &[bytebite_code_contracts::MessageAttachment],
+) -> bool {
+    state
+        .providers
+        .descriptor(instance)
+        .is_some_and(|provider| {
+            provider.capabilities.image_steering == Some(true) && provider.capabilities.attachments
+        })
+        && inputs.iter().all(attachments::sends_as_image)
+}
+
 fn pending<'a>(summary: &'a SessionSummary, turn_id: &str) -> Option<&'a SteerReceipt> {
     summary
         .latest_steer
@@ -134,21 +148,14 @@ impl Engine {
         let mut pushed: Option<(String, Option<Box<[String]>>)> = None;
         let mut child_request = None;
         let mut attached = None;
-        let accepts_images = |inputs: &[bytebite_code_contracts::MessageAttachment]| {
-            state
-                .providers
-                .descriptor(&provider_instance)
-                .is_some_and(|provider| {
-                    provider.capabilities.image_steering == Some(true)
-                        && provider.capabilities.attachments
-                })
-                && inputs.iter().all(attachments::sends_as_image)
+        let can_steer = |inputs: &[bytebite_code_contracts::MessageAttachment]| {
+            accepts_images(state, &provider_instance, inputs)
         };
         let (text, skills, queue_message_id, sender_session_id) = match input {
             SteerInput::Draft(text, prepared, skills) => {
                 if prepared
                     .as_ref()
-                    .is_some_and(|files| !accepts_images(&files.metadata))
+                    .is_some_and(|files| !can_steer(&files.metadata))
                 {
                     receipt.error = Some("These attachments cannot steer this turn.".into());
                     return None;
@@ -226,7 +233,7 @@ impl Engine {
                     .as_deref()
                     .filter(|inputs| !inputs.is_empty())
                 {
-                    if !accepts_images(inputs) {
+                    if !can_steer(inputs) {
                         receipt.error = Some("These attachments cannot steer this turn. The message and attachments remain queued.".into());
                         return None;
                     }

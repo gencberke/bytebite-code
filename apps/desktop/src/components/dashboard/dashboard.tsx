@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'react'
+import { memo, useEffect, useState, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
@@ -10,7 +10,13 @@ import { DashboardChat } from './dashboard-chat'
 import { DashboardUsage } from './dashboard-usage'
 
 type Props = { view: DashboardView; actions: DashboardActions }
-function Recaps({ view, actions }: Props) {
+// Sidebar snapshots may change without changing any displayed fields.
+function sameRows<T extends object>(a: T[], b: T[]) {
+  return a === b || (a.length === b.length && a.every((row, i) =>
+    (Object.keys(row) as (keyof T)[]).every((key) => row[key] === b[i]![key])
+  ))
+}
+const Recaps = memo(function Recaps({ view, actions }: Props) {
   const rail = useRef<HTMLDivElement>(null)
   const [range, setRange] = useState({ start: 1, end: 3 })
   const count = view.cards.length
@@ -105,8 +111,12 @@ function Recaps({ view, actions }: Props) {
       </div>
     </>
   )
-}
-function Sessions({ view, actions }: Props) {
+}, (a, b) =>
+  a.actions.open === b.actions.open && a.actions.refresh === b.actions.refresh &&
+  a.view.date === b.view.date && a.view.model === b.view.model && a.view.busy === b.view.busy &&
+  sameRows(a.view.cards, b.view.cards)
+)
+const Sessions = memo(function Sessions({ view, actions }: Props) {
   const [filter, setFilter] = useState<(typeof filters)[number]>('All')
   const [limit, setLimit] = useState(50)
   const rows = filter === 'All' ? view.rows : view.rows.filter((r) => r.group === filter)
@@ -159,16 +169,21 @@ function Sessions({ view, actions }: Props) {
       </div>
     </section>
   )
-}
+}, (a, b) => a.actions.open === b.actions.open && sameRows(a.view.rows, b.view.rows))
 export function Dashboard(props: Props) {
   return (
-    <div data-slot="dashboard" className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
+    <div data-slot="dashboard" className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto @min-[65rem]/panel:[[data-slot=app-panel]:has(>[data-slot=status-bar])_&]:mb-12">
       <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-3 p-4 @xl:p-6">
         <Recaps {...props} />
         <DashboardChat {...props} />
         <div className="grid flex-1 grid-cols-1 gap-3 @4xl:grid-cols-[1.1fr_1fr]">
           <Sessions {...props} />
-          <DashboardUsage view={props.view} retry={props.actions.retryUsage} />
+          <DashboardUsage
+            usage={props.view.usage}
+            history={props.view.history}
+            usageError={props.view.usageError}
+            retry={props.actions.retryUsage}
+          />
         </div>
       </div>
     </div>

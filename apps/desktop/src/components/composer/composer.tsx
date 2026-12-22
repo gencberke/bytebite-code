@@ -234,7 +234,9 @@ export function Composer({
     if (querying) onMenuOpen.current?.()
   }, [querying, menuTarget])
   // Where the caret goes once a chosen row's text is in the box.
-  const nextCaret = useRef<number>(undefined)
+  const nextCaret = useRef<
+    number | { start: number; end: number; direction: HTMLTextAreaElement['selectionDirection'] }
+  >(undefined)
 
   // Removing a pill keeps the reader typing in the box.
   const removeSkill = (id: string) => {
@@ -283,8 +285,9 @@ export function Composer({
     const at = nextCaret.current
     if (at === undefined) return
     nextCaret.current = undefined
-    element.setSelectionRange(at, at)
-    setCaret({ draft: element.value, at })
+    if (typeof at === 'number') element.setSelectionRange(at, at)
+    else element.setSelectionRange(at.start, at.end, at.direction)
+    setCaret({ draft: element.value, at: element.selectionStart })
   }, [draft])
 
   // A panel can change wrapping without changing the draft.
@@ -341,11 +344,21 @@ export function Composer({
     if (event.key === 'Tab' && !readOnly && !(event.shiftKey || event.ctrlKey || event.metaKey || event.altKey)) {
       event.preventDefault()
       const { selectionStart: start, selectionEnd: end } = element
-      const text = draft.slice(0, start) + '    ' + draft.slice(end)
-      if (text === draft) element.setSelectionRange(start + 4, start + 4)
-      else {
-        nextCaret.current = start + 4
-        onDraftChange(text)
+      const indent = '    '
+      if (start === end) {
+        nextCaret.current = start + indent.length
+        onDraftChange(draft.slice(0, start) + indent + draft.slice(end))
+      } else {
+        const line = draft.slice(0, start).lastIndexOf('\n') + 1
+        // An endpoint at column zero belongs to the previous selected line.
+        const selected = draft.slice(line, end)
+        const indented = indent + selected.replace(/\n(?!$)/g, '\n' + indent)
+        nextCaret.current = {
+          start: start + indent.length,
+          end: end + indented.length - selected.length,
+          direction: element.selectionDirection
+        }
+        onDraftChange(draft.slice(0, line) + indented + draft.slice(end))
       }
       return
     }
@@ -360,6 +373,10 @@ export function Composer({
       event.key === 'ArrowUp' &&
       previousMessage &&
       !draft &&
+      !attachments.length &&
+      !comments.length &&
+      !skills.length &&
+      !restoredAttachmentCount &&
       !editing &&
       !readOnly &&
       !(event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)

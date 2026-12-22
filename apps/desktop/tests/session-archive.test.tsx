@@ -763,6 +763,21 @@ test('Undo restores the Session just archived, opens it again if it was open, an
     assert.ok(screen.rowIds().includes('open'))
     assert.equal(screen.buttons('Undo').length, 0)
 
+    // Moving on to another Session or Dashboard before clicking Undo restores the Session without reopening it.
+    for (const destination of ['other', 'dashboard']) {
+      await screen.openMenu('open')
+      await screen.choose('Archive')
+      await screen.act(() => {
+        if (destination === 'dashboard') void app.controller.openDashboard()
+        else void app.controller.select(destination)
+      })
+      await screen.act(() => void app.controller.undoArchive())
+      assert.ok(app.controller.read().snapshot?.sessions.some((row) => row.id === 'open'))
+      if (destination === 'dashboard') assert.equal(app.controller.read().dashboard, true)
+      else assert.equal(app.controller.read().selected, 'other')
+      await screen.act(() => void app.controller.select('open'))
+    }
+
     // Another Session's archive leaves the open one alone, and so does its Undo.
     await screen.openMenu('other')
     await screen.choose('Archive')
@@ -770,7 +785,9 @@ test('Undo restores the Session just archived, opens it again if it was open, an
     await screen.act(() => screen.button('Undo').click())
     assert.equal(app.controller.frame.read().selected, 'open')
     assert.ok(!screen.rowIds().includes('other'))
-    assert.match(app.controller.selectedSession.read().error!, /Storage is read-only/)
+    assert.equal(screen.document.activeElement?.getAttribute('aria-label'), 'Archived')
+    assert.equal(app.controller.selectedSession.read().error, undefined)
+    assert.match(app.controller.read().actionErrors[JSON.stringify(['session', 'other'])]!, /Storage is read-only/)
     assert.equal(screen.buttons('Undo').length, 0)
   } finally {
     await screen.close()

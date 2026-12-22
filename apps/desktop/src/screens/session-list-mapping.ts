@@ -138,7 +138,11 @@ const waitingStates = new Set<SessionState>([
 /** A Session a group lists past its limit: one that needs the user, is at work, or failed unseen. */
 export function keepsListed(session: SessionSummary, backgroundActivity?: BackgroundActivity) {
   const state = sessionState(session, backgroundActivity)
-  return !!backgroundActivity || waitingStates.has(state) || (state === 'failed' && session.unread)
+  return (
+    Boolean(backgroundActivity?.hasAgent || backgroundActivity?.hasCommand) ||
+    waitingStates.has(state) ||
+    (state === 'failed' && session.unread)
+  )
 }
 
 /**

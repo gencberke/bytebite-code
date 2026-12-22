@@ -407,6 +407,7 @@ export class SessionController {
         }
       },
       resync: () => {
+        this.cancelForkWaits()
         this.awaitingHistorySnapshot = true
         this.childRequests.clear()
         this.childHistories.reset()
@@ -414,7 +415,10 @@ export class SessionController {
         this.connection?.control?.(undefined)
         this.update({ control: undefined, ...this.conversationUpdate() })
       },
-      error: this.setError
+      error: (message) => {
+        this.cancelForkWaits()
+        this.setError(message)
+      }
     })
     this.stopConversation = source.conversation?.subscribe(() => {
       this.update(this.conversationUpdate())
@@ -1058,6 +1062,8 @@ export class SessionController {
   }
 
   private forgetSession(id: string) {
+    const control = this.state.control
+    if (control?.sessionId === id && control.latestTurn) this.timelineFolds.delete(`tasks:${control.latestTurn.id}`)
     this.source.editor?.remove(id)
     this.composer.removeSession(id)
     this.setActionError(sessionTarget(id))
@@ -1233,22 +1239,29 @@ export class SessionController {
     await this.selectSession(id, true)
   }
 
+  prepareArchiveUndo(sessionId: string, title: string) {
+    const selectionGeneration = this.selectionGeneration
+    const wasOpen = this.state.selected === sessionId && !this.state.dashboard && !this.state.selectionPending
+    return () => {
+      if (!this.closed) this.archiveUndo.offer({ sessionId, title, wasOpen, selectionGeneration })
+    }
+  }
+
   /** Takes back the archive just made; a Session that was open opens again. */
   undoArchive = () => {
     const archived = this.archiveUndo.take()
     const archive = this.source.sessionArchive
     if (!archived || !archive) return Promise.resolve()
-    const { sessionId, wasOpen } = archived
+    const { sessionId, wasOpen, selectionGeneration } = archived
     return this.once(`restore:${sessionId}`, async () => {
-      const generation = this.selectionGeneration
       let restored = false
       await this.workAction(async () => {
         const receipt = await archive.restore(sessionId)
         restored = receipt.accepted
         return receipt
-      })
-      // The user may have opened something else meanwhile.
-      if (restored && wasOpen && generation === this.selectionGeneration) await this.select(sessionId)
+      }, sessionTarget(sessionId))
+      // Leaving on archive preserves the generation. Selecting a Session or Dashboard advances it.
+      if (restored && wasOpen && selectionGeneration === this.selectionGeneration) await this.select(sessionId)
     })
   }
 
@@ -1396,9 +1409,12 @@ export class SessionController {
         this.selectedSummaryIndex = sessions.findIndex((row) => row.id === selected)
       const row = sessions[this.selectedSummaryIndex]
       const reason = row?.continuationUnavailableReason
-      // The provider confirms a new conversation after its first Turn starts. Until then the reason is not final.
+      // The provider confirms a new conversation after its first Turn starts. Until then the reason is not final,
+      // unless its provider instance has already been removed.
       const confirming =
-        !row?.providerConversationReference && (turn?.status === 'working' || turn?.status === 'stopping')
+        row?.providerConversationReference === null &&
+        (turn?.status === 'working' || turn?.status === 'stopping') &&
+        (!this.source.providers || Boolean(instance))
       if (reason && !confirming) return { kind: 'engine', reason, continuable: false }
     }
     if (
@@ -1429,30 +1445,54 @@ export class SessionController {
     return this.state.selected ? { kind: 'session', id: this.state.selected } : { kind: 'draft', id: 'new' }
   }
 
-  private async waitForFork(id: string, turnId: string) {
-    // A command receipt can beat its events. Read the accepted Turn, then wait
-    // only for events at least as new as that control snapshot.
-    const control = await this.source.historyReader.control(id)
-    const turn = control.latestTurn
-    if (control.summary.providerConversationReference || turn?.id !== turnId) return
-    if (turn.status !== 'working' && turn.status !== 'stopping') return turn.userMessage?.id
-    return new Promise<string | undefined>((resolve) => {
+  private readonly forkWaits = new Set<() => void>()
+
+  private cancelForkWaits() {
+    for (const cancel of this.forkWaits) cancel()
+  }
+
+  private waitForFork(id: string, turnId: string) {
+    // A receipt can beat its events. Only a conversation reference proves binding.
+    return new Promise<string | undefined>((resolve, reject) => {
+      let control: SessionControl | undefined
+      const finish = (error?: Error, failedItem?: string) => {
+        if (!this.forkWaits.delete(cancel)) return
+        clearTimeout(timer)
+        stop()
+        if (error) reject(error)
+        else resolve(failedItem)
+      }
+      const cancel = () => finish(new Error('Could not confirm the fork. Retry the message to check again.'))
       const check = () => {
         const snapshot = this.state.snapshot
-        if (!snapshot || snapshot.sequence < control.sequence) return
+        if (this.closed || this.awaitingHistorySnapshot || !snapshot || snapshot.storage?.error) return cancel()
         const session = snapshot.sessions.find((row) => row.id === id)
-        if (
-          session &&
-          !session.providerConversationReference &&
-          (session.latestTurnStatus === 'working' || session.latestTurnStatus === 'stopping') &&
-          !snapshot.storage?.error
-        )
-          return
-        stop()
-        resolve(session && !session.providerConversationReference ? turn.userMessage?.id : undefined)
+        if (!session) return cancel()
+        if (!control) return
+        if (snapshot.epoch !== control.epoch) return cancel()
+        if (control.summary.providerConversationReference) return finish()
+        const turn = control.latestTurn
+        if (turn?.id !== turnId) return cancel()
+        if (turn.status === 'working' || turn.status === 'stopping') {
+          if (snapshot.sequence < control.sequence) return
+          if (session.providerConversationReference) return finish()
+          if (session.latestTurnStatus === 'working' || session.latestTurnStatus === 'stopping') return
+        }
+        if (!turn.userMessage) return cancel()
+        finish(undefined, turn.userMessage.id)
       }
+      // A silent transport may never deliver either the control read or an error.
+      // End only the local wait. Retry reuses the same command id.
+      const timer = setTimeout(cancel, 60_000)
       const stop = this.subscribe(check)
+      this.forkWaits.add(cancel)
       check()
+      if (!this.forkWaits.has(cancel)) return
+      void this.source.historyReader.control(id).then((value) => {
+        if (!this.forkWaits.has(cancel)) return
+        control = value
+        check()
+      }, cancel)
     })
   }
 
@@ -1630,6 +1670,7 @@ export class SessionController {
       .catch(() => {})
       .then(async () => {
         if (this.closed) return
+        let notice: string | undefined
         const choice = applyDefault && projectId ? projectModel(projectId) : undefined
         const providers = this.source.providers
         if (choice && providers) {
@@ -1641,7 +1682,10 @@ export class SessionController {
               if (this.closed || generation !== this.configureGeneration) return
             }
             model = choice.model
-          } else throw new Error('Project provider unavailable. Clear the project default or choose another provider.')
+          } else {
+            model = null
+            notice = 'Project provider unavailable. Clear the project default or choose another provider.'
+          }
         }
         const receipt = await this.source.submit({
           kind: 'configure',
@@ -1652,7 +1696,7 @@ export class SessionController {
           effort
         })
         if (generation !== this.configureGeneration) return
-        this.setActionError(target, receipt.accepted ? undefined : (receipt.error ?? 'Setup was rejected'))
+        this.setActionError(target, receipt.accepted ? notice : (receipt.error ?? 'Setup was rejected'))
         if (receipt.accepted && applyDefault) rememberProject(projectId, true)
         if (receipt.accepted)
           this.update({
@@ -1775,6 +1819,8 @@ export class SessionController {
     this.branches.close()
     this.worktrees.close()
     this.archiveUndo.close()
+    this.timelineFolds.clear()
+    this.cancelForkWaits()
     this.stopComposer?.()
     this.stopProviders?.()
     this.stopWorkControl?.()

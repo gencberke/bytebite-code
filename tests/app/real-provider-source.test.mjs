@@ -454,6 +454,22 @@ test("removing the draft's provider moves the draft once, to a ready provider or
   source.update(state([check, opencode]))
   source.update(state([opencode], ['default']))
   assert.deepEqual(sent.slice(2), [{ kind: 'selectProvider', commandId: 'move', providerInstance: 'opencode' }])
+  source.update(state([check, claude]))
+  source.update(
+    state(
+      [
+        claude,
+        { ...check, providerInstance: 'z-codex' },
+        {
+          ...check,
+          providerInstance: 'antigravity',
+          provider: 'Antigravity'
+        }
+      ],
+      ['default']
+    )
+  )
+  assert.deepEqual(sent.at(-1), { kind: 'selectProvider', commandId: 'move', providerInstance: 'z-codex' })
   await source.restore('default', 'back')
   assert.deepEqual(sent.at(-1), { kind: 'restoreProvider', commandId: 'back', providerInstance: 'default' })
 })

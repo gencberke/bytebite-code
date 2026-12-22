@@ -21,10 +21,15 @@ export type FrameActions = {
 }
 
 /** What the ⌘K palette offers for the window as it is now. */
-export function windowCommands(controller: SessionController, frame: FrameActions): PaletteCommand[] {
+export function windowCommands(
+  controller: SessionController,
+  frame: FrameActions,
+  sidebar = controller.sidebar.read(),
+  selection = controller.selectedSession.read()
+): PaletteCommand[] {
   const { source } = controller
-  const { selected, control } = controller.selectedSession.read()
-  const { sessions, projects } = controller.sidebar.read()
+  const { selected, control } = selection
+  const { sessions, projects } = sidebar
   const row = sessions.find((session) => session.id === selected)
   const waiting = nextWaitingSession(controller, selected)
   const working = control?.sessionId === selected && control?.latestTurn?.status === 'working'

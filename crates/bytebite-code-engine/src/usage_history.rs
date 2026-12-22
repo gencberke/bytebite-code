@@ -469,12 +469,14 @@ struct LocalPrompts {
 impl Engine {
     /// DELETE journaling lets a second reader block COMMIT. Use the writer's
     /// connection for one bounded page at a time. No read statement survives
-    /// the engine lock and parsing happens after releasing it. Limit raw rows,
-    /// not matches, so even a long stretch of non-ACP history yields to writes.
+    /// the engine lock and parsing happens after releasing it.
     fn prompt_reports(&self, path: PathBuf, window: &Window) -> Result<Vec<ScannedSource>, String> {
         let failure = |error: rusqlite::Error| format!("Could not read saved Turn usage. {error}");
         let mut reports = BTreeMap::<String, LocalPrompts>::new();
-        let mut cursor = 0_i64;
+        // Scan only Antigravity/OpenCode turns inside the requested time window
+        // via the partial `paging_turns_local_usage` index in bounded pages.
+        let mut cursor_at = rusqlite::types::Value::Integer(window.since_ms);
+        let mut cursor_rowid = i64::MIN;
         let mut end = None;
         loop {
             let page = {
@@ -499,32 +501,43 @@ impl Engine {
                         last
                     }
                 };
-                if cursor >= last {
+                if last == 0 {
                     break;
                 }
-                let mut query = db.prepare_cached(
-                    "SELECT rowid, session_id,
-                        CASE WHEN instr(header,'Antigravity') OR instr(header,'OpenCode') THEN header END
-                     FROM paging_turns WHERE rowid > ?1 AND rowid <= ?2 ORDER BY rowid LIMIT 32"
-                ).map_err(failure)?;
+                let mut query = db
+                    .prepare_cached(
+                        "SELECT json_extract(header,'$.settledAtMs'), rowid, session_id, header
+                         FROM paging_turns
+                         WHERE json_valid(header)
+                           AND json_extract(header,'$.modelProvider.preview') IN ('Antigravity','OpenCode')
+                           AND json_extract(header,'$.settledAtMs') >= ?1
+                           AND json_extract(header,'$.settledAtMs') < ?2
+                           AND (json_extract(header,'$.settledAtMs'), rowid) > (?1, ?3)
+                           AND rowid <= ?4
+                         ORDER BY json_extract(header,'$.settledAtMs'), rowid
+                         LIMIT 32",
+                    )
+                    .map_err(failure)?;
                 query
-                    .query_map([cursor, last], |row| {
-                        Ok((
-                            row.get::<_, i64>(0)?,
-                            row.get::<_, String>(1)?,
-                            row.get::<_, Option<String>>(2)?,
-                        ))
-                    })
+                    .query_map(
+                        rusqlite::params![&cursor_at, window.until_ms, cursor_rowid, last],
+                        |row| {
+                            Ok((
+                                row.get::<_, rusqlite::types::Value>(0)?,
+                                row.get::<_, i64>(1)?,
+                                row.get::<_, String>(2)?,
+                                row.get::<_, String>(3)?,
+                            ))
+                        },
+                    )
                     .map_err(failure)?
                     .collect::<rusqlite::Result<Vec<_>>>()
                     .map_err(failure)?
             };
-            if page.is_empty() {
-                break;
-            }
-            for (rowid, session, header) in page {
-                cursor = rowid;
-                let Some(header) = header else { continue };
+            let done = page.len() < 32;
+            for (settled_at, rowid, session, header) in page {
+                cursor_at = settled_at;
+                cursor_rowid = rowid;
                 let mut header: serde_json::Value = serde_json::from_str(&header)
                     .map_err(|_| "Could not read a saved Turn header.")?;
                 let Some(at) = header["settledAtMs"]
@@ -546,6 +559,9 @@ impl Engine {
                     Some(record) => prompts.records.push(record),
                     None => prompts.skipped = prompts.skipped.saturating_add(1),
                 }
+            }
+            if done {
+                break;
             }
         }
         Ok(reports

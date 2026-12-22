@@ -22,7 +22,7 @@ function selectedPassage(): Passage | undefined {
     text,
     host,
     left: Math.max(8, Math.min(innerWidth - 104, rect.left)),
-    top: rect.top < 44 ? rect.bottom + 4 : rect.top - 36
+    top: Math.max(8, Math.min(innerHeight - 40, rect.top < 44 ? rect.bottom + 4 : rect.top - 36))
   }
 }
 
@@ -33,12 +33,10 @@ export function ReplyQuote({ append }: { append(text: string): void }) {
     const select = (event: Event) => {
       if (event.target instanceof Node && button.current?.contains(event.target)) return
       const target = event.target
-      if (target instanceof Element && target.closest('input, textarea, button, [role="dialog"], [contenteditable]'))
+      if (target instanceof Element && target.closest('input, textarea, [role="dialog"], [contenteditable]'))
         return
-      const current = selectedPassage()
-      if (current && (target === document.body || (target instanceof Node && current.host.contains(target))))
-        setPassage(current)
-      else if (button.current) setPassage(undefined)
+      // The release target can be a file link or padding. Only the range defines the passage.
+      setPassage(selectedPassage())
     }
     const release = (event: KeyboardEvent) => {
       if (event.key === 'Shift' || (event.shiftKey && event.key.startsWith('Arrow'))) select(event)
