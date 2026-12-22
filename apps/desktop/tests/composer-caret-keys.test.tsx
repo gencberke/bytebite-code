@@ -61,6 +61,7 @@ test('⌘↑ and ⌘↓ move the caret in a written draft and change the Session
               draft={draft}
               turn="idle"
               sendMode="send"
+              interrupted
               previousMessage="Run the tests again"
               onDraftChange={(value) => drafts.push(value)}
               onSend={() => {}}
@@ -69,7 +70,7 @@ test('⌘↑ and ⌘↓ move the caret in a written draft and change the Session
           </TooltipProvider>
         )
       )
-    const press = (key: 'ArrowUp' | 'ArrowDown', modified = true) => {
+    const press = (key: 'ArrowUp' | 'ArrowDown' | 'Tab', modified = true) => {
       const event = new window.KeyboardEvent('keydown', {
         key,
         bubbles: true,
@@ -91,7 +92,20 @@ test('⌘↑ and ⌘↓ move the caret in a written draft and change the Session
       press('ArrowUp', false)
       assert.deepEqual(drafts, [], 'a written draft is never replaced')
 
+      const field = container.querySelector('textarea')!
+      field.setSelectionRange(11, 11)
+      assert.equal(press('Tab', false).defaultPrevented, true)
+      assert.equal(drafts.pop(), 'First line\n    second line')
+      await render('First line\n    second line')
+      assert.equal(field.selectionStart, 15)
+      assert.equal(press('Tab').defaultPrevented, false)
       await render('')
+      const edit = [...container.querySelectorAll('button')].find((button) =>
+        button.textContent?.includes('Edit stopped message')
+      )
+      assert.ok(edit)
+      edit.click()
+      assert.equal(drafts.pop(), 'Run the tests again')
       press('ArrowUp')
       press('ArrowDown')
       assert.deepEqual(moves, ['previous', 'next'], 'an empty draft leaves them to the Session list')
