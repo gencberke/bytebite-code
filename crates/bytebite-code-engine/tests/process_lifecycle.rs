@@ -418,14 +418,63 @@ async fn sqlite_failure_rolls_back_message_receipt_event_and_start_intent() {
     h.engine.shutdown().await;
 }
 
+fn hold_history_read(h: &Harness) -> rusqlite::Connection {
+    let db = rusqlite::Connection::open_with_flags(
+        h.folder.path().join("store/history.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    db.execute_batch("BEGIN; SELECT sequence FROM metadata")
+        .unwrap();
+    db
+}
+
+#[tokio::test]
+async fn persistent_history_reader_refuses_the_command_without_starting_work() {
+    let h = Harness::new("success", |_| {});
+    let reader = hold_history_read(&h);
+    let start = std::time::Instant::now();
+    let receipt = h.submit("blocked-by-reader");
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(!receipt.accepted);
+    reader.execute_batch("ROLLBACK").unwrap();
+    let error = h.engine.snapshot().storage.unwrap().error.unwrap();
+    assert!(error.contains("database is locked"), "{error}");
+    let rows: (u32, u32) = reader
+        .query_row(
+            "SELECT (SELECT count(*) FROM sessions), (SELECT count(*) FROM receipts WHERE command_id='blocked-by-reader')",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(rows, (0, 0));
+    h.engine.shutdown().await;
+    assert!(!h.folder.path().join("peer.jsonl").exists());
+}
+
 #[tokio::test]
 async fn recorded_duplicate_receipt_survives_restart_without_starting_again() {
     let h = Harness::new("success", |_| {});
     let receipt = h.submit("durable-duplicate");
     assert!(receipt.accepted);
     h.partial().await;
+    // An external inspection can overlap the provider's completion and last
+    // longer than the normal 250 ms read timeout.
+    let reader = hold_history_read(&h);
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(600));
+        reader.execute_batch("ROLLBACK").unwrap();
+    });
     h.release("continue");
-    let completed = h.terminal().await;
+    let completed = h
+        .wait(|s| {
+            s.storage.as_ref().unwrap().error.is_some()
+                || !s.sessions[0].turns[0].status.is_active()
+        })
+        .await;
+    release.join().unwrap();
+    assert_eq!(completed.storage.as_ref().unwrap().error, None);
+    assert_eq!(completed.sessions[0].turns[0].status, TurnStatus::Completed);
     h.engine.shutdown().await;
     let Harness { engine, folder } = h;
     drop(engine);

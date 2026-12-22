@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
 import { backup, DatabaseSync } from 'node:sqlite'
+import { setTimeout as delay } from 'node:timers/promises'
 import { CodexApp, until, jsonLines, alive, waitForPopoverControl } from './codex-app.mjs'
 import { inspectHistoryStore } from './history-store-inspection.mjs'
 
@@ -263,8 +264,17 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     await app.approval()
     await app.choose('Run once')
     await until(async () => await app.browser.$('[data-response-submitted="true"]').isExisting(), 'submitted approval')
-    await app.gate('resolution')
+    // A diagnostic reader overlaps the approval result on the running store.
+    const reader = new DatabaseSync(database(app), { readOnly: true })
+    try {
+      reader.exec('BEGIN; SELECT sequence FROM metadata')
+      await app.gate('resolution')
+      await delay(600)
+    } finally {
+      reader.close()
+    }
     await app.terminal('completed')
+    assert.equal(await app.browser.$('[data-slot="storage-error"]').isExisting(), false)
     const identity = await app.identity()
     const text = await app.text()
     const receipt = await app.browser.$('[data-slot="request-receipt"]').getText()

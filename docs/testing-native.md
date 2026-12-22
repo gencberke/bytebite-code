@@ -577,7 +577,9 @@ selector exists only in acceptance builds. The normal host resolves its own
 application-local directory. C6 and C6-menu retain runtime-cleanup assertions and
 expect restored interrupted history rather than an empty relaunch.
 
-H1 checks the private provider log after Quit for one prompt write and
+H1 holds a read-only SQLite transaction for 600 ms across the scripted
+approval resolution and checks that the Turn finishes with saving available.
+It checks the private provider log after Quit for one prompt write and
 a terminal result without message content, paths or Session and Turn IDs.
 It checks Session search and Find against the same saved reply before
 selection, then opens it in the palette and checks highlight, focus, wrapping,

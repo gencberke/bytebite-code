@@ -110,6 +110,20 @@ impl From<String> for CommitError {
 }
 
 const CURRENT_SCHEMA: u32 = 16;
+const READ_WAIT: Duration = Duration::from_millis(250);
+const WRITE_WAIT: Duration = Duration::from_secs(2);
+
+// In DELETE mode an external reader can block a write even at COMMIT.
+// Let SQLite wait in place, without replaying a transition or its effects.
+// The engine lock gives this operation sole use of the connection.
+struct WriteWait<'a>(&'a Connection);
+
+impl Drop for WriteWait<'_> {
+    fn drop(&mut self) {
+        // A timeout reset must never turn a successful commit into a refusal.
+        let _ = self.0.busy_timeout(READ_WAIT);
+    }
+}
 
 /// A Session's own completed user and assistant messages, the Items an
 /// agent's `read_session` pages through (GEN-300). A query must repeat this
@@ -332,7 +346,7 @@ impl HistoryStore {
         temporary_attachments_dir: bool,
     ) -> Result<Self, String> {
         connection
-            .busy_timeout(Duration::from_millis(250))
+            .busy_timeout(READ_WAIT)
             .map_err(|e| e.to_string())?;
         let version: u32 = connection
             .pragma_query_value(None, "user_version", |r| r.get(0))
@@ -706,6 +720,12 @@ impl HistoryStore {
                 CommitError::Write(error) | CommitError::Projection(error) => error,
             })
     }
+    fn write_wait(&self) -> Result<WriteWait<'_>, String> {
+        self.connection
+            .busy_timeout(WRITE_WAIT)
+            .map_err(|e| e.to_string())?;
+        Ok(WriteWait(&self.connection))
+    }
     pub(super) fn commit_with<T>(
         &self,
         sequence: u32,
@@ -716,6 +736,7 @@ impl HistoryStore {
     ) -> Result<T, CommitError> {
         #[cfg(feature = "measure")]
         let _timer = super::measurement::CommitTimer::start();
+        let _wait = self.write_wait()?;
         // The engine lock serializes access to this connection. Keep the candidate
         // rows visible to the projection reads until every event is prepared.
         let tx = self
@@ -899,6 +920,7 @@ impl HistoryStore {
         Ok(settings)
     }
     pub fn store_runtime(&mut self, id: &str, token: &str, instance: &str) -> Result<(), String> {
+        let _wait = self.write_wait()?;
         let changed = self.connection.execute("INSERT INTO owned_runtimes (id,token,provider_instance) VALUES (?1,?2,?3) ON CONFLICT(id) DO UPDATE SET token=excluded.token WHERE provider_instance=excluded.provider_instance", params![id, token, instance]).map_err(|e| e.to_string())?;
         if changed == 0 {
             return Err("Owned runtime belongs to another provider instance".into());
@@ -906,6 +928,7 @@ impl HistoryStore {
         Ok(())
     }
     pub fn remove_runtime(&mut self, id: &str, instance: &str) -> Result<(), String> {
+        let _wait = self.write_wait()?;
         let changed = self
             .connection
             .execute(

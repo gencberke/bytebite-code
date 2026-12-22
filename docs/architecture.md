@@ -220,7 +220,10 @@ work, not completed by this assembly.
 
 The host still supplies the application-local store; test overrides exist only
 in acceptance builds. rusqlite 0.41.1, bundled SQLite, single-owner inode lock,
-DELETE journaling, FULL synchronous writes and the 250 ms busy timeout remain.
+DELETE journaling and FULL synchronous writes remain. SQLite normally waits
+up to 250 ms on contention. Live history transitions and owned-runtime writes
+use a two-second busy timeout while holding the engine lock. This lets a
+short diagnostic read finish before COMMIT without replaying provider work.
 Migration failure/newer or corrupt stores preserve existing data and expose an
 error. These are process-crash guarantees, not a new hardware power-loss claim.
 A2 exercised disposable stores; the owner's store/workspaces were not used.
