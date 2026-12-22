@@ -151,3 +151,12 @@ test('a failed Stop can be retried and a late answer cannot send to a removed or
     assert.equal(flow.view.read().busy, undefined)
   }
 })
+
+test('Dashboard remembers effort across reload and returns to the catalog default on model change', () => {
+  const { flow, reload } = setup()
+  flow.setEffort('high')
+  const restored = reload()
+  assert.equal(restored.view.read().effort, 'high')
+  restored.update({ model: 'other' })
+  assert.equal(reload().view.read().effort, undefined)
+})

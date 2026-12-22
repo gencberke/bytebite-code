@@ -11,6 +11,7 @@ const actions: DashboardActions = {
   retry: noop,
   retryUsage: noop,
   update: noop,
+  setEffort: noop,
   ask: noop,
   clear: noop,
   undo: noop,
@@ -57,7 +58,26 @@ const view: DashboardView = {
   usage: providerUsage,
   history: { ...sampleHistory, buckets: sampleHistory.buckets.slice(-7) },
   model: 'sonnet',
-  models: [{ id: 'sonnet', label: 'Claude Code · Sonnet' }],
+  effort: 'medium',
+  catalogs: [
+    {
+      id: 'claude',
+      provider: { name: 'Claude', mark: 'claude' },
+      models: [
+        {
+          id: 'sonnet',
+          choiceId: 'sonnet',
+          label: 'Sonnet 5.5',
+          defaultEffort: 'medium',
+          effortLevels: [
+            { id: 'low', label: 'Low' },
+            { id: 'medium', label: 'Medium' },
+            { id: 'high', label: 'High' }
+          ]
+        }
+      ]
+    }
+  ],
   prompt: '',
   draft: '',
   target: '',

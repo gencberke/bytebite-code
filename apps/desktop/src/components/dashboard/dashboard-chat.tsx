@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { ModelOptionsPicker } from '@/components/composer/model-options-picker'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { Input } from '@/components/ui/input'
@@ -6,6 +7,36 @@ import { NativeSelect } from '@/components/ui/native-select'
 import { ArrowUpIcon, NotepadIcon, StopIcon, XIcon } from '@/components/ui/icons'
 import type { DashboardView, DashboardActions } from './dashboard-view'
 type Props = { view: DashboardView; actions: DashboardActions }
+
+function DashboardModelPicker({ view, actions }: Props) {
+  // Browsing the rail must not change the account used by scheduled recaps.
+  const [preview, setPreview] = useState<string>()
+  const selected = view.catalogs.find((c) => c.models.some((m) => m.choiceId === view.model))
+  const catalog = view.catalogs.find((c) => c.id === preview) ?? selected ?? view.catalogs[0]
+  if (!catalog) return <span className="px-2 text-xs">No supported model</span>
+  const model = catalog.models.find((m) => m.choiceId === view.model)
+  return (
+    <ModelOptionsPicker
+      align="start"
+      provider={catalog.provider}
+      harness={{ instances: view.catalogs, instanceId: catalog.id, onChange: setPreview }}
+      models={catalog.models}
+      modelId={model?.id ?? ''}
+      effort={model && view.effort ? { valueId: view.effort, defaultId: model.defaultEffort } : undefined}
+      options={[]}
+      disabledReason={view.busy}
+      onClose={() => setPreview(undefined)}
+      onClear={view.model ? () => actions.update({ model: '' }) : undefined}
+      onModelChange={(id) => {
+        const choice = catalog.models.find((m) => m.id === id)
+        if (choice) actions.update({ model: choice.choiceId })
+      }}
+      onEffortChange={actions.setEffort}
+      onFastChange={() => {}}
+      onOptionChange={() => {}}
+    />
+  )
+}
 
 export function DashboardChat({ view, actions }: Props) {
   const [note, setNote] = useState<string>()
@@ -182,20 +213,7 @@ export function DashboardChat({ view, actions }: Props) {
                 </div>
               )}
               <div className="flex flex-wrap items-center gap-1 text-muted-foreground">
-                <NativeSelect
-                  className="max-w-52"
-                  aria-label="Dashboard model"
-                  value={view.model}
-                  disabled={busy}
-                  onChange={(e) => actions.update({ model: e.target.value })}
-                >
-                  <option value="">{view.models.length ? 'Choose model' : 'No supported model'}</option>
-                  {view.models.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label}
-                    </option>
-                  ))}
-                </NativeSelect>
+                <DashboardModelPicker view={view} actions={actions} />
                 {!view.target && (
                   <Button
                     size="sm"

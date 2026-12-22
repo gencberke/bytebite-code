@@ -1544,9 +1544,30 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         }
         await open()
         assert.equal((await calls()).length, 0)
-        await change('Dashboard model', JSON.stringify(['default', 'alternate']))
+        const picker = () => browser.$('[data-slot="dashboard"] [data-model-picker]')
+        await picker().waitForDisplayed()
+        await picker().click()
+        const search = await showModelList(browser)
+        await shot(app, 'dashboard-model-list', { keepFocus: true })
+        await search.setValue('Alternate')
+        await browser.$('[role="option"]*=Alternate').click()
+        const effort = browser.$('[role="slider"][aria-label="Effort"]')
+        await effort.waitForDisplayed()
+        await effort.click()
+        await browser.keys('End')
+        await until(async () => (await effort.getAttribute('aria-valuetext')) === 'High', 'Dashboard effort changed')
+        await shot(app, 'dashboard-model-effort', { keepFocus: true })
+        await browser.keys('Escape')
+        await until(
+          async () => (await picker().getAttribute('title')) === 'Alternate · High',
+          'Dashboard selection shown'
+        )
+        assert.equal((await calls()).length, 0)
         await browser.$('button[aria-label="Refresh recap"]').click()
         await browser.$('button=What needs approval?').waitForDisplayed({ timeout: 30000 })
+        const args = (await calls())[0].value.arguments
+        assert.equal(args[args.indexOf('--model') + 1], 'alternate')
+        assert.ok(args.includes('model_reasoning_effort="high"'))
         await browser.$('button[aria-label="Next projects"]').click()
         await until(() => browser.$('button[aria-label="Previous projects"]').isEnabled(), 'carousel moves')
         await browser.$('button[aria-label="Previous projects"]').click()
@@ -1573,6 +1594,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         await ready(app)
         await open()
         assert.ok(await log().isDisplayed())
+        assert.equal(await picker().getAttribute('title'), 'Alternate · High')
         await browser.$('button=Clear chat').click()
         assert.equal(await log().isExisting(), false)
         await browser.$('button*=Notes').click()
@@ -1625,6 +1647,14 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           })
         )
         await viewport(browser, VIEWPORT.width, VIEWPORT.height)
+        await picker().click()
+        await showModelList(browser)
+        await browser.$('button=Clear model').click()
+        await until(
+          async () => !(await browser.$('button[aria-label="Refresh recap"]').isEnabled()),
+          'cleared model stops refresh'
+        )
+        assert.equal((await calls()).length, 3)
         await captureFixtures(app, 'dashboard')
         assert.deepEqual(app.result.missingPairs ?? [], [])
       },

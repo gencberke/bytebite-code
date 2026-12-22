@@ -21,6 +21,10 @@ type ModelOptionsPickerProps = {
    */
   harness?: HarnessChoice
   projectDefault?: ReactNode
+  /** A surface with no mandatory model can return to an unconfigured choice. */
+  onClear?: () => void
+  /** End a temporary provider preview when the popover closes. */
+  onClose?: () => void
   /** Names the provider instance when the user has more than one, e.g. two accounts. */
   instanceName?: string
   models: ModelView[]
@@ -51,6 +55,8 @@ export function ModelOptionsPicker({
   provider,
   harness,
   projectDefault,
+  onClear,
+  onClose,
   instanceName,
   models,
   modelId,
@@ -112,7 +118,10 @@ export function ModelOptionsPicker({
       }
     }
     if (hasSettings(candidate)) setStep('effort')
-    else setOpen(false)
+    else {
+      setOpen(false)
+      onClose?.()
+    }
   }
 
   return (
@@ -120,6 +129,7 @@ export function ModelOptionsPicker({
       open={open}
       onOpenChange={(next) => {
         setOpen(next)
+        if (!next) onClose?.()
         if (next) {
           setRequestedModel(undefined)
           setStep(model && hasSettings(model) ? 'effort' : 'models')
@@ -220,6 +230,20 @@ export function ModelOptionsPicker({
             </Command>
           )}
           {!unavailable && !changingModel ? projectDefault : null}
+          {onClear && !changingModel && !disabledReason && step === 'models' && (
+            <Button
+              size="xs"
+              variant="ghost"
+              className="m-1 self-start text-muted-foreground"
+              onClick={() => {
+                onClear()
+                setOpen(false)
+                onClose?.()
+              }}
+            >
+              Clear model
+            </Button>
+          )}
           {harness && !harness.onChange && step === 'models' ? <HarnessLockedNote /> : null}
         </div>
       </PopoverContent>

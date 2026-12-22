@@ -78,7 +78,10 @@ Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberk
   below the cards. Clear chat resets it and leaves the recaps and notes intact.
   Offer a brief undo. Notes shows its count, supports adding and deleting notes
   and can save a reply. Show which notes informed an answer.
-- Choose a model beside Notes. Use @ Session for a draft or one direct send
+- Use the composer model picker beside @ Session and Notes. Browse ready
+  accounts, search models and adjust reasoning effort. Dashboard keeps its
+  selection separate from the Session composer. Clear model removes the choice.
+- Use @ Session for a draft or one direct send
   to a chosen Session. General settings controls [automatic recap](../specs/dashboard.md).
 - Below, Sessions on the left defaults to All, newest activity first. Keep
   Needs you, To review, Working and Done with counts. Usage on the right shows

@@ -13,6 +13,7 @@ type Delivery = Extract<Command, { kind: 'queueMessage' | 'sendMessage' }>
 type Recap = { text: string; revision: string }
 type Saved = {
   model: string
+  effort?: string
   interval: number
   notes: string[]
   lastAttempt: number
@@ -42,6 +43,7 @@ function restore(key: string): Saved {
     if (
       s &&
       typeof s.model === 'string' &&
+      (s.effort === undefined || typeof s.effort === 'string') &&
       recapMinutes.includes(s.interval) &&
       Number.isFinite(s.lastAttempt) &&
       Array.isArray(s.notes) &&
@@ -97,11 +99,14 @@ export class DashboardFlow {
     this.view.publish({ ...this.view.read(), ...change })
   }
   private save(change: Partial<Saved>) {
-    const { model, interval, notes, recaps, suggestions, lastAttempt, attempted } = { ...this.view.read(), ...change }
+    const { model, effort, interval, notes, recaps, suggestions, lastAttempt, attempted } = {
+      ...this.view.read(),
+      ...change
+    }
     try {
       window.localStorage.setItem(
         this.key,
-        JSON.stringify({ model, interval, notes, recaps, suggestions, lastAttempt, attempted })
+        JSON.stringify({ model, effort, interval, notes, recaps, suggestions, lastAttempt, attempted })
       )
       this.patch({ ...change, storageError: undefined })
       return true
@@ -117,10 +122,20 @@ export class DashboardFlow {
     if (this.view.read().busy) return
     if (change.model !== undefined) {
       if (change.model !== this.view.read().model)
-        this.save({ model: change.model, attempted: {}, recaps: {}, suggestions: [], lastAttempt: Date.now() })
+        this.save({
+          model: change.model,
+          effort: undefined,
+          attempted: {},
+          recaps: {},
+          suggestions: [],
+          lastAttempt: Date.now()
+        })
       return
     }
     this.patch({ ...change, ...(change.target !== undefined ? { draft: '' } : {}), error: undefined })
+  }
+  setEffort = (effort: string) => {
+    if (!this.view.read().busy && this.view.read().model) this.save({ effort })
   }
   private offer(label: string, action: () => void) {
     clearTimeout(this.undoTimer)

@@ -1,3 +1,5 @@
+import type { ModelView } from '@/components/composer/composer-view'
+import type { ProviderInstanceView } from '@/components/new-session/new-session-view'
 import type { SessionState } from '@/components/session-list/session-list-view'
 import type { UsageView } from '@/components/usage/usage-limits-view'
 import type { UsageHistoryView } from '@/components/usage/usage-page-view'
@@ -28,8 +30,9 @@ export type DashboardView = {
   usage: UsageView
   history?: UsageHistoryView
   usageError?: string
-  models: { id: string; label: string }[]
+  catalogs: (ProviderInstanceView & { models: (ModelView & { choiceId: string; defaultEffort: string })[] })[]
   model: string
+  effort?: string
   notes: string[]
   suggestions: string[]
   turns: { question: string; answer: string; notes?: string[] }[]
@@ -47,6 +50,7 @@ export type DashboardActions = {
   refresh: () => void
   retry: () => void
   retryUsage: () => void
+  setEffort: (effort: string) => void
   update: (change: Partial<Pick<DashboardView, 'prompt' | 'target' | 'draft' | 'model'>>) => void
   ask: (question: string) => void
   clear: () => void

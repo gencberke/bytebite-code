@@ -4,6 +4,8 @@ import { dashboardFor, revision, type SummaryInput } from '@/app/dashboard'
 import type { SessionController } from '@/app/session-controller'
 import type { DashboardSource } from '@/app-source/dashboard-source'
 import type { ProviderState } from '@/app-source/provider-source'
+import { effortLabel } from '@/components/composer/effort-wording'
+import { providerMark } from './provider-mapping'
 import { Dashboard } from '@/components/dashboard/dashboard'
 import { DashboardSettings } from '@/components/dashboard/dashboard-settings'
 import type { DashboardRow, DashboardView } from '@/components/dashboard/dashboard-view'
@@ -77,26 +79,43 @@ export function DashboardScreen({
     return { rows, projects: [...groups.values()] }
   }, [sidebar, background, now])
   const recent = useMemo(() => projects.filter((p) => p.sessions[0]!.time >= now - 7 * 86400000), [projects, now])
-  const models = useMemo(
+  const catalogs = useMemo(
     () =>
-      providers?.instances.flatMap((instance) => {
-        if (
-          !['Claude', 'Codex'].includes(instance.provider) ||
-          instance.status !== 'ready' ||
-          instance.catalogStale ||
-          instance.titleUnavailableReason
+      providers?.instances
+        .filter(
+          (instance) =>
+            ['Claude', 'Codex'].includes(instance.provider) &&
+            instance.status === 'ready' &&
+            !instance.catalogStale &&
+            !instance.titleUnavailableReason &&
+            instance.models.length
         )
-          return []
-        return instance.models.map((m) => ({
-          id: JSON.stringify([instance.id, m.id]),
-          label: instance.name + ' · ' + m.label,
-          selection: { providerInstance: instance.id, model: m.id, effort: m.defaultEffort }
-        }))
-      }) ?? [],
+        .map((instance) => ({
+          id: instance.id,
+          name: instance.name,
+          provider: providerMark(instance.provider),
+          models: instance.models.map((m) => ({
+            id: m.id,
+            label: m.label,
+            choiceId: JSON.stringify([instance.id, m.id]),
+            defaultEffort: m.defaultEffort,
+            effortLevels: m.efforts.map((id) => ({ id, label: effortLabel(id) }))
+          }))
+        })) ?? [],
     [providers]
   )
-  const model = models.find((m) => m.id === state.model)
-  useDashboardRefresh(controller, flow, state, model?.selection, recent, covered)
+  const selection = useMemo(() => {
+    for (const catalog of catalogs) {
+      const model = catalog.models.find((m) => m.choiceId === state.model)
+      if (model)
+        return {
+          providerInstance: catalog.id,
+          model: model.id,
+          effort: model.effortLevels.find((level) => level.id === state.effort)?.id ?? model.defaultEffort
+        }
+    }
+  }, [catalogs, state.model, state.effort])
+  useDashboardRefresh(controller, flow, state, selection, recent, covered)
   const cards = recent.map((p) => {
     const first = p.sessions[0]!
     const cached = state.recaps[p.projectId]
@@ -116,8 +135,9 @@ export function DashboardScreen({
     rows,
     cards,
     history,
-    models,
-    model: model?.id ?? '',
+    catalogs,
+    model: selection ? state.model : '',
+    effort: selection?.effort,
     error: state.storageError ?? state.error,
     usage: usageView(providers?.usageLimits ?? [], providers?.instances ?? [], now),
     date: new Date(now).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })
@@ -127,12 +147,13 @@ export function DashboardScreen({
       view={view}
       actions={{
         open: onSelect,
-        refresh: () => model && void flow.refresh(model.selection, recent),
+        refresh: () => selection && void flow.refresh(selection, recent),
         retry: flow.retry,
         retryUsage: flow.usage,
         update: flow.update,
-        ask: (q) => model && void flow.ask(model.selection, q, projects),
-        write: (direct) => model && void flow.write(model.selection, direct),
+        setEffort: flow.setEffort,
+        ask: (q) => selection && void flow.ask(selection, q, projects),
+        write: (direct) => selection && void flow.write(selection, direct),
         send: flow.send,
         cancel: flow.cancel,
         clear: flow.clear,
