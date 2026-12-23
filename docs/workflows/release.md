@@ -64,6 +64,12 @@ for the offline lock refresh). Review changes and target gaps since each
 2. [Run the workflow](#prepare-a-draft-with-github-actions). The workflow derives
    the channel from the version (`-beta.N` → Beta, `X.Y.Z` → Stable) and builds
    both Apple silicon and Windows x64 into a draft.
+   Full checks are the default. When the owner requests targeted verification
+   after local testing, dispatch with `-f candidate=<full-main-sha> -F focused=true`.
+   Record local coverage and omissions. The focused jobs check platform boundaries,
+   the Windows worktree cancellation regression, desktop updates and applicable
+   Mac relaunch and preview tests. Both package launches and signed download
+   verification still run. Wait for all selected jobs before publishing.
 3. [Verify each package](#verify-each-package) against the same commit.
    **Stop here** when preparing a preview for review.
 4. [Publish the reviewed draft](#publish-and-record) only with owner approval.

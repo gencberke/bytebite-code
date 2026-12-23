@@ -1651,8 +1651,15 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         assert.equal(await browser.$('button=Focus').getAttribute('aria-pressed'), 'true')
         assert.equal(await input().getValue(), 'Keep this question')
         assert.ok(!(await browser.$('section[aria-label="Sessions"]').isDisplayed()))
-        await browser.$('button*=Continue reading').waitForDisplayed()
+        // Fonts can fit the entire recap in WebView2. Keep the comparison at the
+        // design size and exercise the overflow controls in a narrower window.
         await shot(app, 'dashboard-focus')
+        const fits = await browser.execute(() => {
+          const reader = document.querySelector('[data-slot="dashboard"] article p')
+          return reader.scrollHeight <= reader.clientHeight + 1
+        })
+        if (fits) await viewport(browser, 900, VIEWPORT.height)
+        await browser.$('button*=Continue reading').waitForDisplayed()
         await browser.$('button*=Continue reading').click()
         await browser.$('button*=Back to top').waitForDisplayed()
         assert.ok(
@@ -1671,6 +1678,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         await shot(app, 'dashboard-reading-end')
         await browser.$('button*=Back to top').click()
         await browser.$('button*=Continue reading').waitForDisplayed()
+        if (fits) await viewport(browser, VIEWPORT.width, VIEWPORT.height)
         await browser.$('button=Balanced').click()
         assert.equal(await input().getValue(), 'Keep this question')
         await input().clearValue()

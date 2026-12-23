@@ -300,7 +300,7 @@ async function exerciseWorkspaceFiles(app, capture) {
   await search.waitForDisplayed()
   assert.doesNotMatch(await reopened.getText(), /Recent files|notes\.md|Open|0 done/)
   await capture('workspace-files-new-tab')
-  await search.setValue('notes.md')
+  await search.setValue(windows ? 'docs\\notes.md' : 'notes.md')
   await until(async () => (await reopened.$$('span[title]')).length === 1, 'filter recent and loaded paths')
   await browser.keys('Enter')
   await displayedFile(browser, 'docs/notes.md')

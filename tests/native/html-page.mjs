@@ -73,6 +73,29 @@ void (async () => {
 
 export async function htmlPage(app, shot) {
   const { browser, control } = app
+  if (process.platform === 'win32') {
+    // WebView2 has no page preview capability. A linked page remains a normal file.
+    const path = 'out/my page.html'
+    await writeFile(
+      join(control, 'measure-stream.json'),
+      JSON.stringify({ reply: '[Working page](out/my%20page.html)', fragments: 2, perTick: 2, intervalMs: 48 })
+    )
+    await app.setup()
+    await mkdir(join(app.workspace, 'out'), { recursive: true })
+    await writeFile(join(app.workspace, path), '<h1>Layouts</h1>')
+    await app.send('Show the layouts as a page.')
+    await app.gate('continue')
+    await until(async () => (await app.state()) === 'completed', 'reply settled')
+    const link = browser.$('button[aria-label="Open out/my page.html in the side panel"]')
+    await link.waitForDisplayed()
+    assert.equal(await browser.$('iframe').isExisting(), false)
+    await link.click()
+    await browser.$('[data-slot="file-viewer"] [title="out/my page.html"]').waitForDisplayed()
+    assert.equal(await browser.$('iframe').isExisting(), false)
+    await shot(app, 'html-file-in-panel')
+    app.result.assertions.push('Windows opens linked HTML as a workspace file with no embedded page.')
+    return
+  }
   const visits = []
   const server = createServer((request, response) => {
     visits.push(request.url)

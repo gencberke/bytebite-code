@@ -6,6 +6,10 @@ on:
         description: Expected main commit (optional for manual runs)
         type: string
         required: false
+      focused:
+        description: Run focused checks after local acceptance (requires candidate SHA)
+        type: boolean
+        default: false
 
 permissions: {}
 concurrency:
@@ -31,8 +35,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE: ${{ inputs.candidate }}
+          FOCUSED: ${{ inputs.focused }}
         run: |
           set -euo pipefail
+          test "$FOCUSED" != true || test -n "$CANDIDATE"
           test -z "$CANDIDATE" || test "$CANDIDATE" = "$GITHUB_SHA"
           version=$(jq -r .version apps/desktop/package.json)
           tauri_version=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)
@@ -87,6 +93,7 @@ jobs:
       - run: npm install --global pnpm@12.18.0
       - run: pnpm install --frozen-lockfile
       - run: pnpm check --quick --all --dry-run
+        if: ${{ !inputs.focused }}
       - name: Keep preinstalled Git LFS filters out of disposable test repositories
         if: runner.os == 'macOS'
         shell: bash
@@ -98,6 +105,7 @@ jobs:
             sudo -n "$(command -v git)" config --system --remove-section filter.lfs
           fi
       - name: Run non-window checks
+        if: ${{ !inputs.focused }}
         shell: bash
         run: |
           if ! pnpm check --quick --all; then
@@ -116,9 +124,15 @@ jobs:
             done
             exit 1
           fi
-          git diff --exit-code
-      - name: Exercise the desktop updater's release selection
-        run: cargo test --locked -p bytebite-code-desktop app_updates::tests -- --test-threads=1
+      - name: Check platform boundaries on the selected candidate
+        if: inputs.focused
+        run: pnpm check:platform-seams
+      - name: Verify Windows cancellation during Git checkout
+        if: inputs.focused && runner.os == 'Windows'
+        run: pnpm test:engine --suite bytebite-code-engine::session_worktrees --test stop_while_git_creates_the_worktree_starts_no_provider_and_leaves_nothing
+      - name: Exercise desktop updates, relaunch and supported page previews
+        run: cargo test --locked -p bytebite-code-desktop -- --test-threads=1 app_updates::tests page_preview::tests
+      - run: git diff --exit-code
 
   package:
     needs: draft
