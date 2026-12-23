@@ -247,7 +247,9 @@ It checks separate Antigravity buckets and the OpenCode Go allowance in
 the popover and all four providers in Settings → Usage. Cost and Tokens
 keep providers without records visible alongside the seeded Codex total.
 Two scripted prompts then add 570 and 620 tokens without changing the
-estimate (GEN-318). Compare the four provider rows with mixedCost and
+estimate (GEN-318). On refresh, seeded SQLite request metadata replaces
+both reports without duplication. An external Session adds 100 tokens and
+$0.25 in reported cost (GEN-360). Compare the four provider rows with mixedCost and
 mixedTokens. The fixture has two active providers, the seeded app has one.
 `--ui-parity --case usage-page` opens Settings → Usage
 over a seeded Codex home (never the machine's own history): Limits shows the

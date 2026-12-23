@@ -18,6 +18,7 @@ mod request;
 mod steering;
 mod subagent;
 mod turn;
+mod usage_history;
 mod usage_limits;
 
 use async_trait::async_trait;
@@ -235,6 +236,12 @@ impl Provider for OpenCodeProvider {
 
     fn caps_quiet_runtimes(&self) -> bool {
         true
+    }
+
+    fn usage_databases(
+        &self,
+    ) -> Option<bytebite_code_provider::usage_history::UsageDatabaseSource> {
+        usage_history::source(self.search.is_some())
     }
 
     fn reads_usage_limits(&self) -> bool {

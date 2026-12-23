@@ -38,6 +38,7 @@ export const DashboardUsage = memo(function DashboardUsage({
   const [metric, setMetric] = useState<UsageMetric>('cost')
   const columns = [...new Set(usage.providers.flatMap((p) => p.windows.map((w) => w.label)))]
   const values = history?.buckets.map((b) => (metric === 'cost' ? b.costUsd : b.tokens)) ?? []
+  const empty = history && history.sessions === 0 && history.tokens.total === 0
   const unpriced = history && history.tokens.total > 0 && history.tokens.total === history.unpricedTokens
   const max = Math.max(0, ...values)
   return (
@@ -136,99 +137,119 @@ export const DashboardUsage = memo(function DashboardUsage({
                 onClick={() => setMetric(m)}
               >
                 <span className="text-title tabular-nums">
-                  {m === 'cost'
-                    ? unpriced
-                      ? unpricedLabel
-                      : formatUsd(history.costUsd)
-                    : formatTokens(history.tokens.total)}
+                  {empty
+                    ? '—'
+                    : m === 'cost'
+                      ? unpriced
+                        ? unpricedLabel
+                        : formatUsd(history.costUsd)
+                      : formatTokens(history.tokens.total)}
                 </span>
                 {m === 'cost' ? 'API estimate' : 'tokens'}
               </Button>
             ))}
             <span className="ml-auto">Last 7 days</span>
           </div>
+          {empty && <p>No complete usage reports in this period.</p>}
+          {history.reportedUsd !== undefined && (
+            <p>
+              {history.reportedUsd > 0
+                ? `${formatUsd(history.reportedUsd)} reported by providers.`
+                : 'Includes free requests.'}
+            </p>
+          )}
           {Boolean(history.sources.length || history.unpricedTokens) && (
             <p>Partial history or missing prices. See Settings → Usage.</p>
           )}
           <div className="flex flex-wrap gap-x-3 gap-y-1 tabular-nums empty:hidden">
-            {history.providers.map(({ provider, costShare, tokenShare }) => {
+            {history.providers.map(({ provider, costShare, tokenShare, tokens, unpricedTokens, reportedUsd }) => {
               const share = metric === 'cost' ? costShare : tokenShare
-              return share > 0 ? (
+              const amount =
+                metric === 'cost' && tokens > 0 && unpricedTokens === tokens
+                  ? `Unpriced · ${formatTokens(tokens)} tokens`
+                  : metric === 'cost' && reportedUsd === 0 && costShare === 0
+                    ? 'Free'
+                    : share > 0
+                      ? formatPercent(share)
+                      : `${formatTokens(tokens)} tokens`
+              return (
                 <span key={provider.name} className="inline-flex items-center gap-1.5">
                   <span className={cn('size-2 rounded-xs', seriesInk(provider))} />
-                  {provider.name} {formatPercent(share)}
+                  {provider.name} {amount}
                 </span>
-              ) : null
-            })}
-          </div>
-          <div
-            className="flex min-h-20 max-h-56 flex-1 items-stretch gap-2"
-            role="region"
-            aria-label={metric === 'cost' ? 'Daily API estimates' : 'Daily tokens'}
-          >
-            {history.buckets.map((bucket, i) => {
-              const value = values[i] ?? 0
-              const amount =
-                metric === 'cost' &&
-                bucket.tokens > 0 &&
-                !bucket.tokensByProvider.some(
-                  (tokens, index) => tokens > 0 && bucket.costByProvider[index] !== undefined
-                )
-                  ? unpricedLabel
-                  : formatMetric(metric, value)
-              const label = bucketLabel(bucket.startMs, history.bucketSize)
-              const today = new Date(bucket.startMs).toDateString() === new Date().toDateString()
-              const shares = history.providers.flatMap(({ provider }, index) => {
-                if (!bucket.tokensByProvider[index]) return []
-                const part = metric === 'cost' ? bucket.costByProvider[index] : bucket.tokensByProvider[index]
-                return [{ provider, part }]
-              })
-              const details = [
-                label + ' · ' + amount,
-                ...shares.map(
-                  ({ provider, part }) =>
-                    provider.name +
-                    ' · ' +
-                    (part === undefined ? unpricedLabel : formatMetric(metric, part)) +
-                    (part !== undefined && value > 0 ? ' · ' + formatPercent(part / value) : '')
-                )
-              ].join('\n')
-              return (
-                <Tooltip key={bucket.startMs}>
-                  <TooltipTrigger asChild>
-                    <div
-                      role="img"
-                      tabIndex={0}
-                      aria-label={details}
-                      className="flex min-w-0 flex-1 flex-col gap-1 rounded-xs text-center focus-ring-inset"
-                    >
-                      <span className="relative min-h-12 flex-1">
-                        <span
-                          className="absolute inset-x-0 bottom-0 flex flex-col-reverse overflow-hidden rounded-t-xs"
-                          style={{ height: (max ? (100 * value) / max : 0) + '%' }}
-                        >
-                          {value > 0 &&
-                            shares.map(({ provider, part }) =>
-                              part !== undefined && part > 0 ? (
-                                <span
-                                  key={provider.name}
-                                  className={seriesInk(provider)}
-                                  style={{ height: (100 * part) / value + '%' }}
-                                />
-                              ) : null
-                            )}
-                        </span>
-                      </span>
-                      <span className={cn(today && 'font-medium text-foreground')}>
-                        {today ? 'Today' : new Date(bucket.startMs).getDate()}
-                      </span>
-                    </div>
-                  </TooltipTrigger>
-                  <TooltipContent className="whitespace-pre-line">{details}</TooltipContent>
-                </Tooltip>
               )
             })}
           </div>
+          {!empty && !(metric === 'cost' && unpriced) && (
+            <div
+              className="flex min-h-20 max-h-56 flex-1 items-stretch gap-2"
+              role="region"
+              aria-label={metric === 'cost' ? 'Daily API estimates' : 'Daily tokens'}
+            >
+              {history.buckets.map((bucket, i) => {
+                const value = values[i] ?? 0
+                const amount =
+                  metric === 'cost' &&
+                  bucket.tokens > 0 &&
+                  !bucket.tokensByProvider.some(
+                    (tokens, index) => tokens > 0 && bucket.costByProvider[index] !== undefined
+                  )
+                    ? unpricedLabel
+                    : formatMetric(metric, value)
+                const label = bucketLabel(bucket.startMs, history.bucketSize)
+                const today = new Date(bucket.startMs).toDateString() === new Date().toDateString()
+                const shares = history.providers.flatMap(({ provider }, index) => {
+                  if (!bucket.tokensByProvider[index]) return []
+                  const part = metric === 'cost' ? bucket.costByProvider[index] : bucket.tokensByProvider[index]
+                  return [{ provider, part }]
+                })
+                const details = [
+                  label + ' · ' + amount,
+                  ...shares.map(
+                    ({ provider, part }) =>
+                      provider.name +
+                      ' · ' +
+                      (part === undefined ? unpricedLabel : formatMetric(metric, part)) +
+                      (part !== undefined && value > 0 ? ' · ' + formatPercent(part / value) : '')
+                  )
+                ].join('\n')
+                return (
+                  <Tooltip key={bucket.startMs}>
+                    <TooltipTrigger asChild>
+                      <div
+                        role="img"
+                        tabIndex={0}
+                        aria-label={details}
+                        className="flex min-w-0 flex-1 flex-col gap-1 rounded-xs text-center focus-ring-inset"
+                      >
+                        <span className="relative min-h-12 flex-1">
+                          <span
+                            className="absolute inset-x-0 bottom-0 flex flex-col-reverse overflow-hidden rounded-t-xs"
+                            style={{ height: (max ? (100 * value) / max : 0) + '%' }}
+                          >
+                            {value > 0 &&
+                              shares.map(({ provider, part }) =>
+                                part !== undefined && part > 0 ? (
+                                  <span
+                                    key={provider.name}
+                                    className={seriesInk(provider)}
+                                    style={{ height: (100 * part) / value + '%' }}
+                                  />
+                                ) : null
+                              )}
+                          </span>
+                        </span>
+                        <span className={cn(today && 'font-medium text-foreground')}>
+                          {today ? 'Today' : new Date(bucket.startMs).getDate()}
+                        </span>
+                      </div>
+                    </TooltipTrigger>
+                    <TooltipContent className="whitespace-pre-line">{details}</TooltipContent>
+                  </Tooltip>
+                )
+              })}
+            </div>
+          )}
         </>
       )}
     </section>

@@ -386,6 +386,9 @@ pub trait Provider: Send + Sync + 'static {
     fn usage_history(&self) -> Option<usage_history::UsageHistorySource> {
         None
     }
+    fn usage_databases(&self) -> Option<usage_history::UsageDatabaseSource> {
+        None
+    }
     /// A separate, bounded and isolated text-generation operation.
     async fn generate_title(&self, _request: title::TitleRequest) -> Result<String, String> {
         Err("Provider does not support title generation".into())

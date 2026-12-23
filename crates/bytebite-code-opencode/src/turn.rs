@@ -948,18 +948,24 @@ impl Turn<'_> {
 /// thinking (read from the 2.4.5 bundle: `nonCachedInputTokens` and the
 /// visible output). Turn usage counts all of them inside their totals.
 fn prompt_usage(usage: &Value) -> Option<TurnUsage> {
-    let count = |name: &str| {
-        usage[name]
-            .as_u64()
-            .map(|count| count.min(u32::MAX as u64) as u32)
+    let count = |name: &str| u32::try_from(usage[name].as_u64()?).ok();
+    let optional = |name: &str| {
+        if usage[name].is_null() {
+            Some(None)
+        } else {
+            count(name).map(Some)
+        }
     };
-    let cached = count("cachedReadTokens");
-    let written = count("cachedWriteTokens");
-    let thought = count("thoughtTokens");
+    let cached = optional("cachedReadTokens")?;
+    let written = optional("cachedWriteTokens")?;
+    let thought = optional("thoughtTokens")?;
     let input = count("inputTokens")?
-        .saturating_add(cached.unwrap_or(0))
-        .saturating_add(written.unwrap_or(0));
-    let output = count("outputTokens")?.saturating_add(thought.unwrap_or(0));
+        .checked_add(cached.unwrap_or(0))?
+        .checked_add(written.unwrap_or(0))?;
+    let output = count("outputTokens")?.checked_add(thought.unwrap_or(0))?;
+    if optional("totalTokens")?.is_some_and(|total| input.checked_add(output) != Some(total)) {
+        return None;
+    }
     let usage = TurnUsage {
         counts: TokenCounts {
             input_tokens: Some(input),
@@ -1005,6 +1011,19 @@ pub(crate) fn with_diff<'a>(fields: &'a Value, requested: Option<&Vec<Value>>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prompt_usage_rejects_corrupt_or_overflowing_counts_but_keeps_zero() {
+        for report in [
+            json!({"inputTokens": 1, "outputTokens": 2, "cachedReadTokens": -1}),
+            json!({"inputTokens": 1, "outputTokens": 2, "thoughtTokens": "3"}),
+            json!({"inputTokens": u32::MAX, "cachedWriteTokens": 1, "outputTokens": 0}),
+            json!({"inputTokens": 1, "outputTokens": 2, "totalTokens": 300}),
+        ] {
+            assert!(prompt_usage(&report).is_none(), "{report}");
+        }
+        assert!(prompt_usage(&json!({"inputTokens":0,"outputTokens":0,"totalTokens":0})).is_some());
+    }
 
     #[test]
     fn prompt_usage_counts_cached_and_thinking_tokens_inside_their_totals() {

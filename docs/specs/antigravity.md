@@ -291,7 +291,7 @@ disposable workspace with the real CLI at low thinking.
 
 ## Later slices
 
-Usage history, skills in the
+[Usage history](usage-history.md), skills in the
 composer, provider-native subagent batches (see
 [provider subagents](provider-subagents.md)) and title generation follow the
 first slice, each under its own spec. So do several Antigravity accounts (the

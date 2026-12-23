@@ -15,6 +15,7 @@ export type UsageProviderSummaryView = {
   sessions: number
   /** Estimated API-equivalent cost of its priced models. */
   costUsd: number
+  reportedUsd?: number
   unpricedTokens?: number
   tokens: number
   /** Share of the period's cost and tokens, 0 to 1. */
@@ -39,6 +40,7 @@ export type UsageModelView = {
   tokenShare: number
   /** Absent when the model has no price: its tokens count, its cost is unknown. */
   costUsd?: number
+  reportedUsd?: number
   costShare?: number
 }
 
@@ -60,6 +62,7 @@ export type UsageHistoryView = {
   sessions: number
   costUsd: number
   tokens: { total: number } & UsageTypeSplit
+  reportedUsd?: number
   costByType: UsageTypeSplit
   cacheSavingsUsd: number
   /** Tokens of models without a price, which add no cost. */

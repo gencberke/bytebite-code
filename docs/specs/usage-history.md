@@ -9,16 +9,19 @@ Upstream reference (read-only): T3 Code at
 `apps/server/src/usage/` (`UsageService.ts`, `usageTranscriptReader.ts`,
 `usageAggregation.ts`, `usagePricing.ts`, `usageScanCache.ts`) and
 `apps/server/src/provider/Drivers/{codexUsage,claudeUsage}.ts`, studied from
-source.
+source. For GEN-360 the local T3 Code checkout has advanced to
+`ef11ba5684ef87731553eea621c8381b56141d07`. See
+`apps/server/src/provider/Drivers/antigravityUsageReader.ts`,
+`packages/provider-opencode/src/server/usage.ts` and
+`apps/server/src/usage/usagePricing.ts`. The project pin is unchanged.
 
 ## Purpose
 
 Show tokens over a chosen period and estimated cost where per-request
-prices are available. Codex and Claude Code include local history from
-other apps. Antigravity and OpenCode count only saved main agent reports
-in ByteBite Code. Both tabs state these different scopes. The cost is
-an **estimate of API-equivalent cost, never a bill**: subscriptions, plan
-limits and discounts are not modelled. Plan allowance windows are
+prices are available. All four providers include local history from other
+apps. Cost combines standard API estimates and separately identified
+provider amounts. It is **never a bill**. Subscriptions, plan limits and
+discounts are not modelled. Plan allowance windows are
 [usage limits](usage-limits.md); one Turn's tokens and context are
 [Turn progress](turn-progress.md). For unintended model work, [trace provider attempts](../testing.md#subscription-usage) rather than attributing all local usage to ByteBite.
 
@@ -47,7 +50,7 @@ the current minute.
 
 Every provider instance in the registry whose adapter reports a history source
 is read: the built-in instances and every active named profile, whether or not
-its check passed. Each source is a directory and a line parser; adapters own
+its check passed. Sources use transcript or database readers. Adapters own
 the file format, the engine owns listing, caching, deduplication, bucketing and
 pricing. Both providers' transcript times and Claude's ISO limit resets
 use the same RFC 3339 parser. Impossible dates and offsets are invalid
@@ -62,7 +65,43 @@ and cannot move usage into another day.
 - A relative home resolves against the user's home directory. Instances whose
   directories resolve to the same real path count once and are listed together.
 
+### Antigravity and OpenCode request history
+
+Use read-only SQLite on the existing history query. No provider process,
+prompt text, credential lookup, scheduled scan or download is needed.
+The Session line still uses its own Turn report. Context fill and the
+Limits tab are independent of these totals.
+
+- Antigravity reads `~/.gemini/antigravity-cli/conversations/*.db` or the
+  conversations folder under an absolute `ANTIGRAVITY_DATA_DIR`. Read
+  generation and step metadata, including retries. Merge repeated request
+  IDs, keeping the model from the matching generation and the step time
+  when present. Use the greater of reported output and the sum of visible
+  output and thoughts. Skip records without a request ID or usable time.
+- OpenCode 2 reads `opencode.db` in an absolute `OPENCODE_DATA_DIR` or
+  `$XDG_DATA_HOME/opencode` (default `~/.local/share/opencode`). Read
+  assistant and compaction messages by creation time. Count message IDs
+  once, excluding a copied fork prefix when its original and boundary
+  survive. Keep input, cache reads and writes separate. Add reasoning to
+  visible output once. Never add the cumulative Session counters.
+- Prefer a positive OpenCode message cost to list prices. Accept a reported
+  zero as free only for `-free` models on the opencode and opencode-go
+  gateways. Other zeroes and absent costs use known rates or stay unpriced.
+  Show reported amounts separately and include them once in total cost,
+  outside the estimate by token type.
+- Reuse unchanged database reads in memory by path, size and modification
+  time of both database and WAL. OpenCode also keys by query window.
+  Skip old files, forget removed files and show partial reads. This covers
+  the observed agy and OpenCode 2 database formats. Older OpenCode JSON
+  transcripts and the legacy message table are outside this reader.
+
 ### Antigravity and OpenCode prompt results
+
+For a provider conversation with native requests in the period, exclude
+its ByteBite Turn summaries as a group. There are no request IDs in these
+summaries to safely join individual steps. Otherwise use the saved reports
+below, including when the provider database is missing. Incomplete native
+history may therefore undercount a conversation.
 
 Read bounded pages of Turn headers on the store connection. Release the
 engine lock after each page and before parsing. A separate reader must not
@@ -142,7 +181,7 @@ Applied across the whole read, first copy wins, before the period filter:
 - `totals`: tokens by type (`inputTokens`, `cacheReadTokens`,
   `cacheWriteTokens`, `outputTokens`, `reasoningTokens`, `totalTokens` = input
   + cache read + cache write + output), `costUsd`, `costByType` (input, cache
-  read, cache write, output), `cacheSavingsUsd` and `unpricedTokens`.
+  read, cache write, output, optional unsplit `reportedUsd`), `cacheSavingsUsd` and `unpricedTokens`.
 - `providers`: per provider name, distinct provider
   `sessions` with usage in the period, the same totals and its `sources`.
 - `buckets`: every bucket of the period, empty or not, with `startMs`, local
@@ -158,9 +197,13 @@ charged twice.
 ## Pricing
 
 A built-in table of public per-million-token USD list prices (standard tier)
-for current OpenAI GPT and Anthropic Claude models, in
-`crates/bytebite-code-engine/src/usage_pricing.rs`, updated 2026-12-22:
+for current OpenAI GPT, Anthropic Claude, Gemini and selected OpenCode Go models, in
+`crates/bytebite-code-engine/src/usage_pricing.rs`, updated 2026-12-23:
 
+- Gemini 4 Neon, Hydrogen, Carbon and Argon use [Google Cloud standard global rates](https://cloud.google.com/model-garden/pricing).
+  Requests with cache writes on these models or Hy4 Flash stay unpriced without a current write rate. Only the OpenCode Go gateway uses
+  [Hy4 Flash rates](https://models.opencode.ai/providers/opencode-go/) and
+  [its cached input rate](https://providers.dev/entries/opencode-go/hy4-flash).
 - OpenAI rates from [API pricing](https://developers.openai.com/api/docs/pricing/), including GPT-6.3 Astra. Cache write is the 30-minute
   write; a request whose input including cached tokens exceeds 272K uses the
   long-context rates. A model without a cache-write price bills writes at the
@@ -204,6 +247,9 @@ Cost and Tokens list each configured provider once, even when it has no
 complete reports for the period. Such rows say no usage was reported and
 add no series, sessions or amounts. Historical usage remains visible after
 removal. A complete report without a reliable price still shows its tokens.
+Empty periods show a dash in both Usage and Dashboard. Explicit zero-token
+reports keep their session count. Dashboard names unpriced providers with
+their token count even when their share of estimated cost is absent.
 
 Each source reports `state`:
 
@@ -234,7 +280,7 @@ read the engine's own store fails the query so earlier totals stay visible.
 - Fast, priority and ultrafast tiers (T3 Code prices Codex service tiers and
   Claude `speed: "fast"`); everything is priced at standard rates. Batch,
   flex and regional uplift.
-- Provider-reported cost (`costUSD` in older Claude Code transcripts).
+- Claude Code provider-reported cost (`costUSD` in older transcripts).
 - Other providers, connected remote environments and CLIProxyAPI hubs.
 - Text generation runs that save no session history (titles) are absent, as in
   T3 Code.

@@ -78,7 +78,7 @@ const scanTime = new Intl.DateTimeFormat('en-US', {
 })
 export const lastScan = (ms: number) => `Last read ${scanTime.format(ms)}.`
 export const historyCoverage =
-  'Codex and Claude Code include local history from other apps. Antigravity and OpenCode include main agent usage reported in ByteBite Code only.'
+  'Includes local provider history from other apps. Saved Antigravity and OpenCode turn totals fill gaps and stay unpriced.'
 export const apiEstimateLabel = (partial: boolean) => (partial ? 'Partial API estimate' : 'API estimate')
 export const pricingCoverage = (tokens: number, unpriced: number) =>
   `${formatPercent((tokens - unpriced) / tokens)} of tokens priced · ${formatTokens(unpriced)} unpriced`
@@ -87,23 +87,40 @@ export const estimateInfoLabel = 'About the estimate'
 /** The info tooltip beside the total: what the estimate is and what it leaves out. */
 export function estimateNote(unpricedTokens: number) {
   const note =
-    'Cost and cache savings use standard API rates for priced tokens only. Subscriptions and discounts can change your bill.'
+    'Uses provider-reported costs when available and standard API rates otherwise. Plan limits and subscription charges are separate.'
   return unpricedTokens > 0 ? `${note} ${formatTokens(unpricedTokens)} tokens are excluded from this estimate.` : note
 }
 
 /** A provider's second line: its share of the measure, then the other measure. */
-export function providerShareLabel(metric: UsageMetric, share: number, costUsd: number, tokens: number, unpriced = 0) {
+export function providerShareLabel(
+  metric: UsageMetric,
+  share: number,
+  costUsd: number,
+  tokens: number,
+  unpriced = 0,
+  reportedUsd?: number
+) {
   if (unpriced > 0 && unpriced === tokens)
     return metric === 'cost' ? `${formatTokens(tokens)} tokens` : `${formatPercent(share)} of tokens · Unpriced`
   const summary =
     metric === 'cost'
       ? `${formatPercent(share)} of cost · ${formatTokens(tokens)} tokens`
-      : `${formatPercent(share)} of tokens · ${formatUsd(costUsd)}`
+      : `${formatPercent(share)} of tokens · ${costLabel(costUsd, reportedUsd)}`
   return unpriced > 0 ? `${summary} · ${formatTokens(unpriced)} unpriced` : summary
 }
 
 export const chartTitle = (metric: UsageMetric, size: 'hour' | 'day') =>
   `${size === 'hour' ? 'Hourly' : 'Daily'} ${metric === 'cost' ? 'cost' : 'tokens'}`
+
+export function costLabel(total: number, reported?: number) {
+  if (reported === undefined) return formatUsd(total)
+  if (reported === total) return reportedLabel(reported)
+  return `${reportedLabel(reported)} + ${formatUsd(total - reported)} estimated`
+}
+
+export function reportedLabel(amount: number) {
+  return amount === 0 ? 'Free' : `${formatUsd(amount)} reported`
+}
 
 export const noUsageLabel = 'No usage reported in this period.'
 export const emptyPeriodLabel = (incomplete: boolean) =>

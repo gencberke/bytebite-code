@@ -256,7 +256,11 @@ export type UsageBucketSize = "hour" | "day";
 
 export type UsageTokenTotals = { inputTokens: number, cacheReadTokens: number, cacheWriteTokens: number, outputTokens: number, reasoningTokens: number, totalTokens: number, };
 
-export type UsageCostSplit = { inputUsd: number, cacheReadUsd: number, cacheWriteUsd: number, outputUsd: number, };
+export type UsageCostSplit = {
+/**
+ * Unsplit provider amounts, including an explicitly free request at zero.
+ */
+reportedUsd?: number, inputUsd: number, cacheReadUsd: number, cacheWriteUsd: number, outputUsd: number, };
 
 export type UsageTotals = { tokens: UsageTokenTotals, costUsd: number, costByType: UsageCostSplit, cacheSavingsUsd: number, unpricedTokens: number, };
 

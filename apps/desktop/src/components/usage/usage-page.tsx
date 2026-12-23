@@ -20,6 +20,7 @@ import {
   bucketLabel,
   chartTitle,
   columnLabels,
+  costLabel,
   emptyPeriodLabel,
   estimateInfoLabel,
   estimateNote,
@@ -37,6 +38,7 @@ import {
   readFailedLabel,
   readingLabel,
   refreshHistoryLabel,
+  reportedLabel,
   rereadFailedLabel,
   retryLabel,
   sessionsLabel,
@@ -239,16 +241,16 @@ function HistorySummary({ view, metric }: { view: UsageHistoryView; metric: Usag
   const providers = [...view.providers.entries()].sort(([, a], [, b]) =>
     metric === 'cost' ? b.costUsd - a.costUsd || b.tokens - a.tokens : b.tokens - a.tokens
   )
-  const empty = view.tokens.total === 0
-  const unpriced = !empty && view.tokens.total === view.unpricedTokens
+  const empty = view.tokens.total === 0 && view.sessions === 0
+  const unpriced = view.tokens.total > 0 && view.tokens.total === view.unpricedTokens
   const incomplete = view.sources.some((source) => source.state.kind !== 'missing')
-  const showChart = !empty && !(metric === 'cost' && unpriced)
+  const showChart = view.tokens.total > 0 && !(metric === 'cost' && unpriced)
   return (
     <section className={cn('grid gap-8', showChart && '@xl:grid-cols-[minmax(0,15rem)_minmax(0,1fr)]')}>
       <div className="flex min-w-0 flex-col gap-4">
         <div className="flex flex-col gap-1">
           <span data-slot="usage-total" className="text-title leading-none font-medium text-foreground tabular-nums">
-            {empty && incomplete
+            {empty
               ? '—'
               : metric === 'cost'
                 ? unpriced
@@ -274,6 +276,13 @@ function HistorySummary({ view, metric }: { view: UsageHistoryView; metric: Usag
             ) : null}
           </span>
         </div>
+        {view.reportedUsd !== undefined && metric === 'cost' && (
+          <p className="text-xs text-muted-foreground">
+            {view.reportedUsd === 0
+              ? 'Includes free requests.'
+              : `${reportedLabel(view.reportedUsd)} · excluded from cost by type`}
+          </p>
+        )}
         {view.unpricedTokens > 0 && (
           <p className="text-xs text-muted-foreground">{pricingCoverage(view.tokens.total, view.unpricedTokens)}</p>
         )}
@@ -302,8 +311,10 @@ function HistorySummary({ view, metric }: { view: UsageHistoryView; metric: Usag
                 metric === 'cost' ? entry.costShare : entry.tokenShare,
                 entry.costUsd,
                 entry.tokens,
-                entry.unpricedTokens
+                entry.unpricedTokens,
+                entry.reportedUsd
               )}
+              {metric === 'cost' && entry.reportedUsd !== undefined && ` · ${reportedLabel(entry.reportedUsd)}`}
             </span>
           </div>
         ))}
@@ -397,7 +408,7 @@ function ModelTable({ view, metric }: { view: UsageHistoryView; metric: UsageMet
         {unpricedLabel}
       </span>
     ) : (
-      formatUsd(model.costUsd)
+      <span className="whitespace-normal">{costLabel(model.costUsd, model.reportedUsd)}</span>
     )
   return (
     <table className="w-full text-row tabular-nums">

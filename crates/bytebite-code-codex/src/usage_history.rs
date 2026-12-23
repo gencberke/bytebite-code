@@ -226,6 +226,7 @@ impl CodexTranscript {
 
     fn emit(&self, timestamp_ms: i64, model: &str, usage: Counters) -> UsageRecord {
         UsageRecord {
+            reported_usd: None,
             timestamp_ms,
             model: model.to_owned(),
             session_id: self.session_id.clone(),

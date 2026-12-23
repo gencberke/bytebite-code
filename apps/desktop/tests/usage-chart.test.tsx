@@ -4,7 +4,84 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { JSDOM } from 'jsdom'
 import { UsageChart } from '../src/components/usage/usage-chart'
-import type { UsageMetric } from '../src/components/usage/usage-page-view'
+import { registerHooks } from 'node:module'
+import { emptyHistory } from '../src/components/usage/usage-samples'
+import { TooltipProvider } from '../src/components/ui/tooltip'
+import type { UsageHistoryView, UsageMetric } from '../src/components/usage/usage-page-view'
+
+registerHooks({
+  load(url, context, nextLoad) {
+    if (url.endsWith('.svg')) return { format: 'module', source: 'export default ""', shortCircuit: true }
+    return nextLoad(url, context)
+  }
+})
+const { UsagePage } = await import('../src/components/usage/usage-page')
+const { DashboardUsage } = await import('../src/components/dashboard/dashboard-usage')
+
+function summaries(history: UsageHistoryView) {
+  return new JSDOM(
+    renderToStaticMarkup(
+      <TooltipProvider>
+        <UsagePage
+          history={{ history, period: 'past7Days', reading: false }}
+          limits={{ providers: [] }}
+          defaultTab="cost"
+          onPeriodChange={() => {}}
+          onRefreshHistory={() => {}}
+        />
+        <DashboardUsage usage={{ providers: [] }} history={history} retry={() => {}} />
+      </TooltipProvider>
+    )
+  ).window.document
+}
+
+test('no reports never imply a zero bill and a reported zero still counts as a session', () => {
+  const missing = summaries(emptyHistory)
+  assert.equal(missing.querySelector('[data-slot="usage-total"]')?.textContent, '—')
+  assert.doesNotMatch(missing.body.textContent!, /\$0\.00/)
+  const zero = summaries({
+    ...emptyHistory,
+    sources: [],
+    sessions: 1,
+    providers: [
+      {
+        provider: { name: 'OpenCode' },
+        sessions: 1,
+        tokens: 0,
+        costUsd: 0,
+        unpricedTokens: 0,
+        costShare: 0,
+        tokenShare: 0
+      }
+    ]
+  })
+  assert.doesNotMatch(zero.body.textContent!, /No provider session history/)
+  assert.match(zero.body.textContent!, /0 tokens/)
+})
+
+test('Dashboard names providers with tokens even when no price is available', () => {
+  const doc = summaries({
+    ...emptyHistory,
+    sources: [],
+    sessions: 1,
+    tokens: { ...emptyHistory.tokens, total: 570, input: 570 },
+    unpricedTokens: 570,
+    providers: [
+      {
+        provider: { name: 'Antigravity' },
+        sessions: 1,
+        tokens: 570,
+        unpricedTokens: 570,
+        costUsd: 0,
+        costShare: 0,
+        tokenShare: 1
+      }
+    ]
+  })
+  const dashboard = doc.querySelector('section[aria-label="Usage"]')!
+  assert.match(dashboard.textContent!, /Antigravity.*570 tokens/)
+  assert.doesNotMatch(dashboard.textContent!, /\$0\.00/)
+})
 
 /** The first provider always has a price. The second reports tokens in every bucket. */
 function chart(costs: (number | undefined)[], metric: UsageMetric = 'cost') {

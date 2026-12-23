@@ -4,6 +4,8 @@
 //! and parser; this module lists the transcripts touched in the period,
 //! reuses unchanged files from memory, drops copies, buckets by local time and
 //! prices with the built-in table.
+mod databases;
+
 use super::usage_pricing::ModelPrice;
 use super::{Engine, now};
 use bytebite_code_contracts::{
@@ -39,6 +41,7 @@ pub(super) struct TranscriptCache(Arc<Mutex<ScanCache>>);
 #[derive(Default)]
 struct ScanCache {
     files: HashMap<PathBuf, CachedTranscript>,
+    databases: HashMap<PathBuf, databases::Cached>,
     last: Option<(Window, Vec<ScannedSource>, UsageHistory)>,
 }
 
@@ -68,6 +71,41 @@ impl Engine {
             )
         };
         // Resolving a history directory touches the file system: not under the lock.
+        let window = Window::new(query.period, now() as i64, &chrono::Local);
+        let mut local: Vec<ScannedSource> = Vec::new();
+        let mut covered = HashSet::new();
+        {
+            let mut scan = cache
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut present = HashSet::new();
+            for (adapter, instance) in &adapters {
+                let Some(source) = adapter.usage_databases() else {
+                    continue;
+                };
+                let provider = adapter.descriptor().name;
+                if local.iter().any(|s| {
+                    s.provider == provider && s.directory.as_ref() == Some(&source.directory)
+                }) {
+                    continue;
+                }
+                let data = databases::scan(source, provider, instance.clone(), &window, &mut scan);
+                for (path, records) in &data.files {
+                    present.insert(path.clone());
+                    for record in records
+                        .iter()
+                        .filter(|r| window.bucket(r.timestamp_ms).is_some())
+                    {
+                        covered.insert((data.provider.clone(), record.session_id.clone()));
+                    }
+                }
+                if !data.files.is_empty() || data.state != UsageSourceState::Complete {
+                    local.push(data);
+                }
+            }
+            scan.databases.retain(|path, _| present.contains(path));
+        }
         let sources = adapters
             .into_iter()
             .filter_map(|(adapter, instance)| {
@@ -78,11 +116,9 @@ impl Engine {
                 })
             })
             .collect();
-        let window = Window::new(query.period, now() as i64, &chrono::Local);
-        let local = match store {
-            Some(path) => self.prompt_reports(path, &window)?,
-            None => vec![],
-        };
+        if let Some(path) = store {
+            local.extend(self.prompt_reports(path, &window, &covered)?);
+        }
         Ok(read_sources(sources, &cache, query.period, window, local))
     }
 }
@@ -185,7 +221,7 @@ type ReadTranscript = (PathBuf, Arc<Vec<UsageRecord>>);
 struct ScannedSource {
     skipped_prompt_turns: u32,
     provider: String,
-    // Only CLI transcripts have a history directory and per-request prices.
+    // Only native request records have a directory and per-request prices.
     directory: Option<PathBuf>,
     instances: Vec<String>,
     shared_sessions: bool,
@@ -389,6 +425,9 @@ impl Tally {
         match priced {
             Some((cost, savings)) => {
                 self.priced = true;
+                if let Some(amount) = cost.reported_usd {
+                    *self.cost.reported_usd.get_or_insert(0.0) += amount;
+                }
                 self.cost.input_usd += cost.input_usd;
                 self.cost.cache_read_usd += cost.cache_read_usd;
                 self.cost.cache_write_usd += cost.cache_write_usd;
@@ -404,6 +443,7 @@ impl Tally {
             + self.cost.cache_read_usd
             + self.cost.cache_write_usd
             + self.cost.output_usd
+            + self.cost.reported_usd.unwrap_or_default()
     }
 
     fn token_totals(&self) -> UsageTokenTotals {
@@ -458,7 +498,7 @@ fn sessions_in_several_files(scanned: &[ScannedSource]) -> HashSet<(&str, &str)>
     shared
 }
 
-/// Only the ACP prompt totals are local to ByteBite. Never add Codex or
+/// Only ACP prompt totals can fill missing histories. Never add Codex or
 /// Claude Turns to their transcripts, or use context size as token usage.
 #[derive(Default)]
 struct LocalPrompts {
@@ -470,7 +510,12 @@ impl Engine {
     /// DELETE journaling lets a second reader block COMMIT. Use the writer's
     /// connection for one bounded page at a time. No read statement survives
     /// the engine lock and parsing happens after releasing it.
-    fn prompt_reports(&self, path: PathBuf, window: &Window) -> Result<Vec<ScannedSource>, String> {
+    fn prompt_reports(
+        &self,
+        path: PathBuf,
+        window: &Window,
+        covered: &HashSet<(String, String)>,
+    ) -> Result<Vec<ScannedSource>, String> {
         let failure = |error: rusqlite::Error| format!("Could not read saved Turn usage. {error}");
         let mut reports = BTreeMap::<String, LocalPrompts>::new();
         // Scan only Antigravity/OpenCode turns inside the requested time window
@@ -525,7 +570,16 @@ impl Engine {
                             Ok((
                                 row.get::<_, rusqlite::types::Value>(0)?,
                                 row.get::<_, i64>(1)?,
-                                row.get::<_, String>(2)?,
+                                {
+                                    let session = row.get::<_, String>(2)?;
+                                    let summary = state.sessions.get(&session).map(|s| &s.summary);
+                                    let native = summary.and_then(|s| {
+                                        s.provider_conversation_reference
+                                            .as_ref()
+                                            .map(|id| (s.provider.clone(), id.clone()))
+                                    });
+                                    (session, native)
+                                },
                                 row.get::<_, String>(3)?,
                             ))
                         },
@@ -535,9 +589,14 @@ impl Engine {
                     .map_err(failure)?
             };
             let done = page.len() < 32;
-            for (settled_at, rowid, session, header) in page {
+            for (settled_at, rowid, (session, native), header) in page {
                 cursor_at = settled_at;
                 cursor_rowid = rowid;
+                // A prompt total has no request ids. Never add it on top of
+                // native requests for the same provider conversation.
+                if native.as_ref().is_some_and(|key| covered.contains(key)) {
+                    continue;
+                }
                 let mut header: serde_json::Value = serde_json::from_str(&header)
                     .map_err(|_| "Could not read a saved Turn header.")?;
                 let Some(at) = header["settledAtMs"]
@@ -605,6 +664,7 @@ fn prompt_record(
     let cache_write = u64::from(counts.cache_creation_input_tokens.unwrap_or_default());
     let input = u64::from(counts.input_tokens?).checked_sub(cache_read + cache_write)?;
     Some(UsageRecord {
+        reported_usd: None,
         session_id,
         timestamp_ms,
         model: model.to_owned(),
@@ -728,16 +788,25 @@ fn aggregate(scanned: &[ScannedSource], period: UsagePeriod, window: &Window) ->
                 let usage = models.entry((name, model)).or_insert_with(|| ModelUsage {
                     tally: Tally::default(),
                     sessions: HashSet::new(),
-                    // A Turn can cover several requests with distinct prices.
-                    price: source
-                        .directory
-                        .as_ref()
-                        .and_then(|_| ModelPrice::lookup(model)),
+                    price: ModelPrice::lookup(model),
                 });
-                let priced = usage
-                    .price
-                    .map(|price| price.request(&record.tokens))
-                    .map(|priced| (priced.cost, priced.cache_savings_usd));
+                let priced = if let Some(usd) = record.reported_usd {
+                    Some((
+                        UsageCostSplit {
+                            reported_usd: Some(usd),
+                            ..Default::default()
+                        },
+                        0.0,
+                    ))
+                } else if source.directory.is_some() {
+                    usage
+                        .price
+                        .and_then(|price| price.request(&record.tokens))
+                        .map(|priced| (priced.cost, priced.cache_savings_usd))
+                } else {
+                    // Aggregate prompt totals may span models and pricing tiers.
+                    None
+                };
                 total.add(&record.tokens, priced);
                 provider.add(&record.tokens, priced);
                 usage.tally.add(&record.tokens, priced);

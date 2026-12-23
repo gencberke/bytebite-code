@@ -25,8 +25,10 @@ impl UsageTokens {
 }
 
 /// One model request's token use, as a transcript reports it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct UsageRecord {
+    /// A request price supplied by the provider. Zero requires explicit free usage.
+    pub reported_usd: Option<f64>,
     /// When the provider recorded the request, epoch milliseconds.
     pub timestamp_ms: i64,
     pub model: String,
@@ -35,6 +37,20 @@ pub struct UsageRecord {
     pub tokens: UsageTokens,
     /// Records with the same key are copies of one request; the first read counts.
     pub dedupe_key: Option<String>,
+}
+
+/// A provider-owned SQLite history. Only usage metadata crosses this boundary.
+pub struct UsageDatabaseSource {
+    pub directory: PathBuf,
+    /// One named store or one .db per conversation.
+    pub file: Option<&'static str>,
+    pub read: fn(&std::path::Path, i64, i64) -> Result<DatabaseUsage, String>,
+}
+
+#[derive(Default)]
+pub struct DatabaseUsage {
+    pub records: Vec<UsageRecord>,
+    pub malformed: u32,
 }
 
 /// Reads one transcript file line by line. A parser lives for one file and

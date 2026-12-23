@@ -112,6 +112,7 @@ fn read_record(record: Record, records: &mut Vec<UsageRecord>) {
         .filter_map(|(index, iteration)| {
             let model = iteration.get("model").and_then(Value::as_str)?;
             (!model.is_empty() && model != SYNTHETIC_MODEL).then(|| UsageRecord {
+                reported_usd: None,
                 timestamp_ms,
                 model: model.to_owned(),
                 session_id: session_id.clone(),
@@ -123,6 +124,7 @@ fn read_record(record: Record, records: &mut Vec<UsageRecord>) {
         })
         .collect::<Vec<_>>();
     records.push(UsageRecord {
+        reported_usd: None,
         timestamp_ms,
         model,
         session_id,

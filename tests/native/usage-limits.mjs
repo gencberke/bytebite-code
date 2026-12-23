@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { rm } from 'node:fs/promises'
+import { mkdir, rm } from 'node:fs/promises'
+import { DatabaseSync } from 'node:sqlite'
 import { dirname, join } from 'node:path'
 import { executableName } from '../../scripts/toolchain.mjs'
 import { chooseHarness, CodexApp, until } from './codex-app.mjs'
@@ -103,6 +104,8 @@ export class UsageProvidersApp extends CodexApp {
   constructor(service, binary, run, id) {
     super(service, binary, run, id, 'ordinary')
     this.environment = {
+      OPENCODE_DATA_DIR: join(this.control, 'open-history'),
+      ANTIGRAVITY_DATA_DIR: join(this.control, 'agy-history'),
       BYTEBITE_CODE_CLAUDE_EXECUTABLE: join(dirname(binary), executableName('bytebite-code-scripted-claude')),
       BYTEBITE_CODE_CLAUDE_SCENARIO: 'text',
       BYTEBITE_CODE_CLAUDE_CONTROL_DIR: this.control,
@@ -232,8 +235,68 @@ export async function usageProviders(app, { shot }) {
   assert.match(cost, /96% of tokens priced · 2.29K unpriced/)
   assert.match(cost, /Codex[\s\S]*1.1K unpriced/)
   await shot(app, 'usage-providers-unpriced')
+  // The two saved Turn reports now also exist in native history. A second
+  // OpenCode conversation has only a provider-reported price.
+  await seedRequestHistory(app.environment)
+  await browser.$('button[aria-label="Refresh usage"]').click()
+  await until(async () => (await summary.getText()).includes('$0.41'), 'reported cost and API estimates')
+  assert.match(await summary.getText(), /OpenCode\s*\$0\.25/)
+  assert.match(await summary.getText(), /Antigravity\s*<\$0\.01/)
+  assert.match(await summary.getText(), /\$0\.25 reported/)
+  await shot(app, 'usage-providers-native-cost')
+  await history.$('button=Tokens').click()
+  assert.match(await summary.getText(), /Antigravity\s*570/)
+  assert.match(await summary.getText(), /OpenCode\s*720/)
+  assert.match(await summary.getText(), /\$0\.25 reported \+ <\$0\.01 estimated/)
+  await shot(app, 'usage-providers-native-tokens')
   app.result.assertions.push(
+    'Native requests replace matching saved totals. Another local Session adds 100 tokens and $0.25 exactly once.',
     'Antigravity and OpenCode stay visible before their first report, then add 570 and 620 tokens without inventing prices.',
     'Antigravity shows Gemini and Claude and GPT apart in Session and Weekly, leading with Gemini Session 40%. OpenCode shows its Go allowance, leading with Monthly 45%. Settings → Usage shows the same figures.'
   )
+}
+
+async function seedRequestHistory({ OPENCODE_DATA_DIR, ANTIGRAVITY_DATA_DIR }) {
+  const now = Date.now() - 120000
+  await mkdir(OPENCODE_DATA_DIR, { recursive: true })
+  const db = new DatabaseSync(join(OPENCODE_DATA_DIR, 'opencode.db'))
+  try {
+    db.exec(`CREATE TABLE session_v2(id TEXT, fork_session_id TEXT, fork_boundary TEXT, time_created INTEGER);
+      CREATE TABLE session_message(id TEXT, session_id TEXT, seq INTEGER, type TEXT, time_created INTEGER, data TEXT)`)
+    const insert = db.prepare("INSERT INTO session_message VALUES (?, ?, 1, 'assistant', ?, ?)")
+    insert.run(
+      'a',
+      'ses_scripted1',
+      now,
+      JSON.stringify({
+        model: { providerID: 'opencode-go', id: 'hy4-flash' },
+        cost: 0,
+        tokens: { input: 100, output: 20, reasoning: 50, cache: { read: 450 } }
+      })
+    )
+    insert.run(
+      'b',
+      'other',
+      now,
+      JSON.stringify({ model: { id: 'unknown' }, cost: 0.25, tokens: { input: 90, output: 10 } })
+    )
+  } finally {
+    db.close()
+  }
+  const directory = join(ANTIGRAVITY_DATA_DIR, 'conversations')
+  await mkdir(directory, { recursive: true })
+  const agy = new DatabaseSync(join(directory, 'scripted-session-1.db'))
+  try {
+    agy.exec('CREATE TABLE gen_metadata(data BLOB); CREATE TABLE steps(metadata BLOB)')
+    // Small protobuf fields for input 100, cached 400, output 70 including 50 thoughts.
+    const field = (tag, bytes) => [tag, bytes.length, ...bytes]
+    const usage = [16, 100, 40, 144, 3, 24, 70, 72, 50, 80, 20, 90, 1, 97]
+    const generation = [154, ...field(1, Buffer.from('gemini-4-neon')), ...field(34, usage)]
+    agy.prepare('INSERT INTO gen_metadata VALUES (?)').run(Buffer.from(field(10, generation)))
+    const time = [8]
+    for (let s = Math.floor(now / 1000); s; s = Math.floor(s / 128)) time.push((s % 128) + (s >= 128 ? 128 : 0))
+    agy.prepare('INSERT INTO steps VALUES (?)').run(Buffer.from([...field(66, time), ...field(74, usage)]))
+  } finally {
+    agy.close()
+  }
 }

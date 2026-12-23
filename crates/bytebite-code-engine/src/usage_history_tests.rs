@@ -31,6 +31,7 @@ impl TranscriptParser for TestTranscript {
         };
         let count = |key: &str| value[key].as_u64().unwrap_or(0);
         records.push(UsageRecord {
+            reported_usd: value["usd"].as_f64(),
             timestamp_ms: value["t"].as_i64().unwrap(),
             model: value["m"].as_str().unwrap().to_owned(),
             session_id: value["s"].as_str().unwrap_or("").to_owned(),
@@ -287,6 +288,45 @@ fn reopening_legacy_antigravity_usage_corrects_thoughts_only_once() {
 }
 
 #[test]
+fn native_request_prices_distinguish_estimates_reports_free_and_unknown() {
+    let root = tempfile::tempdir().unwrap();
+    let now = DAY_START + HOUR_MS;
+    write(
+        &root.path().join("a.jsonl"),
+        &[
+            json!({"t":DAY_START,"m":"gemini-4-neon","i":100,"r":400,"o":70,"k":"request"}),
+            json!({"t":DAY_START,"m":"gemini-4-neon","i":100,"r":400,"o":70,"k":"request"}),
+            json!({"t":DAY_START,"m":"opencode-go/hy4-flash","i":100,"r":450,"o":70}),
+            json!({"t":DAY_START,"m":"gpt-5","i":10,"o":5,"usd":0.25}),
+            json!({"t":DAY_START,"m":"explicit-free","i":10,"o":5,"usd":0.0}),
+            json!({"t":DAY_START,"m":"unknown","i":10,"o":5}),
+        ],
+        now,
+    );
+    let report = read_week(
+        vec![source("open", "OpenCode", root.path(), false)],
+        &TranscriptCache::default(),
+        now,
+    );
+    assert_eq!(report.totals.tokens.total_tokens, 1235.0);
+    assert_eq!(report.totals.unpriced_tokens, 15.0);
+    assert_eq!(report.totals.cost_by_type.reported_usd, Some(0.25));
+    let cost = |id: &str| {
+        report
+            .models
+            .iter()
+            .find(|m| m.model == id)
+            .unwrap()
+            .cost_usd
+    };
+    assert_eq!(cost("explicit-free"), Some(0.0));
+    assert_eq!(cost("unknown"), None);
+    assert_eq!(cost("gpt-5"), Some(0.25));
+    assert!((report.totals.cost_usd - (0.25 + 0.00141 + 0.00002802)).abs() < 1e-12);
+    assert_eq!(report.totals.cost_usd, report.buckets[6].cost_usd);
+}
+
+#[test]
 fn known_models_are_priced_and_unknown_models_count_unpriced() {
     let root = tempfile::tempdir().unwrap();
     let now = DAY_START + HOUR_MS;
@@ -307,6 +347,7 @@ fn known_models_are_priced_and_unknown_models_count_unpriced() {
     assert_eq!(
         totals.cost_by_type,
         UsageCostSplit {
+            reported_usd: None,
             input_usd: 4.0,
             cache_read_usd: 0.2,
             cache_write_usd: 5.0,

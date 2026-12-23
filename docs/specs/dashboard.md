@@ -55,7 +55,7 @@ overview does not mark every Session read.
   work goes to To review, read completions to Done and active or background
   work to Working. Other states go to Needs you. Usage reads the existing
   [plan limits](usage-limits.md) and [history](usage-history.md). Estimated
-  API cost uses list prices and can be incomplete. The chart divides each
+  API cost uses list prices and identified provider amounts and can be incomplete. The chart divides each
   day by provider for the selected metric. The legend gives shares of the
   seven-day total. Unpriced usage contributes tokens and no estimated cost.
 - Choose one target with @ Session. Draft allows editing. Write and send

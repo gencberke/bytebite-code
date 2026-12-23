@@ -49,6 +49,7 @@ export function usageHistoryView(history: UsageHistory, configured: string[] = [
     costUsd: totals.costUsd,
     tokens: { total: totals.tokens.totalTokens, ...tokenTypes(totals.tokens) },
     costByType: costTypes(totals.costByType),
+    reportedUsd: totals.costByType.reportedUsd,
     cacheSavingsUsd: totals.cacheSavingsUsd,
     unpricedTokens: totals.unpricedTokens,
     inactiveProviders: [...new Set(configured)]
@@ -58,6 +59,7 @@ export function usageHistoryView(history: UsageHistory, configured: string[] = [
       provider: providerMark(entry.provider),
       sessions: entry.sessions,
       costUsd: entry.totals.costUsd,
+      reportedUsd: entry.totals.costByType.reportedUsd,
       unpricedTokens: entry.totals.unpricedTokens,
       tokens: entry.totals.tokens.totalTokens,
       costShare: share(entry.totals.costUsd, totals.costUsd),
@@ -79,6 +81,7 @@ export function usageHistoryView(history: UsageHistory, configured: string[] = [
       tokens: model.tokens.totalTokens,
       tokenShare: share(model.tokens.totalTokens, totals.tokens.totalTokens),
       costUsd: model.costUsd ?? undefined,
+      reportedUsd: model.costByType?.reportedUsd,
       costShare: model.costUsd === null ? undefined : share(model.costUsd, totals.costUsd)
     })),
     sources

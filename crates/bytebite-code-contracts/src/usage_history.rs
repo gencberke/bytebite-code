@@ -46,6 +46,10 @@ pub struct UsageTokenTotals {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageCostSplit {
+    /// Unsplit provider amounts, including an explicitly free request at zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reported_usd: Option<f64>,
     pub input_usd: f64,
     pub cache_read_usd: f64,
     pub cache_write_usd: f64,

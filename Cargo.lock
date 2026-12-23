@@ -496,6 +496,7 @@ dependencies = [
  "bytebite-code-provider",
  "bytebite-code-provider-test-support",
  "bytebite-code-runtime",
+ "rusqlite",
  "serde_json",
  "tempfile",
  "tokio",

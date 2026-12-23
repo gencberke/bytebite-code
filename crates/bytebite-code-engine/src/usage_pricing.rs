@@ -15,7 +15,7 @@ use bytebite_code_provider::usage_history::UsageTokens;
 struct Rates {
     input: f64,
     cache_read: f64,
-    cache_write: f64,
+    cache_write: Option<f64>,
     output: f64,
 }
 
@@ -30,7 +30,16 @@ const fn rates(input: f64, cache_read: f64, cache_write: f64, output: f64) -> Ra
     Rates {
         input,
         cache_read,
-        cache_write,
+        cache_write: Some(cache_write),
+        output,
+    }
+}
+
+const fn without_write_rate(input: f64, cache_read: f64, output: f64) -> Rates {
+    Rates {
+        input,
+        cache_read,
+        cache_write: None,
         output,
     }
 }
@@ -64,6 +73,14 @@ const fn tiered(model: &'static str, standard: Rates, above: u64, long: Rates) -
 
 #[rustfmt::skip]
 const PRICES: &[ModelPrice] = &[
+    // Only this gateway has a verified Hy4 Flash rate.
+    price("opencode-go/hy4-flash", without_write_rate(0.07, 0.003, 0.281)),
+    // Standard global Gemini rates (cloud.google.com/model-garden/pricing, 2026-12-23).
+    // No separate cache-write rate is in effect yet.
+    price("gemini-4-neon", without_write_rate(3.0, 0.15, 15.0)),
+    price("gemini-4-hydrogen", without_write_rate(1.50, 0.075, 7.50)),
+    price("gemini-4-carbon", without_write_rate(4.0, 0.20, 20.0)),
+    price("gemini-4-argon", without_write_rate(4.0, 0.20, 20.0)),
     // OpenAI (input, cached input, cache write, output).
     tiered("gpt-6.3-astra", rates(8.0, 0.40, 10.0, 40.0), OPENAI_LONG_CONTEXT, rates(16.0, 0.80, 20.0, 60.0)),
     tiered("gpt-6.2-astra", rates(8.0, 0.40, 10.0, 40.0), OPENAI_LONG_CONTEXT, rates(16.0, 0.80, 20.0, 60.0)),
@@ -147,10 +164,12 @@ pub(super) struct PricedRequest {
 impl ModelPrice {
     pub(super) fn lookup(model: &str) -> Option<&'static Self> {
         let name = table_name(model);
-        PRICES.iter().find(|entry| entry.model == name)
+        PRICES
+            .iter()
+            .find(|entry| entry.model == name || entry.model == model)
     }
 
-    pub(super) fn request(&self, tokens: &UsageTokens) -> PricedRequest {
+    pub(super) fn request(&self, tokens: &UsageTokens) -> Option<PricedRequest> {
         let request_input = tokens.input + tokens.cache_read + tokens.cache_write;
         let rates = match self.long_context {
             Some((above, long)) if request_input > above => long,
@@ -158,17 +177,23 @@ impl ModelPrice {
         };
         let usd = |count: u64, rate: f64| count as f64 * rate / 1_000_000.0;
         let one_hour = tokens.cache_write_1h.min(tokens.cache_write);
-        PricedRequest {
+        let write_rate = if tokens.cache_write > 0 {
+            rates.cache_write?
+        } else {
+            0.0
+        };
+        Some(PricedRequest {
             cost: UsageCostSplit {
+                reported_usd: None,
                 input_usd: usd(tokens.input, rates.input),
                 cache_read_usd: usd(tokens.cache_read, rates.cache_read),
-                cache_write_usd: usd(tokens.cache_write - one_hour, rates.cache_write)
+                cache_write_usd: usd(tokens.cache_write - one_hour, write_rate)
                     + usd(one_hour, rates.cache_write_1h()),
                 // Reasoning is part of output and is not charged again.
                 output_usd: usd(tokens.output, rates.output),
             },
             cache_savings_usd: usd(tokens.cache_read, rates.input - rates.cache_read),
-        }
+        })
     }
 }
 
@@ -177,7 +202,7 @@ mod tests {
     use super::*;
 
     fn price_request(model: &str, tokens: &UsageTokens) -> Option<PricedRequest> {
-        ModelPrice::lookup(model).map(|price| price.request(tokens))
+        ModelPrice::lookup(model)?.request(tokens)
     }
 
     fn tokens(input: u64, cache_read: u64, cache_write: u64, output: u64) -> UsageTokens {
@@ -201,6 +226,7 @@ mod tests {
         assert_eq!(
             priced.cost,
             UsageCostSplit {
+                reported_usd: None,
                 input_usd: 4.0,
                 cache_read_usd: 0.4,
                 cache_write_usd: 0.5,
@@ -244,6 +270,12 @@ mod tests {
         let long = price_request("gpt-6.3-astra", &tokens(100_000, 200_000, 0, 10_000)).unwrap();
         assert!((long.cost.output_usd - 0.60).abs() < 1e-9);
         assert!((long.cache_savings_usd - 3.04).abs() < 1e-9);
+    }
+
+    #[test]
+    fn unverified_gateway_and_cache_write_rates_stay_unpriced() {
+        assert_eq!(price_request("other/hy4-flash", &tokens(10, 0, 0, 1)), None);
+        assert_eq!(price_request("gemini-4-neon", &tokens(10, 0, 1, 1)), None);
     }
 
     #[test]
