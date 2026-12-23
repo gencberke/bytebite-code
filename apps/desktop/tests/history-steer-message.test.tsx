@@ -23,7 +23,7 @@ const item = (id: string, position: number, kind: HistoryItem['kind'], body: str
   work: null
 })
 
-test('steering, question receipts and inline compactions stay in order and fold with their Turn', async () => {
+test('steering, request receipts and inline compactions stay in order and fold with their Turn', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true })
   const window = dom.window
   const document = window.document
@@ -86,7 +86,7 @@ test('steering, question receipts and inline compactions stay in order and fold 
     userMessage,
     finalAssistantMessage: null,
     itemCount: entries.length,
-    requestCount: 4,
+    requestCount: 5,
     noticeCount: 5,
     planCount: 0,
     hasUnfinishedContent: false,
@@ -107,17 +107,17 @@ test('steering, question receipts and inline compactions stay in order and fold 
   const reader = {
     async requests() {
       return page(
-        ['legacy', 'answered', 'waiting', 'orphan'].map((id, position) => ({
+        ['legacy', 'answered', 'waiting', 'orphan', 'approval'].map((id, position) => ({
           id,
           position,
           turnId: 'turn',
-          isQuestion: true,
+          isQuestion: id !== 'approval',
           itemId: id === 'orphan' ? 'evicted' : position ? 'steer' : null,
           title: text(id, id),
-          subject: text(id + ':subject', ''),
+          subject: text(id + ':subject', id === 'approval' ? 'cargo test' : ''),
           status: position === 2 ? 'pending' : 'resolved',
-          questionCount: 1,
-          hasAnswers: true
+          questionCount: id === 'approval' ? 0 : 1,
+          hasAnswers: id !== 'approval'
         }))
       )
     },
@@ -173,7 +173,9 @@ test('steering, question receipts and inline compactions stay in order and fold 
     )
   const expected = ['legacy', 'orphan', 'work', 'steer', 'answered', 'refused', 'compact', 'later', 'again']
   try {
+    const approval = () => container.querySelector('[data-request-id="approval"]')
     await show(turn)
+    assert.match(approval()!.textContent!, /cargo test/)
     assert.deepEqual(order(), expected)
     assert.match(
       container.querySelector('[data-question-receipt="answered"]')!.textContent!,
@@ -195,11 +197,13 @@ test('steering, question receipts and inline compactions stay in order and fold 
     )
 
     await show({ ...turn, status: 'completed', settledAtMs: 1000 })
+    assert.equal(approval(), null, 'the approval folds when work finishes')
     assert.doesNotMatch(container.textContent!, /Context compacted|Which profile/)
     assert.equal(steerRows().length, 0, 'it folds with the settled Turn')
     assert.ok(container.querySelector('[data-item-id="notice"]'), 'ordinary notices stay visible')
     await React.act(async () => container.querySelector<HTMLButtonElement>('button[data-slot="turn-line"]')!.click())
     assert.deepEqual(order(), expected)
+    assert.match(approval()!.textContent!, /cargo test/)
     assert.equal(steerRows().length, 1, 'expanding the Turn shows it again')
   } finally {
     await React.act(async () => root.unmount())

@@ -285,7 +285,8 @@ the app or connector name and the provider's message. An automatic decline
 appears in the conversation with its reason. The connector states await
 owner acceptance.
 
-A settled approval keeps its decision and status in view. Long subjects
+Approval receipts fold with the Turn’s work when it settles. Expanding the
+Turn shows each decision and status alongside its subject. Long subjects
 start with a short preview. “Show full details” opens the complete text
 with its line breaks in a bounded scrolling area. “Show less” folds it
 again. Pending approval cards still show the full subject.

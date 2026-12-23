@@ -269,6 +269,7 @@ function FullHistoryTurn({
           work={
             <>
               <HistoryWork history={history} turn={turn} active={active} />
+              <HistoryReceipts history={history} turn={turn} />
               {workFooter}
               {savedTasks}
             </>
@@ -283,7 +284,6 @@ function FullHistoryTurn({
               )}
               <HistoryPlans history={history} turn={turn} />
               <HistoryNotices history={history} turn={turn} />
-              <HistoryReceipts history={history} turn={turn} />
               {kept}
               {hasOutcome ? (
                 <HistoryContent view={error} onRetry={error.retry}>
