@@ -167,7 +167,7 @@ Track new structure work with the delivery package that needs it.
 | Queue rules decide from explicit inputs (pilot) | Done. Queue commands and queued-head preparation produce owned proposals in `bytebite-code-queue`; the engine retains admission, commit and execution | [GEN-60](https://linear.app/gencberke/issue/GEN-60) | Steer and queue editing |
 | Run one engine test; map changes to checks | Done for the runner: it selects a Cargo suite or one exact test, rejects ambiguous/empty selections and preserves staging/cleanup. Nothing maps a change to its checks automatically; the [testing policy](testing.md#select-checks-by-change-impact) selects them | [GEN-61](https://linear.app/gencberke/issue/GEN-61) | Any time |
 | Measure before optimizing | The release baseline and paired streaming measurements are recorded. Use the [measurement guide](testing-native.md#measurement-runs) for the build and workload details. The issue tracks remaining measurement and budget decisions | [GEN-62](https://linear.app/gencberke/issue/GEN-62) | After the first hardening fixes and before performance changes |
-| Narrow UI stores and a smaller Session screen | Done in code; the frame-dependent native Session cases and UI parity are pending. One settings store feeds appearance, side panels and settings; the controller stays the one owner of selection, configure and history ordering and publishes narrow views (`sidebar`, `frame`, `selectedSession`, `composerView` over `app/view-store.ts`) that the Session screen's sidebar, tab strip, open Session, composer and side panel each subscribe to. `screens/session-screen.tsx` holds the frame's state and composes panes from their own screen modules: the open Session with its timeline and dock, the composer, the launch draft, the sidebar and tabs, the Changes panel, attachment inspection and the Session commands. User-visible copy lives in the wording modules of the components that render it (`*-wording.ts`, `composer-availability.ts`); screens pass the facts. Lint rejects copy, state and effects in `screens/` apart from an allow-list of thirteen screen files with their reasons in `eslint.config.mjs`, and `app/` importing `components/` | [GEN-175](https://linear.app/gencberke/issue/GEN-175) | M2 orchestration work that adds per-Session UI |
+| Narrow UI stores and a smaller Session screen | Done in code; the frame-dependent native Session cases and UI parity are pending. One settings store feeds appearance, side panels and settings; the window coordinates selection and draft configuration across Session controllers, each of which owns its history ordering and publishes narrow views (`sidebar`, `frame`, `selectedSession`, `composerView` over `app/view-store.ts`) that the Session screen's sidebar, tab strip, open Session, composer and side panel each subscribe to. `screens/session-screen.tsx` holds the frame's state and composes panes from their own screen modules: the open Session with its timeline and dock, the composer, the launch draft, the sidebar and tabs, the Changes panel, attachment inspection and the Session commands. User-visible copy lives in the wording modules of the components that render it (`*-wording.ts`, `composer-availability.ts`); screens pass the facts. Lint rejects copy, state and effects in `screens/` apart from an allow-list of thirteen screen files with their reasons in `eslint.config.mjs`, and `app/` importing `components/` | [GEN-175](https://linear.app/gencberke/issue/GEN-175) | M2 orchestration work that adds per-Session UI |
 
 The [original proposal](archive/architecture-transition-proposal-2026-11-14.md)
 preserves the reasoning, risks and measurement workloads. Turn checkpoints feed
@@ -311,8 +311,14 @@ without a recorded Session association cannot be attributed retroactively.
 
 Selection remains ephemeral but is ordered through an engine command so selecting
 and clearing unread shares the same lock/commit order as Request and settlement
-updates. The shared Session controller serializes selection requests before detail reads; connection
-resync only reloads detail and does not reapply selection or clear a manual mark.
+updates. The window workspace owns the tab tree and focus. Its controllers serialize
+selection before detail reads and discard superseded choices across panes.
+One engine connection feeds the visible conversation projections. Each pane
+owns its history, Requests, workspace tools and background tasks. The window
+owns the New session target, pending sends, drafts by target and reading
+anchors by Session. A move keeps the visible projection where possible.
+Connection resync only reloads detail and does not reapply selection or
+clear a manual mark.
 Starting a Session selects it before provider events. Unselected settlement or
 new Requests update durable unread. Project grouping, pin ordering and Session
 creation ordering map from stored fields; collapse stays in view state. Recent

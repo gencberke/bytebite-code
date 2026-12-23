@@ -1,3 +1,4 @@
+import type { ReadingPosition } from '../lib/reading-position'
 import { attachmentTargetKey } from '../app-source/attachment-source.ts'
 import { ComposerFlow, type ComposerSendMode } from './composer-flow.ts'
 import { BranchFlow } from './branch-flow.ts'
@@ -176,14 +177,19 @@ function missingEntity(error: unknown, sessionId: string, entityId: string) {
 export class SessionController {
   readonly composer: ComposerFlow
   /** The composer's branch picker and New session's pending branch. */
-  readonly branches: BranchFlow
+  private readonly sessionBranches: BranchFlow
+  private readonly owner?: SessionController
+  private stopDraft?: () => void
+  get branches(): BranchFlow {
+    return this.owner && !this.state.selected ? this.owner.sessionBranches : this.sessionBranches
+  }
   readonly worktrees: WorktreeFlow
   /** The choice Archive offers while a Session's delegated tasks run (GEN-69). */
   readonly archiveChoice = new ArchiveChoice(() => this.source.sessionArchive)
   /** The one-step Undo after the user archives a Session. */
-  readonly archiveUndo = new ArchiveUndo()
+  readonly archiveUndo: ArchiveUndo
   /** What the user folded or opened in conversations, kept for the app run (GEN-319). */
-  readonly timelineFolds = new Map<string, boolean>()
+  readonly timelineFolds: Map<string, boolean>
   readonly sidebar = new ViewStore<SidebarView>({ sessions: [], projects: [], readAtMs: {} })
   readonly frame = new ViewStore<FrameView>({
     selectionPending: true,
@@ -247,7 +253,19 @@ export class SessionController {
   get historyBudget() {
     return this.retainedHistoryBudget
   }
-  readonly historyReads = new HistoryReadPool()
+  readonly historyReads: HistoryReadPool
+  readonly readingPositions: Map<string, ReadingPosition>
+  /** A window can route a selection to an already open tab in another pane. */
+  paneNavigation?: {
+    redirect(id?: string): SessionController | undefined
+    focus(): Promise<boolean>
+    begin(): () => boolean
+    active(): SessionController
+    generation(): number
+    received(id: string): void
+    selected(): void
+    leaving(id: string): void
+  }
   /**
    * What the delegated children's histories retain, apart from the open Session's: a child read in
    * the Subagents tab never pushes the parent's timeline past its limit, and the parent's history
@@ -274,10 +292,15 @@ export class SessionController {
   readonly source: SessionSource
   readonly platform: PlatformSource
 
-  constructor(source: SessionSource, platform: PlatformSource) {
+  constructor(source: SessionSource, platform: PlatformSource, owner?: SessionController) {
+    this.owner = owner
+    this.archiveUndo = owner?.archiveUndo ?? new ArchiveUndo()
+    this.historyReads = owner?.historyReads ?? new HistoryReadPool()
+    this.readingPositions = owner?.readingPositions ?? new Map()
+    this.timelineFolds = owner?.timelineFolds ?? new Map()
     this.source = source
     this.platform = platform
-    this.composer = new ComposerFlow(source, this.composerContext)
+    this.composer = new ComposerFlow(source, this.composerContext, owner?.composer)
     this.childRequests = new ChildRequestControls(source.historyReader, this.historyReads, () => {
       // Published after the change that caused it, never inside a publication.
       if (this.childRequestsQueued) return
@@ -288,7 +311,7 @@ export class SessionController {
       })
     })
     this.worktrees = new WorktreeFlow(source.worktrees)
-    this.branches = new BranchFlow(source.branches, (target, checkout) => {
+    this.sessionBranches = new BranchFlow(source.branches, (target, checkout) => {
       // The draft's checkout arrives with its next snapshot. Files and Changes of every
       // Session in the switched worktree follow the engine's `checkoutSwitched` event.
       if (target.kind === 'session' && this.currentHistory?.scope.sessionId === target.sessionId)
@@ -332,10 +355,10 @@ export class SessionController {
         if (removed) this.desiredProjectId = null
         this.knownProjects = current
         const previousDraft = this.state.snapshot?.draft
-        if (previousDraft && previousDraft.workModeRevision !== snapshot.draft?.workModeRevision)
+        if (!owner && previousDraft && previousDraft.workModeRevision !== snapshot.draft?.workModeRevision)
           this.branches.draftTargetChanged()
         // Skill pills belong to the instance and folder they were chosen for (GEN-75).
-        if (snapshot.draft)
+        if (!owner && snapshot.draft)
           this.composer.keepSkillsOf(
             { kind: 'draft', id: 'new' },
             snapshot.draft.providerInstance,
@@ -346,11 +369,11 @@ export class SessionController {
           ...this.conversationUpdate(snapshot),
           workControl: this.source.workControl?.read(),
           ...(removed ? { draftProjectId: null } : {}),
-          ...(snapshot.draft && this.state.workspaceDraft.checked
+          ...(!owner && snapshot.draft && this.state.workspaceDraft.checked
             ? { workspaceDraft: { value: snapshot.draft.workspace, checked: true } }
             : {})
         })
-        if (initial && snapshot.draft && !snapshot.draft.workspace && !this.state.configurePending) {
+        if (!owner && initial && snapshot.draft && !snapshot.draft.workspace && !this.state.configurePending) {
           const saved = lastProject(!!this.composer.readDraft())
           const project = snapshot.projects.find((p) => p.id === saved)
           if (project) void this.chooseTarget(project.root, project.id)
@@ -366,7 +389,7 @@ export class SessionController {
           this.awaitingHistorySnapshot = false
           this.childHistories.reset()
         }
-        if (initial || replaceHistory) {
+        if (!owner && (initial || replaceHistory)) {
           this.draftCheck?.abort()
           this.draftCheck = new AbortController()
           void this.reconcileSavedDrafts(snapshot, this.draftCheck.signal)
@@ -391,7 +414,7 @@ export class SessionController {
         if (update.kind === 'sessionRemoved' || update.kind === 'sessionChanged')
           this.archiveUndo.forget(update.kind === 'sessionChanged' ? update.session.id : update.sessionId)
         if (update.kind === 'sessionRemoved') {
-          this.forgetSession(update.sessionId)
+          if (!owner) this.forgetSession(update.sessionId)
           this.leave(update.sessionId)
         } else if (update.kind === 'worktreeRemoval') {
           const { outcome } = update
@@ -420,6 +443,20 @@ export class SessionController {
         this.setError(message)
       }
     })
+    if (owner) {
+      // New session has one target, one configuration queue and one pending branch in the window.
+      const syncDraft = () => {
+        const { draftProjectId, workspaceDraft, configurePending } = owner.read()
+        if (
+          draftProjectId !== this.state.draftProjectId ||
+          workspaceDraft !== this.state.workspaceDraft ||
+          configurePending !== this.state.configurePending
+        )
+          this.update({ draftProjectId, workspaceDraft, configurePending })
+      }
+      this.stopDraft = owner.subscribe(syncDraft)
+      syncDraft()
+    }
     this.stopConversation = source.conversation?.subscribe(() => {
       this.update(this.conversationUpdate())
     })
@@ -433,7 +470,7 @@ export class SessionController {
     this.stopComposer = this.composer.subscribe(() => this.publish())
     this.publish()
     // A renderer start selects the draft; navigating/remounting a screen never reconnects.
-    void this.select()
+    if (!owner) void this.select()
   }
 
   read = () => this.state
@@ -896,7 +933,7 @@ export class SessionController {
     const current = control?.sessionId === selected && control?.epoch === snapshot?.epoch ? control : undefined
     const children = current?.summary.childRequests?.map((child) => child.sessionId) ?? []
     const before = this.source.conversation?.read()
-    this.connection.childControls?.(current ? this.childRequests.read(children) : [], current?.sessionId)
+    this.connection?.childControls?.(current ? this.childRequests.read(children) : [], current?.sessionId)
     // A conversation that took the children published its change, and the window with it.
     if (this.source.conversation?.read() === before) this.update(this.conversationUpdate())
   }
@@ -1062,6 +1099,7 @@ export class SessionController {
   }
 
   private forgetSession(id: string) {
+    this.readingPositions.delete(id)
     const control = this.state.control
     if (control?.sessionId === id && control.latestTurn) this.timelineFolds.delete(`tasks:${control.latestTurn.id}`)
     this.source.editor?.remove(id)
@@ -1080,6 +1118,7 @@ export class SessionController {
     this.update({ selected: undefined })
     this.clearHistory()
     void this.connection.select()
+    this.paneNavigation?.leaving(id)
   }
 
   select = async (id?: string) => {
@@ -1124,6 +1163,38 @@ export class SessionController {
 
   selectSearchResult = (id: string) => this.selectSession(id)
 
+  /** Changing focused panes does not re-open the history or invalidate a pending send. */
+  async requestPaneFocus(id?: string) {
+    try {
+      const receipt = await this.submitSelection(id)
+      if (!receipt.accepted) this.setError(receipt.error ?? 'Selection was rejected')
+      return receipt.accepted && !this.closed
+    } catch (error) {
+      if (!this.closed) this.setError(String(error))
+      return false
+    }
+  }
+
+  /** The workspace has already obtained a selection receipt for the focus destination.
+   * Its other visible panes only need local projections, never another engine selection. */
+  showPane(id?: string) {
+    if (!this.state.selectionPending && this.state.selected === id && !this.state.dashboard) return
+    this.selectionGeneration++
+    this.update({ selected: id, selectionPending: false, dashboard: false, error: undefined })
+    this.historyResyncs = 0
+    this.openAtReadingPosition()
+  }
+
+  private openAtReadingPosition() {
+    const saved = this.state.selected && this.readingPositions.get(this.state.selected)
+    if (!saved || (saved.inherited && !saved.forkStart)) return this.openHistory()
+    this.clearHistory()
+    this.historyAnchor = saved.inherited ? saved.forkStart : saved.turnId
+    this.historyItemAnchor = saved.inherited ? undefined : saved.itemId
+    this.historyEntryAnchor = saved.inherited ? undefined : saved.entryId
+    this.openHistory(true)
+  }
+
   private submitSelection(id?: string) {
     return this.source.submit({ kind: 'selectSession', commandId: this.commandId(), sessionId: id ?? null })
   }
@@ -1134,7 +1205,7 @@ export class SessionController {
     const generation = this.selectionGeneration
     this.selectionQueue = this.selectionQueue.then(async () => {
       if (this.closed) return
-      const id = this.state.selected
+      const id = (this.paneNavigation?.active() ?? this).read().selected
       try {
         const receipt = await this.submitSelection(id)
         if (!receipt.accepted) throw new Error(receipt.error ?? 'Selection was rejected')
@@ -1155,6 +1226,12 @@ export class SessionController {
 
   private selectSession(id?: string, fromArchive = false, dashboard = false): Promise<boolean> {
     if (this.closed) return Promise.resolve(false)
+    const other = !dashboard && this.paneNavigation?.redirect(id)
+    if (other) {
+      if (other.read().selected === id && !other.read().dashboard) return other.paneNavigation!.focus()
+      return other.selectSession(id, fromArchive)
+    }
+    const currentPane = this.paneNavigation?.begin()
     let opened = false
     let accepted = false
     const request = { id, fromArchive }
@@ -1168,12 +1245,19 @@ export class SessionController {
         const receipt = await this.submitSelection(id)
         accepted = receipt.accepted
         if (this.closed || !this.pendingSelections.has(request)) return
+        if (currentPane && !currentPane()) return
         if (!receipt.accepted) {
           if (generation === this.selectionGeneration) this.setError(receipt.error ?? 'Selection was rejected')
           return
         }
         await this.connection.select(id)
-        if (this.closed || !this.pendingSelections.has(request)) return
+        if (this.closed || !this.pendingSelections.has(request) || (currentPane && !currentPane())) return
+        // A first-message receipt can create a visible tab while this choice is in flight.
+        const visible = !dashboard && this.paneNavigation?.redirect(id)
+        if (visible) {
+          await visible.paneNavigation!.focus()
+          return
+        }
         if (fromArchive || id !== this.archivedSelection)
           this.archivedSelection =
             fromArchive && !this.state.snapshot?.sessions.some((session) => session.id === id) ? id : undefined
@@ -1189,7 +1273,7 @@ export class SessionController {
         this.historyResyncs = 0
         // A renewal still in flight stays pending: its snapshot rereads this
         // Session's control, which may report Requests this read missed.
-        this.openHistory()
+        this.openAtReadingPosition()
         opened = true
       })
       .catch((error: unknown) => {
@@ -1206,6 +1290,7 @@ export class SessionController {
         }
         if (generation !== this.selectionGeneration) return
         this.update({ selectionPending: false })
+        if (!currentPane || currentPane()) this.paneNavigation?.selected()
       })
     return this.selectionQueue.then(() => opened && !this.closed && generation === this.selectionGeneration)
   }
@@ -1240,10 +1325,10 @@ export class SessionController {
   }
 
   prepareArchiveUndo(sessionId: string, title: string) {
-    const selectionGeneration = this.selectionGeneration
+    const selectionGeneration = this.paneNavigation?.generation() ?? this.selectionGeneration
     const wasOpen = this.state.selected === sessionId && !this.state.dashboard && !this.state.selectionPending
     return () => {
-      if (!this.closed) this.archiveUndo.offer({ sessionId, title, wasOpen, selectionGeneration })
+      if (!(this.owner ?? this).closed) this.archiveUndo.offer({ sessionId, title, wasOpen, selectionGeneration })
     }
   }
 
@@ -1261,7 +1346,12 @@ export class SessionController {
         return receipt
       }, sessionTarget(sessionId))
       // Leaving on archive preserves the generation. Selecting a Session or Dashboard advances it.
-      if (restored && wasOpen && selectionGeneration === this.selectionGeneration) await this.select(sessionId)
+      if (
+        restored &&
+        wasOpen &&
+        selectionGeneration === (this.paneNavigation?.generation() ?? this.selectionGeneration)
+      )
+        await this.select(sessionId)
     })
   }
 
@@ -1499,7 +1589,8 @@ export class SessionController {
   private composerContext = () => {
     const { selected, control } = this.state
     const selectionGeneration = this.selectionGeneration
-    const configureGeneration = this.configureGeneration
+    const draftOwner = this.owner ?? this
+    const configureGeneration = draftOwner.configureGeneration
     const target = this.composerTarget()
     const currentTarget = () =>
       !this.closed &&
@@ -1508,7 +1599,7 @@ export class SessionController {
     return {
       target,
       isCurrent: currentTarget,
-      canSubmitDraft: () => currentTarget() && configureGeneration === this.configureGeneration,
+      canSubmitDraft: () => currentTarget() && configureGeneration === draftOwner.configureGeneration,
       prepareLaunch: selected ? undefined : this.branches.prepareLaunch,
       draftRevision: selected ? undefined : (this.state.snapshot?.draft?.workModeRevision ?? null),
       turnId: control?.latestTurn?.id,
@@ -1531,8 +1622,13 @@ export class SessionController {
           ? (turnId: string) => this.waitForFork(selected, turnId)
           : undefined,
       firstMessageAccepted: (sessionId: string) => {
-        if (currentTarget()) void this.select(sessionId)
-        else this.restoreEngineSelection()
+        const window = this.owner ?? this
+        const focused = window.paneNavigation?.active() ?? this
+        if (currentTarget() && focused === this) void this.select(sessionId)
+        else {
+          if (currentTarget()) this.paneNavigation?.received(sessionId)
+          focused.restoreEngineSelection()
+        }
       }
     }
   }
@@ -1662,9 +1758,10 @@ export class SessionController {
     path = this.state.workspaceDraft.value,
     projectId = this.state.draftProjectId,
     applyDefault = false
-  ) => {
+  ): Promise<void> => {
+    if (this.owner) return this.owner.configure(model, effort, path, projectId, applyDefault)
     const generation = ++this.configureGeneration
-    const target = this.composerTarget()
+    const target: AttachmentTarget = { kind: 'draft', id: 'new' }
     this.update({ configurePending: true })
     this.configureQueue = this.configureQueue
       .catch(() => {})
@@ -1715,7 +1812,9 @@ export class SessionController {
     return this.configureQueue
   }
 
-  openDraft = async (project?: Project | null) => {
+  openDraft = async (project?: Project | null): Promise<void> => {
+    const other = this.paneNavigation?.redirect()
+    if (other) return other.openDraft(project)
     const pending = this.select()
     const generation = this.selectionGeneration
     await pending
@@ -1746,7 +1845,8 @@ export class SessionController {
         await this.chooseTarget(workspace, null)
     }
   }
-  chooseTarget = async (path: string, projectId: string | null) => {
+  chooseTarget = async (path: string, projectId: string | null): Promise<void> => {
+    if (this.owner) return this.owner.chooseTarget(path, projectId)
     if (path !== this.state.workspaceDraft.value || projectId !== this.state.draftProjectId) {
       this.branches.clearDraftChoice()
       this.branches.draftTargetChanged()
@@ -1816,10 +1916,11 @@ export class SessionController {
     this.composer.close()
     this.childRequests.close()
     this.childHistories.reset()
-    this.branches.close()
+    this.stopDraft?.()
+    this.sessionBranches.close()
     this.worktrees.close()
-    this.archiveUndo.close()
-    this.timelineFolds.clear()
+    if (!this.owner) this.archiveUndo.close()
+    if (!this.owner) this.timelineFolds.clear()
     this.cancelForkWaits()
     this.stopComposer?.()
     this.stopProviders?.()

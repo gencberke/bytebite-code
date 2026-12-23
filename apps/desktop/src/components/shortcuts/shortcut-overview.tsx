@@ -32,7 +32,7 @@ export function ShortcutOverview({
           event.preventDefault()
           const target = opener.current?.isConnected
             ? opener.current
-            : (document.querySelector<HTMLElement>('textarea[aria-label="Message"]') ??
+            : (document.querySelector<HTMLElement>('textarea[aria-label="Message"]:not([data-pane-active="false"] *)') ??
               document.querySelector<HTMLElement>('button[aria-label="Archived"]'))
           target?.focus({ preventScroll: true })
         }}

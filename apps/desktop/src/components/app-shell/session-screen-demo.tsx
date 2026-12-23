@@ -50,6 +50,7 @@ type ScreenProps = {
   composerPreview?: ReactNode
   view?: SidebarView
   collapsed?: boolean
+  defaultSidebarPeek?: boolean
   newSessionOpen?: boolean
   /** The side panel open on its tool list or on Changes. */
   sidePanel?: 'tools' | 'changes'
@@ -75,6 +76,7 @@ export function SessionScreen({
   composer,
   center,
   collapsed = false,
+  defaultSidebarPeek,
   newSessionOpen = false,
   sidePanel: initialPanel,
   shortcuts = false,
@@ -119,6 +121,7 @@ export function SessionScreen({
           compact ? 'relative min-w-0 flex-1 [&>header>div>span[aria-hidden]]:hidden' : 'relative min-w-0 flex-1'
         }
         sidebarCollapsed={sidebarCollapsed}
+        defaultSidebarPeek={defaultSidebarPeek}
         onSidebarCollapsedChange={setSidebarCollapsed}
         translucent={translucent}
         navigation={

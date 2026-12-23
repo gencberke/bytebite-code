@@ -10,13 +10,25 @@ type Submission = {
   unconfirmed?: true
 }
 
+/** A delegated question may be visible in both the parent and the child's pane. */
+export function createQuestionSubmissions() {
+  return { pending: new Map<string, Submission>(), listeners: new Set<(id: string) => void>() }
+}
+
 /** The selected, reconciled control owns live questions; history owns terminal receipts. */
-export function createRealConversationSource(submit: (command: Command) => Promise<CommandReceipt>) {
+export function createRealConversationSource(
+  submit: (command: Command) => Promise<CommandReceipt>,
+  answers = createQuestionSubmissions()
+) {
   let closed = false
   let controlSequence = 0
   let state: ConversationState = { progress: {}, questions: [] }
   const listeners = new Set<() => void>()
-  const submissions = new Map<string, Submission>()
+  const submissions = answers.pending
+  function changed(id: string) {
+    if (state.questions.some((question) => question.id === id)) updateQuestions()
+  }
+  answers.listeners.add(changed)
 
   function publish() {
     if (!closed) for (const listener of listeners) listener()
@@ -137,6 +149,9 @@ export function createRealConversationSource(submit: (command: Command) => Promi
 
   function submitAnswer(command: Submission['command']) {
     const { requestId, sessionId } = command
+    const notify = () => {
+      for (const listener of answers.listeners) listener(requestId)
+    }
     const submission: Submission = {
       command,
       sessionId,
@@ -147,21 +162,21 @@ export function createRealConversationSource(submit: (command: Command) => Promi
           (result) => {
             if (!result.accepted && submissions.get(requestId) === submission) {
               submissions.delete(requestId)
-              updateQuestions()
+              notify()
             }
             return result
           },
           (error: unknown) => {
             if (submissions.get(requestId) === submission) {
               submission.unconfirmed = true
-              updateQuestions()
+              notify()
             }
             throw error
           }
         )
     }
     submissions.set(requestId, submission)
-    updateQuestions()
+    notify()
     return submission.receipt
   }
 
@@ -219,7 +234,8 @@ export function createRealConversationSource(submit: (command: Command) => Promi
       own = []
       children = []
       listeners.clear()
-      submissions.clear()
+      answers.listeners.delete(changed)
+      if (!answers.listeners.size) submissions.clear()
     }
   }
 }

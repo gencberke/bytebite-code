@@ -72,6 +72,8 @@ export const OpenSession = memo(function OpenSession({
     <SenderSessions.Provider value={controller}>
       <SessionView
         key={selected}
+        sessionId={selected}
+        readingPositions={controller.readingPositions}
         history={paging}
         findBar={search.bar && <SessionFind {...search.bar} />}
         match={search.match}

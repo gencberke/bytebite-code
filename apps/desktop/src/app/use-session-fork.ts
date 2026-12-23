@@ -84,12 +84,21 @@ export function useInheritedHistory(controller: SessionController, lineage: Sess
   const { sourceId, position } = lineage
   useEffect(() => {
     const reader = controller.source.historyReader
-    // The initial page ends at the inclusive fork point, even after the source advances.
+    const selected = controller.read().selected
+    const saved = selected && controller.readingPositions.get(selected)
+    // Only the source owns the inherited anchor. No page can cross the fork point.
     const view = new SessionHistoryState(
       {
         ...reader,
         turns: async (id, window) => {
-          const page = await reader.turns(id, window.kind === 'latest' ? { kind: 'atTurn', position } : window)
+          const page = await reader.turns(
+            id,
+            window.kind !== 'latest'
+              ? window
+              : saved && saved.inherited && saved.sessionId === sourceId
+                ? { kind: 'around', anchorId: saved.turnId }
+                : { kind: 'atTurn', position }
+          )
           const entries = page.entries.filter((row) => row.position <= position)
           return { ...page, entries, hasNewer: page.hasNewer && (entries.at(-1)?.position ?? position) < position }
         }

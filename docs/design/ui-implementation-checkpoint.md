@@ -17,6 +17,13 @@ and `capturePanel` states show each layout without the comparison controls.
 These are synthetic proposals pending owner review. The earlier fixtures
 below remain references for individual states.
 
+**Multi-Session workspace (pending).** GEN-329, GEN-366 and GEN-367 use
+`session-list/session-preview` (temporaryProjects and activityPreview),
+`composer/composer:sessionReference` and `session-tabs/session-panes`
+(splitPreview, nestedDrafts and nestedTools). Compare with native
+`multi-session` and `history-selection`. Physical input and visual acceptance
+remain open.
+
 **External Sessions ([GEN-79](https://linear.app/gencberke/issue/GEN-79)).**
 Reference in `session-list/external-sessions` with
 `review`, `partial`, `empty`, `unavailable` and `confirmation`. The connected dialog uses one selection per import.

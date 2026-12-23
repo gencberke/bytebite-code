@@ -52,7 +52,7 @@ export function useShownState(session: { state: SessionState; unread: boolean } 
 }
 
 /** Only a visible age subscribes. Read marks use the independent, faster clock above. */
-function ActivityTime({ timestamp }: { timestamp: number }) {
+export function ActivityTime({ timestamp }: { timestamp: number }) {
   const clock = useContext(PresentationClock)
   const now = clock.getMinuteSnapshot ?? clock.getSnapshot ?? clock.now
   return useSyncExternalStore(clock.subscribeMinute ?? clock.subscribe, () => activityTimeLabel(timestamp, now()))

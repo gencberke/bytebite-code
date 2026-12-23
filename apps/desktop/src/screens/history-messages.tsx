@@ -115,6 +115,7 @@ export const HistoryMessage = memo(function HistoryMessage({
           if (item.kind === 'userMessage')
             return (
               <UserMessage
+                messageId={item.id}
                 inherited={inherited}
                 reveal={reveal}
                 lead={item.senderSessionId ? <SenderLine id={item.senderSessionId} /> : undefined}

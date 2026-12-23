@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
 import { IconButton } from '@/components/ui/icon-button'
 import { SidebarFloatingLeftIcon } from '@/components/ui/icons'
 import { cn } from '@/lib/class-names'
 import { PanelResizeHandle } from './panel-resize-handle'
+import { useSidebarPeek } from './use-sidebar-peek'
 import { usePanelWidth } from './window-layout'
 import { WindowControlsInset } from './window-controls-inset'
 
@@ -20,6 +21,7 @@ function panelLimit({ min, max }: { min: number; max: number }, available: numbe
 }
 
 type AppShellProps = {
+  shellRef?: Ref<HTMLDivElement>
   /** The sidebar under the window bar: the app's name with view toggle and search, New session and the session list. */
   sidebar: ReactNode
   /** The window bar's tabs, over the panel. */
@@ -34,6 +36,8 @@ type AppShellProps = {
   statusBar?: ReactNode
   rememberLayout?: boolean
   sidebarCollapsed: boolean
+  /** Fixtures can start with the pointer already at the edge. */
+  defaultSidebarPeek?: boolean
   onSidebarCollapsedChange: (collapsed: boolean) => void
   /**
    * Let the window's native material show through every surface (D-59): the chrome (sidebar,
@@ -58,6 +62,7 @@ type AppShellProps = {
  * the sidebar is hidden. The bar drags the window.
  */
 export function AppShell({
+  shellRef,
   sidebar,
   tabs,
   titlebarActions,
@@ -66,6 +71,7 @@ export function AppShell({
   statusBar,
   rememberLayout = false,
   sidebarCollapsed,
+  defaultSidebarPeek,
   onSidebarCollapsedChange,
   translucent = false,
   covered = false,
@@ -73,9 +79,11 @@ export function AppShell({
   className
 }: AppShellProps) {
   const body = useRef<HTMLDivElement>(null)
+  useImperativeHandle(shellRef, () => body.current!, [])
   const [bodyWidth, setBodyWidth] = useState<number>()
   const [preferredSidebarWidth, setSidebarWidth] = usePanelWidth('sidebar', SIDEBAR, rememberLayout)
   const [preferredRightWidth, setRightWidth] = usePanelWidth('workspace', RIGHT_PANEL, rememberLayout)
+  const peek = useSidebarPeek(sidebarCollapsed && !covered, defaultSidebarPeek)
 
   useLayoutEffect(() => {
     const element = body.current
@@ -124,7 +132,7 @@ export function AppShell({
             className="flex h-full shrink-0 items-center gap-0.5 px-2"
           >
             <WindowControlsInset />
-            <SidebarToggle collapsed={sidebarCollapsed} onToggle={() => onSidebarCollapsedChange(!sidebarCollapsed)} />
+            <SidebarToggle peeking={peek.open} collapsed={sidebarCollapsed} onToggle={() => onSidebarCollapsedChange(!sidebarCollapsed)} />
             {/* After Codex, Back and Forward sit at the sidebar's right edge; collapsed, beside the toggle. */}
             {sidebarCollapsed ? null : <div data-tauri-drag-region className="flex-1 self-stretch" />}
             {navigation}
@@ -138,8 +146,36 @@ export function AppShell({
           </div>
         </header>
 
-        <div className="flex min-h-0 flex-1">
-          {sidebarCollapsed ? null : (
+        <div className="relative flex min-h-0 flex-1">
+          {sidebarCollapsed && !covered && !peek.open ? (
+            <div
+              aria-hidden
+              data-slot="sidebar-edge"
+              className="absolute inset-y-0 left-0 z-50 w-2"
+              onPointerEnter={peek.enter}
+            />
+          ) : null}
+          {peek.open ? (
+            <aside
+              aria-label="Sessions"
+              data-slot="sidebar-peek"
+              ref={peek.panel}
+              onPointerLeave={peek.leave}
+              style={{ width: preferredSidebarWidth }}
+              className={cn('absolute inset-y-0 left-0 z-50 max-w-full', peek.withdrawn && 'pointer-events-none')}
+            >
+              <div
+                className={cn(
+                  'flex h-full select-none flex-col rounded-r-lg bg-sidebar shadow-floating [&_input]:select-text',
+                  'transition-transform duration-(--motion-base) ease-settle motion-reduce:transition-none starting:-translate-x-full',
+                  peek.withdrawn && '-translate-x-full'
+                )}
+              >
+                <div className="flex min-h-0 flex-1 flex-col">{sidebar}</div>
+                {statusBar}
+              </div>
+            </aside>
+          ) : sidebarCollapsed ? null : (
             <aside
               aria-label="Sessions"
               data-translucent={translucent || undefined}
@@ -166,7 +202,12 @@ export function AppShell({
               className="surface-panel @container/panel relative flex min-w-0 flex-1 overflow-hidden text-foreground"
             >
               <main className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</main>
-              {sidebarCollapsed ? statusBar : null}
+              {/* Keep the narrow panel's icon rail space while its controls live in the overlay. */}
+              {peek.open && statusBar ? (
+                <div aria-hidden className="order-first hidden w-10 shrink-0 @max-[65rem]/panel:block" />
+              ) : sidebarCollapsed ? (
+                statusBar
+              ) : null}
             </div>
           </div>
         </div>
@@ -194,12 +235,18 @@ export function AppShell({
   )
 }
 
-function SidebarToggle({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
+function SidebarToggle({ collapsed, onToggle, peeking }: { collapsed: boolean; onToggle: () => void; peeking: boolean }) {
+  const [hintOpen, setHintOpen] = useState(false)
+  useLayoutEffect(() => {
+    if (peeking) setHintOpen(false)
+  }, [peeking])
   const label = collapsed ? 'Show sidebar' : 'Hide sidebar'
   return (
     <IconButton
       label={label}
       hint={<ShortcutHint id="toggle-sidebar" />}
+      tooltipOpen={!peeking && hintOpen}
+      onTooltipOpenChange={(open) => setHintOpen(!peeking && open)}
       aria-expanded={!collapsed}
       onClick={onToggle}
       className="text-sidebar-secondary-foreground"

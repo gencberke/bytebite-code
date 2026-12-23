@@ -18,6 +18,8 @@ import { PendingIcon } from '@/components/ui/pending-icon'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/class-names'
 import { SkillPills } from './skill-pills'
+import { SessionReferences } from './session-reference'
+import { splitSessionReferences } from '@/lib/session-reference-text'
 import type { AttachmentView, QueuedMessageView } from './composer-view'
 
 export type HeldQueue = { reason?: string; onStopTasksAndSend: () => void; busy?: boolean }
@@ -55,13 +57,13 @@ type QueuedMessagesProps = {
   onCollapsedChange?: (collapsed: boolean) => void
 }
 
-const messageText = (message: QueuedMessageView) =>
-  message.text ||
-  (message.skills?.length
-    ? message.skills.map((skill) => `/${skill.label}`).join(' ')
-    : message.attachments?.length
-      ? 'Attachments'
-      : '')
+function messageText(message: QueuedMessageView) {
+  const { text, ids } = splitSessionReferences(message.text)
+  if (ids.length) return text || 'Session reference'
+  if (text) return text
+  if (message.skills?.length) return message.skills.map((skill) => `/${skill.label}`).join(' ')
+  return message.attachments?.length ? 'Attachments' : ''
+}
 
 /**
  * Messages waiting for the running Turn to end, as a tray on top of the composer (GEN-294). It
@@ -168,6 +170,7 @@ export function QueuedMessages({
               className="flex min-w-0 flex-col gap-1 rounded-md bg-card py-1.5 pr-1 pl-3"
             >
               {message.sender}
+              <SessionReferences ids={splitSessionReferences(message.text).ids} />
               <div className="flex min-w-0 items-start gap-2">
                 {onlySkills ? (
                   <SkillPills skills={message.skills!} className="min-w-0 flex-1 px-0 pt-0.5" />

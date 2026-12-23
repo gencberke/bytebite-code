@@ -22,6 +22,7 @@ import { orderedProjects, orderedSessions, projectViews, recentFolders } from '.
 
 /** The New session draft: where it starts, with which provider, and its composer. */
 export function LaunchPane({
+  active = true,
   controller,
   providers,
   setup,
@@ -33,6 +34,7 @@ export function LaunchPane({
   versionWarnings,
   onInspect
 }: {
+  active?: boolean
   controller: SessionController
   providers: ProviderState | undefined
   setup: DraftState
@@ -121,6 +123,7 @@ export function LaunchPane({
       checkoutLead={workspaceLead(workspaceChoiceView(setup.workspaceChoice ?? undefined))}
       composer={
         <ComposerPane
+          autoFocus={active}
           controller={controller}
           providers={providers}
           setup={setup}

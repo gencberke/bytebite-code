@@ -6,11 +6,13 @@ import { ChildSessionsToggle } from './session-meta-line'
 import { ProviderMark } from './provider-mark'
 import { SessionStateIcon } from './session-state-icon'
 import { SessionSurface } from './session-surface'
+import type { SessionPreviewView } from './session-preview-view'
 import { SessionTitleEditor } from './session-title-editor'
 
 const depthIndent = ['', 'ml-4', 'ml-8'] as const
 
 type SessionRowProps = {
+  preview?: SessionPreviewView
   session: Omit<SessionRowView, 'project' | 'timeLabel'> & SessionActivity
   current?: boolean
   /** Nesting level for child sessions shown under their parent. */
@@ -33,6 +35,7 @@ type SessionRowProps = {
  * Sessions read as a compact list.
  */
 export function SessionRow({
+  preview,
   session,
   current,
   depth = 0,
@@ -53,6 +56,7 @@ export function SessionRow({
     'can-hover:group-hover/session:invisible can-hover:group-focus-within/session:invisible can-hover:group-has-[[data-state=open]]/session:invisible'
   return (
     <SessionSurface
+      preview={preview}
       label={session.title}
       description={state === 'idle' ? undefined : sessionStateLabel[state]}
       current={current}

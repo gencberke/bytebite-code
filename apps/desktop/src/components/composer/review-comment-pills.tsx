@@ -134,7 +134,9 @@ export function ReviewCommentPills({
               event.preventDefault()
               const target = trigger.current?.isConnected
                 ? trigger.current
-                : document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')
+                : document.querySelector<HTMLTextAreaElement>(
+                    'textarea[aria-label="Message"]:not([data-pane-active="false"] *)'
+                  )
               target?.focus({ preventScroll: true })
             }}
           >

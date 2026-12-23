@@ -82,6 +82,11 @@ test(
       try {
         await render(false)
         assert.equal(accepts?.(), true)
+        const pane = document.getElementById('root')!
+        pane.dataset.paneActive = 'false'
+        assert.equal(accepts?.(), false, 'an unfocused split cannot also take the native file drop')
+        pane.dataset.paneActive = 'true'
+        assert.equal(accepts?.(), true)
         switching = true
         assert.equal(accepts?.(), false, 'a Session switch refuses the drop')
         switching = false

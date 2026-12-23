@@ -65,6 +65,8 @@ export interface SessionConnection {
 
 /** Existing domain contracts cross this seam; native transport and setup stay behind it. */
 export interface SessionSource {
+  /** Another selection on the window's existing connection. Closing it releases only that view. */
+  createPane?(): SessionSource
   readonly dashboard?: import('./dashboard-source').DashboardSource
   readonly externalSessions?: {
     preview(projectId: string, instance: string): Promise<import('../generated/contracts').ExternalSessions>

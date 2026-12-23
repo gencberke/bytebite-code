@@ -1,3 +1,4 @@
+import type { ReadingPosition } from '@/lib/reading-position'
 import {
   useCallback,
   useEffect,
@@ -62,6 +63,8 @@ type HistoryNavigation = HistoryEdgeView & {
   onViewport?(view: HistoryViewport): void
 }
 type SessionViewProps = {
+  readingPositions?: Map<string, ReadingPosition>
+  sessionId?: string
   findBar?: ReactNode
   match?: FindMatch
   timeline: ReactNode
@@ -71,17 +74,7 @@ type SessionViewProps = {
   /** Changes on each of the user's sends; the view then returns to the latest Turn. */
   latestRequest?: number
 }
-type Anchor = {
-  sessionId?: string
-  inherited: boolean
-  block?: { node: Element; offset: number }
-  turnId: string
-  itemId?: string
-  entryId?: string
-  entryOffset?: number
-  offset: number
-  turnOffset: number
-}
+type Anchor = ReadingPosition & { block?: { node: Element; offset: number } }
 
 function scrollGeometry(element: HTMLElement) {
   const height = element.scrollHeight
@@ -116,17 +109,18 @@ function anchorDrift(element: HTMLElement, saved: Anchor) {
 }
 
 /** Shared conversation scroll: live following and stable anchors are independent of page residency. */
-export function SessionView({ timeline, dock, composer, history, latestRequest, findBar, match }: SessionViewProps) {
+export function SessionView({ readingPositions, sessionId, timeline, dock, composer, history, latestRequest, findBar, match }: SessionViewProps) {
   const scrollId = useId()
   const track = useRef<HTMLDivElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const bottom = useRef<HTMLDivElement>(null)
-  const following = useRef(true)
+  const initial = useRef(sessionId ? readingPositions?.get(sessionId) : undefined)
+  const following = useRef(!initial.current)
   const previousTop = useRef(0)
   const previousGeometry = useRef({ height: 0, client: 0 })
   const automaticTop = useRef<number | undefined>(undefined)
-  const anchor = useRef<Anchor | undefined>(undefined)
+  const anchor = useRef<Anchor | undefined>(initial.current)
   const insertion = useRef<{ entry: HTMLElement; range: HTMLElement; page?: string; offset: number } | undefined>(
     undefined
   )
@@ -310,6 +304,15 @@ export function SessionView({ timeline, dock, composer, history, latestRequest, 
       anchorEntryId: saved?.entryId,
       following: follows
     }
+    if (sessionId && readingPositions) {
+      const reading = anchor.current?.inherited ? anchor.current : saved
+      if (follows && visibleIds.length) readingPositions.delete(sessionId)
+      else if (!follows && reading) {
+        const { block: _block, ...position } = reading
+        if (position.inherited) position.forkStart = turns[0]?.dataset.turnId
+        readingPositions.set(sessionId, position)
+      }
+    }
     const previous = lastViewport.current
     if (
       previous &&
@@ -323,7 +326,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest, 
       return
     lastViewport.current = next
     onViewport(next)
-  }, [])
+  }, [sessionId, readingPositions])
   const loadOlder = useCallback(() => {
     const history = latestHistory.current
     if (!history?.hasOlder || history.loading) return

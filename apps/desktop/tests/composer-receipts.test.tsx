@@ -325,6 +325,91 @@ async function withComposer(
   }
 }
 
+test('a Session drop keeps the draft selection, opens by id and queues one reference across a lost receipt', async () => {
+  await withComposer(
+    'working',
+    async ({ enter, click, draft, hasButton, selectSession, type, updateEngine, attempted, accepted }) => {
+      const { sessionReferenceDrop } = await import('../src/components/composer/session-reference')
+      const input = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!
+      const drop = () =>
+        updateEngine(() => {
+          const insert = sessionReferenceDrop(input, 'other')
+          assert.ok(insert)
+          insert()
+        })
+      input.setSelectionRange(2, 7, 'backward')
+      await drop()
+      await drop()
+      assert.equal(draft(), 'Check the failing test')
+      assert.deepEqual([input.selectionStart, input.selectionEnd, input.selectionDirection], [2, 7, 'backward'])
+      await click('Remove session reference Review notes')
+      assert.ok(!hasButton('Open session Review notes'))
+      await drop()
+      await type('Keep all of this.')
+      await click('Open session Review notes')
+      assert.equal(draft(), '')
+      await selectSession('open')
+      assert.equal(draft(), 'Keep all of this.')
+      assert.ok(hasButton('Remove session reference Review notes'))
+      assert.equal(attempted.length, 0)
+      await enter()
+      await enter()
+      assert.equal(accepted.length, 1)
+      assert.deepEqual(attempted[1], attempted[0])
+      assert.equal(
+        accepted[0]?.kind === 'queueMessage' && accepted[0].text,
+        'Keep all of this.\n\n[[read_session session_id="other"]]'
+      )
+      assert.equal(draft(), '')
+      assert.ok(hasButton('Open session Review notes'), 'the queued link stays clickable')
+    },
+    1,
+    { 'general.followUpBehavior': 'queue' },
+    (engine) => engine.addSession('other', { turns: 1, status: 'completed', summary: { title: 'Review notes' } })
+  )
+})
+
+test('closing a pane during Send keeps a single receipt and leaves the other draft intact', async () => {
+  const { ComposerFlow } = await import('../src/app/composer-flow')
+  const commands: Command[] = []
+  let release!: (receipt: CommandReceipt) => void
+  const held = new Promise<CommandReceipt>((resolve) => {
+    release = resolve
+  })
+  const source = {
+    commandId: () => 'send-1',
+    submit: (command: Command) => {
+      commands.push(command)
+      return held
+    }
+  }
+  const context = (id: string) => () => ({
+    target: { kind: 'session' as const, id },
+    beforeSend() {},
+    firstMessageAccepted() {}
+  })
+  const windowFlow = new ComposerFlow(source, context('left'))
+  const right = new ComposerFlow(source, context('right'), windowFlow)
+  windowFlow.setDraft('Left draft')
+  right.setDraft('Right draft')
+  const receipt = right.send()
+  right.close()
+  const reopened = new ComposerFlow(source, context('right'), windowFlow)
+  assert.equal(reopened.readDraft(), 'Right draft')
+  assert.equal(reopened.status().sending, true)
+  const second = reopened.send()
+  release({ commandId: 'send-1', sessionId: 'right', accepted: true, projectId: null, turnId: 'turn', error: null })
+  await Promise.all([receipt, second])
+  right.setDraft('Stale callback')
+  await right.send()
+  assert.deepEqual(commands, [{ kind: 'sendMessage', commandId: 'send-1', sessionId: 'right', text: 'Right draft' }])
+  assert.equal(reopened.status().sending, false)
+  assert.equal(reopened.readDraft(), '')
+  assert.equal(windowFlow.readDraft(), 'Left draft')
+  reopened.close()
+  windowFlow.close()
+})
+
 for (const followUp of ['queue', 'steer']) {
   test(`a second Enter resolves Send after its committed Turn starts working with ${followUp} preferred`, async () => {
     await withComposer(
@@ -884,17 +969,18 @@ test('cancelling an edit from either Cancel returns focus to the message box', a
   )
 })
 
-test('a refused save of a message that left the queue puts the edited text in the draft', async () => {
+test('a refused queue edit joins the draft and preserves its removable Session link', async () => {
   await withComposer(
     'working',
     async ({ enter, click, type, editDraft, visible, draft }) => {
       await enter()
-      await editDraft('Kept draft')
+      await editDraft('Kept draft\n\n[[read_session session_id="open"]]')
       await click('Edit in the composer')
       await type('Edited before it started')
       await enter()
       assert.doesNotMatch(visible(), /Editing a queued message/)
       assert.equal(draft(), 'Kept draft\n\nEdited before it started')
+      assert.ok(document.querySelector('[aria-label^="Remove session reference"]'))
       assert.match(visible(), /Queued message is no longer queued\. The edited text is in the draft\./)
     },
     0,

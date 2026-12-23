@@ -267,3 +267,72 @@ test('a group lists its newest five Sessions and the ones waiting past them, the
     }
   })
 })
+
+test('peeking borrows the status bar, preserves the draft and keeps a dragging row connected until release', async () => {
+  await inDom(async (window) => {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const { AppShell } = await import('../src/components/app-shell/app-shell')
+    const container = window.document.getElementById('root')!
+    const root = createRoot(container)
+    const changes: boolean[] = []
+    const peek = () => container.querySelector('[aria-label="Sessions"]')
+    const enter = () =>
+      React.act(async () => {
+        container
+          .querySelector('[data-slot="sidebar-edge"]')!
+          .dispatchEvent(new window.MouseEvent('pointerover', { bubbles: true }))
+      })
+    try {
+      await React.act(async () =>
+        root.render(
+          <TooltipProvider>
+            <AppShell
+              sidebarCollapsed
+              onSidebarCollapsedChange={(collapsed) => changes.push(collapsed)}
+              sidebar={<div data-session-row-id="one">First</div>}
+              statusBar={<footer>Settings</footer>}
+            >
+              <textarea />
+            </AppShell>
+          </TooltipProvider>
+        )
+      )
+      const draft = container.querySelector('textarea')!
+      draft.value = 'unfinished'
+      draft.focus()
+      await enter()
+      assert.equal(window.document.activeElement, draft)
+      assert.equal(peek()?.querySelector('footer')?.textContent, 'Settings')
+      assert.equal(container.querySelectorAll('footer').length, 1)
+      await React.act(async () => {
+        peek()!.dispatchEvent(new window.MouseEvent('pointerout', { bubbles: true, relatedTarget: draft }))
+      })
+      assert.equal(peek(), null)
+      assert.ok(container.querySelector('[data-slot="app-panel"] footer'))
+      await enter()
+      const row = peek()!.querySelector('[data-session-row-id]')!
+      await React.act(async () => {
+        row.dispatchEvent(new window.MouseEvent('pointerout', { buttons: 1, bubbles: true, relatedTarget: draft }))
+      })
+      assert.ok(row.isConnected)
+      await React.act(async () => {
+        window.dispatchEvent(new window.MouseEvent('pointerup'))
+      })
+      assert.equal(peek(), null)
+      await enter()
+      const keys: string[] = []
+      draft.addEventListener('keydown', (event) => keys.push(event.key))
+      await React.act(async () => {
+        draft.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      })
+      assert.deepEqual(keys, [], 'Escape must not reach the focused Composer')
+      assert.equal(peek(), null)
+      assert.equal(container.querySelector('textarea')?.value, 'unfinished')
+      assert.deepEqual(changes, [])
+    } finally {
+      await React.act(async () => root.unmount())
+    }
+  })
+})

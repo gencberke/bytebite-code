@@ -1,7 +1,7 @@
-import { useMemo, useSyncExternalStore } from 'react'
+import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
 import { SessionTabStrip } from '@/components/session-tabs/session-tab-strip'
-import type { useSessionTabs } from '@/components/session-tabs/use-session-tabs'
+import type { SessionWorkspace } from './session-workspace'
 import type { SessionMenuActions } from '@/components/session-list/session-menu'
 import type { SessionSummary } from '@/generated/contracts'
 import { ArchiveTray } from '@/components/session-list/archive-tray'
@@ -43,8 +43,26 @@ export function SidebarPane({
   )
   const preferences = useSidebarPreferences(controller)
   const checkouts = useSessionCheckouts(controller, preferences?.view === 'activity')
+  const readPreview = useCallback(
+    async (id: string, signal: AbortSignal) => {
+      const release = await controller.historyReads.wait(signal)
+      if (!release) return {}
+      try {
+        const { latestTurn } = await controller.source.historyReader.control(id)
+        return {
+          prompt: latestTurn?.userMessage?.text.preview.trim(),
+          reply: latestTurn?.finalAssistantMessage?.text.preview.trim(),
+          model: latestTurn?.resolvedModel || latestTurn?.modelId.preview
+        }
+      } finally {
+        release()
+      }
+    },
+    [controller]
+  )
   return (
     <SessionSidebar
+      readPreview={readPreview}
       dashboard={props.dashboard}
       onDashboard={controller.source.dashboard ? controller.openDashboard : undefined}
       archive={
@@ -118,7 +136,7 @@ export function TabsPane({
   sessionActions
 }: {
   controller: SessionController
-  tabs: ReturnType<typeof useSessionTabs>
+  tabs: ReturnType<SessionWorkspace['tabs']>
   sessionActions: (row: SessionSummary) => SessionMenuActions
 }) {
   const { sessions, readAtMs } = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
@@ -136,7 +154,6 @@ export function TabsPane({
       tabs={views}
       currentId={tabs.current}
       onSelect={tabs.select}
-      onPlace={tabs.place}
       onClose={tabs.close}
       onNewTab={tabs.openDraftTab}
       menu={(sessionId) => {

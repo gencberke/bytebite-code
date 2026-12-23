@@ -1,4 +1,4 @@
-import { useLayoutEffect } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { ChatIcon, ComposeEditSquareIcon, DotsHorizontalIcon, PlusIcon, XIcon } from '@/components/ui/icons'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { useShownState, type SessionActivity } from '@/components/session-list/session-activity-time'
@@ -12,7 +12,6 @@ import { SessionStateIcon } from '@/components/session-list/session-state-icon'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
-import { useSessionTabDrag, type PlaceTab } from './use-session-tab-drag'
 import { cn } from '@/lib/class-names'
 
 export type SessionTabView = {
@@ -30,7 +29,6 @@ type SessionTabStripProps = {
   tabs: SessionTabView[]
   currentId?: string
   onSelect: (id: string) => void
-  onPlace?: PlaceTab
   onClose: (id: string) => void
   /** Opens the draft in a new tab. */
   onNewTab: () => void
@@ -67,111 +65,106 @@ export function SessionTabStrip({
   tabs,
   currentId,
   onSelect,
-  onPlace,
   onClose,
   onNewTab,
   menu,
   openMenuId
 }: SessionTabStripProps) {
-  const strip = useSessionTabDrag(onPlace)
+  const strip = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     const current = strip.current?.querySelector<HTMLElement>('[data-tab-id][data-current]')
     current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   }, [strip, currentId, tabs.length])
   const lone = tabs.length === 1 && tabs[0]?.draft
   return (
-    <div data-tauri-drag-region className="flex min-w-0 flex-1 items-center gap-1 self-stretch">
+    <div data-tab-strip data-tauri-drag-region className="flex min-w-0 flex-1 items-center gap-1 self-stretch">
       <nav
         ref={strip}
         aria-label="Open sessions"
         data-tauri-drag-region
         className="flex min-w-0 items-center gap-1 self-stretch overflow-x-auto"
       >
-      {tabs.map((tab) => {
-        const current = tab.id === currentId
-        const Icon = tab.draft ? ComposeEditSquareIcon : ChatIcon
-        const actions = tab.draft ? undefined : menu?.(tab.id)
-        return (
-          <div
-            key={tab.id}
-            data-slot="session-tab"
-            data-tab-id={tab.id}
-            data-current={current ? 'true' : undefined}
-            className={cn(
-              'group/tab relative flex h-control-sm w-56 min-w-24 items-center rounded-md text-sidebar-secondary-foreground transition-control',
-              // The current tab keeps its fill under the pointer; another tab keeps its wash while its menu is open.
-              current
-                ? 'bg-sidebar-row-current text-sidebar-foreground work-arrival'
-                : 'can-hover:hover:bg-sidebar-row-hover has-data-[state=open]:bg-sidebar-row-hover'
-            )}
-          >
-            <RowButton
-              data-tab-handle={tab.id}
-              variant="quiet"
-              aria-current={current ? 'page' : undefined}
-              title={tab.title}
-              onClick={() => onSelect(tab.id)}
+        {tabs.map((tab) => {
+          const current = tab.id === currentId
+          const Icon = tab.draft ? ComposeEditSquareIcon : ChatIcon
+          const actions = tab.draft ? undefined : menu?.(tab.id)
+          return (
+            <div
+              key={tab.id}
+              data-slot="session-tab"
+              data-tab-id={tab.id}
+              data-current={current ? 'true' : undefined}
               className={cn(
-                'h-full gap-2 pr-2 pl-2 text-row',
-                // Room for the buttons only where they show: always without a pointer, otherwise
-                // while the tab is hovered, keyboard-focused or has its menu open.
-                !lone &&
-                  !actions &&
-                  'pr-8 can-hover:pr-2 can-hover:group-hover/tab:pr-8 can-hover:group-has-[:focus-visible]/tab:pr-8',
-                actions &&
-                  'pr-12 can-hover:pr-2 can-hover:group-hover/tab:pr-12 can-hover:group-has-[:focus-visible]/tab:pr-12 can-hover:group-has-data-[state=open]/tab:pr-12'
+                'group/tab relative flex h-control-sm w-56 min-w-24 items-center rounded-md text-sidebar-secondary-foreground transition-control',
+                // The current tab keeps its fill under the pointer; another tab keeps its wash while its menu is open.
+                current
+                  ? 'bg-sidebar-row-current text-sidebar-foreground work-arrival'
+                  : 'can-hover:hover:bg-sidebar-row-hover has-data-[state=open]:bg-sidebar-row-hover'
               )}
             >
-              {tab.provider?.mark ? (
-                <ProviderMark provider={tab.provider} className="size-4 items-center justify-center" />
-              ) : (
-                <Icon className="size-4 shrink-0" />
-              )}
-              <span className="min-w-0 flex-1 text-fade">{tab.title}</span>
-              {tab.activity ? <TabState activity={tab.activity} /> : null}
-            </RowButton>
-            {actions ? (
-              <DropdownMenu modal={false} defaultOpen={openMenuId === tab.id}>
-                <DropdownMenuTrigger asChild>
-                  <IconButton
-                    size="2xs"
-                    label={`Session actions: ${tab.title}`}
-                    tooltip="Session actions"
-                    className={cn('absolute right-7 can-hover:opacity-0', revealed)}
-                  >
-                    <DotsHorizontalIcon />
-                  </IconButton>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="end"
-                  className="min-w-52"
-                  onFocusOutside={openMenuId === tab.id ? (event) => event.preventDefault() : undefined}
-                >
-                  <SessionDropdownMenuItems view={actions.view} actions={actions.actions} />
-                </DropdownMenuContent>
-              </DropdownMenu>
-            ) : null}
-            {lone ? null : (
-              <IconButton
-                size="2xs"
-                label={`Close ${tab.title}`}
-                tooltip="Close tab"
-                onClick={() => onClose(tab.id)}
-                className={cn('absolute right-1 can-hover:opacity-0', revealed)}
+              <RowButton
+                data-tab-handle={tab.id}
+                variant="quiet"
+                aria-current={current ? 'page' : undefined}
+                title={tab.title}
+                onClick={() => onSelect(tab.id)}
+                className={cn(
+                  'h-full gap-2 pr-2 pl-2 text-row',
+                  // Room for the buttons only where they show: always without a pointer, otherwise
+                  // while the tab is hovered, keyboard-focused or has its menu open.
+                  !lone &&
+                    !actions &&
+                    'pr-8 can-hover:pr-2 can-hover:group-hover/tab:pr-8 can-hover:group-has-[:focus-visible]/tab:pr-8',
+                  actions &&
+                    'pr-12 can-hover:pr-2 can-hover:group-hover/tab:pr-12 can-hover:group-has-[:focus-visible]/tab:pr-12 can-hover:group-has-data-[state=open]/tab:pr-12'
+                )}
               >
-                <XIcon />
-              </IconButton>
-            )}
-          </div>
-        )
-      })}
+                {tab.provider?.mark ? (
+                  <ProviderMark provider={tab.provider} className="size-4 items-center justify-center" />
+                ) : (
+                  <Icon className="size-4 shrink-0" />
+                )}
+                <span className="min-w-0 flex-1 text-fade">{tab.title}</span>
+                {tab.activity ? <TabState activity={tab.activity} /> : null}
+              </RowButton>
+              {actions ? (
+                <DropdownMenu modal={false} defaultOpen={openMenuId === tab.id}>
+                  <DropdownMenuTrigger asChild>
+                    <IconButton
+                      size="2xs"
+                      label={`Session actions: ${tab.title}`}
+                      tooltip="Session actions"
+                      className={cn('absolute right-7 can-hover:opacity-0', revealed)}
+                    >
+                      <DotsHorizontalIcon />
+                    </IconButton>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="end"
+                    className="min-w-52"
+                    onFocusOutside={openMenuId === tab.id ? (event) => event.preventDefault() : undefined}
+                  >
+                    <SessionDropdownMenuItems view={actions.view} actions={actions.actions} />
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : null}
+              {lone ? null : (
+                <IconButton
+                  size="2xs"
+                  label={`Close ${tab.title}`}
+                  tooltip="Close tab"
+                  onClick={() => onClose(tab.id)}
+                  className={cn('absolute right-1 can-hover:opacity-0', revealed)}
+                >
+                  <XIcon />
+                </IconButton>
+              )}
+            </div>
+          )
+        })}
       </nav>
       {/* Outside the scrolling tabs, so a crowded strip never pushes it out of view. */}
-      <IconButton
-        label="New session tab"
-        onClick={onNewTab}
-        className="shrink-0 text-sidebar-secondary-foreground"
-      >
+      <IconButton label="New session tab" onClick={onNewTab} className="shrink-0 text-sidebar-secondary-foreground">
         <PlusIcon />
       </IconButton>
       <div data-tauri-drag-region className="min-w-4 flex-1 self-stretch" />

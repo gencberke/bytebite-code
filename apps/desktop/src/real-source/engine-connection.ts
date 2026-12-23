@@ -29,6 +29,7 @@ export function connectEngine(
   let closed = false
   let generation = 0
   let resyncAttempts = 0
+  let latest: Snapshot | undefined
   const connect = async () => {
     const current = ++generation
     let snapshot: Snapshot | undefined
@@ -37,6 +38,7 @@ export function connectEngine(
     const active = () => !closed && generation === current
     const restart = () => {
       if (!active()) return
+      latest = undefined
       onResync()
       if (++resyncAttempts > 2) {
         generation++
@@ -138,6 +140,7 @@ export function connectEngine(
         // Selected-Session control publishes this event directly.
         summaryChanged = false
       } else summaryChanged = false
+      latest = snapshot
       if (summaryChanged) onSnapshot(snapshot, update)
       if (active()) onEvent(event)
     }
@@ -162,6 +165,7 @@ export function connectEngine(
       const initial = await invoke<Snapshot>('connect', { onEvent: channel })
       if (!active()) return
       snapshot = initial
+      latest = initial
       onSnapshot(initial)
       for (const event of buffered) {
         if (!active()) return
@@ -176,7 +180,10 @@ export function connectEngine(
   }
   void connect()
   return {
+    // Non-summary events also advance the sequence and can change the snapshot.
+    snapshot: () => latest,
     close: () => {
+      latest = undefined
       closed = true
       generation++
     }

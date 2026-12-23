@@ -189,12 +189,50 @@ its Project, pinned and unread. Changes to any of these arrive as live updates.
 - **Write failure:** as in the foundation; the list keeps the last committed state.
 - **Loss during a list operation:** the operation is either fully stored or absent.
 
+## Multi-Session navigation
+
+[GEN-329](https://linear.app/gencberke/issue/GEN-329),
+[GEN-366](https://linear.app/gencberke/issue/GEN-366) and
+[GEN-367](https://linear.app/gencberke/issue/GEN-367) share a window gesture.
+The owner specified the three destinations and repeatable splits. The
+[visual treatment](../design/surfaces.md#shell-and-sidebar) is provisional.
+
+- Only while the sidebar is hidden, entering the left edge opens a temporary
+  sidebar over the workspace. Its footer holds Update, Settings, Usage,
+  Resources and Keep computer awake when available. Leaving withdraws it
+  without pinning it or ending a drag. Its ordinary Session click still works.
+- Projects and Activity offer the same right-hand preview on hover or keyboard
+  focus. Use the latest Turn's prompt and reply excerpts, state, model and
+  activity time where available. A stale read cannot populate a different row.
+  Previewing never selects, clears unread, launches work or reads a full history.
+- A strip shows an insertion mark. A drop there opens or moves the one tab
+  to that position. A reorder within a strip preserves its current selection.
+  A sidebar drop on a Composer adds a removable Session reference to that
+  draft only. Clicking the link opens the Session or focuses its existing pane.
+  The saved and queued form is a trailing paragraph
+  `[[read_session session_id="ID"]]`. The receiving agent can call the
+  existing [read_session tool](session-delegation.md) under its normal permissions
+  after explicit send. A missing Session has no active link. No history,
+  credential or additional permission travels with the reference.
+- The rest of each conversation offers a left, right, top or bottom half.
+  The target divides again independently. An open tab moves with its draft,
+  reading position and panel tabs. An empty group collapses. Dropping the
+  only tab on its own conversation does nothing. Escape, lost input, an
+  invalid target or a refused selection never commits a placement.
+- The focused pane owns navigation and window shortcuts. Other visible panes
+  retain their own conversations, Session details, tools and Composers. The
+  window keeps one New session draft and one set of submission receipts by
+  target. Closing a pane leaves work, drafts and saved Sessions intact.
+  A late response cannot redirect a newer selection or submit a message again.
+  The layout lasts for the window. The existing Session panel settings survive
+  relaunch. See [the delivery plan](../plans/multi-session.md).
+
 ## UI
 
 - Sidebar: the Project view above, with group headers, the Pinned section and collapse; the Projects heading ends with Add project. The New session row sits under the search pill at the top of the sidebar. The session row menu and each Session tab's "···" menu offer Rename (in place), Pin, Mark read or unread, Make this folder a project (when projectless), Move to project…, Copy IDs, Archive and Delete; [Fork](session-fork.md) appears only with a supported fork point. How a row and a group header look is in [surfaces](../design/surfaces.md#shell-and-sidebar).
 - Window layout (GEN-317): macOS and Windows restore the main window size and position on launch. Windows restores a maximized window as maximized and never reopens minimized. The window remembers sidebar visibility and both preferred panel widths across Sessions and launches. Fitting a narrow window temporarily reduces the displayed widths without replacing the preferences.
-- Drag a Session row or Activity card to the tab strip to open it at the insertion mark. An existing tab moves there and becomes current. Apply the change only after selection succeeds. Dragging a tab itself only reorders it. Escape or dropping outside the strip cancels. Neither gesture changes sidebar order. Clicking the current, read, loaded Session preserves its reading position.
-- Session tabs: the window bar shows open Sessions as tabs, each with its provider's mark, title and the Session's state as its sidebar row shows it, and the New session draft as one tab at most. Selecting a Session anywhere (sidebar, ⌘↑/⌘↓, the draft's first message) shows it in its open tab, otherwise in place of the current tab; + opens the draft in a new tab beside the current one. Closing the current tab selects the tab that takes its place, else the one before it; closing the last tab leaves the draft's tab, which has no close button while it is alone. ⌘T is + and ⌘W closes the current tab. With one tab open ⌘W is left to the system, which closes the window. A deleted Session's tab goes away. Tabs are view state of the window: nothing is stored, and a relaunch opens with the selected Session in one tab.
+- Drag a Session row or Activity card from either sidebar, or a tab from any pane. See [Multi-Session navigation](#multi-session-navigation). Clicking the current, read, loaded Session preserves its reading position.
+- Session tabs: each pane shows its open Sessions as tabs, each with its provider's mark, title and the Session's state as its sidebar row shows it, and the New session draft as one tab at most. Selecting a Session anywhere (sidebar, ⌘↑/⌘↓, the draft's first message) shows it in its open tab, otherwise in place of the current tab; + opens the draft in a new tab beside the current one. Closing the current tab selects the tab that takes its place, else the one before it. Closing a pane's last tab collapses that pane when another remains. The last tab of the window leaves the draft's tab, which has no close button while it is alone. ⌘T is + and ⌘W closes the current tab. With one tab in the entire window ⌘W is left to the system, which closes the window. A deleted Session's tab goes away. Tabs are view state of the window: nothing is stored, and a relaunch opens with the selected Session in one tab.
 - Side panel (after T3 Code's right panel): each Session keeps its own tabbed side panel, open or closed, holding Changes, Files, Subagents, opened file tabs and a New tab page (see [workspace files](workspace-files.md#side-panel) and [session delegation](session-delegation.md)). The window bar's side panel button opens or closes the selected Session's panel, reopening on its last active tab. ⌘⇧D shows Changes, or closes the panel when it already shows Changes. As in T3 Code the panels survive a restart (owner choice 2026-11-20): they are kept in the settings store's `sidePanels` key ([Settings storage](settings-storage.md#defined-keys)), and a deleted Session's panel is dropped, including one deleted while the app was closed, while an archived Session keeps its panel.
 - New session: the Project picker, opened from the place named in the headline (GEN-290), lists existing Projects, "Without a project" and "Add project…". An empty new draft targets the last Project chosen or opened on this device, including after relaunch. A missing Project falls back to “Without a project”. Recents has a dedicated + for a projectless draft. An existing draft keeps its destination when returning from a Session. The app allocates the workspace on first send. The Session then shows its saved workspace above the conversation. Earlier projectless Sessions keep their folders in Recents and can continue there. To start new work in an existing folder, add it as a Project. A "+" on each group header starts a draft in that Project.
 - A Session without a Project offers "Make this folder a project".

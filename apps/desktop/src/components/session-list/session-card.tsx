@@ -9,9 +9,11 @@ import { activityLabels } from './session-list-wording'
 import { SessionMetaLine } from './session-meta-line'
 import { SessionStateIcon } from './session-state-icon'
 import { SessionSurface } from './session-surface'
+import type { SessionPreviewView } from './session-preview-view'
 import { SessionTitleEditor } from './session-title-editor'
 
 type SessionCardProps = {
+  preview?: SessionPreviewView
   /** A Session without a Project has none; its card says so where the Project would be. */
   session: Omit<SessionRowView, 'project' | 'timeLabel'> & { project?: ProjectView } & SessionActivity
   current?: boolean
@@ -33,6 +35,7 @@ type SessionCardProps = {
  * its end.
  */
 export function SessionCard({
+  preview,
   session,
   current,
   childrenExpanded,
@@ -53,6 +56,7 @@ export function SessionCard({
 
   return (
     <SessionSurface
+      preview={preview}
       label={session.title}
       description={[
         state === 'idle' ? undefined : sessionStateLabel[state],

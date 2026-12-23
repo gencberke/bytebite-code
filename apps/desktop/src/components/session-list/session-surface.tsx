@@ -1,8 +1,11 @@
 import type { KeyboardEvent, ReactNode } from 'react'
 import { cn } from '@/lib/class-names'
+import { SessionPreview } from './session-preview'
+import type { SessionPreviewView } from './session-preview-view'
 
 type SessionSurfaceProps = {
   label: string
+  preview?: SessionPreviewView
   /** The action menu can hide the state icon while the row has keyboard focus. */
   description?: string
   current?: boolean
@@ -16,7 +19,15 @@ type SessionSurfaceProps = {
  * transparent at rest, a light wash on hover, and a lifted card with a border while current.
  * It is a `div` because it holds its own controls: the row's menu and the child toggle.
  */
-export function SessionSurface({ label, description, current, onSelect, className, children }: SessionSurfaceProps) {
+export function SessionSurface({
+  label,
+  preview,
+  description,
+  current,
+  onSelect,
+  className,
+  children
+}: SessionSurfaceProps) {
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
       event.preventDefault()
@@ -24,7 +35,7 @@ export function SessionSurface({ label, description, current, onSelect, classNam
     }
   }
 
-  return (
+  const surface = (
     <div
       role="button"
       tabIndex={0}
@@ -39,4 +50,5 @@ export function SessionSurface({ label, description, current, onSelect, classNam
       {children}
     </div>
   )
+  return preview ? <SessionPreview view={preview}>{surface}</SessionPreview> : surface
 }

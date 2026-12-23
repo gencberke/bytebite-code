@@ -7,7 +7,7 @@ import type { Command } from '../src/generated/contracts'
 
 type Engine = {
   addSession(id: string): void
-  decide: (command: Command) => string | undefined
+  decide: (command: Command) => string | { sessionId: string } | undefined
   dispatched: Command[]
   hold(match: (call: { name: string; args: { command?: Command } }) => boolean): { release(): void }
 }
@@ -65,6 +65,7 @@ async function mountScreen() {
     ShadowRoot: window.ShadowRoot,
     Event: window.Event,
     CustomEvent: window.CustomEvent,
+    AbortController: window.AbortController,
     KeyboardEvent: window.KeyboardEvent,
     DOMRect: window.DOMRect,
     SVGElement: window.SVGElement,
@@ -116,8 +117,73 @@ async function mountScreen() {
     document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
   const draft = () =>
     document.querySelector<HTMLTextAreaElement>('[data-slot="new-session"] textarea[aria-label="Message"]')
+  const pane = (id: string) => {
+    const group = document
+      .querySelector(`[data-tab-id="${id}"][data-current]`)
+      ?.closest<HTMLElement>('[data-session-pane]')
+    assert.ok(group, `a pane is showing ${id}`)
+    return group
+  }
+  const composer = (group: ParentNode = document) => {
+    const field = group.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')
+    assert.ok(field, 'a message field is visible')
+    return field
+  }
+  const type = (message: HTMLTextAreaElement, text: string) =>
+    act(() => {
+      message.focus()
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!.call(message, text)
+      message.dispatchEvent(new window.Event('input', { bubbles: true }))
+    })
+  // JSDOM has no layout or hit testing. Exercise the app's real window gesture, including release.
+  const dragRow = (id: string, field?: HTMLTextAreaElement) =>
+    act(() => {
+      const row = document.querySelector<HTMLElement>(`[data-session-row-id="${id}"] [role="button"]`)!
+      const target = field ?? document.querySelector<HTMLElement>('[data-slot="app-panel"] main')!
+      const hit = document.elementFromPoint
+      const measure = target.getBoundingClientRect
+      document.elementFromPoint = () => target
+      target.getBoundingClientRect = () => new window.DOMRect(200, 50, 800, 600)
+      const pointer = (name: string, clientX: number, clientY: number) => {
+        const event = new window.MouseEvent(name, {
+          bubbles: true,
+          button: 0,
+          buttons: name === 'pointerup' ? 0 : 1,
+          clientX,
+          clientY
+        })
+        row.dispatchEvent(Object.assign(event, { pointerId: 1, isPrimary: true, pointerType: 'mouse' }))
+      }
+      try {
+        pointer('pointerdown', 100, 120)
+        if (field) {
+          pointer('pointermove', 600, 600)
+          assert.ok(field.closest('[data-reference-drop]'))
+        } else {
+          for (const [direction, x, y] of [
+            ['left', 210, 350],
+            ['top', 600, 60],
+            ['bottom', 600, 640],
+            ['right', 990, 350]
+          ] as const) {
+            pointer('pointermove', x, y)
+            assert.equal(document.querySelector('[data-split-preview]')?.getAttribute('data-split-preview'), direction)
+          }
+        }
+        pointer('pointerup', field ? 600 : 990, field ? 600 : 350)
+        assert.equal(document.querySelector('[data-split-preview], [data-reference-drop], [data-dragging-tab]'), null)
+      } finally {
+        document.elementFromPoint = hit
+        target.getBoundingClientRect = measure
+      }
+    })
   return {
+    controller: app.controller,
     document,
+    pane,
+    composer,
+    type,
+    dragRow,
     act,
     button,
     click,
@@ -128,13 +194,7 @@ async function mountScreen() {
         .querySelector('[data-session-row-id] [aria-current="true"]')
         ?.closest<HTMLElement>('[data-session-row-id]')?.dataset.sessionRowId,
     draft,
-    typeDraft: (text: string) =>
-      act(() => {
-        const message = draft()
-        assert.ok(message, 'the New session composer is visible')
-        Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!.call(message, text)
-        message.dispatchEvent(new window.Event('input', { bubbles: true }))
-      }),
+    typeDraft: (text: string) => type(draft()!, text),
     async close() {
       await React.act(async () => root.unmount())
       app.close()
@@ -181,6 +241,32 @@ test('Back waits for selection and Forward still opens the places ahead of it', 
     assert.equal(button('Forward').disabled, true)
   } finally {
     held?.release()
+    await screen.close()
+  }
+})
+
+test('opening a reference to a visible session moves keyboard focus without losing either draft', async () => {
+  const screen = await mountScreen()
+  const { document, act, open, selected, pane, composer, type, dragRow } = screen
+  try {
+    await open('a')
+    await type(composer(), 'Keep A')
+    await dragRow('b')
+    await type(composer(pane('b')), 'Keep B')
+    await dragRow('a', composer(pane('b')))
+    const link = pane('b').querySelector<HTMLElement>('[aria-label="Open session a"]')!
+    await act(() => {
+      link.click()
+      link.focus()
+    })
+    assert.equal(selected(), 'a')
+    assert.equal(pane('a').dataset.paneActive, 'true')
+    assert.equal(document.activeElement === composer(pane('a')), true, 'focus follows the reference')
+    assert.equal(composer(pane('a')).value, 'Keep A')
+    assert.equal(composer(pane('b')).value, 'Keep B')
+    await open('b')
+    assert.equal(document.activeElement === composer(pane('b')), true, 'keyboard focus leaves the other draft')
+  } finally {
     await screen.close()
   }
 })
@@ -308,3 +394,126 @@ test('a refused New session tab does not make the next sidebar Session open besi
     await screen.close()
   }
 })
+
+test('a refused split preserves A, then a sidebar drop edits only the inactive pane and survives closing it', async () => {
+  const screen = await mountScreen()
+  const { document, engine, open, selected, click, pane, composer, type, dragRow } = screen
+  const link = '[aria-label="Session references"] [aria-label="Open session c"]'
+  try {
+    await open('a')
+    await type(composer(), 'A in progress')
+    engine.decide = (command) => (selects(command, 'b') ? 'Selection temporarily unavailable' : undefined)
+    await dragRow('b')
+    assert.equal(engine.dispatched.filter((command) => selects(command, 'b')).length, 1)
+    assert.equal(document.querySelector('[data-session-pane]'), null)
+    assert.equal(selected(), 'a')
+    assert.equal(composer().value, 'A in progress')
+
+    engine.decide = () => undefined
+    await dragRow('b')
+    assert.equal(selected(), 'b')
+    assert.equal(composer(pane('a')).value, 'A in progress')
+    assert.equal(composer(pane('b')).value, '')
+    await type(composer(pane('b')), 'B in progress')
+    const before = engine.dispatched.length
+    await dragRow('c', composer(pane('a')))
+    assert.equal(pane('a').querySelectorAll(link).length, 1)
+    assert.equal(pane('b').querySelector(link), null)
+    assert.equal(composer(pane('a')).value, 'A in progress')
+    assert.equal(composer(pane('b')).value, 'B in progress')
+    assert.equal(selected(), 'b')
+    assert.deepEqual(engine.dispatched.slice(before), [], 'dropping a reference neither selects nor sends')
+
+    await click(pane('a').querySelector('button[aria-label="Close pane"]'))
+    assert.equal(document.querySelector('[data-session-pane]'), null)
+    assert.equal(selected(), 'b')
+    assert.equal(composer().value, 'B in progress')
+    await open('a')
+    assert.equal(composer().value, 'A in progress')
+    assert.equal(document.querySelectorAll(link).length, 1)
+    await click(document.querySelector(link))
+    assert.equal(selected(), 'c')
+    await open('b')
+    assert.equal(composer().value, 'B in progress')
+  } finally {
+    await screen.close()
+  }
+})
+
+test('a delayed selection in A cannot take C or focus back from B', async () => {
+  const screen = await mountScreen()
+  const { document, engine, act, open, selected, pane, composer, type, dragRow } = screen
+  let held: { release(): void } | undefined
+  try {
+    await open('a')
+    await type(composer(), 'Retain A')
+    await dragRow('b')
+    await type(composer(pane('b')), 'Retain B')
+    await act(() => composer(pane('a')).focus())
+    assert.equal(selected(), 'a')
+    let first = true
+    held = engine.hold(({ name, args }) => {
+      if (!first || name !== 'dispatch' || !selects(args.command, 'c')) return false
+      first = false
+      return true
+    })
+    await open('c')
+    assert.equal(first, false, 'A has requested C')
+    assert.equal(selected(), 'a')
+    await act(() => composer(pane('b')).focus())
+    assert.equal(selected(), 'b')
+    await open('c')
+    assert.equal(selected(), 'c', 'B opens C while A is still waiting')
+    const destination = composer(pane('c'))
+    await act(() => destination.focus())
+    await act(held.release)
+    assert.equal(selected(), 'c')
+    assert.equal(document.activeElement, destination, 'the delayed receipt leaves keyboard focus in C')
+    assert.equal(pane('c').dataset.paneActive, 'true')
+    assert.equal(document.querySelectorAll('[data-tab-id="c"]').length, 1)
+    assert.equal(composer(pane('a')).value, 'Retain A')
+    assert.equal(composer(pane('c')).value, '')
+    await open('b')
+    assert.equal(composer(pane('b')).value, 'Retain B')
+    assert.equal(composer(pane('a')).value, 'Retain A')
+  } finally {
+    held?.release()
+    await screen.close()
+  }
+})
+
+for (const created of ['a', 'c']) {
+  test(`a first send creating ${created} settles during a neighbor's selection of C`, async () => {
+    const screen = await mountScreen()
+    const { controller, document, engine, act, open, selected, pane, composer, type, dragRow } = screen
+    const first = engine.hold(({ name, args }) => name === 'dispatch' && args.command?.kind === 'startSession')
+    const pending = engine.hold(({ name, args }) => name === 'dispatch' && selects(args.command, 'c'))
+    // The new Session can already be in the sidebar before its receipt returns.
+    engine.decide = (command) => (command.kind === 'startSession' ? { sessionId: created } : undefined)
+    try {
+      await dragRow('b')
+      await type(composer(pane('#new-session')), 'Create this once')
+      await act(() => {
+        void controller.send()
+      })
+      assert.equal(engine.dispatched.filter((command) => command.kind === 'startSession').length, 1)
+      await type(composer(pane('b')), 'Keep B')
+      await open('c')
+      assert.equal(selected(), 'b')
+      await act(first.release)
+      await act(pending.release)
+      assert.equal(selected(), 'c')
+      assert.equal(pane('c').dataset.paneActive, 'true')
+      assert.equal(document.querySelectorAll('[data-tab-id="c"]').length, 1)
+      assert.equal(document.querySelectorAll('[data-tab-id="#new-session"]').length, 0)
+      if (created === 'a') assert.ok(pane('a'))
+      await open('b')
+      assert.equal(composer(pane('b')).value, 'Keep B')
+      assert.equal(engine.dispatched.filter((command) => command.kind === 'startSession').length, 1)
+    } finally {
+      first.release()
+      pending.release()
+      await screen.close()
+    }
+  })
+}

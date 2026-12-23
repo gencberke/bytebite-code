@@ -1,9 +1,15 @@
-import { UnconfirmedCommand, type AttachedDraftDispatch, type SessionSource } from '@/app-source/session-source'
+import {
+  UnconfirmedCommand,
+  type AttachedDraftDispatch,
+  type SessionConnection,
+  type SessionObserver,
+  type SessionSource
+} from '@/app-source/session-source'
 import type { Command, CommandReceipt } from '@/generated/contracts'
 import { connectEngine, dispatch, readUsageHistory } from './engine-connection'
 import { appUpdates } from './app-updates'
 import { RealProviders } from './provider-source'
-import { createRealConversationSource } from './conversation-source'
+import { createQuestionSubmissions, createRealConversationSource } from './conversation-source'
 import { createRealWorkControlSource } from './work-control-source'
 import { realHistoryReader } from './history-reader'
 import { invoke } from '@tauri-apps/api/core'
@@ -13,7 +19,7 @@ import type { BranchSource } from '@/app-source/branch-source'
 import type { WorktreeSource } from '@/app-source/worktree-source'
 import { RealAttachments } from './attachment-source'
 import { RealWorkspaceFiles } from './workspace-files-source'
-import { RealWorkspaceChanges } from './workspace-changes-source'
+import { RealWorkspaceChanges, WorkspaceChangeReads } from './workspace-changes-source'
 import { SettingsStore } from './settings-store'
 import { RealDiagnostics } from './diagnostics-source'
 import { RealBackgroundTasks } from './background-tasks-source'
@@ -36,10 +42,12 @@ const messageCommands = new Set<Command['kind']>([
   'submitAttachedMessage'
 ])
 
-export function createRealSessionSource(): SessionSource & {
+type RealSessionSource = SessionSource & {
   appearance: SettingsStore['appearance']
   settingsStore: SettingsStore
-} {
+}
+
+export function createRealSessionSource(): RealSessionSource {
   let closed = false
   let fixtureFolder: boolean | undefined
   let draftGeneration = 0
@@ -106,18 +114,9 @@ export function createRealSessionSource(): SessionSource & {
       return () => globalThis.removeEventListener?.('focus', listener)
     }
   })
-  const conversation = createRealConversationSource(submit)
+  const answers = createQuestionSubmissions()
+  const changeReads = new WorkspaceChangeReads()
   const workControl = createRealWorkControlSource(submit)
-  const workspaceChanges = new RealWorkspaceChanges(
-    (sessionId, countsOnly) => invoke('read_workspace_changes', { sessionId, countsOnly }),
-    {
-      // The window's focus; a headless source has no window to watch.
-      onFocus: (listener) => {
-        globalThis.addEventListener?.('focus', listener)
-        return () => globalThis.removeEventListener?.('focus', listener)
-      }
-    }
-  )
   const settingsStore = new SettingsStore(
     submit,
     () => invoke('read_settings'),
@@ -127,20 +126,9 @@ export function createRealSessionSource(): SessionSource & {
   )
   const notificationSettings = settingsStore.notifications!
   const notifications = new SessionNotifications(tauriNotificationHost, notificationSettings.preferences)
-  const workspaceFiles = new RealWorkspaceFiles(
-    (request) => invoke('read_workspace_directory', { request }),
-    (request) => invoke('read_workspace_file', { request }),
-    settingsStore.sidePanels,
-    settingsStore.markdownMode
-  )
   const diagnostics = new RealDiagnostics(
     () => invoke('read_local_error_log'),
     () => invoke('open_provider_logs')
-  )
-  const backgroundTasks = new RealBackgroundTasks(
-    (sessionId, lookup) => invoke('read_background_tasks', { sessionId, ...lookup }),
-    (sessionId, taskId) => invoke('read_background_task_output', { sessionId, taskId }),
-    submit
   )
   const usageHistory = new RealUsageHistory(readUsageHistory)
   const sessionArchive = createRealSessionArchive(submit)
@@ -178,11 +166,10 @@ export function createRealSessionSource(): SessionSource & {
     read: () => invoke('read_worktrees'),
     previewDeletion: (sessionId) => invoke('preview_session_deletion', { sessionId })
   }
-  return {
+  const shared: Omit<RealSessionSource, 'connect'> = {
     appUpdates: appUpdates(),
     appearance: settingsStore.appearance,
     attachments,
-    backgroundTasks,
     diagnostics,
     usageHistory,
     dashboard: {
@@ -216,7 +203,6 @@ export function createRealSessionSource(): SessionSource & {
       find: (query) => invoke('find_in_session', { query })
     },
     providers,
-    conversation,
     workControl,
     workspaces: {
       managedWorkspace: '',
@@ -224,111 +210,180 @@ export function createRealSessionSource(): SessionSource & {
         return fixtureFolder
       }
     },
-    workspaceChanges,
     readWorkspaceMentions: (sessionId, workspace) => invoke('read_workspace_mentions', { sessionId, workspace }),
-    workspaceFiles,
     openPagePreview: isMacPlatform ? (sessionId, path) => invoke('open_page_preview', { sessionId, path }) : undefined,
     commandId: () => crypto.randomUUID(),
     submit,
-    captureAttachedDraft,
-    connect(observer) {
-      if (closed) throw new Error('Session source is closed.')
-      const unsubscribeFiles = workspaceFiles.start()
-      let synchronizeSettings = true
-      const connection = connectEngine(
-        (snapshot, change) => {
-          if (synchronizeSettings) {
-            synchronizeSettings = false
-            void settingsStore.synchronize(snapshot.sequence)
+    captureAttachedDraft
+  }
+  const panes = new Set<SessionObserver & { close(): void }>()
+  let connection: ReturnType<typeof connectEngine> | undefined
+  let failure: string | undefined
+
+  function createView(root: boolean): RealSessionSource {
+    if (closed) throw new Error('Session source is closed.')
+    const conversation = createRealConversationSource(submit, answers)
+    const workspaceChanges = new RealWorkspaceChanges(
+      (sessionId, countsOnly) => invoke('read_workspace_changes', { sessionId, countsOnly }),
+      {
+        reads: changeReads,
+        // The window's focus; a headless source has no window to watch.
+        onFocus: (listener) => {
+          globalThis.addEventListener?.('focus', listener)
+          return () => globalThis.removeEventListener?.('focus', listener)
+        }
+      }
+    )
+    const workspaceFiles = new RealWorkspaceFiles(
+      (request) => invoke('read_workspace_directory', { request }),
+      (request) => invoke('read_workspace_file', { request }),
+      settingsStore.sidePanels,
+      settingsStore.markdownMode
+    )
+    const backgroundTasks = new RealBackgroundTasks(
+      (sessionId, lookup) => invoke('read_background_tasks', { sessionId, ...lookup }),
+      (sessionId, taskId) => invoke('read_background_task_output', { sessionId, taskId }),
+      submit
+    )
+    let connected = false
+    return {
+      ...shared,
+      conversation,
+      workspaceChanges,
+      workspaceFiles,
+      backgroundTasks,
+      createPane: () => createView(false),
+      connect(observer): SessionConnection {
+        if (closed) throw new Error('Session source is closed.')
+        if (connected) throw new Error('Session view is already connected.')
+        connected = true
+        const unsubscribeFiles = workspaceFiles.start()
+        const pane: SessionObserver & { close(): void } = {
+          snapshot(snapshot) {
+            conversation.snapshot(snapshot)
+            workspaceChanges.snapshot(snapshot)
+            workspaceFiles.snapshot(snapshot, root)
+            if (root) settingsStore.sidePanels.sessions(snapshot)
+            observer.snapshot(snapshot)
+            backgroundTasks.snapshot(snapshot)
+          },
+          event(event) {
+            conversation.event(event)
+            observer.event(event)
+            workspaceChanges.event(event)
+            workspaceFiles.event(event)
+            backgroundTasks.event(event)
+          },
+          resync() {
+            conversation.resync()
+            workspaceChanges.resync()
+            workspaceFiles.resync()
+            backgroundTasks.resync()
+            observer.resync()
+          },
+          error: observer.error,
+          close() {
+            if (!panes.delete(pane)) return
+            conversation.close()
+            workspaceChanges.close()
+            unsubscribeFiles()
+            workspaceFiles.close()
+            backgroundTasks.close()
           }
-          // A snapshot without a change is the first of a connection.
-          if (!change) notifications.connected(snapshot)
-          fixtureFolder ??= Boolean(
-            import.meta.env?.VITE_BYTEBITE_CODE_ACCEPTANCE === '1' &&
-            snapshot.draft?.workspace &&
-            !snapshot.draft.projectId
-          )
-          providers.update(snapshot)
-          // Publish only after the observer has adopted the corresponding Session snapshot.
-          const workChanged = workControl.update(snapshot, false, change)
-          conversation.snapshot(snapshot)
-          workspaceChanges.snapshot(snapshot)
-          workspaceFiles.snapshot(snapshot)
-          settingsStore.sidePanels.sessions(snapshot)
-          observer.snapshot(snapshot)
-          backgroundTasks.snapshot(snapshot)
-          sessionCheckouts.snapshot(snapshot)
-          if (workChanged) workControl.publish()
-        },
-        (event) => {
-          if (event.update.kind === 'providerUpdatesChanged') providers.updateMaintenance(event.update.updates)
-          if (event.update.kind === 'usageLimitsChanged')
-            providers.updateUsageLimits(event.update.limits.providerInstance, event.update.limits)
-          if (event.update.kind === 'usageLimitsRemoved')
-            providers.updateUsageLimits(event.update.providerInstance, null)
-          if (event.update.kind === 'commandCatalogChanged')
-            providers.updateCommandCatalog(
-              event.update.catalog.providerInstance,
-              event.update.catalog.workspace,
-              event.update.catalog
-            )
-          if (event.update.kind === 'commandCatalogRemoved')
-            providers.updateCommandCatalog(event.update.providerInstance, event.update.workspace, null)
-          settingsStore.event(event)
-          settingsStore.sidePanels.sessionEvent(event.update)
-          conversation.event(event)
-          observer.event(event)
-          workspaceChanges.event(event)
-          workspaceFiles.event(event)
-          backgroundTasks.event(event)
-          sessionArchive.event(event)
-          sessionCheckouts.event(event)
-          notifications.event(event)
-          resourceUsage.event(event)
-        },
-        () => {
-          synchronizeSettings = true
-          settingsStore.sidePanels.resync()
-          conversation.resync()
-          workspaceChanges.resync()
-          workspaceFiles.resync()
-          backgroundTasks.resync()
-          sessionArchive.resync()
-          sessionCheckouts.resync()
-          notifications.resync()
-          observer.resync()
-        },
-        observer.error
-      )
-      return {
-        // The controller publishes control and its question projection together.
-        select: async () => {
-          if (!closed) conversation.control(undefined, false)
-        },
-        control: (value) => conversation.control(value, false),
-        childControls: (values, parentSessionId) => conversation.children(values, parentSessionId),
-        close: () => {
-          if (closed) return
-          closed = true
-          connection.close()
-          settingsStore.close()
-          diagnostics.close()
-          usageHistory.close()
-          editor.close()
-          attachments.close()
-          providers.close()
-          workControl.close()
-          conversation.close()
-          workspaceChanges.close()
-          unsubscribeFiles()
-          workspaceFiles.close()
-          backgroundTasks.close()
-          sessionArchive.close()
-          sessionCheckouts.close()
-          keepAwake.close()
-          resourceUsage.close()
+        }
+        panes.add(pane)
+        if (root) start()
+        else {
+          const snapshot = connection?.snapshot()
+          if (snapshot) pane.snapshot(snapshot)
+          if (failure !== undefined) pane.error(failure)
+        }
+        return {
+          // The controller publishes control and its question projection together.
+          select: async () => conversation.control(undefined, false),
+          control: (value) => conversation.control(value, false),
+          childControls: (values, parentSessionId) => conversation.children(values, parentSessionId),
+          close: root ? close : pane.close
         }
       }
     }
   }
+
+  function start() {
+    let synchronizeSettings = true
+    connection = connectEngine(
+      (snapshot, change) => {
+        if (synchronizeSettings) {
+          synchronizeSettings = false
+          void settingsStore.synchronize(snapshot.sequence)
+        }
+        // A snapshot without a change is the first of a connection.
+        if (!change) notifications.connected(snapshot)
+        fixtureFolder ??= Boolean(
+          import.meta.env?.VITE_BYTEBITE_CODE_ACCEPTANCE === '1' &&
+          snapshot.draft?.workspace &&
+          !snapshot.draft.projectId
+        )
+        providers.update(snapshot)
+        // Publish only after the observer has adopted the corresponding Session snapshot.
+        const workChanged = workControl.update(snapshot, false, change)
+        for (const pane of panes) pane.snapshot(snapshot)
+        sessionCheckouts.snapshot(snapshot)
+        if (workChanged) workControl.publish()
+      },
+      (event) => {
+        if (event.update.kind === 'providerUpdatesChanged') providers.updateMaintenance(event.update.updates)
+        if (event.update.kind === 'usageLimitsChanged')
+          providers.updateUsageLimits(event.update.limits.providerInstance, event.update.limits)
+        if (event.update.kind === 'usageLimitsRemoved') providers.updateUsageLimits(event.update.providerInstance, null)
+        if (event.update.kind === 'commandCatalogChanged')
+          providers.updateCommandCatalog(
+            event.update.catalog.providerInstance,
+            event.update.catalog.workspace,
+            event.update.catalog
+          )
+        if (event.update.kind === 'commandCatalogRemoved')
+          providers.updateCommandCatalog(event.update.providerInstance, event.update.workspace, null)
+        settingsStore.event(event)
+        settingsStore.sidePanels.sessionEvent(event.update)
+        for (const pane of panes) pane.event(event)
+        sessionArchive.event(event)
+        sessionCheckouts.event(event)
+        notifications.event(event)
+        resourceUsage.event(event)
+      },
+      () => {
+        synchronizeSettings = true
+        settingsStore.sidePanels.resync()
+        sessionArchive.resync()
+        sessionCheckouts.resync()
+        notifications.resync()
+        for (const pane of panes) pane.resync()
+      },
+      (message) => {
+        failure = message
+        for (const pane of panes) pane.error(message)
+      }
+    )
+  }
+
+  function close() {
+    if (closed) return
+    closed = true
+    connection?.close()
+    for (const pane of panes) pane.close()
+    settingsStore.close()
+    diagnostics.close()
+    usageHistory.close()
+    editor.close()
+    attachments.close()
+    providers.close()
+    workControl.close()
+    sessionArchive.close()
+    sessionCheckouts.close()
+    keepAwake.close()
+    resourceUsage.close()
+  }
+
+  return createView(true)
 }

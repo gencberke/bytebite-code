@@ -39,7 +39,9 @@ export function QuoteEditor({
       onCloseAutoFocus={(event) => {
         if (initial !== undefined) return
         event.preventDefault()
-        document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')?.focus({ preventScroll: true })
+        document
+          .querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]:not([data-pane-active="false"] *)')
+          ?.focus({ preventScroll: true })
       }}
     >
       <blockquote className="max-h-28 shrink-0 overflow-auto border-l-2 pl-2 text-row whitespace-pre-wrap text-muted-foreground break-words">

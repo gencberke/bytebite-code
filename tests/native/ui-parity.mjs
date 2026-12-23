@@ -45,6 +45,7 @@ import { visualReplies } from './visual-replies.mjs'
 import { htmlPage } from './html-page.mjs'
 import { chatScroll } from './chat-scroll.mjs'
 import { pagingSmoke } from './paging-smoke.mjs'
+import { multiSession } from './multi-session.mjs'
 import { diffComments, workspaceChanges } from './workspace-changes.mjs'
 import { workspaceFiles } from './workspace-files.mjs'
 import { turnChanges } from './turn-changes.mjs'
@@ -533,6 +534,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
   await scenario('history-diff-revisions', 'paged-history', (app) => withHistoryResources(app, historyDiffRevisions))
   await scenario('history-resync', 'paged-history', (app) => withHistoryResources(app, historyResync))
   await scenario('history-selection', 'paged-history', historySelection)
+  await scenario('multi-session', 'paged-history', multiSession)
   await scenario('history-archive-gap', 'paged-history', historyArchiveGap)
   await scenario('history-nested-resync', 'paged-history', (app) => withHistoryResources(app, historyNestedResync))
   await scenario('history-file-pages', 'paged-history', (app) => withHistoryResources(app, historyFilePages))
@@ -1067,6 +1069,13 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         const frame = app.result.captures.find((capture) => capture.name === 'dashboard-settings').rects.settingsPage
         await fixture('settings/settings-directions', 'groupedDashboard', frame)
         for (const [file, state] of comparison.fixtures) await fixture(file, state)
+      } else if (selection === 'multi-session') {
+        await fixture('session-tabs/session-tab-strip', 'openSessions')
+        for (const state of ['temporaryProjects', 'activityPreview'])
+          await fixture('session-list/session-preview', state)
+        for (const state of ['splitPreview', 'nestedDrafts', 'nestedTools'])
+          await fixture('session-tabs/session-panes', state)
+        await fixture('composer/composer', 'sessionReference')
       } else if (selection === 'titles') {
         for (const [, state] of titleSettingsFixtures) await fixture(settingsFixture, state)
       } else if (selection === 'editor-links') {
@@ -1985,6 +1994,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
   await scenario('fixtures', 'fixture-only', (app) =>
     captureFixtures(app, only === 'fixtures' ? 'baseline-fixtures' : 'all')
   )
+  if (only === 'multi-session-fixtures')
+    await scenario('multi-session-fixtures', 'fixture-only', (app) => captureFixtures(app, 'multi-session'))
   if (only === 'history-fixtures')
     await scenario('history-fixtures', 'fixture-only', (app) => captureFixtures(app, 'history'))
   if (only === 'diff-fixtures') await scenario('diff-fixtures', 'fixture-only', (app) => captureFixtures(app, 'diff'))

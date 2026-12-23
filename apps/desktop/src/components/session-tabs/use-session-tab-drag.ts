@@ -1,21 +1,36 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
-export type PlaceTab = (id: string, before: string | undefined, fromSidebar: boolean) => void
+import { sessionReferenceDrop } from '@/components/composer/session-reference'
+import { paneRects, placeInLayout, type Direction, type Layout, type Placement } from './session-layout'
+
+type PlaceTab = (id: string, drop: Placement, fromSidebar: boolean) => void
+
+/** Nearest normalized edge, so a wide or tall pane still offers all four halves. */
+function direction(box: DOMRect, e: PointerEvent): Direction {
+  const x = (e.clientX - box.left) / box.width
+  const y = (e.clientY - box.top) / box.height
+  if (Math.min(x, 1 - x) < Math.min(y, 1 - y)) return x < 0.5 ? 'left' : 'right'
+  return y < 0.5 ? 'top' : 'bottom'
+}
 
 /** Keep the gesture inside the window. Native file drops belong to the desktop host. */
-export function useSessionTabDrag(place?: PlaceTab) {
-  const strip = useRef<HTMLElement>(null)
-  const latest = useRef(place)
+export function useSessionTabDrag(single: string, layout: Layout, place?: PlaceTab) {
+  const [shell, setShell] = useState<HTMLDivElement | null>(null)
+  const latest = useRef({ single, layout, place })
   useLayoutEffect(() => {
-    latest.current = place
+    latest.current = { single, layout, place }
   })
   useLayoutEffect(() => {
-    const nav = strip.current
-    const shell = nav?.closest<HTMLElement>('[data-slot="app-shell"]')
-    if (!nav || !shell) return
+    if (!shell) return
     let cancel: (() => void) | undefined
     const start = (event: PointerEvent) => {
-      if (!latest.current || event.button !== 0 || event.ctrlKey || !event.isPrimary || event.pointerType === 'touch')
+      if (
+        !latest.current.place ||
+        event.button !== 0 ||
+        event.ctrlKey ||
+        !event.isPrimary ||
+        event.pointerType === 'touch'
+      )
         return
       if (!(event.target instanceof Element)) return
       const tab = event.target.closest<HTMLElement>('[data-tab-handle]')
@@ -25,7 +40,7 @@ export function useSessionTabDrag(place?: PlaceTab) {
       if (
         !source ||
         !id ||
-        (tab ? !nav.contains(tab) : event.target.closest('button,input,textarea,a,[contenteditable]'))
+        (tab ? !shell.contains(tab) : event.target.closest('button,input,textarea,a,[contenteditable]'))
       )
         return
       cancel?.()
@@ -36,13 +51,46 @@ export function useSessionTabDrag(place?: PlaceTab) {
       let marker: HTMLElement | undefined
       const clear = () => {
         marker?.removeAttribute('data-insert')
+        marker?.removeAttribute('data-split-preview')
+        marker?.removeAttribute('data-reference-drop')
+        marker?.style.removeProperty('--split-inset')
         marker = undefined
       }
-      const target = (e: PointerEvent) => {
+      const target = (e: PointerEvent): Placement | { insert: () => void } | undefined => {
         clear()
-        // The empty bar after the tabs takes a drop too: it places the tab last.
-        const zone = (nav.parentElement ?? nav).getBoundingClientRect()
-        if (e.clientX < zone.left || e.clientX > zone.right || e.clientY < zone.top || e.clientY > zone.bottom) return
+        const hit = document.elementFromPoint(e.clientX, e.clientY)
+        if (!hit || !shell.contains(hit) || !latest.current.place) return
+        const group = hit.closest<HTMLElement>('[data-session-pane]')
+        const pane = group?.dataset.sessionPane ?? latest.current.single
+        const strip = hit.closest<HTMLElement>('[data-tab-strip]')
+        const nav = strip?.querySelector('nav')
+        if (!nav) {
+          const composer = hit.closest<HTMLElement>('[data-slot="composer"]')
+          if (composer) {
+            if (tab) return
+            const insert = sessionReferenceDrop(composer, id)
+            if (!insert) return
+            marker = composer
+            marker.setAttribute('data-reference-drop', '')
+            return { insert }
+          }
+          const area =
+            hit.closest<HTMLElement>('[data-slot="session-conversation"]') ??
+            (!group && !shell.querySelector('[data-session-pane]')
+              ? hit.closest<HTMLElement>('[data-slot="app-panel"] main')
+              : null)
+          if (!area || !shell.querySelector('[data-tab-strip]')) return
+          const drop = { pane, direction: direction(area.getBoundingClientRect(), e) }
+          // The source group can disappear. Preview the resulting layout, including its promoted sibling.
+          const proposed = placeInLayout(latest.current.layout, id, drop, 'preview', !tab)
+          const rect = paneRects(proposed).find((p) => p.key === 'preview')?.rect
+          if (!rect) return
+          marker = group?.closest<HTMLElement>('[data-slot="pane-layout"]') ?? area
+          const { top, left, width, height } = rect
+          marker.style.setProperty('--split-inset', `${top}% ${100 - left - width}% ${100 - top - height}% ${left}%`)
+          marker.setAttribute('data-split-preview', drop.direction)
+          return drop
+        }
         const box = nav.getBoundingClientRect()
         if (e.clientX < box.left + 20) nav.scrollLeft -= 16
         if (e.clientX > box.right - 20) nav.scrollLeft += 16
@@ -53,7 +101,7 @@ export function useSessionTabDrag(place?: PlaceTab) {
         })
         marker = before ?? tabs.at(-1)
         marker?.setAttribute('data-insert', before ? 'before' : 'after')
-        return { before: before?.dataset.tabId }
+        return { pane, before: before?.dataset.tabId }
       }
       const finish = () => {
         controller.abort()
@@ -80,7 +128,7 @@ export function useSessionTabDrag(place?: PlaceTab) {
           if (!e.buttons) return finish()
           if (!active) {
             if (Math.hypot(e.clientX - event.clientX, e.clientY - event.clientY) < 5) return
-            if (!source.isConnected) return finish()
+            if (tab && !source.isConnected) return finish()
             shell.setAttribute('data-dragging-tab', '')
             source.setAttribute('data-tab-dragging', '')
             active = true
@@ -93,9 +141,11 @@ export function useSessionTabDrag(place?: PlaceTab) {
         'pointerup',
         (e) => {
           if (e.pointerId !== event.pointerId) return
-          const drop = active && !cancelled && source.isConnected && target(e)
+          const drop = active && !cancelled && (!tab || source.isConnected) && target(e)
           finish()
-          if (drop) latest.current?.(id, drop.before, !tab)
+          if (!drop) return
+          if ('insert' in drop) drop.insert()
+          else latest.current.place?.(id, drop, !tab)
         },
         options
       )
@@ -127,6 +177,6 @@ export function useSessionTabDrag(place?: PlaceTab) {
       cancel?.()
       shell.removeEventListener('pointerdown', start)
     }
-  }, [])
-  return strip
+  }, [shell])
+  return setShell
 }

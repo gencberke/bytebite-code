@@ -83,6 +83,7 @@ export function ComposerPane({
   storageError,
   onInspect,
   projectDefault,
+  autoFocus = true,
   placeholder
 }: {
   controller: SessionController
@@ -91,6 +92,7 @@ export function ComposerPane({
   storageError: string | null | undefined
   onInspect: (target: AttachmentPreviewTarget) => void
   projectDefault?: ReactNode
+  autoFocus?: boolean
   placeholder?: string
 }) {
   const view = useSyncExternalStore(controller.composerView.subscribe, controller.composerView.read)
@@ -230,6 +232,14 @@ export function ComposerPane({
   const composerContent = (
     <CardComposer
       draft={draft}
+      sessionReferences
+      canDropSession={() =>
+        !controller.read().selectionPending &&
+        !controller.composerStatus.sending &&
+        controller.composer.editing() === edit &&
+        (edit ? edit.text : (controller.composer.readDraft() ?? '')) === draft &&
+        controller.read().selected === selected
+      }
       placeholder={placeholder}
       attachments={
         edit
@@ -403,7 +413,7 @@ export function ComposerPane({
           })
       }}
       onStop={() => void stop()}
-      autoFocus
+      autoFocus={autoFocus}
     />
   )
   const intake = attachmentSource ? (
@@ -419,7 +429,7 @@ export function ComposerPane({
   )
   const content = (
     <>
-      {selected && !edit && !archived && !composerStatus.sending && !composerReadOnly(block) && (
+      {autoFocus && selected && !edit && !archived && !composerStatus.sending && !composerReadOnly(block) && (
         <ReplyQuote
           key={selected}
           save={(entry) => !controller.read().selectionPending && controller.composer.addComment(selected, entry)}

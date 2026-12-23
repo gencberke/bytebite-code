@@ -194,6 +194,58 @@ function fixture(initial, controls) {
   }
 }
 
+test('panes share one event stream and one answer while keeping their own controls', async () => {
+  const q1 = questionRequest('q1')
+  const q2 = questionRequest('q2')
+  const sessions = [summary('s1', 1), summary('s2', 1)]
+  const f = fixture(snapshot(10, sessions), {
+    s1: sessionControl('s1', 10, [q1]),
+    s2: sessionControl('s2', 10, [q2])
+  })
+  try {
+    await tick()
+    await f.controller.select('s1')
+    await tick()
+    const channel = f.transport.channel
+    f.transport.emit(11, requestChanged('s2', 'q2', q2))
+    const pane = f.source.createPane()
+    const seen = []
+    const connection = pane.connect({
+      snapshot: (value) => seen.push(['snapshot', value.sequence]),
+      event: (value) => seen.push(['event', value.sequence]),
+      resync: () => seen.push(['resync']),
+      error: (message) => seen.push(['error', message])
+    })
+    assert.equal(f.transport.channel, channel)
+    assert.deepEqual(seen, [['snapshot', 11]], 'even a non-summary event advances the initial snapshot')
+    connection.control(sessionControl('s2', 11, [q2]))
+    assert.equal(pane.conversation.read().questions[0].id, 'q2')
+    assert.equal(question(f, 'q1').sessionId, 's1')
+    connection.childControls([sessionControl('s1', 11, [q1])], 's2')
+    const first = pane.conversation.answer('q1', answers, 'original')
+    assert.equal(question(f, 'q1').submitting, true)
+    assert.equal((await f.source.conversation.answer('q1', answers, 'duplicate')).accepted, false)
+    assert.equal((await first).accepted, true)
+    assert.deepEqual(
+      f.commands.filter((c) => c.kind === 'answerQuestion').map((c) => c.commandId),
+      ['original']
+    )
+    f.transport.emit(12, { kind: 'sessionChanged', session: sessions[1] })
+    f.transport.resync(snapshot(15, sessions))
+    await tick()
+    assert.deepEqual(seen, [['snapshot', 11], ['snapshot', 12], ['event', 12], ['resync'], ['snapshot', 15]])
+    connection.close()
+    f.transport.emit(16, { kind: 'sessionRemoved', sessionId: 's2' })
+    assert.equal(seen.length, 5)
+    assert.deepEqual(
+      f.controller.read().snapshot.sessions.map((row) => row.id),
+      ['s1']
+    )
+  } finally {
+    f.close()
+  }
+})
+
 test('off-screen updates and Session deletion preserve the right drafts and target actual identities', async () => {
   const q1 = questionRequest('q1')
   const q2 = questionRequest('q2')

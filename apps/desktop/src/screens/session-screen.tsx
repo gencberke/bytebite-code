@@ -2,14 +2,28 @@ import { ImageGalleryContext, useImageGallery } from '@/components/attachments/i
 import { OpenPageContext, PageScopeContext } from '@/components/session-timeline/chat-page'
 import { ChatImageContext } from '@/components/session-timeline/chat-workspace-image'
 import { OpenFileContext, type FileReference } from '@/components/session-timeline/file-reference'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type Ref,
+  type ReactNode
+} from 'react'
 import type { SessionController } from '@/app/session-controller'
 import { useSidebarCollapsed } from '@/components/app-shell/window-layout'
 import { AppShell } from '@/components/app-shell/app-shell'
 import { NavigationButtons } from '@/components/app-shell/navigation-buttons'
 import { useNavigationHistory } from '@/components/app-shell/navigation-history'
 import { useShortcuts } from '@/lib/use-shortcuts'
-import { useSessionTabs } from '@/components/session-tabs/use-session-tabs'
+import { SessionWorkspace } from './session-workspace'
+import { PaneFrame, SessionPanes, type PaneSlots } from '@/components/session-tabs/session-panes'
+import { useSessionTabDrag } from '@/components/session-tabs/use-session-tab-drag'
+import { SessionReferenceProvider } from '@/components/composer/session-reference'
 import { RuntimeRecoveryNotice, StorageErrorNotice } from '@/components/session-timeline/state-notices'
 import type { TaskNavigation } from '@/components/session-view/session-view'
 import { SessionInspectorPane } from './session-inspector-pane'
@@ -50,6 +64,8 @@ const { Deferred: DashboardScreen } = deferredScreen(() =>
 )
 const unsubscribe = () => () => undefined
 
+type PaneTools = Pick<ReturnType<typeof useSidePanel>, 'toggleTool' | 'showTool'>
+
 // Settings (with Usage) waits in its own chunk; the app loads it once it has painted.
 const { Deferred: SettingsScreen, preload: preloadSettings } = deferredScreen(() =>
   import('./settings-screen').then((module) => module.SettingsScreen)
@@ -60,21 +76,35 @@ const { Deferred: SettingsScreen, preload: preloadSettings } = deferredScreen(()
  * sidebar, tab strip, open Session, composer and side panel each subscribe to the view they read,
  * so a change re-renders only its readers.
  */
-export function SessionScreen({ controller }: { controller: SessionController }) {
+export function SessionScreen({ controller: root }: { controller: SessionController }) {
+  const [workspace] = useState(() => new SessionWorkspace(root))
+  useLayoutEffect(workspace.connect, [workspace])
+  const { layout, focused } = useSyncExternalStore(workspace.view.subscribe, workspace.view.read)
+  useLayoutEffect(() => {
+    // A shortcut or a notification can activate a visible neighbor without a pointer event.
+    // Never let Enter submit the draft that just lost the window's selection.
+    const previous = document.activeElement
+    if (!(previous instanceof HTMLElement) || !previous.closest('[data-pane-active="false"]')) return
+    const input = document.querySelector<HTMLElement>('[data-pane-active="true"] textarea[aria-label="Message"]')
+    if (input) input.focus({ preventScroll: true })
+    else previous.blur()
+  }, [focused])
+  const controller = workspace.active()
+  const groups = workspace.groups()
+  const activeGroup = groups.find((p) => p.key === focused)!
+  const tabs = workspace.tabs(activeGroup)
   const frame = useSyncExternalStore(controller.frame.subscribe, controller.frame.read)
   const appUpdate = useAppUpdates(controller.source.appUpdates)
   const providers = useProviders(controller.source.providers)
   const appearance = useAppearance(controller.source.appearance)?.draft
-  const { selected, setup, workspaceDraft } = frame
-  const forkable = useSyncExternalStore(controller.subscribe, () => {
-    const { control, selected } = controller.read()
-    return !!control && control.sessionId === selected && controller.canFork(control.summary)
-  })
-
+  const { selected, setup } = frame
+  const savedSession = frame.selectionPending ? undefined : selected
+  const { workspaceChanges, workspaceFiles } = controller.source
+  const activeTools = useRef<PaneTools>(null)
+  const sessionIds = useRef(new Set<string>())
   const updateRequests = useMemo(
-    () =>
-      new ProviderUpdateRequests(controller.action, controller.commandId, () => controller.source.providers?.read()),
-    [controller]
+    () => new ProviderUpdateRequests(root.action, root.commandId, () => root.source.providers?.read()),
+    [root]
   )
   useSyncExternalStore(updateRequests.subscribe, updateRequests.read)
   useEffect(() => {
@@ -98,12 +128,16 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const closeFind = useCallback(() => {
     setFind(undefined)
     if (document.activeElement?.closest('[data-slot="session-find"]'))
-      document.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus({ preventScroll: true })
+      document
+        .querySelector<HTMLElement>('textarea[aria-label="Message"]:not([data-pane-active="false"] *)')
+        ?.focus({ preventScroll: true })
   }, [])
   const showFind =
     search && selected
       ? () => {
-          const field = document.querySelector<HTMLInputElement>('[data-slot="session-find"] input')
+          const field = document.querySelector<HTMLInputElement>(
+            '[data-slot="session-find"]:not([data-pane-active="false"] *) input'
+          )
           if (field) {
             field.focus({ preventScroll: true })
             field.select()
@@ -118,9 +152,10 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const openSettings = useCallback((fromShortcut = false) => {
     focusReturn.current =
       fromShortcut && document.activeElement?.closest('[data-slot="session-find"]')
-        ? '[data-slot="session-find"] input'
-        : fromShortcut && document.activeElement?.matches('textarea[aria-label="Message"]')
-          ? 'textarea[aria-label="Message"]'
+        ? '[data-slot="session-find"]:not([data-pane-active="false"] *) input'
+        : fromShortcut &&
+            document.activeElement?.matches('textarea[aria-label="Message"]:not([data-pane-active="false"] *)')
+          ? 'textarea[aria-label="Message"]:not([data-pane-active="false"] *)'
           : 'button[aria-label="Settings"]'
     setSettingsOpen(true)
   }, [])
@@ -139,7 +174,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
     requestAnimationFrame(() =>
       (
         document.querySelector<HTMLElement>(focusReturn.current) ??
-        document.querySelector<HTMLElement>('textarea[aria-label="Message"]')
+        document.querySelector<HTMLElement>('textarea[aria-label="Message"]:not([data-pane-active="false"] *)')
       )?.focus()
     )
   }
@@ -161,68 +196,6 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const storageError = frame.storage?.error
   const recoveryError = frame.runtimeRecoveryError
   const providerUpdates = providers?.updates
-  const { workspaceChanges, workspaceFiles, settings } = controller.source
-  const subscribeSettings = useCallback(
-    (listener: () => void) => settings?.subscribe(listener) ?? (() => undefined),
-    [settings]
-  )
-  const fileLinkTarget = useSyncExternalStore(subscribeSettings, () => settings?.read().committed.fileLinkTarget)
-  const fileDestination: 'editor' | 'side-panel' =
-    !workspaceFiles || fileLinkTarget === 'editor' ? 'editor' : 'side-panel'
-  const savedSession = frame.selectionPending ? undefined : selected
-  const chatImageScope = useSyncExternalStore(workspaceFiles?.subscribe ?? unsubscribe, () =>
-    savedSession ? workspaceFiles?.chatImageScope(savedSession) : undefined
-  )
-  const chatImages = useMemo(
-    () =>
-      savedSession && workspaceFiles && chatImageScope
-        ? {
-            subscribe: workspaceFiles.subscribe,
-            read: (path: string) => workspaceFiles.chatImage(savedSession, path),
-            load: (path: string) => workspaceFiles.loadChatImage(savedSession, path)
-          }
-        : undefined,
-    [savedSession, workspaceFiles, chatImageScope]
-  )
-  const openPage = useMemo(() => {
-    const read = controller.source.openPagePreview
-    return savedSession && read ? (path: string) => read(savedSession, path) : undefined
-  }, [savedSession, controller])
-  const sessionIds = useRef(new Set<string>())
-  const panelToggle = useRef<HTMLButtonElement>(null)
-  const sidePanel = useSidePanel(selected, {
-    store: controller.source.sidePanels,
-    onHide: () => {
-      if (document.activeElement?.closest('[data-slot="side-panel"], [data-panel-tab-menu]')) {
-        requestAnimationFrame(() => panelToggle.current?.focus())
-      }
-    }
-  })
-  // A Subagents tab keeps the panel even without Changes or Files, `+` included (Gemini round 3, 1.7).
-  const panelContent = !!(workspaceChanges || workspaceFiles || sidePanel.tabs.some((tab) => tab.kind === 'subagents'))
-  const [inspectorSession, setInspectorSession] = useState<string>()
-  const [taskRequest, setTaskRequest] = useState<TaskNavigation>()
-  const inspectorOpen = !!selected && inspectorSession === selected
-  // The open Session's branch picker lives in its details: when they close, or show another
-  // Session, the picker closes and a switch it asked to confirm is cancelled.
-  useEffect(() => {
-    if (!inspectorOpen || !selected) return
-    return () => controller.branches.dismiss({ kind: 'session', sessionId: selected })
-  }, [controller.branches, inspectorOpen, selected])
-  const backgroundTasks = controller.source.backgroundTasks
-  useEffect(() => {
-    setInspectorSession(undefined)
-    backgroundTasks?.select(selected)
-  }, [backgroundTasks, selected])
-  const showingChanges = sidePanel.open && sidePanel.activeTabId === 'changes'
-  // Opening the panel loads its summary; entering Changes refreshes the current workspace.
-  useEffect(() => {
-    workspaceChanges?.open(sidePanel.open || inspectorOpen ? selected : undefined, showingChanges)
-  }, [workspaceChanges, sidePanel.open, inspectorOpen, selected, showingChanges])
-  useEffect(() => {
-    if (inspectorOpen && sidePanel.open && !workspaceChanges?.read().pending) workspaceChanges?.refresh()
-  }, [workspaceChanges, inspectorOpen, sidePanel.open])
-  useEffect(() => () => workspaceChanges?.open(), [workspaceChanges])
   sessionIds.current = new Set(frame.sessionIds)
   const selectListed = (id: string) => {
     const view = controller.selectedSession.read()
@@ -236,16 +209,15 @@ export function SessionScreen({ controller }: { controller: SessionController })
       return
     void select(id)
   }
-  const tabs = useSessionTabs({
-    selected,
-    selectionPending: frame.selectionPending,
-    exists: (id) => sessionIds.current.has(id),
-    listed: frame.connected,
-    onSelect: selectListed,
-    onOpenDraft: () => {
-      void openDraft()
-    }
-  })
+  const openReference = async (id: string) => {
+    // WebView2 may focus the activating button just after dispatching its click.
+    // Let that focus event finish before moving to the referenced pane.
+    await Promise.resolve()
+    await workspace.active().select(id)
+    const target = workspace.active().read()
+    if (target.selected === id && !target.selectionPending)
+      document.querySelector<HTMLElement>('textarea[aria-label="Message"]:not([data-pane-active="false"] *)')?.focus()
+  }
   const history = useNavigationHistory({
     selected,
     selectionPending: frame.selectionPending,
@@ -287,7 +259,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
   }, [find, shortcutsEnabled, closeFind])
   useShortcuts({ 'navigate-back': history.back, 'navigate-forward': history.forward }, shortcutsEnabled)
   const toggleSidebar = () => setCollapsed((value) => !value)
-  const toggleChanges = selected && workspaceChanges ? () => sidePanel.toggleTool('changes') : undefined
+  const toggleChanges = selected && workspaceChanges ? () => activeTools.current?.toggleTool('changes') : undefined
   useSessionShortcuts(controller, {
     selected,
     enabled: shortcutsEnabled,
@@ -295,12 +267,12 @@ export function SessionScreen({ controller }: { controller: SessionController })
     onToggleSidebar: toggleSidebar,
     onToggleChanges: toggleChanges,
     onNewTab: frame.dashboard ? () => void openDraft() : tabs.openDraftTab,
-    onCloseTab: tabs.ids.length > 1 ? () => tabs.close(tabs.current) : undefined,
+    onCloseTab: groups.length > 1 || tabs.ids.length > 1 ? () => tabs.close(tabs.current) : undefined,
     onShowShortcuts: showShortcuts
   })
   const sessionActions = sessionMenuActions(controller, {
     onRename: (row) => {
-      setCollapsed(false)
+      if (!document.querySelector('[data-slot="sidebar-peek"]')) setCollapsed(false)
       setRenaming(row.id)
     },
     onDelete: (row) => {
@@ -357,9 +329,308 @@ export function SessionScreen({ controller }: { controller: SessionController })
     (entry) => (entry.state === 'failed' || entry.state === 'outdated') && !entry.manualCommand
   )
   const native = controller.composer.native
+  const settingsCovered = settingsOpen && !!controller.source.providers
+  const modalCovered =
+    searchOpen ||
+    shortcutsOpen ||
+    settingsCovered ||
+    Boolean(native && inspection.target) ||
+    Boolean(dialog) ||
+    Boolean(deleting) ||
+    Boolean(archiveChoice)
+
+  const shellRef = useSessionTabDrag(focused, layout, modalCovered || frame.dashboard ? undefined : workspace.place)
+  const shell = ({ tabs: strip, actions, panel, children }: PaneSlots) => (
+    <SessionReferenceProvider source={root.sidebar} onOpen={openReference}>
+      <AppShell
+        shellRef={shellRef}
+        rememberLayout
+        className="h-dvh"
+        translucent={appearance ? appearance.translucency !== 'off' : false}
+        covered={modalCovered}
+        navigation={
+          <NavigationButtons
+            canGoBack={history.canGoBack}
+            canGoForward={history.canGoForward}
+            onBack={history.back}
+            onForward={history.forward}
+          />
+        }
+        sidebarCollapsed={collapsed}
+        onSidebarCollapsedChange={setCollapsed}
+        sidebar={
+          <SidebarPane
+            dashboard={frame.dashboard}
+            controller={controller}
+            selected={selected}
+            renaming={renaming}
+            onRenameDone={() => setRenaming(undefined)}
+            onSearch={showSearch}
+            onSelect={selectListed}
+            onNew={(project) => {
+              void openDraft(project)
+            }}
+            onAddProject={() => {
+              void addProject()
+            }}
+            sessionActions={sessionActions}
+          />
+        }
+        tabs={strip}
+        titlebarActions={actions}
+        rightPanel={panel}
+        statusBar={
+          <StatusBar
+            onOpenSettings={controller.source.providers ? () => openSettings() : undefined}
+            leading={
+              providerUpdates ? (
+                <ProviderUpdateIndicator
+                  appUpdate={appUpdate}
+                  updates={latestUpdates}
+                  onRefresh={() => void updateRequests.refresh()}
+                  onUpdate={() => void updateRequests.update(null)}
+                  onRetry={retryable ? () => void updateRequests.retry() : undefined}
+                  onDismiss={() => void updateRequests.dismiss(['failed', 'outdated'])}
+                  onUpdatedSeen={() => void updateRequests.dismiss(['updated'])}
+                  updatePending={updateRequests.updatePending()}
+                  dismissPending={updateRequests.dismissPending()}
+                  onOpenSettings={() => openProviderSettings('[aria-label^="Provider updates,"]')}
+                />
+              ) : undefined
+            }
+          >
+            {providers?.usageLimits && controller.source.providers ? (
+              <ProviderUsageIndicator
+                usage={(now) => usageView(providers.usageLimits ?? [], providers.instances, now)}
+                onRefresh={
+                  controller.source.providers.refreshUsageLimits
+                    ? () => void controller.refreshUsageLimits()
+                    : undefined
+                }
+                onWatch={controller.source.providers.watchUsageLimits ? controller.watchUsageLimits : undefined}
+              />
+            ) : null}
+            <ResourceUsageReadout controller={controller} />
+            <KeepAwakeReadout controller={controller} />
+          </StatusBar>
+        }
+      >
+        <>
+          {search && searchOpen && (
+            <SessionSearch
+              controller={controller}
+              source={search}
+              picks={picks.current}
+              actions={{
+                sessionActions,
+                openSettings: controller.source.providers
+                  ? (page) => {
+                      if (page) setSettingsPage(page)
+                      openSettings()
+                    }
+                  : undefined,
+                toggleSidebar,
+                showShortcuts,
+                find: showFind,
+                toggleChanges,
+                showFiles: selected && workspaceFiles ? () => activeTools.current?.showTool('files') : undefined
+              }}
+              onClose={() => setSearchOpen(false)}
+              onFind={(hit) =>
+                setFind({ sessionId: hit.sessionId, hit, focusRequest: ++findRequest.current, close: closeFind })
+              }
+            />
+          )}
+          {shortcutsOpen ? (
+            <ShortcutOverview
+              dashboardAvailable={Boolean(controller.source.dashboard) && !storageError}
+              onClose={() => setShortcutsOpen(false)}
+            />
+          ) : null}
+          {settingsOpen && controller.source.providers ? (
+            <SettingsScreen
+              appUpdate={appUpdate}
+              controller={controller}
+              page={settingsPage}
+              onPageChange={setSettingsPage}
+              onClose={closeSettings}
+              updateRequests={updateRequests}
+              onOpenArchived={(id) => {
+                closeSettings()
+                void controller.openArchived(id)
+              }}
+            />
+          ) : null}
+          {dialog}
+          {native && inspection.target ? (
+            <InspectedAttachment
+              controller={controller}
+              target={inspection.target}
+              attachmentKey={inspection.attachmentKey}
+              selected={selected}
+              onClose={inspection.close}
+            />
+          ) : null}
+          <SessionDeletion controller={controller} session={deleting} onClose={() => setDeleting(undefined)} />
+          <SessionArchiveChoice controller={controller} />
+          <span
+            data-engine-ready={frame.connected ? 'true' : 'false'}
+            data-selection-pending={String(frame.selectionPending)}
+          />
+          {children}
+        </>
+      </AppShell>
+    </SessionReferenceProvider>
+  )
+  const content = (key: string, render: (slots: PaneSlots) => ReactNode) => {
+    const group = groups.find((p) => p.key === key)!
+    return (
+      <SessionContent
+        controller={group.controller}
+        active={key === focused}
+        tools={key === focused ? activeTools : undefined}
+        tabs={workspace.tabs(group)}
+        sessionActions={sessionActions}
+        selectListed={selectListed}
+        providers={providers}
+        modelLabelFor={modelLabelFor}
+        versionWarnings={versionWarnings}
+        notices={notices}
+        modalCovered={modalCovered}
+        settingsCovered={settingsCovered}
+        inspection={inspection}
+        gallery={gallery}
+        find={find}
+        render={render}
+      />
+    )
+  }
+  if (groups.length === 1) return content(focused, shell)
+  return shell({
+    children: (
+      <SessionPanes
+        layout={layout}
+        focused={focused}
+        onFocus={(key) => void workspace.focus(groups.find((p) => p.key === key)!.controller)}
+        render={(key) => content(key, (slots) => <PaneFrame {...slots} onClose={() => workspace.closePane(key)} />)}
+      />
+    )
+  })
+}
+
+function SessionContent({
+  controller,
+  active,
+  tools,
+  tabs,
+  sessionActions,
+  selectListed,
+  providers,
+  modelLabelFor,
+  versionWarnings,
+  notices,
+  modalCovered,
+  settingsCovered,
+  inspection,
+  gallery,
+  find,
+  render
+}: {
+  controller: SessionController
+  active: boolean
+  tools?: Ref<PaneTools>
+  tabs: ReturnType<SessionWorkspace['tabs']>
+  sessionActions: ReturnType<typeof sessionMenuActions>
+  selectListed: (id: string) => void
+  providers: ReturnType<typeof useProviders>
+  modelLabelFor: ReturnType<typeof modelLabels>
+  versionWarnings: VersionWarnings
+  notices: ReactNode
+  modalCovered: boolean
+  settingsCovered: boolean
+  inspection: ReturnType<typeof useAttachmentInspection>
+  gallery: ReturnType<typeof useImageGallery>['gallery']
+  find?: FindOpening
+  render: (slots: PaneSlots) => ReactNode
+}) {
+  const frame = useSyncExternalStore(controller.frame.subscribe, controller.frame.read)
+  const { selected, setup, workspaceDraft } = frame
+  const forkable = useSyncExternalStore(controller.subscribe, () => {
+    const { control, selected } = controller.read()
+    return !!control && control.sessionId === selected && controller.canFork(control.summary)
+  })
+
+  const storageError = frame.storage?.error
+  const { workspaceChanges, workspaceFiles, settings } = controller.source
+  const subscribeSettings = useCallback(
+    (listener: () => void) => settings?.subscribe(listener) ?? (() => undefined),
+    [settings]
+  )
+  const fileLinkTarget = useSyncExternalStore(subscribeSettings, () => settings?.read().committed.fileLinkTarget)
+  const fileDestination: 'editor' | 'side-panel' =
+    !workspaceFiles || fileLinkTarget === 'editor' ? 'editor' : 'side-panel'
+  const savedSession = frame.selectionPending ? undefined : selected
+  const chatImageScope = useSyncExternalStore(workspaceFiles?.subscribe ?? unsubscribe, () =>
+    savedSession ? workspaceFiles?.chatImageScope(savedSession) : undefined
+  )
+  const chatImages = useMemo(
+    () =>
+      savedSession && workspaceFiles && chatImageScope
+        ? {
+            subscribe: workspaceFiles.subscribe,
+            read: (path: string) => workspaceFiles.chatImage(savedSession, path),
+            load: (path: string) => workspaceFiles.loadChatImage(savedSession, path)
+          }
+        : undefined,
+    [savedSession, workspaceFiles, chatImageScope]
+  )
+  const openPage = useMemo(() => {
+    const read = controller.source.openPagePreview
+    return savedSession && read ? (path: string) => read(savedSession, path) : undefined
+  }, [savedSession, controller])
+  const panelToggle = useRef<HTMLButtonElement>(null)
+  const sidePanel = useSidePanel(selected, {
+    store: controller.source.sidePanels,
+    onHide: () => {
+      if (document.activeElement?.closest('[data-slot="side-panel"], [data-panel-tab-menu]')) {
+        requestAnimationFrame(() => panelToggle.current?.focus())
+      }
+    }
+  })
+  // Window shortcuts must use the same panel actions and focus return as its buttons.
+  useImperativeHandle(tools, () => ({ toggleTool: sidePanel.toggleTool, showTool: sidePanel.showTool }), [
+    sidePanel.toggleTool,
+    sidePanel.showTool
+  ])
+  // A Subagents tab keeps the panel even without Changes or Files, `+` included (Gemini round 3, 1.7).
+  const panelContent = !!(workspaceChanges || workspaceFiles || sidePanel.tabs.some((tab) => tab.kind === 'subagents'))
+  const [inspectorSession, setInspectorSession] = useState<string>()
+  const [taskRequest, setTaskRequest] = useState<TaskNavigation>()
+  const inspectorOpen = !!selected && inspectorSession === selected
+  // The open Session's branch picker lives in its details: when they close, or show another
+  // Session, the picker closes and a switch it asked to confirm is cancelled.
+  useEffect(() => {
+    if (!inspectorOpen || !selected) return
+    return () => controller.branches.dismiss({ kind: 'session', sessionId: selected })
+  }, [controller.branches, inspectorOpen, selected])
+  const backgroundTasks = controller.source.backgroundTasks
+  useEffect(() => {
+    setInspectorSession(undefined)
+    backgroundTasks?.select(selected)
+  }, [backgroundTasks, selected])
+  const showingChanges = sidePanel.open && sidePanel.activeTabId === 'changes'
+  // Opening the panel loads its summary; entering Changes refreshes the current workspace.
+  useEffect(() => {
+    workspaceChanges?.open(sidePanel.open || inspectorOpen ? selected : undefined, showingChanges)
+  }, [workspaceChanges, sidePanel.open, inspectorOpen, selected, showingChanges])
+  useEffect(() => {
+    if (inspectorOpen && sidePanel.open && !workspaceChanges?.read().pending) workspaceChanges?.refresh()
+  }, [workspaceChanges, inspectorOpen, sidePanel.open])
+  useEffect(() => () => workspaceChanges?.open(), [workspaceChanges])
   const composer = useMemo(
     () => (
       <ComposerPane
+        autoFocus={active}
         controller={controller}
         providers={providers}
         setup={setup}
@@ -367,7 +638,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
         onInspect={inspection.inspect}
       />
     ),
-    [controller, providers, setup, storageError, inspection.inspect]
+    [controller, providers, setup, storageError, inspection.inspect, active]
   )
   const openInEditor = useCallback(
     ({ path, line, column }: FileReference) => controller.openEditor({ path, line, column }),
@@ -396,91 +667,47 @@ export function SessionScreen({ controller }: { controller: SessionController })
   )
   const workspaceSource = controller.source.workspaces
   const managed = workspaceSource !== undefined && !workspaceSource.fixtureFolder
-  const settingsCovered = settingsOpen && !!controller.source.providers
-  const modalCovered =
-    searchOpen ||
-    shortcutsOpen ||
-    settingsCovered ||
-    Boolean(native && inspection.target) ||
-    Boolean(dialog) ||
-    Boolean(deleting) ||
-    Boolean(archiveChoice)
-
   return (
     <TimelineDetailSettings source={controller.source.settings} folds={controller.timelineFolds}>
       <OpenFileContext.Provider value={openFile}>
-        <AppShell
-          rememberLayout
-          className="h-dvh"
-          translucent={appearance ? appearance.translucency !== 'off' : false}
-          covered={modalCovered}
-          navigation={
-            <NavigationButtons
-              canGoBack={history.canGoBack}
-              canGoForward={history.canGoForward}
-              onBack={history.back}
-              onForward={history.forward}
+        {render({
+          tabs: !frame.dashboard && <TabsPane controller={controller} tabs={tabs} sessionActions={sessionActions} />,
+          actions: !frame.dashboard && (
+            <SessionActions
+              onFork={selected && forkable ? () => void controller.createFork(selected) : undefined}
+              inspector={
+                selected && (
+                  <SessionInspectorPane
+                    key={selected}
+                    controller={controller}
+                    selected={selected}
+                    modelLabelFor={modelLabelFor}
+                    onInspect={inspection.inspect}
+                    open={inspectorOpen}
+                    onOpenChange={(open) => {
+                      setTaskRequest(undefined)
+                      setInspectorSession(open ? selected : undefined)
+                    }}
+                    onShowTask={(task) =>
+                      setTaskRequest({
+                        ...task,
+                        finish(disclosure) {
+                          setTaskRequest(undefined)
+                          task.finish(disclosure)
+                        }
+                      })
+                    }
+                    onOpenChanges={onOpenChanges}
+                    onOpenSubagents={() => sidePanel.showSubagent()}
+                  />
+                )
+              }
+              sidePanelOpen={sidePanel.open}
+              sidePanelToggleRef={panelToggle}
+              onSidePanelOpenChange={selected && panelContent ? sidePanel.toggle : undefined}
             />
-          }
-          sidebarCollapsed={collapsed}
-          onSidebarCollapsedChange={setCollapsed}
-          sidebar={
-            <SidebarPane
-              dashboard={frame.dashboard}
-              controller={controller}
-              selected={selected}
-              renaming={renaming}
-              onRenameDone={() => setRenaming(undefined)}
-              onSearch={showSearch}
-              onSelect={selectListed}
-              onNew={(project) => {
-                void openDraft(project)
-              }}
-              onAddProject={() => {
-                void addProject()
-              }}
-              sessionActions={sessionActions}
-            />
-          }
-          tabs={!frame.dashboard && <TabsPane controller={controller} tabs={tabs} sessionActions={sessionActions} />}
-          titlebarActions={
-            !frame.dashboard && (
-              <SessionActions
-                onFork={selected && forkable ? () => void controller.createFork(selected) : undefined}
-                inspector={
-                  selected && (
-                    <SessionInspectorPane
-                      key={selected}
-                      controller={controller}
-                      selected={selected}
-                      modelLabelFor={modelLabelFor}
-                      onInspect={inspection.inspect}
-                      open={inspectorOpen}
-                      onOpenChange={(open) => {
-                        setTaskRequest(undefined)
-                        setInspectorSession(open ? selected : undefined)
-                      }}
-                      onShowTask={(task) =>
-                        setTaskRequest({
-                          ...task,
-                          finish(disclosure) {
-                            setTaskRequest(undefined)
-                            task.finish(disclosure)
-                          }
-                        })
-                      }
-                      onOpenChanges={onOpenChanges}
-                      onOpenSubagents={() => sidePanel.showSubagent()}
-                    />
-                  )
-                }
-                sidePanelOpen={sidePanel.open}
-                sidePanelToggleRef={panelToggle}
-                onSidePanelOpenChange={selected && panelContent ? sidePanel.toggle : undefined}
-              />
-            )
-          }
-          rightPanel={
+          ),
+          panel:
             !sidePanel.open || !selected || !panelContent ? undefined : (
               <SidePanelPane
                 key={selected}
@@ -489,107 +716,9 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 sidePanel={sidePanel}
                 modelLabelFor={modelLabelFor}
               />
-            )
-          }
-          statusBar={
-            <StatusBar
-              onOpenSettings={controller.source.providers ? () => openSettings() : undefined}
-              leading={
-                providerUpdates ? (
-                  <ProviderUpdateIndicator
-                    appUpdate={appUpdate}
-                    updates={latestUpdates}
-                    onRefresh={() => void updateRequests.refresh()}
-                    onUpdate={() => void updateRequests.update(null)}
-                    onRetry={retryable ? () => void updateRequests.retry() : undefined}
-                    onDismiss={() => void updateRequests.dismiss(['failed', 'outdated'])}
-                    onUpdatedSeen={() => void updateRequests.dismiss(['updated'])}
-                    updatePending={updateRequests.updatePending()}
-                    dismissPending={updateRequests.dismissPending()}
-                    onOpenSettings={() => openProviderSettings('[aria-label^="Provider updates,"]')}
-                  />
-                ) : undefined
-              }
-            >
-              {providers?.usageLimits && controller.source.providers ? (
-                <ProviderUsageIndicator
-                  usage={(now) => usageView(providers.usageLimits ?? [], providers.instances, now)}
-                  onRefresh={
-                    controller.source.providers.refreshUsageLimits
-                      ? () => void controller.refreshUsageLimits()
-                      : undefined
-                  }
-                  onWatch={controller.source.providers.watchUsageLimits ? controller.watchUsageLimits : undefined}
-                />
-              ) : null}
-              <ResourceUsageReadout controller={controller} />
-              <KeepAwakeReadout controller={controller} />
-            </StatusBar>
-          }
-        >
-          <>
-            {search && searchOpen && (
-              <SessionSearch
-                controller={controller}
-                source={search}
-                picks={picks.current}
-                actions={{
-                  sessionActions,
-                  openSettings: controller.source.providers
-                    ? (page) => {
-                        if (page) setSettingsPage(page)
-                        openSettings()
-                      }
-                    : undefined,
-                  toggleSidebar,
-                  showShortcuts,
-                  find: showFind,
-                  toggleChanges,
-                  showFiles: selected && workspaceFiles ? () => sidePanel.showTool('files') : undefined
-                }}
-                onClose={() => setSearchOpen(false)}
-                onFind={(hit) =>
-                  setFind({ sessionId: hit.sessionId, hit, focusRequest: ++findRequest.current, close: closeFind })
-                }
-              />
-            )}
-            {shortcutsOpen ? (
-              <ShortcutOverview
-                dashboardAvailable={Boolean(controller.source.dashboard) && !storageError}
-                onClose={() => setShortcutsOpen(false)}
-              />
-            ) : null}
-            {settingsOpen && controller.source.providers ? (
-              <SettingsScreen
-                appUpdate={appUpdate}
-                controller={controller}
-                page={settingsPage}
-                onPageChange={setSettingsPage}
-                onClose={closeSettings}
-                updateRequests={updateRequests}
-                onOpenArchived={(id) => {
-                  closeSettings()
-                  void controller.openArchived(id)
-                }}
-              />
-            ) : null}
-            {dialog}
-            {native && inspection.target ? (
-              <InspectedAttachment
-                controller={controller}
-                target={inspection.target}
-                attachmentKey={inspection.attachmentKey}
-                selected={selected}
-                onClose={inspection.close}
-              />
-            ) : null}
-            <SessionDeletion controller={controller} session={deleting} onClose={() => setDeleting(undefined)} />
-            <SessionArchiveChoice controller={controller} />
-            <span
-              data-engine-ready={frame.connected ? 'true' : 'false'}
-              data-selection-pending={String(frame.selectionPending)}
-            />
-            {frame.dashboard && controller.source.dashboard && !storageError ? (
+            ),
+          children:
+            frame.dashboard && controller.source.dashboard && !storageError ? (
               <DashboardScreen
                 covered={modalCovered}
                 controller={controller}
@@ -599,6 +728,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
               />
             ) : !selected && setup && !storageError ? (
               <LaunchPane
+                active={active}
                 covered={modalCovered}
                 controller={controller}
                 providers={providers}
@@ -639,9 +769,8 @@ export function SessionScreen({ controller }: { controller: SessionController })
                   </OpenPageContext.Provider>
                 </PageScopeContext.Provider>
               </ImageGalleryContext.Provider>
-            )}
-          </>
-        </AppShell>
+            )
+        })}
       </OpenFileContext.Provider>
     </TimelineDetailSettings>
   )

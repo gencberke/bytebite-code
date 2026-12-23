@@ -13,7 +13,35 @@ export const readDeadlineMs = 17_000
 export const readTimedOut = 'Reading Changes took too long.'
 
 type Query = (sessionId: string, countsOnly: boolean) => Promise<WorkspaceChangesSnapshot>
+
+/** The host has no read limit. All Changes views in a window share these slots. */
+export class WorkspaceChangeReads {
+  private active = new Set<{ id: string; current: () => boolean }>()
+  private waiting = new Set<() => void>()
+
+  acquire(id: string, current: () => boolean, resume: () => void) {
+    if (this.active.size >= maxReads || [...this.active].some((read) => read.id === id && read.current())) {
+      this.waiting.add(resume)
+      return
+    }
+    this.waiting.delete(resume)
+    const read = { id, current }
+    this.active.add(read)
+    return () => {
+      this.active.delete(read)
+      const waiting = [...this.waiting]
+      this.waiting.clear()
+      for (const retry of waiting) retry()
+    }
+  }
+
+  cancel(resume: () => void) {
+    this.waiting.delete(resume)
+  }
+}
+
 type Options = {
+  reads?: WorkspaceChangeReads
   /** Window focus; it revalidates the shown result while a panel or the inspector reads this source. */
   onFocus?: (listener: () => void) => () => void
   now?: () => number
@@ -58,7 +86,7 @@ export class RealWorkspaceChanges implements WorkspaceChangesSource {
   private settledPositions = new Map<string, number>()
   private readonly entries = new Map<string, Entry>()
   private selected?: string
-  private reads = 0
+  private readonly reads: WorkspaceChangeReads
   private showingChanges = false
   private closed = false
   private readonly query: Query
@@ -68,7 +96,11 @@ export class RealWorkspaceChanges implements WorkspaceChangesSource {
   /** Listening to window focus only while something shows Changes. */
   private stopFocus?: () => void
 
-  constructor(query: Query, { onFocus, now = Date.now, delay = timeout }: Options = {}) {
+  constructor(
+    query: Query,
+    { onFocus, now = Date.now, delay = timeout, reads = new WorkspaceChangeReads() }: Options = {}
+  ) {
+    this.reads = reads
     this.query = query
     this.now = now
     this.delay = delay
@@ -226,21 +258,22 @@ export class RealWorkspaceChanges implements WorkspaceChangesSource {
       if (id !== this.selected) this.drop(id)
     }
   }
-  private pump() {
+  private pump = () => {
     const id = this.selected
     const entry = id ? this.entries.get(id) : undefined
     const context = this.context
-    if (this.closed || !id || !entry || !entry.queued || reading(entry) || !context || this.reads >= maxReads) return
+    if (this.closed || !id || !entry || !entry.queued || reading(entry) || !context) return
+    const token = entry.generation
+    const current = () => !this.closed && this.entries.get(id) === entry && entry.generation === token
+    const release = this.reads.acquire(id, current, this.pump)
+    if (!release) return
     entry.queued = false
     // A Session outside the active list, such as an archived one opened to read, is bound by the engine's reply.
     const workspace = context.sessions.find((session) => session.id === id)?.workspace
     if (workspace !== undefined) entry.workspace = workspace
-    const token = entry.generation
-    const current = () => !this.closed && this.entries.get(id) === entry && entry.generation === token
     const countsOnly = !this.showingChanges
     entry.running = { countsOnly, generation: token }
     entry.readAt = this.now()
-    this.reads++
     let cancelDeadline = () => {}
     const deadline = new Promise<never>((_, reject) => {
       cancelDeadline = this.delay(() => reject(new Error(readTimedOut)), readDeadlineMs)
@@ -267,7 +300,7 @@ export class RealWorkspaceChanges implements WorkspaceChangesSource {
       }))
       .then((result) => {
         cancelDeadline()
-        this.reads--
+        release()
         if (entry.running?.generation === token) entry.running = undefined
         if (current()) this.settle(id, entry, result)
         this.pump()
@@ -294,6 +327,7 @@ export class RealWorkspaceChanges implements WorkspaceChangesSource {
   }
   close() {
     this.closed = true
+    this.reads.cancel(this.pump)
     for (const id of [...this.entries.keys()]) this.drop(id)
     this.selected = undefined
     this.context = undefined

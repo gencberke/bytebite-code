@@ -1,6 +1,9 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
+import { SessionReferences } from '@/components/composer/session-reference'
 import { cn } from '@/lib/class-names'
+import { splitSessionReferences } from '@/lib/session-reference-text'
+import { useRememberedFold } from './fold-memory'
 import { ChatMarkdown } from './chat-markdown'
 import { CopyButton } from './copy-button'
 import type { UserMessageView } from './timeline-view'
@@ -11,12 +14,14 @@ import type { UserMessageView } from './timeline-view'
  */
 export function UserMessage({
   message,
+  messageId,
   inherited,
   reveal,
   attachments,
   lead
 }: {
   message: UserMessageView
+  messageId?: string
   inherited?: boolean
   reveal?: boolean
   attachments?: ReactNode
@@ -24,20 +29,21 @@ export function UserMessage({
   lead?: ReactNode
 }) {
   const bodyRef = useRef<HTMLDivElement>(null)
-  const [overflows, setOverflows] = useState(false)
-  const [unfolded, setUnfolded] = useState(false)
+  const [unfolded, setUnfolded] = useRememberedFold(messageId ? [`message:${messageId}`] : [], false)
+  const [overflows, setOverflows] = useState(unfolded)
 
   useLayoutEffect(() => {
     const body = bodyRef.current
-    if (body) setOverflows(body.scrollHeight > body.clientHeight + 1)
-  }, [message.text])
+    if (body && !unfolded) setOverflows(body.scrollHeight > body.clientHeight + 1)
+  }, [message.text, unfolded])
 
   useLayoutEffect(() => {
-    if (reveal) setUnfolded(true)
-  }, [reveal])
+    if (reveal && overflows) setUnfolded(true)
+  }, [reveal, overflows, setUnfolded])
   const folded = overflows && !unfolded
   const skillLine = message.skills?.length ? message.skills.map((name) => `/${name}`).join(' ') : ''
   const copied = [skillLine, message.text].filter(Boolean).join('\n')
+  const { ids, text } = splitSessionReferences(message.text)
 
   return (
     <div data-slot="user-message" className="group/user flex flex-col items-end gap-1">
@@ -53,16 +59,17 @@ export function UserMessage({
               {skillLine}
             </p>
           ) : null}
-          {message.text || !skillLine ? (
+          {ids.length > 0 && <SessionReferences ids={ids} />}
+          {text || (!skillLine && !ids.length) ? (
             <div ref={bodyRef} className={cn(!unfolded && 'max-h-44 overflow-hidden', folded && 'mask-b-from-70%')}>
-              <ChatMarkdown text={message.text} />
+              <ChatMarkdown text={text} />
             </div>
           ) : null}
           {overflows && (
             <Button
               variant="ghost"
               size="xs"
-              onClick={() => setUnfolded((value) => !value)}
+              onClick={() => setUnfolded(!unfolded)}
               className="mt-1 -ml-2 text-chat-foreground-faint"
             >
               {unfolded ? 'Show less' : 'Show full message'}

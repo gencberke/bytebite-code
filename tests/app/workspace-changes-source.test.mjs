@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { changesOpenItem } from '../../apps/desktop/src/screens/side-panel-mapping.ts'
-import { RealWorkspaceChanges } from '../../apps/desktop/src/real-source/workspace-changes-source.ts'
+import {
+  RealWorkspaceChanges,
+  WorkspaceChangeReads
+} from '../../apps/desktop/src/real-source/workspace-changes-source.ts'
 import { turnOverview } from './scripted-engine-connection.ts'
 import { partialWire } from './wire-fixture.ts'
 /** @import { WirePart } from './wire-fixture.ts' */
@@ -9,12 +12,13 @@ import { partialWire } from './wire-fixture.ts'
 /** @typedef {Extract<WorkspaceChangesData, { kind: 'ready' }>} ReadyChanges */
 
 const tick = () => new Promise((resolve) => setImmediate(resolve))
-function fixture() {
+function fixture(reads = new WorkspaceChangeReads()) {
   const requests = []
   const clock = { now: 0, focus: () => {}, deadlines: [] }
   const source = new RealWorkspaceChanges(
     (id, countsOnly) => new Promise((resolve, reject) => requests.push({ id, countsOnly, resolve, reject })),
     {
+      reads,
       now: () => clock.now,
       onFocus: (listener) => {
         clock.focus = listener
@@ -91,6 +95,30 @@ test("a switch starts B's read while A's is pending and keeps each Session's res
   requests[2].resolve(reply('b', 'b-second'))
   await tick()
   assert.equal(shown(source), 'b-second')
+})
+
+test('Changes panes share two read slots, skip closed panes and keep their own results', async () => {
+  const reads = new WorkspaceChangeReads()
+  const a = fixture(reads)
+  const b = fixture(reads)
+  const closed = fixture(reads)
+  const c = fixture(reads)
+  a.source.open('a')
+  b.source.open('b')
+  closed.source.open('c')
+  c.source.open('c')
+  await tick()
+  assert.equal(closed.requests.length, 0)
+  assert.equal(c.requests.length, 0)
+  closed.source.close()
+  b.requests[0].resolve(reply('b', 'second'))
+  await tick()
+  assert.equal(closed.requests.length, 0)
+  assert.equal(c.requests[0].id, 'c')
+  c.requests[0].resolve(reply('c', 'third'))
+  a.requests[0].resolve(reply('a', 'first'))
+  await tick()
+  assert.deepEqual([shown(a.source), shown(b.source), shown(c.source)], ['first', 'second', 'third'])
 })
 
 test('reads across Sessions are limited, and a superseded queued Session never starts', async () => {

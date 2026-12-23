@@ -3,6 +3,9 @@ import { providers } from '@/components/session-list/session-list-samples'
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { ComposerDemo, FixedModelPicker } from './composer-demo'
+import { SessionReferenceProvider } from './session-reference'
+import { withSessionReferences } from '@/lib/session-reference-text'
+import { UserMessage } from '@/components/session-timeline/user-message'
 import {
   attachments as sampleAttachments,
   codexModels,
@@ -37,6 +40,30 @@ export const idleEmpty = defineFixture({
     <ComposerFrame>
       <ComposerDemo />
     </ComposerFrame>
+  )
+})
+
+/** Pending GEN-366. The same Session link in a sent message and the next draft. */
+export const sessionReference = defineFixture({
+  render: () => (
+    <SessionReferenceProvider
+      source={{
+        read: () => ({ sessions: [{ id: 'review', title: 'Review the queue recovery fix' }] }),
+        subscribe: () => () => {}
+      }}
+      onOpen={() => {}}
+    >
+      <ComposerFrame>
+        <UserMessage
+          message={{
+            text: withSessionReferences('Check the retry path here.', ['review']),
+            timeLabel: '3:42 PM',
+            delivery: 'sent'
+          }}
+        />
+        <ComposerDemo draft={withSessionReferences('Does this also cover a restart?', ['review'])} />
+      </ComposerFrame>
+    </SessionReferenceProvider>
   )
 })
 

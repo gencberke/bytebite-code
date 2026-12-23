@@ -13,6 +13,7 @@ import { SessionContextMenu, SessionMenuButton, type SessionMenuActions } from '
 import { SessionCard } from '@/components/session-list/session-card'
 import { SessionFocusKeeper } from '@/components/session-list/session-focus-keeper'
 import { SessionRow } from '@/components/session-list/session-row'
+import type { SessionPreviewView } from '@/components/session-list/session-preview-view'
 import { sidebarLabels } from '@/components/session-list/session-list-wording'
 import { IconButton } from '@/components/ui/icon-button'
 import { PresentationClock } from '@/lib/presentation-clock'
@@ -29,6 +30,7 @@ import {
 import { worktreeView } from './session-checkouts'
 
 type Props = {
+  readPreview?: SessionPreviewView['read']
   archive?: ReactNode
   commandId: () => string
   projects: Project[]
@@ -60,6 +62,7 @@ type Props = {
 }
 
 type SidebarSessionItemProps = {
+  readPreview?: SessionPreviewView['read']
   session: SessionSummary
   backgroundActivity?: BackgroundActivity
   readAtMs?: number
@@ -78,6 +81,7 @@ type SidebarSessionItemProps = {
 /** One memoized sidebar row so live updates to one Session do not re-render every other row. */
 const SidebarSessionItem = memo(
   function SidebarSessionItem({
+    readPreview,
     session,
     backgroundActivity,
     readAtMs,
@@ -92,6 +96,17 @@ const SidebarSessionItem = memo(
     sessionActions
   }: SidebarSessionItemProps) {
     const row = { ...sessionRow(session, backgroundActivity), readAtMs }
+    const preview =
+      readPreview && !renaming
+        ? {
+            read: readPreview,
+            id: session.id,
+            model: session.latestModelSelection.model,
+            state: row.state,
+            lastActivityAtMs: row.lastActivityAtMs,
+            turnStartedAtMs: session.latestTurnStartedAtMs
+          }
+        : undefined
     const view = { pinned: session.pinned, unread: session.unread }
     const actions = sessionActions(session)
     const menu = <SessionMenuButton title={session.title} view={view} actions={actions} />
@@ -114,6 +129,7 @@ const SidebarSessionItem = memo(
         >
           {card ? (
             <SessionCard
+              preview={preview}
               session={{
                 ...row,
                 project: card.project && { id: card.project.id, name: card.project.name },
@@ -129,6 +145,7 @@ const SidebarSessionItem = memo(
             />
           ) : (
             <SessionRow
+              preview={preview}
               session={row}
               current={current}
               underProject={underProject}
@@ -144,6 +161,7 @@ const SidebarSessionItem = memo(
     )
   },
   (previous, next) =>
+    previous.readPreview === next.readPreview &&
     previous.session === next.session &&
     previous.backgroundActivity === next.backgroundActivity &&
     previous.readAtMs === next.readAtMs &&
@@ -170,6 +188,7 @@ const recentsShelf = null
  * local view state, kept while Activity shows, so a round trip returns the Projects the user left.
  */
 export function SessionSidebar({
+  readPreview,
   archive,
   dashboard,
   onDashboard,
@@ -240,6 +259,7 @@ export function SessionSidebar({
   const projectsById = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects])
   const renderSession = (session: SessionSummary, underProject = false, card?: SidebarSessionItemProps['card']) => (
     <SidebarSessionItem
+      readPreview={readPreview}
       key={session.id}
       session={session}
       backgroundActivity={backgroundTaskSessions?.get(session.id)}

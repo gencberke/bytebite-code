@@ -95,7 +95,10 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
   tree: WorkspaceFilesSource['tree'] = (id) => this.sessions.get(id) ?? emptyTree
   file = (id: string, path: string) => this.sessions.get(id)?.files.get(path)
 
-  snapshot(snapshot: Pick<Snapshot, 'epoch'> & { sessions: readonly Pick<SessionSummary, 'id' | 'workspace'>[] }) {
+  snapshot(
+    snapshot: Pick<Snapshot, 'epoch'> & { sessions: readonly Pick<SessionSummary, 'id' | 'workspace'>[] },
+    reconcileTabs = true
+  ) {
     const epochChanged = this.epoch !== undefined && this.epoch !== snapshot.epoch
     this.epoch = snapshot.epoch
     let changed = false
@@ -116,7 +119,7 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
       const before = this.sessions.get(id)
       if (before && !epochChanged && before.workspace === workspace) continue
       this.resetSession(id, workspace)
-      if (before) this.clearFileTabs(id)
+      if (before) this.clearFileTabs(id, reconcileTabs)
       changed = true
     }
     if (changed || this.syncing) {
@@ -149,8 +152,10 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
     })
   }
 
-  private clearFileTabs(id: string) {
+  private clearFileTabs(id: string, reconcileTabs = true) {
+    // The window reconciles the persisted tabs once. Every pane drops its own stale preview.
     if (this.visible?.sessionId === id && this.visible.kind === 'file') this.visible = undefined
+    if (!reconcileTabs) return
     const all = this.panels.read()
     const panel = all[id]
     if (!panel?.tabs.some((tab) => tab.kind === 'file')) return

@@ -62,6 +62,7 @@ const background = new Map([
 ])
 
 type ShownProps = {
+  readPreview?: (id: string) => Promise<{ prompt: string; reply: string }>
   view?: 'projects' | 'activity'
   order?: 'attention' | 'last-activity'
   rows?: SessionSummary[]
@@ -147,6 +148,7 @@ async function withSidebar(
           <TooltipProvider>
             <PresentationClock.Provider value={clock}>
               <SessionSidebar
+                readPreview={current.readPreview}
                 projects={projects}
                 sessions={current.rows ?? sessions}
                 backgroundTaskSessions={current.background ?? background}
@@ -487,5 +489,43 @@ test("an activity card shows its worktree beside its Project; the view button's 
     assert.deepEqual(orderChanges, ['last-activity'])
     assert.deepEqual(selected, [], 'choosing an order opens no Session')
     assert.deepEqual(commands, [])
+  })
+})
+
+test('Projects and Activity preview only the focused Session without opening it or marking it read', async () => {
+  await withSidebar(async ({ show, act, commands, selected, card }) => {
+    const reads: string[] = []
+    let release!: () => void
+    const slow = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const readPreview = async (id: string) => {
+      reads.push(id)
+      if (id === 'old') await slow
+      return { prompt: `Question for ${id}`, reply: `Answer for ${id}` }
+    }
+    const content = () => document.querySelector('[role="tooltip"]')?.textContent
+    for (const view of ['projects', 'activity'] as const) {
+      await show({ view, readPreview, rows: [session('old'), session('err', { unread: true })] })
+      if (view === 'projects') {
+        assert.deepEqual(reads, [])
+        await act(() => card('old').focus())
+      }
+      await act(() => card('err').focus())
+      await act(() => release())
+      assert.match(content()!, /Done.*example-model.*Question for err.*Answer for err/)
+      assert.doesNotMatch(content()!, /Question for old/)
+      assert.equal(card('err').closest('[data-unread]')?.getAttribute('data-unread'), 'true')
+      assert.equal(document.activeElement, card('err'))
+      await act(() => {
+        card('err').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      })
+      assert.equal(content(), undefined)
+    }
+    assert.deepEqual(reads, ['old', 'err', 'err'])
+    assert.deepEqual(commands, [])
+    assert.deepEqual(selected, [])
+    await act(() => card('err').click())
+    assert.deepEqual(selected, ['err'])
   })
 })

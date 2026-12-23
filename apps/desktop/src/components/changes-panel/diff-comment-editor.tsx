@@ -69,7 +69,9 @@ export function DiffCommentEditor({ file, trigger, draftAvailable = true, select
             trigger.focus({ preventScroll: true })
             return
           }
-          document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')?.focus({ preventScroll: true })
+          document
+            .querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]:not([data-pane-active="false"] *)')
+            ?.focus({ preventScroll: true })
         }}
       >
         <DialogHeader>

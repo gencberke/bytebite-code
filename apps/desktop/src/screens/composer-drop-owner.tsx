@@ -25,7 +25,12 @@ export function ComposerDropOwner({
     () =>
       listenDrag(() => {
         const element = owner.current
-        return !!element?.isConnected && !element.closest('[aria-hidden="true"], [inert]') && latest.current()
+        // Native file grants have no pointer coordinates. Only the active pane may claim the gesture.
+        return (
+          !!element?.isConnected &&
+          !element.closest('[aria-hidden="true"], [inert], [data-pane-active="false"]') &&
+          latest.current()
+        )
       }),
     [listenDrag]
   )

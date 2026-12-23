@@ -101,6 +101,7 @@ export function ComposerDemo(props: ComposerDemoProps) {
     <div className={cn('flex flex-col', dock?.frame ?? 'gap-2')}>
       {dock ? <div className={dock.tray}>{tray}</div> : <ComposerTray>{tray}</ComposerTray>}
       <CardComposer
+        sessionReferences
         draft={draft}
         onDraftChange={setDraft}
         placeholder={props.placeholder}

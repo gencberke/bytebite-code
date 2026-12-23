@@ -1,4 +1,5 @@
 import { ComposerDraftStorage, type ComposerDraft } from './composer-draft-storage.ts'
+import { splitSessionReferences, withSessionReferences } from '../lib/session-reference-text.ts'
 import { messageWithComments, reviewComment, type ReviewComment, type ReplyComment } from './review-comments.ts'
 import { attachmentTargetKey } from '../app-source/attachment-source.ts'
 import type {
@@ -167,24 +168,41 @@ type ComposerSource = Pick<
   'attachments' | 'captureAttachedDraft' | 'commandId' | 'submit' | 'workControl'
 >
 
-/** Owns the renderer's transient message drafts, attachment projection, and send lifecycle. */
+function outgoingText(draft: ComposerDraft | undefined) {
+  const value = draft?.text ?? ''
+  if (!draft?.comments?.length) return value
+  const { text, ids } = splitSessionReferences(value)
+  return withSessionReferences(messageWithComments(text, draft.comments), ids)
+}
+
+/** One window owns the drafts and outstanding receipts, even while their panes are closed. */
+class ComposerStore {
+  readonly storage = new ComposerDraftStorage()
+  readonly listeners = new Set<() => void>()
+  readonly unconfirmed = new Map<string, Map<ComposerSendMode, UnconfirmedSend>>()
+  readonly restoredFiles = new WeakSet<UnconfirmedSend>()
+  state: ComposerFlowState = { drafts: this.storage.read(), edits: {}, targets: {} }
+  closed = false
+}
+
+/** Each pane resolves actions against its own current target in the shared window store. */
 export class ComposerFlow {
-  private state: ComposerFlowState
-  private readonly storage = new ComposerDraftStorage()
-  private closed = false
-  private readonly listeners = new Set<() => void>()
+  private readonly store: ComposerStore
+  private readonly ownsStore: boolean
+  private detached = false
   private readonly stopAttachments?: () => void
   private readonly dragOwners = new Set<() => void>()
-  private readonly unconfirmed = new Map<string, Map<ComposerSendMode, UnconfirmedSend>>()
-  private readonly restoredFiles = new WeakSet<UnconfirmedSend>()
   private readonly source: ComposerSource
   private readonly context: () => ComposerContext
 
-  constructor(source: ComposerSource, context: () => ComposerContext) {
+  constructor(source: ComposerSource, context: () => ComposerContext, owner?: ComposerFlow) {
     this.source = source
     this.context = context
-    this.state = { drafts: this.storage.read(), edits: {}, targets: {}, attachments: source.attachments?.read() }
-    for (const [key, saved] of Object.entries(this.storage.readPending())) {
+    this.store = owner?.store ?? new ComposerStore()
+    this.ownsStore = !owner
+    if (owner) return
+    this.store.state.attachments = source.attachments?.read()
+    for (const [key, saved] of Object.entries(this.store.storage.readPending())) {
       const attempts = new Map<ComposerSendMode, UnconfirmedSend>()
       if (Array.isArray(saved))
         for (const pending of saved as UnconfirmedSend[])
@@ -193,13 +211,13 @@ export class ComposerFlow {
             // The renderer loses its local file handles on reload. Only the
             // original host command may resolve this outstanding receipt.
             if (pending.attachmentIds.length && !this.state.attachments?.drafts[key]?.length)
-              this.restoredFiles.add(pending)
+              this.store.restoredFiles.add(pending)
           }
-      if (attempts.size) this.unconfirmed.set(key, attempts)
+      if (attempts.size) this.store.unconfirmed.set(key, attempts)
     }
     this.stopAttachments = source.attachments?.subscribe(() => {
       const attachments = source.attachments?.read()
-      for (const key of this.unconfirmed.keys()) {
+      for (const key of this.store.unconfirmed.keys()) {
         const before = this.state.attachments?.drafts[key] ?? []
         const after = attachments?.drafts[key] ?? []
         if (before === after || (before.length === after.length && before.every((file, i) => file.id === after[i]?.id)))
@@ -211,16 +229,25 @@ export class ComposerFlow {
     })
   }
 
+  private get state() {
+    return this.store.state
+  }
+
+  private get closed() {
+    return this.detached || this.store.closed
+  }
+
   read = () => this.state
   subscribe = (listener: () => void) => {
-    if (!this.closed) this.listeners.add(listener)
-    return () => this.listeners.delete(listener)
+    if (!this.closed) this.store.listeners.add(listener)
+    return () => this.store.listeners.delete(listener)
   }
 
   private update(patch: Partial<ComposerFlowState>) {
-    if (this.closed) return
-    this.state = { ...this.state, ...patch }
-    for (const listener of this.listeners) listener()
+    // A detached pane cannot begin another action, but existing receipts still settle in the window.
+    if (this.store.closed) return
+    this.store.state = { ...this.state, ...patch }
+    for (const listener of this.store.listeners) listener()
   }
 
   private patch(key: string, patch: ComposerTargetStatus) {
@@ -259,7 +286,7 @@ export class ComposerFlow {
 
   /** Session drafts to reconcile against the engine's authoritative saved Sessions. */
   savedSessionIds(): string[] {
-    const keys = new Set(this.unconfirmed.keys())
+    const keys = new Set(this.store.unconfirmed.keys())
     for (const [key, draft] of Object.entries(this.state.drafts)) {
       if (draft.text || draft.skills?.length || draft.comments?.length) keys.add(key)
     }
@@ -285,7 +312,7 @@ export class ComposerFlow {
     const key = attachmentTargetKey(context.target)
     if (this.closed || archivedTarget(context) || (this.state.drafts[key]?.text ?? '') === value) return
     this.forgetAll(key)
-    this.storage.write(key, value)
+    this.store.storage.write(key, value)
     this.update({ drafts: { ...this.state.drafts, [key]: { ...this.state.drafts[key], text: value } } })
   }
 
@@ -296,7 +323,7 @@ export class ComposerFlow {
   }
 
   private setComments(key: string, comments: ReviewComment[]) {
-    if (!this.storage.writeComments(key, comments)) {
+    if (!this.store.storage.writeComments(key, comments)) {
       this.patch(key, { error: commentStorageError })
       return false
     }
@@ -364,7 +391,7 @@ export class ComposerFlow {
 
   private setSkills(key: string, skills: SkillSelection[]) {
     this.forgetAll(key)
-    this.storage.writeSkills(key, skills)
+    this.store.storage.writeSkills(key, skills)
     const draft = { ...(this.state.drafts[key] ?? { text: '' }), skills: skills.length ? skills : undefined }
     this.update({ drafts: { ...this.state.drafts, [key]: draft } })
   }
@@ -429,9 +456,9 @@ export class ComposerFlow {
     delete drafts[key]
     delete targets[key]
     delete edits[key]
-    this.storage.write(key, '')
-    this.storage.writeSkills(key, undefined)
-    this.storage.writeComments(key, undefined)
+    this.store.storage.write(key, '')
+    this.store.storage.writeSkills(key, undefined)
+    this.store.storage.writeComments(key, undefined)
     this.update({ drafts, targets, edits })
   }
 
@@ -669,7 +696,7 @@ export class ComposerFlow {
       }
     }
     // A Session removed meanwhile keeps no edit.
-    if (this.closed || this.state.edits[key] !== saving) return
+    if (this.store.closed || this.state.edits[key] !== saving) return
     if (receipt.accepted) this.setEdit(key, undefined)
     // Reconciling skipped this edit while it saved; a message that left the queue meanwhile
     // (steered, started or removed) is gone whatever the refusal or transport error said.
@@ -712,13 +739,16 @@ export class ComposerFlow {
     }
     // The edited text and Skills join the draft, after what it already holds.
     const draft = this.state.drafts[key]
-    const current = draft?.text ?? ''
-    const text = !hasText ? current : current.trim() ? `${current}\n\n${edit.text}` : edit.text
+    const current = splitSessionReferences(draft?.text ?? '')
+    const recovered = splitSessionReferences(edit.text)
+    const text = withSessionReferences([current.text, recovered.text].filter(Boolean).join('\n\n'), [
+      ...new Set([...current.ids, ...recovered.ids])
+    ])
     const held = draft?.skills ?? []
     const skills = [...held, ...edit.skills.filter((skill) => !held.some((chosen) => sameSkill(chosen, skill)))]
     this.forgetAll(key)
-    this.storage.write(key, text)
-    this.storage.writeSkills(key, skills.length ? skills : undefined)
+    this.store.storage.write(key, text)
+    this.store.storage.writeSkills(key, skills.length ? skills : undefined)
     this.update({
       drafts: { ...this.state.drafts, [key]: { ...draft, text, skills: skills.length ? skills : undefined } }
     })
@@ -730,7 +760,7 @@ export class ComposerFlow {
   /** Enter keeps resolving the latest uncertain primary action after the live mode changes. */
   retryPrimaryMode(): PrimarySendMode | undefined {
     const target = this.target
-    const attempts = this.unconfirmed.get(attachmentTargetKey(target))
+    const attempts = this.store.unconfirmed.get(attachmentTargetKey(target))
     let mode: PrimarySendMode | undefined
     if (attempts)
       for (const pending of attempts.values()) {
@@ -754,12 +784,12 @@ export class ComposerFlow {
   restoredAttachmentCount(mode: ComposerSendMode): number {
     if (this.editing()) return 0
     const pending = this.retryOf(this.target, mode)
-    return pending && this.restoredFiles.has(pending) ? pending.attachmentIds.length : 0
+    return pending && this.store.restoredFiles.has(pending) ? pending.attachmentIds.length : 0
   }
 
   restoredAttachmentRefusal(target = this.target): string | undefined {
     if (this.editing(target)) return
-    const attempts = this.unconfirmed.get(attachmentTargetKey(target))
+    const attempts = this.store.unconfirmed.get(attachmentTargetKey(target))
     if (
       attempts &&
       [...attempts.values()].some((attempt) => attempt.restoredRefused && this.unchanged(target, attempt))
@@ -825,7 +855,7 @@ export class ComposerFlow {
     const busyTurn = block?.kind === 'turn-working' || block?.kind === 'turn-finishing'
     if (block && !(busyTurn && mode !== 'send' && work)) return
     const capturedText = this.state.drafts[key]
-    const text = messageWithComments(capturedText?.text ?? '', capturedText?.comments)
+    const text = outgoingText(capturedText)
     const native = this.native
     const attachments = native?.draft(target) ?? []
     const skills = capturedText?.skills ?? []
@@ -906,7 +936,7 @@ export class ComposerFlow {
                 attachments.map((item) => item.id)
               )
             : { ready: true as const, attachmentIds: [] as string[], clientIds: [] as string[] }
-        if (this.closed) return
+        if (this.store.closed) return
         if (!prepared.ready) {
           fail(prepared.reason)
           return
@@ -954,7 +984,7 @@ export class ComposerFlow {
       if (pending) {
         if (error instanceof UnconfirmedCommand && this.state.drafts[key] === capturedText) {
           pending.command = error.command
-          if (this.unconfirmed.get(key)?.get(mode) === pending) this.rememberUnconfirmed(key, pending)
+          if (this.store.unconfirmed.get(key)?.get(mode) === pending) this.rememberUnconfirmed(key, pending)
         } else this.forget(key, pending)
       }
       if (!(key in this.state.targets)) return
@@ -966,32 +996,33 @@ export class ComposerFlow {
   }
 
   private rememberUnconfirmed(key: string, pending: UnconfirmedSend, requireStorage = false) {
-    const attempts = new Map(this.unconfirmed.get(key))
+    const attempts = new Map(this.store.unconfirmed.get(key))
     // Keep at most one attempt per mode in order of the user's actions.
     attempts.delete(pending.mode)
     attempts.set(pending.mode, pending)
-    if (!this.storage.writePending(key, [...attempts.values()]) && requireStorage) throw new Error(pendingStorageError)
-    this.unconfirmed.set(key, attempts)
+    if (!this.store.storage.writePending(key, [...attempts.values()]) && requireStorage)
+      throw new Error(pendingStorageError)
+    this.store.unconfirmed.set(key, attempts)
   }
 
   private forget(key: string, pending: UnconfirmedSend) {
-    const attempts = this.unconfirmed.get(key)
+    const attempts = this.store.unconfirmed.get(key)
     if (attempts?.get(pending.mode) !== pending) return
     attempts.delete(pending.mode)
-    if (attempts.size) this.storage.writePending(key, [...attempts.values()])
+    if (attempts.size) this.store.storage.writePending(key, [...attempts.values()])
     else this.forgetAll(key)
   }
 
   private forgetAll(key: string) {
-    if (this.unconfirmed.delete(key)) this.storage.writePending(key, undefined)
+    if (this.store.unconfirmed.delete(key)) this.store.storage.writePending(key, undefined)
     if (this.state.targets[key]?.error?.startsWith(restoredAttachmentRefusal)) this.patch(key, { error: undefined })
   }
 
   private retryOf(target: AttachmentTarget, mode: ComposerSendMode, steerTurnId?: string) {
-    const pending = this.unconfirmed.get(attachmentTargetKey(target))?.get(mode)
+    const pending = this.store.unconfirmed.get(attachmentTargetKey(target))?.get(mode)
     if (!pending || pending.restoredRefused || !this.unchanged(target, pending)) return undefined
     // A restored image retry only ever replays the saved command with its original Turn and id.
-    if (pending.mode === 'steer' && pending.steerTurnId !== steerTurnId && !this.restoredFiles.has(pending))
+    if (pending.mode === 'steer' && pending.steerTurnId !== steerTurnId && !this.store.restoredFiles.has(pending))
       return undefined
     return pending
   }
@@ -1002,10 +1033,10 @@ export class ComposerFlow {
     const skills = this.readSkills(target).map((skill) => skill.name)
     const sent = unconfirmed.skillNames ?? []
     return (
-      messageWithComments(draft?.text ?? '', draft?.comments) === unconfirmed.text &&
+      outgoingText(draft) === unconfirmed.text &&
       skills.length === sent.length &&
       skills.every((name, index) => name === sent[index]) &&
-      ((ids.length === 0 && this.restoredFiles.has(unconfirmed)) ||
+      ((ids.length === 0 && this.store.restoredFiles.has(unconfirmed)) ||
         (ids.length === unconfirmed.attachmentIds.length &&
           ids.every((id, index) => id === unconfirmed.attachmentIds[index])))
     )
@@ -1021,7 +1052,10 @@ export class ComposerFlow {
       const receipt = await this.source.submit(unconfirmed.command)
       await this.settle(receipt, context, capturedText, unconfirmed)
     } catch (error) {
-      if (error instanceof UnconfirmedCommand && this.unconfirmed.get(key)?.get(unconfirmed.mode) === unconfirmed) {
+      if (
+        error instanceof UnconfirmedCommand &&
+        this.store.unconfirmed.get(key)?.get(unconfirmed.mode) === unconfirmed
+      ) {
         unconfirmed.command = error.command
         this.rememberUnconfirmed(key, unconfirmed)
       }
@@ -1039,17 +1073,17 @@ export class ComposerFlow {
     pending: UnconfirmedSend | undefined
   ) {
     const key = attachmentTargetKey(target)
-    if (this.closed || !(key in this.state.targets)) return
+    if (this.store.closed || !(key in this.state.targets)) return
     // Keep the original command recoverable until the opening Turn has bound or failed.
     const failedItem = receipt.accepted && waitForFork && receipt.turnId ? await waitForFork(receipt.turnId) : undefined
-    if (this.closed || !(key in this.state.targets)) return
+    if (this.store.closed || !(key in this.state.targets)) return
     const consumeIds = pending?.consumeIds
     // Reload loses local file handles. Don't let Enter silently omit the files.
     if (
       (!receipt.accepted || failedItem) &&
       pending &&
-      this.restoredFiles.has(pending) &&
-      this.unconfirmed.get(key)?.get(pending.mode) === pending
+      this.store.restoredFiles.has(pending) &&
+      this.store.unconfirmed.get(key)?.get(pending.mode) === pending
     ) {
       pending.restoredRefused = true
       this.rememberUnconfirmed(key, pending)
@@ -1058,7 +1092,7 @@ export class ComposerFlow {
     }
     if (failedItem && consumeIds) {
       await this.native?.restoreForkFiles?.(target, consumeIds, failedItem)
-      if (this.closed || !(key in this.state.targets)) return
+      if (this.store.closed || !(key in this.state.targets)) return
     }
     if (pending) this.forget(key, pending)
     if (!receipt.accepted) {
@@ -1072,20 +1106,22 @@ export class ComposerFlow {
     if (current[key] === capturedText) {
       this.forgetAll(key)
       if (capturedText) {
-        this.storage.write(key, '')
-        this.storage.writeSkills(key, undefined)
-        this.storage.writeComments(key, undefined)
+        this.store.storage.write(key, '')
+        this.store.storage.writeSkills(key, undefined)
+        this.store.storage.writeComments(key, undefined)
         this.update({ drafts: { ...current, [key]: { text: '' } } })
       }
     }
-    if (!this.closed && target.kind !== 'session' && receipt.sessionId) firstMessageAccepted(receipt.sessionId)
+    if (!this.store.closed && target.kind !== 'session' && receipt.sessionId) firstMessageAccepted(receipt.sessionId)
   }
 
   close() {
     for (const release of [...this.dragOwners]) release()
-    this.closed = true
+    this.detached = true
+    if (!this.ownsStore) return
+    this.store.closed = true
     this.stopAttachments?.()
-    this.listeners.clear()
+    this.store.listeners.clear()
   }
 }
 

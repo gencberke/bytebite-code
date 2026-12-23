@@ -20,6 +20,7 @@ import type { DiffCommentView } from '../changes-panel/changes-view'
 import type { QuoteView } from './quote-editor'
 import { ReviewCommentPills } from './review-comment-pills'
 import { SkillPills } from './skill-pills'
+import { SessionReferences, useSessionReferences } from './session-reference'
 import { fileMention, fileTokenAt, useFileMentions } from './file-mentions'
 import { filterSlashItems, optionId, ComposerMenu, slashHintId } from './slash-menu'
 import { useCompactRow } from './use-compact-row'
@@ -28,6 +29,8 @@ import { useModifierHeld } from './use-modifier-held'
 type ComposerProps = {
   draft: string
   onDraftChange: (draft: string) => void
+  sessionReferences?: boolean
+  canDropSession?: () => boolean
   turn: ComposerTurnState
   /** What Enter does: send while idle; queue or steer while a turn runs. */
   sendMode: SendMode
@@ -111,8 +114,10 @@ function messageHint(turn: ComposerTurnState, mode: SendMode) {
  * Enter sends, Shift+Enter breaks the line, Mod+Enter sends the alternate way, Esc stops.
  */
 export function Composer({
-  draft,
-  onDraftChange,
+  draft: message,
+  onDraftChange: changeMessage,
+  sessionReferences,
+  canDropSession,
   turn,
   sendMode,
   alternateMode,
@@ -154,6 +159,13 @@ export function Composer({
 }: ComposerProps) {
   const tabMovesFocus = useRef(false)
   const textarea = useRef<HTMLTextAreaElement>(null)
+  const references = useSessionReferences(
+    message,
+    changeMessage,
+    sessionReferences,
+    readOnly || pending ? undefined : canDropSession
+  )
+  const { draft, onDraftChange } = references
   // Starting an edit puts the caret at the end of the loaded message. Ending it from a Cancel,
   // here or on the queued row, removes the focused button; focus then returns to the box.
   const editingId = editing?.id
@@ -162,14 +174,15 @@ export function Composer({
     const element = textarea.current
     const ended = editedId.current !== undefined && editingId === undefined
     editedId.current = editingId
-    if (!element) return
+    // A split may remount an already editing composer behind the active one.
+    if (!element || element.closest('[data-pane-active="false"]')) return
     if (editingId) {
       element.focus()
       element.setSelectionRange(element.value.length, element.value.length)
     } else if (ended && (!document.activeElement || document.activeElement === document.body)) element.focus()
   }, [editingId])
   const hasDraft =
-    draft.trim().length > 0 ||
+    message.trim().length > 0 ||
     restoredAttachmentCount > 0 ||
     comments.length > 0 ||
     skills.length > 0 ||
@@ -384,7 +397,7 @@ export function Composer({
     if (
       event.key === 'ArrowUp' &&
       previousMessage &&
-      !draft &&
+      !message &&
       !attachments.length &&
       !comments.length &&
       !skills.length &&
@@ -505,6 +518,17 @@ export function Composer({
         />
       )}
       <SkillPills skills={skills} onRemove={onRemoveSkill && removeSkill} />
+      <SessionReferences
+        ids={references.ids}
+        onRemove={
+          readOnly || pending
+            ? undefined
+            : (index) => {
+                references.remove(index)
+                textarea.current?.focus()
+              }
+        }
+      />
       <textarea
         ref={textarea}
         value={draft}
@@ -589,7 +613,7 @@ export function Composer({
   ) : null
 
   return (
-    <div data-slot="composer" className={cn('flex min-w-0 flex-col gap-1.5', className)}>
+    <div ref={references.owner} data-slot="composer" className={cn('flex min-w-0 flex-col gap-1.5', className)}>
       <div
         data-slot="composer-bar"
         className="flex min-w-0 flex-col rounded-composer bg-popover p-2 surface-glass transition-control focus-field-within not-focus-within:shadow-none before:hidden"
@@ -614,7 +638,7 @@ export function Composer({
           {turn === 'idle' ? (draftAction ?? send) : send}
         </div>
       </div>
-      {interrupted && previousMessage && !draft && !readOnly && !editing && !pending ? (
+      {interrupted && previousMessage && !message && !readOnly && !editing && !pending ? (
         <Button
           variant="ghost"
           className="self-start"
