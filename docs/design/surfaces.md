@@ -136,13 +136,13 @@ The owner finds the current layouts laborious and wants the conversation in
 front (2026-12-23). `dashboard/dashboard-chat-first` keeps the three layouts.
 In each, the composer stays at the foot and the conversation takes the height.
 A project's recap opens inside the conversation, and Focus goes away (owner,
-2026-12-23). The owner likes Priorities, which keeps only what needs the user
-beside the chat, and Reading & chat, which keeps the recap beside it. Usage
-stays visible in every layout: each provider's tightest limit and the week's
-estimate, opening the full panel on click. Balanced has two directions to
-choose from. `tiles` fills the page with Projects, waiting Sessions and Usage,
-then folds them into one strip when a chat starts. `column` keeps Usage and
-Projects beside the chat. Nothing is connected until the owner chooses.
+2026-12-23). Usage stays in view: each provider's tightest limit and the
+week's estimate. Its heading folds it to the tightest limit of all, and the
+readings open the full panel. The owner chose a column beside the chat for
+Balanced. That leaves Balanced and Priorities with the same frame, so the
+proposal is two layouts. Overview joins them, with waiting Sessions, Projects
+and Usage beside the chat. Reading & chat keeps the full recap beside it.
+The number of layouts awaits the owner, and nothing is connected until then.
 
 ## First run
 

@@ -12,13 +12,12 @@ const preview = (props: ComponentProps<typeof ChatFirstStudy>) =>
       </div>
     )
   })
-// Two directions for Balanced.
-export const tiles = preview({ layout: 'overview' })
-export const tilesChat = preview({ layout: 'overview', opened: 'reply' })
-export const tilesRecap = preview({ layout: 'overview', opened: 'recap' })
-export const column = preview({ layout: 'overview', balanced: 'column' })
-export const columnChat = preview({ layout: 'overview', balanced: 'column', opened: 'reply' })
-export const priorities = preview({ layout: 'priorities' })
-export const prioritiesChat = preview({ layout: 'priorities', opened: 'reply' })
+// The proposal: two layouts. Overview joins Balanced and Priorities.
+export const overview = preview({ layout: 'overview', merged: true })
+export const overviewChat = preview({ layout: 'overview', merged: true, opened: 'reply' })
+export const overviewRecap = preview({ layout: 'overview', merged: true, opened: 'recap', usageOpen: false })
 export const reading = preview({ layout: 'reading' })
-export const readingChat = preview({ layout: 'reading', opened: 'reply' })
+export const readingChat = preview({ layout: 'reading', opened: 'reply', usageOpen: false })
+// The two layouts it would join.
+export const balanced = preview({ layout: 'overview' })
+export const priorities = preview({ layout: 'priorities' })

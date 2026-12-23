@@ -68,30 +68,21 @@ function Header({ sessions, children }: { sessions: boolean; children?: ReactNod
   )
 }
 
-/** A Project's latest recap as a dashboard tile or a row, with the Session that waits for the user. */
-function ProjectRecap({ card, tile, onChoose }: { card: DashboardCard; tile?: boolean; onChoose: () => void }) {
+/** A Project's latest recap in the column, with the Session that waits for the user. */
+function ProjectRecap({ card, brief, onChoose }: { card: DashboardCard; brief?: boolean; onChoose: () => void }) {
   return (
-    <RowButton
-      className={
-        tile
-          ? 'surface-inset min-w-0 flex-1 flex-col items-stretch justify-start gap-2 p-4'
-          : 'flex-col items-stretch gap-1 rounded-md px-2 py-2'
-      }
-      onClick={onChoose}
-    >
-      <span className="flex items-center gap-2 text-label text-foreground">
+    <RowButton className="flex-col items-stretch gap-1 rounded-md px-2 py-2" onClick={onChoose}>
+      <span className="flex items-center gap-2 text-row text-foreground">
         <ProjectIcon className="text-muted-foreground" />
         <span className="truncate">{card.name}</span>
-        {needsYou
-          .filter((row) => row.project === card.name)
-          .map((row) => (
-            <SessionStateIcon key={row.id} state={row.state} />
-          ))}
-        <span className="ml-auto text-xs font-normal text-muted-foreground">{card.time}</span>
+        {/* Beside the waiting Sessions the mark would only repeat them. */}
+        {!brief &&
+          needsYou
+            .filter((row) => row.project === card.name)
+            .map((row) => <SessionStateIcon key={row.id} state={row.state} />)}
+        <span className="ml-auto text-xs text-muted-foreground">{card.time}</span>
       </span>
-      <span
-        className={tile ? 'line-clamp-3 text-sm text-chat-foreground' : 'line-clamp-2 text-row text-chat-foreground'}
-      >
+      <span className={brief ? 'truncate text-xs text-muted-foreground' : 'line-clamp-2 text-row text-chat-foreground'}>
         {card.text}
       </span>
     </RowButton>
@@ -101,15 +92,16 @@ function ProjectRecap({ card, tile, onChoose }: { card: DashboardCard; tile?: bo
 export function ChatFirstStudy({
   layout,
   opened,
-  balanced = 'tiles'
+  merged = false,
+  usageOpen = true
 }: {
   layout: DashboardLayout
   opened?: 'reply' | 'recap'
-  /** Two directions for Balanced: tiles that fold into a strip, or a column that stays. */
-  balanced?: 'tiles' | 'column'
+  /** Balanced and Priorities as one layout: what waits for the user above the Projects. */
+  merged?: boolean
+  usageOpen?: boolean
 }) {
-  const tiles = layout === 'overview' && balanced === 'tiles'
-  const column = layout === 'overview' && balanced === 'column'
+  const column = layout === 'overview'
   const reading = layout === 'reading'
   const [entries, setEntries] = useState<Entry[]>(
     opened === 'reply' ? [reply] : opened === 'recap' ? [{ recap: sample.cards[0]! }] : []
@@ -229,36 +221,10 @@ export function ChatFirstStudy({
       </div>
     </section>
   )
-  const glance = <UsageGlance usage={limits} history={sample.history!} />
+  const glance = <UsageGlance usage={limits} history={sample.history!} defaultOpen={usageOpen} />
   return (
     <div className="surface-panel flex h-full min-h-0 w-full flex-col overflow-hidden text-foreground">
-      <Header sessions={layout !== 'priorities' && !(tiles && !started)}>{reading ? projects : null}</Header>
-      {tiles &&
-        (started ? (
-          <div className="mx-4 flex shrink-0 items-center gap-1 surface-inset px-2 py-1">
-            <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto">{projects}</div>
-            <UsageGlance strip usage={limits} history={sample.history!} />
-          </div>
-        ) : (
-          <div className="flex shrink-0 flex-col gap-3 px-4 pt-1">
-            <div className="flex gap-3">
-              {sample.cards.map((card) => (
-                <ProjectRecap key={card.id} tile card={card} onChoose={() => choose(card)} />
-              ))}
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <section aria-label="Sessions" className="surface-inset flex flex-col gap-1 p-4">
-                <h2 className="text-label">Waiting for you {needsYou.length + toReview.length}</h2>
-                <div className="-mx-2 flex flex-col">
-                  {[...needsYou, ...toReview].map((row) => (
-                    <SessionRow key={row.id} row={row} />
-                  ))}
-                </div>
-              </section>
-              <div className="surface-inset p-4">{glance}</div>
-            </div>
-          </div>
-        ))}
+      <Header sessions={layout !== 'priorities'}>{reading ? projects : null}</Header>
       <div className="flex min-h-0 flex-1">
         {reading && about && (
           <div className="flex w-2/5 shrink-0 flex-col border-r">
@@ -272,14 +238,24 @@ export function ChatFirstStudy({
         )}
         {chat}
         {column && (
-          <aside aria-label="Overview" className="flex w-80 shrink-0 flex-col overflow-y-auto border-l">
-            <div className="border-b p-4">{glance}</div>
-            <div className="flex flex-col gap-2 p-2">
-              <h2 className="px-2 pt-2 text-label">Projects</h2>
-              {sample.cards.map((card) => (
-                <ProjectRecap key={card.id} card={card} onChoose={() => choose(card)} />
-              ))}
+          <aside aria-label="Overview" className="flex w-80 shrink-0 flex-col border-l">
+            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-2">
+              {merged && (
+                <div>
+                  <h2 className="px-2 pt-2 pb-1 text-label">Waiting for you {needsYou.length + toReview.length}</h2>
+                  {[...needsYou, ...toReview].map((row) => (
+                    <SessionRow key={row.id} row={row} detail />
+                  ))}
+                </div>
+              )}
+              <div>
+                <h2 className="px-2 pt-2 pb-1 text-label">Projects</h2>
+                {sample.cards.map((card) => (
+                  <ProjectRecap key={card.id} card={card} brief={merged} onChoose={() => choose(card)} />
+                ))}
+              </div>
             </div>
+            <div className="border-t p-4">{glance}</div>
           </aside>
         )}
         {layout === 'priorities' && (
