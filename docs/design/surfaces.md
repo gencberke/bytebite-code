@@ -76,7 +76,10 @@ Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberk
   Search and actions and the keyboard reference.
 - Settings → Dashboard shows three layout diagrams, a description of
   the selected layout and a separate Focus switch. The Dashboard header
-  switches between the chosen layout and Focus. All share one chat and draft.
+  offers Expand recap for the first visible or selected Project. In Focus,
+  show a Dashboard back button, the Project name and navigation arrows.
+  Expand the clicked card as the other panels fade, keeping chat mounted.
+  Skip the transition with reduced motion. All share one chat and draft.
 - In Balanced, Read & ask opens the full recap above the chat in Focus.
   Offer Continue reading and Back to top when the text overflows. Arrows
   switch Projects. The separate Session link opens the latest Session.

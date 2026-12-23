@@ -41,7 +41,7 @@ export function DashboardChat({ view, actions, project }: Props) {
     <section
       aria-label="Dashboard chat"
       className={cn(
-        'flex flex-col gap-2 text-row text-foreground',
+        'flex flex-col gap-2 text-row text-foreground dashboard-conversation',
         reading && last && note === undefined && '@4xl:flex-1'
       )}
     >

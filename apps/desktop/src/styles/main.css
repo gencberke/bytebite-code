@@ -929,6 +929,19 @@
   }
 }
 
+/* The selected card and chat travel independently of the fading Dashboard panels. */
+@utility dashboard-reader {
+  view-transition-name: dashboard-recap;
+}
+@utility dashboard-conversation {
+  view-transition-name: dashboard-chat;
+}
+::view-transition-group(dashboard-recap),
+::view-transition-group(dashboard-chat) {
+  animation-duration: var(--motion-slow);
+  animation-timing-function: var(--motion-ease);
+}
+
 /* A dialog is centered with translate, so it only fades and grows; its backdrop only fades. */
 @utility dialog-motion {
   &[data-state='open'] {

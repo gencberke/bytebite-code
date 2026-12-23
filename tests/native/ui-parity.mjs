@@ -1645,10 +1645,11 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         }
         await browser.execute(() => {
           delete document.documentElement.dataset.palette
+          document.documentElement.dataset.motion = 'full'
         })
         await input().setValue('Keep this question')
         await browser.$('button[aria-label="Read full recap for portfolio"]').click()
-        assert.equal(await browser.$('button=Focus').getAttribute('aria-pressed'), 'true')
+        await browser.$('[data-slot="dashboard"]').$('button=Dashboard').waitForDisplayed()
         assert.equal(await input().getValue(), 'Keep this question')
         assert.ok(!(await browser.$('section[aria-label="Sessions"]').isDisplayed()))
         // Fonts can fit the entire recap in WebView2. Keep the comparison at the
@@ -1679,7 +1680,18 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         await browser.$('button*=Back to top').click()
         await browser.$('button*=Continue reading').waitForDisplayed()
         if (fits) await viewport(browser, VIEWPORT.width, VIEWPORT.height)
-        await browser.$('button=Balanced').click()
+        await browser.$('button[aria-label="Next projects"]').click()
+        await until(
+          async () => (await browser.$('[data-slot="dashboard"] header h1').getText()) !== 'portfolio',
+          'next recap'
+        )
+        await browser.$('button[aria-label="Previous projects"]').click()
+        assert.equal(await browser.$('[data-slot="dashboard"] header h1').getText(), 'portfolio')
+        await browser.$('[data-slot="dashboard"]').$('button=Dashboard').click()
+        assert.equal(
+          await browser.execute(() => document.activeElement?.getAttribute('aria-label')),
+          'Read full recap for portfolio'
+        )
         assert.equal(await input().getValue(), 'Keep this question')
         await input().clearValue()
         assert.equal((await calls()).length, 1)
@@ -1773,9 +1785,9 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         await panel.$('button=Recap').click()
         await projects().$('button*=portfolio').click()
         await shot(app, 'dashboard-reading-chat')
-        await browser.$('button=Focus').click()
-        assert.match(await browser.$('[data-slot="dashboard"] article h2').getText(), /portfolio/)
-        await browser.$('button=Reading & chat').click()
+        await browser.$('button[aria-label="Expand recap"]').click()
+        assert.match(await browser.$('[data-slot="dashboard"] header h1').getText(), /portfolio/)
+        await browser.$('[data-slot="dashboard"]').$('button=Dashboard').click()
         assert.match(await projects().$('[aria-pressed="true"]').getText(), /portfolio/)
         await browser.$('button*=Notes').click()
         await browser.$('input[aria-label="New note"]').setValue('Unfinished note')
@@ -1803,7 +1815,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           }),
           'reading, chat and composer all fit together'
         )
-        await browser.$('button=Balanced').click()
+        await browser.$('[data-slot="dashboard"]').$('button=Dashboard').click()
         await app.newSession()
         await ready(app)
         await open()
@@ -1893,9 +1905,9 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         await shot(app, 'dashboard-settings-narrow')
         await browser.$('button[aria-label="Close settings"]').click()
         await open()
-        assert.equal(await browser.$('button=Focus').getAttribute('aria-pressed'), 'true')
+        await browser.$('[data-slot="dashboard"]').$('button=Dashboard').waitForDisplayed()
         assert.equal(await picker().getAttribute('title'), title)
-        await browser.$('button=Balanced').click()
+        await browser.$('[data-slot="dashboard"]').$('button=Dashboard').click()
         assert.equal((await calls()).length, 6)
         await shot(app, 'dashboard-narrow')
         assert.ok(
@@ -1927,7 +1939,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           await browser.keys('Escape')
           return false
         }, 'Antigravity selected')
-        await browser.$('button=Focus').click()
+        await browser.$('button[aria-label="Expand recap"]').click()
         for (const prompt of ['First question', 'Follow up']) {
           await input().setValue(prompt)
           await browser.$('[data-slot="dashboard"] button[aria-label="Send"]').click()

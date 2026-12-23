@@ -575,8 +575,8 @@ cost and token shares in both themes. Check Settings → Dashboard against
 page await owner acceptance in the app. The owner chose all three
 `dashboard/dashboard-directions` layouts on 2026-12-23. Compare Balanced,
 Priorities and Reading & chat with the same data, both empty and with a
-reply. Check the new Settings diagrams, Focus switch and return to the
-chosen layout. Compare the two additional conversations in the native
+reply. Check the new Settings diagrams, Focus switch, header expansion and return
+to the chosen layout via the Dashboard back button. Compare the two additional conversations in the native
 Dashboard case.
 Use the visual replies case for keyboard and resting table controls.
 
