@@ -12,11 +12,11 @@ No new persistent service, general browser, tool-server UI, arbitrary scripts, o
 
 ## Windows linked pages
 
-[GEN-370](https://linear.app/gencberke/issue/GEN-370) tests the feasibility of the
-[linked page contract](../specs/visual-replies.md#linked-pages) on Windows for
-[GEN-363](https://linear.app/gencberke/issue/GEN-363). The owner requested a
-low-impact iframe prototype. The lead owns the probe and its checks. Windows
-continues to open the file until the assembled app proves isolation.
+[GEN-371](https://linear.app/gencberke/issue/GEN-371) integrates the owner's
+Windows request for the [linked page contract](../specs/visual-replies.md#linked-pages)
+after the [GEN-370](https://linear.app/gencberke/issue/GEN-370) probe. The lead
+owns the Windows host, capability check, shared source and native evidence.
+The existing card and one-use workspace reader stay shared with macOS.
 
 The isolated experiment on WebView2 159.0.4402.78 used Tauri 2.12.5 and a
 private build of Wry 0.57.2. It restricted Wry's IPC setup and main-frame
@@ -27,27 +27,20 @@ still reached local listeners. Adding `Connection-Allowlist: ()` stopped
 observed TCP and UDP traffic. WebRTC could still create a peer, so count
 packets as well as checking the JavaScript result. DNS was not measured.
 
-Before enabling workspace pages:
-
-1. Keep the main-frame fix reproducible across dependency upgrades. Use a
-   distinct preview origin outside Tauri's trusted application origins,
-   confine top-level navigation and keep the existing one-use reader.
-2. Check isolation with trusted content before offering the capability to
-   the UI or agent. Compare a permitted request to an in-memory test route
-   with one blocked only by the allowlist. On missing evidence keep plain
-   file links. Check DNS separately.
-3. Extend the native `html-page` case to check both Windows paths, including
-   actual command isolation, network controls, expansion and unloading.
-   Repeat in the packaged policy and get independent QA before acceptance.
+Keep both [Windows cases](../testing-native.md#windows-linked-pages) and
+the independent isolation review on the same implementation. Verify the
+release package separately before shipping. If the runtime cannot enforce
+the policy, preserve source access and withhold the agent instruction.
 
 ## Implementation review
 
 - **State:** no blocking findings
-- **Last review:** Independent QA agent `isolation`, 2026-12-22, GEN-357 production code through tree `c7881ea4ca6ec77f629fe5fb855515e17dc89bcf` on `9e388964`. Rechecked disclosure state, listener lifetime and merged composer/history paths after the syntax review at `d2ed615dbeaf93593b64ea347acce0d15ade3369`. Earlier reviews at `dd022e2036624a345a0a13ad53496c981bc5f961` and `649ca6e95a9a6674f089a582a04d464ed9a49385` led to macro and slider bounds, preserving small nonzero numbers, cache-only expanded images and clearing stale selections. The lead checked the final switch to the shared floating surface on the quote button at `cdb5f5c911f6db233587a85281d56d50c0e833c0`. No execution, provider or draft blocker found. Synchronous parsing is input-bounded, with no hard wall-time limit.
+- **Last review:** Independent QA agent `windows_qa`, 2026-12-23, GEN-371 on `780a45dd` with native source identity `251099259f6208d24be5cc4e43658d290451662d0474ba5c867608b7cfd784c3`. Reviewed the Wry guards, capability check, origin and host policy, scripted app and fallback results, card comparisons and local DNS controls. No blocking findings. Packaged and macOS builds remain separate checks.
+- **Previous review:** Independent QA agent `isolation`, 2026-12-22, GEN-357 production code through tree `c7881ea4ca6ec77f629fe5fb855515e17dc89bcf` on `9e388964`. Rechecked disclosure state, listener lifetime and merged composer/history paths after the syntax review at `d2ed615dbeaf93593b64ea347acce0d15ade3369`. Earlier reviews at `dd022e2036624a345a0a13ad53496c981bc5f961` and `649ca6e95a9a6674f089a582a04d464ed9a49385` led to macro and slider bounds, preserving small nonzero numbers, cache-only expanded images and clearing stale selections. The lead checked the final switch to the shared floating surface on the quote button at `cdb5f5c911f6db233587a85281d56d50c0e833c0`. No execution, provider or draft blocker found. Synchronous parsing is input-bounded, with no hard wall-time limit.
 - **Open findings:** none in implementation review.
 
 ## Verification
 
 The scripted native reply exercises streaming, both tabs, a slider, disclosures, full-size views, sorting, protected source fallback, quoting and a history revisit with one provider Turn. The initial comparison showed inconsistent cold syntax colors and unequal lane widths. Independent designer `visual_design` flagged the slider track, inputs resetting during source inspection and the disclosure closing in the expanded view. The updated implementation shares local state, keeps the mounted view while inspecting source, uses the conversation width and corrects contrast. The native driver also needed to clear the neutral palette attribute and target the actual fallback before capturing. The [spec](../specs/visual-replies.md#library-evaluation) records the rejected trials and final asset comparison.
 
-Use the [issue](https://linear.app/gencberke/issue/GEN-357) for the tested revision, pictures and owner acceptance. Programmatic selection, Tab focus and button activation are covered. The driver cannot simulate a trusted hardware Enter on a focused button. Live model choices, Windows and release-profile latency remain unverified.
+Use the [issue](https://linear.app/gencberke/issue/GEN-357) for the tested revision, pictures and owner acceptance. Programmatic selection, Tab focus and button activation are covered. The driver cannot simulate a trusted hardware Enter on a focused button. Live model choices and release-profile latency remain unverified. The Windows evidence above covers linked pages only.

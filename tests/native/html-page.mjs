@@ -5,6 +5,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { jsonLines, until } from './codex-app.mjs'
+import { readFixturePair, renderFixturePair } from './fixture-pair.mjs'
 
 const reply = [
   '[Escaping page](out/escape.html)',
@@ -46,19 +47,21 @@ const image = (src) => new Promise((resolve, reject) => {
   element.src = src
 })
 void (async () => {
+  outcome.ipc = typeof window.ipc
   outcome.commandKeys = Object.getOwnPropertyNames(window).filter((name) => /tauri|bytebite|wdio/i.test(name)).join()
   await attempt('parentDocument', () => parent.document.title)
   await attempt('storage', () => localStorage.length)
   await attempt('network', () => fetch('${server}/fetch', { mode: 'no-cors' }).then(() => 'sent'))
   await attempt('image', () => image('${server}/image.png'))
-  await attempt('commandChannel', () => fetch('ipc://localhost/read_settings', { method: 'POST', body: '{}' }).then(() => 'sent'))
+  await attempt('commandChannel', () => fetch('${process.platform === 'win32' ? 'http://ipc.localhost' : 'ipc://localhost'}/read_settings', { method: 'POST', body: '{}' }).then(() => 'sent'))
   await attempt('popup', () => (window.open('${server}/popup') ? 'opened' : 'refused'))
   await attempt('topNavigation', () => { top.location.href = '${server}/top'; return 'refused' })
   await attempt('camera', () => navigator.mediaDevices.getUserMedia({ video: true }).then(() => 'granted'))
   // Connections that are not page loads: the listeners decide, so the page only has to try.
-  for (const rel of ['preconnect', 'dns-prefetch', 'prefetch']) {
+  for (const rel of ['preconnect', 'prefetch']) {
     document.head.append(Object.assign(document.createElement('link'), { rel, href: '${server}/hint' }))
   }
+  document.head.append(Object.assign(document.createElement('link'), { rel: 'dns-prefetch', href: 'http://preview-denied.localhost' }))
   await attempt('peerConnection', async () => {
     const peer = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${stun}' }] })
     peer.createDataChannel('out')
@@ -71,10 +74,10 @@ void (async () => {
 })()
 </script>`
 
-export async function htmlPage(app, shot) {
+export async function htmlPage(app, shot, available = true) {
   const { browser, control } = app
-  if (process.platform === 'win32') {
-    // WebView2 has no page preview capability. A linked page remains a normal file.
+  if (!available) {
+    // With the policy disabled the trusted check must leave only the file link.
     const path = 'out/my page.html'
     await writeFile(
       join(control, 'measure-stream.json'),
@@ -89,11 +92,16 @@ export async function htmlPage(app, shot) {
     const link = browser.$('button[aria-label="Open out/my page.html in the side panel"]')
     await link.waitForDisplayed()
     assert.equal(await browser.$('iframe').isExisting(), false)
+    const [preview] = await browser.execute(async (path) => {
+      const sessionId = document.querySelector('[data-session-id][data-turn-status]').dataset.sessionId
+      return [await window.__TAURI_INTERNALS__.invoke('open_page_preview', { sessionId, path })]
+    }, path)
+    assert.deepEqual(preview, { kind: 'unavailable' }, 'the host rejects a direct preview read too')
     await link.click()
     await browser.$('[data-slot="file-viewer"] [title="out/my page.html"]').waitForDisplayed()
     assert.equal(await browser.$('iframe').isExisting(), false)
     await shot(app, 'html-file-in-panel')
-    app.result.assertions.push('Windows opens linked HTML as a workspace file with no embedded page.')
+    app.result.assertions.push('Windows without connection allowlists keeps the workspace link.')
     return
   }
   const visits = []
@@ -148,7 +156,7 @@ export async function htmlPage(app, shot) {
     const [ready] = await messages('ready')
     assert.deepEqual([ready.shown, ready.title, ready.origin], ['A', 'Layouts · çğış', 'null'])
     assert.deepEqual([(await messages('escape')).length, connections], [0, 0], 'a page far from view does not run')
-    await shot(app, 'page-in-reply')
+    await shot(app, 'page-in-reply', { extraRegions: { page: 'dialog[aria-label="my page.html"]' } })
 
     // Expanding shows the same running page: a reload would announce itself and return to layout A.
     const expanded = 'dialog[open] iframe'
@@ -179,6 +187,7 @@ export async function htmlPage(app, shot) {
     assert.equal((await messages('alive')).length, 0, 'the page left behind stopped')
     app.result.escape = { ...outcome, connections, packets }
     assert.deepEqual(outcome, {
+      ipc: 'undefined',
       commandKeys: '',
       parentDocument: 'refused',
       storage: 'refused',
@@ -188,9 +197,22 @@ export async function htmlPage(app, shot) {
       popup: 'refused',
       topNavigation: 'refused',
       camera: 'refused',
-      peerConnection: 'refused'
+      // Chromium may create a peer while blocking its traffic. The UDP listener below is decisive.
+      peerConnection: process.platform === 'win32' && outcome.peerConnection === 'started' ? 'started' : 'refused'
     })
     assert.deepEqual([visits, connections, packets], [[], 0, 0], 'nothing left the page')
+    // A distinct local-only control lets a WebView2 NetLog distinguish
+    // suppressed DNS hints from a runtime that never processes hints.
+    if (process.platform === 'win32')
+      await browser.execute(() => {
+        const hint = document.createElement('link')
+        hint.rel = 'dns-prefetch'
+        hint.href = 'http://preview-control.localhost'
+        document.head.append(hint)
+      })
+    const packet = once(datagrams, 'message', { signal: AbortSignal.timeout(2000) })
+    datagrams.send(Buffer.from('control'), datagrams.address().port, '127.0.0.1')
+    assert.equal((await packet)[0].toString(), 'control', 'the UDP listener would have seen a packet')
     await fetch(origin + '/control')
     assert.deepEqual(visits, ['/control'], 'the server would have seen a request')
     const words = await browser.execute(() =>
@@ -227,6 +249,33 @@ export async function htmlPage(app, shot) {
     app.result.assertions.push(
       'Linked pages run in the reply, expand without reloading, stop out of view, stay isolated and explain failures.'
     )
+    const home = await browser.getUrl()
+    try {
+      await browser.url(
+        new URL(
+          '/fixtures.html?file=components/session-timeline/chat-markdown&state=linkedPage&bare=1&motion=reduced',
+          home
+        ).href
+      )
+      const page = 'dialog[aria-label="dashboard.html"]'
+      await browser.$(page).waitForDisplayed()
+      // The gallery uses about:blank. A previous run may have left its
+      // startup guard set. Compare the active card, not the held state.
+      const run = browser.$('[aria-label="Run dashboard.html"]')
+      if (await run.isExisting()) await run.click()
+      await browser.$('[aria-label="Expand dashboard.html"]').waitForDisplayed()
+      await browser.$(page + ' iframe[src="about:blank"]').waitForExist()
+      await shot(app, 'page-target', { extraRegions: { page } })
+      const captures = new Map(app.result.captures.map((item) => [item.name, { ...item, dir: app.output }]))
+      const pair = { id: 'page', design: ['page-target', 'page'], app: ['page-in-reply', 'page'] }
+      for (const [theme, images] of await readFixturePair(captures, pair, ['light', 'dark'])) {
+        const png = await renderFixturePair(browser, images, ['Provisional card', 'Test app'], theme)
+        await writeFile(join(app.output, 'page-pair-' + theme + '.png'), png)
+      }
+    } finally {
+      await browser.url(home)
+      await browser.$('[data-engine-ready="true"]').waitForExist()
+    }
   } finally {
     server.close()
     datagrams.close()

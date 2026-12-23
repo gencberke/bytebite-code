@@ -525,6 +525,18 @@ export async function runUiParityCapture({ service, binary, run, only }) {
   if (only === 'visual-replies')
     await scenario('visual-replies', 'measure-reply', (app) => visualReplies(app, shot, themes, settle))
   if (only === 'html-page') await scenario('html-page', 'measure-reply', (app) => htmlPage(app, shot))
+  if (only === 'html-page-unavailable' && process.platform === 'win32')
+    await scenario(
+      'html-page-unavailable',
+      'measure-reply',
+      (app) => htmlPage(app, shot, false),
+      (app) => {
+        app.environment = {
+          ...app.environment,
+          WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--disable-features=ConnectionAllowlists'
+        }
+      }
+    )
   await scenario('chat-scroll', 'ordinary', chatScroll)
   await scenario('paging-smoke', 'ordinary', pagingSmoke)
   await scenario('workspace-changes', 'ordinary', workspaceChanges)

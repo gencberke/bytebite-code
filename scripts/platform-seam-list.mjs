@@ -7,7 +7,7 @@
 export const SEAMS = [
   {
     seam: 'Isolated page preview',
-    files: ['apps/desktop/src-tauri/src/page_preview.rs']
+    files: ['apps/desktop/src-tauri/src/page_preview.rs', 'apps/desktop/src-tauri/src/page_preview/webview2.rs']
   },
   {
     seam: 'Owned process tree',

@@ -4,15 +4,17 @@
 //! own, and the app's policy refuses inline script. The page is therefore served from a separate
 //! scheme with a policy that lets it run its own code and reach nothing else.
 //!
-//! Only macOS offers this. On Windows WebView2 adds Tauri's start scripts, with the key that
-//! authorizes app commands, to every frame, and Tauri treats a registered scheme as local. On
-//! Linux the isolation has not been exercised.
+//! WebView2 runs a trusted isolation check before enabling workspace pages.
+//! The Wry main-frame guards and an opaque, non-app origin keep Tauri out of these frames.
+
+#[cfg(windows)]
+mod webview2;
 
 use bytebite_code_contracts::PagePreview;
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 use bytebite_code_contracts::{ReadWorkspaceFileRequest, WorkspaceFileContent};
 use bytebite_code_engine::Engine;
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 use std::{
     collections::VecDeque,
     sync::{
@@ -22,38 +24,43 @@ use std::{
 };
 use tauri::State;
 
-pub(crate) const ENABLED: bool = cfg!(target_os = "macos");
-
 #[cfg(target_os = "macos")]
+const ORIGIN: &str = "page-preview://localhost";
+#[cfg(windows)]
+const ORIGIN: &str = "http://page-preview.guard.localhost";
+
+#[cfg(any(windows, target_os = "macos"))]
 const SCHEME: &str = "page-preview";
 
 /// No network, frames, forms or same-origin storage. `sandbox` repeats the frame's own attribute.
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 const POLICY: &str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; \
     style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; \
     base-uri 'none'; form-action 'none'";
 
 /// Keys pressed in the frame stay in it, so the page reports an Escape it did not use itself.
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 const ESCAPE: &str = "<script>addEventListener('keydown',(event)=>{\
     if(event.key==='Escape'&&!event.defaultPrevented)parent.postMessage('page-preview:escape','*')\
     })</script>";
 
 /// Pages wait here only between their read and their frame's request.
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 const WAITING: usize = 32;
 
 /// Each page is handed out once.
 #[derive(Default)]
 pub(crate) struct PagePreviews {
     /// The webview confirmed that it opens no connections outside the content policy.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     sealed: AtomicBool,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     offered: Mutex<VecDeque<(String, String)>>,
+    #[cfg(windows)]
+    check: webview2::IsolationCheck,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 impl PagePreviews {
     fn offer(&self, page: String) -> String {
         let token = uuid::Uuid::new_v4().to_string();
@@ -73,24 +80,30 @@ impl PagePreviews {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     builder
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 pub(crate) fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     use tauri::{Manager, http};
+    #[cfg(windows)]
+    let builder = webview2::restrict_navigation(builder);
     builder.register_uri_scheme_protocol(SCHEME, |context, request| {
-        let page = context
-            .app_handle()
-            .state::<PagePreviews>()
-            .take(request.uri().path().trim_start_matches('/'));
+        let previews = context.app_handle().state::<PagePreviews>();
+        #[cfg(windows)]
+        if let Some(response) = previews.check.response(&request) {
+            return response;
+        }
+        let page = previews.take(request.uri().path().trim_start_matches('/'));
         let response = http::Response::builder()
             .header(http::header::CONTENT_TYPE, "text/html; charset=utf-8")
             .header(http::header::CONTENT_SECURITY_POLICY, POLICY)
             .header(http::header::CACHE_CONTROL, "no-store")
             .header(http::header::REFERRER_POLICY, "no-referrer");
+        #[cfg(windows)]
+        let response = webview2::offline(response);
         match page {
             Some(page) => response.body(page.into_bytes()),
             None => response
@@ -156,11 +169,26 @@ pub(crate) fn seal(window: &tauri::WebviewWindow) {
     });
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 fn names_page(path: &str) -> bool {
     std::path::Path::new(path)
         .extension()
         .is_some_and(|kind| kind.eq_ignore_ascii_case("html") || kind.eq_ignore_ascii_case("htm"))
+}
+
+/// Only the trusted main document can report the result. The host independently
+/// observes the control request and rejects any request that should have been blocked.
+#[cfg(windows)]
+#[tauri::command]
+pub(crate) fn page_preview_ready(
+    engine: State<'_, Engine>,
+    previews: State<'_, PagePreviews>,
+    isolated: bool,
+) -> Result<bool, String> {
+    let ready = isolated && previews.check.passed();
+    previews.sealed.store(ready, Ordering::Release);
+    engine.set_page_previews(ready)?;
+    Ok(ready)
 }
 
 /// Reads through the confined workspace reader, within the limits of a complete text file.
@@ -171,14 +199,14 @@ pub(crate) async fn open_page_preview(
     session_id: String,
     path: String,
 ) -> Result<PagePreview, String> {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = (engine, previews, session_id, path);
         Ok(PagePreview::Unavailable)
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     {
-        if !previews.sealed.load(Ordering::Relaxed) || !names_page(&path) {
+        if !previews.sealed.load(Ordering::Acquire) || !names_page(&path) {
             return Ok(PagePreview::Unavailable);
         }
         let mut page = String::new();
@@ -210,12 +238,12 @@ pub(crate) async fn open_page_preview(
         }
         page.push_str(ESCAPE);
         Ok(PagePreview::Ready {
-            url: format!("page-preview://localhost/{}", previews.offer(page)),
+            url: format!("{ORIGIN}/{}", previews.offer(page)),
         })
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(windows, target_os = "macos")))]
 mod tests {
     use super::PagePreviews;
 

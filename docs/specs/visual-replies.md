@@ -62,21 +62,26 @@ alone in a paragraph and to say when the chat cannot show something.
 
 A linked page runs in a frame with an opaque origin and its own content policy.
 It must not reach app commands, the app's document or storage, other files, the
-network, popups or the main window's address. The app's policy admits frames
-only from the `page-preview:` scheme, which also stops a page from leaving for
-a website. Each read is served once under a random address and never cached.
+network, popups or the main window's address. The bundled app admits frames only from
+the preview origin. Each read is served once under a random address and never
+cached. The host does not deliver a page unless it has verified isolation.
 
-WebRTC, DNS prefetching and link preconnecting do not ask a content policy, so
-the host turns them off for the app's webview, which uses none of them. If
-WebKit does not confirm all three, every page is unavailable. The development
-app loads its interface from Vite without the bundled policy, so there a page
-can still move its own frame to a website.
+On **macOS**, the app uses `page-preview:`. The host disables WebRTC, DNS
+prefetching and link preconnecting in WebKit and checks all three settings.
+The Vite development interface lacks the bundled frame policy, so a page can
+still move its own frame to a website there.
 
-Only **macOS** offers pages. Never register the scheme on Windows as it stands.
-WebView2 adds Tauri's start scripts, including the key that authorizes app
-commands, to every frame, and Tauri treats a registered scheme as local. Linux
-has not been exercised. Elsewhere the file link stays. Recheck these facts with
-the `html-page` native case when upgrading Tauri, wry or the supported macOS.
+On **Windows**, the app uses `http://page-preview.guard.localhost`, served
+in memory outside Tauri's trusted application origins. Only the top document
+gets Wry IPC and Tauri's main-frame scripts. The host limits top navigation
+to the app. Pages receive `Connection-Allowlist: ()` and
+`X-DNS-Prefetch-Control: off` in addition to the sandbox and content policy.
+
+Before mounting the Windows chat, two fixed sandboxed documents try an
+in-memory request. The control must reach the host, the restricted request
+must fail without reaching it, and neither frame may expose the app bridge.
+A failure or frame timeout keeps ordinary file links, the host rejects preview
+reads and the agent receives no page instruction. Linux retains file links.
 
 A page shares the webview's thread, so one that never yields freezes the window.
 The app notes a page before it runs and clears the note once the window still
@@ -134,6 +139,8 @@ Exercise a streamed reply, re-open the saved result, use a control, copy the ori
 
 For linked pages run `pnpm test:native --ui-parity --case html-page`. It checks
 that a page runs in view, keeps its state when expanded, stops once far away and
-runs again on return, and opens a page that
-tries each forbidden route against local TCP and UDP listeners. DNS prefetching
-is confirmed through WebKit's setting, not observed on the wire.
+runs again on return, and tests forbidden routes against local TCP and UDP
+listeners. On Windows a peer can start while its packets remain blocked.
+Check the DNS control and the unavailable path using the
+[native guide](../testing-native.md#windows-linked-pages). Repeat after
+Tauri, Wry or webview upgrades.

@@ -31,7 +31,7 @@ import { RealResourceUsage } from './resource-usage-source'
 import { EditorAttempts } from '@/app/editor-attempts'
 import { SessionNotifications } from '@/app/session-notifications'
 import { tauriNotificationHost } from './notification-host'
-import { isMacPlatform } from '@/lib/platform-keys'
+import { pagePreviewAvailable } from './page-preview'
 
 // The composer's message commands. A failed dispatch leaves their outcome unknown.
 const messageCommands = new Set<Command['kind']>([
@@ -45,9 +45,14 @@ const messageCommands = new Set<Command['kind']>([
 type RealSessionSource = SessionSource & {
   appearance: SettingsStore['appearance']
   settingsStore: SettingsStore
+  pagePreviewReady: Promise<void>
 }
 
 export function createRealSessionSource(): RealSessionSource {
+  let openPagePreview: SessionSource['openPagePreview']
+  const pagePreviewReady = pagePreviewAvailable().then((available) => {
+    if (available) openPagePreview = (sessionId, path) => invoke('open_page_preview', { sessionId, path })
+  })
   let closed = false
   let fixtureFolder: boolean | undefined
   let draftGeneration = 0
@@ -211,7 +216,7 @@ export function createRealSessionSource(): RealSessionSource {
       }
     },
     readWorkspaceMentions: (sessionId, workspace) => invoke('read_workspace_mentions', { sessionId, workspace }),
-    openPagePreview: isMacPlatform ? (sessionId, path) => invoke('open_page_preview', { sessionId, path }) : undefined,
+    pagePreviewReady,
     commandId: () => crypto.randomUUID(),
     submit,
     captureAttachedDraft
@@ -248,6 +253,9 @@ export function createRealSessionSource(): RealSessionSource {
     let connected = false
     return {
       ...shared,
+      get openPagePreview() {
+        return openPagePreview
+      },
       conversation,
       workspaceChanges,
       workspaceFiles,
