@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react'
+import { cn } from '@/lib/class-names'
+import { isWindowsPlatform } from '@/lib/desktop-platform'
 
 type SidebarContentProps = {
   /** Icons at the right of the app's name: the view toggle and search. */
@@ -25,7 +27,14 @@ export function SidebarContent({ actions, nav, children, footer }: SidebarConten
       <nav aria-label="Sidebar" className="flex shrink-0 flex-col gap-0.5 px-2 pt-1 pb-3">
         {nav}
       </nav>
-      <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pt-0 pb-3">{children}</div>
+      <div
+        className={cn(
+          'flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pt-0 pb-3',
+          isWindowsPlatform && 'not-forced-colors:scrollbar-none'
+        )}
+      >
+        {children}
+      </div>
       {footer}
     </>
   )
