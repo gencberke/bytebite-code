@@ -40,8 +40,9 @@ intact. If a later selection wins, record only the place actually opened.
 Keep the current tab and keyboard focus until its neighbor opens. A refused
 New session tab leaves the next sidebar selection in the current tab.
 
-Sidebar and tab labels resist text selection. Title fields and conversation
-text stay selectable. Dragging a Session to the tab strip shows an insertion
+Sidebar and tab labels resist text selection. Dragging a Session hides the
+preview and cannot start a text selection across the window. Title fields and
+conversation text stay selectable outside the gesture. Dragging a Session to the tab strip shows an insertion
 mark and opens or moves its tab there. Dragging a tab within its strip reorders it in place.
 
 **Pending multi-Session design** ([GEN-366](https://linear.app/gencberke/issue/GEN-366),

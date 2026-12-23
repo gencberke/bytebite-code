@@ -95,9 +95,9 @@ async function mountScreen() {
   for (const id of ['a', 'b', 'c']) engine.addSession(id)
   const app = await openRealController(engine)
   const root = createRoot(document.getElementById('root')!)
-  const act = async (action: () => void) => {
+  const act = async (action: () => void | Promise<void>) => {
     await React.act(async () => {
-      action()
+      await action()
       await settle()
     })
   }
@@ -137,7 +137,7 @@ async function mountScreen() {
     })
   // JSDOM has no layout or hit testing. Exercise the app's real window gesture, including release.
   const dragRow = (id: string, field?: HTMLTextAreaElement, openPane?: HTMLElement) =>
-    act(() => {
+    act(async () => {
       const row = document.querySelector<HTMLElement>(`[data-session-row-id="${id}"] [role="button"]`)!
       const target =
         field ??
@@ -157,8 +157,11 @@ async function mountScreen() {
         })
         row.dispatchEvent(Object.assign(event, { pointerId: 1, isPrimary: true, pointerType: 'mouse' }))
       }
+      const canStartSelection = () =>
+        target.dispatchEvent(new window.Event('selectstart', { bubbles: true, cancelable: true }))
       try {
         pointer('pointerdown', 100, 120)
+        assert.equal(canStartSelection(), false, 'selection cannot start before crossing the drag threshold')
         if (field) {
           pointer('pointermove', 600, 600)
           assert.ok(field.closest('[data-reference-drop]'))
@@ -170,13 +173,17 @@ async function mountScreen() {
             ['right', 990, 350]
           ] as const) {
             pointer('pointermove', x, y)
+            // Later moves are coalesced into the next animation frame.
+            await new Promise(requestAnimationFrame)
             assert.equal(
               document.querySelector('[data-split-preview]')?.getAttribute('data-split-preview'),
               openPane ? 'pane' : direction
             )
           }
         }
+        assert.equal(canStartSelection(), false, 'dragging across the conversation cannot select its text')
         pointer('pointerup', field ? 600 : 990, field ? 600 : 350)
+        assert.equal(canStartSelection(), true, 'text selection works again after release')
         assert.equal(document.querySelector('[data-split-preview], [data-reference-drop], [data-dragging-tab]'), null)
       } finally {
         document.elementFromPoint = hit

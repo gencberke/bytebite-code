@@ -205,6 +205,8 @@ The owner specified the three destinations, and at most two panes (2026-12-23). 
   focus. Use the latest Turn's prompt and reply excerpts, state, model and
   activity time where available. A stale read cannot populate a different row.
   Previewing never selects, clears unread, launches work or reads a full history.
+- Pressing a draggable row or tab must not start text selection, including
+  across a floating preview. Dropping or canceling restores ordinary selection.
 - A strip shows an insertion mark. A drop there opens or moves the one tab
   to that position. A reorder within a strip preserves its current selection.
   A sidebar drop on a Composer adds a removable Session reference to that

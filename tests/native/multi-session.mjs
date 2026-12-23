@@ -48,6 +48,13 @@ async function drag(app, from, to, x, y, preview, cancel = false) {
     x,
     y
   )
+  const canSelect = () =>
+    browser.execute(() =>
+      document
+        .querySelector('[data-slot="app-panel"] main')
+        .dispatchEvent(new Event('selectstart', { bubbles: true, cancelable: true }))
+    )
+  assert.equal(await canSelect(), false, 'selection is blocked during a Session drag')
   if (to.endsWith(field)) {
     await browser.$('[data-reference-drop]').waitForExist()
     await app.appearance('composer-drop')
@@ -72,6 +79,7 @@ async function drag(app, from, to, x, y, preview, cancel = false) {
     cancel
   )
   await browser.$('[data-split-preview], [data-dragging-tab]').waitForExist({ reverse: true })
+  assert.equal(await canSelect(), true, 'selection is restored after dropping or escaping')
 }
 
 async function previews(app, id, prompt) {

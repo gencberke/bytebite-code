@@ -1467,6 +1467,11 @@
 }
 [data-dragging-tab] * {
   cursor: grabbing;
+  -webkit-user-select: none;
+  user-select: none;
+}
+body:has([data-dragging-tab]) [data-slot='tooltip-content']:has([data-slot='session-preview']) {
+  display: none;
 }
 [data-dragging-tab] iframe {
   pointer-events: none;
