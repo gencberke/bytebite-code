@@ -18,6 +18,7 @@ export type AppearanceSettingsValue = {
   /** System follows the system's reduced-motion setting (GEN-47). */
   motion: MotionSetting
   /** One choice for the whole window: the desktop shows through every surface (D-59). */
+  providerColors: boolean
   translucency: TranslucencySetting
   /** The sans face, interface size and code size; every text size follows them (D-59). */
   font: FontSetting
@@ -74,6 +75,13 @@ export function AppearanceSettings({
           }}
           onChange={(palette) => onChange({ ...value, palette })}
         />
+        <SettingsRow label="Provider colors" description="Use brand colors for harness icons and usage charts.">
+          <Switch
+            aria-label="Provider colors"
+            checked={value.providerColors}
+            onCheckedChange={(providerColors) => onChange({ ...value, providerColors })}
+          />
+        </SettingsRow>
         <SettingsRow label="High contrast" description="Make text and dividers stand out.">
           <Switch
             aria-label="High contrast"

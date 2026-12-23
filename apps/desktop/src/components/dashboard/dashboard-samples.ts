@@ -68,7 +68,7 @@ export const sampleDashboard: DashboardView = {
     ] as const
   ).map(([mark, name, id, label]) => ({
     id: mark,
-    provider: { name, mark, branded: true },
+    provider: { name, mark },
     models: [
       {
         id,

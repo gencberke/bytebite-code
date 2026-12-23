@@ -6,7 +6,8 @@ import { IconButton } from '@/components/ui/icon-button'
 import { PendingIcon } from '@/components/ui/pending-icon'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { cn } from '@/lib/class-names'
-import { dotClass, UsageChart } from './usage-chart'
+import { seriesInk } from './provider-series'
+import { UsageChart } from './usage-chart'
 import { UsageLimitProviders, useUsageLimits } from './usage-limit-cards'
 import { refreshLimitsLabel } from './usage-limits-wording'
 import type { UsageView } from './usage-limits-view'
@@ -239,7 +240,7 @@ function ReadError({ message, onRetry }: { message: string; onRetry: () => void 
 }
 
 function HistorySummary({ view, metric }: { view: UsageHistoryView; metric: UsageMetric }) {
-  const providers = [...view.providers.entries()].sort(([, a], [, b]) =>
+  const providers = [...view.providers].sort((a, b) =>
     metric === 'cost' ? b.costUsd - a.costUsd || b.tokens - a.tokens : b.tokens - a.tokens
   )
   const empty = view.tokens.total === 0 && view.sessions === 0
@@ -288,13 +289,13 @@ function HistorySummary({ view, metric }: { view: UsageHistoryView; metric: Usag
           <p className="text-xs text-muted-foreground">{pricingCoverage(view.tokens.total, view.unpricedTokens)}</p>
         )}
         {empty ? <p className="text-row text-muted-foreground">{emptyPeriodLabel(incomplete)}</p> : null}
-        {providers.map(([index, entry]) => (
+        {providers.map((entry) => (
           <div key={entry.provider.name} className="flex flex-col gap-1">
             <div className="flex items-baseline gap-2">
               <span className="flex min-w-0 flex-1 items-center gap-2 text-row text-foreground">
                 <span
                   aria-hidden="true"
-                  className={cn('size-2 shrink-0 rounded-full', dotClass[index % dotClass.length])}
+                  className={cn('size-2 shrink-0 rounded-full', seriesInk(entry.provider).bar)}
                 />
                 <ProviderMark provider={entry.provider} />
                 <span className="truncate">{entry.provider.name}</span>
@@ -401,11 +402,6 @@ function ModelTable({ view, metric }: { view: UsageHistoryView; metric: UsageMet
   const models = metric === 'tokens' ? [...view.models].sort((a, b) => b.tokens - a.tokens) : view.models
   const value = (model: (typeof models)[number]) => (metric === 'cost' ? (model.costUsd ?? 0) : model.tokens)
   const peak = Math.max(0, ...models.map(value))
-  const seriesOf = (name: string) =>
-    Math.max(
-      0,
-      view.providers.findIndex((entry) => entry.provider.name === name)
-    )
   const cost = (model: (typeof models)[number]) =>
     model.costUsd === undefined ? (
       <span title={unpricedNote} className="text-muted-foreground">
@@ -445,10 +441,7 @@ function ModelTable({ view, metric }: { view: UsageHistoryView; metric: UsageMet
                 {value(model) > 0 && peak > 0 ? (
                   <div aria-hidden="true" className="mt-1.5 h-0.5 max-w-48">
                     <div
-                      className={cn(
-                        'h-full min-w-2 rounded-full',
-                        dotClass[seriesOf(model.provider.name) % dotClass.length]
-                      )}
+                      className={cn('h-full min-w-2 rounded-full', seriesInk(model.provider).bar)}
                       style={{ width: `${(value(model) / peak) * 100}%` }}
                     />
                   </div>

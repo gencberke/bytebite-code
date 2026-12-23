@@ -85,6 +85,7 @@ const DEFAULT_CODE_FONT_SIZE: u8 = 12;
 pub struct AppearancePreferences {
     pub mode: AppearanceMode,
     pub color_theme: ColorTheme,
+    pub provider_colors: bool,
     pub contrast: Contrast,
     pub translucency: Translucency,
     pub motion: MotionPreference,
@@ -100,6 +101,7 @@ impl Default for AppearancePreferences {
         Self {
             mode: AppearanceMode::default(),
             color_theme: ColorTheme::default(),
+            provider_colors: true,
             contrast: Contrast::default(),
             translucency: Translucency::default(),
             motion: MotionPreference::default(),
@@ -123,6 +125,9 @@ impl AppearancePreferences {
         }
         if let Some(Ok(theme)) = field("colorTheme").map(serde_json::from_value) {
             preferences.color_theme = theme;
+        }
+        if let Some(Ok(colors)) = field("providerColors").map(serde_json::from_value) {
+            preferences.provider_colors = colors;
         }
         if let Some(Ok(contrast)) = field("contrast").map(serde_json::from_value) {
             preferences.contrast = contrast;
@@ -191,12 +196,13 @@ mod tests {
 
     #[test]
     fn unreadable_fields_keep_their_defaults_and_the_rest_is_used() {
-        let stored = json!({"mode": "dark", "colorTheme": "sepia", "contrast": "high", "translucency": "high", "motion": "reduced"});
+        let stored = json!({"mode": "dark", "colorTheme": "sepia", "contrast": "high", "providerColors": false, "translucency": "high", "motion": "reduced"});
         assert_eq!(
             AppearancePreferences::from_setting(&stored),
             AppearancePreferences {
                 mode: AppearanceMode::Dark,
                 contrast: Contrast::High,
+                provider_colors: false,
                 translucency: Translucency::High,
                 motion: MotionPreference::Reduced,
                 ..AppearancePreferences::default()

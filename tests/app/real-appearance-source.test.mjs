@@ -5,6 +5,7 @@ import { SettingsStore } from '../../apps/desktop/src/real-source/settings-store
 const saved = {
   mode: 'dark',
   colorTheme: 'warm',
+  providerColors: false,
   contrast: 'high',
   translucency: 'medium',
   motion: 'reduced',
@@ -41,6 +42,7 @@ test('a saved value from another version keeps the fields it can read and defaul
       snapshot(4, {
         ...saved,
         colorTheme: 'sepia',
+        providerColors: 'off',
         contrast: 'loud',
         translucency: 'mica',
         motion: 'slow',
@@ -54,6 +56,7 @@ test('a saved value from another version keeps the fields it can read and defaul
   assert.deepEqual(source.read().committed, {
     ...saved,
     colorTheme: 'neutral',
+    providerColors: true,
     contrast: 'standard',
     translucency: 'off',
     motion: 'full',

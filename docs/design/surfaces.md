@@ -109,7 +109,7 @@ Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberk
   when the answer concerns one Project.
 - Use the Session card composer for a multiline question.
   Enter asks or requests a draft. Shift+Enter starts a new line.
-- In the full Usage panel, use the full-color Antigravity mark, coral Claude, a
+- With Provider colors on, use the full-color Antigravity mark, coral Claude, a
   theme-contrasting OpenAI mark and the two-tone OpenCode mark. Stack
   daily bars by provider using Antigravity blue, Claude coral, foreground
   for Codex and gray for OpenCode. Show week shares by name and daily
@@ -536,7 +536,7 @@ expand the implementation scope above.
   Notifications has a master switch plus Work completes/Input is
   needed, disabled while the master is off. Provider rows show each instance's
   mark, command, readiness/version or missing/sign-in hint, and Check again.
-  OpenCode shows its own mark rather than a model maker's, monochrome like the
+  OpenCode shows its own mark rather than a model maker's, following Provider colors like the
   others (owner, 2026-12-06); its rows wait for the owner on
   [GEN-302](https://linear.app/gencberke/issue/GEN-302).
   The compact `settings:providers` and `settings:general` fixtures retired with
@@ -617,8 +617,8 @@ expand the implementation scope above.
   with a session count, an API estimate label (partial when reports or prices are incomplete), pricing coverage for mixed totals and an info tooltip saying it is an
   API-equivalent estimate, not a bill; a row per provider (series dot, mark, name and
   amount, with sessions and share below, or a note when no usage was reported); a stacked area chart per
-  provider over the period's hours or days in the chart inks (`--chart-1` …
-  `--chart-4`, steps of the text color); Totals (processed, input, cache reads and writes,
+  provider over the period's hours or days using the same provider colors or gray steps
+  as Dashboard; Totals (processed, input, cache reads and writes,
   output, estimated cache savings); Cost by type as a segmented bar; and a Breakdown
   by Model (rank, mark, model, a thin bar by share, cost or Unpriced, share,
   tokens) or by Day/Hour (hours or days with usage, newest first). Tokens is the
@@ -661,5 +661,5 @@ The parity pass records named exports, reference version and owner approval.
 
 Legacy source comments referring to the numbered answers in `orca-screens.md`
 point to the preserved [answer record](../archive/ui-design-answers-2026-11-13.md).
-The current rules are here and in the style guide; answer 20's monochrome
-model-maker marks supersede answer 2b's brand colors.
+The current rules are here and in the style guide; Appearance → Provider colors now controls
+the treatment of model-maker marks across all surfaces (GEN-372).

@@ -27,7 +27,7 @@ export function useDashboardModels(
         .map((instance) => ({
           id: instance.id,
           name: instance.name,
-          provider: { ...providerMark(instance.provider), branded: true },
+          provider: providerMark(instance.provider),
           models: instance.models.map((m) => ({
             id: m.id,
             label: m.label,

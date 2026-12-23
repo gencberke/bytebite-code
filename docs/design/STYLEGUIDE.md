@@ -25,7 +25,7 @@ Monochrome and quiet. Neutral grays carry the chrome; color is reserved for stat
 
 Two exceptions identify providers and the app itself.
 
-- Use the model maker's original mark (such as OpenAI or Claude), monochrome in the surrounding text color. [Dashboard](surfaces.md#dashboard) alone uses brand artwork in its model picker and Usage panel. Match the chart series to each provider across metrics.
+- Use the model maker's original mark (OpenCode uses its own). Appearance → Provider colors is on by default. Use the [Dashboard](surfaces.md#dashboard) brand artwork and matching series across the app. When off, marks inherit text color and provider series use distinct chart grays. Keep critical limit warnings visible in both modes.
 - The ocean scene's water light, `--ocean-water`, used by the scene alone: the text color in the neutral themes, blue in Cool and Midnight, green in Forest ([D-68](../decisions.md#d-68-the-ocean-scene-replaces-the-turn-sketch-behind-new-session)).
 
 The hammerhead is monochrome in the app and on its icon.

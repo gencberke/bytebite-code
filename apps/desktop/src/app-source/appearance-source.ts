@@ -19,6 +19,7 @@ export interface AppearanceSource {
 export const defaultAppearance: AppearancePreferences = {
   mode: 'system',
   colorTheme: 'neutral',
+  providerColors: true,
   contrast: 'standard',
   translucency: 'off',
   motion: 'full',
@@ -34,6 +35,7 @@ export const codeFontSizes = [12, 13, 14] as const
 const choices = {
   mode: ['system', 'light', 'dark'],
   colorTheme: ['neutral', 'warm', 'cool', 'midnight', 'forest', 'graphite'],
+  providerColors: [true, false],
   contrast: ['standard', 'high'],
   translucency: ['off', 'medium', 'high', 'max'],
   motion: ['system', 'full', 'reduced'],
@@ -53,6 +55,7 @@ export function appearanceFromSetting(value: unknown): AppearancePreferences {
   for (const key of [
     'mode',
     'colorTheme',
+    'providerColors',
     'contrast',
     'translucency',
     'motion',

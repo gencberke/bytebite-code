@@ -47,6 +47,7 @@ export function SettingsDemo({
   const [appearance, setAppearance] = useState<AppearanceSettingsValue>({
     theme: 'system',
     palette: 'neutral',
+    providerColors: true,
     contrast: 'standard',
     motion: 'system',
     translucency: 'off',

@@ -46,7 +46,7 @@ export const UsageGlance = memo(function UsageGlance({
           'Tightest limit · left'
         ) : closest ? (
           <span className="flex items-center gap-1.5">
-            <ProviderMark provider={{ ...closest.provider, branded: true }} />
+            <ProviderMark provider={closest.provider} />
             <span
               className={cn('tabular-nums', closest.left <= CRITICAL_LEFT ? 'text-destructive' : 'text-foreground')}
             >
@@ -64,7 +64,7 @@ export const UsageGlance = memo(function UsageGlance({
                 {!limits.length && <span className="col-span-full">No plan limits reported yet.</span>}
                 {limits.map(({ provider, label, left, stale }) => (
                   <span key={provider.name} className="flex min-w-0 items-center gap-2">
-                    <ProviderMark provider={{ ...provider, branded: true }} />
+                    <ProviderMark provider={provider} />
                     <span className="min-w-0 flex-1 truncate text-row @3xl:w-20 @3xl:flex-none text-foreground">
                       {provider.name}
                     </span>

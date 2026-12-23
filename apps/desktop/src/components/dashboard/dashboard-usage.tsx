@@ -1,6 +1,6 @@
 import { memo, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import type { ProviderMarkId, ProviderView } from '@/components/session-list/session-list-view'
+import { seriesInk } from '@/components/usage/provider-series'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/class-names'
@@ -16,15 +16,6 @@ import {
 } from '@/components/usage/usage-wording'
 import type { UsageMetric } from '@/components/usage/usage-page-view'
 import type { DashboardView } from './dashboard-view'
-
-const inks: Record<ProviderMarkId, string> = {
-  antigravity: 'bg-provider-antigravity',
-  claude: 'bg-provider-claude',
-  codex: 'bg-foreground',
-  opencode: 'bg-chart-3'
-}
-
-const seriesInk = ({ mark }: ProviderView) => (mark ? inks[mark] : 'bg-chart-4')
 
 export const DashboardUsage = memo(function DashboardUsage({
   usage: limits,
@@ -69,7 +60,7 @@ export const DashboardUsage = memo(function DashboardUsage({
             <div key={provider.name} className="contents">
               <span className="flex items-center gap-2 text-row text-foreground">
                 <span aria-hidden="true">
-                  <ProviderMark provider={{ ...provider, branded: true }} />
+                  <ProviderMark provider={provider} />
                 </span>
                 {provider.name}
               </span>
@@ -174,7 +165,7 @@ export const DashboardUsage = memo(function DashboardUsage({
                       : `${formatTokens(tokens)} tokens`
               return (
                 <span key={provider.name} className="inline-flex items-center gap-1.5">
-                  <span className={cn('size-2 rounded-xs', seriesInk(provider))} />
+                  <span className={cn('size-2 rounded-xs', seriesInk(provider).bar)} />
                   {provider.name} {amount}
                 </span>
               )
@@ -232,7 +223,7 @@ export const DashboardUsage = memo(function DashboardUsage({
                                 part !== undefined && part > 0 ? (
                                   <span
                                     key={provider.name}
-                                    className={seriesInk(provider)}
+                                    className={seriesInk(provider).bar}
                                     style={{ height: (100 * part) / value + '%' }}
                                   />
                                 ) : null

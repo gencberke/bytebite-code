@@ -2,10 +2,7 @@ import { cn } from '@/lib/class-names'
 import type { UsageBucketView, UsageMetric, UsageProviderSummaryView } from './usage-page-view'
 import { bucketLabel, formatMetric, formatTokens, formatUsdTick } from './usage-wording'
 
-/** Series inks by provider position: the first provider takes the text color, the next a lighter step. */
-const fillClass = ['fill-chart-1/20', 'fill-chart-3/25', 'fill-chart-2/20', 'fill-chart-4/30']
-const strokeClass = ['stroke-chart-1', 'stroke-chart-3', 'stroke-chart-2', 'stroke-chart-4']
-export const dotClass = ['bg-chart-1', 'bg-chart-3', 'bg-chart-2', 'bg-chart-4']
+import { seriesInk } from './provider-series'
 
 const WIDTH = 600
 const HEIGHT = 160
@@ -117,11 +114,11 @@ export function UsageChart({
             />
           ))}
           {bands.map(({ key, index, point, area, line }) => {
-            const stroke = strokeClass[index % strokeClass.length]
+            const { stroke, fill } = seriesInk(providers[index]!.provider)
             if (point) return <circle key={key} {...point} r={1} strokeWidth={2} className={stroke} fill="none" />
             return (
               <g key={key}>
-                <path d={area} className={fillClass[index % fillClass.length]} />
+                <path d={area} className={fill} />
                 <path
                   d={line}
                   fill="none"

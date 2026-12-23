@@ -44,7 +44,12 @@ export async function appearanceSettings(app) {
     await section.saveScreenshot(join(app.output, `${name}.png`))
   }
 
+  const colors = () => browser.$('button[aria-label="Provider colors"]')
   await openAppearance()
+  assert.equal(await colors().getAttribute('aria-checked'), 'true')
+  await colors().click()
+  await saved()
+  assert.equal(await browser.execute(() => document.documentElement.dataset.providerColors), 'off')
   await browser.$('button[aria-label="Motion, Full"]').waitForDisplayed()
   assert.equal(await browser.execute(() => document.documentElement.dataset.motion), 'full')
   // Settings opens over the app, which stays mounted behind it, so a change shows on both at once (D-59).
@@ -129,6 +134,12 @@ export async function appearanceSettings(app) {
   await browser.$('button[aria-label="Motion, Reduced"]').waitForDisplayed()
   assert.equal(await browser.execute(() => document.documentElement.dataset.motion), 'reduced')
 
+  assert.equal(await colors().getAttribute('aria-checked'), 'false')
+  assert.equal(await browser.execute(() => document.documentElement.dataset.providerColors), 'off')
+  await colors().click()
+  await saved()
+  assert.equal(await browser.execute(() => document.documentElement.hasAttribute('data-provider-colors')), false)
+
   for (const [label, theme] of [
     ['Light', 'light'],
     ['Dark', 'dark']
@@ -140,6 +151,7 @@ export async function appearanceSettings(app) {
         (await browser.execute(() => document.documentElement.classList.contains('dark'))) === (theme === 'dark'),
       `${theme} appearance applied`
     )
+    await browser.$('section[aria-label="Theme"]').saveScreenshot(join(app.output, `app-theme-${theme}.png`))
     await captureTransparency(`app-transparency-${theme}`)
   }
   await closeSettings()
@@ -154,6 +166,7 @@ export async function appearanceSettings(app) {
     )
     await browser.$('[data-fixture-root]').waitForExist({ timeout: 15000 })
     await chooseSetting(browser, 'Motion', 'Reduced')
+    await browser.$('section[aria-label="Theme"]').saveScreenshot(join(app.output, `fixture-theme-${theme}.png`))
     await captureTransparency(`fixture-transparency-${theme}`)
   }
   await browser.url(origin)

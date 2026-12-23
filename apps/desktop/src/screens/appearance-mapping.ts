@@ -6,6 +6,7 @@ export function appearanceSettingsValue(value: AppearancePreferences): Appearanc
   return {
     theme: value.mode,
     palette: value.colorTheme,
+    providerColors: value.providerColors,
     contrast: value.contrast,
     translucency: value.translucency,
     motion: value.motion,
@@ -20,6 +21,7 @@ export function appearanceFromSettings(value: AppearanceSettingsValue): Appearan
   return {
     mode: value.theme,
     colorTheme: value.palette,
+    providerColors: value.providerColors,
     contrast: value.contrast,
     translucency: value.translucency,
     motion: value.motion,

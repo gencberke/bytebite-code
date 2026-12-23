@@ -13,6 +13,7 @@
 /* Test code must not generate utilities in the application stylesheet. */
 @source not '../../tests';
 
+@custom-variant provider-mono (&:is([data-provider-colors='off'] *));
 @custom-variant dark (&:is(.dark *));
 @custom-variant can-hover (@media (hover: hover));
 
@@ -168,7 +169,7 @@
   --color-callout-important: var(--callout-important);
   --color-theme-accent: var(--text-link, var(--callout-note));
   --color-selection: var(--selection);
-  /* Dashboard uses the marks' own colors for the corresponding Usage series. */
+  /* Provider marks and their Usage series share the same inks. */
   --color-provider-antigravity: #3186ff;
   --color-provider-claude: #d97757;
   --color-chart-1: var(--chart-1);

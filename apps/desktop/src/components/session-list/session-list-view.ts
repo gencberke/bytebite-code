@@ -40,7 +40,6 @@ export type ProviderView = {
   /** Accessible name, e.g. "Claude Code". */
   name: string
   mark?: ProviderMarkId
-  branded?: boolean
 }
 
 export type BranchView = {

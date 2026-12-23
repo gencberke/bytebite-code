@@ -45,11 +45,12 @@ or enforce that restriction on arbitrary values.
 ## Defined keys
 
 - `appearance` ([GEN-47](https://linear.app/gencberke/issue/GEN-47)): the typed
-  `AppearancePreferences` value in `bytebite-code-contracts` (mode, color theme, sidebar,
-  conversation and composer transparency, amount, window material, motion). A missing key
-  or a field that does not decode uses its default (System, Neutral, all three off, Medium,
-  Frosted, Full motion), so a value from another version never blocks startup. The UI saves it
-  with `saveSetting` and applies mode, theme and motion to the page; the host reads it at
+  `AppearancePreferences` value in `bytebite-code-contracts` (mode, color theme, provider
+  colors, contrast, translucency, motion, font and text sizes). Missing or unreadable
+  fields use their defaults (System, Neutral, provider colors on, Standard contrast,
+  transparency off, Full motion, system font, 14 px UI and 12 px code), so a value from another
+  version never blocks startup. The UI saves the choices with `saveSetting` and applies
+  them to the page. The host reads the setting at
   startup, updates native light/dark when mode changes, and replaces the native
   material only when the transparency choice changes.
   On macOS, Off uses an opaque native window backing. Enabling a material makes

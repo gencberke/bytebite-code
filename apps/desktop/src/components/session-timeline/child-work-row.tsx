@@ -43,7 +43,7 @@ const lineClass = 'min-h-control-md'
 const STACKED_MARKS = 5
 
 /**
- * The leading subagent icon (GEN-308): the provider's monochrome harness mark (RobotIcon where
+ * The leading subagent icon (GEN-308): the provider's harness mark (RobotIcon where
  * there is none) with a small state badge at its bottom-right corner, cut out of the mark so it
  * reads on any surface. Completed is green; a child that stopped, ended unreported or was lost
  * has a neutral ring (owner, 2026-12-06).
