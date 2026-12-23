@@ -3,7 +3,8 @@
 use bytebite_code_provider::usage_history::{
     DatabaseUsage, UsageDatabaseSource, UsageRecord, UsageTokens,
 };
-use rusqlite::{Connection, OpenFlags};
+use bytebite_code_runtime::read_provider_database;
+use rusqlite::Connection;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -22,7 +23,9 @@ pub(super) fn source(installed: bool) -> Option<UsageDatabaseSource> {
     Some(UsageDatabaseSource {
         directory: directory.join("conversations"),
         file: None,
-        read: |path, _, _| read(path).map_err(|e| e.to_string()),
+        read: |path, _, _| {
+            read_provider_database(path, |db| read(db, path)).map_err(|e| e.to_string())
+        },
     })
 }
 
@@ -207,9 +210,7 @@ impl Requests {
     }
 }
 
-fn read(path: &Path) -> rusqlite::Result<DatabaseUsage> {
-    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    db.busy_timeout(std::time::Duration::ZERO)?;
+fn read(db: &Connection, path: &Path) -> rusqlite::Result<DatabaseUsage> {
     let tx = db.unchecked_transaction()?;
     let mut requests = Requests::default();
     for (sql, step) in [

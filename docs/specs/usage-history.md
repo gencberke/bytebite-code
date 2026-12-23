@@ -84,11 +84,17 @@ Limits tab are independent of these totals.
   once, excluding a copied fork prefix when its original and boundary
   survive. Keep input, cache reads and writes separate. Add reasoning to
   visible output once. Never add the cumulative Session counters.
+  Skip a failed or running request that reported no counts. A finished one
+  without counts is malformed.
 - Prefer a positive OpenCode message cost to list prices. Accept a reported
   zero as free only for `-free` models on the opencode and opencode-go
   gateways. Other zeroes and absent costs use known rates or stay unpriced.
   Show reported amounts separately and include them once in total cost,
   outside the estimate by token type.
+- Leave no file beside a provider database. Opening one read-only through its
+  log creates `-wal` and `-shm` files that macOS keeps, so read a database
+  with no log or journal as immutable. If it changed meanwhile, read it again
+  through the log.
 - Reuse unchanged database reads in memory by path, size and modification
   time of both database and WAL. OpenCode also keys by query window.
   Skip old files, forget removed files and show partial reads. This covers

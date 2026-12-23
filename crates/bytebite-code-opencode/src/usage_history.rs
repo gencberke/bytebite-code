@@ -3,9 +3,10 @@
 use bytebite_code_provider::usage_history::{
     DatabaseUsage, UsageDatabaseSource, UsageRecord, UsageTokens,
 };
-use rusqlite::{Connection, OpenFlags};
+use bytebite_code_runtime::read_provider_database;
+use rusqlite::Connection;
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub(super) fn source(installed: bool) -> Option<UsageDatabaseSource> {
     let directory = std::env::var_os("OPENCODE_DATA_DIR")
@@ -24,19 +25,21 @@ pub(super) fn source(installed: bool) -> Option<UsageDatabaseSource> {
     Some(UsageDatabaseSource {
         directory,
         file: Some("opencode.db"),
-        read: |path, since, until| read(path, since, until).map_err(|e| e.to_string()),
+        read: |path, since, until| {
+            read_provider_database(path, |db| read(db, since, until)).map_err(|e| e.to_string())
+        },
     })
 }
 
-fn read(path: &Path, since: i64, until: i64) -> rusqlite::Result<DatabaseUsage> {
-    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    db.busy_timeout(std::time::Duration::ZERO)?;
+fn read(db: &Connection, since: i64, until: i64) -> rusqlite::Result<DatabaseUsage> {
     // A copied prefix can have fresh message ids. Only suppress a copy when
     // both the original sequence and the fork boundary still exist.
     let mut query = db.prepare(
         "SELECT m.id, m.session_id, m.time_created,
           CASE WHEN json_valid(m.data) THEN json_extract(m.data,
-            '$.model.id', '$.model.providerID', '$.tokens', '$.cost', '$.model.modelID', '$.modelID', '$.providerID') END
+            '$.model.id', '$.model.providerID', '$.tokens', '$.cost', '$.model.modelID', '$.modelID', '$.providerID') END,
+          CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.tokens') IS NULL AND
+            (json_extract(m.data, '$.error') IS NOT NULL OR json_extract(m.data, '$.time.completed') IS NULL) ELSE 0 END
          FROM session_message m
          WHERE m.time_created >= ?1 AND m.time_created < ?2
            AND m.type IN ('assistant','compaction')
@@ -52,6 +55,10 @@ fn read(path: &Path, since: i64, until: i64) -> rusqlite::Result<DatabaseUsage> 
     let mut rows = query.query([since, until])?;
     let mut usage = DatabaseUsage::default();
     while let Some(row) = rows.next()? {
+        // A request that failed or is still running has reported no usage yet.
+        if row.get(4)? {
+            continue;
+        }
         let metadata = row
             .get::<_, Option<String>>(3)?
             .and_then(|s| serde_json::from_str::<Value>(&s).ok());
@@ -138,9 +145,26 @@ mod tests {
         INSERT INTO session_message VALUES ('a','main',1,'assistant',10,NULL),('b','fork',1,'assistant',10,NULL),
         ('c','fork',2,'assistant',12,NULL),('d','main',2,'user',12,NULL),('e','main',3,'assistant',13,NULL);
         UPDATE session_message SET data='{"model":{"id":"test"},"tokens":{"input":10,"output":2}}';"#).unwrap();
-        let report = read(&path, 10, 13).unwrap();
+        let report = read(&db, 10, 13).unwrap();
         assert_eq!(report.records.len(), 2);
         assert_eq!(report.records[1].session_id, "fork");
         assert_eq!(report.malformed, 0);
+    }
+
+    #[test]
+    fn only_a_finished_request_without_counts_is_malformed() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(r#"CREATE TABLE session_v2(id TEXT, fork_session_id TEXT, fork_boundary TEXT, time_created INTEGER);
+        CREATE TABLE session_message(id TEXT,session_id TEXT,seq INTEGER,type TEXT,time_created INTEGER,data TEXT);
+        INSERT INTO session_message VALUES
+        ('failed','s',1,'assistant',10,'{"model":{"id":"m"},"error":{"type":"x"},"time":{"completed":11}}'),
+        ('running','s',2,'assistant',10,'{"model":{"id":"m"},"time":{"created":10}}'),
+        ('changed','s',3,'assistant',10,'{"model":{"id":"m"},"time":{"completed":11}}'),
+        ('broken','s',4,'assistant',10,'{'),
+        ('empty','s',6,'assistant',10,NULL),
+        ('billed','s',5,'assistant',10,'{"model":{"id":"m"},"error":{"type":"x"},"tokens":{"input":1,"output":2}}');"#).unwrap();
+        let report = read(&db, 0, 20).unwrap();
+        assert_eq!(report.records.len(), 1);
+        assert_eq!(report.malformed, 3);
     }
 }

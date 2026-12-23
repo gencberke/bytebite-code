@@ -10,6 +10,7 @@ mod node_script;
 mod probe;
 mod process_policy;
 pub mod process_usage;
+mod provider_database;
 pub mod provider_installation;
 mod shell_path;
 mod sign_in;
@@ -28,6 +29,7 @@ pub use probe::{
     probe_bounded, usage_probe,
 };
 pub use process_policy::{ExitGrace, ProcessPolicy};
+pub use provider_database::read_provider_database;
 pub use shell_path::{prepare_provider_path, provider_path};
 pub use sign_in::{SIGN_IN_LIMIT, sign_in, sign_in_url};
 

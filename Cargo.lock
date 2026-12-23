@@ -709,6 +709,7 @@ dependencies = [
  "bytebite-code-owned-process",
  "bytebite-code-provider",
  "libc",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
