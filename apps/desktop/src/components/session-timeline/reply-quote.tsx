@@ -5,7 +5,7 @@ import { Popover, PopoverAnchor } from '@/components/ui/popover'
 import { Button } from '@/components/ui/button'
 import { FollowupIcon } from '@/components/ui/icons'
 
-type Passage = { text: string; host: Element; top: number; left: number }
+type Passage = { text: string; host: Element; range: Range; top: number; left: number }
 
 /** One selection listener for the open Session. Never quote across messages or from a dialog. */
 function selectedPassage(): Passage | undefined {
@@ -23,7 +23,8 @@ function selectedPassage(): Passage | undefined {
   return {
     text,
     host,
-    left: Math.max(8, Math.min(innerWidth - 104, rect.left)),
+    range: range.cloneRange(),
+    left: Math.max(8, Math.min(innerWidth - 128, rect.left)),
     top: Math.max(8, Math.min(innerHeight - 40, rect.top < 44 ? rect.bottom + 4 : rect.top - 36))
   }
 }
@@ -91,6 +92,12 @@ export function ReplyQuote({ save }: { save(entry: QuoteView): boolean }) {
       window.removeEventListener('resize', clear)
     }
   }, [passage, editing])
+  // The editor takes the selection with the focus; the passage stays marked while it is open.
+  useEffect(() => {
+    if (!passage || !editing || typeof Highlight === 'undefined') return
+    CSS.highlights.set('quoted-passage', new Highlight(passage.range))
+    return () => void CSS.highlights.delete('quoted-passage')
+  }, [passage, editing])
   if (!passage) return null
   const position = { left: passage.left, top: passage.top }
   const close = () => {
@@ -123,7 +130,7 @@ export function ReplyQuote({ save }: { save(entry: QuoteView): boolean }) {
           document.getSelection()?.removeAllRanges()
         }}
       >
-        <FollowupIcon /> Quote
+        <FollowupIcon /> Ask in chat
       </Button>
     ),
     document.body

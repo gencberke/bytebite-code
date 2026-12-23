@@ -24,6 +24,7 @@ import { SessionReferences, useSessionReferences } from './session-reference'
 import { fileMention, fileTokenAt, useFileMentions } from './file-mentions'
 import { filterSlashItems, optionId, ComposerMenu, slashHintId } from './slash-menu'
 import { useCompactRow } from './use-compact-row'
+import { useFittedHeight } from './use-fitted-height'
 import { useModifierHeld } from './use-modifier-held'
 
 type ComposerProps = {
@@ -299,33 +300,16 @@ export function Composer({
     setActiveId(undefined)
   }
 
-  // Grow with the text up to the max height, then scroll. Measured in JS because
-  // `field-sizing: content` is not available in every WebKit that Tauri may use.
+  useFittedHeight(textarea, draft)
   useLayoutEffect(() => {
     const element = textarea.current
-    if (!element) return
-    fitDraft(element)
     const at = nextCaret.current
-    if (at === undefined) return
+    if (!element || at === undefined) return
     nextCaret.current = undefined
     if (typeof at === 'number') element.setSelectionRange(at, at)
     else element.setSelectionRange(at.start, at.end, at.direction)
     setCaret({ draft: element.value, at: element.selectionStart })
   }, [draft])
-
-  // A panel can change wrapping without changing the draft.
-  useLayoutEffect(() => {
-    const element = textarea.current
-    if (!element || typeof ResizeObserver === 'undefined') return
-    let width = element.clientWidth
-    const observer = new ResizeObserver(() => {
-      if (width === element.clientWidth) return
-      width = element.clientWidth
-      fitDraft(element)
-    })
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [])
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return
@@ -656,12 +640,6 @@ export function Composer({
 
 /** The Retry row's place among the menu's options. */
 const retryOption = 'slash-menu:retry'
-
-// An empty draft keeps one line: WebKit counts a wrapping placeholder in the scroll height.
-function fitDraft(element: HTMLTextAreaElement) {
-  element.style.height = 'auto'
-  if (element.value) element.style.height = `${element.scrollHeight}px`
-}
 
 /**
  * The `/query` the caret ends, when its slash starts the draft or follows whitespace. Names may

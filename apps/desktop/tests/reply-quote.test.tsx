@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
 
-test('Quote follows the passage across file links and reply padding and stays on screen', async () => {
+test('Ask in chat follows the passage across file links and reply padding and stays on screen', async () => {
   const { window } = new JSDOM(
     `
     <main></main>
@@ -43,6 +43,7 @@ test('Quote follows the passage across file links and reply padding and stays on
   const React = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { ReplyQuote } = await import('../src/components/session-timeline/reply-quote')
+  const { TooltipProvider } = await import('../src/components/ui/tooltip')
   const root = createRoot(document.querySelector('main')!)
   const quotes: { quote: string; comment: string }[] = []
   const article = document.querySelector('article')!
@@ -57,12 +58,14 @@ test('Quote follows the passage across file links and reply padding and stays on
   try {
     await React.act(async () =>
       root.render(
-        <ReplyQuote
-          save={(entry) => {
-            quotes.push(entry)
-            return true
-          }}
-        />
+        <TooltipProvider>
+          <ReplyQuote
+            save={(entry) => {
+              quotes.push(entry)
+              return true
+            }}
+          />
+        </TooltipProvider>
       )
     )
     await release(link)
@@ -90,6 +93,17 @@ test('Quote follows the passage across file links and reply padding and stays on
         )
       })
       assert.ok(editor.isConnected)
+      assert.equal(document.activeElement, editor)
+      const enter = (init: KeyboardEventInit = {}) =>
+        React.act(async () => {
+          editor.dispatchEvent(
+            new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init })
+          )
+        })
+      const before = quotes.length
+      // The Enter that opened the editor, an input method's Enter and a new line are not submissions.
+      for (const init of [{ repeat: true }, { isComposing: true }, { shiftKey: true }]) await enter(init)
+      assert.equal(quotes.length, before)
       if (target === link) {
         await React.act(async () => {
           Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!.call(
@@ -99,8 +113,11 @@ test('Quote follows the passage across file links and reply padding and stays on
           editor.dispatchEvent(new window.Event('input', { bubbles: true }))
         })
       }
-      const add = [...document.querySelectorAll('button')].find((item) => item.textContent === 'Add to draft')!
-      await React.act(async () => add.click())
+      if (target === link) await enter()
+      else {
+        const add = document.querySelector<HTMLButtonElement>('button[aria-label="Add to draft"]')!
+        await React.act(async () => add.click())
+      }
       await React.act(async () => {
         await new Promise((resolve) => window.setTimeout(resolve, 0))
       })
@@ -114,7 +131,6 @@ test('Quote follows the passage across file links and reply padding and stays on
     await release(article)
     assert.equal(quote(), null)
     const { ReviewCommentPills } = await import('../src/components/composer/review-comment-pills')
-    const { TooltipProvider } = await import('../src/components/ui/tooltip')
     const entry = { quote: 'long passage '.repeat(100), comment: '' }
     const pills = (editQuote?: () => boolean) =>
       React.act(async () =>

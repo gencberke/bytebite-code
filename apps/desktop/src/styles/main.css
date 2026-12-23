@@ -1498,6 +1498,11 @@ body:has([data-dragging-tab]) [data-slot='tooltip-content']:has([data-slot='sess
   }
 }
 
+/* The passage being asked about, once its editor has taken the selection. */
+::highlight(quoted-passage) {
+  background-color: var(--selection);
+}
+
 ::highlight(session-match) {
   background-color: var(--foreground);
   color: var(--background);
