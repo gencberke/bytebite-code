@@ -40,7 +40,11 @@ export function useSidebarCollapsed() {
   return usePreference<boolean>('collapsed', false)
 }
 
-export function usePanelWidth(field: 'sidebar' | 'workspace', bounds: Width, remember: boolean) {
+export function usePanelWidth(
+  field: 'sidebar' | 'workspace' | 'dashboard.overview' | 'dashboard.reading',
+  bounds: Width,
+  remember: boolean
+) {
   const [saved, save] = usePreference(field, bounds.initial, bounds, remember)
   const [preview, setPreview] = useState<number>()
   return [

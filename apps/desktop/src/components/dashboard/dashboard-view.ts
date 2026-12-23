@@ -6,8 +6,8 @@ import type { UsageView } from '@/components/usage/usage-limits-view'
 import type { UsageHistoryView } from '@/components/usage/usage-page-view'
 
 export const layoutOptions = {
-  overview: { label: 'Overview', help: 'Chat beside what waits for you, recent projects and usage.' },
-  reading: { label: 'Reading & chat', help: 'Read one project’s full recap beside the chat.' }
+  overview: { label: 'Overview', help: 'Chat beside recent projects, sessions and usage.' },
+  reading: { label: 'Reading & chat', help: 'Read a project’s full recap above sessions and usage while you chat.' }
 }
 
 export const filters = ['All', 'Needs you', 'To review', 'Working', 'Done'] as const
@@ -28,6 +28,8 @@ export type DashboardCard = {
   sessionId: string
   title: string
   stale: boolean
+  hasRecap: boolean
+  sessions: DashboardRow[]
 }
 export type DashboardView = DashboardDisplay & {
   date: string

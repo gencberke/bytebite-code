@@ -41,7 +41,9 @@ const cards = names.map((name, i) => ({
   text: descriptions[i]!,
   sessionId: name,
   title: titles[i]!,
-  stale: false
+  hasRecap: true,
+  stale: false,
+  sessions: []
 }))
 export const sampleDashboard: DashboardView = {
   layout: 'overview',
@@ -130,6 +132,7 @@ const directionCards = recaps.map(({ project, text, title, time }) => ({
   text,
   time,
   title,
+  hasRecap: true,
   stale: false
 }))
 const rows: DashboardRow[] = [
@@ -203,7 +206,7 @@ const total = sum(buckets.map((b) => b.tokens))
 
 export const directionSample: DashboardView = {
   ...sampleDashboard,
-  cards: directionCards,
+  cards: directionCards.map((card) => ({ ...card, sessions: rows.filter((row) => row.project === card.id) })),
   rows,
   usage: {
     providers: week.map(({ name, mark, limits }) => ({

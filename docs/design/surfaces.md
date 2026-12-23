@@ -93,19 +93,29 @@ Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberk
   the conversation takes the height above it and scrolls in its own area.
   Settings → Dashboard shows the two layout diagrams with a description.
   Both share one chat and draft.
-- Overview, the default, puts a column beside the chat. It holds Waiting for
-  you (Sessions with their reason), one line per Project and Usage. Clicking
-  a Project opens its recap inside the conversation and points the next
-  question at it. A chip in the composer names the Project and removes it.
-- Reading & chat puts the full recap beside the chat with Usage below it.
-  Project chips in the header switch the recap.
-- Stack the panel above the chat on narrow windows. Its content scrolls
-  while Usage stays in view, without bars or the week's estimate.
+- Before the first question, Overview shows Recent work for the last
+  seven days. Each Project has a recap excerpt or a labeled latest Session
+  preview, plus a link to a Session needing attention or its latest Session.
+  The right column lists Projects with Session counts and waiting and
+  working counts where applicable. Either Project entry opens the full
+  recap in the conversation and points the next question at it. A chip in
+  the composer names the Project and removes it.
+- Reading & chat puts the full recap on the left. Before the first
+  question, show that Project's latest Sessions in the conversation area.
+  Project chips in the header switch both.
+- Both columns have three independently scrolling sections. Projects or
+  the reader sits above Sessions, with Usage at the foot. Resize the inner
+  edge by dragging or with the arrow keys. Remember each layout's width.
+  In narrow windows put Projects or the reader and Sessions side by side
+  above Usage, all above chat. Omit the bars and week's estimate there.
 - Keep Usage in view in both layouts: each provider's tightest limit and the
   week's estimate. The heading folds it to the tightest limit of all, such as
   Codex 42% left. The readings open the full panel. Remember the fold.
-- The Sessions button in the header opens the filtered list: All, newest
-  first, then Needs you, To review, Working and Done with counts.
+- Sessions shows All by default. Group Needs you and To review under
+  Waiting for you when present. Follow with the remaining Sessions by
+  latest activity, without duplicates. The filter beside Sessions offers
+  All, Needs you, To review, Working and Done with counts. Offer a local
+  search across Project names, Session titles and previews.
 - Under a reply, offer Save to notes. Add Open session and Message session
   when the answer concerns one Project.
 - Use the Session card composer for a multiline question.
@@ -120,7 +130,9 @@ Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberk
 - Projects cover the last seven days of activity. Older Projects remain
   available by asking for them by name.
 - Show suggested questions above the empty composer. Keep one
-  conversation. Clear chat resets it and leaves the recaps and notes intact.
+  conversation. When only a recap is open, Overview returns to Recent work
+  and keeps the unsent question. Once there are replies, Clear chat resets
+  the conversation and question and leaves recaps, notes and Sessions intact.
   Offer a brief undo. Notes shows its count, supports adding and deleting notes
   and can save a reply. Show which notes informed an answer.
 - Use the composer model picker beside @ Session and Notes. Browse ready

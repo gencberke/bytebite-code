@@ -19,15 +19,28 @@ overview does not mark every Session read.
 - Overview lists Projects with activity in the last seven days. The latest
   Session preview is available before generation. Refresh sends a batch of
   changed Projects or, when caught up, regenerates recent work. The same
-  response supplies suggested questions. Starter questions are local.
+  response supplies suggested questions. Ask for two to four sentences per
+  Project where evidence allows, covering concrete changes and results,
+  then any blockers, decisions or supported next steps. Existing recaps
+  remain until refreshed. Starter questions are local.
 - Settings → Dashboard offers two [layouts](../decisions.md#d-94-use-two-chat-first-dashboard-layouts).
-  Overview is the default and shows waiting Sessions, Projects and Usage
-  beside the conversation. Reading & chat shows one Project's full recap
-  there. A saved Balanced or Priorities choice opens Overview.
+  Overview shows recent Projects on the right by default. Reading & chat
+  shows one Project's full recap on the left. Both show Sessions underneath
+  and Usage at the foot. Each section scrolls independently. Drag the inner
+  edge or use its arrow keys to resize. The window remembers each width
+  separately and temporarily limits it to keep chat usable. A saved Balanced
+  or Priorities choice opens Overview.
+- Before asking, Overview shows Recent work. For a stale or missing recap
+  show the latest Session preview. The full reader identifies an older recap.
+  Each Project links to its first Needs you Session, then To review if none
+  needs input, otherwise its latest Session. Reading & chat instead shows the
+  selected Project's five latest Sessions with previews. Browsing these views
+  does not request generation or mark Sessions read.
 - In Overview, selecting a Project opens its recap in the conversation.
   Selecting another before asking replaces that recap. Once a question
   follows it, the recap stays in the transcript. Selecting the Project again
-  or removing its chip returns to cross-project questions.
+  or removing its chip returns to cross-project questions. Before the first
+  answer, Overview replaces Clear chat and returns without losing the question.
 - Remember the layout and whether Usage is folded per store. Remember the
   selected Project only for Reading & chat. Switching layouts preserves the
   question, notes editor, target, draft and chat without generating a reply.
@@ -50,13 +63,22 @@ overview does not mark every Session read.
   continues until Clear chat or reload. To restart it safely, include the
   newest confirmed exchanges with that model that fit the 96 Ki UTF-16
   input budget. Limit each excerpt to 800 question and 1,200 answer units.
-  The conversation lasts through navigation until Clear chat or reload. Saved notes go with recaps and questions. Show the notes
+  The conversation lasts through navigation until Clear chat or reload.
+  Clear chat drops the conversation history, opened recaps and unsent
+  question. Overview returns to all Projects. Reading & chat keeps the
+  selected Project. Undo restores the exchanges and opened recaps, but
+  does not restore unsent question text. Saved notes go with recaps and questions. Show the notes
   the model identifies as relevant. Keep notes, preferences and recap
   results locally per store across launches. Offer ten seconds to undo
   clearing the conversation or deleting a note.
 - Sessions use the [sidebar states](activity-view.md). Unread completed
   work goes to To review, read completions to Done and active or background
-  work to Working. Other states go to Needs you. Usage reads the existing
+  work to Working. Other states go to Needs you. All shows Waiting for you
+  first (Needs you, then To review), followed by Working and Done together
+  in order of latest activity. Each Session occurs once. The filter can
+  select any one state group. Local search matches Project names, Session
+  titles and previews within the chosen filter. Escape closes search.
+  Usage reads the existing
   [plan limits](usage-limits.md) and [history](usage-history.md). Estimated
   API cost uses list prices and identified provider amounts and can be incomplete. The chart divides each
   day by provider for the selected metric. The legend gives shares of the

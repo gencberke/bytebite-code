@@ -34,9 +34,10 @@ export function DashboardScreen({
   const sidebar = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
   const tasks = controller.source.backgroundTasks
   const background = useSyncExternalStore(tasks?.subscribe ?? subscribeToNothing, () => tasks?.backgroundTaskSessions())
-  const { rows, projects } = useMemo(() => {
+  const { rows, projects, byProject } = useMemo(() => {
     const names = new Map(sidebar.projects.map((p) => [p.id, p.name]))
     const groups = new Map<string, SummaryInput>()
+    const byProject = new Map<string, DashboardRow[]>()
     const rows = listedSessions(sidebar.sessions)
       .filter((s) => !s.archive)
       .sort((a, b) => b.lastActivityAtMs - a.lastActivityAtMs)
@@ -63,7 +64,7 @@ export function DashboardScreen({
             })
           groups.set(s.projectId, entry)
         }
-        return {
+        const item: DashboardRow = {
           id: s.id,
           title: s.title,
           time: activityTimeLabel(row.lastActivityAtMs, minute),
@@ -72,8 +73,14 @@ export function DashboardScreen({
           state: row.state,
           group
         }
+        if (s.projectId) {
+          const list = byProject.get(s.projectId)
+          if (list) list.push(item)
+          else byProject.set(s.projectId, [item])
+        }
+        return item
       })
-    return { rows, projects: [...groups.values()] }
+    return { rows, projects: [...groups.values()], byProject }
   }, [sidebar.sessions, sidebar.projects, background, minute])
   const recentCount = projects.findIndex((p) => p.sessions[0]!.time < now - 7 * 86400000)
   const recent = useMemo(() => (recentCount < 0 ? projects : projects.slice(0, recentCount)), [projects, recentCount])
@@ -93,10 +100,12 @@ export function DashboardScreen({
           text: cached?.text ?? (first.preview || first.status),
           sessionId: first.id,
           title: first.title,
+          sessions: byProject.get(p.projectId) ?? [],
+          hasRecap: !!cached,
           stale: cached?.revision !== revision(p)
         }
       }),
-    [recent, state.recaps, minute]
+    [recent, state.recaps, byProject, minute]
   )
   const history = useMemo(() => state.history && usageHistoryView(state.history), [state.history])
   const turns = useMemo(() => state.turns.map((turn) => ({ ...turn, time: messageTime(turn.atMs) })), [state.turns])
@@ -115,6 +124,7 @@ export function DashboardScreen({
   }
   return (
     <Dashboard
+      rememberLayout
       view={view}
       actions={{
         open,

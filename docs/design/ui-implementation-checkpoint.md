@@ -580,7 +580,10 @@ connected composite is `dashboard/dashboard`. Its states cover
 [recap in the conversation](../images/dashboard-recap.png) with Usage folded,
 a pending answer, [Reading & chat](../images/dashboard-reading.png), an empty
 week and both narrow layouts. The images show the fixtures with sample data.
-The earlier drafts are retired.
+The earlier drafts are retired. The December 24 revision of these states
+with Recent work, Project activity, a resizable column, separate scroll
+areas and searchable Sessions is provisional. The linked images preserve
+the December 23 layouts.
 
 Compare the overview, conversation, recap and reader in the native `dashboard`
 case, with the Sessions list, folded and full Usage, Settings and the narrow

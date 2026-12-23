@@ -14,13 +14,16 @@ function LayoutPreview({ layout }: { layout: DashboardLayout }) {
         <>
           <span className="col-span-4 row-span-3 bg-current/25" />
           <span className="col-span-2 row-span-2 bg-current/25" />
-          <span className="col-span-2 row-span-2 bg-current/25" />
+          <span className="col-span-2 bg-current/25" />
           <span className="col-span-4 bg-current/60" />
+          <span className="col-span-2 bg-current/25" />
         </>
       ) : (
         <>
-          <span className="col-span-3 row-span-4 bg-current/25" />
+          <span className="col-span-3 row-span-2 bg-current/25" />
           <span className="col-span-3 row-span-3 bg-current/25" />
+          <span className="col-span-3 bg-current/25" />
+          <span className="col-span-3 bg-current/25" />
           <span className="col-span-3 bg-current/60" />
         </>
       )}

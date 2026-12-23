@@ -3,6 +3,7 @@ import { CardComposer } from '@/components/composer/card-composer'
 import { ProjectIcon } from '@/components/session-list/project-icon'
 import { AssistantMessage } from '@/components/session-timeline/assistant-message'
 import { UserMessage } from '@/components/session-timeline/user-message'
+import { DashboardBriefing } from './dashboard-briefing'
 import { DashboardModelPicker } from './dashboard-model-picker'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
@@ -60,7 +61,9 @@ export function DashboardChat({ view, actions, project }: Props) {
         >
           <h2 className="flex items-center gap-2 text-label">
             <ProjectIcon className="text-muted-foreground" /> <span className="truncate">{card.name}</span>
-            <span className="text-xs font-normal text-muted-foreground">{card.time}</span>
+            <span className="text-xs font-normal text-muted-foreground">
+              {card.stale ? (card.hasRecap ? 'Earlier recap · New activity' : 'Latest session preview') : card.time}
+            </span>
           </h2>
           <p className="text-reading break-words whitespace-pre-wrap text-chat-foreground">{card.text}</p>
           <RowButton className="text-row text-muted-foreground" onClick={() => actions.open(card.sessionId)}>
@@ -123,12 +126,11 @@ export function DashboardChat({ view, actions, project }: Props) {
           </div>
         </div>
       ) : (
-        <div className="flex-1" />
+        <DashboardBriefing cards={view.cards} reading={reading ? project : undefined} actions={actions} />
       )}
       <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-3 px-3 pb-3">
         {note === undefined && !last && view.asking === undefined && !view.target && (
           <div className="flex flex-col gap-4 px-1">
-            {reading && project && <h2 className="text-title break-words">Ask about {project.name}</h2>}
             <div className="flex flex-wrap gap-2" aria-label="Suggested questions">
               {suggestions.map((q, i) => (
                 <Button

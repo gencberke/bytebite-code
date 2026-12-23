@@ -1028,14 +1028,20 @@ export async function runUiParityCapture({ service, binary, run, only }) {
                 ['dashboard/dashboard', 'overview'],
                 ['dashboard/dashboard', 'conversation'],
                 ['dashboard/dashboard', 'recap'],
-                ['dashboard/dashboard', 'readingConversation']
+                ['dashboard/dashboard', 'reading'],
+                ['dashboard/dashboard', 'readingConversation'],
+                ['dashboard/dashboard', 'narrow'],
+                ['dashboard/dashboard', 'narrowReading']
               ],
               pairs: [
                 ...[
                   ['overview', 'overview'],
                   ['conversation', 'conversation'],
                   ['recap', 'recap'],
-                  ['reading', 'readingConversation']
+                  ['project-activity', 'reading'],
+                  ['reading', 'readingConversation'],
+                  ['narrow-chat', 'narrow'],
+                  ['narrow-reading', 'narrowReading']
                 ].map(([id, state]) => ({
                   id: 'dashboard-' + id,
                   design: [shotName('dashboard/dashboard', state), 'dashboard'],
@@ -1621,9 +1627,25 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           await app.newSession()
           await ready(app)
         }
+        await openMenu(app, `[data-session-row-id="${target}"] button[aria-label^="Session actions: "]`)
+        await browser.$('[role="menuitem"]*=Mark as unread').click()
+        await browser.$('[role="menu"]').waitForExist({ reverse: true })
+        // The row menu returns focus to its trigger, which consumes keyboard events.
+        await message(app).click()
         await browser.keys([process.platform === 'darwin' ? 'Meta' : 'Control', 'd'])
         await browser.$('[data-slot="dashboard"]').waitForDisplayed()
+        const waiting = () => browser.$('section[aria-label="Sessions"] section[aria-label="Waiting for you"]')
+        await waiting().waitForDisplayed()
+        assert.match(await waiting().getText(), /Review portfolio/)
+        // Match dashboard.fixture.tsx inside the shell, excluding the sidebar and title bar.
+        const frame = (await measure(browser, { dashboard: regions.dashboard })).dashboard
+        const dashboardSize = (width) =>
+          viewport(browser, VIEWPORT.width - frame.width + width, VIEWPORT.height - frame.height + 800)
+        await dashboardSize(1014)
         assert.equal((await calls()).length, 0)
+        const recentWork = () => browser.$('[aria-label="Recent work"]')
+        await recentWork().waitForDisplayed()
+        assert.match(await recentWork().getText(), /Latest session/)
         const picker = () => browser.$('[data-slot="dashboard"] [data-model-picker]')
         await picker().waitForDisplayed()
         await picker().click()
@@ -1669,11 +1691,21 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         const projectRow = (name) =>
           browser.$('aside[aria-label="Overview"] section[aria-label="Projects"]').$('button*=' + name)
         const recap = () => browser.$('[aria-label="Recap for portfolio"]')
+        assert.match(await recentWork().getText(), /The project index now groups/)
+        await recentWork().$('button[aria-label="View recap for portfolio"]').click()
+        await recap().waitForDisplayed()
+        assert.equal(await browser.$('button=Clear chat').isExisting(), false)
+        await browser.$('button=Overview').click()
+        await recentWork().waitForDisplayed()
+        assert.equal(await input().getValue(), 'Keep this question')
         await projectRow('portfolio').click()
         await recap().waitForDisplayed()
         assert.match(await recap().getText(), /The final accessibility review is still pending\./)
         assert.equal(await input().getValue(), 'Keep this question')
+        const usageHeading = () => browser.$('aside section[aria-label="Usage"] button[aria-expanded]')
+        await usageHeading().click()
         await shot(app, 'dashboard-recap')
+        await usageHeading().click()
         await projectRow('thesis-notes').click()
         await recap().waitForExist({ reverse: true })
         await browser.$('button[aria-label="Stop asking about thesis-notes"]').click()
@@ -1698,17 +1730,68 @@ export async function runUiParityCapture({ service, binary, run, only }) {
             message
           )
         await fits('the page holds still with the composer at its foot')
-        await browser.$('[data-slot="dashboard"] button[aria-label="Sessions"]').click()
-        const sessions = browser.$('section[aria-label="Sessions"]')
-        await sessions.waitForDisplayed()
-        await sessions.$('button*=Working').click()
-        assert.match(await sessions.getText(), /No sessions here/)
-        await sessions.$('button*=All').click()
-        assert.match(await sessions.getText(), /Review portfolio/)
-        await shot(app, 'dashboard-sessions', { keepFocus: true })
+        const sessions = () => browser.$('section[aria-label="Sessions"]')
+        const resize = async (arrow) => {
+          const handle = browser.$('[role="separator"][aria-label="Resize Dashboard panel"]')
+          await handle.waitForDisplayed()
+          const width = () => browser.execute(() => document.querySelector('[data-slot="dashboard"] aside').clientWidth)
+          const before = await width()
+          await handle.execute((el) => el.focus())
+          await browser.keys(arrow)
+          await until(async () => (await width()) > before, 'the panel widens towards the chat')
+          await fits('resizing keeps the composer in the window')
+          return width()
+        }
+        const checkScroll = async () => {
+          assert.ok(
+            await browser.execute(() => {
+              const column = document.querySelector('[data-slot="dashboard"] aside')
+              const list = column.querySelector('[aria-label="Session list"]')
+              const projects = column.querySelector('section[aria-label="Projects"], article').parentElement
+              const usage = column.querySelector('section[aria-label="Usage"]')
+              const top = usage.getBoundingClientRect().top
+              list.scrollTop = projects.scrollTop = 0
+              list.scrollTop = list.scrollHeight
+              if (!list.scrollTop || projects.scrollTop) return false
+              const end = list.scrollTop
+              projects.scrollTop = projects.scrollHeight
+              const independent =
+                projects.scrollTop > 0 && list.scrollTop === end && usage.getBoundingClientRect().top === top
+              list.scrollTop = projects.scrollTop = 0
+              return independent
+            }),
+            'projects or reader and sessions scroll independently above Usage'
+          )
+        }
+        const filter = async (label) => {
+          const trigger = sessions().$('button[aria-label^="Filter sessions,"]')
+          await trigger.execute((el) => el.focus())
+          await browser.keys('Enter')
+          const item = browser.$('[role="menuitemradio"]*=' + label)
+          await item.waitForDisplayed()
+          await item.click()
+          await until(
+            async () => (await trigger.getAttribute('aria-label')).startsWith('Filter sessions, ' + label),
+            'filter ' + label
+          )
+        }
+        await sessions().waitForDisplayed()
+        await checkScroll()
+        const overviewWidth = await resize('ArrowLeft')
+        await filter('Working')
+        assert.match(await sessions().getText(), /No sessions here/)
+        await filter('All')
+        assert.match(await sessions().getText(), /Review portfolio/)
+        assert.equal((await sessions().$$('[aria-label="Session list"] button')).length, 12)
+        await sessions().$('button[aria-label="Search sessions"]').click()
+        const sessionSearch = browser.$('input[aria-label="Search dashboard sessions"]')
+        await sessionSearch.setValue('LEDGER-API')
+        assert.equal((await sessions().$$('[aria-label="Session list"] button')).length, 1)
+        assert.match(await sessions().getText(), /Review ledger-api/)
         await browser.keys('Escape')
-        await sessions.waitForExist({ reverse: true })
-        const usageHeading = () => browser.$('aside section[aria-label="Usage"] button[aria-expanded]')
+        await sessionSearch.waitForExist({ reverse: true })
+        assert.equal((await sessions().$$('[aria-label="Session list"] button')).length, 12)
+        await shot(app, 'dashboard-sessions', { keepFocus: true })
         const usageDetails = () => browser.$('button[aria-label="Usage details"]')
         await usageHeading().click()
         await usageDetails().waitForExist({ reverse: true })
@@ -1746,6 +1829,10 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         await answered(1, 'scripted Dashboard answer')
         assert.match((await calls()).at(-1).value.input, /Check migrations first/)
         await shot(app, 'dashboard-conversation')
+        await dashboardSize(560)
+        await shot(app, 'dashboard-narrow-chat')
+        await fits('the narrow conversation keeps its composer visible')
+        await dashboardSize(1014)
         const chooseLayout = async (name) => {
           await browser.$('button[aria-label="Settings"]').click()
           await browser.$('aside[aria-label="Settings pages"]').$('button=Dashboard').click()
@@ -1765,11 +1852,22 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         )
         await projects().$('button*=portfolio').click()
         assert.match(await browser.$('aside[aria-label="Reader"]').getText(), /accessibility review is still pending/)
+        await sessions().waitForDisplayed()
+        await checkScroll()
         await shot(app, 'dashboard-reading')
+        await dashboardSize(560)
+        await shot(app, 'dashboard-narrow-reading')
+        await fits('the narrow reader keeps its composer visible')
+        await dashboardSize(1014)
+        await resize('ArrowRight')
         await fits('the reader, chat and composer fit together')
         await browser.$('button*=Notes').click()
         await browser.$('input[aria-label="New note"]').setValue('Unfinished note')
         await chooseLayout('Overview')
+        assert.equal(
+          await browser.execute(() => document.querySelector('aside[aria-label="Overview"]').clientWidth),
+          overviewWidth
+        )
         assert.equal(await browser.$('input[aria-label="New note"]').getValue(), 'Unfinished note')
         await browser.$('button=Close').click()
         assert.equal(await input().getValue(), 'Keep this draft')
@@ -1791,6 +1889,23 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         assert.equal(await picker().getAttribute('title'), 'Alternate · High')
         await browser.$('button=Clear chat').click()
         assert.equal(await log().isExisting(), false)
+        await recentWork().waitForDisplayed()
+        await chooseLayout('Reading & chat')
+        await projects().$('button*=ledger-api').click()
+        const activity = browser.$('[aria-label="Project activity"]')
+        await activity.waitForDisplayed()
+        assert.match(await activity.getText(), /Review ledger-api/)
+        assert.doesNotMatch(await activity.getText(), /Review portfolio/)
+        await shot(app, 'dashboard-project-activity')
+        await viewport(browser, VIEWPORT.width, VIEWPORT.height)
+        await chooseLayout('Overview')
+        await browser.$('button=Overview').click()
+        await recentWork().waitForDisplayed()
+        await waiting().$('button*=Review portfolio').click()
+        await until(async () => (await app.identity()).session === target, 'the waiting item opens the correct Session')
+        await open()
+        await waiting().waitForExist({ reverse: true })
+        assert.equal((await calls()).length, 3)
         await browser.$('button*=Notes').click()
         await browser.$('button[aria-label="Delete note 1"]').click()
         await browser.$('button=Close').click()
@@ -1870,6 +1985,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         assert.equal(await picker().getAttribute('title'), title)
         assert.equal((await calls()).length, 6)
         await shot(app, 'dashboard-narrow')
+        await checkScroll()
+        assert.equal(await browser.$('[aria-label="Resize Dashboard panel"]').isDisplayed(), false)
         assert.ok(
           await browser.execute(() => {
             const readings = document.querySelector('[aria-label="Usage details"]').getBoundingClientRect()
