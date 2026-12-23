@@ -539,6 +539,80 @@ async fn stop_and_a_stale_reset_never_arm() {
 }
 
 #[tokio::test]
+async fn stop_holds_queued_input_across_restart_and_a_repeated_limit_reset() {
+    let f = Fixture::new();
+    let engine = f.open();
+    set_auto_resume(&engine, true);
+    let (session, turn) = f.session(&engine, "wait-limit:1600").await;
+    wait(|| latest(&engine, &session).status == TurnStatus::Working).await;
+    queue(&engine, &session, "keep exactly once");
+    let stop = Command::Interrupt {
+        command_id: "stop".into(),
+        session_id: session.clone(),
+        turn_id: turn.clone(),
+    };
+    let receipt = engine.dispatch(stop.clone());
+    assert!(receipt.accepted);
+    wait(|| limit(&engine, &session).is_some()).await;
+    let stopped = limit(&engine, &session).unwrap();
+    assert_eq!(stopped.auto_resume_at_ms, None);
+    let reset = stopped.resets_at_ms.unwrap();
+    assert!(arm(&engine, "explicit reset", &session, &turn, true).accepted);
+    f.peer.0.retry_without_work.store(true, Ordering::SeqCst);
+    f.peer.0.next.lock().unwrap().push(Outcome::Failed {
+        message: "Still limited".into(),
+        detail: None,
+        limit: Some(TurnLimit {
+            resets_at_ms: Some(reset),
+        }),
+    });
+    engine.shutdown().await;
+    drop(engine);
+
+    let engine = f.open();
+    assert_eq!(engine.dispatch(stop), receipt);
+    wait(|| turns(&engine, &session).len() == 2 && limit(&engine, &session).is_some()).await;
+    let repeated = limit(&engine, &session).unwrap();
+    assert_eq!(repeated.auto_resume_at_ms, None);
+    assert_eq!(repeated.resets_at_ms, Some(reset));
+    engine.shutdown().await;
+    drop(engine);
+
+    let engine = f.open();
+    settle_window().await;
+    assert_eq!(f.peer.inputs().len(), 2);
+    assert_eq!(f.peer.prompts(), 1);
+    let held = engine.read_session_control(&session).unwrap().summary.queue;
+    assert!(held.paused);
+    assert_eq!(held.entries.len(), 1);
+    let resume_once = || resume(&engine, "manual", &session, &repeated.turn_id);
+    let resumed = resume_once();
+    assert!(resumed.accepted);
+    assert_eq!(resume_once(), resumed);
+    wait(|| f.peer.inputs().len() >= 4 && !latest(&engine, &session).status.is_active()).await;
+    settle_window().await;
+    assert_eq!(
+        f.peer.inputs(),
+        vec![
+            (None, "wait-limit:1600".into()),
+            (Some(REFERENCE.into()), PROMPT.into()),
+            (Some(REFERENCE.into()), PROMPT.into()),
+            (Some(REFERENCE.into()), "keep exactly once".into()),
+        ]
+    );
+    assert!(
+        engine
+            .read_session_control(&session)
+            .unwrap()
+            .summary
+            .queue
+            .entries
+            .is_empty()
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_refused_automatic_claim_clears_the_arm_and_shows_why() {
     let f = Fixture::new();
     let engine = f.open();
