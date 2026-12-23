@@ -373,6 +373,7 @@ impl Engine {
             check.checking = false;
             check.availability = None;
             check.catalog_revision = None;
+            check.failure = Some(bytebite_code_contracts::ProviderCheckFailure::InvalidWorkspace);
             check.error = Some(error.clone());
             changes.push(EntityUpdate::ProviderCheckChanged { check });
         }

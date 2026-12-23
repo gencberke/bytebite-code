@@ -149,6 +149,40 @@ test('only a recognized Codex release display drops its CLI prefix', () => {
   assert.equal(providerVersionLabel('Claude', '2.1.311 (Claude Code)'), '2.1.311 (Claude Code)')
 })
 
+test('only checked title-capable accounts offer models, preserving an unavailable saved choice', () => {
+  const source = new RealProviders(() => {
+    throw new Error('Unexpected dispatch')
+  })
+  const usable = { ...check, catalogRevision: 'rev', capabilities: { ...check.capabilities, titleGeneration: true } }
+  source.update(
+    partialWire({
+      providerProfiles: [],
+      providerChecks: [
+        usable,
+        { ...usable, providerInstance: 'other', provider: 'OpenCode', capabilities: check.capabilities },
+        {
+          ...usable,
+          providerInstance: 'blocked',
+          availability: { ...availability, titleUnavailableReason: 'Isolation failed' }
+        },
+        { ...usable, providerInstance: 'stale', checking: true, availability: null },
+        { ...usable, providerInstance: 'unchecked', catalogRevision: undefined }
+      ]
+    })
+  )
+  const saved = { providerInstance: 'other', model: model.id, effort: 'medium' }
+  const view = applicationSettingsView(partialWire({ draft: { titleModel: saved }, status: 'saved' }), source.read())
+  assert.deepEqual(
+    view.title.choices.filter((choice) => !choice.disabled).map((choice) => JSON.parse(choice.id)),
+    [['default', model.id]]
+  )
+  const unavailable = view.title.choices.find((choice) => choice.id === view.title.selected)
+  assert.equal(unavailable?.disabled, true)
+  assert.match(unavailable?.label ?? '', /OpenCode .*unavailable/)
+  assert.deepEqual(view.title.efforts, [])
+  assert.match(view.title.notice, /first message/)
+})
+
 test('a saved title choice shows its provider isolation reason while conversation work stays available', () => {
   const providers = new RealProviders(() => {
     throw new Error('Unexpected dispatch')
@@ -340,13 +374,24 @@ test('known auth and executable failures retain the stale catalog and retry only
     sent.push(command)
     return partialWire({ accepted: true })
   })
-  const auth = 'Claude Code is not signed in; sign in from Settings → Providers and retry'
+  source.update(
+    snapshot({ availability: null, failure: 'failed', error: 'Codex is not signed in. Unexpected response' })
+  )
+  assert.equal(source.read().instances[0].status, 'failed')
+  const auth = 'Please authenticate again'
   source.update(
     partialWire({
       providerProfiles: [],
       providerChecks: [
-        { ...check, availability: null, error: 'Codex is not available in PATH or supported install locations.' },
-        { ...check, provider: 'Claude', providerInstance: 'claude', availability: null, error: auth }
+        { ...check, availability: null, failure: 'missing', error: 'Executable absent' },
+        {
+          ...check,
+          provider: 'Claude',
+          providerInstance: 'claude',
+          availability: null,
+          failure: 'signedOut',
+          error: auth
+        }
       ]
     })
   )
@@ -372,9 +417,11 @@ test('a first-run draft on an unusable primary moves to the first ready provider
       },
       { commandId: () => 'fallback' }
     )
+  /** @type {ProviderCheck} */
   const signedOut = {
     ...check,
     availability: null,
+    failure: 'signedOut',
     error: 'Codex is not signed in. Sign in from Settings → Providers, then retry setup.'
   }
   const claude = { ...check, provider: 'Claude', providerInstance: 'claude' }
@@ -388,7 +435,7 @@ test('a first-run draft on an unusable primary moves to the first ready provider
   assert.deepEqual(sent, [])
   source.update(at([signedOut, claude]))
   assert.deepEqual(sent, [{ kind: 'selectProvider', commandId: 'fallback', providerInstance: 'claude' }])
-  source.update(at([{ ...signedOut, error: 'Codex is not signed in. Run codex login.' }, claude]))
+  source.update(at([{ ...signedOut, failure: 'signedOut', error: 'Codex is not signed in. Run codex login.' }, claude]))
   assert.equal(sent.length, 1)
 
   // A provider the user picked stays, even when its check fails.
@@ -408,7 +455,7 @@ test('a first-run draft on an unusable primary moves to the first ready provider
 
   // A folder the draft cannot use is not the provider's failure.
   source = make()
-  source.update(at([{ ...signedOut, error: 'Choose an existing workspace directory: /gone' }, claude]))
+  source.update(at([{ ...signedOut, failure: 'invalidWorkspace', error: 'Folder gone' }, claude]))
   assert.deepEqual(sent, [])
 })
 
@@ -507,6 +554,7 @@ test('window focus rechecks only accounts that cannot start work, at most every 
           provider: 'Claude',
           providerInstance: 'work',
           availability: null,
+          failure: 'authenticationRejected',
           error:
             'Claude Code rejected authentication for this request. Check the account in Settings → Providers or sign in again.'
         },
@@ -515,6 +563,7 @@ test('window focus rechecks only accounts that cannot start work, at most every 
           provider: 'Claude',
           providerInstance: 'claude',
           availability: null,
+          failure: 'signedOut',
           error: 'Claude Code is not signed in; sign in from Settings → Providers and retry'
         },
         { ...check, provider: 'Antigravity', providerInstance: 'antigravity', checking: true, availability: null }
@@ -544,6 +593,7 @@ test('window focus rechecks only accounts that cannot start work, at most every 
           provider: 'Claude',
           providerInstance: 'claude',
           availability: null,
+          failure: 'signedOut',
           error: 'Claude Code is not signed in; sign in from Settings → Providers and retry',
           signIn: { running: true }
         }
@@ -573,6 +623,7 @@ test('Claude Code missing from its search or its configured path shows as missin
           provider: 'Claude',
           providerInstance: 'claude',
           availability: null,
+          failure: 'missing',
           error:
             'Claude Code is not available in PATH or supported install locations. Install Claude Code and retry setup. Searched: /usr/local/bin.'
         },
@@ -581,6 +632,7 @@ test('Claude Code missing from its search or its configured path shows as missin
           provider: 'Claude',
           providerInstance: 'claude-work',
           availability: null,
+          failure: 'missing',
           error:
             'Claude Code is not available at /opt/claude/bin/claude. Install Claude Code or correct the executable path and retry setup.'
         }
@@ -600,7 +652,7 @@ test('a sign-in shows on its instance and its commands target that instance (GEN
     return partialWire({ accepted: true })
   })
   const signIn = { running: true, url: 'https://auth.example.test/authorize', error: null }
-  source.update(snapshot({ availability: null, error: 'Codex is not signed in.', signIn }))
+  source.update(snapshot({ availability: null, failure: 'signedOut', error: 'Codex is not signed in.', signIn }))
   const [instance] = source.read().instances
   assert.equal(instance.status, 'signed-out')
   assert.deepEqual(instance.signIn, signIn)
@@ -626,6 +678,7 @@ test('Antigravity maps its agy command fallback and provider mark', () => {
           provider: 'Antigravity',
           providerInstance: 'antigravity',
           availability: null,
+          failure: 'missing',
           error: 'Antigravity is not available in PATH or supported install locations.'
         }
       ]
@@ -650,12 +703,14 @@ test('OpenCode shows as its one installed CLI with its opencode command, mark an
       providerChecks: [
         {
           ...opencode,
+          failure: 'missing',
           error:
             'OpenCode is not available in PATH or supported install locations. Install OpenCode and retry setup. Searched: /usr/local/bin, /Users/you/.opencode/bin.'
         },
         {
           ...opencode,
           providerInstance: 'opencode-path',
+          failure: 'missing',
           error:
             'OpenCode is not available at /opt/opencode/bin/opencode. Install OpenCode or correct the executable path and retry setup.'
         }

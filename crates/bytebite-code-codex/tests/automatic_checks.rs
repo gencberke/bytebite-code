@@ -470,6 +470,10 @@ async fn missing_version_executable_is_explained_and_cleaned_up() {
     );
     engine.start_provider_checks();
     wait(|| check(&engine, "default").error.is_some()).await;
+    assert_eq!(
+        check(&engine, "default").failure,
+        Some(bytebite_code_contracts::ProviderCheckFailure::Missing)
+    );
     assert!(
         check(&engine, "default")
             .error
@@ -494,6 +498,10 @@ async fn startup_checks_without_workspace_and_failure_can_be_retried() {
     engine.start_provider_checks();
     wait(|| check(&engine, "default").error.is_some()).await;
     let failed = check(&engine, "default");
+    assert_eq!(
+        failed.failure,
+        Some(bytebite_code_contracts::ProviderCheckFailure::SignedOut)
+    );
     assert!(failed.error.unwrap().contains("not signed in"));
     assert!(failed.availability.is_none());
     assert_eq!(engine.snapshot().draft.unwrap().workspace, "");

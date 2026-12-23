@@ -8,6 +8,7 @@
 //! resolves to the same script.
 #[cfg(windows)]
 use bytebite_code_contracts::path_spelling;
+use bytebite_code_provider::InspectionError;
 use std::path::{Path, PathBuf};
 
 /// One provider CLI as the executable search looks for it.
@@ -49,18 +50,33 @@ impl ExecutableSearch {
     /// The first existing `executable.binary` in search order, as a path
     /// the provider can be started from.
     pub async fn resolve(&self, executable: &ProviderExecutable) -> Result<PathBuf, String> {
+        self.resolve_for_check(executable)
+            .await
+            .map_err(|error| error.message)
+    }
+
+    pub async fn resolve_for_check(
+        &self,
+        executable: &ProviderExecutable,
+    ) -> Result<PathBuf, InspectionError> {
         let selected = self.locate(executable).await?;
         #[cfg(windows)]
         return Ok(selected);
         #[cfg(not(windows))]
-        tokio::fs::canonicalize(selected)
-            .await
-            .map_err(|e| format!("{} install path is unavailable: {e}", executable.product))
+        tokio::fs::canonicalize(selected).await.map_err(|e| {
+            InspectionError::from(format!(
+                "{} install path is unavailable: {e}",
+                executable.product
+            ))
+        })
     }
 
     /// Keep the selected Unix link for installer ownership checks. On Windows
     /// both maintenance and launch need the program named by the npm shim.
-    pub async fn locate(&self, executable: &ProviderExecutable) -> Result<PathBuf, String> {
+    pub async fn locate(
+        &self,
+        executable: &ProviderExecutable,
+    ) -> Result<PathBuf, InspectionError> {
         let mut paths = match &self.path {
             Some(paths) => paths.clone(),
             None => crate::provider_path()
@@ -98,14 +114,14 @@ impl ExecutableSearch {
                      Install {product} and retry setup."
                     );
                     if !names_searched_folders {
-                        return missing;
+                        return InspectionError::missing(missing);
                     }
                     let searched = searched
                         .iter()
                         .map(|p| p.display().to_string())
                         .collect::<Vec<_>>()
                         .join(", ");
-                    format!("{missing} Searched: {searched}.")
+                    InspectionError::missing(format!("{missing} Searched: {searched}."))
                 })?;
             #[cfg(windows)]
             let found = launchable(found, product, &path)?;

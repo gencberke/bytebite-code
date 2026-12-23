@@ -448,7 +448,7 @@ export function ProviderSetup({
     void onSignIn(id, email).then(setRefusal, (failure) => setRefusal(String(failure)))
   }
   const id = instance?.id
-  const signedOut = instance?.status === 'signed-out' && !instance.signIn
+  const signedOut = instance?.status === 'signed-out' && takesAccounts(instance.provider) && !instance.signIn
   // The provider refused the account it has, so signing in again is the way on, as on the row.
   const rejected = instance?.status === 'failed' && !!instance.authenticationRejected
   useEffect(() => {
@@ -464,7 +464,9 @@ export function ProviderSetup({
     ? undefined
     : (refusal ?? (signIn && !signIn.running ? (signIn.error ?? `${name} sign-in did not finish.`) : undefined))
   const checkFailure =
-    instance?.status === 'failed' || instance?.status === 'incompatible'
+    instance?.status === 'failed' ||
+    instance?.status === 'incompatible' ||
+    (instance?.status === 'signed-out' && !takesAccounts(instance.provider))
       ? (instance.reason ?? 'The account check failed.')
       : undefined
   const update = instance?.status === 'incompatible' ? instance.update : undefined
@@ -545,7 +547,7 @@ export function ProviderSetup({
               </a>
             </Button>
           </>
-        ) : !ready && id && !signIn?.running && (signInFailure || ((instance?.status === 'signed-out' || rejected) && onSignIn)) ? (
+        ) : !ready && id && !signIn?.running && (signInFailure || ((signedOut || rejected) && onSignIn)) ? (
           <Button onClick={() => start(id)}>{signInFailure ? 'Try again' : 'Sign in'}</Button>
         ) : !ready && id && checkFailure ? (
           <>

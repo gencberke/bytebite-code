@@ -1826,7 +1826,21 @@ pub struct ProviderSignIn {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+pub enum ProviderCheckFailure {
+    Missing,
+    SignedOut,
+    AuthenticationRejected,
+    InvalidWorkspace,
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct ProviderCheck {
+    /// The cause of this check's error, independent of the displayed message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub failure: Option<ProviderCheckFailure>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub catalog_revision: Option<String>,
@@ -2124,6 +2138,7 @@ pub fn typescript() -> String {
         ProviderAvailability::decl(&config),
         ProviderCatalog::decl(&config),
         ProviderSignIn::decl(&config),
+        ProviderCheckFailure::decl(&config),
         ProviderCheck::decl(&config),
         ProviderUpdateState::decl(&config),
         ProviderUpdate::decl(&config),

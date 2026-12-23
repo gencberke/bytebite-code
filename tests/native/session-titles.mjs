@@ -118,13 +118,11 @@ export async function scriptedTitles(app, capture) {
 
   await config(app, { model_provider: 'acceptance_custom_endpoint' })
   await recheck(app)
-  await choose(app, modelLabel, option)
-  await waitSave(app, 'error')
-  assert.match(await saveState(app).getText(), endpointReason)
+  assert.equal(await picker(app, modelLabel).$(`option[value='${option}']`).isExisting(), false)
   assert.equal(await chosenTitle(app), undefined)
   await config(app, { mcp_servers: userMcp })
   await recheck(app)
-  await app.browser.$('button=Retry save').click()
+  await choose(app, modelLabel, option)
   await waitSave(app, 'saved')
   await choose(app, effortLabel, 'high')
   await waitSave(app, 'saved')
@@ -193,7 +191,8 @@ export async function scriptedTitles(app, capture) {
   await page(app, 'Sessions')
   assert.deepEqual(await chosenTitle(app), pick)
   assert.equal(await picker(app, modelLabel).getValue(), option)
-  assert.equal(await picker(app, effortLabel).getValue(), 'high')
+  assert.equal(await picker(app, modelLabel).$('option:checked').isEnabled(), false)
+  assert.equal(await picker(app, effortLabel).isExisting(), false)
   await settingsNotice(app, endpointReason)
   await choose(app, modelLabel, '')
   await waitSave(app, 'saved')
@@ -201,7 +200,7 @@ export async function scriptedTitles(app, capture) {
   assert.equal(await picker(app, effortLabel).isExisting(), false)
   await closeSettings(app)
   app.result.assertions.push(
-    'Title generation is opt-in, saves and clears via real Settings, uses its own model and workspace, and leaves a fallback on invalid output. Provider refusal is retryable and remains visible for an older saved choice. Generated and manual titles survive Quit and relaunch without another title request.'
+    'Title generation is opt-in, saves and clears via real Settings, uses its own model and workspace, and leaves a fallback on invalid output. Blocked models cannot be selected. A saved choice keeps its reason across relaunch and can be cleared. Generated and manual titles survive Quit and relaunch without another title request.'
   )
 }
 

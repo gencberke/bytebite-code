@@ -100,6 +100,40 @@ function type(input: HTMLInputElement | HTMLSelectElement, value: string) {
   input.dispatchEvent(new window.Event(select ? 'change' : 'input', { bubbles: true }))
 }
 
+test('signed-out Antigravity offers a recheck and terminal guidance without an in-app login', async (t) => {
+  await withDom(t, async () => {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { ProviderManagement } = await import('../src/components/settings/provider-management')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const root = createRoot(document.body.appendChild(document.createElement('div')))
+    const checks: string[] = []
+    const instance: ProviderEntryView = {
+      ...builtIn,
+      id: 'agy',
+      command: 'agy',
+      provider: 'Antigravity',
+      mark: { name: 'Antigravity', mark: 'antigravity' },
+      status: 'signed-out',
+      reason: 'Sign in to Antigravity in a terminal.'
+    }
+    try {
+      await React.act(async () => root.render(
+        <TooltipProvider>
+          <ProviderManagement instances={[instance]} onCheck={() => undefined}
+            onRetryCheck={id => checks.push(id)} onSignIn={async () => assert.fail('No browser login')} />
+        </TooltipProvider>
+      ))
+      assert.equal(button(document, 'Sign in'), undefined)
+      assert.match(document.body.textContent!, /Sign in to Antigravity in a terminal/)
+      await React.act(async () => button(document, 'Check again')!.click())
+      assert.deepEqual(checks, ['agy'])
+    } finally {
+      await React.act(async () => root.unmount())
+    }
+  })
+})
+
 test('a name-only Claude account saves without paths and signs in once with its email', async (t) => {
   await withDom(t, async () => {
     const React = await import('react')

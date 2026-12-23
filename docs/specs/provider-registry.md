@@ -125,6 +125,17 @@ driver. The executable field is optional and a provided value is an absolute
 path. A retired check disappears from the pickers and Settings while history
 keeps the original runtime binding.
 
+### Check failures
+
+A failed check publishes a typed cause alongside its display message. A missing
+executable, a signed-out account, rejected prompt authentication and an invalid
+workspace have distinct recovery actions. Other failures remain unclassified
+for the user. The last successful catalog never authorizes a new request.
+Codex and Claude Code can sign in from the app. Antigravity's explicit
+signed-out diagnostic directs the user to a terminal. An empty or failed
+listing alone cannot establish account state. OpenCode lists models without
+claiming a signed-in account.
+
 ### Signing in from the app
 
 T3 Code's managed Codex account runs its own OAuth client, registered to T3

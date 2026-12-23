@@ -1,7 +1,7 @@
 // The words of the plan limit cards, shared by the status bar's popover and the Settings Usage page.
 import type { UsageView } from './usage-limits-view'
 
-export const limitCheckLabels = {
+const limitCheckLabels = {
   unchecked: 'Provider not checked yet.',
   checking: 'Checking provider…',
   ready: 'Waiting for plan limits…',
@@ -10,6 +10,11 @@ export const limitCheckLabels = {
   incompatible: 'Incompatible CLI. Check Settings → Providers.',
   unsupported: 'Unsupported CLI. Check Settings → Providers.',
   failed: 'Provider check failed. Retry in Settings → Providers.'
+}
+export function limitCheckLabel(provider: string, status: keyof typeof limitCheckLabels) {
+  return status === 'signed-out' && provider === 'Antigravity'
+    ? 'Sign in to Antigravity in a terminal.'
+    : limitCheckLabels[status]
 }
 export const readingLimitsLabel = 'Reading plan limits…'
 

@@ -2,7 +2,7 @@ import type { FileLinkTarget } from './file-link-settings'
 import type { IdleCompactionView } from './compaction-setting'
 import type { SidebarSettingsValue } from './settings-sections'
 
-export type TitleChoiceView = { id: string; label: string }
+export type TitleChoiceView = { id: string; label: string; disabled?: boolean }
 /** The permissions every new session starts in; `provider` leaves each provider in its own default. */
 export type DefaultPermissionView = 'provider' | 'approval-required' | 'auto-accept-edits' | 'full-access'
 export type ApplicationSettingsView = {

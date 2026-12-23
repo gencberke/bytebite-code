@@ -51,20 +51,9 @@ function config(input: ProfileInput): ProviderProfileConfig {
   }
 }
 
-function checkFailure(reason: string): ProviderStatus {
-  if (reason.startsWith('Codex is not signed in.') || reason.startsWith('Claude Code is not signed in;'))
-    return 'signed-out'
-  if (
-    reason.startsWith('Codex is not available in PATH') ||
-    reason.startsWith('Codex is not available. Install Codex') ||
-    reason.startsWith('Claude Code is not available in PATH') ||
-    reason.startsWith('Claude Code is not available at ') ||
-    reason.startsWith('Antigravity is not available in PATH') ||
-    reason.startsWith('Antigravity is not available at ') ||
-    reason.startsWith('OpenCode is not available in PATH') ||
-    reason.startsWith('OpenCode is not available at ')
-  )
-    return 'missing'
+function checkFailure(failure: ProviderCheck['failure']): ProviderStatus {
+  if (failure === 'signedOut') return 'signed-out'
+  if (failure === 'missing') return 'missing'
   return 'failed'
 }
 
@@ -82,8 +71,7 @@ function instance(id: string, check?: ProviderCheck, profile?: ProviderProfile):
       : undefined,
     provider,
     canCheck: check?.checkRequired ?? false,
-    authenticationRejected:
-      provider === 'Claude' && check?.error?.startsWith('Claude Code rejected authentication for this request.'),
+    authenticationRejected: check?.failure === 'authenticationRejected',
     name: profile?.displayName ?? 'Default',
     command: availability?.executable ?? profile?.executablePath ?? fallbackCommand[provider],
     configDirectory: profile?.configHome ?? '',
@@ -92,7 +80,7 @@ function instance(id: string, check?: ProviderCheck, profile?: ProviderProfile):
       : compatibility?.status === 'broken'
         ? 'incompatible'
         : check?.error
-          ? checkFailure(check.error)
+          ? checkFailure(check.failure)
           : compatibility?.status === 'unsupported'
             ? 'unsupported'
             : availability
@@ -102,6 +90,14 @@ function instance(id: string, check?: ProviderCheck, profile?: ProviderProfile):
     models: (stale ? lastCatalog?.models : availability?.models) ?? [],
     catalogStale: stale,
     reason: check?.error ?? (compatibility && 'message' in compatibility ? compatibility.message : null),
+    titleGeneration:
+      check?.capabilities.titleGeneration === true &&
+      !!check.catalogRevision &&
+      !!availability &&
+      !check.checking &&
+      !check.error &&
+      availability.titleUnavailableReason == null &&
+      compatibility?.status !== 'broken',
     dashboardGeneration: check?.capabilities.dashboardGeneration,
     titleUnavailableReason: availability?.titleUnavailableReason,
     capabilities: {
@@ -279,7 +275,11 @@ export class RealProviders implements ProviderSource {
       return
     }
     // A folder the draft cannot use is fixed where it is chosen, not by another provider.
-    if (!actionable.has(current.status) || current.reason?.startsWith('Choose an existing workspace directory')) return
+    if (
+      !actionable.has(current.status) ||
+      this.checks?.find((check) => check.providerInstance === primary)?.failure === 'invalidWorkspace'
+    )
+      return
     const ready = this.state.instances.find(
       (entry) => entry.id !== primary && entry.status === 'ready' && !entry.catalogStale
     )

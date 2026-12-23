@@ -1400,6 +1400,7 @@ impl Engine {
             check.checking = false;
             check.availability = None;
             check.catalog_revision = None;
+            check.failure = Some(bytebite_code_contracts::ProviderCheckFailure::Failed);
             check.error = Some("History is unavailable; provider check stopped".into());
             self.publish(state, EntityUpdate::ProviderCheckChanged { check });
         }
@@ -3887,6 +3888,7 @@ impl Engine {
                     check.checking = false;
                     check.availability = None;
                     check.catalog_revision = None;
+                    check.failure = Some(bytebite_code_contracts::ProviderCheckFailure::Failed);
                     check.error = Some("Provider target changed; retry the check".into());
                     self.publish(state, EntityUpdate::ProviderCheckChanged { check });
                 }

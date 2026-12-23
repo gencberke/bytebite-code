@@ -21,13 +21,15 @@ function titleModelView(
   providers?: ProviderState
 ): NonNullable<ApplicationSettingsView['title']> {
   const instance = providers?.instances.find((entry) => entry.id === value?.providerInstance)
-  const model = instance?.models.find((entry) => entry.id === value?.model)
-  const choices = (providers?.instances ?? []).flatMap((entry) =>
-    entry.models.map((model) => ({
-      id: titleChoiceId({ providerInstance: entry.id, model: model.id }),
-      label: titleChoiceLabel(entry.provider, entry.name, model.label)
-    }))
-  )
+  const model = instance?.titleGeneration ? instance.models.find((entry) => entry.id === value?.model) : undefined
+  const choices: NonNullable<ApplicationSettingsView['title']>['choices'] = (providers?.instances ?? [])
+    .filter((entry) => entry.titleGeneration)
+    .flatMap((entry) =>
+      entry.models.map((model) => ({
+        id: titleChoiceId({ providerInstance: entry.id, model: model.id }),
+        label: titleChoiceLabel(entry.provider, entry.name, model.label)
+      }))
+    )
   if (!value)
     return {
       selected: '',
@@ -40,14 +42,10 @@ function titleModelView(
   if (!choices.some((choice) => choice.id === selected))
     choices.unshift({
       id: selected,
-      label: unavailableTitleChoiceLabel(instance?.name ?? value.providerInstance, value.model)
+      disabled: true,
+      label: unavailableTitleChoiceLabel(instance?.name ?? value.providerInstance, value.model, instance?.provider)
     })
-  const unavailable =
-    !model ||
-    !instance ||
-    instance.catalogStale ||
-    (instance.status !== 'ready' && instance.status !== 'unsupported') ||
-    (value.effort !== null && !model.efforts.includes(value.effort))
+  const unavailable = !model || (value.effort !== null && !model.efforts.includes(value.effort))
   return {
     selected,
     choices,

@@ -18,6 +18,7 @@ use bytebite_code_contracts::{
     InteractionMode, ModelSelection, PermissionLevel, ProviderAvailability, ProviderCapabilities,
     ProviderCompatibility, WorkModeCatalog, WorkModeInfo, WorkModes,
 };
+use bytebite_code_provider::InspectionError;
 use bytebite_code_provider::{
     AGENT_SERVER, AttachmentStatus, Provider, ProviderControl, ProviderDescriptor, ProviderRuntime,
     ProviderVersion, RuntimeLaunch, RuntimeRegistry, TurnEnd, TurnRequest,
@@ -156,27 +157,37 @@ async fn models(
     executable: &Path,
     workspace: &Path,
     registry: Option<Arc<dyn RuntimeRegistry>>,
-) -> Result<Vec<bytebite_code_contracts::ModelInfo>, String> {
-    bytebite_code_runtime::probe(
+) -> Result<Vec<bytebite_code_contracts::ModelInfo>, InspectionError> {
+    // agy has no structured login field. Only its explicit signed-out
+    // diagnostic on a failed listing is actionable, never an empty catalog.
+    let result = bytebite_code_runtime::catalog_probe(
         executable,
         workspace,
         &["models"],
         registry,
-        None,
         probe_failure,
-        |output| {
-            let listed = output
+        |output, detail| {
+            if !output.success
+                && detail.as_deref().is_some_and(|text| {
+                    text.lines()
+                        .any(|line| line.trim() == "Error: you are not signed in.")
+                })
+            {
+                return Ok(None);
+            }
+            output
                 .success
                 .then(|| String::from_utf8(output.bytes).ok())
                 .flatten()
-                .and_then(|listing| catalog::models(&listing).ok());
-            listed.ok_or_else(|| {
-                "Antigravity did not list its models. Sign in to Antigravity in a terminal, then retry."
-                    .into()
-            })
+                .and_then(|listing| catalog::models(&listing).ok())
+                .map(Some)
+                .ok_or_else(|| {
+                    "Antigravity did not list its models. Check the CLI and retry.".into()
+                })
         },
     )
-    .await
+    .await?;
+    result.ok_or_else(|| InspectionError::signed_out("Antigravity did not list its models. Sign in to Antigravity in a terminal, then retry."))
 }
 
 #[async_trait]
@@ -376,6 +387,7 @@ impl Provider for AntigravityProvider {
     ) -> Result<ProviderAvailability, String> {
         self.inspect_with_version(workspace, registry, &mut None)
             .await
+            .map_err(|error| error.message)
     }
 
     async fn inspect_with_version(
@@ -383,7 +395,7 @@ impl Provider for AntigravityProvider {
         workspace: PathBuf,
         registry: Option<Arc<dyn RuntimeRegistry>>,
         installed: &mut Option<String>,
-    ) -> Result<ProviderAvailability, String> {
+    ) -> Result<ProviderAvailability, InspectionError> {
         let (generation, path) = {
             let mut selected = self.selected.lock().unwrap();
             selected.generation = selected
@@ -396,11 +408,15 @@ impl Provider for AntigravityProvider {
             (selected.generation, selected.path.clone())
         };
         let path = match &self.search {
-            Some(search) => search.resolve(&EXECUTABLE).await?,
+            Some(search) => search.resolve_for_check(&EXECUTABLE).await?,
             None => match path {
                 Some(path) if path.is_file() => path,
-                Some(path) => return Err(missing_at(&path)),
-                None => return Err("Antigravity executable unavailable".into()),
+                Some(path) => return Err(InspectionError::missing(missing_at(&path))),
+                None => {
+                    return Err(InspectionError::missing(
+                        "Antigravity executable unavailable",
+                    ));
+                }
             },
         };
         let version = version(&path, &workspace, registry.clone()).await?;

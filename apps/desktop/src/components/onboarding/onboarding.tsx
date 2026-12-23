@@ -383,13 +383,14 @@ function AgentRow({
   const { signIn } = agent
   const { name } = agent.provider
   const status = agentStatusMark[agent.status]
+  const offerSignIn = agent.status === 'signed-out' && (agent.provider.mark === 'codex' || agent.provider.mark === 'claude')
   const modelsListed = agent.provider.mark === 'opencode' && agent.status === 'ready'
   const Icon = signIn?.running ? null : status.icon
   const error = refusal ?? (signIn && !signIn.running ? (signIn.error ?? `${name} sign-in did not finish.`) : undefined)
   // Only what the status and its action leave unsaid: why it cannot start, or what still limits it.
   const detail = modelsListed
     ? openCodeCatalog.detail
-    : !signIn?.running && ['unsupported', 'incompatible', 'failed'].includes(agent.status)
+    : !signIn?.running && !offerSignIn && ['unsupported', 'incompatible', 'failed', 'signed-out'].includes(agent.status)
       ? agent.reason
       : undefined
   return (
@@ -414,7 +415,7 @@ function AgentRow({
           <Button variant="outline" size="xs" aria-label={`Cancel ${name} sign-in`} onClick={onCancelSignIn}>
             Cancel
           </Button>
-        ) : agent.status === 'signed-out' || agent.signInRejected ? (
+        ) : offerSignIn || agent.signInRejected ? (
           <Button variant="outline" size="xs" disabled={busy} onClick={onSignIn}>
             {error ? 'Try again' : 'Sign in'}
           </Button>

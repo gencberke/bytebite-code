@@ -16,8 +16,8 @@ pub mod turn_usage;
 pub mod usage_history;
 use async_trait::async_trait;
 use bytebite_code_contracts::{
-    ProviderAvailability, ProviderCapabilities, ProviderCompatibility, QuestionAnswer,
-    UsageLimitsReport, WorkModeCatalog,
+    ProviderAvailability, ProviderCapabilities, ProviderCheckFailure, ProviderCompatibility,
+    QuestionAnswer, UsageLimitsReport, WorkModeCatalog,
 };
 use std::{
     path::PathBuf,
@@ -36,6 +36,45 @@ pub use agent_endpoint::{
 pub use execution::{
     AttachmentStatus, ProviderRuntime, RuntimeGeneration, RuntimeLaunch, TurnEnd, TurnRequest,
 };
+
+/// Failure of a passive provider check. Only a positive signal at the
+/// adapter boundary changes the action offered by Settings.
+#[derive(Debug)]
+pub struct InspectionError {
+    pub failure: ProviderCheckFailure,
+    pub message: String,
+}
+
+impl InspectionError {
+    pub fn missing(message: impl Into<String>) -> Self {
+        Self {
+            failure: ProviderCheckFailure::Missing,
+            message: message.into(),
+        }
+    }
+
+    pub fn signed_out(message: impl Into<String>) -> Self {
+        Self {
+            failure: ProviderCheckFailure::SignedOut,
+            message: message.into(),
+        }
+    }
+}
+
+impl From<String> for InspectionError {
+    fn from(message: String) -> Self {
+        Self {
+            failure: ProviderCheckFailure::Failed,
+            message,
+        }
+    }
+}
+
+impl From<&str> for InspectionError {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
 
 /// Durable store-owned records fence runtime launch and recovery.
 pub trait RuntimeRegistry: Send + Sync {
@@ -251,8 +290,8 @@ pub trait Provider: Send + Sync + 'static {
         workspace: PathBuf,
         registry: Option<Arc<dyn RuntimeRegistry>>,
         _installed: &mut Option<String>,
-    ) -> Result<ProviderAvailability, String> {
-        self.inspect(workspace, registry).await
+    ) -> Result<ProviderAvailability, InspectionError> {
+        self.inspect(workspace, registry).await.map_err(Into::into)
     }
     /// Resolve the installation behind the selected executable without mutating it.
     async fn installation(

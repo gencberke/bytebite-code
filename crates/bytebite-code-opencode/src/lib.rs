@@ -26,6 +26,7 @@ use bytebite_code_contracts::{
     InteractionMode, ModelInfo, ModelSelection, PermissionLevel, ProviderAvailability,
     ProviderCapabilities, ProviderCompatibility, WorkModeCatalog, WorkModeInfo, WorkModes,
 };
+use bytebite_code_provider::InspectionError;
 use bytebite_code_provider::{
     AGENT_SERVER, AttachmentStatus, Provider, ProviderControl, ProviderDescriptor, ProviderRuntime,
     ProviderVersion, RuntimeLaunch, RuntimeRegistry, TurnEnd, TurnRequest,
@@ -372,6 +373,7 @@ impl Provider for OpenCodeProvider {
     ) -> Result<ProviderAvailability, String> {
         self.inspect_with_version(workspace, registry, &mut None)
             .await
+            .map_err(|error| error.message)
     }
 
     async fn inspect_with_version(
@@ -379,7 +381,7 @@ impl Provider for OpenCodeProvider {
         workspace: PathBuf,
         registry: Option<Arc<dyn RuntimeRegistry>>,
         installed: &mut Option<String>,
-    ) -> Result<ProviderAvailability, String> {
+    ) -> Result<ProviderAvailability, InspectionError> {
         let (generation, path) = {
             let mut selected = self.selected.lock().unwrap();
             selected.generation = selected
@@ -392,11 +394,11 @@ impl Provider for OpenCodeProvider {
             (selected.generation, selected.path.clone())
         };
         let path = match &self.search {
-            Some(search) => search.resolve(&EXECUTABLE).await?,
+            Some(search) => search.resolve_for_check(&EXECUTABLE).await?,
             None => match path {
                 Some(path) if path.is_file() => path,
-                Some(path) => return Err(missing_at(&path)),
-                None => return Err("OpenCode executable unavailable".into()),
+                Some(path) => return Err(InspectionError::missing(missing_at(&path))),
+                None => return Err(InspectionError::missing("OpenCode executable unavailable")),
             },
         };
         let version = version(&path, &workspace, registry.clone()).await?;

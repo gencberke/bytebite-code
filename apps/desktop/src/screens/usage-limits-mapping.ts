@@ -9,7 +9,7 @@ import type { ProviderUsageLimits } from '@/generated/contracts'
 import {
   allModelsLabel,
   incompleteRefreshLabel,
-  limitCheckLabels,
+  limitCheckLabel,
   readingLimitsLabel,
   noPlanLimitsLabel,
   planLabel,
@@ -59,14 +59,14 @@ export function usageView(
         notices.push([several ? name : undefined, detail, age].filter(Boolean).join(' · '))
       }
       if (!account) {
-        if (check) notice(limitCheckLabels[check.status])
+        if (check) notice(limitCheckLabel(provider, check.status))
         continue
       }
       if (account.plan) plans.add(planLabel(account.plan))
       const status = check?.status
       const blocked =
         status && status !== 'ready' && status !== 'checking' && status !== 'unsupported'
-          ? limitCheckLabels[status]
+          ? limitCheckLabel(provider, status)
           : undefined
       const problem = account.unavailable
       const failure = blocked ?? (problem?.kind === 'unsupported' ? noPlanLimitsLabel : problem?.message)

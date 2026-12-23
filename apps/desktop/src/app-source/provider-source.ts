@@ -34,6 +34,7 @@ export type ProviderInstance = ProviderInput & {
   models: ModelInfo[]
   catalogStale: boolean
   reason: string | null
+  titleGeneration?: boolean
   dashboardGeneration?: boolean
   titleUnavailableReason?: string
   capabilities: ProviderCapabilities

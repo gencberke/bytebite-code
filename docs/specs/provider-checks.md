@@ -180,9 +180,10 @@ actual explanation.
 On first run and in Settings, a successful OpenCode check says “Models listed”. The CLI can list
 free models without a sign-in. Access to the chosen model is checked when
 the user sends a message.
-A result not yet checked is labelled Not checked. The adapters' explicit
-missing executable and signed-out explanations have their own labels. Other
-errors show their reason under Check failed. A failed row can retry its own
+A result not yet checked is labelled Not checked. The [typed check failure](provider-registry.md)
+distinguishes a missing executable, a signed-out account, rejected authentication,
+an invalid workspace and other failures. The first two have their own labels.
+Other errors show their reason under Check failed. A failed row can retry its own
 check; the Providers header rechecks the checkable instances.
 
 The result for the provider instance determines the version and its warning.
@@ -251,8 +252,8 @@ In Settings → Providers, **Check all** runs readiness checks for eligible
 instances. **Check again** retries just that row. A missing CLI links to its
 official guide. Standard Codex and Claude Code setups also offer the first-run
 npm command to copy. A custom executable path calls for checking that path.
-The app never executes these setup commands. A signed-out account offers
-sign-in. A stale catalog stays available behind its model count.
+The app never executes these setup commands. Signed-out Claude Code and
+Codex accounts offer sign-in. Antigravity uses its terminal sign-in flow. A stale catalog stays available behind its model count.
 
 The ordinary check discovers the installed executable and its version. An
 independent update check then resolves ownership from that executable and

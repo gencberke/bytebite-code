@@ -119,7 +119,13 @@ export type ProviderCatalog = { version: string, models: Array<ModelInfo>, };
 
 export type ProviderSignIn = { running: boolean, url: string | null, error: string | null, };
 
-export type ProviderCheck = { catalogRevision?: string,
+export type ProviderCheckFailure = "missing" | "signedOut" | "authenticationRejected" | "invalidWorkspace" | "failed";
+
+export type ProviderCheck = {
+/**
+ * The cause of this check's error, independent of the displayed message.
+ */
+failure?: ProviderCheckFailure, catalogRevision?: string,
 /**
  * The provider's own sign-in, while it runs or after it failed (GEN-223).
  */

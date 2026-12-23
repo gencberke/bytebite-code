@@ -118,7 +118,7 @@ impl LocalError {
                 return (
                     "provider.signed_out",
                     format!(
-                        "{} reported it is not signed in. Sign in from Settings → Providers, then retry the check.",
+                        "{} reported it is not signed in. Follow the sign-in instructions in Settings → Providers, then retry the check.",
                         provider.label()
                     ),
                 );

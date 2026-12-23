@@ -126,7 +126,9 @@ or enforce that restriction on arbitrary values.
   keep the fallback from the first message. Choosing that option clears the
   key. Both selecting and clearing use the same autosave and Retry path. A
   changed selection must match a current catalog with an available title
-  model. Saving, clearing, and receipt recovery use the ordinary
+  model. Offer only checked accounts with explicit title generation support
+  and no isolation refusal. Show an unavailable saved model as a disabled
+  selection without effort controls. Saving, clearing, and receipt recovery use the ordinary
   settings transaction. An older saved selection remains visible if its
   provider or model becomes unavailable. An adapter's reason appears in the
   save refusal and beside an unavailable saved choice. The app uses the

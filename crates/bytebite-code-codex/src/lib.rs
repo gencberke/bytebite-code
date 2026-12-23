@@ -32,6 +32,7 @@ use bytebite_code_contracts::{
     ToolAction, ToolActionKind, TurnLimit, WorkItem, WorkModeCatalog, WorkModeInfo, WorkModes,
     WorkStatus,
 };
+use bytebite_code_provider::InspectionError;
 use bytebite_code_provider::{
     AttachmentStatus, Provider, ProviderControl, ProviderDescriptor, ProviderRuntime,
     ProviderVersion, RuntimeLaunch, RuntimeRegistry, TurnEnd, TurnRequest,
@@ -615,6 +616,7 @@ impl Provider for CodexProvider {
     ) -> Result<ProviderAvailability, String> {
         self.inspect_with_version(workspace, registry, &mut None)
             .await
+            .map_err(|error| error.message)
     }
 
     async fn inspect_with_version(
@@ -622,7 +624,7 @@ impl Provider for CodexProvider {
         workspace: PathBuf,
         registry: Option<Arc<dyn RuntimeRegistry>>,
         installed: &mut Option<String>,
-    ) -> Result<ProviderAvailability, String> {
+    ) -> Result<ProviderAvailability, InspectionError> {
         let (generation, executable) = {
             let mut selected = self.executable.lock().unwrap();
             selected.generation = selected
@@ -636,8 +638,8 @@ impl Provider for CodexProvider {
             (selected.generation, selected.path.clone())
         };
         let executable = match &self.search {
-            Some(search) => search.resolve(&CODEX_EXECUTABLE).await?,
-            None => executable.ok_or("Codex executable is unavailable")?,
+            Some(search) => search.resolve_for_check(&CODEX_EXECUTABLE).await?,
+            None => executable.filter(|path| path.is_file()).ok_or_else(|| InspectionError::missing("Codex is not available. Install Codex or correct the executable path and retry setup."))?,
         };
         let version = version(
             &executable,
@@ -679,11 +681,11 @@ impl Provider for CodexProvider {
                     json!({"refreshToken":false}),
                 )
                 .await?;
-            if account.get("account").is_none_or(Value::is_null) {
-                return Err(
-                    "Codex is not signed in. Sign in from Settings → Providers, then retry setup."
-                        .into(),
-                );
+            match account.get("account") {
+                Some(Value::Null) => return Err(InspectionError::signed_out(
+                    "Codex is not signed in. Sign in from Settings → Providers, then retry setup.")),
+                Some(Value::Object(_)) => {}
+                _ => return Err(InspectionError::from("Codex account status is invalid")),
             }
             let config = runtime
                 .rpc(
@@ -717,8 +719,10 @@ impl Provider for CodexProvider {
         }
         .await;
         let cleanup = runtime.shutdown().await;
-        let availability =
-            result.map_err(|error| runtime_job::with_cleanup_error(error, &cleanup))?;
+        let availability = result.map_err(|mut error| {
+            error.message = runtime_job::with_cleanup_error(error.message, &cleanup);
+            error
+        })?;
         cleanup?;
         let mut selected = self.executable.lock().unwrap();
         // Cleanup may finish after a newer inspection. Only its own generation

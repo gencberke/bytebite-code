@@ -404,6 +404,10 @@ impl Engine {
                 .runtime_recovery_error
                 .as_ref()
                 .map(ToString::to_string);
+            check.failure = check
+                .error
+                .as_ref()
+                .map(|_| bytebite_code_contracts::ProviderCheckFailure::Failed);
             let should_check = check.check_required && check.error.is_none();
             self.publish(state, EntityUpdate::ProviderCheckChanged { check });
             if should_check {

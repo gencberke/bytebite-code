@@ -254,7 +254,7 @@ export function ApplicationSettings({
             >
               <option value="">No title model</option>
               {title.choices.map((choice) => (
-                <option key={choice.id} value={choice.id}>
+                <option key={choice.id} value={choice.id} disabled={choice.disabled}>
                   {choice.label}
                 </option>
               ))}

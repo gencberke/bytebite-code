@@ -106,6 +106,29 @@ pub async fn probe_bounded<T>(
     .await
 }
 
+/// A provider whose catalog command reports account state on stderr.
+/// Interpret the bounded diagnostic here, never expose it as a UI error.
+pub async fn catalog_probe<T>(
+    executable: &Path,
+    workspace: &Path,
+    arguments: &[&str],
+    registry: Option<Arc<dyn RuntimeRegistry>>,
+    describe: fn(ProbeFailure) -> String,
+    interpret: impl FnOnce(ProbeOutput, Option<String>) -> Result<T, String>,
+) -> Result<T, String> {
+    let job =
+        Job::spawn_captured_probe(executable, workspace, arguments, registry, None, &[]).await;
+    collect(
+        job,
+        executable,
+        PROBE_OUTPUT_LIMIT,
+        PROBE_TIMEOUT,
+        describe,
+        interpret,
+    )
+    .await
+}
+
 /// A usage CLI can start a private server, contact the account service and
 /// list many quota groups. Capture bounded diagnostics only for these probes.
 pub async fn usage_probe<T>(

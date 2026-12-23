@@ -259,8 +259,8 @@ export function ProviderManagement({
             const updatable =
               onUpdate && instance.update && !instance.update.manualCommand && instance.update.state !== 'updating'
             const signIn = instance.signIn
-            // Any instance can sign in, including the default one in the provider's own directory.
             const canSignIn =
+              takesAccounts(provider) &&
               !!onSignIn &&
               !missing &&
               !signIn?.running &&
@@ -292,7 +292,7 @@ export function ProviderManagement({
                               Edit this account to correct or clear the executable path.
                             </span>
                           ) : null}
-                          {signIn?.running ? null : missing || (instance.status === 'signed-out' && onSignIn) ? (
+                          {signIn?.running ? null : missing || (instance.status === 'signed-out' && canSignIn) ? (
                             <SetupDetails instance={instance} />
                           ) : modelsListed ? (
                             <span className="mt-0.5 text-xs text-muted-foreground">{openCodeCatalog.detail}</span>

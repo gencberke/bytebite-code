@@ -193,9 +193,9 @@ opens directly with Dark and Cursor kept. It captures the three steps.
 
 ## Session titles
 
-`pnpm test:native --built --ui-parity --case titles` drives General settings and
-the real host with scripted Codex. It covers no initial selection, save refusal
-and Retry, clearing, an unavailable saved choice, a separate title model and
+`pnpm test:native --built --ui-parity --case titles` drives Sessions settings and
+the real host with scripted Codex. It covers no initial selection, a blocked
+model becoming selectable after recheck, clearing, an unavailable saved choice, a separate title model and
 workspace, fallback, manual rename, and Quit/relaunch. Light and dark pairs
 compare the Session titles group with its pending fixtures.
 
@@ -1564,7 +1564,7 @@ bubble, and that no delivery Turn follows when the Turn ends.
 [GEN-302](specs/opencode.md)) chooses OpenCode with the scripted OpenCode
 peer's `subagent-stop-question` scenario: Full access and Manual on the permission menu, with no Plan control, a Turn whose working subagent opens in the detail panel, Stop closing the process
 without `session/cancel`, a follow-up that loads the conversation in a new
-process and answers a question on one card, a switch to Manual with an agent-endpoint checklist during edit approval and both steps completed after the write, and the Providers row. Each case writes pending fixture pairs in
+process and answers a question on one card, a switch to Manual with an agent-endpoint checklist during edit approval and both steps completed after the write, Decline and Stop during separate pending edits with no further write, and the Providers row. Each case writes pending fixture pairs in
 light and dark.
 
 ## Compaction, Keep awake and resources

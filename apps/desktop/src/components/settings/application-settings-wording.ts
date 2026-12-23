@@ -6,8 +6,9 @@ export function titleChoiceLabel(provider: string, instance: string, model: stri
 }
 
 /** The saved choice the catalog no longer offers. */
-export function unavailableTitleChoiceLabel(instance: string, model: string) {
-  return `${instance} · ${model} (unavailable)`
+export function unavailableTitleChoiceLabel(instance: string, model: string, provider?: string) {
+  const label = provider ? titleChoiceLabel(provider, instance, model) : `${instance} · ${model}`
+  return `${label} (unavailable)`
 }
 
 /** The modes each provider uses for one default-permissions choice, in its own words. */

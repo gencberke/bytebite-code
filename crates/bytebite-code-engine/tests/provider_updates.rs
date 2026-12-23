@@ -265,12 +265,12 @@ impl Provider for Peer {
         workspace: PathBuf,
         registry: Option<Arc<dyn RuntimeRegistry>>,
         installed: &mut Option<String>,
-    ) -> Result<ProviderAvailability, String> {
+    ) -> Result<ProviderAvailability, bytebite_code_provider::InspectionError> {
         if take_one(&self.installed.failing_checks) {
             return Err("The provider version check failed once".into());
         }
         *installed = Some(format!("1.0.{}", self.version()));
-        self.inspect(workspace, registry).await
+        self.inspect(workspace, registry).await.map_err(Into::into)
     }
 
     async fn inspect(

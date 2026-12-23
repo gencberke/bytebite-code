@@ -256,6 +256,7 @@ impl ProviderRegistry {
         let provider = self.adapter(id)?;
         let descriptor = provider.descriptor();
         Some(ProviderCheck {
+            failure: None,
             sign_in: None,
             catalog_revision: None,
             work_mode_catalog: provider.work_mode_catalog(),

@@ -7,7 +7,7 @@ use super::{
 };
 use bytebite_code_contracts::{
     CommandReceipt, EngineEvent, EngineUpdate, EntityUpdate, ProviderAvailability, ProviderCatalog,
-    SessionSummary,
+    ProviderCheckFailure, SessionSummary,
 };
 use bytebite_code_provider::{Provider, RuntimeRegistry};
 use std::path::PathBuf;
@@ -127,6 +127,7 @@ impl Engine {
             .versions_without_catalog
             .insert(instance.into(), available.version);
         check.catalog_revision = None;
+        check.failure = Some(ProviderCheckFailure::AuthenticationRejected);
         check.error = Some(message.into());
         self.publish(state, EntityUpdate::ProviderCheckChanged { check });
         self.stale_attachments(state, false, |id, _| id == instance);
@@ -274,6 +275,7 @@ impl Engine {
             check.checking = false;
             check.availability = None;
             check.catalog_revision = None;
+            check.failure = Some(ProviderCheckFailure::Failed);
             check.error = Some(error.into());
             self.publish(state, EntityUpdate::ProviderCheckChanged { check });
         }
@@ -583,6 +585,7 @@ impl Engine {
         check.checking = true;
         check.availability = None;
         check.catalog_revision = None;
+        check.failure = None;
         check.error = None;
         self.publish(state, EntityUpdate::ProviderCheckChanged { check });
         Some(generation)
@@ -641,7 +644,7 @@ impl Engine {
                     directory.release().await;
                     result
                 }
-                Err(error) => Err(error),
+                Err(error) => Err(error.into()),
             };
             let Some(inner) = weak.upgrade() else {
                 return;
@@ -718,13 +721,14 @@ impl Engine {
                     Err(error) => {
                         let provider = ErrorProvider::from_name(&check.provider);
                         engine.record_local_error(
-                            if bytebite_code_provider::sign_in::reports_signed_out(error) {
+                            if error.failure == ProviderCheckFailure::SignedOut {
                                 LocalError::ProviderSignedOut(provider)
                             } else {
                                 LocalError::ProviderCheck(provider)
                             },
                         );
-                        check.error = Some(error.clone());
+                        check.failure = Some(error.failure.clone());
+                        check.error = Some(error.message.clone());
                     }
                 }
                 engine.publish(&mut state, EntityUpdate::ProviderCheckChanged { check });
@@ -744,7 +748,7 @@ impl Engine {
                 engine.recheck_command_catalogs(&mut state, &job_instance);
                 let answer = CheckAnswer {
                     draft_generation,
-                    result,
+                    result: result.map_err(|error| error.message),
                     model,
                     effort,
                 };
@@ -789,6 +793,7 @@ impl Engine {
         let error = "The provider configuration directory no longer exists or has changed";
         if let Some(mut check) = state.provider_checks.get(instance).cloned() {
             check.checking = false;
+            check.failure = Some(ProviderCheckFailure::Failed);
             check.error = Some(error.into());
             self.publish(state, EntityUpdate::ProviderCheckChanged { check });
         }

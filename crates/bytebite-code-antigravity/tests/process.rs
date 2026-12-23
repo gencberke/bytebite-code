@@ -1150,11 +1150,15 @@ async fn checks_read_the_version_and_catalog_without_a_conversation() {
     let signed_out = Fixture::new("signed-out");
     let error = signed_out
         .provider
-        .inspect(signed_out.workspace(), None)
+        .inspect_with_version(signed_out.workspace(), None, &mut None)
         .await
         .unwrap_err();
     assert_eq!(
-        error,
+        error.failure,
+        bytebite_code_contracts::ProviderCheckFailure::SignedOut
+    );
+    assert_eq!(
+        error.message,
         "Antigravity did not list its models. Sign in to Antigravity in a terminal, then retry."
     );
 

@@ -26,6 +26,7 @@ use bytebite_code_contracts::{
     ProviderCapabilities, ToolAction, WorkItem, WorkModeCatalog, WorkModeInfo, WorkModes,
     WorkStatus, path_spelling,
 };
+use bytebite_code_provider::InspectionError;
 use bytebite_code_provider::{
     AttachmentStatus, Provider, ProviderControl, ProviderDescriptor, ProviderRuntime,
     ProviderVersion, RuntimeLaunch, RuntimeRegistry, TurnEnd, TurnRequest,
@@ -210,10 +211,7 @@ async fn probe(
                     && serde_json::from_slice::<Value>(&output.bytes)
                         .is_ok_and(|value| value["loggedIn"] == false)
                 {
-                    return Err(
-                        "Claude Code is not signed in; sign in from Settings → Providers and retry"
-                            .into(),
-                    );
+                    return Ok(output.bytes);
                 }
                 return Err("Claude check failed".into());
             }
@@ -594,6 +592,7 @@ impl Provider for ClaudeProvider {
     ) -> Result<ProviderAvailability, String> {
         self.inspect_with_version(workspace, registry, &mut None)
             .await
+            .map_err(|error| error.message)
     }
 
     async fn inspect_with_version(
@@ -601,7 +600,7 @@ impl Provider for ClaudeProvider {
         workspace: PathBuf,
         registry: Option<Arc<dyn RuntimeRegistry>>,
         installed: &mut Option<String>,
-    ) -> Result<ProviderAvailability, String> {
+    ) -> Result<ProviderAvailability, InspectionError> {
         let (generation, path) = {
             let mut selected = self.selected.lock().unwrap();
             selected.generation = selected
@@ -614,11 +613,11 @@ impl Provider for ClaudeProvider {
             (selected.generation, selected.path.clone())
         };
         let path = match &self.search {
-            Some(search) => search.resolve(&CLAUDE_EXECUTABLE).await?,
+            Some(search) => search.resolve_for_check(&CLAUDE_EXECUTABLE).await?,
             None => match path {
                 Some(path) if path.is_file() => path,
-                Some(path) => return Err(missing_at(&path)),
-                None => return Err("Claude executable unavailable".into()),
+                Some(path) => return Err(InspectionError::missing(missing_at(&path))),
+                None => return Err(InspectionError::missing("Claude executable unavailable")),
             },
         };
         let v = version(&path, &workspace, registry.clone(), self.home_environment()).await?;
@@ -649,10 +648,9 @@ impl Provider for ClaudeProvider {
         match auth["loggedIn"] {
             Value::Bool(true) => {}
             Value::Bool(false) => {
-                return Err(
-                    "Claude Code is not signed in; sign in from Settings → Providers and retry"
-                        .into(),
-                );
+                return Err(InspectionError::signed_out(
+                    "Claude Code is not signed in; sign in from Settings → Providers and retry",
+                ));
             }
             _ => return Err("Claude authentication status is invalid".into()),
         }
