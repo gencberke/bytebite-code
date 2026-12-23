@@ -40,7 +40,7 @@ import.meta.hot?.dispose(() => {
 
 // The one startup read of the settings store: the first paint already uses the saved theme, and
 // side panels and the settings form start from the same read. The host applies the window's side.
-void source.settingsStore.load().then(() =>
+void Promise.all([source.settingsStore.load(), source.pagePreviewReady]).then(() =>
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <TooltipProvider>

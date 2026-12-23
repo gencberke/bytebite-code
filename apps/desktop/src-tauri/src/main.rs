@@ -721,7 +721,6 @@ fn main() {
                     error,
                 ),
             };
-            engine.set_page_previews(page_preview::ENABLED)?;
             // Bound before provider checks or any message can open an attachment.
             app.manage(agent_endpoint::AgentEndpointHost::start(
                 &engine,
@@ -740,7 +739,10 @@ fn main() {
                 #[cfg(windows)]
                 window_appearance::follow_minimize(&window);
                 #[cfg(target_os = "macos")]
-                page_preview::seal(&window);
+                {
+                    page_preview::seal(&window);
+                    engine.set_page_previews(true)?;
+                }
                 window_appearance::follow(engine.clone(), window);
             }
             app.manage(engine);
@@ -779,6 +781,8 @@ fn main() {
             read_workspace_mentions,
             read_workspace_directory,
             read_workspace_file,
+            #[cfg(windows)]
+            page_preview::page_preview_ready,
             page_preview::open_page_preview,
             read_session_control,
             read_session_history,

@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<script>
+  // No workspace content is read until both trusted frames have finished.
+  const clean = window !== window.top && !('ipc' in window) &&
+    !Object.getOwnPropertyNames(window).some(name => /tauri|bytebite|wdio/i.test(name))
+  const offline = location.pathname === '/check/offline'
+  fetch(location.pathname + '/result', { mode: 'no-cors', cache: 'no-store' })
+    .then(() => !offline, () => offline)
+    .then(expected => parent.postMessage(clean && expected ? 'preview:isolated' : 'preview:failed', '*'))
+</script>

@@ -1628,3 +1628,18 @@ folder and ByteBite Code store are disposable, but the installed provider keeps 
 normal user environment and conversation history. Native Codex test conversations
 can therefore appear in the desktop sidebar even when acceptance windows are
 hidden. These tests neither hide nor delete those provider histories.
+
+## Windows linked pages
+
+Run `pnpm test:native --ui-parity --case html-page` for interactive pages,
+isolation and the provisional card comparison. Then use the same binary with
+`pnpm test:native --built --ui-parity --case html-page-unavailable`. The
+second case disables connection allowlists in its own WebView2 process and
+checks both direct host rejection and the ordinary file viewer.
+
+For DNS evidence set `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` only for the
+positive scripted run to `--log-net-log="<absolute path to a private file>"`.
+Inspect the WebView2 NetLog after exit. Require a speculative
+`HOST_RESOLVER_MANAGER_REQUEST` for `preview-control.localhost` and none for
+`preview-denied.localhost`. Both names are local. A missing control is
+inconclusive. Keep raw logs local.

@@ -72,6 +72,17 @@ mapping, source ports and the application-lifetime connection. Narrow
 it; do not build a second empty shell or a generic plugin framework. Moving
 files or keeping broad access to a parent state is not ownership separation.
 
+### Windows page isolation
+
+Cargo pins [Wry 0.57.2](../vendor/wry/Cargo.toml) from crates.io as a local
+patch. In `src/webview2/mod.rs` the main-frame scripts and Wry IPC setup run
+only in the top document. WebView2 otherwise installs them in every frame.
+The [host and renderer checks](specs/visual-replies.md#invariants-and-failures)
+also verify this boundary at startup. When upgrading, compare against the
+published crate, retain both guards until upstream enforces them, review the
+[notices](../THIRD_PARTY_NOTICES.md) and run both
+[native cases](testing-native.md#windows-linked-pages).
+
 ### Libraries for generic interface work
 
 Look for a suitable maintained library before writing generic interface

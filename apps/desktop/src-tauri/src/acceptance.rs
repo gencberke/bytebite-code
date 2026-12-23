@@ -486,6 +486,7 @@ mod enabled {
             for window in &mut context.config_mut().app.windows {
                 window.visible = false;
                 window.focus = false;
+                window.focusable = false;
             }
         }
         context

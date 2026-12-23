@@ -14,3 +14,7 @@ async-trait = "0.1"
 ts-rs = { version = "12", features = ["serde-compat"] }
 uuid = { version = "1", features = ["v4"] }
 tokio = { version = "1", features = ["full"] }
+
+# GEN-371: keep Tauri startup scripts out of untrusted WebView2 frames.
+[patch.crates-io]
+wry = { path = "vendor/wry" }
