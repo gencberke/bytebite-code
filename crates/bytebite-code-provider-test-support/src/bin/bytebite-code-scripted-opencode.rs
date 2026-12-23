@@ -1497,6 +1497,9 @@ impl Peer {
                               "status":"failed","content":text_content("Permission denied")}));
                 self.end(id, "cancelled");
             }
+            Answer::Withdrawn if self.scenario == "subagent-stop-question" => {
+                self.end(id, "cancelled");
+            }
             _ => self.violation("unexpected approval answer"),
         }
     }

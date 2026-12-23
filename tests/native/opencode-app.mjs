@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile, rename } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { executableName } from '../../scripts/toolchain.mjs'
 import {
@@ -221,6 +222,31 @@ export async function openCodeStates(app, { shot }) {
   const edit = (await turns(app)).at(-1)
   await edit.$('[data-slot="turn-line"]').click()
   await edit.$('[data-slot="task-list"][aria-label="Tasks 2/2"]').waitForDisplayed()
+
+  const greeting = join(app.workspace, 'hello.txt')
+  assert.equal(await readFile(greeting, 'utf8'), 'hi\n')
+  await rename(greeting, join(app.workspace, 'approved.txt'))
+  const pendingEdit = () => browser.$('[aria-label="Approval request"]')
+  await app.send('Ask before writing hello.txt again.')
+  await pendingEdit().waitForDisplayed({ timeout: 30000 })
+  await app.choose('Decline')
+  await until(async () => (await lastTurn(app)) === 'interrupted', 'denied edit ends Interrupted')
+  assert.equal(await exists(greeting), false)
+  assert.equal(await pendingEdit().isExisting(), false)
+  await app.capture('opencode-manual-denied')
+
+  await app.send('Ask before retrying hello.txt.')
+  await pendingEdit().waitForDisplayed({ timeout: 30000 })
+  await browser.$('button[aria-label="Stop the agent"]').click()
+  await until(async () => (await lastTurn(app)) === 'interrupted', 'Stop during approval ends Interrupted')
+  assert.equal(await pendingEdit().isExisting(), false)
+  assert.equal(await exists(greeting), false)
+  const frames = await app.received()
+  observed.approvalAnswers = frames.flatMap((frame) => frame.result?.outcome?.optionId ?? [])
+  assert.deepEqual(observed.approvalAnswers, ['once', 'reject'])
+  assert.equal(frames.filter((frame) => frame.method === 'session/cancel').length, 1)
+  assert.equal(await exists(join(app.control, 'violation')), false)
+  await app.capture('opencode-manual-stop')
 
   // Settings → Providers lists OpenCode with its mark.
   await openProviders(app)

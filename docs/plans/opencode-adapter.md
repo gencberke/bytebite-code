@@ -537,7 +537,10 @@ windows: run only the named ones, after saying so.
    `subagent-stop-question`. It opens the working child's command (OC5)
    and answers a question on one card after the stopped Session loads in
    another process (OC2). It checks both the answer frame and saved receipt.
-   OC1, OC3 and OC4 still assume a permission mode excluded by D-76.
+   At that point OC1, OC3 and OC4 assumed a mode excluded by D-76.
+   GEN-306 restored Manual on December 16. On December 23 the scripted
+   Windows app wrote the approved file, left it absent on Decline and
+   stopped a pending approval without sending another decision.
 
 ### Scripted peer cases (`bytebite-code-scripted-opencode`)
 
