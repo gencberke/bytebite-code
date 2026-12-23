@@ -929,19 +929,6 @@
   }
 }
 
-/* The selected card and chat travel independently of the fading Dashboard panels. */
-@utility dashboard-reader {
-  view-transition-name: dashboard-recap;
-}
-@utility dashboard-conversation {
-  view-transition-name: dashboard-chat;
-}
-::view-transition-group(dashboard-recap),
-::view-transition-group(dashboard-chat) {
-  animation-duration: var(--motion-slow);
-  animation-timing-function: var(--motion-ease);
-}
-
 /* A dialog is centered with translate, so it only fades and grows; its backdrop only fades. */
 @utility dialog-motion {
   &[data-state='open'] {
@@ -1451,11 +1438,21 @@
   background: color-mix(in srgb, var(--foreground) 12%, transparent);
   box-shadow: inset 0 0 0 2px var(--ring);
 }
-[data-split-preview='left']::after { right: 50%; }
-[data-split-preview='right']::after { left: 50%; }
-[data-split-preview='top']::after { bottom: 50%; }
-[data-split-preview='bottom']::after { top: 50%; }
-[data-dragging-tab] [data-split-preview]::after { inset: var(--split-inset); }
+[data-split-preview='left']::after {
+  right: 50%;
+}
+[data-split-preview='right']::after {
+  left: 50%;
+}
+[data-split-preview='top']::after {
+  bottom: 50%;
+}
+[data-split-preview='bottom']::after {
+  top: 50%;
+}
+[data-dragging-tab] [data-split-preview]::after {
+  inset: var(--split-inset);
+}
 [data-reference-drop] {
   outline: 2px solid var(--ring);
   outline-offset: 2px;

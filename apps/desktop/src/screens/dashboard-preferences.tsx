@@ -63,9 +63,7 @@ export function DashboardPreferences({ controller, source, providers }: Connecti
         model: selection ? state.model : '',
         effort: selection?.effort,
         busy: state.busy,
-        layout: state.layout,
-        selectedProject: state.selectedProject,
-        focusProject: state.focusProject
+        layout: state.layout
       }}
       actions={flow}
       minutes={state.interval}

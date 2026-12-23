@@ -6,12 +6,8 @@ import type { UsageView } from '@/components/usage/usage-limits-view'
 import type { UsageHistoryView } from '@/components/usage/usage-page-view'
 
 export const layoutOptions = {
-  overview: { label: 'Balanced', help: 'See recent projects, chat, sessions and usage together.' },
-  priorities: { label: 'Priorities', help: 'See sessions that need you first, with expandable recaps below.' },
-  reading: {
-    label: 'Reading & chat',
-    help: 'Read one project beside the shared chat. Switch to sessions or usage as needed.'
-  }
+  overview: { label: 'Overview', help: 'Chat beside what waits for you, recent projects and usage.' },
+  reading: { label: 'Reading & chat', help: 'Read one project’s full recap beside the chat.' }
 }
 
 export const filters = ['All', 'Needs you', 'To review', 'Working', 'Done'] as const
@@ -45,7 +41,11 @@ export type DashboardView = DashboardDisplay & {
   effort?: string
   notes: string[]
   suggestions: string[]
-  turns: { question: string; answer: string; notes?: string[] }[]
+  turns: { question: string; answer: string; time: string; notes?: string[]; sessionId?: string }[]
+  /** Recaps shown in Overview's conversation, each before the exchange at its index. */
+  opened: { projectId: string; before: number }[]
+  /** The question being answered. */
+  asking?: string
   busy?: string
   error?: string
   pending?: { sessionId: string; text: string }
@@ -60,8 +60,8 @@ export type DashboardActions = {
   refresh: () => void
   retry: () => void
   retryUsage: () => void
-  setFocus: (project?: string) => void
   selectProject: (project?: string) => void
+  foldUsage: (folded: boolean) => void
   setEffort: (effort: string) => void
   update: (change: Partial<Pick<DashboardView, 'prompt' | 'target' | 'draft' | 'model'>>) => void
   ask: (question: string, focusSuggestion?: boolean) => void

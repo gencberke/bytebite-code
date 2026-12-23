@@ -9,14 +9,15 @@ import type {
 } from '@/components/session-timeline/timeline-view'
 import { turnDurationLabel } from '@/components/session-timeline/turn-wording'
 
-const time = (timestamp: number) => new Date(timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+export const messageTime = (timestamp: number) =>
+  new Date(timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 
 export function userMessage(item: Item): UserMessageView {
-  return { text: item.text, timeLabel: time(item.createdAtMs), delivery: 'sent' }
+  return { text: item.text, timeLabel: messageTime(item.createdAtMs), delivery: 'sent' }
 }
 
 export function assistantMessage(item: Item): AssistantMessageView {
-  return { text: item.text, timeLabel: time(item.createdAtMs) }
+  return { text: item.text, timeLabel: messageTime(item.createdAtMs) }
 }
 
 /** A summary scans line boundaries without allocating line slices or row objects. */

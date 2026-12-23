@@ -1,5 +1,4 @@
 import { ChoiceRow, SettingsGroup, SettingsNote, SettingsRow } from '@/components/settings/settings-rows'
-import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { dashboardLayouts, type DashboardLayout } from '@/lib/dashboard-layout'
 import { DashboardModelPicker } from './dashboard-model-picker'
@@ -9,24 +8,14 @@ function LayoutPreview({ layout }: { layout: DashboardLayout }) {
   return (
     <span
       aria-hidden="true"
-      className="grid h-12 w-20 max-w-full grid-cols-6 grid-rows-4 gap-0.5 rounded-md bg-inset p-1 *:rounded-xs"
+      className="grid h-12 w-20 max-w-full grid-flow-dense grid-cols-6 grid-rows-4 gap-0.5 rounded-md bg-inset p-1 *:rounded-xs"
     >
       {layout === 'overview' ? (
         <>
-          <span className="col-span-2 bg-current/25" />
-          <span className="col-span-2 bg-current/25" />
-          <span className="col-span-2 bg-current/25" />
-          <span className="col-span-6 bg-current/60" />
-          <span className="col-span-3 row-span-2 bg-current/25" />
-          <span className="col-span-3 row-span-2 bg-current/25" />
-        </>
-      ) : layout === 'priorities' ? (
-        <>
+          <span className="col-span-4 row-span-3 bg-current/25" />
+          <span className="col-span-2 row-span-2 bg-current/25" />
+          <span className="col-span-2 row-span-2 bg-current/25" />
           <span className="col-span-4 bg-current/60" />
-          <span className="col-span-2 row-span-2 bg-current/25" />
-          <span className="col-span-4 row-span-2 bg-current/25" />
-          <span className="col-span-2 row-span-2 bg-current/25" />
-          <span className="col-span-4 bg-current/25" />
         </>
       ) : (
         <>
@@ -46,8 +35,8 @@ export function DashboardSettings({
   onChange,
   error
 }: {
-  view: Pick<DashboardView, 'layout' | 'selectedProject' | 'focusProject' | 'catalogs' | 'model' | 'effort' | 'busy'>
-  actions: Pick<DashboardActions, 'setFocus' | 'update' | 'setEffort'> & { setLayout(layout: DashboardLayout): void }
+  view: Pick<DashboardView, 'layout' | 'catalogs' | 'model' | 'effort' | 'busy'>
+  actions: Pick<DashboardActions, 'update' | 'setEffort'> & { setLayout(layout: DashboardLayout): void }
   minutes: number
   onChange: (value: number) => void
   error?: string
@@ -55,11 +44,11 @@ export function DashboardSettings({
   return (
     <>
       <SettingsGroup title="Layout">
-        <div className="px-4 pt-3">
+        <div className="px-4 py-3">
           <ToggleGroup
             type="single"
             aria-label="Dashboard layout"
-            className="grid w-full grid-cols-3"
+            className="grid w-full grid-cols-2"
             value={view.layout}
             onValueChange={(next) => {
               const layout = dashboardLayouts.find((id) => id === next)
@@ -81,16 +70,6 @@ export function DashboardSettings({
             {layoutOptions[view.layout].help}
           </p>
         </div>
-        <SettingsRow
-          label="Focus mode"
-          description="Show one full recap above chat. Turn off Focus to return to your layout."
-        >
-          <Switch
-            aria-label="Focus mode"
-            checked={view.focusProject !== undefined}
-            onCheckedChange={(on) => actions.setFocus(on ? (view.selectedProject ?? '') : undefined)}
-          />
-        </SettingsRow>
       </SettingsGroup>
       <SettingsGroup title="Recaps and chat">
         <SettingsRow

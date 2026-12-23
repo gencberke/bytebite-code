@@ -16,20 +16,23 @@ overview does not mark every Session read.
 
 ## Behavior
 
-- Cards show Projects with activity in the last seven days. The latest
+- Overview lists Projects with activity in the last seven days. The latest
   Session preview is available before generation. Refresh sends a batch of
   changed Projects or, when caught up, regenerates recent work. The same
   response supplies suggested questions. Starter questions are local.
-- Settings → Dashboard offers three [layouts](../decisions.md#d-93-choose-a-dashboard-layout-in-settings).
-  Balanced is the default. Priorities puts Sessions needing attention first,
-  with expandable Project recaps. Reading & chat puts a Project reader beside
-  the conversation, with Sessions and Usage available in the reader.
-- Read & ask switches to Focus and shows the full recap above the chat.
-  Expand recap opens the first visible or selected Project. Dashboard returns
-  to the chosen layout and restores focus to the initiating control.
-  Settings also offers Focus. Choosing a different layout exits Focus. Remember the
-  layout, selected Project and Focus per store. Switching preserves the
+- Settings → Dashboard offers two [layouts](../decisions.md#d-94-use-two-chat-first-dashboard-layouts).
+  Overview is the default and shows waiting Sessions, Projects and Usage
+  beside the conversation. Reading & chat shows one Project's full recap
+  there. A saved Balanced or Priorities choice opens Overview.
+- In Overview, selecting a Project opens its recap in the conversation.
+  Selecting another before asking replaces that recap. Once a question
+  follows it, the recap stays in the transcript. Selecting the Project again
+  or removing its chip returns to cross-project questions.
+- Remember the layout and whether Usage is folded per store. Remember the
+  selected Project only for Reading & chat. Switching layouts preserves the
   question, notes editor, target, draft and chat without generating a reply.
+- A question stays visible while it is answered and after a failure. When an
+  answer concerns one Project, the reply links to its latest Session.
 - Settings → Dashboard and Dashboard share the model and effort.
   Choose a ready Codex, Claude or Antigravity (agy 1.6.2+) model. Changing
   the model clears saved recaps. Settings → Dashboard offers automatic
@@ -37,11 +40,10 @@ overview does not mark every Session read.
   automatic refresh runs only while Dashboard is visible and uncovered,
   for changed activity. Daily means 24 hours. Missed intervals never stack.
 - Questions use recent Projects unless the question names a Project, in
-  which case older work is eligible. Focus, Reading & chat and an expanded
-  recap in Priorities default to the selected Project and its recap. Their
-  preset questions always refer to that Project. If it leaves the seven-day
-  window, Focus and Reading & chat show the most recent Project instead.
-  Priorities collapses the recap and returns to cross-project questions.
+  which case older work is eligible. A selected Project and its recap are
+  the default subject, and preset questions refer to it. If it leaves the
+  seven-day window, Reading & chat shows the most recent Project and
+  Overview returns to cross-project questions.
   Include up to eight Projects with the five latest listed, unarchived Session titles, states, timestamps and
   short previews per Project. A fresh request includes excerpts from up to
   four previous exchanges for Codex and Claude. An unchanged Antigravity chat
@@ -97,9 +99,10 @@ With four active Projects, scroll to the fourth. Refresh once, add a note,
 ask a suggested question, leave and return, then clear and check the note
 survives. Check All and a state filter, compare daily provider shares for
 both metrics, change layout and effort in Settings and verify that Dashboard
-reflects them without starting any generation. Switch between the three layouts
-with a draft, follow an expanded Project into Reading & chat and return from
-Focus. Verify that the conversation and draft survive. Select one
+reflects them without starting any generation. Open a recap in the
+conversation, replace it and remove it. Fold and unfold Usage. Switch between
+the two layouts with a draft and a note in progress. Verify that both and the
+conversation survive. Select one
 Session and verify exactly one follow-up. Choose an interval and verify that
 unchanged work or an immediate reload after failure makes no repeat request.
 

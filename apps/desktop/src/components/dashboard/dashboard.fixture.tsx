@@ -1,40 +1,32 @@
 import { defineFixture } from '@/fixtures/define-fixture'
-import { Dashboard } from './dashboard'
+import { DashboardStudy } from './dashboard-demo'
+import { recaps, sampleTurn } from './dashboard-samples'
 import type { DashboardView } from './dashboard-view'
-import { sampleActions as actions, sampleDashboard as view } from './dashboard-samples'
 
-const preview = (state: DashboardView) =>
+const preview = (initial?: Partial<DashboardView>, width = 1014) =>
   defineFixture({
-    width: 1014,
+    width,
     render: () => (
-      <div className="surface-panel flex h-192">
-        <Dashboard view={state} actions={actions} />
+      <div className="h-200">
+        <DashboardStudy initial={initial} />
       </div>
     )
   })
-export const overview = preview(view)
-export const conversation = preview({
-  ...view,
-  turns: [
-    {
-      question: 'What needs my approval?',
-      answer:
-        'The payments session wants to list pending migrations. It will not apply them. Keep the feature behind its flag until the audit.'
-    }
-  ]
-})
+const project = recaps[0]!.project
+const opened = [{ projectId: project, before: 0 }]
 
-export const focus = preview({
-  ...view,
-  focusProject: view.cards[0]!.id,
-  cards: view.cards.map((card, i) =>
-    i
-      ? card
-      : {
-          ...card,
-          text:
-            card.text +
-            ' The second stress run finished without dropped output. The team still needs to check slow readers and cancellation before the change ships.'
-        }
-  )
+export const overview = preview()
+export const conversation = preview({ turns: [sampleTurn] })
+export const recap = preview({ selectedProject: project, opened, usageFolded: true })
+export const answering = preview({
+  selectedProject: project,
+  opened,
+  prompt: 'What is left before review?',
+  asking: 'What is left before review?',
+  busy: 'Thinking…'
 })
+export const reading = preview({ layout: 'reading' })
+export const readingConversation = preview({ layout: 'reading', turns: [sampleTurn] })
+export const quiet = preview({ rows: [], cards: [], history: undefined, usage: { providers: [] }, model: '' })
+export const narrow = preview({ turns: [sampleTurn] }, 560)
+export const narrowReading = preview({ layout: 'reading', turns: [sampleTurn] }, 560)

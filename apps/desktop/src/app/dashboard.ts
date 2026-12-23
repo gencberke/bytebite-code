@@ -27,12 +27,25 @@ type Saved = DashboardDisplay & {
   recaps: Record<string, Recap>
   suggestions: string[]
 }
-type ChatTurn = { model: string; question: string; answer: string; notes?: string[] }
+type ChatTurn = {
+  model: string
+  question: string
+  answer: string
+  atMs: number
+  notes?: string[]
+  /** The Session to open or message about this answer, when it concerns one project. */
+  sessionId?: string
+}
+/** A recap shown in the conversation, before the exchange at this index. */
+type OpenedRecap = { projectId: string; before: number }
 type State = Saved & {
   prompt: string
   target: string
   draft: string
   turns: ChatTurn[]
+  opened: OpenedRecap[]
+  /** The question being answered. The prompt keeps it until the answer arrives. */
+  asking?: string
   busy?: string
   error?: string
   storageError?: string
@@ -57,7 +70,6 @@ function restore(key: string): Saved {
     if (
       s &&
       typeof s.model === 'string' &&
-      (s.focusProject === undefined || typeof s.focusProject === 'string') &&
       (s.effort === undefined || typeof s.effort === 'string') &&
       recapMinutes.includes(s.interval) &&
       Number.isFinite(s.lastAttempt) &&
@@ -68,9 +80,13 @@ function restore(key: string): Saved {
       Object.values(s.recaps as Record<string, Recap>).every(
         (r) => typeof r.text === 'string' && typeof r.revision === 'string'
       )
-    )
+    ) {
+      // Balanced, Priorities and Focus were saved before the two layouts.
+      const { focusProject, ...saved } = s
+      const layout = dashboardLayouts.includes(s.layout) ? s.layout : 'overview'
+      const selected = s.selectedProject ?? focusProject
       return {
-        ...s,
+        ...saved,
         recaps: Object.fromEntries(
           Object.entries(s.recaps as Record<string, Recap>).map(([id, recap]) => [
             id,
@@ -78,9 +94,12 @@ function restore(key: string): Saved {
           ])
         ),
         suggestions: boundedSuggestions(s.suggestions),
-        layout: dashboardLayouts.includes(s.layout) ? s.layout : 'overview',
-        selectedProject: typeof s.selectedProject === 'string' ? s.selectedProject : s.focusProject
+        layout,
+        // Overview starts across projects: the conversation that opened a recap does not outlive the window.
+        selectedProject: layout === 'reading' && typeof selected === 'string' ? selected : undefined,
+        usageFolded: s.usageFolded === true
       }
+    }
   } catch {
     /* An unreadable preference must never enable automatic requests. */
   }
@@ -96,6 +115,12 @@ function boundedSuggestions(values: string[]) {
     .filter((s) => s.trim())
     .slice(0, 3)
     .map((s) => dashboardExcerpt(s.trim(), 300))
+}
+
+/** Whether the text names the project as a word, so `api` is not found in `rapid`. */
+function names(text: string, project: string) {
+  const name = project.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`(?<![\\p{L}\\p{N}_-])${name}(?![\\p{L}\\p{N}_-])`, 'u').test(text.toLowerCase())
 }
 
 export function revision(project: SummaryInput) {
@@ -135,7 +160,15 @@ export class DashboardFlow {
     } catch {
       /* No recoverable receipt. */
     }
-    this.view = new ViewStore<State>({ ...restore(this.key), turns: [], prompt: '', draft: '', target: '', pending })
+    this.view = new ViewStore<State>({
+      ...restore(this.key),
+      turns: [],
+      opened: [],
+      prompt: '',
+      draft: '',
+      target: '',
+      pending
+    })
   }
   private patch(change: Partial<State>) {
     this.view.publish({ ...this.view.read(), ...change })
@@ -151,8 +184,8 @@ export class DashboardFlow {
       lastAttempt,
       attempted,
       layout,
-      focusProject,
-      selectedProject
+      selectedProject,
+      usageFolded
     } = {
       ...this.view.read(),
       ...change
@@ -170,8 +203,8 @@ export class DashboardFlow {
           lastAttempt,
           attempted,
           layout,
-          focusProject,
-          selectedProject
+          selectedProject,
+          usageFolded
         })
       )
       this.patch({ ...change, storageError: undefined })
@@ -185,13 +218,22 @@ export class DashboardFlow {
     if (!this.save(change)) this.patch(change)
   }
   setLayout = (layout: DashboardLayout) => {
-    this.display({ layout, focusProject: undefined })
+    this.display({ layout })
   }
+  foldUsage = (usageFolded: boolean) => {
+    this.display({ usageFolded })
+  }
+  /** Browsing replaces a recap nobody has asked about yet, so the conversation keeps only those that led somewhere. */
   selectProject = (selectedProject?: string) => {
+    const { turns, asking, opened } = this.view.read()
+    const before = turns.length + (asking === undefined ? 0 : 1)
     this.display({ selectedProject })
-  }
-  setFocus = (focusProject?: string) => {
-    this.display({ focusProject, ...(focusProject ? { selectedProject: focusProject } : {}) })
+    this.patch({
+      opened: [
+        ...opened.filter((recap) => recap.before < before),
+        ...(selectedProject ? [{ projectId: selectedProject, before }] : [])
+      ]
+    })
   }
   configure = (interval: number) => {
     if (recapMinutes.some((value) => value === interval)) this.save({ interval, lastAttempt: Date.now() })
@@ -233,13 +275,20 @@ export class DashboardFlow {
   }
   clear = () => {
     if (this.view.read().busy) return
-    const { turns } = this.view.read()
+    const { turns, opened, layout, selectedProject } = this.view.read()
     this.previousRequestId = undefined
-    this.patch({ turns: [], prompt: '', error: undefined })
+    this.patch({ turns: [], opened: [], prompt: '', error: undefined })
+    // The reader keeps its project. In Overview the project was part of the conversation.
+    if (layout === 'overview') this.display({ selectedProject: undefined })
     this.offer('Undo clear', () => {
       // A post-Clear conversation cannot know the exchanges restored here.
       this.previousRequestId = undefined
-      this.patch({ turns: [...turns, ...this.view.read().turns] })
+      const current = this.view.read()
+      this.patch({
+        turns: [...turns, ...current.turns],
+        opened: [...opened, ...current.opened.map((r) => ({ ...r, before: r.before + turns.length }))]
+      })
+      if (!current.selectedProject) this.display({ selectedProject })
     })
   }
   addNote = (value: string) => {
@@ -293,14 +342,17 @@ export class DashboardFlow {
     task: string,
     input: object,
     apply: (result: Awaited<ReturnType<DashboardSource['request']>>, requestId: string) => void | Promise<void>,
-    automatic = false,
-    previousRequestId?: string
+    {
+      automatic = false,
+      previousRequestId,
+      asking
+    }: { automatic?: boolean; previousRequestId?: string; asking?: string } = {}
   ) {
     if (this.view.read().busy || this.view.read().storageError) return
     this.automatic = automatic
     const requestId = this.controller.commandId()
     this.requestId = requestId
-    this.patch({ busy: task, error: undefined })
+    this.patch({ busy: task, asking, error: undefined })
     try {
       const result = await this.source.request({
         requestId,
@@ -317,7 +369,7 @@ export class DashboardFlow {
       this.requestId = undefined
       this.automatic = false
       this.stopping = false
-      this.patch({ busy: undefined })
+      this.patch({ busy: undefined, asking: undefined })
     }
   }
   refresh = (selection: DashboardQuery['selection'], recent: SummaryInput[], auto = false) => {
@@ -363,7 +415,7 @@ export class DashboardFlow {
         if (incomplete) this.patch({ error: 'Incomplete recap. Refresh to try missing projects again.' })
         this.save({ recaps, suggestions: boundedSuggestions(result.suggestions) })
       },
-      auto
+      { automatic: auto }
     )
   }
   ask = (
@@ -434,15 +486,27 @@ export class DashboardFlow {
         if (!answer) throw new Error('The model returned no answer.')
         const notes = state.notes.filter((_, index) => result.usedNotes.includes(index))
         const turns = this.view.read().turns
+        const mentioned = input.projects.filter((p) => names(answer, p.name))
+        const about = mentioned.length === 1 ? mentioned : input.projects
         // Undo may have changed the transcript while this answer was running.
         this.previousRequestId = turns === state.turns ? requestId : undefined
         this.patch({
-          turns: [...turns, { model: state.model, question, answer, notes }],
+          turns: [
+            ...turns,
+            {
+              model: state.model,
+              question,
+              answer,
+              notes,
+              atMs: Date.now(),
+              sessionId: about.length === 1 ? about[0]!.sessions[0]!.id : undefined
+            }
+          ],
+          asking: undefined,
           prompt: state.prompt === question ? '' : state.prompt
         })
       },
-      false,
-      resume ? this.previousRequestId : undefined
+      { previousRequestId: resume ? this.previousRequestId : undefined, asking: question }
     )
   }
   private target(id: string) {

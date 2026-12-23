@@ -2034,7 +2034,7 @@ only macOS offers it.
 
 ## D-93: Choose a Dashboard layout in Settings
 
-Status: accepted
+Status: superseded by D-94
 
 2026-12-23 · Owner, [GEN-356](https://linear.app/gencberke/issue/GEN-356).
 Keep all three arrangements from the interactive comparison. A user can
@@ -2042,3 +2042,17 @@ prioritize pending decisions or reserve more space for reading and chat
 without losing the overview as an option. Expose the layout and Focus in
 Settings → Dashboard. See [behavior](specs/dashboard.md) and
 [visual details](design/surfaces.md#dashboard). App acceptance is separate.
+
+## D-94: Use two chat-first Dashboard layouts
+
+Status: accepted
+
+2026-12-23 · Owner, [GEN-356](https://linear.app/gencberke/issue/GEN-356).
+Supersedes [D-93](#d-93-choose-a-dashboard-layout-in-settings). The owner
+found the three layouts laborious and repetitive and wanted the conversation
+in front. Overview joins Balanced and Priorities. Reading & chat keeps one full
+recap beside the chat. A separate Focus mode is gone because a recap opens
+inside the conversation. Usage stays visible and folds in both layouts, since
+hiding it behind a button lost the sense of a dashboard. See
+[behavior](specs/dashboard.md) and [visual details](design/surfaces.md#dashboard).
+App acceptance is separate.

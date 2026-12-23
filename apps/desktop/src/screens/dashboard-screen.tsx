@@ -14,6 +14,7 @@ import { usageView } from './usage-limits-mapping'
 import { usageHistoryView } from './usage-history-mapping'
 import { subscribeToNothing } from './session-background-tasks'
 import { useDashboardModels } from './dashboard-preferences'
+import { messageTime } from './timeline-mapping'
 
 type Connection = { controller: SessionController; source: DashboardSource }
 export function DashboardScreen({
@@ -98,8 +99,10 @@ export function DashboardScreen({
     [recent, state.recaps, minute]
   )
   const history = useMemo(() => state.history && usageHistoryView(state.history), [state.history])
+  const turns = useMemo(() => state.turns.map((turn) => ({ ...turn, time: messageTime(turn.atMs) })), [state.turns])
   const view: DashboardView = {
     ...state,
+    turns,
     rows,
     cards,
     history,
@@ -120,8 +123,8 @@ export function DashboardScreen({
         retryUsage: flow.usage,
         update: flow.update,
         setEffort: flow.setEffort,
-        setFocus: flow.setFocus,
         selectProject: flow.selectProject,
+        foldUsage: flow.foldUsage,
         ask: (q, focusSuggestion) =>
           selection && void flow.ask(selection, q, projects, { focusSuggestion, resume, recent }),
         write: (direct) => selection && void flow.write(selection, direct),

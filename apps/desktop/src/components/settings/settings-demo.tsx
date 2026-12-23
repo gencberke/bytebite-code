@@ -79,8 +79,7 @@ export function SettingsDemo({
           minutes={minutes}
           onChange={setMinutes}
           actions={{
-            setLayout: (layout) => setDashboard({ ...dashboard, layout, focusProject: undefined }),
-            setFocus: (focusProject) => setDashboard({ ...dashboard, focusProject }),
+            setLayout: (layout) => setDashboard({ ...dashboard, layout }),
             update: (change) => setDashboard({ ...dashboard, ...change }),
             setEffort: (effort) => setDashboard({ ...dashboard, effort })
           }}

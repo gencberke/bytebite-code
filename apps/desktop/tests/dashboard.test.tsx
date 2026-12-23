@@ -108,7 +108,7 @@ test('only explicit questions include old projects, notes survive Clear and hist
   flow.undo()
   assert.equal(flow.view.read().turns.length, 2)
 })
-test('Focus retains the full recap and draft without a new request and asks about the visible project', async () => {
+test('an opened recap keeps the draft without a new request and directs questions to its project', async () => {
   const { flow, source, reload, requests } = setup()
   const text = 'Recent activity. '.repeat(40) + 'The final decision was green.'
   const list = [project('today'), project('other')]
@@ -118,9 +118,9 @@ test('Focus retains the full recap and draft without a new request and asks abou
   }
   await flow.refresh(selection, list)
   flow.update({ prompt: 'What color?' })
-  flow.setFocus('other')
+  flow.selectProject('other')
   assert.equal(flow.view.read().prompt, 'What color?')
-  assert.equal(reload().view.read().focusProject, 'other')
+  assert.deepEqual(flow.view.read().opened, [{ projectId: 'other', before: 0 }])
   assert.equal(reload().view.read().recaps.other?.text, text)
   assert.equal(requests.length, 1)
   await flow.ask(selection, 'a'.repeat(799) + '🌊', list)
@@ -134,12 +134,13 @@ test('Focus retains the full recap and draft without a new request and asks abou
   assert.equal(followup.history[0].question, 'a'.repeat(799))
   assert.equal(requests[2]!.previousRequestId, requests[1]!.requestId)
   flow.clear()
-  flow.setFocus()
+  assert.deepEqual(flow.view.read().opened, [])
   await flow.ask(selection, 'Start again', list, { resume: true })
   assert.equal(requests[3]!.previousRequestId, undefined)
   assert.deepEqual(JSON.parse(requests[3]!.input).projects, list)
-  assert.equal(reload().view.read().focusProject, undefined)
   flow.undo()
+  assert.equal(flow.view.read().selectedProject, 'other')
+  assert.deepEqual(flow.view.read().opened, [{ projectId: 'other', before: 0 }])
 })
 
 test('layout changes keep one conversation and use the visible project until it ages out', async () => {
@@ -153,13 +154,14 @@ test('layout changes keep one conversation and use the visible project until it 
   await flow.ask(selection, 'What changed?', list, { resume: true })
   assert.equal(JSON.parse(requests[1]!.input).reading.projectId, 'beta')
   flow.update({ prompt: 'Keep writing' })
-  flow.setFocus('beta')
-  flow.setLayout('priorities')
+  assert.equal(reload().view.read().selectedProject, 'beta', 'the reader returns to its project')
+  flow.setLayout('overview')
+  flow.foldUsage(true)
   const restored = reload().view.read()
-  assert.equal(restored.layout, 'priorities')
+  assert.equal(restored.layout, 'overview')
   assert.equal(restored.interval, 10)
-  assert.equal(restored.focusProject, undefined)
-  assert.equal(restored.selectedProject, 'beta')
+  assert.equal(restored.usageFolded, true)
+  assert.equal(restored.selectedProject, undefined, 'a new window starts Overview across projects')
   assert.equal(flow.view.read().prompt, 'Keep writing')
   assert.equal(flow.view.read().turns.length, 2)
   assert.equal(requests.length, 2)
@@ -176,20 +178,69 @@ test('layout changes keep one conversation and use the visible project until it 
   assert.deepEqual(JSON.parse(requests[5]!.input).projects, [changed[1]])
 })
 
-test('Dashboard preferences saved before layout choices keep the focused project and notes', () => {
+test('preferences from the earlier layouts and Focus open one of the two layouts and keep the notes', () => {
   const { flow, reload } = setup()
   flow.addNote('Keep this')
-  flow.setFocus('alpha')
   const key = 'bytebite.dashboard.default'
-  const legacy = JSON.parse(window.localStorage.getItem(key)!)
-  delete legacy.layout
-  delete legacy.selectedProject
-  window.localStorage.setItem(key, JSON.stringify(legacy))
-  const restored = reload().view.read()
-  assert.equal(restored.layout, 'overview')
-  assert.equal(restored.focusProject, 'alpha')
-  assert.equal(restored.selectedProject, 'alpha')
-  assert.deepEqual(restored.notes, ['Keep this'])
+  const saved = JSON.parse(window.localStorage.getItem(key)!)
+  const restore = (earlier: object) => {
+    window.localStorage.setItem(key, JSON.stringify({ ...saved, layout: undefined, ...earlier }))
+    const state = reload().view.read()
+    assert.deepEqual(state.notes, ['Keep this'])
+    assert.ok(!('focusProject' in state))
+    return [state.layout, state.selectedProject]
+  }
+  assert.deepEqual(restore({ focusProject: 'alpha' }), ['overview', undefined])
+  assert.deepEqual(restore({ layout: 'priorities', selectedProject: 'alpha' }), ['overview', undefined])
+  assert.deepEqual(restore({ layout: 'reading', focusProject: 'alpha' }), ['reading', 'alpha'])
+})
+
+test('browsing replaces an unread recap, and a failed question stays in the draft', async () => {
+  const { flow, source } = setup()
+  const list = [project('alpha'), project('beta')]
+  flow.selectProject('alpha')
+  flow.selectProject('beta')
+  assert.deepEqual(flow.view.read().opened, [{ projectId: 'beta', before: 0 }])
+  let finish!: (reply: DashboardReply) => void
+  source.request = () => new Promise((resolve) => (finish = resolve))
+  flow.update({ prompt: 'What changed?' })
+  const answer = flow.ask(selection, 'What changed?', list)
+  assert.equal(flow.view.read().asking, 'What changed?')
+  flow.selectProject('alpha')
+  finish(reply)
+  await answer
+  assert.equal(flow.view.read().asking, undefined)
+  assert.equal(flow.view.read().prompt, '')
+  assert.deepEqual(
+    flow.view.read().opened,
+    [
+      { projectId: 'beta', before: 0 },
+      { projectId: 'alpha', before: 1 }
+    ],
+    'a recap opened while waiting follows the answer'
+  )
+  source.request = async () => {
+    throw Error('unavailable')
+  }
+  flow.update({ prompt: 'And now?' })
+  await flow.ask(selection, 'And now?', list)
+  assert.equal(flow.view.read().asking, undefined)
+  assert.equal(flow.view.read().prompt, 'And now?')
+})
+
+test('a reply links the Session of the one project it concerns', async () => {
+  const { flow, source } = setup()
+  const list = [project('api'), project('docs')]
+  const linked = async (answer: string) => {
+    source.request = async () => ({ ...reply, answer })
+    await flow.ask(selection, 'What needs me?', list)
+    return flow.view.read().turns.at(-1)!.sessionId
+  }
+  assert.equal(await linked('Only docs waits for approval.'), 'docs')
+  assert.equal(await linked('Rapid progress everywhere.'), undefined)
+  assert.equal(await linked('Both api and docs are done.'), undefined)
+  flow.selectProject('api')
+  assert.equal(await linked('It is ready.'), 'api')
 })
 
 test('a lost delivery receipt retries the identical queued command without generating or targeting again', async () => {
@@ -430,7 +481,7 @@ test('oversized model output is bounded across reload and Ask budgets escaped pr
   const saved = reload().view.read()
   assert.equal(saved.recaps.visible?.text.length, 8000)
   assert.equal(saved.suggestions[0]?.length, 300)
-  flow.setFocus(p.projectId)
+  flow.selectProject(p.projectId)
   await flow.ask(selection, 'What changed?', [p], { recent: [p] })
   assert.equal(JSON.parse(requests[1]!.input).reading.recap.length, 8000)
   assert.equal(flow.view.read().turns[0]?.answer.length, 24000)

@@ -9,8 +9,8 @@ export const sampleActions: DashboardActions = {
   retry: noop,
   retryUsage: noop,
   update: noop,
-  setFocus: noop,
   selectProject: noop,
+  foldUsage: noop,
   setEffort: noop,
   ask: noop,
   clear: noop,
@@ -88,7 +88,8 @@ export const sampleDashboard: DashboardView = {
   target: '',
   notes: ['Thesis draft is due January 15.', 'ledger-api ships behind a flag until the audit.'],
   suggestions: ['Is the PTY fix ready to merge?', 'What needs my approval?', 'Why is Chapter 3 blocked?'],
-  turns: []
+  turns: [],
+  opened: []
 }
 
 // Layout comparisons share the same seven sessions.
@@ -174,7 +175,9 @@ export const sampleTurn = {
   question: 'What needs my approval?',
   answer:
     'The payments session wants to list pending migrations. It won’t apply them. The retry tests have passed, so this is the last check before review.',
-  notes: [sampleDashboard.notes[1]!]
+  notes: [sampleDashboard.notes[1]!],
+  time: '9:41 AM',
+  sessionId: 'ledger-api'
 }
 // Different sample rates make the mix change when switching metrics.
 const week = [

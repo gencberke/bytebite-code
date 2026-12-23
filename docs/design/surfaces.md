@@ -88,35 +88,38 @@ Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberk
 - Keep the New session and Dashboard shortcuts visible in the sidebar.
   Dashboard uses Cmd+D on macOS and Ctrl+D elsewhere. Include Dashboard in
   Search and actions and the keyboard reference.
-- Settings → Dashboard shows three layout diagrams, a description of
-  the selected layout and a separate Focus switch. The Dashboard header
-  offers Expand recap for the first visible or selected Project. In Focus,
-  show a Dashboard back button, the Project name and navigation arrows.
-  Expand the clicked card as the other panels fade, keeping chat mounted.
-  Skip the transition with reduced motion. All share one chat and draft.
-- In Balanced, Read & ask opens the full recap above the chat in Focus.
-  Offer Continue reading and Back to top when the text overflows. Arrows
-  switch Projects. The separate Session link opens the latest Session.
-- In Priorities, lead with Sessions that need attention, their Project,
-  title and reason. Expand one recap above chat. Put the other Sessions
-  and Usage in the second column.
-- In Reading & chat, show a scrollable Project strip above a full recap
-  alongside the shared conversation. Sessions and Usage can replace the
-  recap. Stack columns on narrow windows.
+- The conversation leads. In both layouts the composer stays at the foot,
+  the conversation takes the height above it and scrolls in its own area.
+  Settings → Dashboard shows the two layout diagrams with a description.
+  Both share one chat and draft.
+- Overview, the default, puts a column beside the chat. It holds Waiting for
+  you (Sessions with their reason), one line per Project and Usage. Clicking
+  a Project opens its recap inside the conversation and points the next
+  question at it. A chip in the composer names the Project and removes it.
+- Reading & chat puts the full recap beside the chat with Usage below it.
+  Project chips in the header switch the recap.
+- Stack the panel above the chat on narrow windows. Its content scrolls
+  while Usage stays in view, without bars or the week's estimate.
+- Keep Usage in view in both layouts: each provider's tightest limit and the
+  week's estimate. The heading folds it to the tightest limit of all, such as
+  Codex 42% left. The readings open the full panel. Remember the fold.
+- The Sessions button in the header opens the filtered list: All, newest
+  first, then Needs you, To review, Working and Done with counts.
+- Under a reply, offer Save to notes. Add Open session and Message session
+  when the answer concerns one Project.
 - Use the Session card composer for a multiline question.
   Enter asks or requests a draft. Shift+Enter starts a new line.
-- In Dashboard, use the full-color Antigravity mark, coral Claude, a
+- In the full Usage panel, use the full-color Antigravity mark, coral Claude, a
   theme-contrasting OpenAI mark and the two-tone OpenCode mark. Stack
   daily bars by provider using Antigravity blue, Claude coral, foreground
   for Codex and gray for OpenCode. Show week shares by name and daily
   amounts and shares on hover and keyboard focus. Label today. Keep normal
   remaining-limit meters neutral. Use the same critical threshold
   as Settings (10% or less on any meter in the window).
-- In Balanced, show up to three recent Project recaps across the top. Scroll horizontally
-  or use the arrows to reach more. The first version uses the last seven days of
-  activity. Older Projects remain available by asking for them by name.
-- Show suggested questions above the empty composer. Keep one conversation
-  below the cards. Clear chat resets it and leaves the recaps and notes intact.
+- Projects cover the last seven days of activity. Older Projects remain
+  available by asking for them by name.
+- Show suggested questions above the empty composer. Keep one
+  conversation. Clear chat resets it and leaves the recaps and notes intact.
   Offer a brief undo. Notes shows its count, supports adding and deleting notes
   and can save a reply. Show which notes informed an answer.
 - Use the composer model picker beside @ Session and Notes. Browse ready
@@ -125,24 +128,8 @@ Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberk
 - Use @ Session for a draft or one direct send
   to a chosen Session. Settings → Dashboard holds the same layout, model
   and effort choices and controls [automatic recap](../specs/dashboard.md).
-- In Balanced, Sessions on the left defaults to All, newest activity first. Keep
-  Needs you, To review, Working and Done with counts. Let the rows fill the
-  panel below the filters and scroll inside it. Usage on the right shows
-  remaining subscription limits and a seven-day chart that switches between
-  tokens and estimated API cost.
-
-**Chat-first proposal (pending, [GEN-356](https://linear.app/gencberke/issue/GEN-356)).**
-The owner finds the current layouts laborious and wants the conversation in
-front (2026-12-23). `dashboard/dashboard-chat-first` keeps the three layouts.
-In each, the composer stays at the foot and the conversation takes the height.
-A project's recap opens inside the conversation, and Focus goes away (owner,
-2026-12-23). Usage stays in view: each provider's tightest limit and the
-week's estimate. Its heading folds it to the tightest limit of all, and the
-readings open the full panel. The owner chose a column beside the chat for
-Balanced. That leaves Balanced and Priorities with the same frame, so the
-proposal is two layouts. Overview joins them, with waiting Sessions, Projects
-and Usage beside the chat. Reading & chat keeps the full recap beside it.
-The number of layouts awaits the owner, and nothing is connected until then.
+- The full Usage panel shows remaining subscription limits and a seven-day
+  chart that switches between tokens and estimated API cost.
 
 ## First run
 

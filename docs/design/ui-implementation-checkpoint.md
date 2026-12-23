@@ -572,30 +572,22 @@ D-55's references include the tab actions menu
 
 ## Dashboard
 
-The owner accepted the initial [Dashboard layout](surfaces.md#dashboard) on
-2026-12-22 ([GEN-356](https://linear.app/gencberke/issue/GEN-356)). Use the
-[overview](../images/dashboard-home.png), [reply with a relevant note](../images/dashboard-answer.png)
-and [note editor](../images/dashboard-notes.png) as the visual reference.
-These captures come from the local interactive preview with sample data.
-Exclude its Turkish preview toolbar. The earlier Dashboard directions predate
-this choice. Connected app parity and acceptance remain separate.
+The owner approved two chat-first layouts from interactive drafts on
+2026-12-23 ([GEN-356](https://linear.app/gencberke/issue/GEN-356),
+[D-94](../decisions.md#d-94-use-two-chat-first-dashboard-layouts)). The
+connected composite is `dashboard/dashboard`. Its states cover
+[Overview](../images/dashboard-overview.png), a conversation, a
+[recap in the conversation](../images/dashboard-recap.png) with Usage folded,
+a pending answer, [Reading & chat](../images/dashboard-reading.png), an empty
+week and both narrow layouts. The images show the fixtures with sample data.
+The earlier drafts are retired.
 
-The connected composite is `dashboard/dashboard` (overview and conversation).
-Compare it in the native `dashboard` case and check the note editor against
-the approved preview. The model selector names the available account and
-model. The Session link names its real target. Scheduled recaps and direct
-delivery are additions under D-90. The revised Overview, Focus and conversation
-states are provisional. Compare the full recap, layout controls, Session list
-height and persistent sidebar shortcuts in the Dashboard case.
-Following the 2026-12-22 owner request, compare brand marks and the stacked
-cost and token shares in both themes. Check Settings → Dashboard against
-`settings/settings-directions:groupedDashboard`. The colors and Settings
-page await owner acceptance in the app. The owner chose all three
-`dashboard/dashboard-directions` layouts on 2026-12-23. Compare Balanced,
-Priorities and Reading & chat with the same data, both empty and with a
-reply. Check the new Settings diagrams, Focus switch, header expansion and return
-to the chosen layout via the Dashboard back button. Compare the two additional conversations in the native
-Dashboard case.
+Compare the overview, conversation, recap and reader in the native `dashboard`
+case, with the Sessions list, folded and full Usage, Settings and the narrow
+window. Compare brand marks and the stacked cost and token shares in both
+themes. The model selector names the available account and model. The Session
+link names its real target. Scheduled recaps and direct delivery follow D-90.
+Acceptance in the app remains with the owner.
 Use the visual replies case for keyboard and resting table controls.
 
 ## Visual replies
