@@ -14,7 +14,7 @@ export function useDashboardRefresh(
 ) {
   useEffect(() => controller.watchUsageLimits(), [controller])
   useEffect(() => {
-    void flow.usage()
+    void flow.usage(false)
   }, [flow])
   const [focused, setFocused] = useState(dashboardFocused)
   useLayoutEffect(() => {

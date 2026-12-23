@@ -739,10 +739,7 @@ fn main() {
                 #[cfg(windows)]
                 window_appearance::follow_minimize(&window);
                 #[cfg(target_os = "macos")]
-                {
-                    page_preview::seal(&window);
-                    engine.set_page_previews(true)?;
-                }
+                page_preview::seal(&window, engine.clone());
                 window_appearance::follow(engine.clone(), window);
             }
             app.manage(engine);

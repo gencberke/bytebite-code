@@ -49,9 +49,9 @@ export function DashboardChat({ view, actions, project }: Props) {
     const newest = log.current?.lastElementChild
     if (log.current && newest instanceof HTMLElement) log.current.scrollTop = newest.offsetTop - 24
   }, [last, view.asking, newestRecap, view.layout])
-  const recaps = (index: number) =>
+  const recaps = (filter: (before: number) => boolean) =>
     opened
-      .filter(({ before }) => (index < view.turns.length ? before === index : before >= index))
+      .filter(({ before }) => filter(before))
       .map(({ card, before }) => (
         <article
           key={card.id + before}
@@ -81,7 +81,7 @@ export function DashboardChat({ view, actions, project }: Props) {
           >
             {view.turns.map((turn, index) => (
               <Fragment key={index}>
-                {recaps(index).map((recap) => (
+                {recaps((before) => before === index).map((recap) => (
                   <div key={recap.key} className={column}>
                     {recap}
                   </div>
@@ -99,7 +99,9 @@ export function DashboardChat({ view, actions, project }: Props) {
                 </div>
               </Fragment>
             ))}
-            {recaps(view.turns.length).map((recap) => (
+            {recaps((before) =>
+              view.asking !== undefined ? before === view.turns.length : before >= view.turns.length
+            ).map((recap) => (
               <div key={recap.key} className={column}>
                 {recap}
               </div>
@@ -112,6 +114,12 @@ export function DashboardChat({ view, actions, project }: Props) {
                 </p>
               </div>
             )}
+            {view.asking !== undefined &&
+              recaps((before) => before > view.turns.length).map((recap) => (
+                <div key={recap.key} className={column}>
+                  {recap}
+                </div>
+              ))}
           </div>
         </div>
       ) : (

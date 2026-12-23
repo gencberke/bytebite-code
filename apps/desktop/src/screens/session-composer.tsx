@@ -96,7 +96,7 @@ export function ComposerPane({
   placeholder?: string
 }) {
   const view = useSyncExternalStore(controller.composerView.subscribe, controller.composerView.read)
-  useSyncExternalStore(controller.composer.subscribe, controller.composer.read)
+  useSyncExternalStore(controller.composer.subscribeTarget, controller.composer.readTarget)
   const { selected, session, turn, work: control, configuring } = view
   const { configure, openDraft, stop, setDraft } = controller
   const composerStatus = controller.composerStatus

@@ -84,6 +84,72 @@ pub(super) fn read(
     Ok((revision_token(stamp), size, content))
 }
 
+/// Read a confined workspace text file in one pass within the complete-text
+/// size and line limits (for isolated HTML page previews, avoiding multi-piece
+/// cursor round trips and mid-read `StaleCursor` failures).
+pub(super) fn read_complete(
+    reads: &WorkspaceReads,
+    root: &Path,
+    identity: &ReadIdentity,
+    deadline: Instant,
+) -> Result<String, Content> {
+    let workspace = reads.open(&identity.session, root).map_err(error_content)?;
+    let path = Path::new(&identity.path);
+    let mut entry = workspace.entry(path, false).map_err(error_content)?;
+    let size = entry.size;
+    let mut signature = [0; 512];
+    let head = read_up_to(&mut entry.file, &mut signature, deadline)?;
+    if head as u64 > size {
+        return Err(Content::IoError);
+    }
+    let head = &signature[..head];
+    if image_preview::format(path, head).is_some()
+        || binary_magic(head.strip_prefix(BOM).unwrap_or(head))
+    {
+        return Err(Content::Binary);
+    }
+    if head.starts_with(b"\xff\xfe") || head.starts_with(b"\xfe\xff") {
+        return Err(Content::UnsupportedEncoding);
+    }
+    if size > COMPLETE_BYTES as u64 {
+        return Err(Content::TextWindow {
+            text: String::new(),
+            start_line: 1,
+            end_line: 0,
+            eof: false,
+            partial_line: false,
+            clamped_line: None,
+            beyond_scan_limit: false,
+            limit_reason: Limit::SizeLimit,
+        });
+    }
+    let bom = usize::from(head.starts_with(BOM)) * BOM.len();
+    entry
+        .file
+        .seek(SeekFrom::Start(bom as u64))
+        .map_err(|_| Content::IoError)?;
+    let bytes = read_known(&mut entry.file, size as usize - bom, deadline)?;
+    let decoded = decode(&bytes)?;
+    if line_starts(decoded.as_bytes()).len() > COMPLETE_LINES {
+        return Err(Content::TextWindow {
+            text: String::new(),
+            start_line: 1,
+            end_line: 0,
+            eof: false,
+            partial_line: false,
+            clamped_line: None,
+            beyond_scan_limit: false,
+            limit_reason: Limit::LineLimit,
+        });
+    }
+    let text = decoded.to_owned();
+    workspace
+        .verify_entry(path, false, &entry)
+        .map_err(error_content)?;
+    check_deadline(deadline)?;
+    Ok(text)
+}
+
 type Preview = (Content, VecDeque<Piece>);
 
 fn first_piece(

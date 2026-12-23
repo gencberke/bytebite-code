@@ -45,7 +45,7 @@ export function OpenSessionDock({
   const queueTurn = stopRequested && turn ? { ...turn, status: 'stopping' as const } : turn
   const native = controller.composer.native
   const followUp = useFollowUpBehavior(controller.source.settings)
-  useSyncExternalStore(controller.composer.subscribe, controller.composer.read)
+  useSyncExternalStore(controller.composer.subscribeTarget, controller.composer.readTarget)
   const edit = selected ? controller.composer.editing({ kind: 'session', id: selected }) : undefined
   const workView =
     control && selected && !storageError

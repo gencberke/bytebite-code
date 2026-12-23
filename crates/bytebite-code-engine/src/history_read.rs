@@ -127,20 +127,15 @@ impl VerifyProjection for HistoryItem {
         {
             return Err(invalid());
         }
-        HistoryStore::verify_text(db, &row.session_id, &row.id, "text", &self.text)?;
-        HistoryStore::verify_optional_text(
+        HistoryStore::verify_owner_texts(
             db,
             &row.session_id,
             &row.id,
-            "title",
-            self.work.as_ref().map(|work| &work.title),
-        )?;
-        HistoryStore::verify_optional_text(
-            db,
-            &row.session_id,
-            &row.id,
-            "output",
-            self.work.as_ref().map(|work| &work.output),
+            &[
+                ("text", Some(&self.text)),
+                ("title", self.work.as_ref().map(|work| &work.title)),
+                ("output", self.work.as_ref().map(|work| &work.output)),
+            ],
         )?;
         Ok(())
     }
@@ -157,22 +152,25 @@ impl VerifyProjection for HistoryRequest {
             return Err(invalid());
         }
         if let Some(item_id) = &self.item_id {
-            let exists: bool = db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM paging_items WHERE id=?1 AND session_id=?2 AND turn_id=?3)",
-                params![item_id, row.session_id, self.turn_id], |r| r.get(0),
-            ).map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
+            let exists: bool = db
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM paging_items WHERE id=?1 AND session_id=?2 AND turn_id=?3)",
+                )
+                .and_then(|mut stmt| stmt.query_row(params![item_id, row.session_id, self.turn_id], |r| r.get(0)))
+                .map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
             if !exists {
                 return Err(invalid());
             }
         }
-        HistoryStore::verify_text(db, &row.session_id, &row.id, "title", &self.title)?;
-        HistoryStore::verify_text(db, &row.session_id, &row.id, "subject", &self.subject)?;
-        HistoryStore::verify_optional_text(
+        HistoryStore::verify_owner_texts(
             db,
             &row.session_id,
             &row.id,
-            "selectedOptionLabel",
-            self.selected_option_label.as_ref(),
+            &[
+                ("title", Some(&self.title)),
+                ("subject", Some(&self.subject)),
+                ("selectedOptionLabel", self.selected_option_label.as_ref()),
+            ],
         )?;
         Ok(())
     }
@@ -245,29 +243,18 @@ pub(super) fn verify_turn_header(
     {
         return Err(invalid());
     }
-    HistoryStore::verify_text(
+    HistoryStore::verify_owner_texts(
         db,
         &row.session_id,
         &row.id,
-        "modelProvider",
-        &turn.model_provider,
-    )?;
-    HistoryStore::verify_text(db, &row.session_id, &row.id, "modelId", &turn.model_id)?;
-    HistoryStore::verify_optional_text(
-        db,
-        &row.session_id,
-        &row.id,
-        "modelEffort",
-        turn.model_effort.as_ref(),
-    )?;
-    HistoryStore::verify_text(
-        db,
-        &row.session_id,
-        &row.id,
-        "runtimeMode",
-        &turn.runtime_mode,
-    )?;
-    HistoryStore::verify_optional_text(db, &row.session_id, &row.id, "error", turn.error.as_ref())
+        &[
+            ("modelProvider", Some(&turn.model_provider)),
+            ("modelId", Some(&turn.model_id)),
+            ("modelEffort", turn.model_effort.as_ref()),
+            ("runtimeMode", Some(&turn.runtime_mode)),
+            ("error", turn.error.as_ref()),
+        ],
+    )
 }
 
 trait Epochize {
@@ -386,6 +373,94 @@ impl HistoryStore {
         }
         failure
     }
+    /// Verify all text fields of one `(session_id, owner_id)` in a single
+    /// indexed range scan over `UNIQUE(session_id, owner_id, field)`, checking
+    /// both required field integrity and optional field absence.
+    pub(super) fn verify_owner_texts(
+        db: &Connection,
+        session: &str,
+        owner: &str,
+        expected: &[(&str, Option<&HistoryTextValue>)],
+    ) -> Result<(), HistoryReadError> {
+        let invalid = || Self::storage_error(session, Some(owner));
+        let mut stmt = db
+            .prepare_cached(
+                "SELECT CASE WHEN length(CAST(field AS BLOB))<=128 THEN field END,
+                        length(CAST(field AS BLOB)),
+                        CASE WHEN length(CAST(id AS BLOB))<=4096 THEN id END,
+                        CASE WHEN length(CAST(revision AS BLOB))<=128 THEN revision END,
+                        byte_length,
+                        length(CAST(preview AS BLOB)),
+                        CASE WHEN length(CAST(preview AS BLOB))<=512 THEN preview END
+                 FROM paging_texts WHERE session_id=?1 AND owner_id=?2",
+            )
+            .map_err(|error| Self::sql_read_error(error, invalid()))?;
+        let mut rows = stmt
+            .query(params![session, owner])
+            .map_err(|error| Self::sql_read_error(error, invalid()))?;
+        let mut matched = [false; 8];
+        debug_assert!(expected.len() <= matched.len());
+        while let Some(row) = rows
+            .next()
+            .map_err(|error| Self::sql_read_error(error, invalid()))?
+        {
+            let field: Option<String> = row
+                .get(0)
+                .map_err(|error| Self::sql_read_error(error, invalid()))?;
+            let field_length: i64 = row
+                .get(1)
+                .map_err(|error| Self::sql_read_error(error, invalid()))?;
+            if field_length > 128 {
+                return Err(invalid());
+            }
+            let Some(field) = field else {
+                return Err(invalid());
+            };
+            let Some(index) = expected.iter().position(|(name, _)| *name == field) else {
+                continue;
+            };
+            let Some(value) = expected[index].1 else {
+                return Err(invalid());
+            };
+            let id: Option<String> = row
+                .get(2)
+                .map_err(|error| Self::sql_read_error(error, invalid()))?;
+            let revision: Option<String> = row
+                .get(3)
+                .map_err(|error| Self::sql_read_error(error, invalid()))?;
+            let length: i64 = row
+                .get(4)
+                .map_err(|error| Self::sql_read_error(error, invalid()))?;
+            let preview_length: i64 = row
+                .get(5)
+                .map_err(|error| Self::sql_read_error(error, invalid()))?;
+            let preview: Option<String> = row
+                .get(6)
+                .map_err(|error| Self::sql_read_error(error, invalid()))?;
+            let (Some(id), Some(revision), Some(preview)) = (id, revision, preview) else {
+                return Err(invalid());
+            };
+            if id != value.text_ref.id
+                || length < 0
+                || !(0..=512).contains(&preview_length)
+                || preview.len() as i64 != preview_length
+                || preview_length > length
+                || value.text_ref.revision != revision
+                || value.byte_length != length.to_string()
+                || value.preview != preview
+                || value.complete != (preview_length == length)
+            {
+                return Err(invalid());
+            }
+            matched[index] = true;
+        }
+        for (index, (_, value)) in expected.iter().enumerate() {
+            if value.is_some() && !matched[index] {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
     pub(super) fn verify_text(
         db: &Connection,
         session: &str,
@@ -445,11 +520,8 @@ impl HistoryStore {
     fn require_session(&self, session: &str) -> Result<(), HistoryReadError> {
         let exists: bool = self
             .connection
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM paging_positions WHERE session_id=?1)",
-                [session],
-                |r| r.get(0),
-            )
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM paging_positions WHERE session_id=?1)")
+            .and_then(|mut stmt| stmt.query_row([session], |row| row.get(0)))
             .map_err(|error| Self::sql_read_error(error, Self::storage_error(session, None)))?;
         if exists {
             Ok(())
@@ -907,6 +979,33 @@ impl HistoryStore {
         item.epochize(&self.epoch);
         Ok(item)
     }
+    /// Verify and epochize an item row whose header and columns were already
+    /// fetched from `paging_items`, avoiding a second lookup on the same row.
+    pub(super) fn decode_verified_item(
+        &self,
+        session: &str,
+        turn: &str,
+        id: &str,
+        position: u32,
+        stored_kind: String,
+        stored_completed: bool,
+        header: &str,
+    ) -> Result<HistoryItem, HistoryReadError> {
+        let invalid = || Self::storage_error(session, Some(id));
+        let identity = HistoryRow {
+            id: id.into(),
+            session_id: session.into(),
+            parent_id: Some(turn.into()),
+            position,
+            kind: Some(stored_kind),
+            completed: Some(stored_completed),
+            status: None,
+        };
+        let mut item: HistoryItem = serde_json::from_str(header).map_err(|_| invalid())?;
+        item.verify(&self.connection, &identity)?;
+        item.epochize(&self.epoch);
+        Ok(item)
+    }
     pub(super) fn item_by_reference(
         &self,
         session: &str,
@@ -985,22 +1084,77 @@ impl HistoryStore {
             serde_json::from_str(header).map_err(|_| Self::storage_error(session, None))?;
         let invalid = || Self::storage_error(session, Some(&identity.id));
         verify_turn_header(&self.connection, identity, &turn)?;
-        let OverviewLinks {items,requests,notices,unfinished,user,final_item,user_length,final_length} = self.connection.query_row("SELECT item_count,request_count,notice_count,unfinished_count,CASE WHEN length(CAST(user_item_id AS BLOB))<=4096 THEN user_item_id END,CASE WHEN length(CAST(final_item_id AS BLOB))<=4096 THEN final_item_id END,length(CAST(user_item_id AS BLOB)),length(CAST(final_item_id AS BLOB)) FROM paging_turns WHERE session_id=?1 AND id=?2",params![session,identity.id],|r| Ok(OverviewLinks {items:r.get(0)?,requests:r.get(1)?,notices:r.get(2)?,unfinished:r.get(3)?,user:r.get(4)?,final_item:r.get(5)?,user_length:r.get(6)?,final_length:r.get(7)?})).map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
+        let (
+            OverviewLinks {
+                items,
+                requests,
+                notices,
+                unfinished,
+                user,
+                final_item,
+                user_length,
+                final_length,
+            },
+            first_user,
+            first_user_length,
+            last_assistant,
+            last_assistant_length,
+            plans,
+            unfinished_message,
+        ): (
+            OverviewLinks,
+            Option<String>,
+            Option<i64>,
+            Option<String>,
+            Option<i64>,
+            u32,
+            bool,
+        ) = self
+            .connection
+            .prepare_cached(
+                "SELECT t.item_count, t.request_count, t.notice_count, t.unfinished_count,
+                        CASE WHEN length(CAST(t.user_item_id AS BLOB))<=4096 THEN t.user_item_id END,
+                        CASE WHEN length(CAST(t.final_item_id AS BLOB))<=4096 THEN t.final_item_id END,
+                        length(CAST(t.user_item_id AS BLOB)),
+                        length(CAST(t.final_item_id AS BLOB)),
+                        (SELECT CASE WHEN length(CAST(id AS BLOB))<=4096 THEN id END FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind='\"userMessage\"' ORDER BY position LIMIT 1),
+                        (SELECT COALESCE(length(CAST(id AS BLOB)), -1) FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind='\"userMessage\"' ORDER BY position LIMIT 1),
+                        (SELECT CASE WHEN length(CAST(id AS BLOB))<=4096 THEN id END FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind='\"assistantMessage\"' AND completed=1 AND child_item_id IS NULL ORDER BY position DESC LIMIT 1),
+                        (SELECT COALESCE(length(CAST(id AS BLOB)), -1) FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind='\"assistantMessage\"' AND completed=1 AND child_item_id IS NULL ORDER BY position DESC LIMIT 1),
+                        (SELECT count(*) FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind='\"plan\"' AND child_item_id IS NULL),
+                        EXISTS(SELECT 1 FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind IN ('\"assistantMessage\"','\"reasoning\"','\"plan\"') AND completed=0 AND child_item_id IS NULL)
+                 FROM paging_turns t WHERE t.session_id=?1 AND t.id=?2",
+            )
+            .and_then(|mut stmt| {
+                stmt.query_row(params![session, identity.id], |r| {
+                    Ok((
+                        OverviewLinks {
+                            items: r.get(0)?,
+                            requests: r.get(1)?,
+                            notices: r.get(2)?,
+                            unfinished: r.get(3)?,
+                            user: r.get(4)?,
+                            final_item: r.get(5)?,
+                            user_length: r.get(6)?,
+                            final_length: r.get(7)?,
+                        },
+                        r.get(8)?,
+                        r.get(9)?,
+                        r.get(10)?,
+                        r.get(11)?,
+                        r.get(12)?,
+                        r.get(13)?,
+                    ))
+                })
+            })
+            .map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
         if user_length.is_some_and(|length| length > 4096)
             || final_length.is_some_and(|length| length > 4096)
+            || first_user_length.is_some_and(|length| !(0..=4096).contains(&length))
+            || last_assistant_length.is_some_and(|length| !(0..=4096).contains(&length))
         {
             return Err(invalid());
         }
-        let first_user:Option<String>=self.connection.query_row("SELECT CASE WHEN length(CAST(id AS BLOB))<=4096 THEN id END FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind='\"userMessage\"' ORDER BY position LIMIT 1",params![session,identity.id],|r| r.get(0)).optional().map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
-        let last_assistant:Option<String>=self.connection.query_row("SELECT CASE WHEN length(CAST(id AS BLOB))<=4096 THEN id END FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind='\"assistantMessage\"' AND completed=1 AND child_item_id IS NULL ORDER BY position DESC LIMIT 1",params![session,identity.id],|r| r.get(0)).optional().map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
-        let plans: u32 = self.connection.query_row(
-            "SELECT count(*) FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind='\"plan\"' AND child_item_id IS NULL",
-            params![session, identity.id], |row| row.get(0),
-        ).map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
-        let unfinished_message: bool = self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind IN ('\"assistantMessage\"','\"reasoning\"','\"plan\"') AND completed=0 AND child_item_id IS NULL)",
-            params![session,identity.id], |row| row.get(0),
-        ).map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
         if unfinished_message && unfinished == 0 {
             return Err(invalid());
         }
@@ -1019,10 +1173,16 @@ impl HistoryStore {
                 None,
             ),
             (bytebite_code_contracts::TurnOrigin::Provider, None) => {
-                let first: Option<(String, String)> = self.connection.query_row(
-                    "SELECT CASE WHEN length(CAST(id AS BLOB))<=4096 THEN id END, kind FROM paging_items WHERE session_id=?1 AND turn_id=?2 ORDER BY position LIMIT 1",
-                    params![session, identity.id], |row| Ok((row.get(0)?, row.get(1)?)),
-                ).optional().map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
+                let first: Option<(String, String)> = self
+                    .connection
+                    .prepare_cached(
+                        "SELECT CASE WHEN length(CAST(id AS BLOB))<=4096 THEN id END, kind FROM paging_items WHERE session_id=?1 AND turn_id=?2 ORDER BY position LIMIT 1",
+                    )
+                    .and_then(|mut stmt| {
+                        stmt.query_row(params![session, identity.id], |row| Ok((row.get(0)?, row.get(1)?)))
+                            .optional()
+                    })
+                    .map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
                 let (id, kind) = first.ok_or_else(invalid)?;
                 if kind != "\"notice\"" {
                     return Err(invalid());

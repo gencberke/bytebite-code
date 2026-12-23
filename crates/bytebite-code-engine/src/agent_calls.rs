@@ -1186,15 +1186,22 @@ fn capabilities(
             .filter(|p| !p.models.is_empty())
             .max_by_key(|p| p.models.len())
         else {
-            return Err(invalid(
-                "Provider metadata exceeds the reply limit. Specify one provider_instance.",
-            ));
+            let message = if call.provider_instance.is_none() && reply.providers.len() > 1 {
+                "Provider metadata exceeds the reply limit. Specify one provider_instance."
+            } else {
+                "Provider metadata exceeds the reply limit."
+            };
+            return Err(invalid(message));
         };
         page.models.pop();
         if page.models.is_empty() && call.provider_instance.is_some() {
-            return Err(invalid(
-                "This model exceeds the reply limit. Advance model_offset by one.",
-            ));
+            let without_models = encoded_size(&reply);
+            let message = if without_models > AGENT_RESULT_BYTES {
+                "Provider metadata exceeds the reply limit."
+            } else {
+                "This model exceeds the reply limit. Advance model_offset by one."
+            };
+            return Err(invalid(message));
         }
         page.omitted_models += 1;
         page.next_model_offset = Some(offset + page.models.len());
@@ -1249,13 +1256,12 @@ fn provider(
         provider: check.provider.clone(),
         available,
         unavailable_reason: (!available).then(|| {
-            check.error.clone().unwrap_or_else(|| {
-                if check.checking {
-                    "The app is checking this provider.".into()
-                } else {
-                    "This provider has not passed its check.".into()
-                }
-            })
+            let reason = check.error.as_deref().unwrap_or(if check.checking {
+                "The app is checking this provider."
+            } else {
+                "This provider has not passed its check."
+            });
+            cut(reason, LABEL_CHARACTERS, LABEL_BYTES).0
         }),
         omitted_models,
         next_model_offset: (omitted_models > 0).then_some(next),

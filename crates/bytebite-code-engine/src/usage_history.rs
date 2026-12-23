@@ -27,6 +27,7 @@ const HOUR_MS: i64 = 60 * 60 * 1000;
 /// margin covers clock and write-order skew between a record and its file.
 const MTIME_SLACK_MS: i64 = HOUR_MS;
 
+#[derive(Clone)]
 struct CachedTranscript {
     size: u64,
     modified: SystemTime,
@@ -43,7 +44,7 @@ pub(super) struct TranscriptCache(Arc<Mutex<ScanCache>>);
 struct ScanCache {
     files: HashMap<PathBuf, CachedTranscript>,
     databases: HashMap<PathBuf, databases::Cached>,
-    last: Option<(Window, Vec<ScannedSource>, UsageHistory)>,
+    last: Vec<(UsagePeriod, Window, Vec<ScannedSource>, UsageHistory)>,
 }
 
 /// One provider instance's history source, as its adapter reports it.
@@ -71,41 +72,54 @@ impl Engine {
                 state.store.as_ref().map(|store| store.path.clone()),
             )
         };
-        // Resolving a history directory touches the file system: not under the lock.
+        // Serialize the entire usage scan under the dedicated TranscriptCache
+        // mutex (without holding the engine writer lock) so overlapping reads
+        // cannot overwrite newer cache entries or regress cached reports.
+        let mut scan = cache
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let window = Window::new(query.period, now() as i64, &chrono::Local);
         let mut local: Vec<ScannedSource> = Vec::new();
         let mut covered = HashSet::new();
-        {
-            let mut scan = cache
-                .0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let mut present = HashSet::new();
-            for (adapter, instance) in &adapters {
-                let Some(source) = adapter.usage_databases() else {
-                    continue;
-                };
-                let provider = adapter.descriptor().name;
-                if local.iter().any(|s| {
-                    s.provider == provider && s.directory.as_ref() == Some(&source.directory)
-                }) {
-                    continue;
-                }
-                let data = databases::scan(source, provider, instance.clone(), &window, &mut scan);
-                for (path, records) in &data.files {
-                    present.insert(path.clone());
-                    for record in records
-                        .iter()
-                        .filter(|r| window.bucket(r.timestamp_ms).is_some())
-                    {
-                        covered.insert((data.provider.clone(), record.session_id.clone()));
-                    }
-                }
-                if !data.files.is_empty() || data.state != UsageSourceState::Complete {
-                    local.push(data);
+        let mut present = HashSet::new();
+        let mut changed = false;
+        for (adapter, instance) in &adapters {
+            let Some(source) = adapter.usage_databases() else {
+                continue;
+            };
+            let provider = adapter.descriptor().name;
+            if local
+                .iter()
+                .any(|s| s.provider == provider && s.directory.as_ref() == Some(&source.directory))
+            {
+                continue;
+            }
+            let (data, db_changed) = databases::scan(
+                source,
+                provider,
+                instance.clone(),
+                &window,
+                &mut scan.databases,
+            );
+            changed |= db_changed;
+            for (path, records) in &data.files {
+                present.insert(path.clone());
+                for record in records
+                    .iter()
+                    .filter(|r| window.bucket(r.timestamp_ms).is_some())
+                {
+                    covered.insert((data.provider.clone(), record.session_id.clone()));
                 }
             }
-            scan.databases.retain(|path, _| present.contains(path));
+            if !data.files.is_empty() || data.state != UsageSourceState::Complete {
+                local.push(data);
+            }
+        }
+        let before_db_len = scan.databases.len();
+        scan.databases.retain(|path, _| present.contains(path));
+        if changed || scan.databases.len() != before_db_len {
+            scan.last.clear();
         }
         let sources = adapters
             .into_iter()
@@ -120,7 +134,13 @@ impl Engine {
         if let Some(path) = store {
             local.extend(self.prompt_reports(path, &window, &covered)?);
         }
-        Ok(read_sources(sources, &cache, query.period, window, local))
+        Ok(read_sources_locked(
+            sources,
+            &mut scan,
+            query.period,
+            window,
+            local,
+        ))
     }
 }
 
@@ -341,11 +361,15 @@ fn scan_directory(
             );
         }
     };
-    // Forget transcripts that were deleted.
+    // Forget transcripts that were deleted and drop obsolete period reports.
     let present: HashSet<&PathBuf> = paths.iter().collect();
+    let before_len = cache.files.len();
     cache
         .files
         .retain(|path, _| !path.starts_with(directory) || present.contains(path));
+    if cache.files.len() != before_len {
+        cache.last.clear();
+    }
     let mut malformed = 0;
     let mut files = Vec::new();
     for path in paths {
@@ -367,9 +391,8 @@ fn scan_directory(
         let (records, file_malformed) = match cached {
             Some(entry) => (entry.records.clone(), entry.malformed),
             None => {
-                // A new parse cannot match the previous report. Release its
-                // references now so each replaced transcript can drop in turn.
-                cache.last = None;
+                // Release cached report references so replaced transcripts drop.
+                cache.last.clear();
                 match parse_transcript(&path, source) {
                     Ok((records, file_malformed)) => {
                         let records = Arc::new(records);
@@ -682,9 +705,24 @@ fn prompt_record(
     })
 }
 
+#[cfg(test)]
 fn read_sources(
     sources: Vec<InstanceSource>,
     cache: &TranscriptCache,
+    period: UsagePeriod,
+    window: Window,
+    local: Vec<ScannedSource>,
+) -> UsageHistory {
+    let mut guard = cache
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    read_sources_locked(sources, &mut guard, period, window, local)
+}
+
+fn read_sources_locked(
+    sources: Vec<InstanceSource>,
+    guard: &mut ScanCache,
     period: UsagePeriod,
     window: Window,
     local: Vec<ScannedSource>,
@@ -707,14 +745,10 @@ fn read_sources(
             None => directories.push((provider, directory, vec![instance], source)),
         }
     }
-    let mut cache = cache
-        .0
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let scanned: Vec<ScannedSource> = directories
         .into_iter()
         .map(|(provider, directory, instances, source)| {
-            let (state, files) = scan_directory(&directory, &source, window.since_ms, &mut cache);
+            let (state, files) = scan_directory(&directory, &source, window.since_ms, guard);
             ScannedSource {
                 skipped_prompt_turns: 0,
                 provider,
@@ -727,8 +761,8 @@ fn read_sources(
         })
         .chain(local)
         .collect();
-    if let Some((previous, sources, report)) = &cache.last
-        && report.period == period
+    if let Some((_, previous, sources, report)) =
+        guard.last.iter().find(|(saved, _, _, _)| *saved == period)
         && previous == &window
         && sources.len() == scanned.len()
         && sources
@@ -740,9 +774,9 @@ fn read_sources(
         result.scanned_at_ms = now();
         return result;
     }
-    cache.last = None;
     let report = aggregate(&scanned, period, &window);
-    cache.last = Some((window, scanned, report.clone()));
+    guard.last.retain(|(saved, _, _, _)| *saved != period);
+    guard.last.push((period, window, scanned, report.clone()));
     report
 }
 

@@ -189,6 +189,7 @@ export function AppShell({
             <div
               data-slot="app-panel"
               data-translucent={translucent || undefined}
+              data-has-panel-status-bar={(sidebarCollapsed && !!statusBar) || undefined}
               className="surface-panel @container/panel relative flex min-w-0 flex-1 overflow-hidden text-foreground"
             >
               <main className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</main>

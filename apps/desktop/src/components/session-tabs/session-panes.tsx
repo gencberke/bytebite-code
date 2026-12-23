@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { PanelResizeHandle } from '@/components/app-shell/panel-resize-handle'
 import { panelLimit, useElementWidth } from '@/components/app-shell/panel-sizing'
+import { ConversationCoveredContext } from '@/components/session-timeline/chat-page'
 import { IconButton } from '@/components/ui/icon-button'
 import { XIcon } from '@/components/ui/icons'
 import { cn } from '@/lib/class-names'
@@ -86,7 +87,7 @@ export function PaneFrame({ tabs, actions, panel, children, onClose }: PaneSlots
           inert={replaces}
           className="@container/panel relative flex min-h-0 min-w-0 flex-1 flex-col"
         >
-          {children}
+          <ConversationCoveredContext.Provider value={replaces}>{children}</ConversationCoveredContext.Provider>
         </div>
         {panel && (
           <aside

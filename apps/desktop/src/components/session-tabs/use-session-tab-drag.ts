@@ -48,18 +48,52 @@ export function useSessionTabDrag(single: string, layout: Layout, place?: PlaceT
       const options = { signal: controller.signal, capture: true }
       let active = false
       let cancelled = false
+      let captured = false
+      let pendingFrame: number | undefined
+      let pendingEvent: PointerEvent | undefined
       let marker: HTMLElement | undefined
+      let markerAttr: string | undefined
+      let markerValue: string | undefined
+      let markerInset: string | undefined
       const clear = () => {
         marker?.removeAttribute('data-insert')
         marker?.removeAttribute('data-split-preview')
         marker?.removeAttribute('data-reference-drop')
         marker?.style.removeProperty('--split-inset')
         marker = undefined
+        markerAttr = undefined
+        markerValue = undefined
+        markerInset = undefined
+      }
+      const applyMarker = (next: HTMLElement | undefined, attr?: string, value?: string, inset?: string) => {
+        if (next === marker && attr === markerAttr && value === markerValue && inset === markerInset) return
+        if (marker && marker !== next) clear()
+        if (!next || !attr) {
+          clear()
+          return
+        }
+        if (markerAttr && markerAttr !== attr) marker?.removeAttribute(markerAttr)
+        if (markerInset && !inset) marker?.style.removeProperty('--split-inset')
+        marker = next
+        markerAttr = attr
+        markerValue = value
+        markerInset = inset
+        if (inset) marker.style.setProperty('--split-inset', inset)
+        marker.setAttribute(attr, value ?? '')
+      }
+      const cancelFrame = () => {
+        if (pendingFrame !== undefined) {
+          cancelAnimationFrame(pendingFrame)
+          pendingFrame = undefined
+        }
+        pendingEvent = undefined
       }
       const target = (e: PointerEvent): Placement | { insert: () => void } | undefined => {
-        clear()
         const hit = document.elementFromPoint(e.clientX, e.clientY)
-        if (!hit || !shell.contains(hit) || !latest.current.place) return
+        if (!hit || !shell.contains(hit) || !latest.current.place) {
+          clear()
+          return
+        }
         const group = hit.closest<HTMLElement>('[data-session-pane]')
         const pane = group?.dataset.sessionPane ?? latest.current.single
         const strip = hit.closest<HTMLElement>('[data-tab-strip]')
@@ -67,11 +101,16 @@ export function useSessionTabDrag(single: string, layout: Layout, place?: PlaceT
         if (!nav) {
           const composer = hit.closest<HTMLElement>('[data-slot="composer"]')
           if (composer) {
-            if (tab) return
+            if (tab) {
+              clear()
+              return
+            }
             const insert = sessionReferenceDrop(composer, id)
-            if (!insert) return
-            marker = composer
-            marker.setAttribute('data-reference-drop', '')
+            if (!insert) {
+              clear()
+              return
+            }
+            applyMarker(composer, 'data-reference-drop', '')
             return { insert }
           }
           const area =
@@ -79,33 +118,52 @@ export function useSessionTabDrag(single: string, layout: Layout, place?: PlaceT
             (!group && !shell.querySelector('[data-session-pane]')
               ? hit.closest<HTMLElement>('[data-slot="app-panel"] main')
               : null)
-          if (!area || !shell.querySelector('[data-tab-strip]')) return
+          if (!area || !shell.querySelector('[data-tab-strip]')) {
+            clear()
+            return
+          }
           const drop = { pane, direction: direction(area.getBoundingClientRect(), e) }
           // The source pane can disappear, or two can already be open. Preview where the Session lands.
           const proposed = placeInLayout(latest.current.layout, id, drop, 'preview', !tab)
-          if (proposed === latest.current.layout) return
+          if (proposed === latest.current.layout) {
+            clear()
+            return
+          }
           const landing = paneRects(proposed).find((p) => p.tabs.ids.includes(id))
-          if (!landing) return
+          if (!landing) {
+            clear()
+            return
+          }
           const { key, rect } = landing
-          marker = group?.closest<HTMLElement>('[data-slot="pane-layout"]') ?? area
+          const nextMarker = group?.closest<HTMLElement>('[data-slot="pane-layout"]') ?? area
           const { top, left, width, height } = rect
-          marker.style.setProperty('--split-inset', `${top}% ${100 - left - width}% ${100 - top - height}% ${left}%`)
-          marker.setAttribute('data-split-preview', key === 'preview' ? drop.direction : 'pane')
+          const inset = `${top}% ${100 - left - width}% ${100 - top - height}% ${left}%`
+          applyMarker(nextMarker, 'data-split-preview', key === 'preview' ? drop.direction : 'pane', inset)
           return drop
         }
         const box = nav.getBoundingClientRect()
+        const tabs = [...nav.querySelectorAll<HTMLElement>('[data-tab-id]')].filter((t) => t.dataset.tabId !== id)
+        const rects = tabs.map((t) => t.getBoundingClientRect())
+        const beforeIndex = rects.findIndex((rect) => e.clientX < rect.left + rect.width / 2)
+        const before = beforeIndex >= 0 ? tabs[beforeIndex] : undefined
         if (e.clientX < box.left + 20) nav.scrollLeft -= 16
         if (e.clientX > box.right - 20) nav.scrollLeft += 16
-        const tabs = [...nav.querySelectorAll<HTMLElement>('[data-tab-id]')].filter((t) => t.dataset.tabId !== id)
-        const before = tabs.find((t) => {
-          const rect = t.getBoundingClientRect()
-          return e.clientX < rect.left + rect.width / 2
-        })
-        marker = before ?? tabs.at(-1)
-        marker?.setAttribute('data-insert', before ? 'before' : 'after')
+        const nextMarker = before ?? tabs.at(-1)
+        applyMarker(nextMarker, nextMarker ? 'data-insert' : undefined, before ? 'before' : 'after')
         return { pane, before: before?.dataset.tabId }
       }
+      const releaseCapture = () => {
+        if (!captured) return
+        captured = false
+        try {
+          if (shell.hasPointerCapture?.(event.pointerId)) shell.releasePointerCapture(event.pointerId)
+        } catch {
+          // Synthetic events in tests may not have an active pointer capture.
+        }
+      }
       const finish = () => {
+        cancelFrame()
+        releaseCapture()
         controller.abort()
         cancel = undefined
         clear()
@@ -133,9 +191,25 @@ export function useSessionTabDrag(single: string, layout: Layout, place?: PlaceT
             if (tab && !source.isConnected) return finish()
             shell.setAttribute('data-dragging-tab', '')
             source.setAttribute('data-tab-dragging', '')
+            try {
+              shell.setPointerCapture?.(event.pointerId)
+              captured = true
+            } catch {
+              // Synthetic or unsupported pointer capture still relies on iframe pointer-events suppression.
+            }
             active = true
+            target(e)
+            return
           }
-          target(e)
+          pendingEvent = e
+          if (pendingFrame === undefined) {
+            pendingFrame = requestAnimationFrame(() => {
+              pendingFrame = undefined
+              const latestEvent = pendingEvent
+              pendingEvent = undefined
+              if (latestEvent && active && !cancelled) target(latestEvent)
+            })
+          }
         },
         options
       )
@@ -143,6 +217,7 @@ export function useSessionTabDrag(single: string, layout: Layout, place?: PlaceT
         'pointerup',
         (e) => {
           if (e.pointerId !== event.pointerId) return
+          cancelFrame()
           const drop = active && !cancelled && (!tab || source.isConnected) && target(e)
           finish()
           if (!drop) return
@@ -164,13 +239,20 @@ export function useSessionTabDrag(single: string, layout: Layout, place?: PlaceT
           if (e.key !== 'Escape' || !active) return
           e.preventDefault()
           e.stopPropagation()
-          // Keep listening until release so a click generated after Escape cannot select the source.
           cancelled = true
-          clear()
-          source.removeAttribute('data-tab-dragging')
-          shell.removeAttribute('data-dragging-tab')
+          finish()
         },
         options
+      )
+      shell.addEventListener(
+        'lostpointercapture',
+        (e) => {
+          if (e.pointerId === event.pointerId && captured) {
+            captured = false
+            finish()
+          }
+        },
+        { signal: controller.signal }
       )
       window.addEventListener('blur', finish, { signal: controller.signal })
     }

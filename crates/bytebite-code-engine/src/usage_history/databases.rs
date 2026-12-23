@@ -3,7 +3,7 @@
 use super::*;
 use bytebite_code_provider::usage_history::UsageDatabaseSource;
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Fingerprint {
     file: (SystemTime, u64),
     wal: Option<(SystemTime, u64)>,
@@ -20,7 +20,9 @@ impl Fingerprint {
             Ok((meta.modified()?, meta.len()))
         };
         let file = stat(path)?;
-        let wal = match stat(&path.with_extension("db-wal")) {
+        let mut wal_name = path.as_os_str().to_owned();
+        wal_name.push("-wal");
+        let wal = match stat(Path::new(&wal_name)) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             result => Some(result?),
         };
@@ -28,6 +30,7 @@ impl Fingerprint {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Cached {
     fingerprint: Fingerprint,
     records: Arc<Vec<UsageRecord>>,
@@ -39,8 +42,9 @@ pub(super) fn scan(
     provider: String,
     instance: String,
     window: &Window,
-    cache: &mut ScanCache,
-) -> ScannedSource {
+    databases: &mut HashMap<PathBuf, Cached>,
+) -> (ScannedSource, bool) {
+    let mut changed = false;
     let mut result = ScannedSource {
         provider,
         instances: vec![instance],
@@ -93,23 +97,32 @@ pub(super) fn scan(
         if modified_ms(latest) < window.since_ms - MTIME_SLACK_MS {
             continue;
         }
-        let saved = cache.databases.remove(&path);
-        let entry = if let Some(entry) = saved.filter(|entry| entry.fingerprint == fingerprint) {
-            entry
+        let saved = databases.remove(&path);
+        let (entry, stable) = if let Some(entry) =
+            saved.filter(|entry| entry.fingerprint == fingerprint)
+        {
+            (entry, true)
         } else {
+            changed = true;
             let Ok(data) = (source.read)(&path, window.since_ms, window.until_ms) else {
                 unreadable_files += 1;
                 continue;
             };
-            Cached {
-                fingerprint,
-                records: Arc::new(data.records),
-                malformed: data.malformed,
-            }
+            let stable = Fingerprint::read(&path, bounds).is_ok_and(|after| after == fingerprint);
+            (
+                Cached {
+                    fingerprint,
+                    records: Arc::new(data.records),
+                    malformed: data.malformed,
+                },
+                stable,
+            )
         };
         malformed_records = malformed_records.saturating_add(entry.malformed);
         result.files.push((path.clone(), entry.records.clone()));
-        cache.databases.insert(path, entry);
+        if stable {
+            databases.insert(path, entry);
+        }
     }
     if unreadable_files > 0 || malformed_records > 0 {
         result.state = UsageSourceState::Partial {
@@ -117,5 +130,5 @@ pub(super) fn scan(
             malformed_records,
         };
     }
-    result
+    (result, changed)
 }

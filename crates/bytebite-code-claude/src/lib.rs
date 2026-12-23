@@ -911,6 +911,16 @@ impl ProviderRuntime for AttachedRuntime {
             {
                 return Ok(end);
             }
+            // A provisional init buffered before a model or permission-mode
+            // change belongs to the superseded settings; drop it before
+            // applying the new settings so any fresh init arriving during
+            // `apply()` is kept and effort-only changes leave `wake_init` intact.
+            if !self
+                .settings
+                .model_or_mode_matches(&request.model_selection, mode)
+            {
+                self.runtime.tasks.wake_init = None;
+            }
             match self
                 .settings
                 .apply(

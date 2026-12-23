@@ -313,12 +313,15 @@ export class DashboardFlow {
         }
       })
   }
-  usage = async () => {
+  private lastUsageReadAt = 0
+  usage = async (force = true) => {
     if (this.reading) return
+    if (!force && this.view.read().history && Date.now() - this.lastUsageReadAt < 30_000) return
     this.reading = true
     this.patch({ usageError: undefined })
     try {
       this.patch({ history: await this.source.usage() })
+      this.lastUsageReadAt = Date.now()
     } catch {
       this.patch({ usageError: 'Could not read usage history.' })
     } finally {
@@ -369,7 +372,12 @@ export class DashboardFlow {
       this.requestId = undefined
       this.automatic = false
       this.stopping = false
-      this.patch({ busy: undefined, asking: undefined })
+      const current = this.view.read()
+      const maxBefore = current.turns.length
+      const opened = current.opened.some((entry) => entry.before > maxBefore)
+        ? current.opened.map((entry) => (entry.before > maxBefore ? { ...entry, before: maxBefore } : entry))
+        : current.opened
+      this.patch({ busy: undefined, asking: undefined, opened })
     }
   }
   refresh = (selection: DashboardQuery['selection'], recent: SummaryInput[], auto = false) => {

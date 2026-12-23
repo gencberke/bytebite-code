@@ -1468,6 +1468,9 @@
 [data-dragging-tab] * {
   cursor: grabbing;
 }
+[data-dragging-tab] iframe {
+  pointer-events: none;
+}
 [data-slot='session-tab'][data-insert]::before {
   content: '';
   position: absolute;

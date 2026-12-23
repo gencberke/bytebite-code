@@ -467,7 +467,7 @@ export class SessionController {
     })
     // The send block reads providers and the composer's sending state.
     this.stopProviders = source.providers?.subscribe(() => this.publish())
-    this.stopComposer = this.composer.subscribe(() => this.publish())
+    this.stopComposer = this.composer.subscribeTarget(() => this.publish())
     this.publish()
     // A renderer start selects the draft; navigating/remounting a screen never reconnects.
     if (!owner) void this.select()
@@ -1677,24 +1677,54 @@ export class SessionController {
       this.setError(`Keep awake could not be saved. ${reason} The last saved mode is still in use.`)
   }
   private usageWatchers = 0
+  private usageWatchInFlight = 0
+  private usageWatchOverlapped = false
+  private usageWatchSent = false
+  private readonly ownUsageWatchers = new Set<() => void>()
+  /** Reconcile window-wide usage-limit watch state; if transitions overlap in flight, re-assert final state on settle. */
+  private syncUsageWatch(force = false) {
+    const root = this.owner ?? this
+    const providers = root.source.providers
+    if (root.closed || !providers?.watchUsageLimits) return
+    const desired = root.usageWatchers > 0
+    if (!force && desired === root.usageWatchSent) return
+    if (root.usageWatchInFlight > 0) root.usageWatchOverlapped = true
+    root.usageWatchInFlight++
+    root.usageWatchSent = desired
+    void providers
+      .watchUsageLimits(desired, root.commandId())
+      .catch((error) => {
+        if (!root.closed) root.update({ error: String(error) })
+      })
+      .finally(() => {
+        root.usageWatchInFlight--
+        if (root.usageWatchInFlight === 0 && root.usageWatchOverlapped) {
+          root.usageWatchOverlapped = false
+          root.syncUsageWatch(true)
+        }
+      })
+  }
   /**
    * A view that shows the plan limits holds a watch while it is open; the engine refreshes them every
-   * five minutes only while at least one does (usage-limits spec). Returns the release.
+   * five minutes only while at least one does (usage-limits spec). The lease count is shared across
+   * all panes of a window so closing one popover or pane never stops another pane's watch or leaks it.
    */
   watchUsageLimits = () => {
-    const providers = this.source.providers
-    if (this.closed || !providers?.watchUsageLimits) return () => {}
-    const tell = (watching: boolean) =>
-      void providers.watchUsageLimits!(watching, this.commandId()).catch((error) =>
-        this.update({ error: String(error) })
-      )
-    if (++this.usageWatchers === 1) tell(true)
+    const root = this.owner ?? this
+    const providers = root.source.providers
+    if (this.closed || root.closed || !providers?.watchUsageLimits) return () => {}
+    root.usageWatchers++
+    root.syncUsageWatch()
     let released = false
-    return () => {
+    const release = () => {
       if (released) return
       released = true
-      if (--this.usageWatchers === 0 && !this.closed) tell(false)
+      this.ownUsageWatchers.delete(release)
+      root.usageWatchers = Math.max(0, root.usageWatchers - 1)
+      root.syncUsageWatch()
     }
+    this.ownUsageWatchers.add(release)
+    return release
   }
   configureWork = (patch: Partial<WorkOptions>) => {
     const id = this.state.selected
@@ -1907,6 +1937,9 @@ export class SessionController {
       })
   }
   close() {
+    // Release any window-shared usage-limit watches held by this pane before teardown.
+    for (const release of [...this.ownUsageWatchers]) release()
+    this.ownUsageWatchers.clear()
     // Teardown releases history and sources without publishing to listeners.
     this.closed = true
     for (const { timer } of this.stopRequests.values()) clearTimeout(timer)

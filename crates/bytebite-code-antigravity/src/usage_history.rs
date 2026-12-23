@@ -111,6 +111,7 @@ impl<'a> Fields<'a> {
 struct Requests {
     by_id: HashMap<String, UsageRecord>,
     aliases: HashMap<String, String>,
+    step_timestamps: std::collections::HashSet<String>,
     malformed: u32,
 }
 
@@ -174,17 +175,68 @@ impl Requests {
                 self.malformed += 1;
                 continue;
             };
-            let id = keys
-                .iter()
-                .find_map(|k| self.aliases.get(k))
-                .unwrap_or(first)
-                .clone();
+            let mut existing_ids: Vec<String> = Vec::new();
+            for key in &keys {
+                if let Some(mapped) = self.aliases.get(key)
+                    && !existing_ids.contains(mapped)
+                {
+                    existing_ids.push(mapped.clone());
+                }
+            }
+            let id = existing_ids
+                .first()
+                .cloned()
+                .unwrap_or_else(|| first.clone());
+            // When a later copy links previously separate aliases, union their
+            // recorded entries into one canonical record so counters are never
+            // double-counted across distinct dedupe keys.
+            if existing_ids.len() > 1 {
+                let absorbed: Vec<String> = existing_ids.iter().skip(1).cloned().collect();
+                for target in self.aliases.values_mut() {
+                    if absorbed.iter().any(|old| old == target) {
+                        *target = id.clone();
+                    }
+                }
+                for old_id in absorbed {
+                    if let Some(old_record) = self.by_id.remove(&old_id) {
+                        let canonical =
+                            self.by_id.entry(id.clone()).or_insert_with(|| UsageRecord {
+                                native_child: None,
+                                dedupe_key: Some(id.clone()),
+                                session_id: String::new(),
+                                model: String::new(),
+                                timestamp_ms: 0,
+                                tokens: UsageTokens::default(),
+                                reported_usd: None,
+                            });
+                        if canonical.model.is_empty() && !old_record.model.is_empty() {
+                            canonical.model = old_record.model;
+                        }
+                        let old_is_step = self.step_timestamps.remove(&old_id);
+                        let canonical_is_step = self.step_timestamps.contains(&id);
+                        if old_record.timestamp_ms != 0
+                            && (canonical.timestamp_ms == 0 || (old_is_step && !canonical_is_step))
+                        {
+                            canonical.timestamp_ms = old_record.timestamp_ms;
+                            if old_is_step {
+                                self.step_timestamps.insert(id.clone());
+                            }
+                        }
+                        let t = &mut canonical.tokens;
+                        t.input = t.input.max(old_record.tokens.input);
+                        t.cache_read = t.cache_read.max(old_record.tokens.cache_read);
+                        t.cache_write = t.cache_write.max(old_record.tokens.cache_write);
+                        t.output = t.output.max(old_record.tokens.output);
+                        t.reasoning = t.reasoning.max(old_record.tokens.reasoning);
+                    }
+                }
+            }
             for key in keys {
                 self.aliases.insert(key, id.clone());
             }
             let record = self.by_id.entry(id.clone()).or_insert_with(|| UsageRecord {
                 native_child: None,
-                dedupe_key: Some(id),
+                dedupe_key: Some(id.clone()),
                 session_id: String::new(),
                 model: String::new(),
                 timestamp_ms: 0,
@@ -198,6 +250,9 @@ impl Requests {
                 && (record.timestamp_ms == 0 || step)
             {
                 record.timestamp_ms = timestamp;
+                if step {
+                    self.step_timestamps.insert(id.clone());
+                }
             }
             // Copies can omit the output breakdown. Take each counter once.
             let t = &mut record.tokens;
@@ -274,5 +329,35 @@ mod tests {
         assert_eq!(record.model, "m1");
         assert_eq!(record.timestamp_ms, 42000);
         assert!(r.collect(&[74, 127, 1], true).is_none());
+    }
+
+    #[test]
+    fn linking_partial_aliases_merges_existing_records_without_double_counting() {
+        let mut r = Requests::default();
+        // Copy 1: field 12 ("B"), input 10, output 4.
+        let copy_b = [16, 10, 24, 4, 98, 1, b'B'];
+        let step_b = [&[66, 2, 8, 10, 74, copy_b.len() as u8][..], &copy_b].concat();
+        // Copy 2: field 11 ("A"), input 10, output 6, cached 5.
+        let copy_a = [16, 10, 24, 6, 40, 5, 90, 1, b'A'];
+        let step_a = [&[66, 2, 8, 20, 74, copy_a.len() as u8][..], &copy_a].concat();
+        // Copy 3: links both 11 ("A") and 12 ("B"), input 10, output 8.
+        let copy_ab = [16, 10, 24, 8, 90, 1, b'A', 98, 1, b'B'];
+        let step_ab = [&[66, 2, 8, 30, 74, copy_ab.len() as u8][..], &copy_ab].concat();
+        // Copy 4: later reference to 12 ("B") alone with output 9.
+        let copy_b2 = [16, 10, 24, 9, 98, 1, b'B'];
+        let step_b2 = [&[66, 2, 8, 35, 74, copy_b2.len() as u8][..], &copy_b2].concat();
+
+        r.collect(&step_b, true).unwrap();
+        r.collect(&step_a, true).unwrap();
+        assert_eq!(r.by_id.len(), 2);
+        r.collect(&step_ab, true).unwrap();
+        assert_eq!(r.by_id.len(), 1);
+        r.collect(&step_b2, true).unwrap();
+        assert_eq!(r.by_id.len(), 1);
+        let record = r.by_id.values().next().unwrap();
+        assert_eq!(record.tokens.input, 10);
+        assert_eq!(record.tokens.cache_read, 5);
+        assert_eq!(record.tokens.output, 9);
+        assert_eq!(record.tokens.total(), 24);
     }
 }

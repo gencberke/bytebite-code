@@ -12,7 +12,7 @@ mod webview2;
 
 use bytebite_code_contracts::PagePreview;
 #[cfg(any(windows, target_os = "macos"))]
-use bytebite_code_contracts::{ReadWorkspaceFileRequest, WorkspaceFileContent};
+use bytebite_code_contracts::WorkspaceFileContent;
 use bytebite_code_engine::Engine;
 #[cfg(any(windows, target_os = "macos"))]
 use std::{
@@ -58,6 +58,8 @@ pub(crate) struct PagePreviews {
     offered: Mutex<VecDeque<(String, String)>>,
     #[cfg(windows)]
     check: webview2::IsolationCheck,
+    #[cfg(windows)]
+    failed: AtomicBool,
 }
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -118,7 +120,7 @@ pub(crate) fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
 /// policy. The app uses none of them, so they are turned off for its webview. Pages stay
 /// unavailable unless WebKit confirms all three.
 #[cfg(target_os = "macos")]
-pub(crate) fn seal(window: &tauri::WebviewWindow) {
+pub(crate) fn seal(window: &tauri::WebviewWindow, engine: Engine) {
     use objc2::{msg_send, rc::Retained, runtime::AnyObject, sel};
     use objc2_foundation::{NSArray, NSString};
     use tauri::Manager;
@@ -165,7 +167,8 @@ pub(crate) fn seal(window: &tauri::WebviewWindow) {
         };
         app.state::<PagePreviews>()
             .sealed
-            .store(sealed, Ordering::Relaxed);
+            .store(sealed, Ordering::Release);
+        let _ = engine.set_page_previews(sealed);
     });
 }
 
@@ -178,6 +181,7 @@ fn names_page(path: &str) -> bool {
 
 /// Only the trusted main document can report the result. The host independently
 /// observes the control request and rejects any request that should have been blocked.
+/// A failed or timed-out handshake latches closed so a delayed success cannot diverge.
 #[cfg(windows)]
 #[tauri::command]
 pub(crate) fn page_preview_ready(
@@ -185,7 +189,10 @@ pub(crate) fn page_preview_ready(
     previews: State<'_, PagePreviews>,
     isolated: bool,
 ) -> Result<bool, String> {
-    let ready = isolated && previews.check.passed();
+    if !isolated {
+        previews.failed.store(true, Ordering::Release);
+    }
+    let ready = isolated && !previews.failed.load(Ordering::Acquire) && previews.check.passed();
     previews.sealed.store(ready, Ordering::Release);
     engine.set_page_previews(ready)?;
     Ok(ready)
@@ -209,33 +216,12 @@ pub(crate) async fn open_page_preview(
         if !previews.sealed.load(Ordering::Acquire) || !names_page(&path) {
             return Ok(PagePreview::Unavailable);
         }
-        let mut page = String::new();
-        let mut cursor = None;
-        loop {
-            let read = engine
-                .read_workspace_file(ReadWorkspaceFileRequest {
-                    session_id: session_id.clone(),
-                    path: path.clone(),
-                    line: None,
-                    end_line: None,
-                    cursor,
-                })
-                .await;
-            match read.content {
-                WorkspaceFileContent::TextComplete {
-                    text, next_cursor, ..
-                } => {
-                    page.push_str(&text);
-                    if next_cursor.is_none() {
-                        break;
-                    }
-                    cursor = next_cursor;
-                }
-                WorkspaceFileContent::TextWindow { .. } => return Ok(PagePreview::TooLarge),
-                WorkspaceFileContent::Missing => return Ok(PagePreview::Missing),
-                _ => return Ok(PagePreview::Unavailable),
-            }
-        }
+        let mut page = match engine.read_workspace_file_complete(session_id, path).await {
+            Ok(text) => text,
+            Err(WorkspaceFileContent::TextWindow { .. }) => return Ok(PagePreview::TooLarge),
+            Err(WorkspaceFileContent::Missing) => return Ok(PagePreview::Missing),
+            Err(_) => return Ok(PagePreview::Unavailable),
+        };
         page.push_str(ESCAPE);
         Ok(PagePreview::Ready {
             url: format!("{ORIGIN}/{}", previews.offer(page)),

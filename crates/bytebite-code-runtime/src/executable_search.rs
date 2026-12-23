@@ -198,7 +198,7 @@ fn candidates(folder: &Path, binary: &str) -> Vec<PathBuf> {
 }
 
 #[cfg(windows)]
-fn launchable(found: PathBuf, product: &str, path: &[PathBuf]) -> Result<PathBuf, String> {
+fn launchable(found: PathBuf, product: &str, path: &[PathBuf]) -> Result<PathBuf, InspectionError> {
     let shim = found
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("cmd"));
@@ -207,8 +207,14 @@ fn launchable(found: PathBuf, product: &str, path: &[PathBuf]) -> Result<PathBuf
     } else {
         found
     };
-    path_spelling::canonical(executable)
-        .map_err(|e| format!("{product} install path is unavailable: {e}"))
+    path_spelling::canonical(executable).map_err(|e| {
+        let message = format!("{product} install path is unavailable: {e}");
+        if e.kind() == std::io::ErrorKind::NotFound {
+            InspectionError::missing(message)
+        } else {
+            InspectionError::from(message)
+        }
+    })
 }
 
 /// What an npm `.cmd` shim runs. npm writes the target as a quoted path
@@ -219,20 +225,27 @@ fn launchable(found: PathBuf, product: &str, path: &[PathBuf]) -> Result<PathBuf
 /// The script is returned only when that `node.exe` exists now, so a missing
 /// Node.js is reported here rather than when the provider starts.
 #[cfg(windows)]
-fn shim_target(shim: &Path, product: &str, path: &[PathBuf]) -> Result<PathBuf, String> {
+fn shim_target(shim: &Path, product: &str, path: &[PathBuf]) -> Result<PathBuf, InspectionError> {
     use std::io::Read;
     const SHIM_LIMIT: u64 = 64 * 1024;
     let unusable = || {
-        format!(
+        InspectionError::from(format!(
             "{product} is installed as a script shim ({}) that cannot be started yet. \
              Install {product}'s native executable and retry setup.",
             shim.display()
-        )
+        ))
     };
     let mut text = String::new();
     std::fs::File::open(shim)
         .and_then(|file| file.take(SHIM_LIMIT).read_to_string(&mut text))
-        .map_err(|e| format!("{product} install path is unavailable: {e}"))?;
+        .map_err(|e| {
+            let message = format!("{product} install path is unavailable: {e}");
+            if e.kind() == std::io::ErrorKind::NotFound {
+                InspectionError::missing(message)
+            } else {
+                InspectionError::from(message)
+            }
+        })?;
     let folder = shim.parent().ok_or_else(unusable)?;
     // Every other piece between quotes is quoted text.
     let targets: Vec<PathBuf> = text
@@ -251,11 +264,19 @@ fn shim_target(shim: &Path, product: &str, path: &[PathBuf]) -> Result<PathBuf, 
             })
     };
     let missing = |target: &Path| {
-        format!(
+        InspectionError::missing(format!(
             "{product}'s shim {} runs {}, which is missing. Reinstall {product} and retry setup.",
             shim.display(),
             target.display()
-        )
+        ))
+    };
+    let require_file = |target: &Path| match std::fs::metadata(target) {
+        Ok(meta) if meta.is_file() => Ok(()),
+        Ok(_) => Err(unusable()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(missing(target)),
+        Err(e) => Err(InspectionError::from(format!(
+            "{product} install path is unavailable: {e}"
+        ))),
     };
     let mut scripts = targets
         .iter()
@@ -266,16 +287,14 @@ fn shim_target(shim: &Path, product: &str, path: &[PathBuf]) -> Result<PathBuf, 
         if scripts.any(|other| other != script) || !targets.contains(&folder.join("node.exe")) {
             return Err(unusable());
         }
-        if !script.is_file() {
-            return Err(missing(script));
-        }
+        require_file(script)?;
         // The `node.exe` the owned process start will choose for it.
         if crate::node_script::node_for_script(script, path).is_none() {
-            return Err(format!(
+            return Err(InspectionError::from(format!(
                 "{product} is installed as a Node script ({}) and Node.js was not found \
                  beside its shim or in PATH. Install Node.js and retry setup.",
                 script.display()
-            ));
+            )));
         }
         return Ok(script.clone());
     }
@@ -288,9 +307,7 @@ fn shim_target(shim: &Path, product: &str, path: &[PathBuf]) -> Result<PathBuf, 
                     .is_some_and(|name| name.eq_ignore_ascii_case("node.exe"))
         })
         .ok_or_else(unusable)?;
-    if !executable.is_file() {
-        return Err(missing(&executable));
-    }
+    require_file(&executable)?;
     Ok(executable)
 }
 

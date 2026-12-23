@@ -633,6 +633,56 @@ test('the engine watches usage limits while any view shows them', async () => {
   }
 })
 
+test('usage limit watches are shared across split panes and release when a pane closes', async () => {
+  const f = await controllerFor([{ id: 'a' }, { id: 'b' }])
+  const paneB = new SessionController(f.source.createPane(), f.controller.platform, f.controller)
+  try {
+    const watching = () =>
+      f.engine.dispatched.flatMap((command) => (command.kind === 'watchUsageLimits' ? [command.watching] : []))
+    const paneAWatch = f.controller.watchUsageLimits()
+    const paneBWatch = paneB.watchUsageLimits()
+    assert.deepEqual(watching(), [true])
+    // Closing pane B's popover must not stop pane A's active watch.
+    paneBWatch()
+    assert.deepEqual(watching(), [true])
+    // Opening a watch in pane B, closing pane A's watch, then tearing down pane B releases cleanly.
+    paneB.watchUsageLimits()
+    paneAWatch()
+    assert.deepEqual(watching(), [true])
+    paneB.close()
+    assert.deepEqual(watching(), [true, false])
+  } finally {
+    paneB.close()
+    f.close()
+  }
+})
+
+test('typing in one split pane does not notify another pane target subscription', async () => {
+  const f = await controllerFor([{ id: 'a' }, { id: 'b' }])
+  const paneB = new SessionController(f.source.createPane(), f.controller.platform, f.controller)
+  try {
+    await f.select('a')
+    paneB.showPane('b')
+    await tick()
+    let paneBNotifications = 0
+    const stop = paneB.composer.subscribeTarget(() => {
+      paneBNotifications++
+    })
+    const beforeSnapshot = paneB.composer.readTarget()
+    f.controller.setDraft('hello')
+    f.controller.setDraft('hello world')
+    assert.equal(paneBNotifications, 0)
+    assert.equal(paneB.composer.readTarget(), beforeSnapshot)
+    paneB.setDraft('draft in b')
+    assert.equal(paneBNotifications, 1)
+    assert.notEqual(paneB.composer.readTarget(), beforeSnapshot)
+    stop()
+  } finally {
+    paneB.close()
+    f.close()
+  }
+})
+
 test('refreshing usage limits leaves the composer error in view', async () => {
   const f = await controllerFor([{ id: 'a' }])
   f.engine.refuse = (command) => (command.kind === 'renameSession' ? 'Rename refused.' : undefined)

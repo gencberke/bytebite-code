@@ -34,7 +34,14 @@ export function UserMessage({
 
   useLayoutEffect(() => {
     const body = bodyRef.current
-    if (body && !unfolded) setOverflows(body.scrollHeight > body.clientHeight + 1)
+    if (!body || unfolded) return
+    const measure = () => setOverflows(body.scrollHeight > body.clientHeight + 1)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(body)
+    if (body.firstElementChild) observer.observe(body.firstElementChild)
+    return () => observer.disconnect()
   }, [message.text, unfolded])
 
   useLayoutEffect(() => {

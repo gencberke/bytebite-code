@@ -120,6 +120,7 @@ pub(crate) async fn run_turn(
         tools: ToolCalls::default(),
         diffs: HashMap::new(),
         pending: HashMap::new(),
+        pending_children: HashMap::new(),
         withheld: HashMap::new(),
         seen: HashSet::new(),
         submitted: HashMap::new(),
@@ -164,6 +165,12 @@ pub(crate) fn stop_children(
     TurnEnd::closing(Outcome::Interrupted)
 }
 
+/// An answered request waiting for the agent to act on its call or settle.
+struct Submitted {
+    tool_call_id: Option<String>,
+    child: Option<String>,
+}
+
 /// The state of one running prompt.
 struct Turn<'a> {
     manual: bool,
@@ -179,12 +186,15 @@ struct Turn<'a> {
     diffs: HashMap<String, Vec<Value>>,
     /// Requests shown to the user and not yet answered, by app reference.
     pending: HashMap<String, Pending>,
+    /// Delegated child session id that owns a pending request, by app reference.
+    pending_children: HashMap<String, String>,
     /// Requests that arrived after Stop, never shown, with the cancelled
     /// answer each gets unless OpenCode withdraws it, by app reference.
     withheld: HashMap<String, (Value, Value)>,
     seen: HashSet<String>,
-    /// Answered requests the agent has not yet acted on, with their tool call.
-    submitted: HashMap<String, String>,
+    /// Answered requests the agent has not yet acted on, with their owning
+    /// tool call (when present) and child session.
+    submitted: HashMap<String, Submitted>,
     /// Tool calls the user denied.
     denied: HashSet<String>,
     /// Tool calls that asked a question and must not appear as tool work.
@@ -504,12 +514,19 @@ impl Turn<'_> {
 
     fn answered(&mut self, reference: String, denied: bool) {
         if let Some(request) = self.pending.remove(&reference) {
+            let child = self.pending_children.remove(&reference);
             if denied {
                 self.denied.insert(request.tool_call_id.clone());
                 self.children.deny(&request.tool_call_id);
             }
-            self.submitted
-                .insert(reference.clone(), request.tool_call_id);
+            self.submitted.insert(
+                reference.clone(),
+                Submitted {
+                    tool_call_id: (!request.tool_call_id.is_empty())
+                        .then_some(request.tool_call_id),
+                    child,
+                },
+            );
         }
         let _ = self
             .events
@@ -533,6 +550,7 @@ impl Turn<'_> {
         let id = withdrawn_request(params).map_err(protocol)?;
         let reference = request::reference(&id);
         self.withheld.remove(&reference);
+        self.pending_children.remove(&reference);
         if self.pending.remove(&reference).is_some() || self.submitted.remove(&reference).is_some()
         {
             let _ = self
@@ -569,7 +587,7 @@ impl Turn<'_> {
                     .chunk(ItemKind::Reasoning, message_id, text, self.events);
             }
             SessionUpdate::ToolCall { id, fields } => {
-                self.moved_on(id);
+                self.moved_on(None, id);
                 // A `subagent` call is shown as the child it starts.
                 if self.children.is_launch(id, fields) {
                     match self.children.launch(id, fields, None) {
@@ -653,10 +671,16 @@ impl Turn<'_> {
         }
     }
 
-    /// The agent moving a call on shows it received the answer.
-    fn moved_on(&mut self, id: &str) {
-        self.submitted.retain(|reference, tool_call_id| {
-            if tool_call_id.as_str() != id {
+    /// The agent moving a call on shows it received the answer. Only an
+    /// explicit, non-empty tool call id on the matching owner can settle a
+    /// submitted Request.
+    fn moved_on(&mut self, child: Option<&str>, id: &str) {
+        if id.is_empty() {
+            return;
+        }
+        self.submitted.retain(|reference, submitted| {
+            if submitted.child.as_deref() != child || submitted.tool_call_id.as_deref() != Some(id)
+            {
                 return true;
             }
             let _ = self.events.send(ProviderEvent::RequestResolved {
@@ -668,8 +692,21 @@ impl Turn<'_> {
 
     /// One child's status or work (`opencode/session/child_update`).
     fn child_update(&mut self, params: &Value) {
-        if let Some(id) = params["update"]["toolCallId"].as_str() {
-            self.moved_on(id);
+        // Validate root, child, notification type and tool-call update kind
+        // before a child update can settle any submitted Request.
+        if params["rootSessionId"].as_str() == Some(self.session)
+            && params["type"].as_str() == Some("update")
+            && matches!(
+                params["update"]["sessionUpdate"].as_str(),
+                Some("tool_call" | "tool_call_update")
+            )
+            && let Some(child) = params["childSessionId"]
+                .as_str()
+                .map(str::trim)
+                .filter(|child| !child.is_empty())
+            && let Some(id) = params["update"]["toolCallId"].as_str()
+        {
+            self.moved_on(Some(child), id);
         }
         for event in self
             .children
@@ -766,6 +803,8 @@ impl Turn<'_> {
                         for event in work {
                             let _ = self.events.send(event);
                         }
+                        self.pending_children
+                            .insert(reference.clone(), child.clone());
                         ProviderEvent::Child { child, event }
                     }
                     None => {
@@ -811,6 +850,8 @@ impl Turn<'_> {
                         if let Some(tool) = &form.tool_call_id {
                             self.children.ask_question(tool);
                         }
+                        self.pending_children
+                            .insert(reference.clone(), child.clone());
                         ProviderEvent::Child {
                             child,
                             event: Box::new(event),

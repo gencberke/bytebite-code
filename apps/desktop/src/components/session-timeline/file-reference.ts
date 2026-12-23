@@ -18,6 +18,8 @@ export const fileDestinations = {
 }
 
 const urlScheme = /^[a-z][a-z0-9+.-]*:/i
+const windowsDriveHref = /^[a-z]:(?:[\\/]|%5c|%2f)/i
+const windowsDrivePath = /^[a-z]:[\\/]/i
 const nonLocal = (value: string) => /^\s*[/\\]{2}/.test(value) || value.includes('://')
 const position = (value: string) => {
   const number = Number(value)
@@ -37,8 +39,9 @@ export function parseFileHref(href: string | undefined): FileReference | undefin
   const anchor = /^(.*)#L(\d+)(?:-L?(\d+))?$/.exec(href)
   if (!anchor && /#L(?:[+-]?\d|$)/.test(href)) return undefined
   const suffix = /^(.*?):(\d+)(?::(\d+))?$/.exec(href)
-  // A position on a dotted basename (README.md:42) also looks like a URL scheme.
-  if (urlScheme.test(href) && (!suffix || !/\.[a-z\d_+-]+$/i.test(suffix[1] ?? ''))) return undefined
+  const isDriveHref = windowsDriveHref.test(href)
+  // A position on a dotted basename (README.md:42) or a Windows drive path also looks like a URL scheme.
+  if (urlScheme.test(href) && !isDriveHref && (!suffix || !/\.[a-z\d_+-]+$/i.test(suffix[1] ?? ''))) return undefined
 
   const pathText = anchor?.[1] ?? suffix?.[1] ?? href
   let path: string
@@ -48,6 +51,7 @@ export function parseFileHref(href: string | undefined): FileReference | undefin
     return undefined
   }
   if (!path || nonLocal(path) || path.includes('\0')) return undefined
+  if (isDriveHref && !windowsDrivePath.test(path)) return undefined
   if (anchor?.[2]) {
     const line = position(anchor[2])
     const endLine = anchor[3] === undefined ? undefined : position(anchor[3])

@@ -86,7 +86,7 @@ export function Dashboard({ view, actions }: Props) {
   return (
     <div
       data-slot="dashboard"
-      className="@container relative flex min-h-0 min-w-0 flex-1 flex-col text-foreground @min-[65rem]/panel:[[data-slot=app-panel]:has(>[data-slot=status-bar])_&]:mb-12"
+      className="@container relative flex min-h-0 min-w-0 flex-1 flex-col text-foreground @min-[65rem]/panel:[[data-slot=app-panel][data-has-panel-status-bar]_&]:mb-12 @min-[65rem]/panel:[[data-slot=app-panel]:has(>[data-slot=status-bar])_&]:mb-12"
     >
       <DashboardHeader view={view} actions={actions} selected={selected} />
       {/* In a narrow window the panel sits above the chat. Usage stays in view while the rest scrolls. */}

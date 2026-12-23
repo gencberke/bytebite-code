@@ -51,9 +51,14 @@ impl Applied {
     }
 
     pub(super) fn matches(&self, selection: &ModelSelection, mode: Mode) -> bool {
-        self.model.as_deref() == Some(&selection.model)
+        self.model_or_mode_matches(selection, mode)
             && selection.effort.is_some()
             && self.effort == selection.effort
+    }
+
+    /// Fields verified against Claude's `system/init` frame (effort is not).
+    pub(super) fn model_or_mode_matches(&self, selection: &ModelSelection, mode: Mode) -> bool {
+        self.model.as_deref() == Some(&selection.model)
             && self.permission_mode.as_deref() == Some(mode.reported())
     }
 
@@ -77,24 +82,27 @@ impl Applied {
             .as_deref()
             .expect("selection was validated");
         let permission_mode = mode.reported();
-        for (applied, requested, setting, request) in [
+        for (applied, requested, setting, request, affects_init) in [
             (
                 &mut self.model,
                 selection.model.as_str(),
                 "model",
                 json!({"subtype":"set_model","model":resolved}),
+                true,
             ),
             (
                 &mut self.effort,
                 effort,
                 "effort",
                 json!({"subtype":"apply_flag_settings","settings":{"effortLevel":effort}}),
+                false,
             ),
             (
                 &mut self.permission_mode,
                 permission_mode,
                 "permission mode",
                 json!({"subtype":"set_permission_mode","mode":permission_mode}),
+                true,
             ),
         ] {
             if applied.as_deref() == Some(requested) {
@@ -103,11 +111,21 @@ impl Applied {
             // Without a matching success the provider may already have changed
             // this value. A pinned runtime must confirm it again on a later Turn.
             *applied = None;
+            if affects_init {
+                runtime.tasks.wake_init = None;
+            }
             match runtime
                 .acknowledge_setting(setting, requested, request, controls)
                 .await?
             {
-                SettingResponse::Ready => *applied = Some(requested.into()),
+                SettingResponse::Ready => {
+                    *applied = Some(requested.into());
+                    // A provisional init buffered before this model or permission
+                    // change settled belongs to the superseded settings.
+                    if affects_init {
+                        runtime.tasks.wake_init = None;
+                    }
+                }
                 end => return Ok(end),
             }
         }

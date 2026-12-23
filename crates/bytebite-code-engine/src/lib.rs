@@ -1082,7 +1082,7 @@ impl Engine {
             }
             let runtimes = store.owned_runtimes()?;
             state.running_tasks = delegated_tasks::RunningTasks::load(&store.connection)?;
-            let positions = summaries.iter().map(|summary|store.positions(summary)).collect::<Result<Vec<_>,_>>()?;
+            let positions = store.all_positions(&summaries)?;
             let (sequence, restart_offers) = history_recovery::startup_with_registry(&mut store, &mut summaries, Some(&state.providers), "Application lost its live connection. This Turn was interrupted; unfinished content was not saved.", now())?;
             state.projects=projects;
             state.settings=settings;

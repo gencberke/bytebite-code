@@ -2,13 +2,13 @@
 //! The history writer publishes changed ids and never waits for tokenization.
 use super::{Engine, IndexChanges, SearchState, displays_text, matching, readable};
 use crate::history_store::MESSAGE_ITEMS;
-use bytebite_code_contracts::{HistoryItem, HistoryTextWindow, ItemKind};
+use bytebite_code_contracts::{HistoryItem, HistoryTextWindow};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{collections::HashSet, sync::Mutex};
 
 const INDEX_ERROR: &str = "Could not search saved messages";
 const HISTORY_ERROR: &str = "Could not read saved messages";
-const BATCH_SIZE: usize = 128;
+const BATCH_SIZE: usize = 32;
 
 #[derive(Default)]
 pub(crate) struct MessageIndex(Mutex<Option<Index>>);
@@ -88,14 +88,17 @@ impl MessageIndex {
         for session in sessions.difference(&index.sessions) {
             let mut after = -1;
             loop {
-                let rows = engine.message_page(session, after)?;
-                let Some((_, last, _)) = rows.last() else {
+                let (rows_len, last_position, revision, headers) =
+                    engine.search_message_header_page(session, after)?;
+                let Some(last) = last_position else {
                     break;
                 };
-                after = *last;
-                let rows_len = rows.len();
-                for (row, _, id) in rows {
-                    index.replace(engine, row, &id, session)?;
+                after = last;
+                // Resolve and fold one message body at a time outside the engine
+                // lock so peak memory stays bounded to a single message.
+                for (row, id, item) in headers {
+                    let resolved = engine.resolve_search_item(item, revision)?;
+                    index.apply_resolved(row, &id, session, resolved)?;
                 }
                 if rows_len < BATCH_SIZE {
                     break;
@@ -129,7 +132,18 @@ impl Index {
     }
 
     fn replace(&self, engine: &Engine, row: i64, id: &str, session: &str) -> Result<(), String> {
-        if let Some((item, body)) = engine.search_message(row, id)?
+        let resolved = engine.search_message(row, id)?;
+        self.apply_resolved(row, id, session, resolved)
+    }
+
+    fn apply_resolved(
+        &self,
+        row: i64,
+        id: &str,
+        session: &str,
+        resolved: Option<(HistoryItem, String)>,
+    ) -> Result<(), String> {
+        if let Some((item, body)) = resolved
             && item.session_id == session
         {
             self.db
@@ -192,21 +206,127 @@ impl Engine {
             .map_err(|_| HISTORY_ERROR.to_owned())
     }
 
-    fn message_page(&self, session: &str, after: i64) -> Result<Vec<(i64, i64, String)>, String> {
+    /// Read one bounded batch of verified completed message headers for `session`
+    /// under a single engine lock. Callers resolve message bodies one at a time
+    /// outside the lock to avoid retaining multiple full bodies simultaneously.
+    #[allow(clippy::type_complexity)]
+    fn search_message_header_page(
+        &self,
+        session: &str,
+        after: i64,
+    ) -> Result<(usize, Option<i64>, u32, Vec<(i64, String, HistoryItem)>), String> {
         let state = self.0.lock_state()?;
-        let db = &readable(&state)?.connection;
-        let mut stmt = db
+        let store = readable(&state)?;
+        let mut stmt = store
+            .connection
             .prepare_cached(&format!(
-                "SELECT rowid,position,id FROM paging_items
-             WHERE session_id=?1 AND position>?2 AND {MESSAGE_ITEMS}
-             ORDER BY position LIMIT {BATCH_SIZE}"
+                "SELECT rowid,position,
+                        CASE WHEN length(CAST(id AS BLOB))<=4096 THEN id END,
+                        CASE WHEN length(CAST(turn_id AS BLOB))<=4096 THEN turn_id END,
+                        CASE WHEN length(CAST(kind AS BLOB))<=128 THEN kind END,
+                        completed,
+                        CASE WHEN length(CAST(header AS BLOB))<=262144 THEN header END
+                 FROM paging_items
+                 WHERE session_id=?1 AND position>?2 AND {MESSAGE_ITEMS}
+                 ORDER BY position LIMIT {BATCH_SIZE}"
             ))
             .map_err(|_| HISTORY_ERROR)?;
-        stmt.query_map(params![session, after], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-        })
-        .and_then(|rows| rows.collect())
-        .map_err(|_| HISTORY_ERROR.to_owned())
+        let mut rows = stmt
+            .query(params![session, after])
+            .map_err(|_| HISTORY_ERROR)?;
+        let mut count = 0usize;
+        let mut last = None;
+        let mut batch = Vec::new();
+        while let Some(row) = rows.next().map_err(|_| HISTORY_ERROR)? {
+            count += 1;
+            let rowid: i64 = row.get(0).map_err(|_| HISTORY_ERROR)?;
+            let position: i64 = row.get(1).map_err(|_| HISTORY_ERROR)?;
+            let id: Option<String> = row.get(2).map_err(|_| HISTORY_ERROR)?;
+            let turn: Option<String> = row.get(3).map_err(|_| HISTORY_ERROR)?;
+            let kind: Option<String> = row.get(4).map_err(|_| HISTORY_ERROR)?;
+            let completed: bool = row.get(5).map_err(|_| HISTORY_ERROR)?;
+            let header: Option<String> = row.get(6).map_err(|_| HISTORY_ERROR)?;
+            let (Some(id), Some(turn), Some(kind), Some(header)) = (id, turn, kind, header) else {
+                return Err(HISTORY_ERROR.to_owned());
+            };
+            last = Some(position);
+            let item = store
+                .decode_verified_item(
+                    session,
+                    &turn,
+                    &id,
+                    u32::try_from(position).map_err(|_| HISTORY_ERROR)?,
+                    kind,
+                    completed,
+                    &header,
+                )
+                .map_err(|err| err.message)?;
+            batch.push((rowid, id, item));
+        }
+        Ok((count, last, state.search.revision, batch))
+    }
+
+    /// Load a bounded batch of verified candidate headers under one engine lock;
+    /// callers resolve and score one message body at a time outside the lock.
+    pub(super) fn search_message_headers_batch(
+        &self,
+        candidates: &[(i64, &str)],
+    ) -> Result<(u32, Vec<Option<HistoryItem>>), String> {
+        let state = self.0.lock_state()?;
+        let store = readable(&state)?;
+        let mut stmt = store
+            .connection
+            .prepare_cached(&format!(
+                "SELECT CASE WHEN length(CAST(session_id AS BLOB))<=4096 THEN session_id END,
+                        CASE WHEN length(CAST(turn_id AS BLOB))<=4096 THEN turn_id END,
+                        CASE WHEN length(CAST(id AS BLOB))<=4096 THEN id END,
+                        position,
+                        CASE WHEN length(CAST(kind AS BLOB))<=128 THEN kind END,
+                        completed,
+                        CASE WHEN length(CAST(header AS BLOB))<=262144 THEN header END
+                 FROM paging_items WHERE rowid=?1 AND id=?2 AND {MESSAGE_ITEMS}"
+            ))
+            .map_err(|_| HISTORY_ERROR)?;
+        let mut items = Vec::with_capacity(candidates.len());
+        for &(row, id) in candidates {
+            #[allow(clippy::type_complexity)]
+            let entry: Option<(
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                u32,
+                Option<String>,
+                bool,
+                Option<String>,
+            )> = stmt
+                .query_row(params![row, id], |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                })
+                .optional()
+                .map_err(|_| HISTORY_ERROR)?;
+            let Some((session, turn, id, position, kind, completed, header)) = entry else {
+                items.push(None);
+                continue;
+            };
+            let (Some(session), Some(turn), Some(id), Some(kind), Some(header)) =
+                (session, turn, id, kind, header)
+            else {
+                return Err(HISTORY_ERROR.to_owned());
+            };
+            let item = store
+                .decode_verified_item(&session, &turn, &id, position, kind, completed, &header)
+                .map_err(|err| err.message)?;
+            items.push(Some(item));
+        }
+        Ok((state.search.revision, items))
     }
 
     pub(super) fn search_message(
@@ -214,31 +334,18 @@ impl Engine {
         row: i64,
         id: &str,
     ) -> Result<Option<(HistoryItem, String)>, String> {
-        let (item, revision) = {
-            let state = self.0.lock_state()?;
-            let store = readable(&state)?;
-            let mut stmt = store.connection.prepare_cached(&format!(
-                "SELECT session_id,turn_id,id,kind FROM paging_items WHERE rowid=?1 AND id=?2 AND {MESSAGE_ITEMS}"
-            )).map_err(|_| HISTORY_ERROR)?;
-            let entry: Option<(String, String, String, String)> = stmt
-                .query_row(params![row, id], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-                })
-                .optional()
-                .map_err(|_| HISTORY_ERROR)?;
-            let Some((session, turn, id, kind)) = entry else {
-                return Ok(None);
-            };
-            let kind = if kind == "\"userMessage\"" {
-                ItemKind::UserMessage
-            } else {
-                ItemKind::AssistantMessage
-            };
-            let item = store
-                .stored_item(&session, &turn, &id, kind, true)
-                .map_err(|err| err.message)?;
-            (item, state.search.revision)
-        };
+        let (revision, items) = self.search_message_headers_batch(&[(row, id)])?;
+        match items.into_iter().next().flatten() {
+            Some(item) => self.resolve_search_item(item, revision),
+            None => Ok(None),
+        }
+    }
+
+    pub(super) fn resolve_search_item(
+        &self,
+        item: HistoryItem,
+        revision: u32,
+    ) -> Result<Option<(HistoryItem, String)>, String> {
         if !displays_text(&item) {
             return Ok(None);
         }

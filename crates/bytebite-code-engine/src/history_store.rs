@@ -701,12 +701,16 @@ impl HistoryStore {
         Ok(SavedHistory { sequence, sessions })
     }
     pub(super) fn summaries(&self) -> Result<Vec<SessionSummary>, String> {
-        let mut statement=self.connection.prepare("SELECT id,payload FROM sessions ORDER BY json_extract(payload,'$.createdAtMs') DESC,rowid DESC").map_err(|e|e.to_string())?;
+        let mut statement = self
+            .connection
+            .prepare("SELECT id,payload,rowid FROM sessions")
+            .map_err(|e| e.to_string())?;
         let mut rows = statement.query([]).map_err(|e| e.to_string())?;
-        let mut summaries = Vec::new();
+        let mut decoded: Vec<(SessionSummary, i64)> = Vec::new();
         while let Some(row) = rows.next().map_err(|e| e.to_string())? {
             let id: String = row.get(0).map_err(|e| e.to_string())?;
             let payload: String = row.get(1).map_err(|e| e.to_string())?;
+            let rowid: i64 = row.get(2).map_err(|e| e.to_string())?;
             let mut summary: SessionSummary = serde_json::from_str(&payload)
                 .map_err(|e| format!("Invalid saved Session: {e}"))?;
             if id.is_empty()
@@ -718,36 +722,66 @@ impl HistoryStore {
             if summary.latest_turn_preview.is_none() {
                 summary.latest_turn_preview = super::session_preview::saved(&self.connection, &id)?;
             }
-            summaries.push(summary);
+            decoded.push((summary, rowid));
         }
-        Ok(summaries)
+        decoded.sort_by(|a, b| {
+            b.0.created_at_ms
+                .total_cmp(&a.0.created_at_ms)
+                .then_with(|| b.1.cmp(&a.1))
+        });
+        Ok(decoded.into_iter().map(|(summary, _)| summary).collect())
     }
-    pub(super) fn positions(&self, summary: &SessionSummary) -> Result<(u64, u64), String> {
-        let session = &summary.id;
-        let (turn, item, latest_turn, latest_item): (i64, i64, Option<i64>, Option<i64>) = self
+    pub(super) fn all_positions(
+        &self,
+        summaries: &[SessionSummary],
+    ) -> Result<Vec<(u64, u64)>, String> {
+        let mut statement = self
             .connection
-            .query_row(
-                "SELECT next_turn,next_item,(SELECT position FROM paging_turns WHERE session_id=?1 ORDER BY position DESC LIMIT 1),(SELECT position FROM paging_items WHERE session_id=?1 ORDER BY position DESC LIMIT 1) FROM paging_positions WHERE session_id=?1",
-                [session],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            .prepare(
+                "SELECT p.session_id, p.next_turn, p.next_item,
+                        (SELECT position FROM paging_turns WHERE session_id=p.session_id ORDER BY position DESC LIMIT 1),
+                        (SELECT position FROM paging_items WHERE session_id=p.session_id ORDER BY position DESC LIMIT 1)
+                 FROM paging_positions p",
             )
             .map_err(|e| e.to_string())?;
-        if summary.fork.is_some()
-            && summary.provider_conversation_reference.is_none()
-            && summary.latest_turn_started_at_ms.is_none()
-            && (turn, item, latest_turn, latest_item) == (0, 0, None, None)
-        {
-            return Ok((0, 0));
+        let mut rows = statement.query([]).map_err(|e| e.to_string())?;
+        let mut by_session: HashMap<String, (i64, i64, Option<i64>, Option<i64>)> =
+            HashMap::with_capacity(summaries.len());
+        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            by_session.insert(
+                row.get(0).map_err(|e| e.to_string())?,
+                (
+                    row.get(1).map_err(|e| e.to_string())?,
+                    row.get(2).map_err(|e| e.to_string())?,
+                    row.get(3).map_err(|e| e.to_string())?,
+                    row.get(4).map_err(|e| e.to_string())?,
+                ),
+            );
         }
         let limit = i64::from(u32::MAX) + 1;
-        if !(1..=limit).contains(&turn)
-            || !(1..=limit).contains(&item)
-            || latest_turn.and_then(|position| position.checked_add(1)) != Some(turn)
-            || latest_item.and_then(|position| position.checked_add(1)) != Some(item)
-        {
-            return Err("Invalid saved history position counters".into());
+        let mut positions = Vec::with_capacity(summaries.len());
+        for summary in summaries {
+            let &(turn, item, latest_turn, latest_item) = by_session
+                .get(&summary.id)
+                .ok_or_else(|| "Query returned no rows".to_string())?;
+            if summary.fork.is_some()
+                && summary.provider_conversation_reference.is_none()
+                && summary.latest_turn_started_at_ms.is_none()
+                && (turn, item, latest_turn, latest_item) == (0, 0, None, None)
+            {
+                positions.push((0, 0));
+                continue;
+            }
+            if !(1..=limit).contains(&turn)
+                || !(1..=limit).contains(&item)
+                || latest_turn.and_then(|position| position.checked_add(1)) != Some(turn)
+                || latest_item.and_then(|position| position.checked_add(1)) != Some(item)
+            {
+                return Err("Invalid saved history position counters".into());
+            }
+            positions.push((turn as u64, item as u64));
         }
-        Ok((turn as u64, item as u64))
+        Ok(positions)
     }
     #[cfg(test)]
     pub fn load(&self) -> Result<(SavedHistory, HashMap<String, CommandReceipt>), String> {

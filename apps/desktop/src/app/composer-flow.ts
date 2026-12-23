@@ -175,10 +175,20 @@ function outgoingText(draft: ComposerDraft | undefined) {
   return withSessionReferences(messageWithComments(text, draft.comments), ids)
 }
 
+type TargetComposerSnapshot = {
+  key: string
+  draft: ComposerDraft | undefined
+  edit: QueuedMessageEdit | undefined
+  targetStatus: ComposerTargetStatus
+  attachments: ComposerFlowState['attachments']
+  queueCollapsed: boolean | undefined
+}
+
 /** One window owns the drafts and outstanding receipts, even while their panes are closed. */
 class ComposerStore {
   readonly storage = new ComposerDraftStorage()
   readonly listeners = new Set<() => void>()
+  readonly targetListeners = new Set<{ listener: () => void; target: () => string }>()
   readonly unconfirmed = new Map<string, Map<ComposerSendMode, UnconfirmedSend>>()
   readonly restoredFiles = new WeakSet<UnconfirmedSend>()
   state: ComposerFlowState = { drafts: this.storage.read(), edits: {}, targets: {} }
@@ -194,6 +204,7 @@ export class ComposerFlow {
   private readonly dragOwners = new Set<() => void>()
   private readonly source: ComposerSource
   private readonly context: () => ComposerContext
+  private targetSnapshot?: TargetComposerSnapshot
 
   constructor(source: ComposerSource, context: () => ComposerContext, owner?: ComposerFlow) {
     this.source = source
@@ -243,15 +254,49 @@ export class ComposerFlow {
     return () => this.store.listeners.delete(listener)
   }
 
-  private update(patch: Partial<ComposerFlowState>) {
+  /** Target-scoped snapshot so typing in one split pane does not notify or rerender unrelated panes. */
+  readTarget = (): TargetComposerSnapshot => {
+    const key = attachmentTargetKey(this.target)
+    const draft = this.state.drafts[key]
+    const edit = this.state.edits[key]
+    const targetStatus = this.state.targets[key] ?? idle
+    const attachments = this.state.attachments
+    const queueCollapsed = this.state.queueCollapsed
+    const previous = this.targetSnapshot
+    if (
+      previous &&
+      previous.key === key &&
+      previous.draft === draft &&
+      previous.edit === edit &&
+      previous.targetStatus === targetStatus &&
+      previous.attachments === attachments &&
+      previous.queueCollapsed === queueCollapsed
+    ) {
+      return previous
+    }
+    this.targetSnapshot = { key, draft, edit, targetStatus, attachments, queueCollapsed }
+    return this.targetSnapshot
+  }
+
+  subscribeTarget = (listener: () => void) => {
+    if (this.closed) return () => {}
+    const entry = { listener, target: () => attachmentTargetKey(this.target) }
+    this.store.targetListeners.add(entry)
+    return () => this.store.targetListeners.delete(entry)
+  }
+
+  private update(patch: Partial<ComposerFlowState>, targetKey?: string) {
     // A detached pane cannot begin another action, but existing receipts still settle in the window.
     if (this.store.closed) return
     this.store.state = { ...this.state, ...patch }
     for (const listener of this.store.listeners) listener()
+    for (const entry of this.store.targetListeners) {
+      if (!targetKey || entry.target() === targetKey) entry.listener()
+    }
   }
 
   private patch(key: string, patch: ComposerTargetStatus) {
-    this.update({ targets: { ...this.state.targets, [key]: { ...this.state.targets[key], ...patch } } })
+    this.update({ targets: { ...this.state.targets, [key]: { ...this.state.targets[key], ...patch } } }, key)
   }
 
   /** The sending, error and drag state of a target; the composer in view by default. */
@@ -313,7 +358,7 @@ export class ComposerFlow {
     if (this.closed || archivedTarget(context) || (this.state.drafts[key]?.text ?? '') === value) return
     this.forgetAll(key)
     this.store.storage.write(key, value)
-    this.update({ drafts: { ...this.state.drafts, [key]: { ...this.state.drafts[key], text: value } } })
+    this.update({ drafts: { ...this.state.drafts, [key]: { ...this.state.drafts[key], text: value } } }, key)
   }
 
   readComments = (): ReviewComment[] => {
@@ -329,7 +374,7 @@ export class ComposerFlow {
     }
     this.forgetAll(key)
     const draft = { ...(this.state.drafts[key] ?? { text: '' }), comments: comments.length ? comments : undefined }
-    this.update({ drafts: { ...this.state.drafts, [key]: draft } })
+    this.update({ drafts: { ...this.state.drafts, [key]: draft } }, key)
     const error = this.state.targets[key]?.error
     if (error === commentStorageError || error === pendingStorageError) this.patch(key, { error: undefined })
     return true
@@ -393,7 +438,7 @@ export class ComposerFlow {
     this.forgetAll(key)
     this.store.storage.writeSkills(key, skills)
     const draft = { ...(this.state.drafts[key] ?? { text: '' }), skills: skills.length ? skills : undefined }
-    this.update({ drafts: { ...this.state.drafts, [key]: draft } })
+    this.update({ drafts: { ...this.state.drafts, [key]: draft } }, key)
   }
 
   /** Adds a Skill pill after the others; one already chosen is not added twice. */
@@ -601,7 +646,7 @@ export class ComposerFlow {
     const edits = { ...this.state.edits }
     if (edit) edits[key] = edit
     else delete edits[key]
-    this.update({ edits })
+    this.update({ edits }, key)
   }
 
   /** Loads a queued message into its Session's composer; an edit of another message there ends. */
@@ -749,9 +794,12 @@ export class ComposerFlow {
     this.forgetAll(key)
     this.store.storage.write(key, text)
     this.store.storage.writeSkills(key, skills.length ? skills : undefined)
-    this.update({
-      drafts: { ...this.state.drafts, [key]: { ...draft, text, skills: skills.length ? skills : undefined } }
-    })
+    this.update(
+      {
+        drafts: { ...this.state.drafts, [key]: { ...draft, text, skills: skills.length ? skills : undefined } }
+      },
+      key
+    )
     this.patch(key, {
       error: `${noLongerQueued}. ${hasText ? 'The edited text is in the draft.' : 'The edited Skills are in the draft.'}`
     })
@@ -1109,7 +1157,7 @@ export class ComposerFlow {
         this.store.storage.write(key, '')
         this.store.storage.writeSkills(key, undefined)
         this.store.storage.writeComments(key, undefined)
-        this.update({ drafts: { ...current, [key]: { text: '' } } })
+        this.update({ drafts: { ...current, [key]: { text: '' } } }, key)
       }
     }
     if (!this.store.closed && target.kind !== 'session' && receipt.sessionId) firstMessageAccepted(receipt.sessionId)
@@ -1122,6 +1170,7 @@ export class ComposerFlow {
     this.store.closed = true
     this.stopAttachments?.()
     this.store.listeners.clear()
+    this.store.targetListeners.clear()
   }
 }
 

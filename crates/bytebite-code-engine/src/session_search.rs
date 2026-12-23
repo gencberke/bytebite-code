@@ -234,64 +234,74 @@ impl Engine {
     ) -> Result<Vec<SessionMessageMatch>, String> {
         let mut best: HashMap<String, Ranked> = HashMap::new();
         let mut hits = 0;
-        for candidate in candidates {
-            if !sessions.contains_key(&candidate.session_id)
-                || matched.contains(&candidate.session_id)
-            {
-                continue;
-            }
-            let Some((item, text)) = self.search_message(candidate.row, &candidate.id)? else {
-                continue;
-            };
-            let Some(hit) = terms.score(&fold(&text), false) else {
-                continue;
-            };
-            hits += 1;
-            if hits > 2000 {
-                break;
-            }
-            let author = if item.kind == ItemKind::UserMessage {
-                MessageAuthor::User
-            } else {
-                MessageAuthor::Assistant
-            };
-            let mut count = 1;
-            if let Some(saved) = best.get_mut(&item.session_id) {
-                if hit.quality < saved.quality {
+        let eligible: Vec<index::IndexedMessage> = candidates
+            .into_iter()
+            .filter(|candidate| {
+                sessions.contains_key(&candidate.session_id)
+                    && !matched.contains(&candidate.session_id)
+            })
+            .collect();
+        'outer: for chunk in eligible.chunks(32) {
+            let keys: Vec<(i64, &str)> = chunk
+                .iter()
+                .map(|candidate| (candidate.row, candidate.id.as_str()))
+                .collect();
+            let (revision, headers) = self.search_message_headers_batch(&keys)?;
+            // Resolve and score one body at a time so peak memory stays bounded.
+            for header in headers.into_iter().flatten() {
+                let Some((item, text)) = self.resolve_search_item(header, revision)? else {
                     continue;
+                };
+                let Some(hit) = terms.score(&fold(&text), false) else {
+                    continue;
+                };
+                hits += 1;
+                if hits > 2000 {
+                    break 'outer;
                 }
-                if hit.quality == saved.quality {
-                    saved.count += 1;
-                    count = saved.count;
-                    if (author == MessageAuthor::User, item.created_at_ms)
-                        <= (
-                            saved.message.author == MessageAuthor::User,
-                            saved.message.created_at_ms,
-                        )
-                    {
+                let author = if item.kind == ItemKind::UserMessage {
+                    MessageAuthor::User
+                } else {
+                    MessageAuthor::Assistant
+                };
+                let mut count = 1;
+                if let Some(saved) = best.get_mut(&item.session_id) {
+                    if hit.quality < saved.quality {
                         continue;
                     }
+                    if hit.quality == saved.quality {
+                        saved.count += 1;
+                        count = saved.count;
+                        if (author == MessageAuthor::User, item.created_at_ms)
+                            <= (
+                                saved.message.author == MessageAuthor::User,
+                                saved.message.created_at_ms,
+                            )
+                        {
+                            continue;
+                        }
+                    }
                 }
-            }
-            let (snippet, find_query) = hit.excerpt(&text);
-            best.insert(
-                item.session_id.clone(),
-                Ranked {
-                    quality: hit.quality,
-                    count,
-                    message: SessionMessageMatch {
-                        session_id: item.session_id,
-                        turn_id: item.turn_id,
-                        message_id: item.id,
-                        text_ref: item.text.text_ref,
-                        author,
-                        created_at_ms: item.created_at_ms,
-                        snippet_matches: terms.highlights(&snippet, false),
-                        snippet,
-                        find_query,
+                let (snippet, find_query) = hit.excerpt(&text);
+                best.insert(
+                    item.session_id.clone(),
+                    Ranked {
+                        quality: hit.quality,
+                        count,
+                        message: SessionMessageMatch {
+                            session_id: item.session_id,
+                            turn_id: item.turn_id,
+                            message_id: item.id,
+                            text_ref: item.text.text_ref,
+                            author,
+                            created_at_ms: item.created_at_ms,
+                            snippet_matches: terms.highlights(&snippet, false),
+                            snippet,
+                            find_query,
+                        },
                     },
-                },
-            );
+                );
+            }
         }
         let mut best: Vec<_> = best.into_values().collect();
         best.sort_by(|a, b| {

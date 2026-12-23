@@ -15,6 +15,9 @@ export const OpenPageContext = createContext<((path: string) => Promise<OpenedPa
 
 export const PageScopeContext = createContext<string | undefined>(undefined)
 
+/** True when a narrow split pane covers the conversation with its side panel. */
+export const ConversationCoveredContext = createContext(false)
+
 const failures: Record<PageFailure, string> = {
   tooLarge: 'Too large to preview',
   missing: 'File not found',
@@ -58,9 +61,12 @@ export function ChatPage({ path, children }: { path: string; children: ReactNode
 function PagePreview({ id, path, children }: { id: string; path: string; children: ReactNode }) {
   const openPage = useContext(OpenPageContext)
   const openFile = useContext(OpenFileContext)
+  const covered = useContext(ConversationCoveredContext)
   const [slot, near] = useWithinAScreen()
   const dialog = useRef<HTMLDialogElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
+  const expandButton = useRef<HTMLButtonElement>(null)
+  const shouldRestoreFocus = useRef(false)
   const [held, setHeld] = useState(() => stoppedTheApp(id, path))
   const [attempt, setAttempt] = useState(0)
   const [page, setPage] = useState<OpenedPage>()
@@ -68,7 +74,7 @@ function PagePreview({ id, path, children }: { id: string; path: string; childre
   const [expanded, setExpanded] = useState(false)
   const failure = page && page.kind !== 'ready' ? page.kind : undefined
   const url = page?.kind === 'ready' ? page.url : undefined
-  const wanted = (near || expanded) && !held
+  const wanted = (near || expanded) && !held && (!covered || expanded)
 
   useEffect(() => {
     if (!wanted || !openPage || failure) return
@@ -113,12 +119,20 @@ function PagePreview({ id, path, children }: { id: string; path: string; childre
     return () => window.removeEventListener('message', receive)
   }, [url])
 
+  useLayoutEffect(() => {
+    if (!expanded && shouldRestoreFocus.current) {
+      shouldRestoreFocus.current = false
+      expandButton.current?.focus()
+    }
+  }, [expanded])
+
   function activate() {
     if (held) setHeld(false)
     else if (failure) {
       setPage(undefined)
       setAttempt(attempt + 1)
     } else if (!expanded) {
+      shouldRestoreFocus.current = true
       dialog.current?.showModal()
       setExpanded(true)
     }
@@ -167,7 +181,7 @@ function PagePreview({ id, path, children }: { id: string; path: string; childre
                   <XIcon />
                 </IconButton>
               ) : (
-                <Button variant="ghost" size="xs" aria-label={`${action} ${name}`} onClick={activate}>
+                <Button ref={expandButton} variant="ghost" size="xs" aria-label={`${action} ${name}`} onClick={activate}>
                   {action}
                 </Button>
               )}

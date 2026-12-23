@@ -7,22 +7,40 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-/// Run `read` on the database at `path`. It can run twice: a file at rest is
-/// read as immutable, and again through its log if a writer arrived meanwhile.
+/// Run `read` on the database at `path`. A database at rest is read as
+/// immutable so SQLite never leaves `-wal`/`-shm` sidecars beside it, even
+/// when `read` fails with a SQL error. If a writer creates a log or journal
+/// while the immutable read runs, the read retries through that log.
 pub fn read_provider_database<T>(
     path: &Path,
     read: impl Fn(&Connection) -> rusqlite::Result<T>,
 ) -> rusqlite::Result<T> {
-    if let Some(before) = at_rest(path)
-        && let Some(uri) = immutable_uri(path)
-        && let Ok(value) = Connection::open_with_flags(
-            uri,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
-        )
-        .and_then(|db| read(&db))
-        && at_rest(path) == Some(before)
-    {
-        return Ok(value);
+    if let Some(mut before) = at_rest(path) {
+        let Some(uri) = immutable_uri(path) else {
+            return Err(rusqlite::Error::InvalidPath(path.to_path_buf()));
+        };
+        for attempt in 0..2 {
+            let outcome = Connection::open_with_flags(
+                &uri,
+                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+            )
+            .and_then(|db| read(&db));
+            match at_rest(path) {
+                Some(after) if after == before => return outcome,
+                Some(after) if attempt == 0 => {
+                    // The file changed (e.g. finished checkpointing) while still
+                    // at rest; retry once immutably instead of creating sidecars.
+                    before = after;
+                }
+                Some(_) => {
+                    return Err(rusqlite::Error::SqliteFailure(
+                        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                        Some("provider database changed during immutable read".into()),
+                    ));
+                }
+                None => break,
+            }
+        }
     }
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     db.busy_timeout(Duration::ZERO)?;
@@ -105,6 +123,19 @@ mod tests {
             .execute("INSERT INTO requests VALUES (2)", [])
             .unwrap();
         assert_eq!(read_provider_database(&path, total).unwrap(), 3);
+    }
+
+    #[test]
+    fn a_sql_error_on_a_closed_wal_database_leaves_no_sidecars() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("legacy.db");
+        drop(wal_database(&path));
+        assert_eq!(files(root.path()), 1);
+        let result: rusqlite::Result<i64> = read_provider_database(&path, |db| {
+            db.query_row("SELECT count(*) FROM missing_table", [], |row| row.get(0))
+        });
+        assert!(result.is_err());
+        assert_eq!(files(root.path()), 1);
     }
 
     #[test]

@@ -367,6 +367,51 @@ impl Engine {
         }
         result
     }
+
+    /// Read a confined workspace text file in one pass within the complete-text
+    /// size and line limits (used by isolated HTML page previews).
+    pub async fn read_workspace_file_complete(
+        &self,
+        session_id: String,
+        path: String,
+    ) -> Result<String, WorkspaceFileContent> {
+        use WorkspaceFileContent as Content;
+        let stop = tokio::time::Instant::now() + DEADLINE;
+        let Some(binding) = self.workspace_read_binding(&session_id) else {
+            return Err(Content::WorkspaceUnavailable);
+        };
+        if binding.root.is_empty() {
+            return Err(Content::WorkspaceUnavailable);
+        }
+        let root = PathBuf::from(&binding.root);
+        let normalized = normalize(&path, &root, true)?;
+        let identity = ReadIdentity {
+            session: session_id.clone(),
+            binding: binding.token(),
+            path: normalized,
+        };
+        let read_root = binding.root.clone();
+        let read = self
+            .workspace_read(
+                session_id.clone(),
+                read_root,
+                stop,
+                move |engine, deadline| {
+                    file::read_complete(&engine.0.workspace_reads, &root, &identity, deadline)
+                },
+            )
+            .await;
+        if self.workspace_read_binding(&session_id).as_ref() != Some(&binding) {
+            return Err(Content::WorkspaceUnavailable);
+        }
+        match read {
+            Ok(Ok(text)) => Ok(text),
+            Ok(Err(content)) => Err(content),
+            Err(ReadFailure::TimedOut) => Err(Content::TimedOut),
+            Err(ReadFailure::Failed) => Err(Content::IoError),
+            Err(ReadFailure::Unavailable) => Err(Content::WorkspaceUnavailable),
+        }
+    }
 }
 
 fn normalize(input: &str, root: &Path, absolute: bool) -> Result<String, WorkspaceFileContent> {

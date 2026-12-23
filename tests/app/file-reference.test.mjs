@@ -37,6 +37,24 @@ test('conversation links preserve inclusive line ranges and reject invalid posit
   }
 })
 
+test('Windows drive paths parse with raw or encoded separators, anchors and without line suffixes', () => {
+  assert.deepEqual(parseFileHref('C:\\repo\\README.md'), { path: 'C:\\repo\\README.md' })
+  assert.deepEqual(parseFileHref('C:%5Crepo%5CREADME.md'), { path: 'C:\\repo\\README.md' })
+  assert.deepEqual(parseFileHref('C:/repo/file.ts#L10'), { path: 'C:/repo/file.ts', line: 10 })
+  assert.deepEqual(parseFileHref('C:%5Crepo%5Cfile.ts#L10-L20'), {
+    path: 'C:\\repo\\file.ts',
+    line: 10,
+    endLine: 20
+  })
+  assert.deepEqual(parseFileHref('D:/work/notes.md:14:3'), {
+    path: 'D:/work/notes.md',
+    line: 14,
+    column: 3
+  })
+  assert.equal(parseFileHref('C:relative.md'), undefined)
+  assert.equal(parseFileHref('C:\\repo\\bad%ZZ.md'), undefined)
+})
+
 test('malformed links and non-file schemes stay out of file handling', () => {
   for (const href of [
     'notes%ZZ.md:3',
