@@ -10,6 +10,7 @@ restart and the number of provider requests. Verify the relevant branches.
 | --- | --- |
 | Session or Turn behavior, persistence, ordering and recovery | The domain [spec](../specs/README.md) and [engine workflow](engine-slice.md). The engine owns canonical transitions, receipts and durable state. |
 | Provider capabilities and process lifetime | The [architecture map](../architecture.md) and provider specs. Adapters translate provider events and manage their own protocol details. Reuse the runtime ownership and shutdown paths. |
+| A feature, model or provider change affects an agent's choices or input | Follow the affected path in [Agent context](agent-context.md). |
 | Rust to desktop boundary | The [UI and engine seam](../architecture.md#ui-and-engine-seam). Modify Rust contracts and generate TypeScript. The host and real source transport those contracts. |
 | Desktop state and presentation | The existing feature source, screen mapping and composite. [Style guide layers](../design/STYLEGUIDE.md#layers) explain where view types, markup and copy belong. Use the [parity workflow](ui-parity.md) when a result is visible. |
 

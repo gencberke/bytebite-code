@@ -8,6 +8,7 @@ use bytebite_code_contracts::agent_calls::{
     AgentQuestionAnswer, AgentReply, AgentSendMode, AgentTaskRole, TaskAnswerCall, TaskWaitCall,
     WaitCall,
 };
+use bytebite_code_provider::AGENT_TOOLS;
 use serde_json::{Value, json};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -759,29 +760,17 @@ async fn the_protocol_requests_are_answered_for_an_accepted_credential() {
         )
         .await;
     let tools = reply.unwrap()["result"]["tools"].clone();
-    let names: Vec<_> = tools
+    // The MCP catalog and the providers' approval rules must agree in both directions.
+    let mut names: Vec<_> = tools
         .as_array()
         .unwrap()
         .iter()
-        .map(|tool| tool["name"].as_str().unwrap().to_string())
+        .map(|tool| tool["name"].as_str().unwrap())
         .collect();
-    assert_eq!(
-        names,
-        [
-            "capabilities",
-            "read_session",
-            "wait",
-            "stop_session",
-            "start_session",
-            "send_message",
-            "delegate",
-            "task_status",
-            "task_cancel",
-            "task_answer",
-            "task_wait",
-            "update_progress"
-        ]
-    );
+    let mut recognized = AGENT_TOOLS.to_vec();
+    names.sort_unstable();
+    recognized.sort_unstable();
+    assert_eq!(names, recognized, "MCP tools/list differs from AGENT_TOOLS");
     // The two tools a delegation always needs are in the prompt from the
     // start where the provider would otherwise have the model look them up.
     let loaded: Vec<_> = tools

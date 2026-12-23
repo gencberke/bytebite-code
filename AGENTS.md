@@ -96,7 +96,8 @@ option when a decision matters, and show comparable pictures for UI.
 | Assess reliability, performance or subscription usage | [QA](docs/testing.md#quality-assurance) and the affected domain spec |
 | Change code, dependencies, tooling or tests | [Platform maintenance](docs/workflows/platform-maintenance.md) |
 | Package, release, hotfix or rollback | [Platform catch-up](docs/workflows/platform-maintenance.md#catch-up-before-a-release) and [release checklist](docs/workflows/release.md) |
-| Edit application code | [Implementing a change](docs/workflows/implementation.md), then the domain guidance below. |
+| Edit application code | [Implementation](docs/workflows/implementation.md) and relevant domain guidance. |
+| Change what agents can discover, do or receive | [Agent context](docs/workflows/agent-context.md) |
 | Build or integrate a journey; advance design or engine separately | [Journey workflow](docs/workflows/journey.md), the issue's linked plan and the affected [journey dossier](docs/reference/README.md#m1-journey-dossiers). |
 | Change engine, host or app structure | [Planned structure changes](docs/architecture.md#planned-structure-changes) and the invariants above them. |
 | Change product scope, behavior or terms | Relevant [product](docs/product.md), [glossary](docs/glossary.md), [roadmap](docs/roadmap.md), inventory and decisions via the [map](docs/README.md); affected domain spec. |
@@ -108,5 +109,4 @@ option when a decision matters, and show comparable pictures for UI.
 | Finish any change; reorganize docs | [Documentation maintenance](docs/workflows/documentation.md). |
 | Write a spec, review, or investigate references | Matching [workflow](docs/workflows/README.md). |
 
-Development commands and full document ownership are in the map; test commands
-are in testing. Read only the sections your task needs.
+Use the map for commands and ownership, testing for checks. Read only relevant sections.

@@ -35,6 +35,7 @@ file, not every document in a category.
 | Old codes (A4, R5, U-17, PC-05…) | [Old identifier map](backlog.md#old-identifiers) |
 | Agreed behavior / technical boundaries | Domain [specs](specs/README.md) / [architecture](architecture.md) |
 | How an agent makes an application code change | [Implementing a change](workflows/implementation.md) |
+| Keeping model instructions and tools current | [Agent context](workflows/agent-context.md) |
 | Cross-platform development and deferred checks | [Platform maintenance](workflows/platform-maintenance.md) |
 | Prepare Beta or Stable from either OS with `pnpm release:prepare`, verify downloads and recover | [Release checklist](workflows/release.md#manual-release-checklist) |
 | Open code structure changes | [Planned structure changes](architecture.md#planned-structure-changes), tracked under GEN-55 |
