@@ -1276,6 +1276,10 @@ pub enum Command {
         command_id: String,
         provider_instance: String,
     },
+    /// An automatic view opening can reuse recent successful account reads.
+    OpenUsageLimits {
+        command_id: String,
+    },
     /// Read plan usage limits again: one instance, or every instance that reports them.
     RefreshUsageLimits {
         command_id: String,
@@ -1548,6 +1552,7 @@ impl Command {
             | Self::RecheckProvider { command_id, .. }
             | Self::SignInProvider { command_id, .. }
             | Self::CancelProviderSignIn { command_id, .. }
+            | Self::OpenUsageLimits { command_id }
             | Self::RefreshUsageLimits { command_id, .. }
             | Self::WatchUsageLimits { command_id, .. }
             | Self::WatchResourceUsage { command_id, .. }
@@ -1637,6 +1642,7 @@ impl Command {
             | Self::RecheckProvider { .. }
             | Self::SignInProvider { .. }
             | Self::CancelProviderSignIn { .. }
+            | Self::OpenUsageLimits { .. }
             | Self::RefreshUsageLimits { .. }
             | Self::WatchUsageLimits { .. }
             | Self::WatchResourceUsage { .. }
@@ -2173,6 +2179,7 @@ pub fn typescript() -> String {
         UsageBucketProvider::decl(&config),
         UsageHistoryBucket::decl(&config),
         UsageModelHistory::decl(&config),
+        ClaudeSubagentUsage::decl(&config),
         UsageHistory::decl(&config),
         DraftState::decl(&config),
         FileChange::decl(&config),

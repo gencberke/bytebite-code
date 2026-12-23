@@ -7,6 +7,7 @@ use bytebite_code_contracts::{
     CommandReceipt, EngineUpdate, ProviderUsageLimits, UsageLimitsReport, UsageLimitsUnavailable,
     UsageWindow, UsageWindowKind,
 };
+use bytebite_code_provider::diagnostics::{Operation, Phase};
 use bytebite_code_provider::{Provider, RuntimeRegistry};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -16,7 +17,12 @@ use tokio::task::JoinHandle;
 /// T3 Code's default provider refresh interval.
 const REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
+const OPEN_REUSE: Duration = Duration::from_secs(60);
+
 struct UsageRead {
+    /// Only a complete, successful read certifies freshness. Partial Turn
+    /// updates can advance the display timestamp independently.
+    confirmed: Option<(tokio::time::Instant, f64)>,
     job: JoinHandle<()>,
     superseded_by_turn: bool,
 }
@@ -141,28 +147,53 @@ impl Engine {
         &self,
         state: &mut State,
         instance: &str,
-        retry_unsupported: bool,
+        operation: Operation,
     ) {
-        if Self::storage_failed(state)
-            || state
-                .usage
-                .reads
-                .get(instance)
-                .is_some_and(|read| !read.job.is_finished())
-        {
-            return;
-        }
-        let known = state.usage.entries.get(instance).cloned();
-        if !retry_unsupported
-            && known.as_ref().is_some_and(|limits| {
-                limits.unavailable == Some(UsageLimitsUnavailable::Unsupported)
-            })
-        {
+        if Self::storage_failed(state) {
             return;
         }
         let Some((provider, kind)) = state.usage_reader(instance) else {
             return;
         };
+        let known = state.usage.entries.get(instance);
+        let retry_unsupported = matches!(operation, Operation::LimitsCheck)
+            || (!matches!(operation, Operation::LimitsInterval)
+                && provider.retries_unsupported_usage());
+        if !retry_unsupported
+            && known.is_some_and(|limits| {
+                limits.unavailable == Some(UsageLimitsUnavailable::Unsupported)
+            })
+        {
+            return;
+        }
+        if let Some(read) = state.usage.reads.get(instance) {
+            if !read.job.is_finished() && known.is_some_and(|limits| limits.reading) {
+                self.activity(&kind, operation, Phase::Joined);
+                return;
+            }
+            if matches!(operation, Operation::LimitsOpen)
+                && let Some((instant, wall)) = read.confirmed
+                && instant.elapsed() < OPEN_REUSE
+            {
+                let time = now();
+                if (0.0..OPEN_REUSE.as_millis() as f64).contains(&(time - wall))
+                    && known.is_some_and(|limits| {
+                        !matches!(
+                            limits.unavailable,
+                            Some(UsageLimitsUnavailable::ReadFailed { .. })
+                        ) && !limits
+                            .windows
+                            .iter()
+                            .any(|w| w.resets_at_ms.is_some_and(|reset| reset <= time))
+                    })
+                {
+                    self.activity(&kind, operation, Phase::Reused);
+                    return;
+                }
+            }
+        }
+        let known = known.cloned();
+        let activity = self.activity(&kind, operation, Phase::Started);
         let generation = state
             .usage
             .generations
@@ -195,6 +226,9 @@ impl Engine {
                 Some(
                     match CheckDirectory::resolve(provider.clone(), None).await {
                         Ok(directory) => {
+                            if let Some(activity) = &activity {
+                                activity.record(Phase::Attempted);
+                            }
                             let result = provider
                                 .read_usage_limits(directory.path.clone(), Some(registry))
                                 .await;
@@ -227,13 +261,23 @@ impl Engine {
                 .get(&job_instance)
                 .is_some_and(|read| read.superseded_by_turn);
             match result.filter(|_| !superseded) {
-                Some(result) => engine.settle_usage_read(&mut state, &job_instance, result),
+                Some(result) => {
+                    if let Some(activity) = &activity {
+                        activity.record(if result.is_ok() {
+                            Phase::Succeeded
+                        } else {
+                            Phase::Failed
+                        });
+                    }
+                    engine.settle_usage_read(&mut state, &job_instance, result)
+                }
                 None => engine.skip_usage_read(&mut state, &job_instance, placeholder),
             }
         });
         state.usage.reads.insert(
             instance.to_owned(),
             UsageRead {
+                confirmed: None,
                 job,
                 superseded_by_turn: false,
             },
@@ -257,7 +301,15 @@ impl Engine {
                 limits.plan = report.plan;
                 limits.windows = report.windows;
                 limits.unavailable = report.unavailable;
-                limits.checked_at_ms = Some(now());
+                let checked = now();
+                limits.checked_at_ms = Some(checked);
+                if !matches!(
+                    limits.unavailable,
+                    Some(UsageLimitsUnavailable::ReadFailed { .. })
+                ) && let Some(read) = state.usage.reads.get_mut(instance)
+                {
+                    read.confirmed = Some((tokio::time::Instant::now(), checked));
+                }
             }
             // A failed read keeps the last windows and when they were confirmed.
             Err(message) => {
@@ -380,6 +432,7 @@ impl Engine {
         state: &mut State,
         receipt: &mut CommandReceipt,
         instance: Option<String>,
+        operation: Operation,
     ) {
         let instances = match instance {
             Some(instance) if !state.provider_checks.contains_key(&instance) => {
@@ -391,11 +444,7 @@ impl Engine {
         };
         receipt.accepted = true;
         for instance in instances {
-            let retry_unsupported = state
-                .providers
-                .adapter(&instance)
-                .is_some_and(|provider| provider.retries_unsupported_usage());
-            self.read_usage_limits(state, &instance, retry_unsupported);
+            self.read_usage_limits(state, &instance, operation);
         }
         self.start_usage_refresh(state);
     }
@@ -435,7 +484,7 @@ impl Engine {
                     break;
                 }
                 for instance in state.usage.entries.keys().cloned().collect::<Vec<_>>() {
-                    engine.read_usage_limits(&mut state, &instance, false);
+                    engine.read_usage_limits(&mut state, &instance, Operation::LimitsInterval);
                 }
             }
         }));

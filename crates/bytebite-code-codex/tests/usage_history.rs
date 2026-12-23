@@ -112,3 +112,58 @@ async fn usage_history_reads_each_instances_native_history() {
     assert_eq!(history.models.len(), 2);
     assert_eq!(history.buckets.len(), 24);
 }
+
+#[tokio::test]
+async fn claude_child_writes_are_a_deduplicated_subset_with_per_child_idle_gaps() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("profile");
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let line = |id: &str, agent: &str, offset: u128, amount: u32| {
+        serde_json::json!({
+            "type":"assistant","sessionId":"parent","agentId":agent,"isSidechain": !agent.is_empty(),
+            "requestId":id,"timestamp":iso(now-3_600_000+offset),
+            "message":{"id":id,"model":"claude-opus-5-5","usage":{"cache_creation_input_tokens":amount}}
+        }).to_string()
+    };
+    let after = line("late", "one", 300_000, 450_000);
+    write(
+        &home.join("projects/work/parent/subagents/one.jsonl"),
+        [
+            line("before", "one", 0, 100),
+            after.clone(),
+            after,
+            line("warm", "one", 301_000, 5),
+        ]
+        .join("\n"),
+    );
+    write(
+        &home.join("projects/work/parent/subagents/two.jsonl"),
+        line("other", "two", 299_000, 200),
+    );
+    write(
+        &home.join("projects/work/parent.jsonl"),
+        line("main", "", 299_900, 500),
+    );
+    let engine = Engine::new_with_registry(
+        root.path().to_owned(),
+        ProviderRegistry::new(
+            "claude",
+            Arc::new(ClaudeProvider::new(root.path().join("missing")).with_home(home)),
+        )
+        .unwrap(),
+    );
+    let history = engine
+        .read_usage_history(UsageHistoryQuery {
+            period: UsagePeriod::Past24Hours,
+        })
+        .unwrap();
+    assert_eq!(history.totals.tokens.cache_write_tokens, 450_805.0);
+    let child = history.claude_subagents.unwrap();
+    assert_eq!((child.responses, child.resumed_responses), (4, 1));
+    assert_eq!(child.cache_write_tokens, 450_305.0);
+    assert_eq!(child.resumed_cache_write_tokens, 450_000.0);
+    assert_eq!(child.largest_resumed_cache_write_tokens, 450_000.0);
+}

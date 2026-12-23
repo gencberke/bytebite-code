@@ -67,6 +67,7 @@ fn read(db: &Connection, since: i64, until: i64) -> rusqlite::Result<DatabaseUsa
             continue;
         };
         usage.records.push(UsageRecord {
+            native_child: None,
             session_id: row.get(1)?,
             timestamp_ms: row.get(2)?,
             dedupe_key: Some(row.get(0)?),

@@ -2373,10 +2373,23 @@ impl Engine {
                 Command::SubmitAttachedMessage { .. } => {
                     receipt.error = Some("Attached message was not prepared".into());
                 }
+                Command::OpenUsageLimits { .. } => {
+                    self.refresh_usage_limits(
+                        &mut state,
+                        &mut receipt,
+                        None,
+                        bytebite_code_provider::diagnostics::Operation::LimitsOpen,
+                    );
+                }
                 Command::RefreshUsageLimits {
                     provider_instance, ..
                 } => {
-                    self.refresh_usage_limits(&mut state, &mut receipt, provider_instance);
+                    self.refresh_usage_limits(
+                        &mut state,
+                        &mut receipt,
+                        provider_instance,
+                        bytebite_code_provider::diagnostics::Operation::LimitsManual,
+                    );
                 }
                 Command::WatchUsageLimits { watching, .. } => {
                     self.watch_usage_limits(&mut state, &mut receipt, watching);

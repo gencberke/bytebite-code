@@ -13,7 +13,7 @@ type ProviderUsageIndicatorProps = {
   /** The limits, or how to word them at a moment so refill times count down each minute. */
   usage: UsageView | ((nowMs: number) => UsageView)
   /** Asks the providers for their limits again. */
-  onRefresh?: () => void
+  onRefresh?: (reason: 'open' | 'manual') => void
   /** Held while the popover is open, so the engine keeps the limits fresh meanwhile; returns the release. */
   onWatch?: () => () => void
   /** Fixtures only: render open and stay open when focus moves. */
@@ -32,17 +32,13 @@ export function ProviderUsageIndicator({
   defaultOpen
 }: ProviderUsageIndicatorProps) {
   const content = useRef<HTMLDivElement>(null)
-  // Opening asks for fresh limits once; reopening within a minute reuses the last read. While open,
-  // the engine refreshes them every five minutes (usage-limits spec).
+  // The engine shares recent successful reads with Settings per account.
   const [open, setOpen] = useState(defaultOpen ?? false)
   const usage = useUsageLimits(source, open)
   useEffect(() => (open ? onWatch?.() : undefined), [open, onWatch])
-  const askedAt = useRef(0)
   const openChange = (next: boolean) => {
     setOpen(next)
-    if (!next || !onRefresh || Date.now() - askedAt.current < MINUTE) return
-    askedAt.current = Date.now()
-    onRefresh()
+    if (next) onRefresh?.('open')
   }
   const closest = closestLimit(usage)
   return (
@@ -78,7 +74,7 @@ export function ProviderUsageIndicator({
               label={refreshLimitsLabel}
               size="xs"
               side="right"
-              onClick={onRefresh}
+              onClick={() => onRefresh('manual')}
               className={usage.updatedLabel ? undefined : 'ml-auto'}
             >
               <ArrowRotateCwIcon />
@@ -90,7 +86,5 @@ export function ProviderUsageIndicator({
     </Popover>
   )
 }
-
-const MINUTE = 60_000
 
 const stayOpen = (event: Event) => event.preventDefault()

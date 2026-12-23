@@ -743,7 +743,11 @@ impl Engine {
                 engine.reconcile_checked_installation(&mut state, &job_instance);
                 engine.probe_installation(&mut state, &job_instance);
                 if result.is_ok() {
-                    engine.read_usage_limits(&mut state, &job_instance, true);
+                    engine.read_usage_limits(
+                        &mut state,
+                        &job_instance,
+                        bytebite_code_provider::diagnostics::Operation::LimitsCheck,
+                    );
                 }
                 engine.recheck_command_catalogs(&mut state, &job_instance);
                 let answer = CheckAnswer {

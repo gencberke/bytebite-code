@@ -48,6 +48,7 @@ export function usageHistoryView(history: UsageHistory, configured: string[] = [
     sessions: history.providers.reduce((sum, entry) => sum + entry.sessions, 0),
     costUsd: totals.costUsd,
     tokens: { total: totals.tokens.totalTokens, ...tokenTypes(totals.tokens) },
+    claudeSubagents: history.claudeSubagents,
     costByType: costTypes(totals.costByType),
     reportedUsd: totals.costByType.reportedUsd,
     cacheSavingsUsd: totals.cacheSavingsUsd,

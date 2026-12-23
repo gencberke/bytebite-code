@@ -74,6 +74,9 @@ impl ClaudeProvider {
             .effort
             .as_deref()
             .ok_or("Choose Claude reasoning effort")?;
+        if let Some(activity) = &request.activity {
+            activity.record(bytebite_code_provider::diagnostics::Phase::Attempted);
+        }
         let output = bytebite_code_runtime::request(
             &executable,
             &request.workspace,

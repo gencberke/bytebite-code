@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { JSDOM } from 'jsdom'
 import { UsageChart } from '../src/components/usage/usage-chart'
 import { registerHooks } from 'node:module'
-import { emptyHistory } from '../src/components/usage/usage-samples'
+import { emptyHistory, sampleHistory } from '../src/components/usage/usage-samples'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import type { UsageHistoryView, UsageMetric } from '../src/components/usage/usage-page-view'
 
@@ -18,14 +18,14 @@ registerHooks({
 const { UsagePage } = await import('../src/components/usage/usage-page')
 const { DashboardUsage } = await import('../src/components/dashboard/dashboard-usage')
 
-function summaries(history: UsageHistoryView) {
+function summaries(history: UsageHistoryView, metric: UsageMetric = 'cost') {
   return new JSDOM(
     renderToStaticMarkup(
       <TooltipProvider>
         <UsagePage
           history={{ history, period: 'past7Days', reading: false }}
           limits={{ providers: [] }}
-          defaultTab="cost"
+          defaultTab={metric}
           onPeriodChange={() => {}}
           onRefreshHistory={() => {}}
         />
@@ -34,6 +34,26 @@ function summaries(history: UsageHistoryView) {
     )
   ).window.document
 }
+
+test('only Tokens shows how much of the Claude subagent cache write came after idle gaps', () => {
+  const history = {
+    ...sampleHistory,
+    claudeSubagents: {
+      responses: 40,
+      cacheWriteTokens: 120_000,
+      resumedResponses: 2,
+      resumedCacheWriteTokens: 90_000,
+      largestResumedCacheWriteTokens: 80_000
+    }
+  }
+  const tokens = summaries(history, 'tokens')
+  const totals = tokens.querySelector('section[aria-label="Totals"]')!.textContent!
+  assert.match(totals, /120K tokens from Claude native subagents across 40 replies/)
+  assert.match(totals, /at least 5 minutes.*2 replies.*90K.*75%/)
+  assert.match(totals, /up to 80K in one reply/)
+  assert.doesNotMatch(summaries(history).body.textContent!, /Claude native subagents/)
+  assert.doesNotMatch(summaries(sampleHistory, 'tokens').body.textContent!, /Claude native subagents/)
+})
 
 test('no reports never imply a zero bill and a reported zero still counts as a session', () => {
   const missing = summaries(emptyHistory)

@@ -6,7 +6,6 @@ use bytebite_code_provider::{
     diagnostics::{Agent, Event, Frame, Record, Sink},
 };
 use serde_json::Value;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 pub struct Communication {
     sink: Option<Sink>,
@@ -17,11 +16,10 @@ pub struct Communication {
 
 impl Communication {
     pub fn new(registry: Option<&dyn RuntimeRegistry>, agent: Agent) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
             sink: registry.and_then(|r| r.diagnostic_sink()),
             agent,
-            connection: NEXT.fetch_add(1, Ordering::Relaxed),
+            connection: bytebite_code_provider::diagnostics::next_connection(),
             sequence: 0,
         }
     }

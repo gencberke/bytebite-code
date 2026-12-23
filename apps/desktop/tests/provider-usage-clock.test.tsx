@@ -79,7 +79,7 @@ test('Usage wakes at reset across views and preserves pricing and provider color
       )
     }
     let watched = 0
-    let refreshed = 0
+    const refreshes: string[] = []
     const root = createRoot(document.getElementById('root')!)
     try {
       await React.act(async () =>
@@ -93,9 +93,7 @@ test('Usage wakes at reset across views and preserves pricing and provider color
                   watched--
                 }
               }}
-              onRefresh={() => {
-                refreshed++
-              }}
+              onRefresh={(reason) => refreshes.push(reason)}
             />
           </TooltipProvider>
         )
@@ -113,7 +111,7 @@ test('Usage wakes at reset across views and preserves pricing and provider color
       resetsAtMs = Date.now() + 65_000
       await React.act(async () => trigger.click())
       assert.equal(watched, 1)
-      assert.equal(refreshed, 1)
+      assert.deepEqual(refreshes, ['open'])
       assert.equal(sampled.at(-1), reset + 60_000)
       assert.match(document.querySelector('[role="dialog"]')?.textContent ?? '', /Updated 3m ago/)
       await React.act(async () => t.mock.timers.tick(60_000))
@@ -123,13 +121,17 @@ test('Usage wakes at reset across views and preserves pricing and provider color
       const details = panel.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!
       await React.act(async () => details.click())
       assert.match(panel.textContent!, /SessionRefills in.*1% left1m/)
-      assert.equal(refreshed, 1, 'expanding the limits reuses the current reading')
+      assert.deepEqual(refreshes, ['open'], 'expanding the limits reuses the current reading')
       await React.act(async () => t.mock.timers.tick(5_000))
       assert.match(panel.textContent!, /Session.*100% left/)
       assert.doesNotMatch(panel.textContent!, /Refills in/)
       assert.doesNotMatch(trigger.className, /text-destructive/)
-      assert.equal(refreshed, 1)
+      assert.deepEqual(refreshes, ['open'])
 
+      await React.act(async () =>
+        panel.querySelector<HTMLButtonElement>('button[aria-label="Refresh usage limits"]')!.click()
+      )
+      assert.deepEqual(refreshes, ['open', 'manual'])
       resetsAtMs = Date.now() + 5_000
       await React.act(async () =>
         root.render(
@@ -139,11 +141,16 @@ test('Usage wakes at reset across views and preserves pricing and provider color
               history={{ period: 'past7Days', reading: false }}
               onPeriodChange={() => {}}
               onRefreshHistory={() => {}}
+              onRefreshLimits={(reason) => refreshes.push(reason)}
             />
           </TooltipProvider>
         )
       )
       const settings = document.querySelector('[data-slot="usage-page"]')!
+      await React.act(async () =>
+        settings.querySelector<HTMLButtonElement>('button[aria-label="Refresh usage limits"]')!.click()
+      )
+      assert.deepEqual(refreshes, ['open', 'manual', 'open', 'manual'])
       assert.match(settings.textContent!, /Session1%left.*Refills in1m/)
       await React.act(async () => t.mock.timers.tick(5_000))
       assert.match(settings.textContent!, /Session100%left/)
@@ -157,13 +164,15 @@ test('Usage wakes at reset across views and preserves pricing and provider color
       const { sampleHistory } = await import('../src/components/usage/usage-samples')
       const { DashboardUsage } = await import('../src/components/dashboard/dashboard-usage')
       resetsAtMs = Date.now() + 5000
-      await React.act(async () => root.render(
-        <DashboardUsage
-          usage={usage}
-          history={{ ...sampleHistory, costUsd: 0, unpricedTokens: sampleHistory.tokens.total }}
-          retry={() => {}}
-        />
-      ))
+      await React.act(async () =>
+        root.render(
+          <DashboardUsage
+            usage={usage}
+            history={{ ...sampleHistory, costUsd: 0, unpricedTokens: sampleHistory.tokens.total }}
+            retry={() => {}}
+          />
+        )
+      )
       const dashboard = document.querySelector('section[aria-label="Usage"]')!
       assert.match(dashboard.textContent!, /1%/)
       assert.match(dashboard.textContent!, /Unpriced/)
@@ -172,17 +181,19 @@ test('Usage wakes at reset across views and preserves pricing and provider color
 
       // Force the second series to rank first without changing chart order.
       const providers = sampleHistory.providers.map((entry, index) => ({ ...entry, costUsd: index + 1 }))
-      await React.act(async () => root.render(
-        <TooltipProvider>
-          <UsagePage
-            defaultTab="cost"
-            limits={usage}
-            history={{ period: 'past7Days', reading: false, history: { ...sampleHistory, providers } }}
-            onPeriodChange={() => {}}
-            onRefreshHistory={() => {}}
-          />
-        </TooltipProvider>
-      ))
+      await React.act(async () =>
+        root.render(
+          <TooltipProvider>
+            <UsagePage
+              defaultTab="cost"
+              limits={usage}
+              history={{ period: 'past7Days', reading: false, history: { ...sampleHistory, providers } }}
+              onPeriodChange={() => {}}
+              onRefreshHistory={() => {}}
+            />
+          </TooltipProvider>
+        )
+      )
       const dots = document.querySelectorAll('span[aria-hidden="true"][class*="bg-chart-"]')
       assert.match(dots[0]!.parentElement!.textContent!, /Claude/)
       const color = [...dots[0]!.classList].find((name) => name.startsWith('bg-chart-'))!

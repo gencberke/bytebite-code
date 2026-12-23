@@ -227,6 +227,7 @@ const regions = {
   loadingReply: '[data-slot="loading-reply"]',
   sidebar: 'aside[aria-label="Sessions"]',
   window: 'html',
+  usageSubagents: '[data-slot="usage-page"] section[aria-label="Totals"] > p',
   usageSummary: '[data-slot="usage-page"] section:has([data-slot="usage-total"]) > div:first-child',
   settingsPage: '[data-slot="settings-page"]',
   center: '[data-slot="app-panel"]',

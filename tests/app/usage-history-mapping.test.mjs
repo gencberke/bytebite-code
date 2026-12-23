@@ -75,6 +75,20 @@ const history = {
   ]
 }
 
+test('Claude subagent writes are part of the period totals and never added twice', () => {
+  const claudeSubagents = {
+    responses: 8,
+    cacheWriteTokens: 75,
+    resumedResponses: 2,
+    resumedCacheWriteTokens: 60,
+    largestResumedCacheWriteTokens: 50
+  }
+  const view = usageHistoryView({ ...history, claudeSubagents })
+  assert.deepEqual(view.claudeSubagents, claudeSubagents)
+  assert.equal(view.tokens.cacheWrite, 100)
+  assert.equal(view.tokens.total, 1000)
+})
+
 test('providers without usage leave the summary and chart; buckets split by the providers shown', () => {
   const view = usageHistoryView(history)
   assert.equal(view.scannedAtMs, history.scannedAtMs)

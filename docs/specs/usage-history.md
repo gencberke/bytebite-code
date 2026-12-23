@@ -165,6 +165,18 @@ with only the total prices all of it as 5-minute writes. The `<synthetic>` model
 skipped. Advisor calls in `usage.iterations` (`advisor_message`) are separate
 records under the advisor's model.
 
+On Tokens, Totals includes a note when a deduplicated Claude reply has
+`isSidechain: true` and nonempty session and agent IDs. `claudeSubagents`
+counts those replies and their cache writes within the selected period.
+It also counts the first reply after each gap of at least five minutes for
+the same session and agent, its writes and the largest such write. Only
+the preceding reply found in the scanned records can establish a gap,
+even if that reply precedes the period. Advisor records are excluded.
+These figures are subsets of the existing totals. The percentage uses
+the identified child writes as its denominator. A gap does not establish
+a cache miss, an app-initiated restart or a subscription charge. The
+report carries only aggregate numbers.
+
 ## Deduplication
 
 Applied across the whole read, first copy wins, before the period filter:

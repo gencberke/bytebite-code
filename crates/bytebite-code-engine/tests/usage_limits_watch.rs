@@ -23,6 +23,7 @@ const INTERVAL: Duration = Duration::from_secs(5 * 60);
 struct Peer {
     reads: Arc<AtomicU32>,
     initially_unsupported: bool,
+    expired: bool,
     fail_second: bool,
 }
 
@@ -92,7 +93,7 @@ impl Provider for Peer {
                 kind: UsageWindowKind::Session,
                 scope: None,
                 used_percent: 10.0,
-                resets_at_ms: None,
+                resets_at_ms: self.expired.then_some(1.0),
                 window_duration_mins: Some(300),
             }],
             unavailable: None,
@@ -209,6 +210,14 @@ async fn only_a_requested_refresh_retries_an_unsupported_allowance() {
     );
     engine.start_provider_checks();
     settled(&engine, &peer, 1, "check").await;
+    assert!(
+        engine
+            .dispatch(Command::OpenUsageLimits {
+                command_id: "first-view".into()
+            })
+            .accepted
+    );
+    settled(&engine, &peer, 1, "the recent unsupported result is shared").await;
     watch(&engine, "open", true).await;
     pass_intervals(2).await;
     assert!(!engine.subscribe().snapshot.usage_limits[0].reading);
@@ -335,5 +344,101 @@ async fn history_counts_only_complete_local_prompt_reports_without_guessing_pric
             .all(|m| m.cost_usd.is_none() && m.model == "claude-opus-5-5")
     );
     assert_eq!(read().totals, report.totals);
+    engine.shutdown().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn automatic_opens_reuse_only_fresh_successes_and_manual_refresh_always_reads() {
+    let root = tempfile::tempdir().unwrap();
+    let peer = Peer {
+        fail_second: true,
+        ..Peer::default()
+    };
+    let registry =
+        bytebite_code_engine::ProviderRegistry::new("default", Arc::new(peer.clone())).unwrap();
+    let engine = Engine::open_with_managed_workspaces(
+        root.path().canonicalize().unwrap(),
+        registry,
+        root.path().join("store"),
+    );
+    engine.start_provider_checks();
+    settled(&engine, &peer, 1, "check").await;
+    let open = |id: &str| {
+        assert!(
+            engine
+                .dispatch(Command::OpenUsageLimits {
+                    command_id: id.into()
+                })
+                .accepted
+        );
+    };
+    open("status-bar");
+    open("settings");
+    settled(&engine, &peer, 1, "two views share the check").await;
+    assert!(
+        engine
+            .dispatch(Command::RefreshUsageLimits {
+                command_id: "manual".into(),
+                provider_instance: None
+            })
+            .accepted
+    );
+    settled(&engine, &peer, 2, "manual still reads").await;
+    open("recover");
+    open("overlapping-view");
+    settled(&engine, &peer, 3, "a failure cannot certify freshness").await;
+    advance(Duration::from_secs(60)).await;
+    open("expired");
+    settled(&engine, &peer, 4, "freshness expired").await;
+    engine.shutdown().await;
+    let raw = std::fs::read_to_string(
+        engine
+            .provider_log_directory()
+            .unwrap()
+            .join("events.jsonl"),
+    )
+    .unwrap();
+    let events: Vec<serde_json::Value> = raw
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let count = |op: &str, phase: &str| {
+        events
+            .iter()
+            .filter(|row| {
+                let event = &row["event"]["activity"];
+                event["operation"] == op && event["phase"] == phase
+            })
+            .count()
+    };
+    assert_eq!(count("limitsOpen", "joined"), 1);
+    assert_eq!(count("limitsOpen", "reused"), 2);
+    assert_eq!(count("limitsOpen", "attempted"), 2);
+    assert_eq!(count("limitsManual", "failed"), 1);
+    assert!(!raw.contains("Offline") && !raw.contains("status-bar"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_window_already_reset_at_completion_cannot_certify_freshness() {
+    let root = tempfile::tempdir().unwrap();
+    let peer = Peer {
+        expired: true,
+        ..Peer::default()
+    };
+    let engine = Engine::open(
+        root.path().canonicalize().unwrap(),
+        Arc::new(peer.clone()),
+        root.path().join("store"),
+    );
+    engine.start_provider_checks();
+    settled(&engine, &peer, 1, "check").await;
+    assert!(
+        engine
+            .dispatch(Command::OpenUsageLimits {
+                command_id: "first-view".into()
+            })
+            .accepted
+    );
+    settled(&engine, &peer, 2, "a reset needs a new read").await;
     engine.shutdown().await;
 }

@@ -150,7 +150,7 @@ function SettingsUsage({
   source: UsageHistorySource
   configured: string[]
   limits: (nowMs: number) => UsageView
-  onRefreshLimits?: () => void
+  onRefreshLimits?: (reason: 'open' | 'manual') => void
   watchLimits?: () => () => void
 }) {
   const state = useSettingsPart(source)
@@ -393,7 +393,9 @@ export function SettingsScreen({
             source={controller.source.usageHistory}
             configured={providers?.instances.map((instance) => instance.provider) ?? []}
             limits={(now) => usageView(providers?.usageLimits ?? [], providers?.instances ?? [], now)}
-            onRefreshLimits={source.refreshUsageLimits ? () => void controller.refreshUsageLimits() : undefined}
+            onRefreshLimits={
+              source.refreshUsageLimits ? (reason) => void controller.refreshUsageLimits(reason) : undefined
+            }
             watchLimits={source.watchUsageLimits ? controller.watchUsageLimits : undefined}
           />
         ) : null}

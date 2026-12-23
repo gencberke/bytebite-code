@@ -157,12 +157,27 @@ pub struct UsageModelHistory {
     pub cache_savings_usd: f64,
 }
 
+/// Subset of Claude history. A gap is an observation, not evidence of a
+/// cache miss or a charge. No agent or conversation identifiers leave the engine.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ClaudeSubagentUsage {
+    pub responses: u32,
+    pub cache_write_tokens: f64,
+    pub resumed_responses: u32,
+    pub resumed_cache_write_tokens: f64,
+    pub largest_resumed_cache_write_tokens: f64,
+}
+
 /// Token use and estimated API-equivalent cost read from provider session
 /// history on this machine. Costs are estimates from public list prices,
 /// never a bill.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageHistory {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub claude_subagents: Option<ClaudeSubagentUsage>,
     pub period: UsagePeriod,
     /// The period covers `since_ms` up to, not including, `until_ms`.
     pub since_ms: f64,

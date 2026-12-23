@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, rm } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { dirname, join } from 'node:path'
 import { executableName } from '../../scripts/toolchain.mjs'
@@ -7,13 +7,21 @@ import { chooseHarness, CodexApp, until } from './codex-app.mjs'
 import { passiveStartup } from './durable-history.mjs'
 
 export const usageProvidersComparison = {
-  fixtures: ['mixedCost', 'mixedTokens'].map((state) => ['usage/usage-page', state]),
-  pairs: ['Cost', 'Tokens'].map((tab) => ({
-    id: 'usage-providers-' + tab.toLowerCase(),
-    design: ['usage_usage-page-mixed' + tab, 'usageSummary'],
-    app: ['usage-providers-' + tab.toLowerCase(), 'usageSummary'],
-    labels: ['Provisional fixture', 'Test app']
-  }))
+  fixtures: ['mixedCost', 'mixedTokens', 'subagentTokens'].map((state) => ['usage/usage-page', state]),
+  pairs: [
+    ...['Cost', 'Tokens'].map((tab) => ({
+      id: 'usage-providers-' + tab.toLowerCase(),
+      design: ['usage_usage-page-mixed' + tab, 'usageSummary'],
+      app: ['usage-providers-' + tab.toLowerCase(), 'usageSummary'],
+      labels: ['Provisional fixture', 'Test app']
+    })),
+    {
+      id: 'usage-providers-subagents',
+      design: ['usage_usage-page-subagentTokens', 'usageSubagents'],
+      app: ['usage-providers-subagents', 'usageSubagents'],
+      labels: ['Provisional fixture', 'Test app']
+    }
+  ]
 }
 
 const states = ['beforeRefill', 'afterRefill']
@@ -42,7 +50,6 @@ export async function usageLimits(app, { shot }) {
   await passiveStartup(app, [])
   assert.equal(await reads(), 1)
   await icon.click()
-  await until(async () => (await reads()) === 2, 'opening requests fresh limits')
   const codex = browser.$('section[aria-label="Codex"]')
   await until(async () => (await codex.isExisting()) && /58%/.test(await codex.getText()), 'Codex limits shown', 30000)
   const disclosure = codex.$('button[aria-expanded]')
@@ -63,13 +70,14 @@ export async function usageLimits(app, { shot }) {
     /^Weekly.*93% left/,
     `the weekly window shows what is left: ${app.result.usageText.weekly}`
   )
+  assert.equal(await reads(), 1, 'opening shares the successful startup read')
   await shot(app, 'usage-limits', { keepFocus: true })
   const refresh = browser.$('button[aria-label="Refresh usage limits"]')
   await app.gate('usage-reset')
   await refresh.click()
   await until(async () => /^SessionRefills in.*1% left1m/.test(await card('Session')), 'nearly spent window')
   await rm(join(app.control, 'usage-reset'))
-  assert.equal(await reads(), 3)
+  assert.equal(await reads(), 2)
   assert.match(await icon.getAttribute('class'), /text-destructive/)
   await disclosure.click()
   assert.match(await disclosure.getText(), /1% left/)
@@ -90,12 +98,12 @@ export async function usageLimits(app, { shot }) {
   assert.doesNotMatch(await card('Session'), /Refills in/)
   assert.doesNotMatch(await icon.getAttribute('class'), /text-destructive/)
   assert.match(await card('Weekly'), /^WeeklyRefills in.*93% left/)
-  assert.equal(await reads(), 3, 'the local reset must not contact the provider')
+  assert.equal(await reads(), 2, 'the local reset must not contact the provider')
   await refresh.click()
   await until(async () => /^Session.*58% left/.test(await card('Session')), 'a new read replaces the reset estimate')
-  assert.equal(await reads(), 4)
+  assert.equal(await reads(), 3)
   app.result.assertions.push(
-    'Opening reads Codex Plus again. Refresh shows Session 1%, then the reset clears the warning and shows 100% without a read. Weekly stays at 93%. A fresh read restores Session 58%.'
+    'Opening reuses the startup read of Codex Plus. Refresh shows Session 1%, then the reset clears the warning and shows 100% without a read. Weekly stays at 93%. A fresh read restores Session 58%.'
   )
 }
 
@@ -249,6 +257,34 @@ export async function usageProviders(app, { shot }) {
   assert.match(await summary.getText(), /OpenCode\s*720/)
   assert.match(await summary.getText(), /\$0\.25 reported \+ <\$0\.01 estimated/)
   await shot(app, 'usage-providers-native-tokens')
+  // Add two replies to the isolated Claude home after capturing the existing baselines.
+  const folder = join(app.environment.CLAUDE_CONFIG_DIR, 'projects', '-work', 'parent', 'subagents')
+  await mkdir(folder, { recursive: true })
+  const now = Date.now()
+  const replies = [2000, 8000].map((written, i) =>
+    JSON.stringify({
+      type: 'assistant',
+      sessionId: 'parent',
+      agentId: 'child',
+      isSidechain: true,
+      requestId: 'req-' + i,
+      timestamp: new Date(now - (2 - i) * 360000).toISOString(),
+      message: { id: 'msg-' + i, model: 'claude-opus-5-5', usage: { cache_creation_input_tokens: written } }
+    })
+  )
+  await writeFile(join(folder, 'agent-child.jsonl'), replies.join('\n'))
+  await browser.$('button[aria-label="Refresh usage"]').click()
+  const note = browser.$('section[aria-label="Totals"] > p')
+  await until(async () => await note.isExisting(), 'Claude native subagent usage')
+  assert.match(
+    await note.getText(),
+    /10K tokens from Claude native subagents across 2 replies.*1 reply accounted for 8K of those tokens \(80%\)/s
+  )
+  assert.equal(await browser.$('[data-slot="usage-total"]').getText(), '72.4K')
+  await browser.execute(() =>
+    document.querySelector('section[aria-label="Totals"] > p').scrollIntoView({ block: 'center' })
+  )
+  await shot(app, 'usage-providers-subagents')
   app.result.assertions.push(
     'Native requests replace matching saved totals. Another local Session adds 100 tokens and $0.25 exactly once.',
     'Antigravity and OpenCode stay visible before their first report, then add 570 and 620 tokens without inventing prices.',

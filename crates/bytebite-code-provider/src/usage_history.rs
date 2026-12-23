@@ -27,6 +27,9 @@ impl UsageTokens {
 /// One model request's token use, as a transcript reports it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UsageRecord {
+    /// Provider-native child identity within this conversation. Used only
+    /// to attribute consecutive replies during the local history scan.
+    pub native_child: Option<Box<str>>,
     /// A request price supplied by the provider. Zero requires explicit free usage.
     pub reported_usd: Option<f64>,
     /// When the provider recorded the request, epoch milliseconds.

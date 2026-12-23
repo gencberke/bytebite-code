@@ -2,7 +2,7 @@
 //! Only the worker touches the filesystem. A producer never waits for it.
 mod directory;
 use super::Engine;
-use bytebite_code_provider::diagnostics::{Record, Sink};
+use bytebite_code_provider::diagnostics::{Activity, Agent, Operation, Phase, Record, Sink};
 use directory::Directory;
 use serde::Serialize;
 use std::{
@@ -90,6 +90,25 @@ impl ProviderLog {
 }
 
 impl Engine {
+    pub(super) fn activity(
+        &self,
+        provider: &str,
+        operation: Operation,
+        phase: Phase,
+    ) -> Option<Arc<Activity>> {
+        let log = self.0.provider_log.as_ref()?;
+        let agent = match provider {
+            "Codex" => Agent::Codex,
+            "Claude" => Agent::Claude,
+            "Antigravity" => Agent::Antigravity,
+            "OpenCode" => Agent::OpenCode,
+            _ => return None,
+        };
+        let activity = Arc::new(Activity::new(log.sink.clone(), agent, operation));
+        activity.record(phase);
+        Some(activity)
+    }
+
     pub fn flush_provider_log(&self) -> Result<(), String> {
         self.0.provider_log.as_ref().ok_or(UNAVAILABLE)?.flush()
     }
@@ -212,7 +231,7 @@ fn append(root: &Path, bytes: &[u8], now: SystemTime, limit: u64) -> io::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bytebite_code_provider::diagnostics::{Agent, Event};
+    use bytebite_code_provider::diagnostics::Event;
     use std::fs;
 
     #[test]

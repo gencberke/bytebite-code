@@ -53,6 +53,25 @@ export const mixedTokens = defineFixture({
   render: () => <Frame history={ready(mixedHistory)} tab="tokens" />
 })
 
+export const subagentTokens = defineFixture({
+  width: 960,
+  render: () => (
+    <Frame
+      history={ready({
+        ...sampleHistory,
+        claudeSubagents: {
+          responses: 2,
+          cacheWriteTokens: 10000,
+          resumedResponses: 1,
+          resumedCacheWriteTokens: 8000,
+          largestResumedCacheWriteTokens: 8000
+        }
+      })}
+      tab="tokens"
+    />
+  )
+})
+
 export const limits = defineFixture({ width: 960, render: () => <Frame history={readyPanel} tab="limits" /> })
 
 /** Claude's history was read only in part and a Codex profile has none: the page says so above the figures. */

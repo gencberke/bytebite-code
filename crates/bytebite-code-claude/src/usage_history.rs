@@ -63,6 +63,10 @@ struct Record {
     #[serde(default)]
     session_id: Value,
     #[serde(default)]
+    agent_id: Value,
+    #[serde(default)]
+    is_sidechain: Value,
+    #[serde(default)]
     request_id: Value,
     message: Message,
 }
@@ -112,6 +116,7 @@ fn read_record(record: Record, records: &mut Vec<UsageRecord>) {
         .filter_map(|(index, iteration)| {
             let model = iteration.get("model").and_then(Value::as_str)?;
             (!model.is_empty() && model != SYNTHETIC_MODEL).then(|| UsageRecord {
+                native_child: None,
                 reported_usd: None,
                 timestamp_ms,
                 model: model.to_owned(),
@@ -124,6 +129,11 @@ fn read_record(record: Record, records: &mut Vec<UsageRecord>) {
         })
         .collect::<Vec<_>>();
     records.push(UsageRecord {
+        native_child: record
+            .agent_id
+            .as_str()
+            .filter(|id| record.is_sidechain == true && !id.is_empty() && !session_id.is_empty())
+            .map(Into::into),
         reported_usd: None,
         timestamp_ms,
         model,

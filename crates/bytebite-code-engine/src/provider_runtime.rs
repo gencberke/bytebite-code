@@ -202,6 +202,29 @@ impl Engine {
         if Self::storage_failed(state) {
             return;
         }
+        if let Some(session) = state.sessions.get(&session_id)
+            && let Some(current) = session.detail.turns.last().filter(|turn| turn.id == id)
+        {
+            use bytebite_code_provider::diagnostics::{Operation, Phase};
+            let operation = if current
+                .limit_continuation
+                .as_ref()
+                .is_some_and(|resume| resume.automatic)
+            {
+                Some(Operation::LimitResume)
+            } else if current.automatic_restart_chain.is_some() {
+                Some(Operation::RestartResume)
+            } else if session.summary.delegated_by.is_some()
+                && state.running_tasks.of_child(&session_id)
+            {
+                Some(Operation::DelegatedTurn)
+            } else {
+                None
+            };
+            if let Some(operation) = operation {
+                self.activity(&session.summary.provider, operation, Phase::Admitted);
+            }
+        }
         let (controls, receive) = mpsc::unbounded_channel();
         let turn = RuntimeTurn {
             id: id.clone(),

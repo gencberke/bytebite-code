@@ -246,7 +246,7 @@ palettes.
 
 `pnpm test:native --ui-parity --case usage-limits` opens the status bar's
 Usage popover over the scripted Codex peer's plan limits and checks its card,
-meters and Refresh. It counts actual limit RPCs on startup, opening and
+meters and Refresh. It verifies opening shares the startup read, counts RPCs on
 Refresh, compares both sides of a local reset against the fixtures and
 checks that the next read replaces the estimate.
 `--ui-parity --case usage-providers` registers all four scripted providers.
@@ -258,6 +258,8 @@ estimate (GEN-318). On refresh, seeded SQLite request metadata replaces
 both reports without duplication. An external Session adds 100 tokens and
 $0.25 in reported cost (GEN-360). Compare the four provider rows with mixedCost and
 mixedTokens. The fixture has two active providers, the seeded app has one.
+Finally two Claude child replies six minutes apart add 10K tokens once.
+Compare the 8K (80%) gap subset under Totals with subagentTokens.
 `--ui-parity --case usage-page` opens Settings → Usage
 over a seeded Codex home (never the machine's own history): Limits shows the
 Codex card, Cost reads the seeded session's exact estimate with an unpriced

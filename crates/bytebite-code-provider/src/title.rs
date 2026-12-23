@@ -7,6 +7,7 @@ pub const OUTPUT_LIMIT: u64 = 64 * 1024;
 pub const SCHEMA: &str = r#"{"type":"object","properties":{"title":{"type":"string"}},"required":["title"],"additionalProperties":false}"#;
 
 pub struct TitleRequest {
+    pub activity: Option<Arc<crate::diagnostics::Activity>>,
     pub workspace: PathBuf,
     pub first_message: String,
     pub selection: ModelSelection,

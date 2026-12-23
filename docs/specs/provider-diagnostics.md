@@ -52,6 +52,28 @@ charged for a request.
   frame contributes only its category. Nothing is exported, replayed or
   used for recovery.
 
+### Auxiliary activity
+
+`event.activity` has a fixed operation and phase. Its connection number
+groups one operation separately from transport traffic. Exclude these
+streams when counting processes or idle connections.
+
+- `title` covers isolated Session title generation. `limitsCheck`,
+  `limitsOpen`, `limitsManual` and `limitsInterval` distinguish limit reads
+  by trigger. A job starts with `started`, marks `attempted` at the title
+  command or limits adapter boundary after preparation, and ends with
+  `succeeded`, `failed` or `cancelled`. A discarded result can be cancelled
+  after an attempt. A title succeeds on valid output even if a manual rename
+  wins. `joined` and `reused` are standalone events without a new read.
+- `limitResume`, `restartResume` and `delegatedTurn` mark admission
+  (`admitted`), with automatic recovery taking precedence for a child.
+  `nativeChild` and `nativeChildReopened` mark a new child observation
+  and a transition from terminal back to active (`observed`).
+
+Count attempts by operation and phase, never by line count. These events
+cannot establish model acceptance, token use, quota charges or whether a
+provider opened a new process. The same bounded writer can drop events.
+
 ## Storage and failure behavior
 
 One worker writes JSON Lines under application-local

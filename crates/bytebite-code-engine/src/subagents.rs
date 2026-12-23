@@ -589,6 +589,19 @@ impl Engine {
         forget_oldest_settled(&mut live.subagents);
         if created || before.state.is_terminal() != terminal {
             state.bind_agent_progress(session_id);
+            if created || !terminal {
+                use bytebite_code_provider::diagnostics::{Operation, Phase};
+                let operation = if created {
+                    Operation::NativeChild
+                } else {
+                    Operation::NativeChildReopened
+                };
+                self.activity(
+                    &state.sessions[session_id].summary.provider,
+                    operation,
+                    Phase::Observed,
+                );
+            }
         }
         self.transition(
             state,

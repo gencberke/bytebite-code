@@ -226,6 +226,7 @@ impl CodexTranscript {
 
     fn emit(&self, timestamp_ms: i64, model: &str, usage: Counters) -> UsageRecord {
         UsageRecord {
+            native_child: None,
             reported_usd: None,
             timestamp_ms,
             model: model.to_owned(),

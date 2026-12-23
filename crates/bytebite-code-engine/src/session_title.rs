@@ -5,6 +5,7 @@ use bytebite_code_contracts::{
     EntityUpdate, ModelSelection, ProviderAvailability, Setting, TITLE_MODEL_SETTING_KEY,
     TitleModelSelection,
 };
+use bytebite_code_provider::diagnostics::{Operation, Phase};
 use bytebite_code_provider::title::{TIMEOUT, TitleRequest};
 use std::fs;
 use std::path::PathBuf;
@@ -126,6 +127,7 @@ impl Engine {
         let expected_executable = availability.executable.clone();
         let engine = Arc::downgrade(&self.0);
         let target = session_id.clone();
+        let activity = self.activity(&selection.provider, Operation::Title, Phase::Started);
         let job = tokio::spawn(async move {
             // A changed profile folder skips the title, as it always has.
             let folder_unchanged = folder.unchanged().await;
@@ -137,6 +139,7 @@ impl Engine {
                 let runtime_registry = Arc::new(StoreRuntimeRegistry::new(engine.clone(), binding));
                 provider
                     .generate_title(TitleRequest {
+                        activity: activity.clone(),
                         workspace: workspace.0.clone(),
                         first_message,
                         selection,
@@ -163,6 +166,9 @@ impl Engine {
                     return;
                 }
                 let Ok(Ok(title)) = result else {
+                    if let Some(activity) = &activity {
+                        activity.record(Phase::Failed);
+                    }
                     engine.record_local_error(LocalError::TitleGeneration(error_provider));
                     return;
                 };
@@ -171,8 +177,14 @@ impl Engine {
                     || title.chars().count() > 64
                     || title.chars().any(char::is_control)
                 {
+                    if let Some(activity) = &activity {
+                        activity.record(Phase::Failed);
+                    }
                     engine.record_local_error(LocalError::TitleGeneration(error_provider));
                     return;
+                }
+                if let Some(activity) = &activity {
+                    activity.record(Phase::Succeeded);
                 }
                 let Some(session) = state.sessions.get(&target) else {
                     return;

@@ -9,9 +9,10 @@ mod databases;
 use super::usage_pricing::ModelPrice;
 use super::{Engine, now};
 use bytebite_code_contracts::{
-    TurnUsageCoverage, TurnUsageSource, UsageBucketProvider, UsageBucketSize, UsageCostSplit,
-    UsageHistory, UsageHistoryBucket, UsageHistoryQuery, UsageModelHistory, UsagePeriod,
-    UsageProviderHistory, UsageSource, UsageSourceState, UsageTokenTotals, UsageTotals,
+    ClaudeSubagentUsage, TurnUsageCoverage, TurnUsageSource, UsageBucketProvider, UsageBucketSize,
+    UsageCostSplit, UsageHistory, UsageHistoryBucket, UsageHistoryQuery, UsageModelHistory,
+    UsagePeriod, UsageProviderHistory, UsageSource, UsageSourceState, UsageTokenTotals,
+    UsageTotals,
 };
 use bytebite_code_provider::usage_history::{UsageHistorySource, UsageRecord, UsageTokens};
 use chrono::{Datelike, Duration as Days, LocalResult, NaiveDate, TimeZone};
@@ -664,6 +665,7 @@ fn prompt_record(
     let cache_write = u64::from(counts.cache_creation_input_tokens.unwrap_or_default());
     let input = u64::from(counts.input_tokens?).checked_sub(cache_read + cache_write)?;
     Some(UsageRecord {
+        native_child: None,
         reported_usd: None,
         session_id,
         timestamp_ms,
@@ -744,12 +746,41 @@ fn read_sources(
     report
 }
 
+/// Sort only the identified Claude child replies. Records may be out of
+/// order or repeated across files. Include the last pre-window reply as a
+/// baseline, without adding it to the selected period's totals.
+fn child_usage(
+    mut replies: Vec<(&str, &str, i64, u64)>,
+    window: &Window,
+) -> Option<ClaudeSubagentUsage> {
+    replies.sort_unstable();
+    let mut previous = None;
+    let mut stats = ClaudeSubagentUsage::default();
+    for (session, child, at, written) in replies {
+        let key = (session, child);
+        let prior = previous.replace((key, at));
+        if at < window.since_ms || at >= window.until_ms {
+            continue;
+        }
+        stats.responses += 1;
+        stats.cache_write_tokens += written as f64;
+        if prior.is_some_and(|(last, time)| last == key && at.saturating_sub(time) >= 300_000) {
+            stats.resumed_responses += 1;
+            stats.resumed_cache_write_tokens += written as f64;
+            stats.largest_resumed_cache_write_tokens =
+                stats.largest_resumed_cache_write_tokens.max(written as f64);
+        }
+    }
+    (stats.responses > 0).then_some(stats)
+}
+
 fn aggregate(scanned: &[ScannedSource], period: UsagePeriod, window: &Window) -> UsageHistory {
     let several_files = sessions_in_several_files(scanned);
     // Borrow from the immutable scan until the final report is assembled. Never
     // copy a request ID or serialize token counts just to compare two records.
     let mut seen = HashSet::new();
     let mut copies = HashSet::new();
+    let mut child_replies = Vec::new();
     let mut total = Tally::default();
     let mut providers: BTreeMap<&str, (Tally, HashSet<&str>)> = BTreeMap::new();
     struct ModelUsage<'a> {
@@ -781,6 +812,16 @@ fn aggregate(scanned: &[ScannedSource], period: UsagePeriod, window: &Window) ->
                     && !seen.insert((name, key))
                 {
                     continue;
+                }
+                if let Some(child) = record.native_child.as_deref()
+                    && name == "Claude"
+                {
+                    child_replies.push((
+                        session,
+                        child,
+                        record.timestamp_ms,
+                        record.tokens.cache_write,
+                    ));
                 }
                 let Some(bucket) = window.bucket(record.timestamp_ms) else {
                     continue;
@@ -846,6 +887,7 @@ fn aggregate(scanned: &[ScannedSource], period: UsagePeriod, window: &Window) ->
             .then_with(|| (&a.provider, &a.model).cmp(&(&b.provider, &b.model)))
     });
     UsageHistory {
+        claude_subagents: child_usage(child_replies, window),
         period,
         since_ms: window.since_ms as f64,
         until_ms: window.until_ms as f64,

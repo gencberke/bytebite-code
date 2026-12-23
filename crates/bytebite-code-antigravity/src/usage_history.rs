@@ -183,6 +183,7 @@ impl Requests {
                 self.aliases.insert(key, id.clone());
             }
             let record = self.by_id.entry(id.clone()).or_insert_with(|| UsageRecord {
+                native_child: None,
                 dedupe_key: Some(id),
                 session_id: String::new(),
                 model: String::new(),

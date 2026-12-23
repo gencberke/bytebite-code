@@ -1651,6 +1651,37 @@ async fn codex_titles_use_a_dedicated_read_only_request_and_keep_fallback_on_inv
     assert!(logged.contains("Codex could not generate a session title"));
     assert!(!logged.contains("second line"));
     engine.shutdown().await;
+    let raw = std::fs::read_to_string(
+        engine
+            .provider_log_directory()
+            .unwrap()
+            .join("events.jsonl"),
+    )
+    .unwrap();
+    assert!(
+        !raw.contains("Explain the transaction boundaries")
+            && !raw.contains("Generated Codex title")
+    );
+    let phases: Vec<_> = raw
+        .lines()
+        .filter_map(|line| {
+            let row: serde_json::Value = serde_json::from_str(line).unwrap();
+            let activity = &row["event"]["activity"];
+            (activity["operation"] == "title")
+                .then(|| activity["phase"].as_str().unwrap().to_owned())
+        })
+        .collect();
+    assert_eq!(
+        phases,
+        [
+            "started",
+            "attempted",
+            "succeeded",
+            "started",
+            "attempted",
+            "failed"
+        ]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

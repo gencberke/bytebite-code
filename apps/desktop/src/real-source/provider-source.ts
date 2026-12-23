@@ -301,8 +301,9 @@ export class RealProviders implements ProviderSource {
     this.state = { ...this.state, usageLimits: limits ? [...others, limits] : others }
     this.publish()
   }
-  async refreshUsageLimits(commandId: string) {
+  async refreshUsageLimits(commandId: string, reason: 'open' | 'manual') {
     if (this.closed) return this.refused(commandId, 'Provider connection is closed.')
+    if (reason === 'open') return this.submit({ kind: 'openUsageLimits', commandId })
     return this.submit({ kind: 'refreshUsageLimits', commandId, providerInstance: null })
   }
   async watchUsageLimits(watching: boolean, commandId: string) {

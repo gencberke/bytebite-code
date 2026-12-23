@@ -181,7 +181,7 @@ impl Provider for Peer {
 
     fn descriptor(&self) -> ProviderDescriptor {
         ProviderDescriptor {
-            name: "Limit peer".into(),
+            name: "Claude".into(),
             runtime_mode: "test".into(),
             requires_setup: false,
             capabilities: ProviderCapabilities {
@@ -788,7 +788,12 @@ async fn native_subagent_launch_rearms_a_limit_but_cleanup_and_replay_do_not() {
         (vec![cleanup, replay], false),
     ] {
         let f = Fixture::new();
-        let engine = f.open();
+        let engine = Engine::open_with_managed_workspaces(
+            f.root.path().into(),
+            ProviderRegistry::new("limited", Arc::new(f.peer.clone())).unwrap(),
+            f.root.path().join("store"),
+        );
+        engine.start_provider_checks();
         set_auto_resume(&engine, true);
         f.peer.0.retry_without_work.store(true, Ordering::SeqCst);
         *f.peer.0.retry_subagents.lock().unwrap() = events;
@@ -810,5 +815,28 @@ async fn native_subagent_launch_rearms_a_limit_but_cleanup_and_replay_do_not() {
             assert!(arm(&engine, "cancel test retry", &session, &last.turn_id, false).accepted);
         }
         engine.shutdown().await;
+        let raw = std::fs::read_to_string(
+            engine
+                .provider_log_directory()
+                .unwrap()
+                .join("events.jsonl"),
+        )
+        .unwrap();
+        let events: Vec<serde_json::Value> = raw
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let count = |op: &str, phase: &str| {
+            events
+                .iter()
+                .filter(|entry| {
+                    let activity = &entry["event"]["activity"];
+                    activity["operation"] == op && activity["phase"] == phase
+                })
+                .count()
+        };
+        assert_eq!(count("limitResume", "admitted"), 1);
+        assert_eq!(count("nativeChild", "observed"), 1);
+        assert!(!raw.contains("native-child") && !raw.contains("Allowance still exhausted"));
     }
 }

@@ -404,7 +404,7 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
                 usage={(now) => usageView(providers.usageLimits ?? [], providers.instances, now)}
                 onRefresh={
                   controller.source.providers.refreshUsageLimits
-                    ? () => void controller.refreshUsageLimits()
+                    ? (reason) => void controller.refreshUsageLimits(reason)
                     : undefined
                 }
                 onWatch={controller.source.providers.watchUsageLimits ? controller.watchUsageLimits : undefined}

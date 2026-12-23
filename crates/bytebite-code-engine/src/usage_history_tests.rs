@@ -31,6 +31,7 @@ impl TranscriptParser for TestTranscript {
         };
         let count = |key: &str| value[key].as_u64().unwrap_or(0);
         records.push(UsageRecord {
+            native_child: None,
             reported_usd: value["usd"].as_f64(),
             timestamp_ms: value["t"].as_i64().unwrap(),
             model: value["m"].as_str().unwrap().to_owned(),

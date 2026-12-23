@@ -62,6 +62,14 @@ export type UsageHistoryView = {
   sessions: number
   costUsd: number
   tokens: { total: number } & UsageTypeSplit
+  /** Already included in the period's cache writes. */
+  claudeSubagents?: {
+    responses: number
+    cacheWriteTokens: number
+    resumedResponses: number
+    resumedCacheWriteTokens: number
+    largestResumedCacheWriteTokens: number
+  }
   reportedUsd?: number
   costByType: UsageTypeSplit
   cacheSavingsUsd: number

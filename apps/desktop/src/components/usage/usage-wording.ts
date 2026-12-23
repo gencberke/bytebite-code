@@ -1,6 +1,13 @@
 // The words and number formats of the Settings Usage page (GEN-210). Numbers come from the engine;
 // costs are API-equivalent estimates and are always worded as estimates.
-import type { UsageMetric, UsagePeriodId, UsageSourceNoticeView, UsageTab, UsageTypeSplit } from './usage-page-view'
+import type {
+  UsageHistoryView,
+  UsageMetric,
+  UsagePeriodId,
+  UsageSourceNoticeView,
+  UsageTab,
+  UsageTypeSplit
+} from './usage-page-view'
 
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2 })
 const tickAmount = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 10 })
@@ -125,6 +132,17 @@ export function reportedLabel(amount: number) {
 export const noUsageLabel = 'No usage reported in this period.'
 export const emptyPeriodLabel = (incomplete: boolean) =>
   incomplete ? 'No complete usage reports in this period.' : 'No provider session history in this period.'
+
+const replies = (count: number) => `${formatCount(count)} ${count === 1 ? 'reply' : 'replies'}`
+
+export function claudeSubagentNote(stats: NonNullable<UsageHistoryView['claudeSubagents']>) {
+  const { responses, cacheWriteTokens, resumedResponses, resumedCacheWriteTokens, largestResumedCacheWriteTokens } = stats
+  const total = `Cache writes include ${formatTokens(cacheWriteTokens)} tokens from Claude native subagents across ${replies(responses)}.`
+  if (!resumedResponses) return total
+  const share = cacheWriteTokens ? ` (${formatPercent(resumedCacheWriteTokens / cacheWriteTokens)})` : ''
+  const largest = resumedResponses > 1 ? `, up to ${formatTokens(largestResumedCacheWriteTokens)} in one reply` : ''
+  return `${total} After gaps of at least 5 minutes, ${replies(resumedResponses)} accounted for ${formatTokens(resumedCacheWriteTokens)} of those tokens${share}${largest}.`
+}
 
 export const totalsTitle = 'Totals'
 export const totalsLabels = {

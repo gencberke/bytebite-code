@@ -189,6 +189,7 @@ impl Engine {
             let (mut reply, next) = provider
                 .dashboard(
                     TitleRequest {
+                        activity: None,
                         workspace: workspace.0.clone(),
                         first_message,
                         selection,

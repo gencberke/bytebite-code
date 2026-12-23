@@ -8,6 +8,10 @@ The [parity workflow](../workflows/ui-parity.md) defines the comparison;
 [separate tracks](../workflows/journey.md#design-and-engine-on-separate-tracks)
 says when a feature may close. Open work is in Linear.
 
+**Claude child usage.** `usage/usage-page:subagentTokens` is provisional for
+the cache-write breakdown under Totals in Settings → Usage → Tokens
+([GEN-369](https://linear.app/gencberke/issue/GEN-369)).
+
 **Saved approval details.** `session-requests/request-timeline:longApprovalReceipt`
 is provisional for the folded and expanded states in `history-resync`.
 The existing short receipts and pending cards keep their baseline.

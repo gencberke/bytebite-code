@@ -19,6 +19,7 @@ import {
   breakdownTitle,
   bucketLabel,
   chartTitle,
+  claudeSubagentNote,
   columnLabels,
   costLabel,
   emptyPeriodLabel,
@@ -61,7 +62,7 @@ type UsagePageProps = {
   onOpen?: () => void
   onPeriodChange: (period: UsagePeriodId) => void
   onRefreshHistory: () => void
-  onRefreshLimits?: () => void
+  onRefreshLimits?: (reason: 'open' | 'manual') => void
   /** Held while Limits shows, so the engine keeps the limits fresh meanwhile; returns the release. */
   watchLimits?: () => () => void
   /** The tab shown first. T3 Code opens on Limits. */
@@ -86,7 +87,7 @@ export function UsagePage({
   const [tab, setTab] = useState<UsageTab>(defaultTab)
   useEffect(() => {
     // Fresh limits too, read once; the five-minute refresh runs while Limits shows (usage-limits spec).
-    onRefreshLimits?.()
+    onRefreshLimits?.('open')
     // Read once per visit to the page.
   }, [])
   const openedHistory = useRef(false)
@@ -112,7 +113,7 @@ export function UsagePage({
           )}
           {showingLimits ? (
             onRefreshLimits ? (
-              <IconButton label={refreshLimitsLabel} onClick={onRefreshLimits}>
+              <IconButton label={refreshLimitsLabel} onClick={() => onRefreshLimits('manual')}>
                 <ArrowRotateCwIcon />
               </IconButton>
             ) : null
@@ -211,7 +212,7 @@ function HistoryPanel({
       </div>
       {view.tokens.total > 0 ? (
         <>
-          <Totals view={view} />
+          <Totals view={view} metric={metric} />
           {metric === 'cost' ? (
             view.unpricedTokens < view.tokens.total && (
               <UsageShareBar title={typeTitle('cost')} split={view.costByType} format={formatUsd} />
@@ -344,7 +345,7 @@ function HistorySummary({ view, metric }: { view: UsageHistoryView; metric: Usag
   )
 }
 
-function Totals({ view }: { view: UsageHistoryView }) {
+function Totals({ view, metric }: { view: UsageHistoryView; metric: UsageMetric }) {
   const metrics: [string, string][] = [
     [totalsLabels.processed, formatTokens(view.tokens.total)],
     [totalsLabels.uncached, formatTokens(view.tokens.input)],
@@ -364,6 +365,9 @@ function Totals({ view }: { view: UsageHistoryView }) {
           </div>
         ))}
       </dl>
+      {metric === 'tokens' && view.claudeSubagents && (
+        <p className="text-xs text-muted-foreground tabular-nums">{claudeSubagentNote(view.claudeSubagents)}</p>
+      )}
     </section>
   )
 }

@@ -80,7 +80,7 @@ export interface ProviderSource {
   signIn?(instanceId: string, email: string | null, commandId: string): Promise<CommandReceipt>
   cancelSignIn?(instanceId: string, commandId: string): Promise<CommandReceipt>
   /** Reads every account's plan limits again. */
-  refreshUsageLimits?(commandId: string): Promise<CommandReceipt>
+  refreshUsageLimits?(commandId: string, reason: 'open' | 'manual'): Promise<CommandReceipt>
   /** Something shows the plan limits, or nothing does any more: the engine refreshes them only meanwhile. */
   watchUsageLimits?(watching: boolean, commandId: string): Promise<CommandReceipt>
   /**

@@ -159,10 +159,13 @@ opens no conversation.
   limits (T3 Code reads them inside its provider probe). This read happens
   even for an account known to be `unsupported`, since the account may have
   changed.
-- On `RefreshUsageLimits` for one instance or all of them. The UI sends it
-  when the usage view opens, as T3 Code's usage page does: the status bar's
-  popover on open (at most once a minute; its Refresh button always asks) and
-  Settings → Usage on each visit.
+- On `OpenUsageLimits` when the status bar popover opens or Settings → Usage
+  is visited. Both share the same per-instance result for less than 60 seconds
+  after a successful full read, including startup and a confirmed lack of
+  OpenCode Go membership. A failed read, elapsed reset, backwards clock or
+  profile change prevents reuse. Partial Turn updates never extend the window.
+- On `RefreshUsageLimits` for one instance or all of them. The Refresh button,
+  provider checks and watched intervals bypass that reuse window.
 - Every five minutes while something shows the limits. T3 Code refreshes
   providers on that interval only while a foreground client holds a
   provider-status lease. Here the UI sends `WatchUsageLimits { watching: true }`
@@ -213,6 +216,7 @@ failures get a suggested action. Raw CLI diagnostics stay out of the report.
 
 ## Commands and events
 
+- `OpenUsageLimits { commandId }` considers all ready instances for an automatic read.
 - `RefreshUsageLimits { commandId, providerInstance? }` is accepted for a
   known instance or for all; an unknown instance is refused. Acceptance
   means reads were considered, not that they succeeded.
@@ -265,7 +269,7 @@ old figure is known to be stale, so ByteBite Code does not show it.
 - T3 Code keeps a 5-minute capability cache for Claude probes; ByteBite Code has no
   cache beyond its last observed entry, and reads only on the triggers above.
 - T3 Code's client suppresses automatic usage-page refreshes for five minutes;
-  that throttle belongs to the UI here when it is built.
+  ByteBite Code shares successful readings for one minute in the engine.
 - Reset credits and the `/usage-limits` composer command are later.
 - T3 Code reads Antigravity's limits itself: it takes the OAuth token from a
   profile it owns, refreshes it at Google and calls two Cloud Code endpoints,

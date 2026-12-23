@@ -64,6 +64,9 @@ impl CodexProvider {
         );
         let schema = request.workspace.join("title-schema.json");
         std::fs::write(&schema, schema_text).map_err(|e| e.to_string())?;
+        if let Some(activity) = &request.activity {
+            activity.record(bytebite_code_provider::diagnostics::Phase::Attempted);
+        }
         let output = runtime_job::request(
             &executable,
             &request.workspace,

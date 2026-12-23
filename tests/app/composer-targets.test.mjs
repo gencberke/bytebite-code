@@ -646,6 +646,9 @@ test('refreshing usage limits leaves the composer error in view', async () => {
     })
     assert.equal(shownError(f.controller), 'Rename refused.')
     // Opening the Usage popover or page refreshes on its own; that must not dismiss an unrelated error.
+    await f.controller.refreshUsageLimits('open')
+    assert.equal(of(f.engine.dispatched, 'openUsageLimits').length, 1)
+    assert.equal(of(f.engine.dispatched, 'refreshUsageLimits').length, 0)
     await f.controller.refreshUsageLimits()
     assert.deepEqual(of(f.engine.dispatched, 'refreshUsageLimits').length, 1)
     assert.equal(shownError(f.controller), 'Rename refused.')
