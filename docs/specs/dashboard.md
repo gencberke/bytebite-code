@@ -25,8 +25,9 @@ overview does not mark every Session read.
   with expandable Project recaps. Reading & chat puts a Project reader beside
   the conversation, with Sessions and Usage available in the reader.
 - Read & ask switches to Focus and shows the full recap above the chat.
-  Focus is available in the header and Settings. Turning it off returns to
-  the chosen layout. Choosing a different layout exits Focus. Remember the
+  Expand recap opens the first visible or selected Project. Dashboard returns
+  to the chosen layout and restores focus to the initiating control.
+  Settings also offers Focus. Choosing a different layout exits Focus. Remember the
   layout, selected Project and Focus per store. Switching preserves the
   question, notes editor, target, draft and chat without generating a reply.
 - Settings → Dashboard and Dashboard share the model and effort.

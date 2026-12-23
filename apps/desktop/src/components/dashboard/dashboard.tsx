@@ -1,13 +1,22 @@
 import { memo, useEffect, useState, useRef } from 'react'
+import { flushSync } from 'react-dom'
+import { motionReduced } from '@/lib/motion-preference'
 import { dashboardProject } from '@/lib/dashboard-layout'
 import { cn } from '@/lib/class-names'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
-import { ArrowDownIcon, ArrowLeftIcon, ArrowRightIcon, ArrowRotateCwIcon, ArrowUpIcon } from '@/components/ui/icons'
+import {
+  ArrowDownIcon,
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ArrowRotateCwIcon,
+  ArrowUpIcon,
+  ExpandIcon
+} from '@/components/ui/icons'
 import { SessionStateIcon } from '@/components/session-list/session-state-icon'
 import { ProjectIcon } from '@/components/session-list/project-icon'
-import { filters, layoutOptions, type DashboardView, type DashboardActions } from './dashboard-view'
+import { filters, type DashboardView, type DashboardActions } from './dashboard-view'
 import { DashboardPriorities, DashboardReading } from './dashboard-projects'
 import { DashboardChat } from './dashboard-chat'
 import { DashboardUsage } from './dashboard-usage'
@@ -52,15 +61,29 @@ const Recaps = memo(
         node.removeEventListener('scroll', measure)
       }
     }, [focused, selected?.id, selected?.text])
-    const lastCard = useRef<HTMLButtonElement | null>(null)
-    useEffect(() => {
-      if (!lastCard.current) return
-      if (focused) reader.current?.focus()
-      else {
-        lastCard.current.focus()
-        lastCard.current = null
+    const expand = useRef<HTMLButtonElement>(null)
+    const origin = useRef<HTMLButtonElement | null>(null)
+    const navigate = (project?: string, trigger?: HTMLButtonElement) => {
+      if (trigger) origin.current = trigger
+      const change = () => {
+        flushSync(() => actions.setFocus(project))
+        if (project !== undefined) reader.current?.focus()
+        else {
+          const button = origin.current
+          if (button?.isConnected) button.focus()
+          else expand.current?.focus()
+          origin.current = null
+        }
       }
-    }, [focused])
+      if (!document.startViewTransition || motionReduced()) return change()
+      const card =
+        origin.current?.closest('article') ?? rail.current?.children.item(visible.start - 1)?.querySelector('article')
+      if (card) card.style.viewTransitionName = 'dashboard-recap'
+      const transition = document.startViewTransition(change)
+      void transition.finished.finally(() => {
+        if (card) card.style.viewTransitionName = ''
+      })
+    }
     useEffect(() => {
       const node = rail.current!
       if (!showRail) return
@@ -90,41 +113,24 @@ const Recaps = memo(
     return (
       <>
         <header className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-          <h1 className="text-title text-foreground">{view.date}</h1>
-          <div role="group" aria-label="Dashboard layout" className="ml-auto flex gap-1 text-muted-foreground">
-            <Button size="sm" variant="ghost" aria-pressed={!focused} onClick={() => actions.setFocus()}>
-              {layoutOptions[view.layout].label}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-pressed={focused}
-              onClick={() => {
-                if (!focused)
-                  actions.setFocus(
-                    (showRail ? view.cards[visible.start - 1]?.id : view.selectedProject) ?? view.cards[0]?.id ?? ''
-                  )
-              }}
-            >
-              Focus
-            </Button>
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground @max-2xl:w-full">
-            <div className="flex shrink-0 items-center gap-2">
-              <span>Recap · Last 7 days</span>
-              {changed > 0 && <span>{changed} to update</span>}
-              <IconButton
-                label="Refresh recap"
-                tooltip={
-                  view.model ? 'Send recent session previews to the selected model' : 'Choose a Dashboard model first'
-                }
-                disabled={!count || !view.model || !!view.busy}
-                onClick={actions.refresh}
-                size="xs"
+          {focused ? (
+            <div className="flex min-w-0 basis-full items-center gap-2 @2xl:basis-auto @2xl:max-w-1/2">
+              <Button
+                size="sm"
+                variant="ghost"
+                className="-ml-2 shrink-0 text-muted-foreground"
+                onClick={() => navigate()}
               >
-                <ArrowRotateCwIcon />
-              </IconButton>
+                <ArrowLeftIcon /> Dashboard
+              </Button>
+              <h1 className="truncate text-title text-foreground" aria-live="polite">
+                {selected?.name ?? view.date}
+              </h1>
             </div>
+          ) : (
+            <h1 className="text-title text-foreground">{view.date}</h1>
+          )}
+          <div className="flex items-center gap-2 text-xs text-muted-foreground empty:hidden">
             {(focused || showRail) && count > 0 && (range.start > 1 || range.end < count) && (
               <div className="flex shrink-0 items-center gap-2">
                 <IconButton size="xs" label="Previous projects" disabled={range.start === 1} onClick={() => move(-1)}>
@@ -140,14 +146,40 @@ const Recaps = memo(
               </div>
             )}
           </div>
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2 text-xs text-muted-foreground">
+            <div className="flex shrink-0 items-center gap-2">
+              <span>Recap · Last 7 days</span>
+              {changed > 0 && <span>{changed} to update</span>}
+              <IconButton
+                label="Refresh recap"
+                tooltip={
+                  view.model ? 'Send recent session previews to the selected model' : 'Choose a Dashboard model first'
+                }
+                disabled={!count || !view.model || !!view.busy}
+                onClick={actions.refresh}
+                size="xs"
+              >
+                <ArrowRotateCwIcon />
+              </IconButton>
+            </div>
+            {!focused && count > 0 && (
+              <IconButton
+                ref={expand}
+                label="Expand recap"
+                onClick={(event) => {
+                  const card = showRail
+                    ? view.cards[visible.start - 1]
+                    : view.cards.find((c) => c.id === view.selectedProject)
+                  navigate((card ?? view.cards[0]!).id, event.currentTarget)
+                }}
+              >
+                <ExpandIcon />
+              </IconButton>
+            )}
+          </div>
         </header>
         {focused && selected && (
-          <article className="surface-inset flex min-h-40 min-w-0 flex-col gap-3 p-4">
-            <h2 className="flex items-center gap-2 text-label text-foreground" aria-live="polite">
-              <ProjectIcon className="text-muted-foreground" />
-              <span className="truncate">{selected.name}</span>
-              <span className="ml-auto text-xs text-muted-foreground">{selected.time}</span>
-            </h2>
+          <article className="surface-inset flex min-h-40 min-w-0 flex-col gap-3 p-4 dashboard-reader">
             <p
               key={selected.id}
               ref={reader}
@@ -160,6 +192,7 @@ const Recaps = memo(
               <RowButton className="flex-1 text-row" onClick={() => actions.open(selected.sessionId)}>
                 <span className="truncate">{selected.title}</span>↗
               </RowButton>
+              <span className="shrink-0 text-xs">{selected.time}</span>
               {overflow && (
                 <Button
                   variant="ghost"
@@ -203,10 +236,7 @@ const Recaps = memo(
                   <RowButton
                     aria-label={'Read full recap for ' + card.name}
                     className="flex-1 flex-col items-start gap-1 text-sm text-chat-foreground"
-                    onClick={(event) => {
-                      lastCard.current = event.currentTarget
-                      actions.setFocus(card.id)
-                    }}
+                    onClick={(event) => navigate(card.id, event.currentTarget)}
                   >
                     <span className="line-clamp-4 w-full break-words">{card.text}</span>
                     <span className="mt-auto flex items-center gap-1 text-xs font-medium text-muted-foreground">
