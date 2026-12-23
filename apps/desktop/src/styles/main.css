@@ -1164,7 +1164,8 @@
  * The tracks under the message bar (D-59): plain icon and text with no frame. A chip answers the
  * pointer, and shows its open menu or pressed state, with a wash. Chips keep one row: when the
  * labels no longer fit (the composer's `data-compact`, measured in `useCompactRow`), the permission chip
- * drops to its leading icon. The model name stays as the effort and provider mark give way.
+ * drops to its leading icon first. The model then gives up its effort, and last its name, leaving the
+ * provider mark (owner, 2026-12-23).
  */
 @utility composer-track {
   display: flex;

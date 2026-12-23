@@ -144,17 +144,21 @@ export function ModelOptionsPicker({
           variant="ghost"
           size="xs"
           data-model-picker=""
-          className="max-w-80 @max-[10rem]/controls:[&_[data-slot=provider-mark]]:sr-only"
+          className="max-w-80"
           aria-label={`Model and options, ${providerName}`}
           aria-describedby={summaryId}
           title={[modelLabel, ...summary].join(' · ')}
         >
           <ProviderMark provider={provider} />
-          <span id={summaryId} className="flex max-h-single-line min-w-0 flex-wrap items-baseline overflow-hidden">
+          <span
+            id={summaryId}
+            // The effort wraps out of the one line once it no longer fits beside the name. The provider
+            // mark stays when the row has no room for a readable name either.
+            className="flex max-h-single-line min-w-0 flex-wrap items-baseline overflow-hidden @max-[8rem]/controls:sr-only"
+          >
             <span className="max-w-full min-w-0 shrink-0 truncate text-chat-foreground">{modelLabel}</span>
             {summary.length > 0 ? (
-              // Keep the model name readable as the summary gives way.
-              <span className="shrink-0 whitespace-pre @max-[14rem]/controls:sr-only">
+              <span className="shrink-0 whitespace-pre @max-[12rem]/controls:sr-only">
                 {' · ' + summary.join(' · ')}
               </span>
             ) : null}

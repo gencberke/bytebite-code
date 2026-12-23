@@ -136,10 +136,13 @@ async function mountScreen() {
       message.dispatchEvent(new window.Event('input', { bubbles: true }))
     })
   // JSDOM has no layout or hit testing. Exercise the app's real window gesture, including release.
-  const dragRow = (id: string, field?: HTMLTextAreaElement) =>
+  const dragRow = (id: string, field?: HTMLTextAreaElement, openPane?: HTMLElement) =>
     act(() => {
       const row = document.querySelector<HTMLElement>(`[data-session-row-id="${id}"] [role="button"]`)!
-      const target = field ?? document.querySelector<HTMLElement>('[data-slot="app-panel"] main')!
+      const target =
+        field ??
+        openPane?.querySelector<HTMLElement>('[data-slot="session-conversation"]') ??
+        document.querySelector<HTMLElement>('[data-slot="app-panel"] main')!
       const hit = document.elementFromPoint
       const measure = target.getBoundingClientRect
       document.elementFromPoint = () => target
@@ -167,7 +170,10 @@ async function mountScreen() {
             ['right', 990, 350]
           ] as const) {
             pointer('pointermove', x, y)
-            assert.equal(document.querySelector('[data-split-preview]')?.getAttribute('data-split-preview'), direction)
+            assert.equal(
+              document.querySelector('[data-split-preview]')?.getAttribute('data-split-preview'),
+              openPane ? 'pane' : direction
+            )
           }
         }
         pointer('pointerup', field ? 600 : 990, field ? 600 : 350)
@@ -435,6 +441,36 @@ test('a refused split preserves A, then a sidebar drop edits only the inactive p
     assert.equal(selected(), 'c')
     await open('b')
     assert.equal(composer().value, 'B in progress')
+  } finally {
+    await screen.close()
+  }
+})
+
+test('a third Session dropped beside two panes opens as a tab in the pane under the pointer', async () => {
+  const screen = await mountScreen()
+  const { document, engine, open, selected, click, pane, composer, type, dragRow } = screen
+  try {
+    await open('a')
+    await type(composer(), 'A in progress')
+    await dragRow('b')
+    await type(composer(pane('b')), 'B in progress')
+    const target = pane('a')
+    engine.decide = (command) => (selects(command, 'c') ? 'Selection temporarily unavailable' : undefined)
+    await dragRow('c', undefined, target)
+    assert.equal(document.querySelector('[data-tab-id="c"]'), null, 'a refused drop changes neither pane')
+
+    engine.decide = () => undefined
+    await dragRow('c', undefined, target)
+    assert.equal(document.querySelectorAll('[data-session-pane]').length, 2)
+    assert.equal(selected(), 'c')
+    assert.equal(pane('c'), target)
+    assert.equal(composer(pane('b')).value, 'B in progress')
+    await click(target.querySelector('[data-tab-id="a"] button'))
+    assert.equal(composer(pane('a')).value, 'A in progress')
+    await click(pane('b').querySelector('button[aria-label="Close pane"]'))
+    assert.equal(document.querySelector('[data-session-pane]'), null)
+    assert.equal(document.querySelectorAll('[data-tab-id]').length, 2, 'the remaining pane keeps both tabs')
+    assert.equal(composer().value, 'A in progress')
   } finally {
     await screen.close()
   }

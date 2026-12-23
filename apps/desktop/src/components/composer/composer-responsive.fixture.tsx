@@ -3,6 +3,7 @@ import { providers } from '@/components/session-list/session-list-samples'
 import { CardComposer } from './card-composer'
 import { RuntimeModePicker } from './runtime-mode-picker'
 import { ModelOptionsPicker } from './model-options-picker'
+import { ComposerDemo } from './composer-demo'
 
 /** Pending narrow composition; existing composer references remain unchanged. */
 export const readOnlyPanel = defineFixture({
@@ -48,6 +49,19 @@ export const readOnlyPanel = defineFixture({
           />
         }
       />
+    </div>
+  )
+})
+
+/** What gives way as a side panel narrows the conversation: the mode's label, the effort, then the model's name. */
+export const narrowing = defineFixture({
+  render: () => (
+    <div className="flex flex-col items-start gap-4 bg-chat-canvas p-3">
+      {['w-120', 'w-90', 'w-75', 'w-60'].map((width) => (
+        <div key={width} className={`${width} px-3`}>
+          <ComposerDemo draft="Check edge cases" modeId="full" />
+        </div>
+      ))}
     </div>
   )
 })

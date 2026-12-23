@@ -4,6 +4,7 @@ import { IconButton } from '@/components/ui/icon-button'
 import { SidebarFloatingLeftIcon } from '@/components/ui/icons'
 import { cn } from '@/lib/class-names'
 import { PanelResizeHandle } from './panel-resize-handle'
+import { panelLimit, useElementWidth } from './panel-sizing'
 import { useSidebarPeek } from './use-sidebar-peek'
 import { usePanelWidth } from './window-layout'
 import { WindowControlsInset } from './window-controls-inset'
@@ -15,10 +16,6 @@ const RIGHT_PANEL = { initial: 480, min: 320, max: 900 }
 const CONVERSATION_MIN = 240
 const STATUS_RAIL = 40 // A 24px icon with 8px padding on either side.
 const PANEL_INSET = 8 // pr-2, plus pl-2 when the sidebar is collapsed.
-
-function panelLimit({ min, max }: { min: number; max: number }, available: number) {
-  return Math.max(min, Math.min(max, available))
-}
 
 type AppShellProps = {
   shellRef?: Ref<HTMLDivElement>
@@ -80,21 +77,10 @@ export function AppShell({
 }: AppShellProps) {
   const body = useRef<HTMLDivElement>(null)
   useImperativeHandle(shellRef, () => body.current!, [])
-  const [bodyWidth, setBodyWidth] = useState<number>()
+  const bodyWidth = useElementWidth(body)
   const [preferredSidebarWidth, setSidebarWidth] = usePanelWidth('sidebar', SIDEBAR, rememberLayout)
   const [preferredRightWidth, setRightWidth] = usePanelWidth('workspace', RIGHT_PANEL, rememberLayout)
   const peek = useSidebarPeek(sidebarCollapsed && !covered, defaultSidebarPeek)
-
-  useLayoutEffect(() => {
-    const element = body.current
-    if (!element) return
-    const measure = () => setBodyWidth(element.clientWidth || undefined)
-    measure()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(measure)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [])
 
   // Keep requested widths across viewport and visibility changes. Use the same
   // available space for the rendered widths and the ranges of the separators.
@@ -132,7 +118,11 @@ export function AppShell({
             className="flex h-full shrink-0 items-center gap-0.5 px-2"
           >
             <WindowControlsInset />
-            <SidebarToggle peeking={peek.open} collapsed={sidebarCollapsed} onToggle={() => onSidebarCollapsedChange(!sidebarCollapsed)} />
+            <SidebarToggle
+              peeking={peek.open}
+              collapsed={sidebarCollapsed}
+              onToggle={() => onSidebarCollapsedChange(!sidebarCollapsed)}
+            />
             {/* After Codex, Back and Forward sit at the sidebar's right edge; collapsed, beside the toggle. */}
             {sidebarCollapsed ? null : <div data-tauri-drag-region className="flex-1 self-stretch" />}
             {navigation}
@@ -235,7 +225,15 @@ export function AppShell({
   )
 }
 
-function SidebarToggle({ collapsed, onToggle, peeking }: { collapsed: boolean; onToggle: () => void; peeking: boolean }) {
+function SidebarToggle({
+  collapsed,
+  onToggle,
+  peeking
+}: {
+  collapsed: boolean
+  onToggle: () => void
+  peeking: boolean
+}) {
   const [hintOpen, setHintOpen] = useState(false)
   useLayoutEffect(() => {
     if (peeking) setHintOpen(false)

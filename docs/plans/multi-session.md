@@ -20,13 +20,13 @@ and [shell](../design/surfaces.md#shell-and-sidebar).
 2. Reuse the sidebar and footer without resizing the conversation. Preview
    the latest Turn with bounded reads, without selecting or marking read.
    Then add removable Session links that use the existing agent endpoint.
-3. Keep a tree of independent tab groups. A Session appears only once.
+3. Keep one tab group or two side by side or stacked. A Session appears only once.
    Each visible group reads its own history, Requests, Changes, Files and
    background tasks over the same connection. One owner keeps draft contents,
    attachments and pending commands by target across moves and closures.
    Only the focused pane owns window shortcuts and native file drops.
-4. Compare the first split, a nested split, three independent tools and
-   drafts, a cross-pane move, cancellation and a reference with pending
+4. Compare the first split, a third Session joining a pane, tools and drafts
+   in both panes, a cross-pane move, cancellation and a reference with pending
    composites. Recheck after integrating current main. Linear carries the
    evidence and the outstanding physical and visual decisions.
 
@@ -40,8 +40,10 @@ builds and checks serial after the usage work. The installed app is unchanged.
 
 ## Candidate and limits
 
-The owner specified all three drop targets, moving existing tabs and repeated
-four-way splits. The T3 Code checkout at `ef11ba5684` informed the narrow panel
+The owner specified all three drop targets and moving existing tabs. On
+December 23, 2026 the owner limited the split to two panes, replacing repeated
+splits, and asked for tools that narrow the conversation instead of covering
+the composer. The T3 Code checkout at `ef11ba5684` informed the narrow panel
 treatment (`apps/web/src/components/chat/ChatRightPanel.tsx`). Its right
 panel alone does not specify the multi-pane gesture. The proposed composites
 are listed in the [checkpoint](../design/ui-implementation-checkpoint.md).
@@ -75,5 +77,7 @@ behavior together on the candidate. No install or release is implied.
   Codex design agent `design` (GPT-6.3 Astra, medium) compared the proposed
   composites with WebView2 in both themes. The last-tab preview now accounts
   for the promoted sibling and the two neighboring tools were shown together.
+- **Since then:** the two-pane limit and the narrowing tools have the author's own
+  tests and WebKit captures on macOS, and no independent review.
 - **Open findings:** none blocking. GEN-329, GEN-366 and GEN-367 retain
   physical and visual acceptance and the verification limits above.

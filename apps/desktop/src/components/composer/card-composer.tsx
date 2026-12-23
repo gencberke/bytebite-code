@@ -18,7 +18,7 @@ type CardComposerProps = Omit<ComponentProps<typeof Composer>, 'locationControls
  * Nothing sits under it: New session names its place in the headline, and an open Session's
  * folder, branch and context are in its details. It is `Composer` with its controls on one track
  * in the foot, so its keys, the `/` menu, attachments, skills and reasons behave as before, and
- * the model name stays visible as the other labels give way. An empty draft keeps two
+ * the model name gives way last, to its provider mark. An empty draft keeps two
  * lines' room (main.css).
  */
 export function CardComposer({ model, workMode, place, ...composer }: CardComposerProps) {

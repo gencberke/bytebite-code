@@ -194,7 +194,7 @@ its Project, pinned and unread. Changes to any of these arrive as live updates.
 [GEN-329](https://linear.app/gencberke/issue/GEN-329),
 [GEN-366](https://linear.app/gencberke/issue/GEN-366) and
 [GEN-367](https://linear.app/gencberke/issue/GEN-367) share a window gesture.
-The owner specified the three destinations and repeatable splits. The
+The owner specified the three destinations, and at most two panes (2026-12-23). The
 [visual treatment](../design/surfaces.md#shell-and-sidebar) is provisional.
 
 - Only while the sidebar is hidden, entering the left edge opens a temporary
@@ -214,9 +214,11 @@ The owner specified the three destinations and repeatable splits. The
   existing [read_session tool](session-delegation.md) under its normal permissions
   after explicit send. A missing Session has no active link. No history,
   credential or additional permission travels with the reference.
-- The rest of each conversation offers a left, right, top or bottom half.
-  The target divides again independently. An open tab moves with its draft,
-  reading position and panel tabs. An empty group collapses. Dropping the
+- With one pane, the rest of the conversation offers a left, right, top or
+  bottom half. With two, a drop on a conversation opens the Session as a tab in
+  that pane. Moving a pane's only tab onto the other pane offers the four halves
+  again, because its own pane closes. An open tab moves with its draft,
+  reading position and panel tabs. An empty pane collapses. Dropping the
   only tab on its own conversation does nothing. Escape, lost input, an
   invalid target or a refused selection never commits a placement.
 - The focused pane owns navigation and window shortcuts. Other visible panes

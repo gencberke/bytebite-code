@@ -81,14 +81,16 @@ export function useSessionTabDrag(single: string, layout: Layout, place?: PlaceT
               : null)
           if (!area || !shell.querySelector('[data-tab-strip]')) return
           const drop = { pane, direction: direction(area.getBoundingClientRect(), e) }
-          // The source group can disappear. Preview the resulting layout, including its promoted sibling.
+          // The source pane can disappear, or two can already be open. Preview where the Session lands.
           const proposed = placeInLayout(latest.current.layout, id, drop, 'preview', !tab)
-          const rect = paneRects(proposed).find((p) => p.key === 'preview')?.rect
-          if (!rect) return
+          if (proposed === latest.current.layout) return
+          const landing = paneRects(proposed).find((p) => p.tabs.ids.includes(id))
+          if (!landing) return
+          const { key, rect } = landing
           marker = group?.closest<HTMLElement>('[data-slot="pane-layout"]') ?? area
           const { top, left, width, height } = rect
           marker.style.setProperty('--split-inset', `${top}% ${100 - left - width}% ${100 - top - height}% ${left}%`)
-          marker.setAttribute('data-split-preview', drop.direction)
+          marker.setAttribute('data-split-preview', key === 'preview' ? drop.direction : 'pane')
           return drop
         }
         const box = nav.getBoundingClientRect()

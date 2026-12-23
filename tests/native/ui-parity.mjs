@@ -1073,7 +1073,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         await fixture('session-tabs/session-tab-strip', 'openSessions')
         for (const state of ['temporaryProjects', 'activityPreview'])
           await fixture('session-list/session-preview', state)
-        for (const state of ['splitPreview', 'nestedDrafts', 'nestedTools'])
+        for (const state of ['splitPreview', 'twoDrafts', 'twoTools'])
           await fixture('session-tabs/session-panes', state)
         await fixture('composer/composer', 'sessionReference')
       } else if (selection === 'titles') {

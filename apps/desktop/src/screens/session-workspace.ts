@@ -5,6 +5,7 @@ import {
   panes,
   placeInLayout,
   replacePane,
+  withoutPane,
   withoutTab,
   type Layout,
   type Pane,
@@ -65,7 +66,7 @@ export class SessionWorkspace {
         if (!group || group.tabs.current !== draftTab || this.groups().some((p) => p.tabs.ids.includes(id))) return
         const tabs = followSelection(group.tabs, id)
         controller.showPane(id)
-        this.view.publish({ layout: replacePane(layout, group.key, { key: group.key, tabs })!, focused })
+        this.view.publish({ layout: replacePane(layout, { key: group.key, tabs }), focused })
       },
       begin: () => {
         const token = ++this.navigation
@@ -85,7 +86,7 @@ export class SessionWorkspace {
         const { layout } = this.view.read()
         const tabs =
           dashboard || id === pane.tabs.current ? pane.tabs : followSelection({ ...pane.tabs, besideNext }, id)
-        this.view.publish({ layout: replacePane(layout, pane.key, { key: pane.key, tabs })!, focused: pane.key })
+        this.view.publish({ layout: replacePane(layout, { key: pane.key, tabs }), focused: pane.key })
         this.prune()
       },
       leaving: (id) => {
@@ -97,10 +98,10 @@ export class SessionWorkspace {
         const otherDraft = panes(layout).some((p) => p !== pane && p.tabs.ids.includes(draftTab))
         const next = otherDraft
           ? withoutTab(layout, pane, id)
-          : replacePane(layout, pane.key, {
+          : replacePane(layout, {
               ...pane,
               tabs: pruneSessionTabs(followSelection(pane.tabs, draftTab), (tab) => tab !== id)
-            })!
+            })
         this.apply(next, panes(next).find((p) => p.key === focused)?.key ?? panes(next)[0]!.key)
         if (pane.key === focused && this.active().read().selected)
           void this.active().requestPaneFocus(this.active().read().selected)
@@ -115,7 +116,7 @@ export class SessionWorkspace {
     let next = layout
     for (const pane of panes(layout)) {
       const tabs = pruneSessionTabs(pane.tabs, (id) => frame.sessionIds.includes(id))
-      if (tabs !== pane.tabs) next = replacePane(next, pane.key, { ...pane, tabs })!
+      if (tabs !== pane.tabs) next = replacePane(next, { ...pane, tabs })
     }
     if (layout !== next) this.view.publish({ layout: next, focused })
   }
@@ -208,18 +209,17 @@ export class SessionWorkspace {
     const { layout, focused } = this.view.read()
     if (drop.direction && !this.root.source.createPane) return
     if (fromSidebar && !this.root.frame.read().sessionIds.includes(id)) return
-    const newKey = String(++this.serial)
-    const next = placeInLayout(layout, id, drop, newKey, fromSidebar)
+    const next = placeInLayout(layout, id, drop, String(++this.serial), fromSidebar)
     if (next === layout) return
     const reorder =
       !fromSidebar && !drop.direction && panes(layout).some((p) => p.key === drop.pane && p.tabs.ids.includes(id))
-    void this.commit(next, reorder ? focused : drop.direction ? newKey : drop.pane)
+    void this.commit(next, reorder ? focused : panes(next).find((p) => p.tabs.ids.includes(id))!.key)
   }
 
   closePane = (key: string) => {
-    const { layout, focused } = this.view.read()
-    const next = replacePane(layout, key)
-    if (next) void this.commit(next, focused === key ? panes(next)[0]!.key : focused)
+    const { layout } = this.view.read()
+    const next = withoutPane(layout, key)
+    if (next !== layout) void this.commit(next, panes(next)[0]!.key)
   }
 
   tabs(group: Group) {

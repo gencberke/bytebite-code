@@ -157,21 +157,19 @@ export async function multiSession(app) {
   await drag(app, `${tab(c)} button`, conversation, 0.02, 0.99, 'bottom', true)
   await assertDraft(c)
   await assertDraft(a)
-  await drag(app, row(b), conversation, 0.5, 0.09, 'top')
+  // Two panes are the limit: a third Session takes the whole pane it is dropped on, as a tab.
+  await drag(app, row(b), conversation, 0.5, 0.09, 'pane')
   await browser.$(draft(b)).waitForDisplayed()
+  assert.equal((await browser.$$('[data-session-pane]')).length, 2, 'a third Session opens no third pane')
+  await browser.$(`${pane(b)} ${tab(a)}`).waitForExist()
   await browser.$(draft(b)).setValue(drafts[b])
   await ready(app)
-  const [left, upper, lower] = await browser.execute(
-    (selectors) =>
-      selectors.map((selector) => {
-        const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect()
-        return { x, y, width, height }
-      }),
-    [pane(c), pane(b), pane(a)]
-  )
-  assert.ok(left.x + left.width <= upper.x + 1 && upper.y + upper.height <= lower.y + 1, 'nested split geometry')
-  for (const id of [a, b, c]) await assertDraft(id)
-  await app.appearance('nested-drafts')
+  await assertDraft(c)
+  await assertDraft(b)
+  await app.appearance('third-session')
+  await browser.$(`${tab(a)} button`).click()
+  await browser.$(draft(a)).waitForDisplayed()
+  await assertDraft(a)
   await browser.$(pane(c)).$('button*=Show full message').click()
   await browser.$(pane(c)).$('button*=Show less').waitForDisplayed()
   const panel = (id) => `${pane(id)} [data-slot="panel-open-page"]`
@@ -180,7 +178,6 @@ export async function multiSession(app) {
     await browser.$(panel(id)).waitForDisplayed()
   }
   assert.ok(await browser.$(panel(c)).isDisplayed())
-  assert.equal(await browser.$(panel(b)).isExisting(), false)
   for (const [id, tool] of [
     [c, 'Changes'],
     [a, 'Files']
@@ -191,8 +188,23 @@ export async function multiSession(app) {
       .click()
     await browser.$(`${pane(id)} [data-panel-tab="${tool.toLowerCase()}"][aria-current]`).waitForDisplayed()
   }
-  await assertDraft(b)
-  await app.appearance('nested-panels')
+  for (const id of [c, a]) {
+    const { conversation, side, send } = await browser.execute((selector) => {
+      const pane = document.querySelector(selector)
+      const box = (part) => {
+        const { left, right, width } = pane.querySelector(part).getBoundingClientRect()
+        return { left, right, width }
+      }
+      return {
+        conversation: box('[data-slot="session-conversation"]'),
+        side: box('[data-slot="side-panel"]'),
+        send: box('button[aria-label="Send"]')
+      }
+    }, pane(id))
+    assert.ok(conversation.width >= 199 && conversation.right <= side.left + 1, 'tools narrow the conversation')
+    assert.ok(send.width > 0 && send.right <= side.left, 'Send stays beside the tools')
+  }
+  await app.appearance('two-panels')
   const toggleChanges = () =>
     browser.execute(() => {
       const mac = /Mac/.test(navigator.platform)
@@ -234,7 +246,7 @@ export async function multiSession(app) {
 
   await drag(app, `${tab(b)} button`, tab(c), 0.9, 0.5)
   await browser.$(`${pane(b)} ${tab(c)}`).waitForExist()
-  assert.equal((await browser.$$('[data-session-pane]')).length, 2, 'the empty group collapses')
+  assert.equal((await browser.$$('[data-session-pane]')).length, 2, 'a pane with another tab stays')
   assert.equal((await browser.$$(tab(b))).length, 1, 'the moved tab is unique')
   await assertDraft(b)
   await assertDraft(a)
@@ -331,7 +343,7 @@ export async function multiSession(app) {
   await app.appearance('moved-left')
   assert.equal((await starts(app)).length, baseline.length + 1)
   app.result.assertions.push(
-    'Projects and Activity previews, sidebar peek, Escape, nested panes, drafts, panels and a cross-pane tab move.',
+    'Projects and Activity previews, sidebar peek, Escape, two panes, drafts, panels and a cross-pane tab move.',
     'A clickable reference reached the intended thread in one explicit Turn. DOM events do not prove physical dragging.'
   )
 }

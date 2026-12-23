@@ -13,7 +13,7 @@ record describe runs up to 2026-11-20; later results are in each issue's result
 (D-49).
 
 The focused `--ui-parity --case multi-session` uses a scripted Codex peer and
-isolated storage for sidebar previews, drag destinations, nested Session panes,
+isolated storage for sidebar previews, drag destinations, two Session panes,
 independent tools, drafts and sending one reference. `--case multi-session-fixtures`
 captures the provisional targets. Pair with `--case history-selection` for
 the tab strip, Escape, history and text selection. The measured DOM pointer
