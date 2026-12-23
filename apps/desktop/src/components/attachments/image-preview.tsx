@@ -47,13 +47,23 @@ export function ImageDialog({
         }}
         onPointerMove={(event) => {
           if (!event.buttons)
-            revealInfo(event.clientY < 64 || !!(event.target as Element).closest('[data-slot="dialog-header"]'))
+            revealInfo(
+              event.clientY < 64 ||
+                (event.target instanceof Element && !!event.target.closest('[data-slot="dialog-header"]'))
+            )
         }}
-        onPointerLeave={() => setShowInfo(false)}
+        onPointerLeave={() => {
+          window.clearTimeout(idle.current)
+          setShowInfo(false)
+        }}
         onKeyDown={(event) => {
           event.stopPropagation()
-          if (event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return
-          if (event.key === 'Tab') revealInfo()
+          if (event.metaKey || event.altKey || event.ctrlKey) return
+          if (event.key === 'Tab') {
+            revealInfo()
+            return
+          }
+          if (event.shiftKey) return
           if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
             event.preventDefault()
             revealInfo()
@@ -208,7 +218,10 @@ export function ZoomableImage({
           alt={alt}
           draggable={false}
           className="block h-auto max-h-[calc(100dvh-6rem)] w-full object-contain"
-          onLoad={({ currentTarget }) => setAspect(currentTarget.naturalWidth / currentTarget.naturalHeight)}
+          onLoad={({ currentTarget }) => {
+            if (currentTarget.naturalWidth > 0 && currentTarget.naturalHeight > 0)
+              setAspect(currentTarget.naturalWidth / currentTarget.naturalHeight)
+          }}
           style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
         />
       </button>
