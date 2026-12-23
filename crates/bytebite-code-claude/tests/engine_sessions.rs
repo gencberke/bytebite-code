@@ -271,12 +271,18 @@ async fn claude_reuses_its_runtime_and_acknowledges_each_changed_setting() {
         assert_eq!(turn.status, TurnStatus::Completed, "{:?}", turn.error);
     }
     let invocations = fs::read_to_string(fixture.control.join("invocations")).unwrap();
+    let mut launches = invocations
+        .lines()
+        .filter(|line| line.contains("--session-id") || line.contains("--resume"));
+    let launch = launches.next().unwrap();
+    assert!(launches.next().is_none());
+    // A persistent shell cwd would leak into the next prompt's system/init.
+    let mut args = launch.split_whitespace();
+    args.find(|arg| *arg == "--settings").unwrap();
+    let settings: serde_json::Value = serde_json::from_str(args.next().unwrap()).unwrap();
     assert_eq!(
-        invocations
-            .lines()
-            .filter(|line| line.contains("--session-id") || line.contains("--resume"))
-            .count(),
-        1
+        settings["env"]["CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR"],
+        "1"
     );
     engine.shutdown().await;
 }

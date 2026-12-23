@@ -758,7 +758,8 @@ impl Provider for ClaudeProvider {
             // Claude Code ends a tool call on an HTTP server after 60 s by
             // default; a waiting call on the app's tools is held up to
             // `agent_call_seconds` (verified live: a 90 s call returned).
-            r#"{"env":{"CLAUDE_CODE_ENABLE_TODO_TOOLS":"1","MCP_TOOL_TIMEOUT":"300000"}}"#,
+            // Keep a shell cd from changing the next prompt's system/init cwd.
+            r#"{"env":{"CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR":"1","CLAUDE_CODE_ENABLE_TODO_TOOLS":"1","MCP_TOOL_TIMEOUT":"300000"}}"#,
             "--model",
             &request.model_selection.model,
             "--effort",

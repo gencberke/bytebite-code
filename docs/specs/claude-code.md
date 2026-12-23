@@ -45,6 +45,10 @@ non-interactive mode with newline-delimited JSON on stdin and stdout:
   adapter scrubs it from everything Claude Code prints, and control replies
   are never logged whole. In Plan mode Claude Code asks for the endpoint's
   tools despite the rule, and the adapter allows exactly those itself;
+- `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1` in the launch's `--settings`
+  environment. Claude returns to the workspace after each main-session Bash
+  or PowerShell command so a `cd` cannot change the next prompt's `system/init`
+  directory. Use `cd subdir && command` within one call when needed;
 - `--settings` setting `MCP_TOOL_TIMEOUT` to 300 s (with
   `CLAUDE_CODE_ENABLE_TODO_TOOLS`), since Claude Code ends a call to an HTTP
   server after 60 s by default and the endpoint holds a waiting call
