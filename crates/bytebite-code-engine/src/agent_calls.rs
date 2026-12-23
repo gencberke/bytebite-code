@@ -19,7 +19,7 @@ use bytebite_code_contracts::agent_calls::{
     AgentCaller, AgentCapabilities, AgentDelegationLimits, AgentErrorCode, AgentMessage,
     AgentMessageRole, AgentModel, AgentProvider, AgentReply, AgentRequest, AgentRequestKind,
     AgentSessionRead, AgentSessionStatus, AgentStop, AgentStopResult, AgentTurn, AgentWait,
-    ReadSessionCall, StopSessionCall, WaitCall,
+    CapabilitiesCall, ReadSessionCall, StopSessionCall, WaitCall,
 };
 use bytebite_code_contracts::{
     Command, EngineUpdate, EntityUpdate, InteractionMode, PermissionLevel, ProviderCheck, Turn,
@@ -255,9 +255,9 @@ impl Engine {
     ) -> Result<Option<AgentReply>, AgentCallFailure> {
         match call {
             None => Ok(None),
-            Some(AgentCall::Capabilities) => {
+            Some(AgentCall::Capabilities(call)) => {
                 let delegation = self.delegation_limits(state, scope)?;
-                capabilities(state, scope, delegation)
+                capabilities(state, scope, delegation, call)
                     .map(|reply| Some(AgentReply::Capabilities(reply)))
             }
             Some(AgentCall::UpdateProgress(call)) => {
@@ -1123,6 +1123,7 @@ fn capabilities(
     state: &State,
     scope: &CallerScope,
     delegation: AgentDelegationLimits,
+    call: CapabilitiesCall,
 ) -> Result<AgentCapabilities, AgentCallFailure> {
     let session = &state
         .sessions
@@ -1134,7 +1135,35 @@ fn capabilities(
     let latest = session.turns.last();
     let selection = latest.map(|turn| &turn.model_selection);
     let modes = latest.and_then(|turn| turn.work_modes.as_ref());
-    Ok(AgentCapabilities {
+    let offset = call.model_offset.unwrap_or_default();
+    if call.model_offset.is_some() && call.provider_instance.is_none() {
+        return Err(invalid("Specify provider_instance with model_offset."));
+    }
+    let mut providers = Vec::new();
+    for check in state.provider_checks.values() {
+        if call
+            .provider_instance
+            .as_ref()
+            .is_some_and(|id| id != &check.provider_instance)
+        {
+            continue;
+        }
+        let current = selection
+            .filter(|_| check.provider_instance == scope.provider_instance)
+            .map(|s| s.model.as_str());
+        providers.push(provider(
+            check,
+            current,
+            offset,
+            call.provider_instance.is_some(),
+        ));
+    }
+    if call.provider_instance.is_some() && providers.is_empty() {
+        return Err(invalid(
+            "Unknown provider_instance. Call capabilities without arguments.",
+        ));
+    }
+    let mut reply = AgentCapabilities {
         caller: AgentCaller {
             session_id: session.id.clone(),
             provider_instance: scope.provider_instance.clone(),
@@ -1144,13 +1173,41 @@ fn capabilities(
             runtime_mode: modes.map(|modes| modes.runtime_mode.clone()),
             interaction_mode: modes.map(|modes| modes.interaction_mode),
         },
-        providers: state.provider_checks.values().map(provider).collect(),
+        providers,
         wait_max_seconds: call_seconds(state, scope),
         delegation,
-    })
+    };
+    // Very long catalog labels or multiple profiles can exceed even a short page.
+    // Preserve provider discovery and never return a cursor that cannot advance.
+    while encoded_size(&reply) > AGENT_RESULT_BYTES {
+        let Some(page) = reply
+            .providers
+            .iter_mut()
+            .filter(|p| !p.models.is_empty())
+            .max_by_key(|p| p.models.len())
+        else {
+            return Err(invalid(
+                "Provider metadata exceeds the reply limit. Specify one provider_instance.",
+            ));
+        };
+        page.models.pop();
+        if page.models.is_empty() && call.provider_instance.is_some() {
+            return Err(invalid(
+                "This model exceeds the reply limit. Advance model_offset by one.",
+            ));
+        }
+        page.omitted_models += 1;
+        page.next_model_offset = Some(offset + page.models.len());
+    }
+    Ok(reply)
 }
 
-fn provider(check: &ProviderCheck) -> AgentProvider {
+fn provider(
+    check: &ProviderCheck,
+    current: Option<&str>,
+    offset: usize,
+    detailed: bool,
+) -> AgentProvider {
     let models = check
         .availability
         .as_ref()
@@ -1159,16 +1216,34 @@ fn provider(check: &ProviderCheck) -> AgentProvider {
             .last_successful_catalog
             .as_ref()
             .map(|catalog| &catalog.models));
+    let available = check.availability.is_some() && check.error.is_none() && !check.checking;
+    let models = models.map(Vec::as_slice).unwrap_or_default();
+    let active = |model: &&bytebite_code_contracts::ModelInfo| Some(model.id.as_str()) == current;
     let listed: Vec<_> = models
-        .into_iter()
-        .flatten()
+        .iter()
+        .filter(active)
+        .chain(models.iter().filter(|m| !active(m) && m.is_default))
+        .chain(models.iter().filter(|m| !active(m) && !m.is_default))
+        .skip(offset)
         .take(AGENT_LISTED_MODELS)
-        .map(|model| AgentModel {
-            id: model.id.clone(),
-            label: model.label.clone(),
+        .map(|model| {
+            let efforts = if detailed && available {
+                model.efforts.clone()
+            } else {
+                vec![]
+            };
+            AgentModel {
+                id: model.id.clone(),
+                label: model.label.clone(),
+                default_effort: efforts
+                    .contains(&model.default_effort)
+                    .then(|| model.default_effort.clone()),
+                efforts,
+            }
         })
         .collect();
-    let available = check.availability.is_some() && check.error.is_none() && !check.checking;
+    let next = offset + listed.len();
+    let omitted_models = models.len().saturating_sub(next);
     AgentProvider {
         provider_instance: check.provider_instance.clone(),
         provider: check.provider.clone(),
@@ -1182,7 +1257,8 @@ fn provider(check: &ProviderCheck) -> AgentProvider {
                 }
             })
         }),
-        omitted_models: models.map_or(0, |models| models.len().saturating_sub(listed.len())),
+        omitted_models,
+        next_model_offset: (omitted_models > 0).then_some(next),
         models: listed,
         runtime_modes: check
             .work_mode_catalog

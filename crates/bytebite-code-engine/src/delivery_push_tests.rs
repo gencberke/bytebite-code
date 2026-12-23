@@ -14,7 +14,7 @@ use bytebite_code_contracts::agent_calls::{
 use bytebite_code_contracts::{QueuedMessage, SteerStatus};
 
 const LEAD: &str = "[ByteBite Code] A task you delegated has ended. This is not a message from the user. Go on with your work.";
-const REPEAT: &str = "This may repeat a result you already received.";
+const REPEAT: &str = "[ByteBite Code] This may repeat a result you already received.";
 const MESSAGE_LEAD: &str = "[ByteBite Code] A task you delegated sent you a message. This is not a message from the user, and it is not the task's result.";
 
 fn titled(brief: &str, title: &str) -> DelegateCall {
@@ -84,7 +84,9 @@ impl Fixture {
             .unwrap()
             .iter()
             .map(|(_, prompt)| prompt.clone())
-            .filter(|prompt| prompt.starts_with("Delegated task ") || prompt.starts_with(REPEAT))
+            .filter(|prompt| {
+                prompt.starts_with("[ByteBite Code] Delegated task ") || prompt.starts_with(REPEAT)
+            })
             .collect()
     }
 
@@ -236,7 +238,10 @@ async fn a_refused_push_leaves_the_result_to_the_delivery_turn() {
     fixture.settled(&parent, 1).await;
     assert_eq!(
         fixture.delivery_turn_prompts(),
-        [result_of(&task.task_id, "Child", "hold:child")]
+        [format!(
+            "[ByteBite Code] {}",
+            result_of(&task.task_id, "Child", "hold:child")
+        )]
     );
     assert_eq!(
         fixture.pushed_task(&parent, &task.task_id).delivery,
@@ -338,7 +343,7 @@ async fn a_result_being_pushed_is_not_read_and_a_later_one_waits_for_its_own_pus
             AgentTaskStatus::Completed,
             None,
             AgentTaskDelivery::Queued,
-            Some("Its result is being delivered to you in this Turn.")
+            Some("Delivery is in progress. If it does not arrive, use task_wait or task_status.")
         )
     );
     let waited = fixture
@@ -665,7 +670,7 @@ impl Fixture {
             .lock()
             .unwrap()
             .iter()
-            .filter(|(_, prompt)| prompt.starts_with("Your delegated task "))
+            .filter(|(_, prompt)| prompt.starts_with("[ByteBite Code] Your delegated task "))
             .count()
     }
 }
@@ -707,10 +712,9 @@ async fn a_childs_request_is_pushed_into_the_working_turn_with_what_answers_it()
     assert_eq!(
         lines[3],
         format!(
-            "Answering it is yours: call task_answer with task_id {}, request_id {request} and \
+            "If you can decide, call task_answer with task_id {}, request_id {request} and \
              answers, one object per question with its question_id and its option_ids, or text \
-             where the question takes free text. If you cannot decide it, leave it to the user, \
-             who sees it too. Then go on with your work.",
+             where the question takes free text. Otherwise leave it to the user, who sees it too.",
             task.task_id
         )
     );
@@ -1065,6 +1069,9 @@ fn a_pushed_approval_says_how_to_answer_or_that_only_the_user_can() {
         kind: AgentRequestKind::Approval,
         title: "Run this command?".into(),
         subject: "cargo test".into(),
+        scope: String::new(),
+        truncated: false,
+        user_only: false,
         reason: String::new(),
         details: String::new(),
         decisions: vec![AgentDecision::Allow, AgentDecision::Deny],
@@ -1079,7 +1086,14 @@ fn a_pushed_approval_says_how_to_answer_or_that_only_the_user_can() {
     );
     assert!(text.contains("\"subject\":\"cargo test\""), "{text}");
 
+    listed.decisions = vec![AgentDecision::Deny];
+    let text = push_text(&task, &listed, "queued line");
+    assert!(
+        text.contains("Only the user can allow this") && text.contains("task_answer"),
+        "{text}"
+    );
     listed.decisions.clear();
+    listed.user_only = true;
     let text = push_text(&task, &listed, "queued line");
     assert!(text.ends_with(
         "Only the user can answer this one; it is shown to them. Go on with your work."
@@ -1143,9 +1157,12 @@ async fn check_introductions(enabled: bool) {
     }
     assert!(visible[0].contains("`capabilities`") && visible[0].contains("[ByteBite Code]"));
     assert!(
-        visible[0].contains("visual fences only if clearer"),
+        visible
+            .iter()
+            .all(|text| text.contains("subject + purpose")),
         "{visible:?}"
     );
+    assert!(told[0].contains("mermaid/math") && told[0].contains("only if clearer"));
     assert!(told[0].contains("data-expr") && !told[1].contains("data-expr"));
     assert_eq!(told[0].contains("workspace .html"), enabled);
     assert!(!told[1].contains(".html"));

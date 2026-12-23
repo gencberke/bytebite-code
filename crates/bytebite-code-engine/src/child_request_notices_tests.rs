@@ -138,8 +138,7 @@ async fn a_parents_agent_is_told_once_and_its_answer_continues_the_child() {
     assert_eq!(
         notice.text,
         format!(
-            "Your delegated task Crate check asks: Which crate should I test? Read it with \
-             task_status (task_id {}) and answer it with task_answer (request_id {request}).",
+            "[ByteBite Code] Your delegated task Crate check asks: Which crate should I test? Read task_status (task_id {}) before deciding. Leave incomplete or user-only decisions to the user.",
             task.task_id
         )
     );

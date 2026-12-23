@@ -103,6 +103,14 @@ impl Engine {
         if !unanswered(&request) {
             return Err(already_answered());
         }
+        // Recheck the same disclosure limit even for a direct call by ID.
+        if call.decision != Some(AgentDecision::Deny) && listed_request(&request, true).truncated {
+            return Err(AgentCallError::new(
+                AgentErrorCode::PermissionEscalationDenied,
+                "The full Request exceeds the agent limit. Leave it to the user.",
+            )
+            .into());
+        }
         let mut receipt = command_receipt(&child);
         let mut changes = vec![];
         let (effect, answer) = match (&request.question, call.decision, &call.answers) {
@@ -326,7 +334,6 @@ pub(super) fn open_requests(
         .get(&scope.session_id)
         .and_then(|session| session.detail.turns.last())
         .and_then(|turn| turn.work_modes.as_ref());
-    let allow = may_allow(state, scope, caller_modes);
     let mut listed = vec![];
     for request in session
         .detail
@@ -334,7 +341,13 @@ pub(super) fn open_requests(
         .iter()
         .filter(|request| unanswered(request) && !shown.contains(&request.id))
     {
-        let entry = listed_request(request, allow);
+        let entry = listed_for(
+            state,
+            child,
+            &scope.provider_instance,
+            caller_modes,
+            request,
+        );
         let size = encoded_size(&entry) + 1;
         if size > room {
             break;
@@ -350,16 +363,24 @@ pub(super) fn open_requests(
 /// notice carries, so the agent can answer without reading it first.
 pub(super) fn listed_for(
     state: &State,
+    child: &str,
     provider_instance: &str,
     modes: Option<&WorkModes>,
     request: &ApprovalRequest,
 ) -> AgentTaskRequest {
-    let allow = caller_level(state, provider_instance, modes) == Some(PermissionLevel::FullAccess);
-    listed_request(request, allow)
+    let caller = caller_level(state, provider_instance, modes);
+    let mut entry = listed_request(request, caller == Some(PermissionLevel::FullAccess));
+    if super::agent_tasks::child_is_wider(state, child, caller) {
+        entry.decisions.clear();
+        entry.user_only = true;
+    }
+    entry
 }
 
 fn listed_request(request: &ApprovalRequest, allow: bool) -> AgentTaskRequest {
-    let label = |text: &str| cut(text, LABEL_CHARACTERS, LABEL_BYTES).0;
+    // Leave room for the task and wait envelopes, including title and activity.
+    // This limit is per Request, independent of earlier tasks in the same reply.
+    const REQUEST_BYTES: usize = 12 * 1024;
     let offers = |kind| {
         request
             .options
@@ -375,41 +396,91 @@ fn listed_request(request: &ApprovalRequest, allow: bool) -> AgentTaskRequest {
             decisions.push(AgentDecision::Deny);
         }
     }
-    AgentTaskRequest {
+    let mut entry = AgentTaskRequest {
         request_id: request.id.clone(),
         kind: if request.question.is_some() {
             AgentRequestKind::Question
         } else {
             AgentRequestKind::Approval
         },
-        title: label(&request.title),
-        subject: label(&request.subject),
-        reason: label(&request.reason),
-        details: label(&request.details),
+        title: request.title.clone(),
+        subject: request.subject.clone(),
+        reason: request.reason.clone(),
+        details: request.details.clone(),
+        scope: request.scope.clone(),
+        truncated: false,
+        user_only: false,
         decisions,
-        questions: request
+        questions: vec![],
+    };
+    // Avoid copying an arbitrarily large option list just to discard it.
+    if request.question.as_ref().is_some_and(|question| {
+        serde_json::to_writer(&mut [0u8; REQUEST_BYTES][..], question).is_err()
+    }) {
+        entry.truncated = true;
+    } else {
+        entry.questions = request
             .question
             .iter()
             .flat_map(|question| &question.questions)
             .map(|question| AgentQuestion {
                 question_id: question.id.clone(),
-                header: question.header.as_deref().map(label),
-                prompt: label(&question.prompt),
+                header: question.header.clone(),
+                prompt: question.prompt.clone(),
                 options: question
                     .options
                     .iter()
                     .map(|option| AgentQuestionOption {
                         option_id: option.id.clone(),
-                        label: label(&option.label),
-                        description: option.description.as_deref().map(label),
+                        label: option.label.clone(),
+                        description: option.description.clone(),
                     })
                     .collect(),
                 multi_select: question.multi_select,
                 allow_free_text: question.allow_free_text,
                 optional: question.optional,
             })
-            .collect(),
+            .collect();
+        entry.truncated = encoded_size(&entry) > REQUEST_BYTES;
     }
+    if entry.truncated {
+        entry.title = cut(&entry.title, LABEL_CHARACTERS, LABEL_BYTES).0;
+        entry.subject = cut(&entry.subject, LABEL_CHARACTERS, LABEL_BYTES).0;
+        entry.reason.clear();
+        entry.details.clear();
+        entry.scope.clear();
+        entry.questions.clear();
+        entry
+            .decisions
+            .retain(|decision| *decision == AgentDecision::Deny);
+    }
+    entry.user_only = entry.questions.is_empty() && entry.decisions.is_empty();
+    entry
+}
+
+/// A single hint for status, waiting delegation and task waits.
+pub(super) fn request_hint<'a>(
+    requests: impl Iterator<Item = &'a AgentTaskRequest>,
+) -> Option<&'static str> {
+    let mut hint = None;
+    for request in requests {
+        if !request.user_only
+            && (!request.questions.is_empty() || request.decisions.contains(&AgentDecision::Allow))
+        {
+            return Some(
+                "Use task_answer only for complete Requests you can decide. Leave the rest to the user. Then use task_wait.",
+            );
+        }
+        if request.decisions.contains(&AgentDecision::Deny) {
+            hint = Some(
+                "Only the user can allow this. Leave it to them unless you need to deny it with task_answer.",
+            );
+        } else if hint.is_none() {
+            hint =
+                Some("Leave these Requests to the user. Use task_wait when you need the result.");
+        }
+    }
+    hint
 }
 
 /// Pending, and no answer chosen or submitting yet.

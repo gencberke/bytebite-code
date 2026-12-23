@@ -928,6 +928,33 @@ async fn every_refusal_is_a_tool_error_with_its_code() {
 }
 
 #[tokio::test]
+async fn capabilities_accepts_a_catalog_page_and_rejects_invalid_offsets() {
+    let running = start(Handler::default());
+    let (_, _, reply) = running
+        .rpc(
+            FIRST,
+            tool_call(
+                1,
+                "capabilities",
+                json!({"provider_instance":"second","model_offset":8}),
+            ),
+        )
+        .await;
+    assert_eq!(reply.unwrap()["result"].get("isError"), None);
+    let (_, _, reply) = running
+        .rpc(
+            FIRST,
+            tool_call(2, "capabilities", json!({"model_offset":-1})),
+        )
+        .await;
+    assert_eq!(reply.unwrap()["result"]["isError"], true);
+    let calls = running.handler.calls.lock().unwrap();
+    assert!(
+        matches!(calls.as_slice(), [AgentCall::Capabilities(query)] if query.provider_instance.as_deref()==Some("second") && query.model_offset==Some(8))
+    );
+}
+
+#[tokio::test]
 async fn tool_arguments_reach_the_handler_and_unfit_ones_are_refused_before_it() {
     let running = start(Handler::default());
     let (_, _, reply) = running

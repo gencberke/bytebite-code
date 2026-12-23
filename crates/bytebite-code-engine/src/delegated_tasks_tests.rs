@@ -53,7 +53,7 @@ impl Fixture {
             .unwrap()
             .iter()
             .map(|(_, prompt)| prompt.clone())
-            .filter(|prompt| prompt.starts_with("Delegated task "))
+            .filter(|prompt| prompt.starts_with("[ByteBite Code] Delegated task "))
             .collect()
     }
 
@@ -171,7 +171,7 @@ async fn one_delivery_per_task_across_a_restart_after_it_queues_and_after_it_sta
     assert_eq!(
         fixture.delivery_prompts(),
         [format!(
-            "Delegated task {} (Child) [completed]:\nreply to hold:child",
+            "[ByteBite Code] Delegated task {} (Child) [completed]:\nreply to hold:child",
             task.task_id
         )]
     );
@@ -244,7 +244,7 @@ async fn quit_then_relaunch_queues_one_held_delivery() {
     assert_eq!(prompts.len(), 1);
     assert!(
         prompts[0].starts_with(&format!(
-            "Delegated task {} (Child) [interrupted]:\n{failure}",
+            "[ByteBite Code] Delegated task {} (Child) [interrupted]:\n{failure}",
             task.task_id
         )),
         "{prompts:?}"
@@ -298,7 +298,10 @@ async fn three_children_settling_while_the_parent_works_ride_in_one_entry() {
         })
         .collect::<Vec<_>>()
         .join("\n\n");
-    assert_eq!(fixture.delivery_prompts(), [expected]);
+    assert_eq!(
+        fixture.delivery_prompts(),
+        [format!("[ByteBite Code] {expected}")]
+    );
     for task in &tasks {
         assert_eq!(
             fixture.task(&parent, &task.task_id).delivery,
@@ -352,7 +355,7 @@ async fn a_child_whose_own_child_still_runs_stays_running() {
         .until_delivery(&parent, &child.task_id, DeliveryState::Queued)
         .await;
     let grandchild_prompt = format!(
-        "Delegated task {} (Grandchild) [completed]:\nreply to hold:grandchild",
+        "[ByteBite Code] Delegated task {} (Grandchild) [completed]:\nreply to hold:grandchild",
         grandchild.task_id
     );
     let settled = fixture.task(&parent, &child.task_id);
@@ -724,7 +727,7 @@ async fn stop_session_on_ones_own_child_is_the_users_stop_and_delivers_its_resul
     assert_eq!(prompts.len(), 1);
     assert!(
         prompts[0].starts_with(&format!(
-            "Delegated task {} (Child) [interrupted]",
+            "[ByteBite Code] Delegated task {} (Child) [interrupted]",
             child.task_id
         )),
         "{prompts:?}"
@@ -1371,7 +1374,7 @@ async fn a_child_cut_by_an_unexpected_restart_settles_interrupted_and_waits_held
     assert_eq!(prompts.len(), 1);
     assert!(
         prompts[0].starts_with(&format!(
-            "Delegated task {} (Child) [interrupted]",
+            "[ByteBite Code] Delegated task {} (Child) [interrupted]",
             task.task_id
         )),
         "{prompts:?}"
@@ -1700,7 +1703,7 @@ async fn an_unconfirmed_delivery_survives_failure_stop_and_reopen() {
         assert!(
             prompts[0]
                 .1
-                .starts_with(crate::delegated_tasks::POSSIBLE_REPEAT)
+                .starts_with("[ByteBite Code] This may repeat a result")
         );
         assert!(prompts[0].1.ends_with("reply to hold:child"));
         let generation = prompts[0].0;

@@ -73,7 +73,10 @@ impl Fixture {
     }
 
     pub(super) async fn capabilities(&self, token: &str) -> AgentCapabilities {
-        match self.call(token, AgentCall::Capabilities).await {
+        match self
+            .call(token, AgentCall::Capabilities(Default::default()))
+            .await
+        {
             Ok(Some(AgentReply::Capabilities(reply))) => reply,
             other => panic!("unexpected answer {other:?}"),
         }

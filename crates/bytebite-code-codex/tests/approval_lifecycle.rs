@@ -1542,6 +1542,7 @@ async fn codex_task_completion_queues_once_after_stop_and_survives_relaunch_in_f
     assert_eq!(prompts.len(), 3);
     assert_eq!(prompts[1]["value"][0]["text"], "older queued user work");
     let input = prompts[2]["value"][0]["text"].as_str().unwrap();
+    assert!(input.starts_with("[ByteBite Code] "));
     let output = h
         .engine
         .read_background_task_output(&session_id, &task.id)

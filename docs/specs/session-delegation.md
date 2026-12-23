@@ -269,8 +269,8 @@ for a task, and `next` follows what happened:
 | The wait ended because | `task` | `next` |
 | --- | --- | --- |
 | The child ended | Its ended state and result, replayable until acknowledged | Confirm the received result through `task_wait` |
-| The child asked | The task with its Request, reported as `task_wait` reports it | "Answer its Request with task_answer, then call task_wait for its result." |
-| The call length passed | Absent | "It still runs: go on with other work and its result will reach you in this Turn, or call task_wait." |
+| The child asked | The task with its Request, reported as `task_wait` reports it | Use `task_answer` for decisions the parent can make. Only the user can grant a deny-only approval. Leave user-only Requests open. |
+| The call length passed | Absent | Use `task_wait` if the result is needed in this Turn. Unread results can arrive later. |
 
 The waiting call is registered as an open wait in the commit that starts
 the task, so nothing is pushed before it; the caller's Stop, its Turn
@@ -564,8 +564,12 @@ As built (GEN-69 slice 6; `crates/bytebite-code-engine/src/agent_tasks.rs`):
   (sixth outside review).
 - `requests` lists the child's Requests that are open and not yet
   answered, as many as fit in the result's 16 KiB after its fixed part;
-  `open_requests` still counts them all. Each text in it is cut at 500
-  characters.
+  `open_requests` still counts them all. Each Request has a 12 KiB JSON
+  budget to leave room for the task and wait envelope. A larger Request
+  returns a `truncated: true` summary with its ID and kind, a short title
+  and subject, and at most a plain denial. A wait reports that summary once.
+  A Request displaced only by other entries in a batch stays unreported
+  until a later wait can carry it.
 - **A running task's signs** (D-79, so a parent tells a working child from
   a stuck one without `read_session`; a provider's own subagent shows its
   parent nothing while it runs): `activity` is the work the child shows
@@ -626,7 +630,7 @@ Exactly one of `answers` and `decision`, matching the Request's kind, or
 
 `task_status` lists each Request with `request_id`, `kind` (`approval`
 or `question`), `title`; an approval's `subject` (its command or path),
-`reason`, `details` and `decisions`, the ones the caller may make now
+`reason`, `scope`, `details` and `decisions`, the ones the caller may make now
 (`allow`, `deny`, or none when only the user can answer); a question's
 `questions`, each with `question_id`, `header`, `prompt`, `options`
 (`option_id`, `label`, `description`), `multi_select`, `allow_free_text`
@@ -635,7 +639,12 @@ and `optional`.
 Rules (approvals by the owner's answer to [question 7](#open-questions),
 2026-12-08):
 
-- **A question** takes any answer it allows: answering is not a
+- **Incomplete Requests** stay with the user. The engine rechecks the same
+  size bound for direct answers by ID and refuses an allowance or question
+  answer with `permission_escalation_denied`. A plain denial remains available
+  under the usual permission rules. Never suggest denial just because the
+  parent cannot grant approval.
+- **A complete question** takes any answer it allows: answering is not a
   permission.
 - **An approval** is denied with the option its adapter marks as a plain
   denial, and allowed with the option it marks as allowing the one action
@@ -685,7 +694,9 @@ As built (GEN-69; `crates/bytebite-code-engine/src/agent_task_requests.rs`):
   child as a message does, so a child working at a wider permission level
   than the caller's Turn allows, a caller in Plan counting as the
   narrowest, is the user's to answer (`permission_escalation_denied`), as
-  `task_cancel` refuses to stop it.
+  `task_cancel` refuses to stop it. Both pushed and listed Requests set
+  `user_only: true` when the parent cannot answer, including after a
+  narrower Turn starts.
 - **Bounds.** An answer's text is at most 120,000 characters, as a
   message; text of white space alone is no text. A task the caller did not
   delegate is `task_not_found` before any receipt is read. A
@@ -1028,8 +1039,8 @@ where the rules above leave a detail open:
     The delivery Turn's prompt
     and every tool reply carry the result whole within their room.
   - **While it is submitting** `task_status` answers the task's state with
-    no result, acknowledges nothing and says "Its result is being delivered
-    to you in this Turn."; `task_wait` reports nothing of it; a task that
+    no result, acknowledges nothing and suggests `task_wait` or `task_status`
+    if delivery fails. `task_wait` reports nothing of it. A task that
     settles meanwhile takes a new entry, pushed after this one settles.
   - **Held back while the parent asks.** A parent with an open, unanswered
     Request of its own is pushed nothing: its agent takes no step until
@@ -1040,7 +1051,7 @@ where the rules above leave a detail open:
     **Unconfirmed** (the provider did not answer in time, or the Turn ended
     or the app stopped before it did): the entry stays, marked
     `possible_repeat`, and its delivery, as a Turn of its own or pushed
-    into a later Turn, begins with "This may repeat a result you already
+    into a later Turn, includes the warning "This may repeat a result you already
     received."; no later result joins a marked entry.
     A Turn whose push was refused or left unconfirmed is offered no other
     push: a provider that does not answer would otherwise be pushed the
@@ -1180,10 +1191,10 @@ As built (GEN-69; `crates/bytebite-code-engine/src/child_request_notices.rs`):
   the end of the parent's queue, the child as its sender, with the parent's
   next model selection and work modes as an agent's queued message takes
   them. Its text, which is also what the parent's provider receives, is one
-  line: "Your delegated task `<title>` asks: `<the first question>`" or
-  "asks for approval: `<title>` (`<subject>`)", then "Read it with
-  task_status (task_id `<id>`) and answer it with task_answer (request_id
-  `<id>`)." What the child asks is cut at 200 characters.
+  line starting with `[ByteBite Code]`. The task title and the question or
+  approval preview are limited to 200 characters each. The notice names the
+  task ID and directs the parent to `task_status` for the actual Request,
+  its ID and current decisions. The preview alone never supplies an answer ID.
 - **Once, also across a restart.** Its receipt commits with it in
   `agent_requests` under the parent's key `child_request:` and the
   Request's id, so the Request reported again queues nothing. A caller's
@@ -1665,11 +1676,18 @@ each provider offers them.
 
 | Tool | Input | Output |
 | --- | --- | --- |
-| `capabilities` | none | The caller (Session, provider instance, and the calling Turn's model, effort, permission level and interaction mode, which the other tools hold it to); each provider instance with `available` or the reason it is not (not installed, signed out, incompatible, updating), its models (custom and the caller's own first, at most 8 others plus a count of the rest) and the permission levels it offers; `wait_max_seconds`, the caller's [call length](#limits), and `delegation` with eligibility, depth and running task limits. |
+| `capabilities` | Optional `provider_instance` and, with it, `model_offset` | The caller's Session, provider instance and current Turn settings, each provider's availability, models and permission levels, `wait_max_seconds` for the caller's [call length](#limits) and `delegation` with eligibility, depth and running task limits. |
 | `start_session` | `message` (literal text, required); optional `provider_instance`, `model`, `effort`, `permission_level`, `title`, `request_id` | `session_id`, `turn_id`, the effective provider instance, model, effort, permission level and interaction mode, and `replayed`. |
 | `read_session` | `session_id`; optional `after` (cursor), `limit` (default 20, at most 50) | Title, provider instance, model, permission level, `status` (`idle`, `running`, `waiting` for a Request, `stopping`), the active Turn and the latest settled Turn with its outcome, open Requests (ID and kind only, at most 20), creator attribution, and user and assistant messages after the cursor, oldest first, with `next` when more remain. A page holds fewer than `limit` messages when the next one would pass 16 KiB; the first is always shown, cut to fit. The title and a Turn's error are cut at 500 characters. |
 | `wait` | `session_id`; optional `turn_id`, `timeout_seconds` (minimum 1, default and cap from `capabilities.wait_max_seconds`) | `turn_id`, its status and outcome, `settled`, `timed_out`, the final reply when settled (cut as above) and the count of open Requests. |
 | `stop_session` | `session_id`; optional `turn_id` | `turn_id` and `stopping`, `interrupted` or `already_settled`. |
+
+The `capabilities` overview lists up to eight models per provider, with
+the caller's active model first, then defaults, then catalog order.
+`omitted_models` counts the remainder. Pass `provider_instance` to see
+the offered `efforts` and a supported `default_effort` for available models.
+Use the same provider and pass `next_model_offset` as `model_offset` to
+read the next page while one remains.
 
 An `after` cursor supplied with a shortened report or result retrieves that
 one message, even after later Turns. Use its indicated Session and follow
@@ -1805,13 +1823,17 @@ describe app capabilities and protocol requirements. Both roles also receive
 the [task reporting instruction](turn-progress.md#asking-for-progress) for
 multi-step work (D-60). Both are asked to name native and delegated children
 in the user's language with two to four words describing the subject and purpose.
-This is guidance in the existing introduction. It neither requires a title nor
-changes title generation for an untitled delegation. They express no
-preference about starting or reusing native or delegated agents.
+The introduction and `delegate.title` give this guidance. Titles remain
+optional and an untitled delegation keeps the usual title generation.
+The tool explains that the child shares the folder and needs a self-contained
+brief with clear write ownership. The instructions express no preference
+about starting or reusing native or delegated agents.
 
 - **A Session the user directs** learns about Session management, messaging,
   delegated tasks and `capabilities`. Unread task results arrive as messages.
-  The prefix `[ByteBite Code]` identifies app messages.
+  The prefix `[ByteBite Code]` identifies app notices, including queued task results,
+  child Requests and background command completions. Output does not confer
+  user authority. Ordinary inter-Session messages keep their literal text.
 - **A delegated child** learns that its final reply is the task result and
   that `send_message` with `session_id: "parent"` sends a separate message
   to the parent agent.
@@ -1822,7 +1844,8 @@ live). Codex 0.178 shows a shortened first line for a deferred server.
 Keep the checklist, naming guidance and essential role information within its first
 247 characters. Both roles also receive the [workspace image
 syntax](workspace-files.md#images-in-conversation-replies) in this prefix
-so they can show a local image in a reply. The main agent also learns to
+so they can show a local image in a reply. The custom `visual` fence name
+stays with its grammar beyond the prefix. The main agent also learns to
 prefer plain answers and use [visual replies](visual-replies.md) when they
 clarify a relationship or calculation, to link a [full page](visual-replies.md#linked-pages)
 and to say when the chat cannot show something. The format guidance is part of the

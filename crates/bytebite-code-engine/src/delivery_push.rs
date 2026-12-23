@@ -327,7 +327,7 @@ impl Engine {
         let Some(task) = running_of_child(&store.connection, child)? else {
             return Ok(None);
         };
-        let listed = listed_for(state, &summary.provider_instance, modes, request);
+        let listed = listed_for(state, child, &summary.provider_instance, modes, request);
         Ok(Some(Pushable::Request {
             entry_id: entry.id.clone(),
             text: child_request_notices::push_text(&task, &listed, &entry.text),

@@ -312,7 +312,14 @@ async fn request(
 /// The Session the endpoint would act for with this token, or `None` when it
 /// would answer `401`.
 async fn caller(engine: &Engine, token: &str) -> Option<String> {
-    match request(engine, token, client(), Some(AgentCall::Capabilities)).await {
+    match request(
+        engine,
+        token,
+        client(),
+        Some(AgentCall::Capabilities(Default::default())),
+    )
+    .await
+    {
         Ok(Some(AgentReply::Capabilities(capabilities))) => Some(capabilities.caller.session_id),
         Err(AgentCallFailure::InvalidCredential) => None,
         other => panic!("unexpected answer {other:?}"),
@@ -583,7 +590,7 @@ async fn a_credential_is_refused_on_a_connection_its_runtime_does_not_hold() {
     // The runtime's root process (this one) is accepted at the gate and answered.
     let own = endpoint.connect();
     assert!(matches!(
-        request(&engine, credential, own, Some(AgentCall::Capabilities)).await,
+        request(&engine, credential, own, Some(AgentCall::Capabilities(Default::default()))).await,
         Ok(Some(AgentReply::Capabilities(reply))) if reply.caller.session_id == session
     ));
 
@@ -626,7 +633,7 @@ async fn a_credential_revoked_after_the_gate_accepted_it_is_refused_by_the_answe
         .await
         .expect("accepted at the gate");
     engine.stop_agent_endpoint();
-    for call in [None, Some(AgentCall::Capabilities)] {
+    for call in [None, Some(AgentCall::Capabilities(Default::default()))] {
         assert!(matches!(
             engine.agent_call(&accepted, call).await,
             Err(AgentCallFailure::InvalidCredential)
@@ -652,7 +659,7 @@ async fn a_credential_withdrawn_after_the_gate_accepted_it_is_refused_by_the_ans
         .await
         .expect("accepted at the gate");
     grant.unwrap().origin.withdraw();
-    for call in [None, Some(AgentCall::Capabilities)] {
+    for call in [None, Some(AgentCall::Capabilities(Default::default()))] {
         assert!(matches!(
             engine.agent_call(&accepted, call).await,
             Err(AgentCallFailure::InvalidCredential)

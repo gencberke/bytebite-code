@@ -721,7 +721,10 @@ pub(super) fn start_delivery(
     if possible_repeat {
         prompt = format!("{POSSIBLE_REPEAT}\n{prompt}");
     }
-    Ok((prompt, tasks.into_iter().map(|task| task.id).collect()))
+    Ok((
+        format!("[ByteBite Code] {prompt}"),
+        tasks.into_iter().map(|task| task.id).collect(),
+    ))
 }
 
 /// The tasks of the delivery entry `entry_id` an applied push delivered,

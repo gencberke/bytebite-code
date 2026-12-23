@@ -27,7 +27,7 @@ pub const AGENT_READ_MAX_LIMIT: u32 = 50;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "tool", rename_all = "snake_case")]
 pub enum AgentCall {
-    Capabilities,
+    Capabilities(CapabilitiesCall),
     UpdateProgress(UpdateProgressCall),
     ReadSession(ReadSessionCall),
     Wait(WaitCall),
@@ -39,6 +39,15 @@ pub enum AgentCall {
     TaskCancel(TaskCall),
     TaskAnswer(TaskAnswerCall),
     TaskWait(TaskWaitCall),
+}
+
+/// Without a provider this is the compact overview. A provider selects
+/// a page of its catalog with effort choices.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CapabilitiesCall {
+    pub provider_instance: Option<String>,
+    pub model_offset: Option<usize>,
 }
 
 /// A full checklist for the caller's working Turn. The endpoint assigns row IDs.
@@ -321,6 +330,8 @@ pub struct AgentProvider {
     pub unavailable_reason: Option<String>,
     pub models: Vec<AgentModel>,
     pub omitted_models: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_model_offset: Option<usize>,
     pub runtime_modes: Vec<String>,
 }
 
@@ -328,6 +339,10 @@ pub struct AgentProvider {
 pub struct AgentModel {
     pub id: String,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub efforts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<String>,
 }
 
 /// What a Session is doing, as `read_session` reports it.
@@ -612,6 +627,13 @@ pub struct AgentTaskRequest {
     pub reason: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub details: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub scope: String,
+    /// Only a summary fits. The user sees the complete Request.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub user_only: bool,
     /// The decisions the caller may make on an approval; none leaves it to
     /// the user.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

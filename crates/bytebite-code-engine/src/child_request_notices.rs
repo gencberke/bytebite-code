@@ -18,7 +18,7 @@ use super::agent_task_requests::unanswered;
 use super::delegated_tasks::{DelegatedTask, running_of_child};
 use super::history_store::{AgentRecords, AgentRequestRecord};
 use super::{Engine, State, id, now};
-use bytebite_code_contracts::agent_calls::AgentTaskRequest;
+use bytebite_code_contracts::agent_calls::{AgentDecision, AgentTaskRequest};
 use bytebite_code_contracts::{
     ApprovalRequest, ChildRequestKind, ChildRequestNotice, CommandReceipt, EntityUpdate,
     QueuedMessage,
@@ -118,7 +118,10 @@ pub(super) fn still_open(state: &State, parent: &str, entry: &QueuedMessage) -> 
 pub(super) fn push_text(task: &DelegatedTask, listed: &AgentTaskRequest, queued: &str) -> String {
     let request = serde_json::to_string(listed).unwrap_or_default();
     if request.is_empty() || request.len() > PUSHED_REQUEST_BYTES {
-        return format!("{PUSH_LEAD}\n{queued}");
+        return format!(
+            "{PUSH_LEAD}\n{}",
+            queued.strip_prefix("[ByteBite Code] ").unwrap_or(queued)
+        );
     }
     // The arguments are spelled out: an agent whose provider loads the tool
     // only when it is first used would otherwise guess them (seen live).
@@ -132,11 +135,16 @@ pub(super) fn push_text(task: &DelegatedTask, listed: &AgentTaskRequest, queued:
             .collect();
         format!("decision {}", decisions.join(" or "))
     };
-    let answer = if listed.questions.is_empty() && listed.decisions.is_empty() {
+    let answer = if listed.user_only {
         "Only the user can answer this one; it is shown to them. Go on with your work.".to_string()
+    } else if listed.decisions == [AgentDecision::Deny] {
+        format!(
+            "Only the user can allow this. Leave it to them unless it should be denied. To deny, call task_answer with task_id {}, request_id {} and {how}.",
+            task.id, listed.request_id
+        )
     } else {
         format!(
-            "Answering it is yours: call task_answer with task_id {}, request_id {} and {how}. If you cannot decide it, leave it to the user, who sees it too. Then go on with your work.",
+            "If you can decide, call task_answer with task_id {}, request_id {} and {how}. Otherwise leave it to the user, who sees it too.",
             task.id, listed.request_id
         )
     };
@@ -192,8 +200,9 @@ fn notice(task: &DelegatedTask, request: &ApprovalRequest) -> String {
         ),
     };
     format!(
-        "Your delegated task {} {asks} Read it with task_status (task_id {}) and answer it with task_answer (request_id {}).",
-        task.title, task.id, request.id
+        "[ByteBite Code] Your delegated task {} {asks} Read task_status (task_id {}) before deciding. Leave incomplete or user-only decisions to the user.",
+        one_line(&task.title),
+        task.id
     )
 }
 

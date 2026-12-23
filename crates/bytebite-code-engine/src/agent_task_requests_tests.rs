@@ -531,6 +531,9 @@ async fn a_narrowed_parent_cannot_answer_a_wider_child_and_answers_stay_bounded(
     })
     .await;
     let narrow = fixture.script.token("hold:parent narrowed");
+    let status = fixture.task_status(&narrow, &task.task_id).await.unwrap();
+    assert!(status.requests[0].user_only);
+    assert!(!status.next.unwrap().contains("task_answer"));
 
     assert_eq!(
         code(
@@ -610,5 +613,117 @@ async fn a_request_whose_answer_is_submitting_leaves_the_task_running() {
         ),
         (AgentTaskStatus::Running, 0, 0)
     );
+    fixture.script.release("hold:parent");
+}
+
+#[tokio::test]
+async fn approvals_show_long_commands_and_never_allow_an_omitted_tail() {
+    let (fixture, _store) = checked_fixture().await;
+    let (_, token) = fixture.session_in("full", "hold:parent").await;
+    for (length, fits) in [(1000, true), (8000, false)] {
+        let command = format!("cargo test {} --workspace", "ş".repeat(length));
+        let prompt = format!("hold:asking command {command}");
+        let task = fixture
+            .delegate(
+                &token,
+                DelegateCall {
+                    permission_level: Some("safe".into()),
+                    wait: true,
+                    ..delegate_call(&prompt)
+                },
+            )
+            .await
+            .unwrap();
+        let listed = &task.task.as_ref().unwrap().requests[0];
+        let wire = serde_json::to_value(listed).unwrap();
+        assert_eq!(listed.decisions.contains(&AgentDecision::Allow), fits);
+        if fits {
+            assert_eq!(listed.subject, command);
+            assert_eq!(wire["scope"], "workspace");
+        } else {
+            assert_eq!(wire["truncated"], true);
+            assert!(task.next.as_deref().unwrap().contains("user"));
+            assert_eq!(
+                code(
+                    fixture
+                        .task_answer(
+                            &token,
+                            decide(&task.task_id, &listed.request_id, AgentDecision::Allow)
+                        )
+                        .await
+                ),
+                AgentErrorCode::PermissionEscalationDenied
+            );
+            assert_eq!(fixture.open_in(&task.session_id), 1);
+        }
+        let decision = if fits {
+            AgentDecision::Allow
+        } else {
+            AgentDecision::Deny
+        };
+        fixture
+            .task_answer(&token, decide(&task.task_id, &listed.request_id, decision))
+            .await
+            .unwrap();
+        fixture.script.release(&prompt);
+    }
+    fixture.script.release("hold:parent");
+}
+
+#[tokio::test]
+async fn a_question_crowded_out_by_a_result_returns_after_confirmation() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    let ended = fixture
+        .delegate(&token, delegate_call("large result"))
+        .await
+        .unwrap();
+    until(|| {
+        fixture
+            .tasks(&parent)
+            .iter()
+            .any(|task| task.state == TaskState::Completed)
+    })
+    .await;
+    let asking = fixture
+        .delegate(&token, delegate_call("question: which crate"))
+        .await
+        .unwrap();
+    let id = fixture.asked(&asking.session_id).await;
+    let first = fixture.task_wait(&token, None, 10).await.unwrap();
+    assert_eq!(first.tasks.len(), 1);
+    assert_eq!(first.tasks[0].task_id, ended.task_id);
+    fixture
+        .confirm_wait(&token, vec![ended.task_id])
+        .await
+        .unwrap();
+    let second = fixture.task_wait(&token, None, 2).await.unwrap();
+    assert!(!second.timed_out);
+    assert_eq!(second.tasks[0].requests[0].request_id, id);
+    fixture.script.release("hold:parent");
+}
+
+#[tokio::test]
+async fn oversized_question_is_reported_once_and_stays_open_for_the_user() {
+    let (fixture, _store) = checked_fixture().await;
+    let (_, token) = fixture.session("hold:parent").await;
+    let child = fixture
+        .delegate(&token, delegate_call("question: oversized"))
+        .await
+        .unwrap();
+    let first = fixture.task_wait(&token, None, 10).await.unwrap();
+    let request = &first.tasks[0].requests[0];
+    assert_eq!(serde_json::to_value(request).unwrap()["truncated"], true);
+    assert!(first.next.unwrap().contains("user"));
+    assert_eq!(
+        code(
+            fixture
+                .task_answer(&token, reply(&child.task_id, &request.request_id, "0", ""))
+                .await
+        ),
+        AgentErrorCode::PermissionEscalationDenied
+    );
+    assert!(fixture.task_wait(&token, None, 1).await.unwrap().timed_out);
+    assert_eq!(fixture.open_in(&child.session_id), 1);
     fixture.script.release("hold:parent");
 }

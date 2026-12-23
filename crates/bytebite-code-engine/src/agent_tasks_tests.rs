@@ -61,7 +61,7 @@ impl Fixture {
             .unwrap()
             .iter()
             .map(|(_, prompt)| prompt.clone())
-            .filter(|prompt| prompt.starts_with("Delegated task "))
+            .filter(|prompt| prompt.starts_with("[ByteBite Code] Delegated task "))
             .collect()
     }
 
@@ -138,7 +138,7 @@ async fn a_result_read_before_its_entry_starts_leaves_the_entry_and_is_not_deliv
     assert_eq!(
         fixture.delivered_prompts(),
         [format!(
-            "Delegated task {} (B) [completed]:\nreply to quick b",
+            "[ByteBite Code] Delegated task {} (B) [completed]:\nreply to quick b",
             second.task_id
         )]
     );
@@ -266,7 +266,7 @@ async fn task_cancel_cancels_a_running_task_and_keeps_an_ended_ones_result() {
     assert_eq!(
         fixture.delivered_prompts(),
         [format!(
-            "Delegated task {} (Quick) [completed]:\nreply to quick",
+            "[ByteBite Code] Delegated task {} (Quick) [completed]:\nreply to quick",
             quick.task_id
         )]
     );

@@ -78,7 +78,9 @@ impl Fixture {
             .unwrap()
             .iter()
             .map(|(_, prompt)| prompt.clone())
-            .filter(|prompt| prompt.starts_with("Delegated task ") || prompt.starts_with(NOTICE))
+            .filter(|prompt| {
+                prompt.starts_with("[ByteBite Code] Delegated task ") || prompt.starts_with(NOTICE)
+            })
             .collect()
     }
 

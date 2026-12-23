@@ -49,7 +49,7 @@ const ASKING: &str = "hold:asking";
 const QUESTION: &str = "question:";
 /// How a delegated child's Request notice to its parent's agent begins; held
 /// as a `hold:` prompt is while `Script::hold_notices` is set.
-const NOTICE: &str = "Your delegated task ";
+const NOTICE: &str = "[ByteBite Code] Your delegated task ";
 /// A prompt that reports a context large enough for idle compaction.
 const LARGE_CONTEXT: &str = "large context";
 
@@ -352,7 +352,7 @@ impl ProviderRuntime for Connection {
         _: &mut mpsc::UnboundedReceiver<ProviderControl>,
         events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<bytebite_code_provider::execution::FollowupSettings, String> {
-        if request.text.starts_with("Delegated task ")
+        if request.text.starts_with("[ByteBite Code] Delegated task ")
             && *self.script.delivery_race.lock().unwrap() == Some(DeliveryRace::Settings)
         {
             Self::launch_child(events);
@@ -379,7 +379,8 @@ impl ProviderRuntime for Connection {
             Self::launch_child(events);
             return Err("lost before writing".into());
         }
-        if (request.text.starts_with("Delegated task ") || request.text.starts_with(NOTICE))
+        if (request.text.starts_with("[ByteBite Code] Delegated task ")
+            || request.text.starts_with(NOTICE))
             && self
                 .script
                 .block_delivery
@@ -435,7 +436,7 @@ impl ProviderRuntime for Connection {
         }
         if request
             .text
-            .starts_with(crate::delegated_tasks::POSSIBLE_REPEAT)
+            .starts_with("[ByteBite Code] This may repeat a result")
         {
             let _ = events.send(ProviderEvent::ModelResolved {
                 model: request.model_selection.model.clone(),
@@ -468,10 +469,14 @@ impl ProviderRuntime for Connection {
                 reference: "approval".into(),
                 item_reference: String::new(),
                 title: "Run this command?".into(),
-                subject: "cargo test".into(),
+                subject: request
+                    .text
+                    .strip_prefix("hold:asking command ")
+                    .unwrap_or("cargo test")
+                    .into(),
                 is_command: true,
                 reason: String::new(),
-                scope: String::new(),
+                scope: "workspace".into(),
                 details: String::new(),
                 options: vec![
                     ApprovalOption {
@@ -503,11 +508,21 @@ impl ProviderRuntime for Connection {
                     id: "crate".into(),
                     header: Some("Crate".into()),
                     prompt: "Which crate should I test?".into(),
-                    options: vec![bytebite_code_contracts::QuestionOption {
-                        id: "engine".into(),
-                        label: "bytebite-code-engine".into(),
-                        description: None,
-                    }],
+                    options: if request.text == "question: oversized" {
+                        (0..40)
+                            .map(|i| bytebite_code_contracts::QuestionOption {
+                                id: i.to_string(),
+                                label: format!("Choice {i}"),
+                                description: Some("a".repeat(490)),
+                            })
+                            .collect()
+                    } else {
+                        vec![bytebite_code_contracts::QuestionOption {
+                            id: "engine".into(),
+                            label: "bytebite-code-engine".into(),
+                            description: None,
+                        }]
+                    },
                     multi_select: false,
                     allow_free_text: true,
                     optional: false,
@@ -554,7 +569,7 @@ impl ProviderRuntime for Connection {
             self.script.release(&format!("{}#sent", request.text));
         }
         if request.text.starts_with(HOLD)
-            || (request.text.starts_with("Delegated task ")
+            || (request.text.starts_with("[ByteBite Code] Delegated task ")
                 && self
                     .script
                     .hold_delivery_after_write
@@ -1012,6 +1027,14 @@ async fn progress_belongs_to_the_working_turn_at_the_gate_even_on_reuse() {
     );
     assert_eq!(
         code(fixture.call(&token, report(" ", Completed)).await),
+        AgentErrorCode::InvalidRequest
+    );
+    assert_eq!(
+        code(
+            fixture
+                .call(&token, report(&"ş".repeat(300), InProgress))
+                .await
+        ),
         AgentErrorCode::InvalidRequest
     );
     let before = tasks(&session).unwrap();
@@ -1806,7 +1829,9 @@ async fn a_request_id_returns_the_first_receipt_also_after_a_restart() {
         TurnStatus::Interrupted
     );
     assert!(matches!(
-        fixture.call(&token, AgentCall::Capabilities).await,
+        fixture
+            .call(&token, AgentCall::Capabilities(Default::default()))
+            .await,
         Err(AgentCallFailure::InvalidCredential)
     ));
     fixture.follow(&caller, "hold:caller again");
@@ -1833,7 +1858,9 @@ async fn a_request_id_returns_the_first_receipt_also_after_a_restart() {
             .all(|grant| grant.url == RELAUNCHED.url && grant.url != ENDPOINT.url)
     );
     assert!(matches!(
-        fixture.call(&before, AgentCall::Capabilities).await,
+        fixture
+            .call(&before, AgentCall::Capabilities(Default::default()))
+            .await,
         Err(AgentCallFailure::InvalidCredential)
     ));
     let replayed = fixture.start_session(&token, call).await.unwrap();
@@ -2016,12 +2043,78 @@ async fn capabilities_reports_the_calling_turns_settings() {
     let fixture = fixture();
     let (caller, token) = fixture.session_in("edits", "hold:caller").await;
     fixture.configure(&caller, modes("full"));
-    match fixture.call(&token, AgentCall::Capabilities).await {
+    match fixture
+        .call(&token, AgentCall::Capabilities(Default::default()))
+        .await
+    {
         Ok(Some(AgentReply::Capabilities(capabilities))) => {
             assert_eq!(capabilities.caller.runtime_mode.as_deref(), Some("edits"));
         }
         other => panic!("unexpected answer {other:?}"),
     }
+    fixture.script.release("hold:caller");
+}
+
+#[tokio::test]
+async fn capabilities_pages_one_catalog_and_only_offers_valid_efforts() {
+    use bytebite_code_contracts::agent_calls::CapabilitiesCall;
+    let (fixture, _store) = checked_fixture().await;
+    let (_, token) = fixture.session("hold:caller").await;
+    {
+        let mut state = fixture.engine.0.lock_state().unwrap();
+        let models = &mut state
+            .provider_checks
+            .get_mut("default")
+            .unwrap()
+            .availability
+            .as_mut()
+            .unwrap()
+            .models;
+        let mut model = models[0].clone();
+        model.is_default = false;
+        models[1].default_effort = "stale".into();
+        for n in 0..9 {
+            model.id = format!("extra-{n}");
+            models.insert(0, model.clone());
+        }
+    }
+    let summary = fixture.capabilities(&token).await;
+    let first = summary
+        .providers
+        .iter()
+        .find(|p| p.provider_instance == "default")
+        .unwrap();
+    assert_eq!(first.models[0].id, "model-a");
+    assert_eq!(first.omitted_models, 3);
+    assert!(first.models[0].efforts.is_empty());
+    let mut offset = None;
+    let mut ids = vec![];
+    for _ in 0..2 {
+        let call = AgentCall::Capabilities(CapabilitiesCall {
+            provider_instance: Some("default".into()),
+            model_offset: offset,
+        });
+        let Some(AgentReply::Capabilities(page)) = fixture.call(&token, call).await.unwrap() else {
+            panic!("expected capabilities")
+        };
+        assert!(result_bytes(&page) <= AGENT_RESULT_BYTES);
+        assert_eq!(page.providers.len(), 1);
+        let provider = &page.providers[0];
+        for model in &provider.models {
+            if model.id == "model-b" {
+                assert!(model.efforts.is_empty() && model.default_effort.is_none());
+            } else {
+                assert_eq!(model.efforts, ["low", "high"]);
+                assert_eq!(model.default_effort.as_deref(), Some("low"));
+            }
+            ids.push(model.id.clone());
+        }
+        offset = provider.next_model_offset;
+    }
+    assert_eq!(offset, None);
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 11);
     fixture.script.release("hold:caller");
 }
 
@@ -2359,7 +2452,7 @@ async fn a_delivery_turn_advertises_other_results_without_advertising_its_own() 
         .store(true, std::sync::atomic::Ordering::SeqCst);
     fixture.script.release("hold:parent");
     let prompt = format!(
-        "Delegated task {} (First) [completed]:\nreply to hold:first",
+        "[ByteBite Code] Delegated task {} (First) [completed]:\nreply to hold:first",
         first.task_id
     );
     fixture.received_all(&[&prompt]).await;
@@ -2371,7 +2464,9 @@ async fn a_delivery_turn_advertises_other_results_without_advertising_its_own() 
     // while the engine is still waiting for the first evidence of work.
     let token = fixture.script.token(&prompt);
     assert!(matches!(
-        fixture.call(&token, AgentCall::Capabilities).await,
+        fixture
+            .call(&token, AgentCall::Capabilities(Default::default()))
+            .await,
         Ok(Some(AgentReply::Capabilities(_)))
     ));
     let credential = fixture

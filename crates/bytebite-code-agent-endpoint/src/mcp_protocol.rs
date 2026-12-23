@@ -100,7 +100,9 @@ fn tool_call(params: &Value) -> Option<Result<AgentCall, AgentCallError>> {
         Some(arguments) => arguments.clone(),
     };
     Some(match name {
-        "capabilities" => Ok(AgentCall::Capabilities),
+        "capabilities" => serde_json::from_value(arguments)
+            .map(AgentCall::Capabilities)
+            .map_err(unfit),
         "read_session" => serde_json::from_value(arguments)
             .map(AgentCall::ReadSession)
             .map_err(unfit),
@@ -191,8 +193,11 @@ fn tools() -> Value {
     json!([
         {
             "name": "capabilities",
-            "description": "Your Session, available providers and models, delegation limits and maximum wait time.",
-            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "description": "Your Session, providers, delegation and wait limits. Specify provider_instance for model efforts and defaults. Follow next_model_offset with that provider for more models.",
+            "inputSchema": { "type": "object", "properties": {
+                "provider_instance": { "type": "string" },
+                "model_offset": { "type": "integer", "minimum": 0, "description": "Requires provider_instance." }
+            }, "additionalProperties": false },
         },
         {
             "name": "read_session",
@@ -241,10 +246,10 @@ fn tools() -> Value {
                     "message": { "type": "string" },
                     "provider_instance": { "type": "string" },
                     "model": { "type": "string" },
-                    "effort": { "type": "string" },
+                    "effort": { "type": "string", "description": "Optional. See capabilities with provider_instance for choices." },
                     "permission_level": { "type": "string", "description": "A runtime mode from capabilities." },
                     "title": { "type": "string" },
-                    "request_id": { "type": "string", "description": "New ID for new work. Reuse to retry. No ID deduplicates identical calls this Turn." },
+                    "request_id": { "type": "string", "description": "Reuse the same ID for retries. Omit it to deduplicate identical calls only within this Turn." },
                 },
                 "required": ["message"],
                 "additionalProperties": false,
@@ -259,7 +264,7 @@ fn tools() -> Value {
                     "session_id": session,
                     "message": { "type": "string" },
                     "mode": { "type": "string", "enum": ["auto", "queue", "steer"] },
-                    "request_id": { "type": "string", "description": "New ID for new work. Reuse to retry. No ID deduplicates identical calls this Turn." },
+                    "request_id": { "type": "string", "description": "Reuse the same ID for retries. Omit it to deduplicate identical calls only within this Turn." },
                 },
                 "required": ["session_id", "message"],
                 "additionalProperties": false,
@@ -267,18 +272,18 @@ fn tools() -> Value {
         },
         {
             "name": "delegate",
-            "description": "Start a new child Session with the brief and optional role, without the parent's history. Returns task_id and session_id. By default the call returns immediately. wait: true waits for a result, Request or timeout. The next field describes any required result confirmation.",
+            "description": "Start a child with the brief and optional role. It shares your folder but has no parent history. Include context and separate write ownership. Returns task_id and session_id. By default the call returns immediately. wait: true waits for a result, Request or timeout. The next field describes any required result confirmation.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "brief": { "type": "string" },
                     "provider_instance": { "type": "string" },
                     "model": { "type": "string" },
-                    "effort": { "type": "string" },
+                    "effort": { "type": "string", "description": "Optional. See capabilities with provider_instance for choices." },
                     "permission_level": { "type": "string", "description": "A runtime mode from capabilities." },
-                    "title": { "type": "string" },
+                    "title": { "type": "string", "description": "2-4 words in the user's language naming subject and purpose, never just a provider." },
                     "role": { "type": "string", "enum": ["implementation", "research", "review", "design", "test", "general"] },
-                    "request_id": { "type": "string", "description": "New ID for new work. Reuse to retry. No ID deduplicates identical calls this Turn." },
+                    "request_id": { "type": "string", "description": "Reuse the same ID for retries. Omit it to deduplicate identical calls only within this Turn." },
                     "wait": { "type": "boolean" },
                 },
                 "required": ["brief"],
@@ -298,7 +303,7 @@ fn tools() -> Value {
         },
         {
             "name": "task_answer",
-            "description": "Answer your child's open Request using its task_id and request_id from a notice, wait result or task_status. Supply answers for a question or a listed decision for an approval (allow only at full access outside Plan). The user can answer first.",
+            "description": "Answer your child's open Request using its task_id and request_id from a full notice, wait result or task_status. Leave truncated Requests to the user. Supply answers for a question or a listed decision for an approval (allow only at full access outside Plan). The user can answer first.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -325,7 +330,7 @@ fn tools() -> Value {
         },
         {
             "name": "task_wait",
-            "description": "Wait for tasks (default: running or unread) until one ends (all: true waits for all), a child asks or the call times out. task_answer handles Requests. When next indicates confirmation is due, a task_wait call with only acknowledge confirms the listed task IDs received from task_wait or delegate this Turn. Unconfirmed results replay.",
+            "description": "Wait for tasks (default: running or unread) until one ends (all: true waits for all), a child asks or the call times out. Use task_answer only within your authority. Leave user-only decisions to the user. When next indicates confirmation is due, a task_wait call with only acknowledge confirms the listed task IDs received from task_wait or delegate this Turn. Unconfirmed results replay.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -340,7 +345,7 @@ fn tools() -> Value {
         },
         {
             "name": "update_progress",
-            "description": "Show your full checklist for this Turn before starting multi-step work. Resend it as steps change and complete. Skip if using a native task tool.",
+            "description": "Show your full checklist for this Turn before starting multi-step work. Resend it as steps change and complete. At most one inProgress. Empty steps clear the list. Skip if using a native task tool or while native subagents run.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -349,7 +354,7 @@ fn tools() -> Value {
                         "items": {
                             "type": "object",
                             "properties": {
-                                "text": { "type": "string", "minLength": 1, "maxLength": 512 },
+                                "text": { "type": "string", "minLength": 1, "maxLength": 512, "description": "Nonblank, at most 512 UTF-8 bytes." },
                                 "status": { "type": "string", "enum": ["pending", "inProgress", "completed"] }
                             },
                             "required": ["text", "status"],

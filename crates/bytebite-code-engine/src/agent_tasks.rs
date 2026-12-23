@@ -15,16 +15,17 @@ use super::agent_calls::{
 use super::agent_credentials::CallerScope;
 use super::delegated_tasks::{self, DelegatedTask, DeliveryState, TaskState};
 use super::{Engine, State};
-use bytebite_code_contracts::Turn;
 use bytebite_code_contracts::agent_calls::{
     AGENT_RESULT_BYTES, AgentCallError, AgentCallFailure, AgentErrorCode, AgentTask,
     AgentTaskCancel, AgentTaskDelivery, AgentTaskStatus,
 };
+use bytebite_code_contracts::{PermissionLevel, Turn};
 use std::collections::HashSet;
 
 /// What a task whose result is being pushed into the caller's Turn answers
 /// in place of the result (GEN-69, D-79).
-pub(super) const PUSHING: &str = "Its result is being delivered to you in this Turn.";
+pub(super) const PUSHING: &str =
+    "Delivery is in progress. If it does not arrive, use task_wait or task_status.";
 
 /// What a running task's child shows now, for a parent that cannot see
 /// it: its latest work, as its entry in the parent's chat reports it, and
@@ -47,6 +48,22 @@ fn running_signs(state: &State, task: &DelegatedTask) -> (Option<String>, Option
         idle.min(f64::from(u32::MAX)) as u32
     });
     (activity, idle_seconds)
+}
+
+/// Open Requests belong to a running child, whose working Turn is resident.
+/// The answer path reloads the latest Turn before checking this again.
+pub(super) fn child_is_wider(state: &State, child: &str, caller: Option<PermissionLevel>) -> bool {
+    let session = &state.sessions[child];
+    let level = permission_level(
+        state,
+        &session.summary.provider_instance,
+        session
+            .detail
+            .turns
+            .last()
+            .and_then(|turn| turn.work_modes.as_ref()),
+    );
+    wider(level, caller)
 }
 
 impl Engine {
@@ -145,6 +162,9 @@ impl Engine {
                 room,
                 shown,
             );
+            if let Some(hint) = super::agent_task_requests::request_hint(reply.requests.iter()) {
+                reply.next = Some(hint.into());
+            }
         }
         if let Some(result) = task.result.as_ref().filter(|_| !pushing) {
             let direct = task.result_truncated || room == AGENT_RESULT_BYTES;
@@ -231,22 +251,12 @@ impl Engine {
         if self.load_latest_turn(state, child).is_err() {
             return Err(endpoint_error());
         }
-        let session = &state.sessions[child];
-        let level = permission_level(
-            state,
-            &session.summary.provider_instance,
-            session
-                .detail
-                .turns
-                .last()
-                .and_then(|turn| turn.work_modes.as_ref()),
-        );
         let caller = caller_level(
             state,
             &scope.provider_instance,
             caller_turn.work_modes.as_ref(),
         );
-        Ok(wider(level, caller))
+        Ok(child_is_wider(state, child, caller))
     }
 
     /// The task `task_id` if the calling Session delegated it.

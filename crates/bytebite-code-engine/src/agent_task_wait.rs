@@ -37,13 +37,6 @@ const NEXT: &str = "Call task_wait again to keep waiting, or end your Turn: a re
 
 const CONFIRM: &str = "Call task_wait with acknowledge alone, listing the task IDs of received queued or pending results. Unconfirmed results replay.";
 
-/// What a waiting `delegate` tells the agent when its cap came first.
-const DELEGATE_RUNNING: &str = "It still runs: go on with other work and its result will reach you in this Turn, or call task_wait.";
-
-/// What a waiting `delegate` tells the agent when the child asks first.
-const DELEGATE_ASKS: &str =
-    "Answer its Request with task_answer, then call task_wait for its result.";
-
 /// The room an ended result after the first needs in one reply; one that
 /// would get less waits, unread, for the next call.
 const RESULT_ROOM: usize = 4 * 1024;
@@ -334,8 +327,8 @@ impl Engine {
             // Left out of a read only while its result is being pushed.
             None if waited.running == 0 => Some(PUSHING.into()),
             Some(task) if ended(task) => waited.next,
-            Some(task) if !task.requests.is_empty() => Some(DELEGATE_ASKS.into()),
-            _ => Some(DELEGATE_RUNNING.into()),
+            Some(task) if !task.requests.is_empty() => task.next.clone(),
+            _ => Some(super::agent_delegate::NEXT.into()),
         };
         reply.task = task
             .filter(|task| ended(task) || !task.requests.is_empty())
@@ -509,10 +502,14 @@ impl Engine {
         // Then the running ones, asking first, each with only the Requests
         // this caller was not told of; one that does not fit is counted.
         let mut told = vec![];
-        for task in asking.into_iter().chain(quiet) {
+        for (task, asking) in asking
+            .into_iter()
+            .map(|task| (task, true))
+            .chain(quiet.into_iter().map(|task| (task, false)))
+        {
             let entry = self.task_reply(state, scope, task, room, &reported, None)?;
             let size = encoded_size(&entry) + 1;
-            if size > room {
+            if size > room || (asking && entry.requests.is_empty()) {
                 continue;
             }
             room -= size;
@@ -523,6 +520,11 @@ impl Engine {
                     .map(|request| request.request_id.clone()),
             );
             reply.tasks.push(entry);
+        }
+        if let Some(hint) = super::agent_task_requests::request_hint(
+            reply.tasks.iter().flat_map(|task| &task.requests),
+        ) {
+            reply.next = Some(hint.into());
         }
         if !offered.is_empty() {
             let turn = state

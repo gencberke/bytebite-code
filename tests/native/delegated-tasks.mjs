@@ -141,13 +141,14 @@ const laterPrompts = async (app) =>
   (await app.journal()).filter((entry) => entry.stage === 'delegate-prompt').map((entry) => entry.value)
 /** The results the parent's agent received; the notice that its child asks is not one. */
 const deliveries = async (app) =>
-  (await laterPrompts(app)).filter((entry) => inputText(entry.input).startsWith('Delegated task '))
+  (await laterPrompts(app)).filter((entry) => inputText(entry.input).startsWith('[ByteBite Code] Delegated task '))
 /** The parent's agent is told once that its child asks, in a Turn of its own that must settle. */
 async function awaitRequestNotice(app, count = 1) {
   await until(
     async () =>
-      (await laterPrompts(app)).filter((entry) => inputText(entry.input).startsWith('Your delegated task ')).length ===
-      count,
+      (await laterPrompts(app)).filter((entry) =>
+        inputText(entry.input).startsWith('[ByteBite Code] Your delegated task ')
+      ).length === count,
     "the parent's agent was told that its child asks",
     30000
   )
@@ -206,7 +207,10 @@ export async function delegationLimit(app) {
   }, 'retried delivery completed')
   const prompts = await laterPrompts(app)
   assert.equal(prompts.length, 3, 'one more prompt after Resume')
-  assert.equal(inputText(prompts[2].input), `This may repeat a result you already received.\n${original}`)
+  assert.equal(
+    inputText(prompts[2].input),
+    original.replace('[ByteBite Code] ', '[ByteBite Code] This may repeat a result you already received.\n')
+  )
   const retry = (await turns(app))[3]
   assert.equal(await retry.$('[data-slot="user-message"]').isExisting(), false)
   assert.doesNotMatch(await retry.getText(), /Continue where you left off/)
