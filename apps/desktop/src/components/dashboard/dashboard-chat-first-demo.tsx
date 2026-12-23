@@ -7,20 +7,21 @@ import { AssistantMessage } from '@/components/session-timeline/assistant-messag
 import { UserMessage } from '@/components/session-timeline/user-message'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
-import { ArrowRotateCwIcon, BarChartIcon, ChevronDownMdIcon, GridIcon, NotepadIcon, XIcon } from '@/components/ui/icons'
+import { ArrowRotateCwIcon, ChevronDownMdIcon, GridIcon, NotepadIcon, XIcon } from '@/components/ui/icons'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { RowButton } from '@/components/ui/row-button'
 import type { DashboardLayout } from '@/lib/dashboard-layout'
 import { DashboardModelPicker } from './dashboard-model-picker'
 import { directionSample as sample, sampleActions, sampleTurn } from './dashboard-samples'
-import { DashboardUsage } from './dashboard-usage'
 import type { DashboardCard, DashboardRow } from './dashboard-view'
+import { UsageGlance } from './usage-glance'
 
 type Entry = { question: string; answer: string; row?: DashboardRow } | { recap: DashboardCard }
 
 const needsYou = sample.rows.filter((row) => row.group === 'Needs you')
 const toReview = sample.rows.filter((row) => row.group === 'To review')
 const others = sample.rows.filter((row) => row.group !== 'Needs you' && row.group !== 'To review')
+const limits = typeof sample.usage === 'function' ? sample.usage(0) : sample.usage
 const reply: Entry = { ...sampleTurn, row: sample.rows[0] }
 
 function SessionRow({ row, detail }: { row: DashboardRow; detail?: boolean }) {
@@ -60,16 +61,6 @@ function Header({ sessions, children }: { sessions: boolean; children?: ReactNod
           </PopoverContent>
         </Popover>
       )}
-      <Popover>
-        <PopoverTrigger asChild>
-          <Button size="sm" variant="ghost">
-            <BarChartIcon /> Usage
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent align="end" className="w-96 p-0">
-          <DashboardUsage usage={sample.usage} history={sample.history} retry={() => {}} />
-        </PopoverContent>
-      </Popover>
       <IconButton label="Refresh recap">
         <ArrowRotateCwIcon />
       </IconButton>
@@ -77,7 +68,48 @@ function Header({ sessions, children }: { sessions: boolean; children?: ReactNod
   )
 }
 
-export function ChatFirstStudy({ layout, opened }: { layout: DashboardLayout; opened?: 'reply' | 'recap' }) {
+/** A Project's latest recap as a dashboard tile or a row, with the Session that waits for the user. */
+function ProjectRecap({ card, tile, onChoose }: { card: DashboardCard; tile?: boolean; onChoose: () => void }) {
+  return (
+    <RowButton
+      className={
+        tile
+          ? 'surface-inset min-w-0 flex-1 flex-col items-stretch justify-start gap-2 p-4'
+          : 'flex-col items-stretch gap-1 rounded-md px-2 py-2'
+      }
+      onClick={onChoose}
+    >
+      <span className="flex items-center gap-2 text-label text-foreground">
+        <ProjectIcon className="text-muted-foreground" />
+        <span className="truncate">{card.name}</span>
+        {needsYou
+          .filter((row) => row.project === card.name)
+          .map((row) => (
+            <SessionStateIcon key={row.id} state={row.state} />
+          ))}
+        <span className="ml-auto text-xs font-normal text-muted-foreground">{card.time}</span>
+      </span>
+      <span
+        className={tile ? 'line-clamp-3 text-sm text-chat-foreground' : 'line-clamp-2 text-row text-chat-foreground'}
+      >
+        {card.text}
+      </span>
+    </RowButton>
+  )
+}
+
+export function ChatFirstStudy({
+  layout,
+  opened,
+  balanced = 'tiles'
+}: {
+  layout: DashboardLayout
+  opened?: 'reply' | 'recap'
+  /** Two directions for Balanced: tiles that fold into a strip, or a column that stays. */
+  balanced?: 'tiles' | 'column'
+}) {
+  const tiles = layout === 'overview' && balanced === 'tiles'
+  const column = layout === 'overview' && balanced === 'column'
   const reading = layout === 'reading'
   const [entries, setEntries] = useState<Entry[]>(
     opened === 'reply' ? [reply] : opened === 'recap' ? [{ recap: sample.cards[0]! }] : []
@@ -149,29 +181,6 @@ export function ChatFirstStudy({ layout, opened }: { layout: DashboardLayout; op
           </div>
         ) : (
           <div className="mx-auto mt-auto flex w-full max-w-3xl flex-col gap-4 px-4 pb-4">
-            {layout === 'overview' && (
-              <div className="-mx-2 flex flex-col">
-                {sample.cards.map((card) => (
-                  <RowButton key={card.id} className="items-start gap-3 px-2 py-2" onClick={() => choose(card)}>
-                    <ProjectIcon className="mt-0.5 text-muted-foreground" />
-                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="flex items-baseline gap-2">
-                        <span className="flex flex-1 items-center gap-2 text-label text-foreground">
-                          {card.name}
-                          {needsYou
-                            .filter((row) => row.project === card.name)
-                            .map((row) => (
-                              <SessionStateIcon key={row.id} state={row.state} />
-                            ))}
-                        </span>
-                        <span className="text-xs text-muted-foreground">{card.time}</span>
-                      </span>
-                      <span className="line-clamp-1 text-sm text-chat-foreground">{card.text}</span>
-                    </span>
-                  </RowButton>
-                ))}
-              </div>
-            )}
             {layout === 'priorities' && <h2 className="text-title">Two sessions are waiting for you</h2>}
             {reading && about && <h2 className="text-title">Ask about {about.name}</h2>}
             <div className="flex flex-wrap gap-2" aria-label="Suggested questions">
@@ -220,20 +229,59 @@ export function ChatFirstStudy({ layout, opened }: { layout: DashboardLayout; op
       </div>
     </section>
   )
+  const glance = <UsageGlance usage={limits} history={sample.history!} />
   return (
     <div className="surface-panel flex h-full min-h-0 w-full flex-col overflow-hidden text-foreground">
-      <Header sessions={layout !== 'priorities'}>
-        {reading || (layout === 'overview' && started) ? projects : null}
-      </Header>
+      <Header sessions={layout !== 'priorities' && !(tiles && !started)}>{reading ? projects : null}</Header>
+      {tiles &&
+        (started ? (
+          <div className="mx-4 flex shrink-0 items-center gap-1 surface-inset px-2 py-1">
+            <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto">{projects}</div>
+            <UsageGlance strip usage={limits} history={sample.history!} />
+          </div>
+        ) : (
+          <div className="flex shrink-0 flex-col gap-3 px-4 pt-1">
+            <div className="flex gap-3">
+              {sample.cards.map((card) => (
+                <ProjectRecap key={card.id} tile card={card} onChoose={() => choose(card)} />
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <section aria-label="Sessions" className="surface-inset flex flex-col gap-1 p-4">
+                <h2 className="text-label">Waiting for you {needsYou.length + toReview.length}</h2>
+                <div className="-mx-2 flex flex-col">
+                  {[...needsYou, ...toReview].map((row) => (
+                    <SessionRow key={row.id} row={row} />
+                  ))}
+                </div>
+              </section>
+              <div className="surface-inset p-4">{glance}</div>
+            </div>
+          </div>
+        ))}
       <div className="flex min-h-0 flex-1">
         {reading && about && (
-          <article className="flex w-2/5 shrink-0 flex-col gap-4 overflow-y-auto border-r px-6 py-6">
-            <h2 className="text-title">{about.title}</h2>
-            <p className="text-reading whitespace-pre-wrap text-chat-foreground">{about.text}</p>
-            <RowButton className="text-row text-muted-foreground">Open session ↗</RowButton>
-          </article>
+          <div className="flex w-2/5 shrink-0 flex-col border-r">
+            <article className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-6">
+              <h2 className="text-title">{about.title}</h2>
+              <p className="text-reading whitespace-pre-wrap text-chat-foreground">{about.text}</p>
+              <RowButton className="text-row text-muted-foreground">Open session ↗</RowButton>
+            </article>
+            <div className="border-t px-6 py-4">{glance}</div>
+          </div>
         )}
         {chat}
+        {column && (
+          <aside aria-label="Overview" className="flex w-80 shrink-0 flex-col overflow-y-auto border-l">
+            <div className="border-b p-4">{glance}</div>
+            <div className="flex flex-col gap-2 p-2">
+              <h2 className="px-2 pt-2 text-label">Projects</h2>
+              {sample.cards.map((card) => (
+                <ProjectRecap key={card.id} card={card} onChoose={() => choose(card)} />
+              ))}
+            </div>
+          </aside>
+        )}
         {layout === 'priorities' && (
           <aside aria-label="Priorities" className="flex w-72 shrink-0 flex-col gap-6 overflow-y-auto border-l p-3">
             <div>
@@ -260,6 +308,7 @@ export function ChatFirstStudy({ layout, opened }: { layout: DashboardLayout; op
               </Button>
               {showOthers && others.map((row) => <SessionRow key={row.id} row={row} />)}
             </div>
+            <div className="mt-auto border-t px-2 pt-4 pb-1">{glance}</div>
           </aside>
         )}
       </div>

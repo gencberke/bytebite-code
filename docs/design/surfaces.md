@@ -135,10 +135,14 @@ Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberk
 The owner finds the current layouts laborious and wants the conversation in
 front (2026-12-23). `dashboard/dashboard-chat-first` keeps the three layouts.
 In each, the composer stays at the foot and the conversation takes the height.
-Sessions and Usage open from the header. Balanced lists Projects in one line
-each and opens a recap inside the conversation. Priorities keeps only what
-needs the user beside the chat. Reading & chat keeps the recap beside it.
-Nothing is connected until the owner chooses.
+A project's recap opens inside the conversation, and Focus goes away (owner,
+2026-12-23). The owner likes Priorities, which keeps only what needs the user
+beside the chat, and Reading & chat, which keeps the recap beside it. Usage
+stays visible in every layout: each provider's tightest limit and the week's
+estimate, opening the full panel on click. Balanced has two directions to
+choose from. `tiles` fills the page with Projects, waiting Sessions and Usage,
+then folds them into one strip when a chat starts. `column` keeps Usage and
+Projects beside the chat. Nothing is connected until the owner chooses.
 
 ## First run
 
