@@ -44,9 +44,9 @@ async function denyRead(file) {
  * A Codex home of known history, so the case never reads the machine's own (GEN-210 review): one
  * session an hour ago with a priced turn (gpt-6.2-sol: 30,000 uncached and 20,000 cached input,
  * 10,000 output, $0.162 at list price) and an unpriced one (1,100 tokens), beside a file that
- * cannot be read, which makes the source partial. Claude's home is empty.
+ * cannot be read, which makes the source partial. Dashboard adds one priced Claude reply for a second chart series.
  */
-export async function seedUsageHome(app) {
+export async function seedUsageHome(app, { includeClaude = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'bytebite-code-usage-home-'))
   const at = new Date(Date.now() - 3_600_000).toISOString()
   const usage = (input, cached, output) => ({
@@ -73,6 +73,18 @@ export async function seedUsageHome(app) {
   const locked = join(day, 'rollout-locked.jsonl')
   await writeFile(locked, '')
   await mkdir(join(root, 'claude'), { recursive: true })
+  if (includeClaude) {
+    const project = join(root, 'claude', 'projects', '-work')
+    await mkdir(project, { recursive: true })
+    const record = {
+      type: 'assistant',
+      sessionId: 'claude-dashboard',
+      requestId: 'req',
+      timestamp: at,
+      message: { id: 'msg', model: 'claude-sonnet-4-5', usage: { input_tokens: 30000, output_tokens: 10000 } }
+    }
+    await writeFile(join(project, 'session.jsonl'), JSON.stringify(record))
+  }
   const release = await denyRead(locked)
   app.environment = { ...app.environment, CODEX_HOME: join(root, 'codex'), CLAUDE_CONFIG_DIR: join(root, 'claude') }
   return async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useState } from 'react'
+import { useCallback, useRef, useEffect, useEffectEvent, useLayoutEffect, useState } from 'react'
 import { dashboardFocused, revision, type DashboardFlow, type SummaryInput } from './dashboard'
 import type { SessionController } from './session-controller'
 import type { DashboardQuery } from '../generated/contracts'
@@ -53,9 +53,14 @@ export function useDashboardRefresh(
     return () => window.clearTimeout(id)
   }, [changed, flow, state.interval, state.lastAttempt])
 
-  const open = useEffectEvent((id: string) => onSelect?.(id))
-  const refresh = useEffectEvent(() => {
-    if (selection) void flow.refresh(selection, recent)
+  const latest = useRef({ onSelect, flow, selection, recent })
+  useLayoutEffect(() => {
+    latest.current = { onSelect, flow, selection, recent }
   })
+  const open = useCallback((id: string) => latest.current.onSelect?.(id), [])
+  const refresh = useCallback(() => {
+    const { flow, selection, recent } = latest.current
+    if (selection) void flow.refresh(selection, recent)
+  }, [])
   return { open, refresh }
 }

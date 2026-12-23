@@ -8,7 +8,7 @@ type SidebarNavButtonProps = {
   label: string
   /** The center pane shows this entry, e.g. the empty session view for New session. */
   current?: boolean
-  /** Shown at the end of the row while it is hovered or focused. */
+  /** Always visible for these frequent destinations. */
   shortcut?: ShortcutId
   onSelect: () => void
 }
@@ -24,15 +24,12 @@ export function SidebarNavButton({ icon: Icon, label, current, shortcut, onSelec
       current={current}
       aria-current={current ? 'page' : undefined}
       onClick={onSelect}
-      className="group/nav h-control-md px-2 text-row"
+      className="h-control-md px-2 text-row"
     >
       <Icon className="size-4 shrink-0 text-sidebar-secondary-foreground" />
       <span className="flex-1 truncate">{label}</span>
       {shortcut ? (
-        <ShortcutHint
-          id={shortcut}
-          className="text-xs text-sidebar-secondary-foreground transition-opacity can-hover:opacity-0 can-hover:group-hover/nav:opacity-100 group-focus-visible/nav:opacity-100"
-        />
+        <ShortcutHint id={shortcut} className="shrink-0 text-xs text-sidebar-secondary-foreground" />
       ) : null}
     </RowButton>
   )

@@ -71,7 +71,31 @@ Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberk
 [First design, D-89](../decisions.md#d-89-keep-recent-project-recaps-visible-while-asking-questions)
 · [Visual reference](ui-implementation-checkpoint.md#dashboard).
 
-- Show up to three recent Project recaps across the top. Scroll horizontally
+- Keep the New session and Dashboard shortcuts visible in the sidebar.
+  Dashboard uses Cmd+D on macOS and Ctrl+D elsewhere. Include Dashboard in
+  Search and actions and the keyboard reference.
+- Settings → Dashboard shows three layout diagrams, a description of
+  the selected layout and a separate Focus switch. The Dashboard header
+  switches between the chosen layout and Focus. All share one chat and draft.
+- In Balanced, Read & ask opens the full recap above the chat in Focus.
+  Offer Continue reading and Back to top when the text overflows. Arrows
+  switch Projects. The separate Session link opens the latest Session.
+- In Priorities, lead with Sessions that need attention, their Project,
+  title and reason. Expand one recap above chat. Put the other Sessions
+  and Usage in the second column.
+- In Reading & chat, show a scrollable Project strip above a full recap
+  alongside the shared conversation. Sessions and Usage can replace the
+  recap. Stack columns on narrow windows.
+- Use the Session card composer for a multiline question.
+  Enter asks or requests a draft. Shift+Enter starts a new line.
+- In Dashboard, use the full-color Antigravity mark, coral Claude, a
+  theme-contrasting OpenAI mark and the two-tone OpenCode mark. Stack
+  daily bars by provider using Antigravity blue, Claude coral, foreground
+  for Codex and gray for OpenCode. Show week shares by name and daily
+  amounts and shares on hover and keyboard focus. Label today. Keep normal
+  remaining-limit meters neutral. Use the same critical threshold
+  as Settings (10% or less on any meter in the window).
+- In Balanced, show up to three recent Project recaps across the top. Scroll horizontally
   or use the arrows to reach more. The first version uses the last seven days of
   activity. Older Projects remain available by asking for them by name.
 - Show suggested questions above the empty composer. Keep one conversation
@@ -82,9 +106,11 @@ Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberk
   accounts, search models and adjust reasoning effort. Dashboard keeps its
   selection separate from the Session composer. Clear model removes the choice.
 - Use @ Session for a draft or one direct send
-  to a chosen Session. General settings controls [automatic recap](../specs/dashboard.md).
-- Below, Sessions on the left defaults to All, newest activity first. Keep
-  Needs you, To review, Working and Done with counts. Usage on the right shows
+  to a chosen Session. Settings → Dashboard holds the same layout, model
+  and effort choices and controls [automatic recap](../specs/dashboard.md).
+- In Balanced, Sessions on the left defaults to All, newest activity first. Keep
+  Needs you, To review, Working and Done with counts. Let the rows fill the
+  panel below the filters and scroll inside it. Usage on the right shows
   remaining subscription limits and a seven-day chart that switches between
   tokens and estimated API cost.
 
@@ -127,9 +153,13 @@ tries again (`onboarding/onboarding:basicsSaveFailed`,
 
 [Visual replies](../specs/visual-replies.md) use the conversation width and
 the code inset with its source and copy controls. A diagram opens on click.
-A visual has local inputs and a larger view. Tables stay on the canvas with
-copy and expand actions. Quote appears over selected answer text. The
-`visualReply` and `technicalReply` examples in `chat-markdown.fixture.tsx`
+A visual has local inputs and a larger view. A [linked page](../specs/visual-replies.md#linked-pages)
+runs on the same inset at a fixed height, and **Expand** fills the window with it
+(`linkedPage`, provisional for [GEN-363](https://linear.app/gencberke/issue/GEN-363)). Tables stay on the canvas with
+Expand visible. Reveal Markdown and CSV on hover or keyboard focus. Keep
+them visible on touch devices and in the expanded table. Quote appears over selected answer text. Its popover shows the passage and an optional comment.
+Saved quotes wrap above the draft with a muted excerpt, comment and remove control. Click a quote to edit its comment.
+The `visualReply` and `technicalReply` examples in `chat-markdown.fixture.tsx`
 are provisional for [GEN-357](https://linear.app/gencberke/issue/GEN-357).
 
 The live Turn starts with still, left-aligned text alone, such as “Working for
@@ -168,12 +198,18 @@ and [GEN-308](https://linear.app/gencberke/issue/GEN-308)
 badge, its reported role and title, and its state and elapsed time on the right.
 Selecting the row opens the detail in the side panel's single Subagents tab.
 It includes the brief, outcome, activity and what the provider cannot report.
-The parent controls Stop. Back returns to the
-`Active · N` / `Done · N` list. The two-line list design under
-[GEN-319](https://linear.app/gencberke/issue/GEN-319) gives each group its
-own inset. Chat reserves the second line for the last completed public message,
-the labeled brief before it speaks, or the settled outcome. The panel list
-keeps its state beside the preview and elapsed time beside the title.
+The parent controls Stop. Back returns to the list. Chat reserves the second
+line for the last completed public message, the labeled brief before it speaks,
+or the settled outcome.
+
+The owner selected option B for the panel on 2026-12-23
+([GEN-319](https://linear.app/gencberke/issue/GEN-319)). The Subagents tab
+has no idle outer divider. Counts sit above one list with waiting children first,
+then running and settled work. Active rows show a request or progress under the
+title. Settled rows keep the mark, title and duration on one line. Selecting a
+row opens one inset report with provider, state, a short excerpt when available
+and `View activity`. Selecting it again folds it. Back from activity restores the
+expanded row and the list position.
 The pinned detail title wraps above a muted model ·
 effort line. State and time sit at the top right, with a text-only
 `Open session` action below for delegated children. It underlines on hover
@@ -259,7 +295,7 @@ without a Turn line. Stop stays in the composer
 has "Compact idle sessions", a select row with When you return and Never;
 Before the cache expires is offered once built (`settings/compaction-setting`).
 
-The side panel starts closed and remembers each Session's visibility, ordered tabs and active tab across restarts. A single header holds the scrollable tab strip, New tab, tab actions and Close side panel. The tab strip and Changes follow A and New tab follows B (GEN-310). Both sidebars share the window transparency. The Open page lists Changes, Files and available subagents. Search filters recent files, visible changes and files in loaded folder pages. ⌘⇧D opens or activates Changes, or hides the panel when Changes is already active. Files lists the workspace in pages, and a file opened from the tree or Changes has its own read-only tab. The viewer uses the editor surface and starts unwrapped. A conversation file link opens its file here by default, or in the preferred editor ([workspace files](../specs/workspace-files.md#implementation-slices-and-checks), slice 4). The approved comparison is `side-panel/panel-tabs` at `7c427ac`; the Open page's roomier tiles and the viewer's syntax colors (2026-11-25, owner request) await the owner's look.
+The side panel starts closed and remembers each Session's visibility, ordered tabs and active tab across restarts. A single header holds the scrollable tab strip, New tab, tab actions and Close side panel. The tab strip and Changes follow A and New tab follows B (GEN-310). Both sidebars share the window transparency. New tab puts Changes with available line counts, Files with the workspace name and Subagents with their status directly below search. Recent paths only appear in search results. Search filters recent files, visible changes and files in loaded folder pages. ⌘⇧D opens or activates Changes, or hides the panel when Changes is already active. Files lists the workspace in pages, and a file opened from the tree or Changes has its own read-only tab. The viewer uses the editor surface and starts unwrapped. A conversation file link opens its file here by default, or in the preferred editor ([workspace files](../specs/workspace-files.md#implementation-slices-and-checks), slice 4). The approved comparison is `side-panel/panel-tabs` at `7c427ac`; the Open page's roomier tiles and the viewer's syntax colors (2026-11-25, owner request) await the owner's look.
 
 ## New Session and composer
 
@@ -388,6 +424,14 @@ use `session-timeline/pending-turn:imageThumbnail` and `imageExpanded`. Unavaila
 images leave their alternative text in the reply. The native comparison for
 these connected states remains open.
 
+Expanded images in replies, attachments and Files share one frameless viewer
+([GEN-343](https://linear.app/gencberke/issue/GEN-343), direction requested
+2026-12-23, visual review pending). Fit the whole image against the dimmed
+window with breathing room on all sides. Keep Close in the top right. Pointer
+movement, Tab or gallery navigation reveals the title and file information
+over a dark fade at the top without moving the image. Let the information
+fade when idle and keep it readable while the pointer is over it.
+
 - Changes shows current uncommitted workspace changes grouped under Conflicts, Staged, Unstaged and Untracked headings, no Turn scope picker or rollup (D-43). The headings replace the label each row repeated (2026-12-05, [GEN-296](https://linear.app/gencberke/issue/GEN-296)); an expanded file mounts its diff only while it is near the visible part of the list. The real read-only query/panel is connected; provider cards are separate receipts. Open/reopen, Refresh, a Session switch, window focus and settled work refresh the list, and a switch keeps showing that Session's last list while it reads; external edits are not continuously watched. Non-Git remains usable with an honest state; Initialize Git and detailed Git/branch actions are later. The workspace-changes fixtures were accepted with the baseline on 2026-11-20. Search is a centered ⌘K palette with recent Sessions when empty and Session/message results while typing.
 - The updates popover also has a ByteBite Code section above the CLI list
   ([GEN-338](https://linear.app/gencberke/issue/GEN-338)). Show the installed
@@ -439,7 +483,7 @@ expand the implementation scope above.
   product menu (GEN-75).
 - Settings opens as a window over the app (D-59), which stays visible behind a
   blurred overlay so every appearance change shows at once: General, Appearance,
-  Notifications, Sessions, Transcript, Archive, Providers and Usage on the chrome, the page in
+  Notifications, Dashboard, Sessions, Transcript, Archive, Providers and Usage on the chrome, the page in
   the inset panel, the breadcrumb and close action on its bar, and Escape or the
   overlay to dismiss it, with focus kept inside while it is open.
   For M1 the owner chose (2026-11-20, [GEN-130](https://linear.app/gencberke/issue/GEN-130))

@@ -303,13 +303,19 @@ governs appearance; the owner settled the flow on 2026-12-06:
   In the parent Turn, a subagent appears as one quiet row (like a tool call
   showing the agent was launched). It does not expand inline with brief, work,
   or result in the chat timeline. The right side panel (`PanelTabs`, alongside
-  Changes and Files) has a single **`Subagents`** tab showing an `Active · N` /
-  `Done · N` list; clicking any row in the chat Turn or in that list drills
-  into that subagent's detail view with a `←` back button to return to the
-  list. The Session popover also shows a `Subagents` entry with live counts
-  that opens the `Subagents` tab. Chat rows show the reported role when present, title, state and
-  duration above a full-width preview. The panel list pairs the title and
-  duration above the state and preview. A running child shows its last
+  Changes and Files) has a single **`Subagents`** tab. The Session popover
+  shows live counts and opens this tab. Chat rows show the reported role when
+  present, title, state and duration above a full-width preview. Clicking a
+  chat row opens the child's full detail directly.
+- **Panel list (2026-12-23, option B, GEN-319):** Show counts above one list.
+  Waiting children come first, followed by running and then settled children,
+  in launch order within each set. Show the state badge, title and available
+  duration. Active rows also show the request, stop status or progress when
+  available. Toggle one inline report at a time without reading activity.
+  It identifies the provider and state and shows the available excerpt.
+  `View activity` opens the detail. Back returns to the list and preserves
+  the open report when it is still present.
+- **Preview content:** A running child shows its last
   completed, nonempty assistant message for this task, or the labeled brief
   until one arrives. Tool activity, reasoning and streaming fragments never
   replace it. A settled child shows its failure, result or known outcome.
@@ -327,7 +333,7 @@ governs appearance; the owner settled the flow on 2026-12-06:
   its awaiting line and its saved receipt name the child.
 - **Long Sessions (GEN-312):** The shared list and its counts cover at most
   500 resident children. Even on a fresh visit, take running children first,
-  then the newest settled children that fit. Present that set in launch order.
+  then the newest settled children that fit. Preserve launch order within each set in the panel.
   The list has its own cursor scope. It does not restrict the separate detail
   read. Merge live reports while still paging. Advance from the last source
   cursor even if a newly settled child displaced a running one. Stop requesting
@@ -369,7 +375,7 @@ governs appearance; the owner settled the flow on 2026-12-06:
   not the robot glyph. Since 2026-12-09 (owner) it stacks one mark per child,
   up to five: the first child's in front with the group's state badge, each
   next one behind it with only its left edge showing (`stack-cutout`).
-- **Line height** (owner, 2026-12-09): a subagent row has two lines. A group's header and
+- **Line height** (owner, 2026-12-09): a chat subagent row has two lines. A group's header and
   a child's end line are one step taller than a transcript line
   (`control-md`), so a child reads apart from the tool calls around it.
 - **No separate Stop:** the owner asked to remove the separate Stop and make it

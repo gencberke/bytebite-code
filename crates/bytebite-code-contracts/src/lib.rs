@@ -853,6 +853,9 @@ pub struct TitleModelSelection {
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DashboardQuery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub previous_request_id: Option<String>,
     pub request_id: String,
     pub selection: TitleModelSelection,
     pub input: String,
@@ -1695,6 +1698,9 @@ pub struct ModelInfo {
 pub struct ProviderCapabilities {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub dashboard_generation: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub title_generation: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -2299,6 +2305,7 @@ pub fn typescript() -> String {
         WorkspaceFileContent::decl(&config),
         WorkspaceTextLimit::decl(&config),
         WorkspaceImageFailure::decl(&config),
+        PagePreview::decl(&config),
     ];
     // The user took these Sessions' provider away, so the shell does not show them as errors.
     let retired_reasons = [PROVIDER_REMOVED_REASON, PROFILE_RETIRED_REASON]

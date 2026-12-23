@@ -116,15 +116,19 @@ export function SidePanelPane({
     const control = selectedSession.read().control
     return control?.sessionId === selected ? control.checkout?.label : undefined
   })
-  const path = active?.kind === 'file' && !active.transient && !active.deleted ? active.path : undefined
-  const recent = useRecentFiles(selected, path)
-  const paths = new Set(recent)
-  if (active?.kind === 'new' && tree) {
-    for (const folder of tree.folders.values()) {
-      for (const entry of folder.page?.entries ?? []) if (entry.kind === 'file') paths.add(entry.path)
+  const recent = useRecentFiles(selected, active?.kind === 'file' && !active.transient ? active : undefined)
+  const paths = new Map(recent)
+  if (active?.kind === 'new') {
+    for (const tab of sidePanel.tabs) {
+      if (tab.kind === 'file' && !tab.transient) paths.set(tab.path, !!tab.deleted)
+    }
+    for (const folder of tree?.folders.values() ?? []) {
+      for (const entry of folder.page?.entries ?? []) {
+        if (entry.kind === 'file' || entry.kind === 'deleted') paths.set(entry.path, entry.kind === 'deleted')
+      }
     }
     const data = current?.snapshot?.data
-    if (data?.kind === 'ready') for (const file of data.files) if (file.change !== 'deleted') paths.add(file.path)
+    if (data?.kind === 'ready') for (const file of data.files) paths.set(file.path, file.change === 'deleted')
   }
   const counts = workspaceChangesCounts(current)
   const item = changesOpenItem(current, counts)
@@ -263,15 +267,19 @@ export function SidePanelPane({
                       {
                         id: 'files' as const,
                         title: filesTitle,
+                        detail: tree.workspace ?? undefined,
                         summary: basename(tree.workspace ?? '') || unnamedWorkspace
                       }
                     ]
                   : []),
-                { id: 'subagents', title: subagentsTitle, summary: summary ? subagentCountsLabel(summary) : '' }
+                {
+                  id: 'subagents',
+                  title: subagentsTitle,
+                  summary: summary && (summary.active || summary.done) ? subagentCountsLabel(summary) : ''
+                }
               ]}
-              recent={recent}
-              paths={[...paths]}
-              onOpenFile={source ? (path) => sidePanel.showFile({ path }) : undefined}
+              paths={[...paths.keys()]}
+              onOpenFile={source ? (path) => sidePanel.showFile({ path, deleted: paths.get(path) }) : undefined}
               onOpen={(id) => (id === 'subagents' ? sidePanel.showSubagent() : sidePanel.showTool(id))}
             />
           )}

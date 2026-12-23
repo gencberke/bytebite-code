@@ -518,3 +518,32 @@ export const withReviewComment = defineFixture({
     </ComposerFrame>
   )
 })
+
+function QuotedDraft() {
+  const [draft, setDraft] = useState('Preserve this draft')
+  const [quotes, setQuotes] = useState([
+    { quote: '18 requests/s', comment: 'Check the peak rate' },
+    { quote: '18 requests/s', comment: 'Compare with last week' }
+  ])
+  return (
+    <ComposerFrame menuRoom>
+      <CardComposer
+        draft={draft}
+        onDraftChange={setDraft}
+        comments={quotes}
+        onEditQuote={(entry, comment) => {
+          setQuotes(quotes.map((item) => (item === entry ? { ...item, comment } : item)))
+          return true
+        }}
+        onRemoveComment={(index) => setQuotes(quotes.filter((_, i) => i !== index))}
+        turn="idle"
+        sendMode="send"
+        model={<FixedModelPicker />}
+        onSend={() => undefined}
+        onStop={() => undefined}
+      />
+    </ComposerFrame>
+  )
+}
+
+export const withQuotes = defineFixture({ render: () => <QuotedDraft /> })

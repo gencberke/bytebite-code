@@ -123,19 +123,9 @@ export function ChildWorkMeta({
   )
 }
 
-/** The panel list keeps the state beside its preview. Chat reserves that line for the message. */
-export function ChildWorkSummary({
-  child,
-  elapsed: clock,
-  chat = false
-}: {
-  child: ChildWorkView
-  elapsed?: ReactNode
-  chat?: boolean
-}) {
-  const role = chat ? childWorkKind(child) : undefined
+function ChildWorkSummary({ child, elapsed }: { child: ChildWorkView; elapsed?: ReactNode }) {
+  const role = childWorkKind(child)
   const preview = childWorkPreview(child)
-  const elapsed = childWorkShowsElapsed(child.state) && (clock ?? child.elapsedLabel)
   return (
     <span className="flex min-w-0 flex-1 flex-col gap-1">
       <span className="flex min-w-0 items-center gap-2">
@@ -145,34 +135,13 @@ export function ChildWorkSummary({
               {role}
             </span>
           ) : null}
-          <span
-            title={child.title}
-            className={cn('truncate font-medium', chat ? 'text-chat-foreground' : 'text-row text-foreground')}
-          >
+          <span title={child.title} className="truncate font-medium text-chat-foreground">
             {child.title}
           </span>
         </span>
-        {chat ? (
-          <ChildWorkMeta child={child} elapsed={clock} />
-        ) : elapsed ? (
-          <span className="shrink-0 text-xs tabular-nums">{elapsed}</span>
-        ) : null}
+        <ChildWorkMeta child={child} elapsed={elapsed} />
       </span>
-      {chat ? (
-        preview ? (
-          <span className="text-fade text-xs text-chat-foreground">{preview}</span>
-        ) : null
-      ) : (
-        <span className="flex min-w-0 items-center gap-1.5 text-xs">
-          <ChildWorkStateText child={child} />
-          {preview ? (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="min-w-0 flex-1 text-fade">{preview}</span>
-            </>
-          ) : null}
-        </span>
-      )}
+      {preview ? <span className="text-fade text-xs text-chat-foreground">{preview}</span> : null}
     </span>
   )
 }
@@ -302,7 +271,7 @@ export function ChildWorkRow({
         )}
       >
         <ChildWorkMark state={childWorkBadge(child)} providerMark={providerMark} className="mt-0.5 self-start" />
-        <ChildWorkSummary child={child} elapsed={elapsed} chat />
+        <ChildWorkSummary child={child} elapsed={elapsed} />
         <ChevronRightMdIcon
           aria-hidden="true"
           className={cn(

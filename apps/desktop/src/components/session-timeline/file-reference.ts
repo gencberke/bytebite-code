@@ -4,11 +4,18 @@ import { createContext } from 'react'
 export type FileReference = { path: string; line?: number; endLine?: number; column?: number }
 export const OpenFileContext = createContext<
   | {
-      destination: 'side-panel' | 'editor'
+      destination: 'side-panel' | 'editor' | 'preview'
       open(reference: FileReference): void
     }
   | undefined
 >(undefined)
+
+/** Where a file link leads, after "Open <file>". */
+export const fileDestinations = {
+  'side-panel': 'in the side panel',
+  editor: 'in your editor',
+  preview: 'in a larger view'
+}
 
 const urlScheme = /^[a-z][a-z0-9+.-]*:/i
 const nonLocal = (value: string) => /^\s*[/\\]{2}/.test(value) || value.includes('://')

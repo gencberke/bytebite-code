@@ -49,6 +49,27 @@ pub(super) fn prepare_parent(folder: &Path) -> Result<PinnedFolder, String> {
     Ok(guard)
 }
 
+// A filter or scanner can briefly hold a checkout open after Git stops.
+// Keep the parent pinned and never retry a changed entry kind.
+fn can_delete(
+    parent: &PinnedFolder,
+    name: &std::ffi::OsStr,
+    expected: EntryKind,
+    until: Instant,
+) -> bool {
+    let deadline = until.min(Instant::now() + Duration::from_secs(1));
+    loop {
+        if let Ok(kind) = pinned_folder::check_delete_access(parent.handle(), name) {
+            return kind == expected;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return false;
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(25)));
+    }
+}
+
 // Git for Windows can descend through a junction. Refuse a preview or
 // recursive deletion unless we saw only ordinary folders and files.
 pub(super) fn check_contents(path: &Path, removing: bool) -> Result<(), String> {
@@ -61,9 +82,7 @@ pub(super) fn check_contents(path: &Path, removing: bool) -> Result<(), String> 
                 return Err("Checking worktree contents timed out.".into());
             }
             let entry = entry.map_err(|e| e.to_string())?;
-            if removing
-                && !matches!(pinned_folder::check_delete_access(parent.handle(), &entry.name), Ok(kind) if kind == entry.kind)
-            {
+            if removing && !can_delete(&parent, &entry.name, entry.kind, until) {
                 return Err(format!(
                     "Cannot remove {}. Close any programs using it and check its permissions.",
                     folder.join(entry.name).display()
@@ -103,9 +122,11 @@ pub(super) fn before_removal(
     if !gone {
         verify(path, common, true)?;
         let name = path.file_name().ok_or("Missing worktree name.")?;
-        if !matches!(
-            pinned_folder::check_delete_access(parent.handle(), name),
-            Ok(EntryKind::Directory)
+        if !can_delete(
+            &parent,
+            name,
+            EntryKind::Directory,
+            Instant::now() + REMOVE_LIMIT,
         ) {
             return Err(format!(
                 "Cannot remove {}. Close any programs using it and check its permissions.",

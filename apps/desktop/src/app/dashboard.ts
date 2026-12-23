@@ -1,3 +1,9 @@
+import {
+  dashboardLayouts,
+  dashboardProject,
+  type DashboardDisplay,
+  type DashboardLayout
+} from '../lib/dashboard-layout.ts'
 import { ViewStore } from './view-store.ts'
 import type { SessionController } from './session-controller'
 import type { DashboardSource } from '../app-source/dashboard-source'
@@ -11,7 +17,7 @@ export type SummaryInput = {
 }
 type Delivery = Extract<Command, { kind: 'queueMessage' | 'sendMessage' }>
 type Recap = { text: string; revision: string }
-type Saved = {
+type Saved = DashboardDisplay & {
   model: string
   effort?: string
   interval: number
@@ -36,13 +42,22 @@ type State = Saved & {
   history?: UsageHistory
   usageError?: string
 }
-const empty: Saved = { model: '', interval: 0, notes: [], lastAttempt: 0, recaps: {}, suggestions: [] }
+const empty: Saved = {
+  layout: 'overview',
+  model: '',
+  interval: 0,
+  notes: [],
+  lastAttempt: 0,
+  recaps: {},
+  suggestions: []
+}
 function restore(key: string): Saved {
   try {
     const s = JSON.parse(window.localStorage.getItem(key) ?? 'null')
     if (
       s &&
       typeof s.model === 'string' &&
+      (s.focusProject === undefined || typeof s.focusProject === 'string') &&
       (s.effort === undefined || typeof s.effort === 'string') &&
       recapMinutes.includes(s.interval) &&
       Number.isFinite(s.lastAttempt) &&
@@ -54,12 +69,35 @@ function restore(key: string): Saved {
         (r) => typeof r.text === 'string' && typeof r.revision === 'string'
       )
     )
-      return s
+      return {
+        ...s,
+        recaps: Object.fromEntries(
+          Object.entries(s.recaps as Record<string, Recap>).map(([id, recap]) => [
+            id,
+            { ...recap, text: dashboardExcerpt(recap.text, 8000) }
+          ])
+        ),
+        suggestions: boundedSuggestions(s.suggestions),
+        layout: dashboardLayouts.includes(s.layout) ? s.layout : 'overview',
+        selectedProject: typeof s.selectedProject === 'string' ? s.selectedProject : s.focusProject
+      }
   } catch {
     /* An unreadable preference must never enable automatic requests. */
   }
   return empty
 }
+// Never split a UTF-16 pair at the context boundary. The host parses the
+// serialized JSON again before matching it to a provider conversation.
+export function dashboardExcerpt(text: string, limit: number) {
+  return text.slice(0, limit).replace(/[\uD800-\uDBFF]$/, '')
+}
+function boundedSuggestions(values: string[]) {
+  return values
+    .filter((s) => s.trim())
+    .slice(0, 3)
+    .map((s) => dashboardExcerpt(s.trim(), 300))
+}
+
 export function revision(project: SummaryInput) {
   return JSON.stringify(project.sessions.map((s) => [s.id, s.time, s.status]))
 }
@@ -73,6 +111,7 @@ export class DashboardFlow {
   readonly view: ViewStore<State>
   private readonly key: string
   private requestId?: string
+  private previousRequestId?: string
   private stopping = false
   private automatic = false
   private readonly undos: { label: string; action: () => void; expire: () => void }[] = []
@@ -102,14 +141,38 @@ export class DashboardFlow {
     this.view.publish({ ...this.view.read(), ...change })
   }
   private save(change: Partial<Saved>) {
-    const { model, effort, interval, notes, recaps, suggestions, lastAttempt, attempted } = {
+    const {
+      model,
+      effort,
+      interval,
+      notes,
+      recaps,
+      suggestions,
+      lastAttempt,
+      attempted,
+      layout,
+      focusProject,
+      selectedProject
+    } = {
       ...this.view.read(),
       ...change
     }
     try {
       window.localStorage.setItem(
         this.key,
-        JSON.stringify({ model, effort, interval, notes, recaps, suggestions, lastAttempt, attempted })
+        JSON.stringify({
+          model,
+          effort,
+          interval,
+          notes,
+          recaps,
+          suggestions,
+          lastAttempt,
+          attempted,
+          layout,
+          focusProject,
+          selectedProject
+        })
       )
       this.patch({ ...change, storageError: undefined })
       return true
@@ -117,6 +180,18 @@ export class DashboardFlow {
       this.patch({ storageError: 'Dashboard preferences could not be saved.' })
       return false
     }
+  }
+  private display(change: Partial<DashboardDisplay>) {
+    if (!this.save(change)) this.patch(change)
+  }
+  setLayout = (layout: DashboardLayout) => {
+    this.display({ layout, focusProject: undefined })
+  }
+  selectProject = (selectedProject?: string) => {
+    this.display({ selectedProject })
+  }
+  setFocus = (focusProject?: string) => {
+    this.display({ focusProject, ...(focusProject ? { selectedProject: focusProject } : {}) })
   }
   configure = (interval: number) => {
     if (recapMinutes.some((value) => value === interval)) this.save({ interval, lastAttempt: Date.now() })
@@ -159,8 +234,13 @@ export class DashboardFlow {
   clear = () => {
     if (this.view.read().busy) return
     const { turns } = this.view.read()
+    this.previousRequestId = undefined
     this.patch({ turns: [], prompt: '', error: undefined })
-    this.offer('Undo clear', () => this.patch({ turns: [...turns, ...this.view.read().turns] }))
+    this.offer('Undo clear', () => {
+      // A post-Clear conversation cannot know the exchanges restored here.
+      this.previousRequestId = undefined
+      this.patch({ turns: [...turns, ...this.view.read().turns] })
+    })
   }
   addNote = (value: string) => {
     const text = value.trim()
@@ -212,8 +292,9 @@ export class DashboardFlow {
     selection: DashboardQuery['selection'],
     task: string,
     input: object,
-    apply: (result: Awaited<ReturnType<DashboardSource['request']>>) => void | Promise<void>,
-    automatic = false
+    apply: (result: Awaited<ReturnType<DashboardSource['request']>>, requestId: string) => void | Promise<void>,
+    automatic = false,
+    previousRequestId?: string
   ) {
     if (this.view.read().busy || this.view.read().storageError) return
     this.automatic = automatic
@@ -221,10 +302,15 @@ export class DashboardFlow {
     this.requestId = requestId
     this.patch({ busy: task, error: undefined })
     try {
-      const result = await this.source.request({ requestId, selection, input: JSON.stringify(input) })
+      const result = await this.source.request({
+        requestId,
+        previousRequestId,
+        selection,
+        input: JSON.stringify(input)
+      })
       if (this.stopping) return
       this.requestId = undefined
-      await apply(result)
+      await apply(result, requestId)
     } catch (error) {
       if (!this.stopping) this.patch({ error: String(error) })
     } finally {
@@ -272,38 +358,91 @@ export class DashboardFlow {
             incomplete = true
             continue
           }
-          recaps[p.projectId] = { text: summary.slice(0, 600), revision: revision(p) }
+          recaps[p.projectId] = { text: dashboardExcerpt(summary, 8000), revision: revision(p) }
         }
         if (incomplete) this.patch({ error: 'Incomplete recap. Refresh to try missing projects again.' })
-        this.save({ recaps, suggestions: result.suggestions.filter((s) => s.trim()).slice(0, 3) })
+        this.save({ recaps, suggestions: boundedSuggestions(result.suggestions) })
       },
       auto
     )
   }
-  ask = (selection: DashboardQuery['selection'], question: string, projects: SummaryInput[]) => {
+  ask = (
+    selection: DashboardQuery['selection'],
+    question: string,
+    projects: SummaryInput[],
+    {
+      focusSuggestion,
+      resume,
+      recent = projects.filter((p) => p.sessions[0]!.time >= Date.now() - 7 * 86400000)
+    }: { focusSuggestion?: boolean; resume?: boolean; recent?: SummaryInput[] } = {}
+  ) => {
     const state = this.view.read()
     if (!question.trim()) return
     const named = projects.filter((p) => question.toLowerCase().includes(p.name.toLowerCase()))
-    const context = named.length ? named : projects.filter((p) => p.sessions[0]!.time > Date.now() - 7 * 86400000)
+    const projectId = dashboardProject(
+      state,
+      recent.map((p) => p.projectId)
+    )
+    const focused = recent.find((p) => p.projectId === projectId)
+    const context = focused && (focusSuggestion || !named.length) ? [focused] : named.length ? named : recent
+    const history: { question: string; answer: string }[] = []
+    const recap = focused && state.recaps[focused.projectId]?.text
+    const input = {
+      task: 'ask',
+      notes: state.notes,
+      projects: context.slice(0, 8),
+      ...(focused && context.includes(focused)
+        ? { reading: { projectId: focused.projectId, recap: recap && dashboardExcerpt(recap, 8000) } }
+        : {}),
+      history,
+      question
+    }
+    // On a failed or invalidated resume the engine must restart from confirmed
+    // exchanges only. Fit the newest ones inside the host's UTF-16 budget.
+    const budget = () => 96 * 1024 - JSON.stringify(input).length
+    let remaining = budget()
+    if (remaining < 0 && input.reading) {
+      input.reading.recap = undefined
+      remaining = budget()
+    }
+    while (remaining < 0 && input.projects.length) {
+      const last = input.projects.at(-1)!
+      if (input.projects.length === 1 && last.sessions.length > 1) {
+        input.projects[0] = { ...last, sessions: last.sessions.slice(0, -1) }
+      } else input.projects.pop()
+      remaining = budget()
+    }
+    if (remaining < 0) {
+      this.patch({ error: 'Shorten the question or Dashboard notes and try again.' })
+      return
+    }
+    for (let i = state.turns.length - 1; i >= 0 && (resume || history.length < 4); i--) {
+      const t = state.turns[i]!
+      if (t.model !== state.model) continue
+      const turn = { question: dashboardExcerpt(t.question, 800), answer: dashboardExcerpt(t.answer, 1200) }
+      remaining -= JSON.stringify(turn).length + (history.length ? 1 : 0)
+      if (remaining < 0) break
+      history.push(turn)
+    }
+    history.reverse()
     return this.generate(
       selection,
       'Thinking…',
-      {
-        task: 'ask',
-        question,
-        projects: context.slice(0, 8),
-        notes: state.notes,
-        history: state.turns
-          .filter((t) => t.model === state.model)
-          .slice(-4)
-          .map((t) => ({ question: t.question.slice(0, 800), answer: t.answer.slice(0, 1200) }))
-      },
-      (result) => {
-        const answer = result.answer.trim()
+      input,
+      (result, requestId) => {
+        const answer = dashboardExcerpt(result.answer.trim(), 24000)
         if (!answer) throw new Error('The model returned no answer.')
         const notes = state.notes.filter((_, index) => result.usedNotes.includes(index))
-        this.patch({ turns: [...this.view.read().turns, { model: state.model, question, answer, notes }], prompt: '' })
-      }
+        const turns = this.view.read().turns
+        // Undo may have changed the transcript while this answer was running.
+        this.previousRequestId = turns === state.turns ? requestId : undefined
+        this.patch({
+          turns: [...turns, { model: state.model, question, answer, notes }],
+          prompt: state.prompt === question ? '' : state.prompt
+        })
+      },
+      false,
+      resume ? this.previousRequestId : undefined
     )
   }
   private target(id: string) {
@@ -315,7 +454,7 @@ export class DashboardFlow {
     if (this.view.read().pending || !row || !prompt.trim()) return
     // A directly authorized message sees only the user's instruction, never other sessions or notes.
     return this.generate(selection, 'Writing message…', { task: 'draft', instruction: prompt }, async (result) => {
-      const draft = result.draft.trim()
+      const draft = dashboardExcerpt(result.draft.trim(), 16000)
       if (!draft || draft.startsWith('/')) throw new Error('No usable message was generated.')
       this.patch({ draft })
       if (direct) await this.deliver(row, draft)

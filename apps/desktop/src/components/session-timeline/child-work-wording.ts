@@ -216,9 +216,8 @@ export const childWorkWording = {
   failureHeading: 'Failure',
   openSessionLabel: 'Open session',
   backToList: 'Back to subagents',
-  activeHeading: (count: number) => `Active · ${count}`,
-  doneHeading: (count: number) => `Done · ${count}`,
-  noActive: 'No active subagents'
+  viewActivity: 'View activity',
+  noSubagents: 'No subagents yet'
 }
 
 /** The Session popover's subagent counts: "1 active · 3 done", or "3 done" once none run. */

@@ -57,6 +57,7 @@ mod keep_awake;
 mod measurement;
 mod named_provider;
 mod notifications;
+mod page_preview;
 mod provider_logs;
 mod renderer_events;
 mod window_appearance;
@@ -667,7 +668,8 @@ fn main() {
     } else {
         builder
     };
-    let builder = builder
+    let builder = page_preview::register(builder)
+        .manage(page_preview::PagePreviews::default())
         .manage(app_updates::AppUpdates::default())
         .plugin(tauri_plugin_dialog::init())
         .manage(attachment_commands::AttachmentSelections::default())
@@ -719,6 +721,7 @@ fn main() {
                     error,
                 ),
             };
+            engine.set_page_previews(page_preview::ENABLED)?;
             // Bound before provider checks or any message can open an attachment.
             app.manage(agent_endpoint::AgentEndpointHost::start(
                 &engine,
@@ -736,6 +739,8 @@ fn main() {
                 }
                 #[cfg(windows)]
                 window_appearance::follow_minimize(&window);
+                #[cfg(target_os = "macos")]
+                page_preview::seal(&window);
                 window_appearance::follow(engine.clone(), window);
             }
             app.manage(engine);
@@ -774,6 +779,7 @@ fn main() {
             read_workspace_mentions,
             read_workspace_directory,
             read_workspace_file,
+            page_preview::open_page_preview,
             read_session_control,
             read_session_history,
             read_background_tasks,
@@ -882,13 +888,9 @@ fn main() {
                     let _ =
                         tauri::async_runtime::spawn_blocking(move || engine.flush_provider_log())
                             .await;
-                    let restart = app_updates::finish(&app, clean).await;
+                    app_updates::finish(&app, clean).await;
                     app.state::<window_close::Lifetime>().cleaned_up();
-                    if restart {
-                        app.request_restart();
-                    } else {
-                        app.exit(0);
-                    }
+                    app.exit(0);
                 });
             }
         }

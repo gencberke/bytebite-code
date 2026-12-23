@@ -17,6 +17,7 @@ import type {
 } from './composer-view'
 import { SendButton } from './send-button'
 import type { DiffCommentView } from '../changes-panel/changes-view'
+import type { QuoteView } from './quote-editor'
 import { ReviewCommentPills } from './review-comment-pills'
 import { SkillPills } from './skill-pills'
 import { fileMention, fileTokenAt, useFileMentions } from './file-mentions'
@@ -66,7 +67,8 @@ type ComposerProps = {
    */
   onChooseSlashItem?: (item: SlashItemView) => void
   restoredAttachmentCount?: number
-  comments?: DiffCommentView[]
+  comments?: (DiffCommentView | QuoteView)[]
+  onEditQuote?: (entry: QuoteView, comment: string) => boolean
   onRemoveComment?: (index: number) => void
   skills?: SkillPillView[]
   onRemoveSkill?: (id: string) => void
@@ -81,6 +83,10 @@ type ComposerProps = {
    */
   locationControls?: ReactNode
   placeholder?: string
+  draftLabel?: string
+  maxLength?: number
+  /** A destination that requires drafting before delivery replaces the idle Send action. */
+  draftAction?: ReactNode
   onSend: (mode: SendMode) => void
   onStop: () => void
   /**
@@ -130,12 +136,16 @@ export function Composer({
   onChooseSlashItem,
   restoredAttachmentCount = 0,
   comments = [],
+  onEditQuote,
   onRemoveComment,
   skills = [],
   onRemoveSkill,
   draftLead,
   locationControls,
   placeholder,
+  draftLabel = 'Message',
+  maxLength,
+  draftAction,
   onSend,
   onStop,
   editing,
@@ -346,6 +356,7 @@ export function Composer({
       const { selectionStart: start, selectionEnd: end } = element
       const indent = '    '
       if (start === end) {
+        if (maxLength !== undefined && draft.length + indent.length > maxLength) return
         nextCaret.current = start + indent.length
         onDraftChange(draft.slice(0, start) + indent + draft.slice(end))
       } else {
@@ -353,6 +364,7 @@ export function Composer({
         // An endpoint at column zero belongs to the previous selected line.
         const selected = draft.slice(line, end)
         const indented = indent + selected.replace(/\n(?!$)/g, '\n' + indent)
+        if (maxLength !== undefined && draft.length + indented.length - selected.length > maxLength) return
         nextCaret.current = {
           start: start + indent.length,
           end: end + indented.length - selected.length,
@@ -482,6 +494,7 @@ export function Composer({
       {comments.length > 0 && (
         <ReviewCommentPills
           comments={comments}
+          editQuote={onEditQuote}
           remove={
             onRemoveComment &&
             ((index) => {
@@ -498,7 +511,8 @@ export function Composer({
         rows={1}
         readOnly={readOnly}
         autoFocus={autoFocus}
-        aria-label="Message"
+        aria-label={draftLabel}
+        maxLength={maxLength}
         aria-description="Tab indents. Press Escape then Tab to move focus forward."
         onBlur={() => {
           tabMovesFocus.current = false
@@ -597,7 +611,7 @@ export function Composer({
         <div data-slot="composer-foot" className="flex min-w-0 items-center gap-1">
           {attach}
           {controls}
-          {send}
+          {turn === 'idle' ? (draftAction ?? send) : send}
         </div>
       </div>
       {interrupted && previousMessage && !draft && !readOnly && !editing && !pending ? (

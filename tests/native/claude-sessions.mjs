@@ -92,11 +92,12 @@ async function waitForFollowUp(app, count) {
 
 async function captureFixtures(app, fixtures) {
   const origin = await app.browser.getUrl()
-  for (const [file, state, name] of fixtures) {
+  for (const [file, state, name, open] of fixtures) {
     await app.browser.url(
       new URL(`/fixtures.html?file=components/${file}&state=${state}&bare=1&motion=reduced`, origin).href
     )
     await app.browser.$('[data-fixture-root]').waitForExist()
+    if (open) await app.browser.$(open).click()
     await app.appearance(name)
   }
   await app.browser.url(origin)
@@ -116,6 +117,7 @@ const scripted = {
   CS9: 'approval-cancel',
   'CS10-background-continuation': 'text',
   'CS11-skill': 'text',
+  'CS11-subagent-limit': 'usage-limit',
   'CS11-subagents': 'subagents',
   'CS12-hosted': 'result-only',
   'CS12-hosted-shell': 'result-only',
@@ -710,6 +712,41 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           app.result.assertions.push(
             'A provider-withdrawn approval left the live controls with a Cancelled receipt, nothing was answered, and the Turn completed'
           )
+        } else if (id === 'CS11-subagent-limit') {
+          await app.gate('limit-children')
+          await app.send('Review the reader with three background agents.')
+          const liveGroup = app.browser.$('[data-turn-origin="provider"] [data-slot="child-work-group"]')
+          await liveGroup.waitForDisplayed()
+          await until(
+            async () => (await liveGroup.getText()).includes('3 failed'),
+            'failed children grouped at the limit'
+          )
+          const { session } = await app.identity()
+          await app.reload()
+          await app.selectSession(session, { expand: false })
+          const wake = app.browser.$('[data-turn-origin="provider"]')
+          await wake.waitForDisplayed()
+          await wake.$('button=Resume at reset').waitForDisplayed()
+          assert.deepEqual(
+            inspect(app).history.sessions[0].turns.map((turn) => turn.status),
+            ['completed', 'failed']
+          )
+          assert.equal((await app.browser.$$('[data-slot="limit-notice"]')).length, 1)
+          assert.match(await wake.getText(), /3 subagents.*3 failed/s)
+          assert.doesNotMatch(await wake.getText(), /hit your 5-hour limit|Usage not reported|without a reply/)
+          assert.equal(await app.browser.$('[data-slot="session-state-icon"]').getText(), 'Usage limit reached')
+          await app.appearance('limited-children')
+          await wake.$('button[aria-expanded="false"]').click()
+          await wake.$('button*=Review 3').click()
+          const panel = app.browser.$('[data-slot="child-work-panel"]')
+          await panel.waitForDisplayed()
+          await until(async () => (await panel.getText()).includes('Allowance exhausted'), 'child failure in detail')
+          await app.capture('limited-child-detail')
+          await wake.$('button=Resume').click()
+          await until(async () => (await userMessages(app)).length === 2, 'one manual continuation')
+          await until(() => inspect(app).history.sessions[0].turns[2]?.status === 'completed', 'Resume completed')
+          assert.equal((await userMessages(app)).length, 2)
+          app.result.assertions.push('Empty child notifications kept one recoverable limit across reload and Resume.')
         } else if (id === 'CS11-subagents') {
           // GEN-68: two `Agent` children, one backgrounded; the foreground child asks to run a command.
           await app.send('Explore the reader with two subagents.')
@@ -720,6 +757,12 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           assert.match(await group.getText(), /2 subagents/)
           assert.match(await group.getText(), /awaiting approval/)
           await app.capture('child-awaiting-approval')
+          await app.browser.$('button[aria-label^="Session details"]').click()
+          await app.browser.$('button[aria-label^="Open Subagents"]').click()
+          const agents = app.browser.$('[data-slot="subagents-panel"]')
+          await until(async () => /1 waiting/.test(await agents.getText()), 'waiting child in the panel')
+          assert.match(await agents.getText(), /Awaiting approval/)
+          await app.appearance('subagents-awaiting-approval')
           await app.choose('Allow once')
           await app.terminal('completed')
           assert.match(app.result.finalText, /Hello, world\./)
@@ -754,12 +797,16 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           await counts.click()
           const list = app.browser.$('[data-slot="subagents-panel"]')
           await list.waitForDisplayed()
-          assert.match(await list.getText(), /Done · 2/)
+          assert.match(await list.getText(), /2 done/)
+          assert.doesNotMatch(await list.getText(), /The reader stops|Two pause tests/)
           const pingRow = list.$('button*=Ping')
-          assert.match(await pingRow.getText(), /The reader stops at line 88\./)
-          assert.match(await list.$('button*=Pong').getText(), /Two pause tests are flaky\./)
-          await app.appearance('subagents-reported-results')
+          await list.$('button*=Pong').click()
+          assert.match(await list.getText(), /Two pause tests are flaky\./)
           await pingRow.click()
+          assert.match(await list.getText(), /The reader stops at line 88\./)
+          assert.doesNotMatch(await list.getText(), /Two pause tests/)
+          await app.appearance('subagents-reported-results')
+          await list.$('button=View activity').click()
           const detail = app.browser.$('[data-slot="child-work-panel"]')
           await detail.waitForDisplayed()
           await until(
@@ -767,6 +814,10 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
             "the child's own text and result in its detail"
           )
           await app.capture('child-opened')
+          await detail.$('button[aria-label="Back to subagents"]').click()
+          const returnedList = app.browser.$('[data-slot="subagents-panel"]')
+          await returnedList.waitForDisplayed()
+          assert.match(await returnedList.getText(), /The reader stops at line 88\./)
           const { session } = await app.identity()
           await app.reload()
           await gateRead(app, 'read_session_subagents')
@@ -810,7 +861,12 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           await app.capture('children-restored')
           await captureFixtures(app, [
             ['session-timeline/child-work', 'splitPanelLoading', 'fixture-child-loading'],
-            ['session-timeline/child-work', 'subagentsTabReportedResults', 'fixture-subagents-reported-results']
+            [
+              'session-timeline/child-work',
+              'subagentsTabReportedResults',
+              'fixture-subagents-reported-results',
+              'button*=Ping'
+            ]
           ])
           app.result.assertions.push(
             'Each settled subagent showed its own result in the list before its detail opened.'

@@ -304,6 +304,7 @@ export function SessionSidebar({
             <SidebarNavButton
               icon={GridIcon}
               label={sidebarLabels.dashboard}
+              shortcut="dashboard"
               current={dashboard}
               onSelect={onDashboard}
             />

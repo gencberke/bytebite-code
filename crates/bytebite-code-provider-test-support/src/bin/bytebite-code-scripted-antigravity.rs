@@ -92,6 +92,8 @@ fn main() {
                 "{}",
                 if scenario == "old-version" {
                     "1.4.0"
+                } else if scenario == "dashboard" {
+                    "1.6.2"
                 } else {
                     "1.5.20"
                 }
@@ -143,6 +145,33 @@ fn main() {
                          "remaining_fraction":1},
                         {"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h",
                          "remaining_fraction":1,"reset_time":iso(now + 5 * 3_600)}]}]}}})
+            );
+        }
+        Some("--input-format") => {
+            let mut lines = io::stdin().lines();
+            let frame: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+            assert!(lines.next().is_none());
+            assert_eq!(frame["event"], "user");
+            let prompt = frame["message"]["content"].as_str().unwrap();
+            let payload: Value = serde_json::from_str(prompt.lines().last().unwrap()).unwrap();
+            let conversation = args
+                .windows(2)
+                .find(|pair| pair[0] == "--conversation")
+                .map(|pair| pair[1].clone());
+            journal(
+                "dashboard.jsonl",
+                &json!({"args":args,"payload":payload,"cwd":env::current_dir().unwrap()}),
+            );
+            if payload["question"] == "Hold this question" {
+                thread::sleep(Duration::from_secs(30));
+                exit(1);
+            }
+            let id = conversation.unwrap_or_else(|| format!("chat-{}", std::process::id()));
+            send(json!({"event":"init","conversation_id":id}));
+            send(
+                json!({"event":"result","result":{"conversation_id":id,"status":"SUCCESS",
+                "structured_output":{"answer":"Scripted Antigravity answer","recaps":[],
+                "suggestions":[],"draft":"Check changes","usedNotes":[]}}}),
             );
         }
         Some("acp") => {

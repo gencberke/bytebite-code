@@ -102,6 +102,7 @@ function instance(id: string, check?: ProviderCheck, profile?: ProviderProfile):
     models: (stale ? lastCatalog?.models : availability?.models) ?? [],
     catalogStale: stale,
     reason: check?.error ?? (compatibility && 'message' in compatibility ? compatibility.message : null),
+    dashboardGeneration: check?.capabilities.dashboardGeneration,
     titleUnavailableReason: availability?.titleUnavailableReason,
     capabilities: {
       questions: check?.capabilities.questions ?? false,

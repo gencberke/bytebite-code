@@ -289,6 +289,12 @@ export function ComposerPane({
         if (skill) controller.composer.addSkill(skill)
       }}
       comments={controller.composer.readComments()}
+      onEditQuote={
+        selected && !archived && !composerStatus.sending && !composerReadOnly(block)
+          ? (entry, comment) =>
+              !controller.read().selectionPending && controller.composer.editQuote(selected, entry, comment)
+          : undefined
+      }
       onRemoveComment={!archived && !composerStatus.sending ? controller.composer.removeComment : undefined}
       skills={skillPills(draftSkills)}
       onRemoveSkill={archived || composerStatus.sending || edit?.saving ? undefined : controller.composer.removeSkill}
@@ -416,18 +422,7 @@ export function ComposerPane({
       {selected && !edit && !archived && !composerStatus.sending && !composerReadOnly(block) && (
         <ReplyQuote
           key={selected}
-          append={(quote) => {
-            const current = controller.read()
-            if (
-              current.selectionPending ||
-              current.selected !== selected ||
-              controller.composer.editing() ||
-              controller.composerStatus.sending
-            )
-              return
-            const before = controller.composer.readDraft() ?? ''
-            setDraft(before + (before && !before.endsWith('\n') ? '\n\n' : '') + quote)
-          }}
+          save={(entry) => !controller.read().selectionPending && controller.composer.addComment(selected, entry)}
         />
       )}
       {intake}

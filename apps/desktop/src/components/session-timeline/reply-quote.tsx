@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { QuoteEditor, type QuoteView } from '@/components/composer/quote-editor'
+import { Popover, PopoverAnchor } from '@/components/ui/popover'
 import { Button } from '@/components/ui/button'
 import { FollowupIcon } from '@/components/ui/icons'
 
@@ -26,15 +28,16 @@ function selectedPassage(): Passage | undefined {
   }
 }
 
-export function ReplyQuote({ append }: { append(text: string): void }) {
+export function ReplyQuote({ save }: { save(entry: QuoteView): boolean }) {
+  const [editing, setEditing] = useState(false)
   const [passage, setPassage] = useState<Passage>()
   const button = useRef<HTMLButtonElement>(null)
   useEffect(() => {
+    if (editing) return
     const select = (event: Event) => {
       if (event.target instanceof Node && button.current?.contains(event.target)) return
       const target = event.target
-      if (target instanceof Element && target.closest('input, textarea, [role="dialog"], [contenteditable]'))
-        return
+      if (target instanceof Element && target.closest('input, textarea, [role="dialog"], [contenteditable]')) return
       // The release target can be a file link or padding. Only the range defines the passage.
       setPassage(selectedPassage())
     }
@@ -47,9 +50,9 @@ export function ReplyQuote({ append }: { append(text: string): void }) {
       document.removeEventListener('pointerup', select)
       document.removeEventListener('keyup', release)
     }
-  }, [])
+  }, [editing])
   useEffect(() => {
-    if (!passage) return
+    if (!passage || editing) return
     const clear = () => setPassage(undefined)
     const onButton = (target: EventTarget | null) => target instanceof Node && button.current?.contains(target)
     const dismiss = (event: Event) => {
@@ -87,36 +90,42 @@ export function ReplyQuote({ append }: { append(text: string): void }) {
       document.removeEventListener('scroll', clear, true)
       window.removeEventListener('resize', clear)
     }
-  }, [passage])
+  }, [passage, editing])
   if (!passage) return null
+  const position = { left: passage.left, top: passage.top }
+  const close = () => {
+    setPassage(undefined)
+    setEditing(false)
+  }
   return createPortal(
-    <Button
-      ref={button}
-      variant="ghost"
-      size="sm"
-      className="surface-floating fixed z-50"
-      style={{ left: passage.left, top: passage.top }}
-      onPointerDown={(event) => event.preventDefault()}
-      onClick={() => {
-        setPassage(undefined)
-        if (!passage.host.isConnected) return
-        const field = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')
-        if (!field || field.readOnly || field.disabled) return
-        document.getSelection()?.removeAllRanges()
-        append(
-          passage.text
-            .split(/\r?\n/)
-            .map((line) => '> ' + line)
-            .join('\n') + '\n\n'
-        )
-        field.focus({ preventScroll: true })
-        requestAnimationFrame(() => {
-          if (document.activeElement === field) field.setSelectionRange(field.value.length, field.value.length)
-        })
-      }}
-    >
-      <FollowupIcon /> Quote
-    </Button>,
+    editing ? (
+      <Popover
+        modal
+        open
+        onOpenChange={(open) => {
+          if (!open) close()
+        }}
+      >
+        <PopoverAnchor className="fixed h-control-sm" style={position} />
+        <QuoteEditor quote={passage.text} save={(comment) => save({ quote: passage.text, comment })} close={close} />
+      </Popover>
+    ) : (
+      <Button
+        ref={button}
+        variant="ghost"
+        size="sm"
+        className="surface-floating fixed z-50"
+        style={position}
+        onPointerDown={(event) => event.preventDefault()}
+        onClick={() => {
+          if (!passage.host.isConnected) return close()
+          setEditing(true)
+          document.getSelection()?.removeAllRanges()
+        }}
+      >
+        <FollowupIcon /> Quote
+      </Button>
+    ),
     document.body
   )
 }

@@ -83,6 +83,8 @@ export interface SessionSource {
     workspace: string
   ): Promise<import('../generated/contracts').WorkspaceMentionIndex | null>
   readonly workspaceFiles?: WorkspaceFilesSource
+  /** Reads a linked HTML page for an isolated frame. Absent where the webview cannot isolate one. */
+  openPagePreview?(sessionId: string, path: string): Promise<import('../generated/contracts').PagePreview>
   readonly workspaceChanges?: WorkspaceChangesSource
   readonly settings?: SettingsSource
   readonly appearance?: AppearanceSource

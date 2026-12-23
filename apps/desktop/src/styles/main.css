@@ -168,6 +168,9 @@
   --color-callout-important: var(--callout-important);
   --color-theme-accent: var(--text-link, var(--callout-note));
   --color-selection: var(--selection);
+  /* Dashboard uses the marks' own colors for the corresponding Usage series. */
+  --color-provider-antigravity: #3186ff;
+  --color-provider-claude: #d97757;
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);

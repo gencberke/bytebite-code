@@ -1,5 +1,5 @@
 import { ComposerDraftStorage, type ComposerDraft } from './composer-draft-storage.ts'
-import { messageWithComments, reviewComment, type ReviewComment } from './review-comments.ts'
+import { messageWithComments, reviewComment, type ReviewComment, type ReplyComment } from './review-comments.ts'
 import { attachmentTargetKey } from '../app-source/attachment-source.ts'
 import type {
   AttachmentDragEvent,
@@ -308,7 +308,12 @@ export class ComposerFlow {
     return true
   }
 
-  addComment = (sessionId: string, value: ReviewComment): boolean => {
+  addComment = (sessionId: string, value: ReviewComment) => this.saveComment(sessionId, value)
+
+  editQuote = (sessionId: string, original: ReplyComment, comment: string) =>
+    this.saveComment(sessionId, { quote: original.quote, comment }, original)
+
+  private saveComment(sessionId: string, value: ReviewComment, original?: ReplyComment): boolean {
     const { target, block, archived } = this.context()
     if (
       this.closed ||
@@ -325,7 +330,15 @@ export class ComposerFlow {
     const comment = reviewComment(value)
     if (!comment) return false
     const key = attachmentTargetKey(target)
-    return this.setComments(key, [...(this.state.drafts[key]?.comments ?? []), comment])
+    const comments = this.state.drafts[key]?.comments ?? []
+    if (!original) return this.setComments(key, [...comments, comment])
+    // Identical passages may have different notes. Reject stale editors after removal or replacement.
+    if (!comments.includes(original)) return false
+    if ('quote' in comment && original.comment === comment.comment && original.quote === comment.quote) return true
+    return this.setComments(
+      key,
+      comments.map((entry) => (entry === original ? comment : entry))
+    )
   }
 
   removeComment = (index: number) => {
@@ -1022,7 +1035,7 @@ export class ComposerFlow {
   private async settle(
     receipt: CommandReceipt,
     { target, firstMessageAccepted, waitForFork }: ComposerContext,
-    capturedText: { text: string } | undefined,
+    capturedText: ComposerDraft | undefined,
     pending: UnconfirmedSend | undefined
   ) {
     const key = attachmentTargetKey(target)

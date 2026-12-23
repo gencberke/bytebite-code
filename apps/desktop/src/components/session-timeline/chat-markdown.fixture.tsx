@@ -2,6 +2,7 @@ import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { AssistantMessage } from './assistant-message'
 import { useState, type ReactNode } from 'react'
+import { OpenPageContext, type OpenedPage } from './chat-page'
 import { OpenFileContext, fileReferenceLabel, type FileReference } from './file-reference'
 import { answer, fileLinksAnswer, richAnswer, tableAnswers } from './timeline-samples'
 
@@ -121,5 +122,35 @@ export const technicalReply = defineFixture({
         }}
       />
     </ReplyFrame>
+  )
+})
+
+/** Proposed card for an HTML page the agent links (GEN-363): live in the reply, and one that is too large. */
+export const linkedPage = defineFixture({
+  render: () => (
+    <OpenFileContext.Provider value={{ destination: 'side-panel', open: () => {} }}>
+      <OpenPageContext.Provider
+        value={async (path): Promise<OpenedPage> =>
+          path.includes('full') ? { kind: 'tooLarge' } : { kind: 'ready', url: 'about:blank' }
+        }
+      >
+        <ReplyFrame>
+          <AssistantMessage
+            message={{
+              timeLabel: '',
+              text: [
+                'I compared three Dashboard layouts with the same sample data.',
+                '',
+                '[Dashboard layouts](artifacts/dashboard-variants/dashboard.html)',
+                '',
+                'Layout C keeps the recap and the conversation side by side.',
+                '',
+                '[**Every state in one page**](artifacts/dashboard-variants/full.html)'
+              ].join('\n')
+            }}
+          />
+        </ReplyFrame>
+      </OpenPageContext.Provider>
+    </OpenFileContext.Provider>
   )
 })

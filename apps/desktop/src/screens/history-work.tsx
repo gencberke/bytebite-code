@@ -709,13 +709,27 @@ export function HistoryOpeningNotice({
   )
 }
 
-export function HistoryNotices({ history, turn }: { history: SessionHistoryState; turn: TurnOverview }) {
-  const page = useHistoryChild(
+export function useTurnNotices(history: SessionHistoryState, turn: TurnOverview) {
+  return useHistoryChild(
     history,
     `notices:${turn.id}`,
     () => history.items(turn.id, 'notices'),
     (expected) => history.releaseItems(turn.id, 'notices', expected)
   )
+}
+
+// Older Claude histories stored the SDK's rate-limit text as a separate notice.
+export function limitEcho(turn: TurnOverview, item: HistoryItem) {
+  return (
+    !!turn.limit &&
+    turn.modelProvider.preview === 'Claude' &&
+    item.text.complete &&
+    /^(?:You've hit your .*limit\b|API Error: 429\b)/i.test(item.text.preview)
+  )
+}
+
+export function HistoryNotices({ history, turn }: { history: SessionHistoryState; turn: TurnOverview }) {
+  const page = useTurnNotices(history, turn)
   if (turn.noticeCount <= (turn.openingNotice ? 1 : 0)) return null
   return (
     <HistoryCollection page={page}>
@@ -724,6 +738,7 @@ export function HistoryNotices({ history, turn }: { history: SessionHistoryState
           .filter(
             (item) =>
               item.id !== turn.openingNotice?.id &&
+              !limitEcho(turn, item) &&
               item.text.preview !== 'Steering continued in the next turn.' &&
               !inlineCompaction(item) &&
               !isSteerItem(item) &&

@@ -200,6 +200,7 @@ impl std::fmt::Display for RuntimeRecovery {
 /// All engine state behind the one engine lock, grouped by what it is. Unit
 /// tests reach some fields directly, so the groups are sections, not nested types.
 struct State {
+    page_previews: bool,
     turn_changes: turn_changes::TurnChangesState,
     // Store: the history connection, the published sequence and storage health.
     store: Option<HistoryStore>,
@@ -269,6 +270,7 @@ struct State {
     /// no Turn starts in them until it ends (GEN-74).
     recovering_worktrees: HashSet<String>,
     dashboard: Option<dashboard::Pending>,
+    dashboard_chat: Option<dashboard::Chat>,
     dashboard_cancelled: Option<String>,
     finishing_title_jobs: Vec<JoinHandle<()>>,
     admissions: HashMap<String, Admission>,
@@ -636,6 +638,7 @@ impl AdmissionResult {
 type AdmissionWorker = std::thread::JoinHandle<AdmissionResult>;
 /// The race fences admission captures before the provider version probe and
 /// checks after it, once the lock is held again.
+#[derive(Clone)]
 struct AdmissionFences {
     draft_generation: u64,
     binding_revision: Option<String>,
@@ -852,6 +855,12 @@ fn now() -> f64 {
 }
 
 impl Engine {
+    /// Set by the desktop host before launching agents.
+    pub fn set_page_previews(&self, enabled: bool) -> Result<(), String> {
+        self.0.lock_state()?.page_previews = enabled;
+        Ok(())
+    }
+
     fn valid_work_modes(state: &State, instance: &str, modes: Option<&WorkModes>) -> bool {
         let Some(provider) = state.providers.adapter(instance) else {
             return false;
@@ -983,6 +992,7 @@ impl Engine {
             .map(|store| store.epoch.clone())
             .unwrap_or_else(|_| id());
         let mut state = State {
+            page_previews: false,
             turn_changes: Default::default(),
             store: None,
             epoch,
@@ -1005,6 +1015,7 @@ impl Engine {
             provider_check_jobs: HashMap::new(),
             finishing_check_jobs: vec![],
             dashboard: None,
+            dashboard_chat: None,
             dashboard_cancelled: None,
             finishing_title_jobs: vec![],
             admissions: HashMap::new(),

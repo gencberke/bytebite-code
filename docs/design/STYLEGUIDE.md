@@ -23,9 +23,9 @@ Monochrome and quiet. Neutral grays carry the chrome; color is reserved for stat
 - Reach for a CSS variable before a hex value.
 - Reach for a `components/ui/` primitive before custom CSS.
 
-One identity exception to "color is for state":
+Two exceptions identify providers and the app itself.
 
-- Use the model maker's original mark (such as OpenAI or Claude), monochrome in the surrounding text color. Treat providers equally.
+- Use the model maker's original mark (such as OpenAI or Claude), monochrome in the surrounding text color. [Dashboard](surfaces.md#dashboard) alone uses brand artwork in its model picker and Usage panel. Match the chart series to each provider across metrics.
 - The ocean scene's water light, `--ocean-water`, used by the scene alone: the text color in the neutral themes, blue in Cool and Midnight, green in Forest ([D-68](../decisions.md#d-68-the-ocean-scene-replaces-the-turn-sketch-behind-new-session)).
 
 The hammerhead is monochrome in the app and on its icon.

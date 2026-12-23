@@ -997,6 +997,14 @@ impl Peer {
                 )?;
             }
         }
+        if self.directory.join("pending-child-result").exists() {
+            fs::remove_file(self.directory.join("pending-child-result"))
+                .map_err(|e| e.to_string())?;
+            send(
+                json!({"type":"result","subtype":"success","is_error":false,"session_id":self.session,
+                "origin":{"kind":"task-notification"},"num_turns":0,"result":""}),
+            )?;
+        }
         self.init()?;
         if matches!(
             self.scenario,
@@ -1113,6 +1121,20 @@ impl Peer {
                 if !self.directory.join("limit-spent").exists() =>
             {
                 publish(&self.directory.join("limit-spent"), "").map_err(|e| e.to_string())?;
+                let children = self.directory.join("limit-children").exists();
+                if children {
+                    let launches: Vec<_> = (1..=3).map(|i| json!({"type":"tool_use","id":format!("agent-{i}"),"name":"Agent","input":{"description":format!("Review {i}"),"prompt":"Review the reader.","run_in_background":true}})).collect();
+                    send(
+                        json!({"type":"assistant","uuid":"launch","session_id":self.session,"parent_tool_use_id":null,
+                        "message":{"id":"launch","role":"assistant","model":self.options.model,"content":launches}}),
+                    )?;
+                    for i in 1..=3 {
+                        self.task("task_started",json!({"task_id":format!("task-{i}"),"tool_use_id":format!("agent-{i}"),"task_type":"local_agent","description":format!("Review {i}"),"is_backgrounded":true}))?;
+                    }
+                    text_start(&self.session)?;
+                    finish_text(&self.session, &self.options.model)?;
+                    self.failed_child(1)?;
+                }
                 let mut info = json!({"status":"rejected","rateLimitType":"five_hour",
                     "utilization":1.0,"unifiedWindows":{"five_hour":{"utilization":1.0}}});
                 if self.scenario == Scenario::UsageLimit {
@@ -1134,13 +1156,24 @@ impl Peer {
                 send(
                     json!({"type":"assistant","uuid":MESSAGE,"session_id":self.session,
                     "parent_tool_use_id":null,"error":"rate_limit","message":{"id":MESSAGE,"role":"assistant",
-                    "model":"<synthetic>","content":[{"type":"text","text":"Allowance exhausted"}]}}),
+                    "model":"<synthetic>","content":[{"type":"text","text":if children {"You've hit your 5-hour limit"} else {"Allowance exhausted"}}]}}),
                 )?;
                 send(
                     json!({"type":"result","subtype":"success","uuid":RESULT,"session_id":self.session,
                     "is_error":true,"terminal_reason":"api_error","api_error_status":429,
                     "num_turns":1,"result":"API Error: 429 You've hit your limit"}),
                 )?;
+                if children {
+                    self.failed_child(2)?;
+                    send(
+                        json!({"type":"result","subtype":"success","is_error":false,"session_id":self.session,
+                            "origin":{"kind":"task-notification"},"num_turns":0,"result":""}),
+                    )?;
+                    // The last result crosses a manual Resume.
+                    self.failed_child(3)?;
+                    publish(&self.directory.join("pending-child-result"), "")
+                        .map_err(|e| e.to_string())?;
+                }
                 self.finished = true;
             }
             Scenario::PromptAuthRejected => {
@@ -2010,6 +2043,12 @@ impl Peer {
                     }
                     // The app reads a finished child's final output as it does a background
                     // command's; without an answer here the peer exited and lost what came next.
+                    Some("get_task_output") if self.directory.join("limit-children").exists() => {
+                        control_response(
+                            id,
+                            json!({"output":"Allowance exhausted","total_bytes":19}),
+                        )?;
+                    }
                     Some("get_task_output") if self.scenario == Scenario::Subagents => {
                         let output = match frame["request"]["task_id"].as_str() {
                             Some("task-a") => "The reader stops at line 88.",
@@ -2226,6 +2265,11 @@ impl Peer {
         frame["session_id"] = json!(self.session);
         frame["parent_tool_use_id"] = json!(parent);
         send(frame)
+    }
+
+    fn failed_child(&self, i: usize) -> Result<(), String> {
+        self.task("task_notification",json!({"task_id":format!("task-{i}"),"tool_use_id":format!("agent-{i}"),"status":"failed","summary":"Allowance exhausted"}))?;
+        self.init()
     }
 
     fn task(&self, subtype: &str, fields: Value) -> Result<(), String> {

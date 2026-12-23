@@ -35,6 +35,7 @@ export const appSettingsPages: SettingsPageId[] = [
   'general',
   'appearance',
   'notifications',
+  'dashboard',
   'sessions',
   'session-view',
   'archive',

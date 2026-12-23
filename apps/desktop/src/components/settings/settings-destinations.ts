@@ -5,6 +5,7 @@ import {
   ChatsIcon,
   ColorThemeIcon,
   EyeIcon,
+  GridIcon,
   PluginIcon,
   SettingsSliderIcon
 } from '@/components/ui/icons'
@@ -17,6 +18,7 @@ export const settingsGroups = [
     { id: 'notifications', label: 'Notifications', icon: BellIcon }
   ],
   [
+    { id: 'dashboard', label: 'Dashboard', icon: GridIcon },
     { id: 'sessions', label: 'Sessions', icon: ChatsIcon },
     { id: 'session-view', label: 'Transcript', icon: EyeIcon },
     { id: 'archive', label: 'Archive', icon: ArchiveIcon }

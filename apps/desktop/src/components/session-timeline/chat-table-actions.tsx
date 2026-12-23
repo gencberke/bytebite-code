@@ -58,10 +58,14 @@ function TableCopy({ rows }: { rows: () => Element[][] }) {
 export function ChatTableActions({ node, children }: TableProps) {
   return (
     <div className="flex flex-wrap items-center justify-end text-chat-foreground-faint select-none">
-      <TableCopy rows={() => tableRows(node)} />
-      <Dialog onOpenChange={(open) => {
-        if (!open) tableSort.delete(node)
-      }}>
+      <div className="flex flex-wrap items-center justify-end transition-opacity motion-reduce:transition-none can-hover:opacity-0 can-hover:group-hover/table:opacity-100 can-hover:group-focus-within/table:opacity-100 has-[[role=status]:not(:empty)]:opacity-100">
+        <TableCopy rows={() => tableRows(node)} />
+      </div>
+      <Dialog
+        onOpenChange={(open) => {
+          if (!open) tableSort.delete(node)
+        }}
+      >
         <DialogTrigger asChild>
           <Button variant="ghost" size="xs" aria-label="Expand table">
             Expand

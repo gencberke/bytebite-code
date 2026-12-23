@@ -1,8 +1,18 @@
+import type { DashboardDisplay } from '@/lib/dashboard-layout'
 import type { ModelView } from '@/components/composer/composer-view'
 import type { ProviderInstanceView } from '@/components/new-session/new-session-view'
 import type { SessionState } from '@/components/session-list/session-list-view'
 import type { UsageView } from '@/components/usage/usage-limits-view'
 import type { UsageHistoryView } from '@/components/usage/usage-page-view'
+
+export const layoutOptions = {
+  overview: { label: 'Balanced', help: 'See recent projects, chat, sessions and usage together.' },
+  priorities: { label: 'Priorities', help: 'See sessions that need you first, with expandable recaps below.' },
+  reading: {
+    label: 'Reading & chat',
+    help: 'Read one project beside the shared chat. Switch to sessions or usage as needed.'
+  }
+}
 
 export const filters = ['All', 'Needs you', 'To review', 'Working', 'Done'] as const
 export type DashboardRow = {
@@ -23,7 +33,7 @@ export type DashboardCard = {
   title: string
   stale: boolean
 }
-export type DashboardView = {
+export type DashboardView = DashboardDisplay & {
   date: string
   rows: DashboardRow[]
   cards: DashboardCard[]
@@ -50,9 +60,11 @@ export type DashboardActions = {
   refresh: () => void
   retry: () => void
   retryUsage: () => void
+  setFocus: (project?: string) => void
+  selectProject: (project?: string) => void
   setEffort: (effort: string) => void
   update: (change: Partial<Pick<DashboardView, 'prompt' | 'target' | 'draft' | 'model'>>) => void
-  ask: (question: string) => void
+  ask: (question: string, focusSuggestion?: boolean) => void
   clear: () => void
   undo: () => void
   cancel: () => void

@@ -18,8 +18,8 @@ function markOf(provider: string) {
 }
 
 /**
- * The side panel's Subagents tab (GEN-308): the open Session's children as an `Active` /
- * `Done` list, or one child's detail with its own work read page by page. A subagent stops
+ * The side panel's Subagents tab (GEN-308): the open Session's children in one list
+ * with inline reports, or one child's detail with its own work read page by page. A subagent stops
  * through its parent's Stop, as in its provider's own app (owner, 2026-12-06).
  */
 export function SubagentsPane({
@@ -90,6 +90,7 @@ export function SubagentsPane({
     const entry: SubagentListEntry = {
       child,
       providerMark: childMark(item, navigation),
+      providerName: delegated ? providerDisplayName(delegated.provider) : providerName,
       elapsed: childRunning(item) ? <ChildElapsed startedAtMs={item.subagent!.startedAtMs} /> : undefined,
       activity,
       onOpenSession: selectedId && delegated ? onOpenSession?.(delegated.sessionId) : undefined

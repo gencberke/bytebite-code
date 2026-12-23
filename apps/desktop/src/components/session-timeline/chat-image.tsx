@@ -1,6 +1,5 @@
 import type { Ref } from 'react'
 import { ImageDialog, ZoomableImage } from '@/components/attachments/image-preview'
-import { DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import type { ChatImageView } from './pending-turn-view'
 
 /**
@@ -57,14 +56,10 @@ export function ChatImagePreview({
 
 export function ChatImageContent({ image }: { image: ChatImageView }) {
   return (
-    <>
-      <DialogHeader>
-        <DialogTitle className="pr-6 break-words">{image.alt}</DialogTitle>
-        <DialogDescription className="break-words font-mono text-xs">
-          {image.name} · {image.width} × {image.height}
-        </DialogDescription>
-      </DialogHeader>
-      <ZoomableImage src={image.src} alt={image.alt} />
-    </>
+    <ZoomableImage
+      src={image.src}
+      alt={image.alt}
+      detail={`${image.name} · ${image.width} × ${image.height}`}
+    />
   )
 }

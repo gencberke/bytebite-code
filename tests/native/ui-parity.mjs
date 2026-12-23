@@ -42,6 +42,7 @@ import { largeFileDiff, unavailableFileDiff } from './file-diff.mjs'
 import { applyMeasuredAppearance } from './measurement-appearance.mjs'
 import { macCounters } from './measurement-macos.mjs'
 import { visualReplies } from './visual-replies.mjs'
+import { htmlPage } from './html-page.mjs'
 import { chatScroll } from './chat-scroll.mjs'
 import { pagingSmoke } from './paging-smoke.mjs'
 import { diffComments, workspaceChanges } from './workspace-changes.mjs'
@@ -522,6 +523,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
   await scenario('diff-unavailable', 'diff-unavailable', unavailableFileDiff)
   if (only === 'visual-replies')
     await scenario('visual-replies', 'measure-reply', (app) => visualReplies(app, shot, themes, settle))
+  if (only === 'html-page') await scenario('html-page', 'measure-reply', (app) => htmlPage(app, shot))
   await scenario('chat-scroll', 'ordinary', chatScroll)
   await scenario('paging-smoke', 'ordinary', pagingSmoke)
   await scenario('workspace-changes', 'ordinary', workspaceChanges)
@@ -1009,13 +1011,28 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           ? {
               fixtures: [
                 ['dashboard/dashboard', 'overview'],
-                ['dashboard/dashboard', 'conversation']
+                ['dashboard/dashboard', 'conversation'],
+                ['dashboard/dashboard', 'focus'],
+                ['dashboard/dashboard-directions', 'prioritiesChat'],
+                ['dashboard/dashboard-directions', 'readingChat']
               ],
-              pairs: ['overview', 'conversation'].map((state) => ({
-                id: 'dashboard-' + state,
-                design: [shotName('dashboard/dashboard', state), 'dashboard'],
-                app: ['dashboard-' + state, 'dashboard']
-              }))
+              pairs: [
+                ...['overview', 'conversation', 'focus'].map((state) => ({
+                  id: 'dashboard-' + state,
+                  design: [shotName('dashboard/dashboard', state), 'dashboard'],
+                  app: ['dashboard-' + state, 'dashboard']
+                })),
+                ...['priorities', 'reading'].map((layout) => ({
+                  id: 'dashboard-' + layout + '-chat',
+                  design: [shotName('dashboard/dashboard-directions', layout + 'Chat'), 'dashboard'],
+                  app: ['dashboard-' + layout + '-chat', 'dashboard']
+                })),
+                {
+                  id: 'dashboard-settings',
+                  design: [shotName('settings/settings-directions', 'groupedDashboard'), 'settingsPage'],
+                  app: ['dashboard-settings', 'settingsPage']
+                }
+              ]
             }
           : undefined) ??
         (selection === 'usage-limits' ? usageComparison : undefined) ??
@@ -1046,6 +1063,10 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           const frame = app.result.captures.find((capture) => capture.name === id).rects.settingsPage
           await fixture(file, state, frame, suffix)
         }
+      } else if (selection === 'dashboard') {
+        const frame = app.result.captures.find((capture) => capture.name === 'dashboard-settings').rects.settingsPage
+        await fixture('settings/settings-directions', 'groupedDashboard', frame)
+        for (const [file, state] of comparison.fixtures) await fixture(file, state)
       } else if (selection === 'titles') {
         for (const [, state] of titleSettingsFixtures) await fixture(settingsFixture, state)
       } else if (selection === 'editor-links') {
@@ -1058,7 +1079,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         for (const state of ['tree', 'fileWrapped', 'fileMarkdownPreview', 'fileImage', 'fileLarge']) {
           await fixture('files-panel/files', state)
         }
-        for (const state of ['openPage', 'overflow480']) await fixture('side-panel/panel-tabs', state)
+        for (const state of ['openPage', 'newTabTools', 'overflow480']) await fixture('side-panel/panel-tabs', state)
       } else {
         const selectedFixtures =
           comparison?.fixtures ??
@@ -1547,7 +1568,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
               ),
             label + ' ready'
           )
-        const input = () => browser.$('input[aria-label="Dashboard question"]')
+        const input = () => browser.$('textarea[aria-label="Dashboard question"]')
         const calls = async () =>
           (await jsonLines(join(app.control, 'peer.jsonl'))).filter((r) => r.stage === 'title-exec')
         await app.setup()
@@ -1557,18 +1578,37 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           await app.seedProject(join(app.workspace, '..', project))
           await app.chooseProject(project)
           await ready(app)
+          if (project === 'bytebite-code') {
+            for (const task of [
+              'Verify settings',
+              'Review uploads',
+              'Test focus',
+              'Check usage',
+              'Run migration tests',
+              'Review keyboard shortcuts',
+              'Check session recovery',
+              'Update labels'
+            ]) {
+              await start(app, task)
+              await settledTurns(app, 1)
+              await app.newSession()
+              await ready(app)
+            }
+          }
           target = await start(app, 'Review ' + project)
           await settledTurns(app, 1)
           await app.newSession()
           await ready(app)
         }
-        await open()
+        await browser.keys([process.platform === 'darwin' ? 'Meta' : 'Control', 'd'])
+        await browser.$('[data-slot="dashboard"]').waitForDisplayed()
         assert.equal((await calls()).length, 0)
         const picker = () => browser.$('[data-slot="dashboard"] [data-model-picker]')
         await picker().waitForDisplayed()
         await picker().click()
         const search = await showModelList(browser)
         await shot(app, 'dashboard-model-list', { keepFocus: true })
+        await browser.$('[aria-label="Harness"] button[aria-label="Codex"]').click()
         await search.setValue('Alternate')
         await browser.$('[role="option"]*=Alternate').click()
         const effort = browser.$('[role="slider"][aria-label="Effort"]')
@@ -1597,19 +1637,165 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         await shot(app, 'dashboard-notes')
         await browser.$('button=Close').click()
         await shot(app, 'dashboard-overview')
+        for (const palette of ['warm', 'cool']) {
+          await browser.execute((value) => {
+            document.documentElement.dataset.palette = value
+          }, palette)
+          await shot(app, 'dashboard-' + palette)
+        }
+        await browser.execute(() => {
+          delete document.documentElement.dataset.palette
+        })
+        await input().setValue('Keep this question')
+        await browser.$('button[aria-label="Read full recap for portfolio"]').click()
+        assert.equal(await browser.$('button=Focus').getAttribute('aria-pressed'), 'true')
+        assert.equal(await input().getValue(), 'Keep this question')
+        assert.ok(!(await browser.$('section[aria-label="Sessions"]').isDisplayed()))
+        await browser.$('button*=Continue reading').waitForDisplayed()
+        await shot(app, 'dashboard-focus')
+        await browser.$('button*=Continue reading').click()
+        await browser.$('button*=Back to top').waitForDisplayed()
+        assert.ok(
+          await browser.execute(() => {
+            const reader = document.querySelector('[data-slot="dashboard"] article p')
+            const prompt = document.querySelector('[aria-label="Dashboard question"]')
+            return (
+              reader.textContent.endsWith('The final accessibility review is still pending.') &&
+              reader.scrollTop > 0 &&
+              reader.scrollTop + reader.clientHeight >= reader.scrollHeight - 1 &&
+              prompt.getBoundingClientRect().bottom < innerHeight
+            )
+          }),
+          'a long recap scrolls to its last sentence with the question still in view'
+        )
+        await shot(app, 'dashboard-reading-end')
+        await browser.$('button*=Back to top').click()
+        await browser.$('button*=Continue reading').waitForDisplayed()
+        await browser.$('button=Balanced').click()
+        assert.equal(await input().getValue(), 'Keep this question')
+        await input().clearValue()
+        assert.equal((await calls()).length, 1)
+        await viewport(browser, VIEWPORT.width, 1100)
+        await settle(browser)
+        assert.ok(
+          await browser.execute(() => {
+            const box = document.querySelector('section[aria-label="Sessions"]')
+            const list = box.querySelector('[aria-label="Session list"]')
+            return (
+              list.clientHeight > 256 &&
+              list.scrollHeight > list.clientHeight &&
+              Math.abs(
+                box.getBoundingClientRect().bottom -
+                  list.getBoundingClientRect().bottom -
+                  parseFloat(getComputedStyle(box).paddingBottom)
+              ) < 2
+            )
+          }),
+          'the list reaches the panel padding even in a tall window'
+        )
+        await shot(app, 'dashboard-tall')
+        await viewport(browser, VIEWPORT.width, VIEWPORT.height)
+        await settle(browser)
+        const excess = await browser.execute(() => {
+          const dashboard = document.querySelector('[data-slot="dashboard"]')
+          const panel = dashboard.closest('[data-slot="app-panel"]')
+          const end = dashboard.querySelector('section[aria-label="Usage"]').getBoundingClientRect().bottom
+          const padding = parseFloat(getComputedStyle(dashboard.firstElementChild).paddingBottom)
+          const contentHeight = end - dashboard.getBoundingClientRect().top + dashboard.scrollTop + padding
+          return {
+            panel: panel.scrollHeight - panel.clientHeight,
+            dashboard: dashboard.scrollHeight - Math.max(contentHeight, dashboard.clientHeight)
+          }
+        })
+        assert.ok(
+          excess.panel <= 1 && excess.dashboard <= 1,
+          'no blank space below the panels: ' + JSON.stringify(excess)
+        )
         const sessions = browser.$('section[aria-label="Sessions"]')
         await sessions.$('button*=Working').click()
         assert.match(await sessions.getText(), /No sessions here/)
         await sessions.$('button*=All').click()
         assert.match(await sessions.getText(), /Review portfolio/)
+        const daily = (label) => browser.$('[aria-label="' + label + '"] [role="img"][aria-label*="Claude"]')
+        const costs = daily('Daily API estimates')
+        await costs.waitForExist()
+        assert.match(await costs.getAttribute('aria-label'), /Claude · \$0\.24 · 60%/)
         await browser.$('[data-slot="dashboard"]').$('button*=tokens').click()
-        await browser.$('[aria-label="Daily tokens"]').waitForDisplayed()
+        const tokens = daily('Daily tokens')
+        await tokens.waitForDisplayed()
+        assert.match(await tokens.getAttribute('aria-label'), /Claude · 40K · 40%/)
+        assert.match(await tokens.getAttribute('aria-label'), /Codex · 61.1K · 60%/)
+        await shot(app, 'dashboard-tokens')
         await browser.$('button=What needs approval?').click()
         const log = () => browser.$('[aria-label="Dashboard conversation"]')
         await log().waitForDisplayed({ timeout: 30000 })
         assert.match(await log().getText(), /scripted Dashboard answer/)
         assert.match((await calls()).at(-1).value.input, /Check migrations first/)
         await shot(app, 'dashboard-conversation')
+        const chooseLayout = async (name) => {
+          await browser.$('button[aria-label="Settings"]').click()
+          await browser.$('aside[aria-label="Settings pages"]').$('button=Dashboard').click()
+          const item = browser.$('[data-slot="settings-content"]').$('button=' + name)
+          await item.click()
+          await until(async () => (await item.getAttribute('data-state')) === 'on', 'selected ' + name)
+          await browser.$('button[aria-label="Close settings"]').click()
+          await settle(browser)
+        }
+        await input().setValue('Keep this draft')
+        await chooseLayout('Priorities')
+        const priorities = browser.$('[aria-label="Priorities and recaps"]')
+        await priorities.waitForDisplayed()
+        await priorities.$('button*=ledger-api').click()
+        assert.match(await priorities.$('[aria-expanded="true"]').getText(), /ledger-api/)
+        const limits = browser.$('[aria-label="Remaining plan limits"]')
+        assert.match(await limits.getText(), /Monthly/)
+        assert.ok(
+          await browser.execute((grid) => grid.scrollWidth <= grid.clientWidth + 1, await limits),
+          'the monthly percentage fits in the Priorities column'
+        )
+        await shot(app, 'dashboard-priorities-chat')
+        await chooseLayout('Reading & chat')
+        const projects = () => browser.$('[aria-label="Recent projects"]')
+        assert.match(await projects().$('[aria-pressed="true"]').getText(), /ledger-api/)
+        const panel = browser.$('[aria-label="Reading panel"]')
+        await panel.$('button=Sessions').click()
+        await browser.$('[aria-label="Session list"]').waitForDisplayed()
+        await panel.$('button=Usage').click()
+        await browser.$('[aria-label="Usage"]').waitForDisplayed()
+        await panel.$('button=Recap').click()
+        await projects().$('button*=portfolio').click()
+        await shot(app, 'dashboard-reading-chat')
+        await browser.$('button=Focus').click()
+        assert.match(await browser.$('[data-slot="dashboard"] article h2').getText(), /portfolio/)
+        await browser.$('button=Reading & chat').click()
+        assert.match(await projects().$('[aria-pressed="true"]').getText(), /portfolio/)
+        await browser.$('button*=Notes').click()
+        await browser.$('input[aria-label="New note"]').setValue('Unfinished note')
+        await chooseLayout('Balanced')
+        assert.equal(await browser.$('input[aria-label="New note"]').getValue(), 'Unfinished note')
+        await browser.$('button=Close').click()
+        assert.equal(await input().getValue(), 'Keep this draft')
+        assert.match(await log().getText(), /scripted Dashboard answer/)
+        assert.equal((await calls()).length, 2)
+        await browser.$('button[aria-label="Read full recap for portfolio"]').click()
+        await input().setValue('What should I check before publishing?')
+        await input().click()
+        await browser.keys('Enter')
+        await until(async () => (await input().getValue()) === '', 'focused follow-up answered', 30000)
+        await shot(app, 'dashboard-reading')
+        assert.ok(
+          await browser.execute(() => {
+            const box = document.querySelector('[data-slot="dashboard"]')
+            return (
+              box.querySelector('article p').clientHeight > 60 &&
+              box.querySelector('[role="log"]').clientHeight > 80 &&
+              box.querySelector('[data-slot="composer-foot"]').getBoundingClientRect().bottom <=
+                box.getBoundingClientRect().bottom
+            )
+          }),
+          'reading, chat and composer all fit together'
+        )
+        await browser.$('button=Balanced').click()
         await app.newSession()
         await ready(app)
         await open()
@@ -1624,17 +1810,55 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         await change('Target session', target)
         await input().setValue('Check another pause')
         await shot(app, 'dashboard-target', { keepFocus: true })
+        await input().click()
+        await browser.keys('Enter')
+        const draft = browser.$('textarea[aria-label="Message draft"]')
+        await draft.waitForDisplayed({ timeout: 30000 })
+        await app.gate('hold-dashboard')
+        await browser.$('button[aria-label="Refresh recap"]').click()
+        const stop = browser.$('button[aria-label="Stop Dashboard request"]')
+        await stop.waitForDisplayed()
+        await until(async () => (await calls()).length === 5, 'recap running during draft')
+        await stop.click()
+        await stop.waitForExist({ reverse: true })
+        await rm(join(app.control, 'hold-dashboard'))
+        assert.equal(await draft.getValue(), 'Check a second pause.')
+        await browser.$('button[aria-label="Cancel message"]').click()
+        await browser.$('button=@ Session').click()
+        await change('Target session', target)
         await browser.$('button=Write and send').click()
         await browser.$('button*=Sent to').waitForDisplayed({ timeout: 30000 })
-        assert.equal((await calls()).length, 3)
+        assert.equal((await calls()).length, 6)
         await browser.$('button*=Sent to').click()
         await settledTurns(app, 2)
         assert.equal(await browser.$('[data-session-id]').getAttribute('data-session-id'), target)
         assert.match(await browser.$('main').getText(), /Check a second pause/)
         await browser.$('button[aria-label="Settings"]').click()
-        await browser.$('aside[aria-label="Settings pages"]').$('button=General').click()
+        await browser.$('aside[aria-label="Settings pages"]').$('button=Dashboard').click()
+        const settings = browser.$('[data-slot="settings-content"]')
+        const settingsModel = settings.$('[data-model-picker]')
+        assert.equal(await settingsModel.getAttribute('title'), 'Alternate · High')
+        await settingsModel.click()
+        const settingsEffort = browser.$('[role="slider"][aria-label="Effort"]')
+        await settingsEffort.waitForDisplayed()
+        await settingsEffort.click()
+        await browser.keys('Home')
+        await until(
+          async () => (await settingsEffort.getAttribute('aria-valuetext')) !== 'High',
+          'Settings effort changed'
+        )
+        await browser.keys('Escape')
+        await settle(browser)
+        const title = await settingsModel.getAttribute('title')
+        assert.equal(title, 'Alternate · Low')
+        const focusLayout = settings.$('[aria-label="Focus mode"]')
+        await focusLayout.click()
+        await until(
+          async () => (await focusLayout.getAttribute('aria-checked')) === 'true',
+          'Focus selected in Settings'
+        )
         const interval = (value) => browser.$('button[aria-label="Automatic recap, ' + value + '"]')
-        await interval('Off').scrollIntoView({ block: 'center' })
+        // The embedded driver's click omits pointerdown. Open the Radix menu from the keyboard.
         await browser.execute((button) => button.focus(), await interval('Off'))
         await browser.keys('Enter')
         await browser.$('[role="menuitemradio"]').waitForDisplayed()
@@ -1655,15 +1879,26 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         await browser.$('//*[@role="menuitemradio" and normalize-space(.)="3 hours"]').click()
         await interval('3 hours').waitForDisplayed()
         await shot(app, 'dashboard-settings')
+        await viewport(browser, settingsNarrow.width, settingsNarrow.height)
+        assert.equal(await browser.$('select[aria-label="Settings page"]').getValue(), 'dashboard')
+        assert.ok(await browser.execute((page) => page.scrollWidth <= page.clientWidth + 1, await settings))
+        await shot(app, 'dashboard-settings-narrow')
         await browser.$('button[aria-label="Close settings"]').click()
         await open()
-        assert.equal((await calls()).length, 3)
-        await viewport(browser, 760, 700)
+        assert.equal(await browser.$('button=Focus').getAttribute('aria-pressed'), 'true')
+        assert.equal(await picker().getAttribute('title'), title)
+        await browser.$('button=Balanced').click()
+        assert.equal((await calls()).length, 6)
         await shot(app, 'dashboard-narrow')
         assert.ok(
           await browser.execute(() => {
             const dashboard = document.querySelector('[data-slot="dashboard"]')
-            return dashboard.scrollWidth <= dashboard.clientWidth + 1
+            const send = dashboard.querySelector('[aria-label="Send"]').getBoundingClientRect()
+            const picker = dashboard.querySelector('[data-model-picker]').getBoundingClientRect()
+            return (
+              dashboard.scrollWidth <= dashboard.clientWidth + 1 &&
+              Math.abs(send.y + send.height / 2 - picker.y - picker.height / 2) < 2
+            )
           })
         )
         await viewport(browser, VIEWPORT.width, VIEWPORT.height)
@@ -1674,16 +1909,39 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           async () => !(await browser.$('button[aria-label="Refresh recap"]').isEnabled()),
           'cleared model stops refresh'
         )
-        assert.equal((await calls()).length, 3)
+        assert.equal((await calls()).length, 6)
+        await picker().click()
+        await showModelList(browser)
+        await browser.$('[aria-label="Harness"] button[aria-label="Antigravity"]').click()
+        await browser.$('[role="option"]*=Gemini').click()
+        await until(async () => {
+          if ((await picker().getAttribute('aria-expanded')) !== 'true') return true
+          await browser.keys('Escape')
+          return false
+        }, 'Antigravity selected')
+        await browser.$('button=Focus').click()
+        for (const prompt of ['First question', 'Follow up']) {
+          await input().setValue(prompt)
+          await browser.$('[data-slot="dashboard"] button[aria-label="Send"]').click()
+          await until(async () => (await input().getValue()) === '', 'Antigravity answered', 30000)
+          assert.match(await log().getText(), /Scripted Antigravity answer/)
+        }
+        const agy = await jsonLines(join(app.control, 'dashboard.jsonl'))
+        assert.equal(agy.length, 2)
+        assert.ok(agy[1].args.includes('--conversation'))
+        assert.deepEqual(agy[1].payload, { task: 'ask', question: 'Follow up' })
+        await shot(app, 'dashboard-agy')
         await captureFixtures(app, 'dashboard')
         assert.deepEqual(app.result.missingPairs ?? [], [])
       },
       async (app) => {
         const paths = await folders(['bytebite-code', 'ledger-api', 'thesis-notes', 'portfolio', 'scratch'])
         app.workspace = paths.scratch
+        app.environment.BYTEBITE_CODE_ANTIGRAVITY_SCENARIO = 'dashboard'
         await prepareScriptedTitles(app)
-        return seedUsageHome(app)
-      }
+        return seedUsageHome(app, { includeClaude: true })
+      },
+      UsageProvidersApp
     )
   }
   if (only === 'titles') {

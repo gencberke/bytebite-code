@@ -523,11 +523,17 @@ impl Provider for ClaudeProvider {
             },
         }
     }
+    fn supports_dashboard(&self, _version: &str) -> bool {
+        true
+    }
     async fn dashboard(
         &self,
         request: bytebite_code_provider::title::TitleRequest,
-    ) -> Result<bytebite_code_contracts::DashboardReply, String> {
-        self.dashboard_reply(request).await
+        _conversation: Option<&str>,
+    ) -> Result<(bytebite_code_contracts::DashboardReply, Option<String>), String> {
+        self.dashboard_reply(request)
+            .await
+            .map(|reply| (reply, None))
     }
     async fn generate_title(
         &self,
@@ -1182,6 +1188,8 @@ async fn read_turn(
         // A steer still waiting would start a Turn of its own: the Turn failed, was
         // stopped, or Claude did not start it as the Turn's next turn in time.
         Ok(Some(end)) if end.cessation_confirmed => {
+            attached.runtime.tasks.limited =
+                matches!(end.outcome, Outcome::Failed { limit: Some(_), .. });
             if !attached
                 .steers
                 .withdraw_leftovers(
@@ -1198,7 +1206,10 @@ async fn read_turn(
                 busy = true;
             }
         }
-        _ => attached.steers.abandon(),
+        _ => {
+            attached.runtime.tasks.limited = false;
+            attached.steers.abandon();
+        }
     }
     attached.runtime.set_busy(busy);
     result
@@ -1235,6 +1246,7 @@ async fn read_turn_frames(
     let reference = reference.as_str();
     let resolved = turn_settings::resolve(catalog, selection)?;
     let autonomous = prompt.is_none();
+    let mut wake_init = rt.tasks.wake_init.take();
     // A continuation inherits the already-verified attachment. Some versions
     // send another init before model frames, while a request can come first.
     let mut saw_init = false;
@@ -1299,7 +1311,7 @@ async fn read_turn_frames(
             _=async {if let Some((d, _))=&awaiting_steer {time::sleep_until(*d).await} else {std::future::pending::<()>().await}}, if awaiting_steer.is_some() => Incoming::SteerWait,
             _=time::sleep_until(startup_deadline), if !verified && !stopping => Incoming::StartupDeadline,
             frame=async {
-                match first_frame.take() {
+                match wake_init.take().or_else(|| first_frame.take()) {
                     Some(frame) => Ok(frame),
                     None => rt.read().await,
                 }
@@ -1554,7 +1566,10 @@ async fn read_turn_frames(
                     let preceding_wake = (init_may_be_wake
                         || (!autonomous && !saw_init && rt.tasks.has_wake_candidate()))
                         && prompt_result::task_notification(&frame)
-                        && frame["num_turns"].as_u64().is_some_and(|count| count > 0)
+                        && (frame["num_turns"].as_u64().is_some_and(|count| count > 0)
+                            || (rt.tasks.limited
+                                && init_may_be_wake
+                                && prompt_result::empty_notification(&frame)))
                         && !prompt_result::has_prompt_echo(&frame)
                         && frame["session_id"].as_str() == Some(reference);
                     if preceding_wake && !stopping {
@@ -1809,9 +1824,10 @@ async fn read_turn_frames(
                         continue;
                     }
                     if saw_init {
-                        if !permit_user_init {
-                            return Err("Claude sent duplicate initialization".into());
-                        }
+                        rt.tasks.accept_user_init_after_wake(
+                            permit_user_init,
+                            init_may_be_wake && !autonomous,
+                        )?;
                         for reference in seen.drain() {
                             let _ = events.send(ProviderEvent::RequestExpired { reference });
                         }

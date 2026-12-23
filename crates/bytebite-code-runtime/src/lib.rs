@@ -1969,11 +1969,11 @@ pub async fn request(
         tokio::try_join!(send, output.read_to_end(&mut bytes))
             .map_err(|error| format!("Could not exchange one-shot provider output: {error}"))?;
         if bytes.len() as u64 > output_limit {
-            return Err("Provider response exceeds the title output limit".into());
+            return Err("Provider response exceeds the output limit".into());
         }
         let status = job.version_status()?;
         if !status.success || status.error.is_some() {
-            return Err("Provider could not generate a title".into());
+            return Err("Provider could not complete generation".into());
         }
         Ok(bytes)
     }

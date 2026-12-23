@@ -351,18 +351,22 @@ test('a subagent is one line in its Turn and opens its own work in the Subagents
 
   await click(detail.querySelector('button[aria-label="Back to subagents"]')!)
   const list = panel().querySelector('[data-slot="subagents-panel"]')!
-  assert.match(list.textContent!, /Active · 1/)
-  assert.match(list.textContent!, /Done · 1/)
-  const pingPreview = list.querySelector('button[data-child-id="ping"]')!.textContent!
-  assert.match(pingPreview, /awaiting approval/)
-  assert.match(pingPreview, /Checking main\.rs/)
-  assert.doesNotMatch(pingPreview, /Investigate the reader/)
-  assert.match(list.querySelector('button[data-child-id="pong"]')!.textContent!, /Pong crashed\./)
-  assert.equal(activityReads().length, 1, 'the list shows previews without reading more child histories')
+  assert.match(list.textContent!, /1 waiting/)
+  assert.match(list.textContent!, /1 failed/)
+  const ping = list.querySelector('button[data-child-id="ping"]')!
+  const pong = list.querySelector('button[data-child-id="pong"]')!
+  assert.match(ping.textContent!, /Awaiting approval/)
+  assert.doesNotMatch(list.textContent!, /Checking main\.rs|Investigate the reader|Pong crashed/)
   assert.equal(row('ping').querySelector('[data-current]'), null)
-  const pong = [...list.querySelectorAll('button')].find((button) => /Pong/.test(button.textContent!))!
+  await click(ping)
+  assert.match(list.textContent!, /Checking main\.rs/)
+  assert.equal(ping.getAttribute('aria-expanded'), 'true')
   await click(pong)
-  assert.match(panel().textContent!, /Pong crashed\./, 'a list row drills into its detail')
+  assert.equal(ping.getAttribute('aria-expanded'), 'false')
+  assert.doesNotMatch(list.textContent!, /Checking main\.rs/)
+  assert.match(list.textContent!, /Pong crashed\./)
+  assert.equal(activityReads().length, 1, 'inline reports never fetch individual histories')
+  await click([...list.querySelectorAll('button')].find((button) => button.textContent === 'View activity')!)
   const back = panel().querySelector<HTMLElement>('button[aria-label="Back to subagents"]')!
   assert.equal(ui.document.activeElement, back, 'a detail opened from the list takes focus on Back')
   await click(back)
@@ -371,6 +375,11 @@ test('a subagent is one line in its Turn and opens its own work in the Subagents
     'pong',
     'Back returns focus to the row of the child it showed'
   )
+
+  const restored = panel().querySelector('button[data-child-id="pong"]')!
+  assert.equal(restored.getAttribute('aria-expanded'), 'true')
+  await click(restored)
+  assert.doesNotMatch(panel().textContent!, /Pong crashed|View activity/)
 
   await click(ui.container.querySelector('button[aria-label^="Session details"]')!)
   const inspector = ui.document.querySelector('[role="dialog"][aria-label="Session details"]')!
@@ -782,6 +791,10 @@ test('Back focuses the first visible row when the child opened from the list was
   await ui.act(async () => {
     first.focus()
     first.click()
+  })
+  await ui.act(async () => {
+    const activity = [...ui.container.querySelectorAll('button')].find((button) => button.textContent === 'View activity')!
+    activity.click()
   })
   const back = ui.container.querySelector<HTMLButtonElement>('button[aria-label="Back to subagents"]')!
   assert.ok(ui.document.activeElement === back)

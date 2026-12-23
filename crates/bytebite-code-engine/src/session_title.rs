@@ -41,9 +41,15 @@ pub(super) fn fallback(text: &str) -> String {
     text.chars().take(64).collect()
 }
 
-pub(super) fn title_choice(
+pub(super) enum Generation {
+    Title,
+    Dashboard,
+}
+
+pub(super) fn generation_choice(
     state: &State,
     selection: TitleModelSelection,
+    purpose: Generation,
 ) -> Result<(ModelSelection, &ProviderAvailability), String> {
     let check = state
         .provider_checks
@@ -51,14 +57,20 @@ pub(super) fn title_choice(
         .filter(|check| {
             !check.checking && check.error.is_none() && check.catalog_revision.is_some()
         })
-        .ok_or("The title provider's model catalog is unavailable")?;
-    if check.capabilities.title_generation != Some(true) {
-        return Err("This provider does not support title generation".into());
+        .ok_or("The provider's model catalog is unavailable")?;
+    match purpose {
+        Generation::Title if check.capabilities.title_generation != Some(true) => {
+            return Err("This provider does not support title generation".into());
+        }
+        Generation::Dashboard if check.capabilities.dashboard_generation != Some(true) => {
+            return Err("This provider does not support Dashboard".into());
+        }
+        _ => {}
     }
     let availability = check
         .availability
         .as_ref()
-        .ok_or("Title generation requires a checked provider model catalog")?;
+        .ok_or("Generation requires a checked provider model catalog")?;
     if let Some(reason) = &availability.title_unavailable_reason {
         return Err(reason.clone());
     }
@@ -77,7 +89,7 @@ pub(super) fn validate_title_setting(state: &State, setting: &Setting) -> Result
     if selection.provider_instance.trim().is_empty() || selection.model.trim().is_empty() {
         return Err("Choose a provider and model for titles".into());
     }
-    title_choice(state, selection).map(|_| ())
+    generation_choice(state, selection, Generation::Title).map(|_| ())
 }
 
 impl Engine {
@@ -99,7 +111,8 @@ impl Engine {
         if state.provider_is_updating(&binding) {
             return;
         }
-        let Ok((selection, availability)) = title_choice(state, selection) else {
+        let Ok((selection, availability)) = generation_choice(state, selection, Generation::Title)
+        else {
             return;
         };
         let Some(provider) = state.providers.adapter(&binding) else {

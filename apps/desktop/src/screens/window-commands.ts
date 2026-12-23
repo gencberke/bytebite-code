@@ -34,6 +34,7 @@ export function windowCommands(
   const waiting = nextWaitingSession(controller, selected)
   const working = control?.sessionId === selected && control?.latestTurn?.status === 'working'
   const actions: AppCommandActions = {
+    dashboard: source.dashboard ? controller.openDashboard : undefined,
     newSession: () => void controller.openDraft(),
     projects: orderedProjects(projects).map((project) => ({
       id: project.id,

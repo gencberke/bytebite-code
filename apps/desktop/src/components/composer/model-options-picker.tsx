@@ -1,4 +1,4 @@
-import { CheckLgIcon } from '@/components/ui/icons'
+import { CheckLgIcon, ChevronDownMdIcon } from '@/components/ui/icons'
 import { useId, useState, type ReactNode } from 'react'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import type { ProviderView } from '@/components/session-list/session-list-view'
@@ -46,6 +46,7 @@ type ModelOptionsPickerProps = {
    * row, `start` where it leads the card composer's foot row, as the work mode's menu does.
    */
   align?: 'start' | 'end'
+  showChevron?: boolean
 }
 
 /**
@@ -69,6 +70,7 @@ export function ModelOptionsPicker({
   onFastChange,
   onOptionChange,
   defaultOpen,
+  showChevron,
   align = 'end'
 }: ModelOptionsPickerProps) {
   const [open, setOpen] = useState(defaultOpen !== undefined)
@@ -157,6 +159,7 @@ export function ModelOptionsPicker({
               </span>
             ) : null}
           </span>
+          {showChevron && <ChevronDownMdIcon className="text-muted-foreground" />}
         </Button>
       </PopoverTrigger>
       <PopoverContent

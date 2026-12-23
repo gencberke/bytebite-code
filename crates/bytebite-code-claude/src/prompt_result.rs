@@ -98,6 +98,20 @@ pub fn task_notification(frame: &Value) -> bool {
     frame["origin"]["kind"] == "task-notification"
 }
 
+/// A task envelope without any model work. Only checked for a pending wake.
+pub fn empty_notification(frame: &Value) -> bool {
+    frame["subtype"] == "success"
+        && frame["is_error"] != true
+        && !interrupted(frame)
+        && failure(frame).is_none()
+        && task_notification(frame)
+        && frame.get("local_command").is_none_or(Value::is_null)
+        && frame["result"]
+            .as_str()
+            .is_none_or(|text| text.trim().is_empty())
+        && frame["num_turns"].as_u64().unwrap_or_default() == 0
+}
+
 fn echoed(frame: &Value) -> Vec<&str> {
     match frame["user_message_uuids"].as_array() {
         Some(uuids) => uuids.iter().filter_map(Value::as_str).collect(),
@@ -204,6 +218,18 @@ mod tests {
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
         frame
+    }
+
+    #[test]
+    fn only_empty_task_results_without_local_commands_are_notifications() {
+        let mut frame = result(json!({"num_turns":0,"result":""}));
+        assert!(!empty_notification(&frame));
+        frame["origin"] = json!({"kind":"task-notification"});
+        assert!(empty_notification(&frame));
+        frame["local_command"] = json!("help");
+        assert!(!empty_notification(&frame));
+        frame["local_command"] = Value::Null;
+        assert!(empty_notification(&frame));
     }
 
     #[test]

@@ -2016,3 +2016,29 @@ records the format, boundaries and asset cost. The owner also approved lazy
 highlight.js after the native syntax trial and made the [conversation quality
 principles](product.md#everyday-conversation-quality) a standing standard.
 Visual acceptance is separate.
+
+## D-92: Run linked HTML pages in the reply
+
+Status: accepted
+
+2026-12-23 · Owner, [GEN-363](https://linear.app/gencberke/issue/GEN-363).
+Extends [D-91](#d-91-keep-explanatory-visuals-local-to-the-reply), which left
+executable pages out. An agent's link to a self-contained workspace page shows
+it live in the conversation. The owner rejected a first version that opened it
+only in a separate window: everything should be visible in the chat. It must
+also be cheap in performance, efficiency, resource use and model quota, so there
+is no new tool, second model request or browser download, and a page runs only
+near the visible part of the conversation. The
+[contract](specs/visual-replies.md#linked-pages) records the isolation and why
+only macOS offers it.
+
+## D-93: Choose a Dashboard layout in Settings
+
+Status: accepted
+
+2026-12-23 · Owner, [GEN-356](https://linear.app/gencberke/issue/GEN-356).
+Keep all three arrangements from the interactive comparison. A user can
+prioritize pending decisions or reserve more space for reading and chat
+without losing the overview as an option. Expose the layout and Focus in
+Settings → Dashboard. See [behavior](specs/dashboard.md) and
+[visual details](design/surfaces.md#dashboard). App acceptance is separate.

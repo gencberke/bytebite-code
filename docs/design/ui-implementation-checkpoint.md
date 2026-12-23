@@ -108,8 +108,10 @@ The What's New dialog and Updates entry in
 pending owner review ([GEN-358](https://linear.app/gencberke/issue/GEN-358)).
 
 **Subagents in chat and the side panel ([GEN-319](https://linear.app/gencberke/issue/GEN-319)).**
-The two-line rows in `session-timeline/child-work:narrowColumn`,
-`severalChildren`, `subagentsTabList` and `subagentsTabAllDone`, and the detail header in
+The owner selected B (one list with inline reports) on December 23. The assembled
+panel awaits visual review against that direction. See `session-timeline/child-work`
+states `subagentsTabList`, `subagentsTabAllDone` and `subagentsTabReportedResults`.
+The two-line chat rows in `narrowColumn` and `severalChildren`, and the detail header in
 `delegatedChild` and `splitPanelSettled`, are provisional pending owner review.
 So is `severalAfterTurn`: running children in one folded group and the
 unfinished task list last, after the Turn (requested 2026-12-22).
@@ -563,8 +565,20 @@ this choice. Connected app parity and acceptance remain separate.
 The connected composite is `dashboard/dashboard` (overview and conversation).
 Compare it in the native `dashboard` case and check the note editor against
 the approved preview. The model selector names the available account and
-model. The Session link names its real target. Settings → General and direct
-delivery are additions under D-90.
+model. The Session link names its real target. Scheduled recaps and direct
+delivery are additions under D-90. The revised Overview, Focus and conversation
+states are provisional. Compare the full recap, layout controls, Session list
+height and persistent sidebar shortcuts in the Dashboard case.
+Following the 2026-12-22 owner request, compare brand marks and the stacked
+cost and token shares in both themes. Check Settings → Dashboard against
+`settings/settings-directions:groupedDashboard`. The colors and Settings
+page await owner acceptance in the app. The owner chose all three
+`dashboard/dashboard-directions` layouts on 2026-12-23. Compare Balanced,
+Priorities and Reading & chat with the same data, both empty and with a
+reply. Check the new Settings diagrams, Focus switch and return to the
+chosen layout. Compare the two additional conversations in the native
+Dashboard case.
+Use the visual replies case for keyboard and resting table controls.
 
 ## Visual replies
 
@@ -573,3 +587,5 @@ The [GEN-357](https://linear.app/gencberke/issue/GEN-357) comparison uses
 in the native `visual-replies` case. These are provisional examples at
 the desktop conversation width. The [surface](surfaces.md#conversation-and-requests)
 describes the affected states. Previous chat acceptance did not cover them.
+The linked page card (`linkedPage`, native case `html-page`) awaits the owner's
+review under [GEN-363](https://linear.app/gencberke/issue/GEN-363).

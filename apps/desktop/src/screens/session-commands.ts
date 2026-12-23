@@ -89,6 +89,7 @@ export function useSessionShortcuts(
       'open-settings': onOpenSettings,
       'toggle-sidebar': onToggleSidebar,
       'toggle-changes': onToggleChanges,
+      dashboard: controller.source.dashboard ? controller.openDashboard : undefined,
       'new-session': () => {
         void controller.openDraft()
       },

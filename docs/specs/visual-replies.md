@@ -26,13 +26,64 @@ The assistant's Markdown is the saved version and the whole-reply copy source. N
   <section data-tab="Assumptions">18 arrivals/s. Each query holds a connection for 400 ms.</section>
   ```
 
+- [Linked pages](#linked-pages) show a complete HTML document from the workspace.
 - Inputs, disclosure state and the selected tab stay local across source inspection and expansion. Reset restores the supplied numbers. Reopening history starts from saved source. The agent never learns changes through the view.
 - In a settled table, copy normalized Markdown with link destinations or CSV with labels and spreadsheet formula protection. In the expanded view, sort by a column, copy the current order or reset it. The inline table stays in the author's order. Expanding uses only cached workspace thumbnails.
-- Select a passage within one completed reply to quote it. Tab, then Enter, or click Quote. Append a Markdown blockquote to the writable draft. Escape dismisses it. Editing an earlier message, a cross-message selection and read-only Sessions do not offer that action.
+- Select a passage within one completed reply to quote it. Tab, then Enter, or click Quote. Open an editor at the selection and optionally write a comment. Add to draft saves the passage and comment as a separate item above the message. Enter adds a line, Mod+Enter saves, and Cancel or Escape discards only the open edit.
+- Keep saved quotes per Session across navigation and reload. Allow repeated passages, editing each comment and removing individual items without changing the message text. Preserve the selected words. Send, Queue and Steer format each passage as a Markdown blockquote followed by its comment in draft order, before any diff comments. After queuing, the combined message is editable as text. Editing an earlier message, a cross-message selection and read-only Sessions do not offer that action.
+
+### Linked pages
+
+A paragraph in a settled reply that contains only a link to a workspace `.html`
+or `.htm` file shows that page live in the reply, without a click. The link and
+**Expand** show it over the window. **Open source** uses the reader's
+[file destination](workspace-files.md#file-links-in-the-conversation). Links
+inside a sentence, with a line number or to a website are unchanged.
+
+Expanding and closing keep the same running page, with whatever the reader did
+in it. Escape closes the larger view, also from inside the page unless the page
+uses the key itself. Inline JavaScript and CSS work, as do `data:` images and
+fonts. The page has a fixed height in the reply and scrolls inside it, so
+loading never moves the text around it.
+
+The owner's condition is that this stays cheap in performance, resource use
+and model quota ([D-92](../decisions.md#d-92-run-linked-html-pages-in-the-reply)).
+A page is read once, through the confined workspace reader, when it comes within
+one screen of view. Further away it is removed with everything it was running,
+and returning reads the current file and starts it again. No provider request is
+involved and the page is not kept in history. A missing file, one over the
+reader's 1 MiB or 20,000 line limit and any other failure are named on the card
+with **Retry**.
+
+The agent is told once, in its introduction, to link a self-contained page
+alone in a paragraph and to say when the chat cannot show something.
 
 ## Invariants and failures
 
-Never execute model code, follow links or use the network to render a visual. Parse a bounded fragment as data and construct only known elements with application-controlled attributes. Preserve source if a renderer is unavailable, over budget or cannot interpret its input. User messages, file previews, plans and tool logs do not create active visual replies. Preserve the [history and streaming contract](paged-history-contract.md).
+A linked page runs in a frame with an opaque origin and its own content policy.
+It must not reach app commands, the app's document or storage, other files, the
+network, popups or the main window's address. The app's policy admits frames
+only from the `page-preview:` scheme, which also stops a page from leaving for
+a website. Each read is served once under a random address and never cached.
+
+WebRTC, DNS prefetching and link preconnecting do not ask a content policy, so
+the host turns them off for the app's webview, which uses none of them. If
+WebKit does not confirm all three, every page is unavailable. The development
+app loads its interface from Vite without the bundled policy, so there a page
+can still move its own frame to a website.
+
+Only **macOS** offers pages. Never register the scheme on Windows as it stands.
+WebView2 adds Tauri's start scripts, including the key that authorizes app
+commands, to every frame, and Tauri treats a registered scheme as local. Linux
+has not been exercised. Elsewhere the file link stays. Recheck these facts with
+the `html-page` native case when upgrading Tauri, wry or the supported macOS.
+
+A page shares the webview's thread, so one that never yields freezes the window.
+The app notes a page before it runs and clears the note once the window still
+answers a second later. A page still noted at the next start does not run until
+the reader chooses **Run**, so a restart always recovers.
+
+The rest of this section covers fences in the reply. Never execute their code, follow links or use the network to render a visual. Parse a bounded fragment as data and construct only known elements with application-controlled attributes. Preserve source if a renderer is unavailable, over budget or cannot interpret its input. User messages, file previews, plans and tool logs do not create active visual replies. Preserve the [history and streaming contract](paged-history-contract.md).
 
 Only enhance eligible final replies near the viewport. During streaming, partial history loads and Find reveals, keep the source readable. Cap syntax highlighting at 32,000 characters and keep the block plain if a line exceeds 2,000 characters or the highlighter returns over 3,000 spans. Limit each diagram to 12,000 characters, 160 edges and a 512,000 output budget. Limit formulas to 4,096 characters and disable custom definitions and trusted commands. A visual has at most 16,384 source characters, 384 parsed nodes, 12 levels, 12 sliders and 8 tabs. Each expression allows 240 characters and 64 tokens.
 
@@ -80,3 +131,9 @@ T3 Code at `469edb64a7` (ahead of the historical inventory pin) documents the di
 ## Acceptance
 
 Exercise a streamed reply, re-open the saved result, use a control, copy the original and quote into an existing draft. Verify no new provider turn. Test plain HTML and malformed and hostile fragments, and compare ordinary answer rendering and bundle size.
+
+For linked pages run `pnpm test:native --ui-parity --case html-page`. It checks
+that a page runs in view, keeps its state when expanded, stops once far away and
+runs again on return, and opens a page that
+tries each forbidden route against local TCP and UDP listeners. DNS prefetching
+is confirmed through WebKit's setting, not observed on the wire.

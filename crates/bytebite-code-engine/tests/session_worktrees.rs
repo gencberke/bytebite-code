@@ -712,19 +712,30 @@ async fn stop_while_git_creates_the_worktree_starts_no_provider_and_leaves_nothi
             .accepted
     );
     wait(|| summary_of(&engine, &session_id).latest_turn_status == TurnStatus::Interrupted).await;
-    let stopped = summary_of(&engine, &session_id);
+    let stopped = engine.read_session_control(&session_id).unwrap();
+    let error = stopped
+        .latest_turn
+        .and_then(|turn| turn.error)
+        .map(|error| error.preview);
+    let registered = fixture.registered();
+    let diagnostics = format!("turn error: {error:?}, registered: {registered:?}");
     assert_eq!(
-        stopped.worktree.unwrap().state,
-        SessionWorktreeState::NotCreated
+        stopped.summary.worktree.unwrap().state,
+        SessionWorktreeState::NotCreated,
+        "{diagnostics}"
     );
-    assert!(fixture.inputs().is_empty(), "no provider Turn starts");
-    assert_eq!(fixture.registered().len(), 1);
+    assert!(
+        fixture.inputs().is_empty(),
+        "no provider Turn starts, {diagnostics}"
+    );
+    assert_eq!(registered.len(), 1, "{diagnostics}");
     assert!(
         git(&fixture.repo, &["branch", "--list", &branch])
             .trim()
-            .is_empty()
+            .is_empty(),
+        "{diagnostics}"
     );
-    assert!(!Path::new(&started.workspace).exists());
+    assert!(!Path::new(&started.workspace).exists(), "{diagnostics}");
     engine.shutdown().await;
 }
 

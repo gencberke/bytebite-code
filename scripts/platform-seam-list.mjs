@@ -6,6 +6,10 @@
 /** Places where behavior differs by operating system. */
 export const SEAMS = [
   {
+    seam: 'Isolated page preview',
+    files: ['apps/desktop/src-tauri/src/page_preview.rs']
+  },
+  {
     seam: 'Owned process tree',
     files: [
       'crates/bytebite-code-runtime/src/lib.rs',
@@ -108,6 +112,7 @@ export const SEAMS = [
   },
   { seam: 'Exact clipboard text', files: ['apps/desktop/src-tauri/src/clipboard.rs'] },
   { seam: 'Standalone Codex process environment', files: ['crates/bytebite-code-codex/src/runtime.rs'] },
+  { seam: 'App update installation and relaunch', files: ['apps/desktop/src-tauri/src/app_updates.rs'] },
   { seam: 'Keep awake', files: ['apps/desktop/src-tauri/src/keep_awake.rs'] },
   {
     seam: 'Window: frame, material, close and quit, single instance',

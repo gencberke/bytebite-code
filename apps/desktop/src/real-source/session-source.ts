@@ -25,6 +25,7 @@ import { RealResourceUsage } from './resource-usage-source'
 import { EditorAttempts } from '@/app/editor-attempts'
 import { SessionNotifications } from '@/app/session-notifications'
 import { tauriNotificationHost } from './notification-host'
+import { isMacPlatform } from '@/lib/platform-keys'
 
 // The composer's message commands. A failed dispatch leaves their outcome unknown.
 const messageCommands = new Set<Command['kind']>([
@@ -226,6 +227,7 @@ export function createRealSessionSource(): SessionSource & {
     workspaceChanges,
     readWorkspaceMentions: (sessionId, workspace) => invoke('read_workspace_mentions', { sessionId, workspace }),
     workspaceFiles,
+    openPagePreview: isMacPlatform ? (sessionId, path) => invoke('open_page_preview', { sessionId, path }) : undefined,
     commandId: () => crypto.randomUUID(),
     submit,
     captureAttachedDraft,

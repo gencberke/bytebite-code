@@ -15,6 +15,7 @@ function preview(pageId: SettingsPageId, failed = false) {
 export const groupedGeneral = preview('general')
 export const groupedAppearance = preview('appearance')
 export const groupedTranscript = preview('session-view')
+export const groupedDashboard = preview('dashboard')
 export const groupedSessions = preview('sessions')
 export const groupedArchive = preview('archive')
 export const groupedSaveFailed = preview('sessions', true)

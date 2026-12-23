@@ -1096,7 +1096,14 @@ fn a_pushed_approval_says_how_to_answer_or_that_only_the_user_can() {
 /// and a child Session can address its parent.
 #[tokio::test]
 async fn a_parent_and_its_child_are_each_introduced_to_their_role() {
+    for enabled in [false, true] {
+        check_introductions(enabled).await;
+    }
+}
+
+async fn check_introductions(enabled: bool) {
     let (fixture, _store) = checked_fixture().await;
+    fixture.engine.set_page_previews(enabled).unwrap();
     let (_parent, token) = fixture.session("hold:parent").await;
     fixture
         .delegate(&token, titled("hold:child", "Child"))
@@ -1136,6 +1143,8 @@ async fn a_parent_and_its_child_are_each_introduced_to_their_role() {
         "{visible:?}"
     );
     assert!(told[0].contains("data-expr") && !told[1].contains("data-expr"));
+    assert_eq!(told[0].contains("workspace .html"), enabled);
+    assert!(!told[1].contains(".html"));
     assert!(visible[1].contains("`send_message`") && visible[1].contains("session_id \"parent\""));
     let launched: Vec<String> = fixture
         .script

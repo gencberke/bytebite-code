@@ -1,5 +1,4 @@
 import { ImageDialog, ZoomableImage } from '@/components/attachments/image-preview'
-import { DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ExclamationMarkCircleIcon, ExternalLinkIcon, EyeIcon, TextWrapIcon } from '@/components/ui/icons'
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { FileMarkdownPreview } from './file-markdown-preview'
@@ -267,11 +266,7 @@ function FilePicture({ name, image }: { name: string; image: Extract<FileViewerV
       <figcaption className="text-xs text-muted-foreground tabular-nums">{image.detail}</figcaption>
       {open && (
         <ImageDialog onClose={() => setOpen(false)} returnFocus={() => trigger.current?.focus()}>
-          <DialogHeader>
-            <DialogTitle className="pr-6 break-words">{name}</DialogTitle>
-            <DialogDescription className="break-words font-mono text-xs">{image.detail}</DialogDescription>
-          </DialogHeader>
-          <ZoomableImage src={image.url} alt={name} />
+          <ZoomableImage src={image.url} alt={name} detail={image.detail} />
         </ImageDialog>
       )}
     </figure>
