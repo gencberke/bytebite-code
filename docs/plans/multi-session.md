@@ -53,10 +53,13 @@ directions, independent tools, shortcut focus, restoring the reading position
 in an expanded message and one explicit send to the intended Session. The
 agent endpoint test covered bounded, paged reads. No live provider was used.
 
-The memory guard stopped the separate tabbed-side-panel component test at
-1662 MB. It was not retried. The shortcut focus defect reproduced in the
-assembled app and passed after routing the shortcut through the active
-pane. The memory cause and the rest of that component test remain unverified.
+On Windows the memory guard stopped the separate tabbed-side-panel component
+test at 1662 MB. The shortcut focus defect reproduced in the assembled app
+and passed after routing the shortcut through the active pane. On macOS the
+test passes at 316 MB. Failing one of its focus assertions on purpose grew it
+to 2.6 GB, because Node printed the whole jsdom window for the error. That
+likely explains the Windows stop. `tests/dom-assertions.mjs` now names the two
+elements instead. The test still needs one Windows run.
 Inherited history and archive Undo across panes have no separate native proof.
 The owner still reviews the visual direction and physical mouse or trackpad
 behavior together on the candidate. No install or release is implied.

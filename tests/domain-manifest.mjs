@@ -305,6 +305,7 @@ export const DOMAINS = [
       'tests/app/renderer-batch.test.mjs'
     ],
     componentTests: [
+      'apps/desktop/tests/chat-page.test.tsx',
       'apps/desktop/tests/chat-markdown-blocks.test.tsx',
       'apps/desktop/tests/chat-markdown-stream-cost.test.tsx',
       'apps/desktop/tests/chat-code-visuals.test.tsx',
@@ -928,6 +929,7 @@ export const DOMAINS = [
       'tests/tooling/native-fixture-pair.test.mjs',
       'tests/tooling/native-measure.test.mjs',
       'tests/tooling/documentation-check.test.mjs',
+      'tests/tooling/dom-assertions.test.mjs',
       'tests/tooling/platform-seams.test.mjs',
       'tests/tooling/release-version.test.mjs',
       'tests/tooling/rust-boundaries.test.mjs',

@@ -12,6 +12,12 @@ upgrade on either platform. Linux is not built or checked.
 
 ## Capability by platform
 
+On December 23 a macOS arm64 acceptance build of `14e36278` with the usage
+reader fixes passed `history-selection`, `multi-session`, `usage-providers`
+and `dashboard` in WebKit with scripted providers. The engine, app, component
+and tooling suites passed on the same tree. Physical dragging, translucent
+windows with several panes and an installed package were not checked.
+
 On December 23 the Windows WebView2 development build passed C7 with
 keyboard resizing, narrow and wide layouts and maximized restore. These
 automated checks do not cover physical dragging or switching monitors.

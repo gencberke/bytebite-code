@@ -156,7 +156,9 @@ file's process after 180 s, and prints that the code under test has a loop or
 leak. The V8 heap caps alone do not stop this (a runaway reached 2.2 GB of
 resident memory under a 1 GiB heap and outlived its 30 s test timeout).
 `BYTEBITE_CODE_TEST_RSS_LIMIT_MB` and `BYTEBITE_CODE_TEST_FILE_LIMIT_S` change the limits; 0
-turns one off. Run a single component file with
+turns one off. The guard also loads `tests/dom-assertions.mjs`, so a failed
+`assert.equal` on DOM nodes names the elements instead of printing the whole
+jsdom window, which alone could pass the memory limit. Run a single component file with
 `pnpm --dir apps/desktop test:file tests/<name>.test.tsx`, adding
 `--test-name-pattern=<name>` for one test, so the guard is loaded.
 

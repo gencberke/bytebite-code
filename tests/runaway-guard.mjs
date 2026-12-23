@@ -12,6 +12,7 @@
  * the limits; 0 turns a limit off.
  */
 import { Worker } from 'node:worker_threads'
+import './dom-assertions.mjs'
 
 const limit = (name, fallback) => {
   const value = Number(process.env[name] ?? fallback)
