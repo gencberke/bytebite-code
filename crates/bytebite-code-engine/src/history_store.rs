@@ -1815,6 +1815,35 @@ mod tests {
         assert_eq!(tasks, 0);
         drop(store);
 
+        // 0.2.26 used schema 16 with a rollback journal. The 0.3 beta
+        // and stable use the same schema 17 and WAL. Exercise both opens.
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA user_version=16;")
+            .unwrap();
+        drop(db);
+        for _ in 0..2 {
+            let reopened = HistoryStore::open(dir.path()).unwrap();
+            let db = &reopened.connection;
+            assert_eq!(
+                db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+                    .unwrap(),
+                17
+            );
+            assert_eq!(
+                db.pragma_query_value(None, "journal_mode", |row| row.get::<_, String>(0))
+                    .unwrap(),
+                "wal"
+            );
+            let (history, receipts) = reopened.load().unwrap();
+            assert_eq!(history.sessions[0].items, session.items);
+            assert_eq!(history.sessions[0].turns, session.turns);
+            assert_eq!(receipts["command"], receipt);
+            assert_eq!(
+                reopened.agent_request("session", "request").unwrap(),
+                Some(("digest".into(), "{}".into()))
+            );
+        }
+
         // A reader one schema behind refuses this store and leaves it as it was.
         Connection::open(&path)
             .unwrap()

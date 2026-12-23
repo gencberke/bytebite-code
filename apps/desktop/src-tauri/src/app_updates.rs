@@ -418,5 +418,15 @@ mod tests {
             Some(v("0.2.24"))
         );
         assert_eq!(candidate(&releases, &v("0.3.0-beta.1"), true, "app"), None);
+
+        releases.push(release("0.2.26", false));
+        releases.push(release("0.3.0", false));
+        for (installed, beta) in [("0.2.26", false), ("0.3.0-beta.1", true)] {
+            assert_eq!(
+                candidate(&releases, &v(installed), beta, "app"),
+                Some(v("0.3.0"))
+            );
+        }
+        assert_eq!(candidate(&releases, &v("0.3.0"), true, "app"), None);
     }
 }
