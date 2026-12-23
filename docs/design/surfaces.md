@@ -234,10 +234,10 @@ has no idle outer divider. Counts sit above one list with waiting children first
 then running and settled work. The completed count says "done" if it includes
 a child without a confirmed outcome or one that stopped. Each row keeps the
 mark, medium-weight task name and duration on one line. Hover or keyboard
-focus reveals a chevron beside the name. It points down while the report is open. A muted line below names the child's model (provider if unavailable)
+focus reveals a chevron beside the name. It points down while the report is open.
+A muted line below names the child's model (provider if unavailable)
 and effort. A pending request, stop status or live progress takes the effort's
-place while the row is collapsed. Selecting a
-row opens one inset report with provider, state, a short excerpt when available
+place while the row is collapsed. Selecting a row opens one inset report with provider, state, a short excerpt when available
 and `View activity`. Selecting it again folds it. Back from activity restores the
 expanded row and the list position.
 The pinned detail title wraps above a muted model ·

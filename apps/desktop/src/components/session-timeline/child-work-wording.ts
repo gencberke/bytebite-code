@@ -2,6 +2,19 @@ import type { ChildWorkState, ChildWorkUnreportedFact, ChildWorkView } from './c
 
 export const missingChildDetail = 'Could not find this subagent in the conversation.'
 
+/** Recover a short task heading for a one-word native name without guessing from progress or results. */
+export function childWorkTitle(title: string, brief?: string): string {
+  if (!brief || /\s/.test(title)) return title
+  const first = brief.trimStart().split(/\r?\n|[.!?](?:\s|$)/, 1)[0]!.trim()
+  const heading = first.replace(/^(?:#{1,6}\s+|(?:task|title|görev|başlık):\s*)/iu, '')
+  const words = heading.split(/\s+/)
+  if (heading.length > 52 || words.length < 2 || words.length > 6 || !/^[\p{L}\p{M}\p{N} '’_-]+$/u.test(heading))
+    return title
+  if (words[0]!.toLowerCase() === title.toLowerCase()) return heading
+  if (first === heading) return title
+  return title === 'Subagent' ? heading : `${title} · ${heading}`
+}
+
 /**
  * The muted kind before a child's title: its role when the provider reported one. A delegated
  * task's child has none: its title names it (owner, 2026-12-07).

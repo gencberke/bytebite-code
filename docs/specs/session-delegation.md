@@ -1803,7 +1803,10 @@ The [role introduction](../../crates/bytebite-code-engine/src/agent_introduction
 and [tool descriptions](../../crates/bytebite-code-agent-endpoint/src/mcp_protocol.rs)
 describe app capabilities and protocol requirements. Both roles also receive
 the [task reporting instruction](turn-progress.md#asking-for-progress) for
-multi-step work (D-60). They express no
+multi-step work (D-60). Both are asked to name native and delegated children
+in the user's language with two to four words describing the subject and purpose.
+This is guidance in the existing introduction. It neither requires a title nor
+changes title generation for an untitled delegation. They express no
 preference about starting or reusing native or delegated agents.
 
 - **A Session the user directs** learns about Session management, messaging,
@@ -1816,7 +1819,7 @@ preference about starting or reusing native or delegated agents.
 The introduction travels as the `instructions` of the endpoint's `initialize` answer,
 which Claude Code, Codex and OpenCode put before the model (observed
 live). Codex 0.178 shows a shortened first line for a deferred server.
-Keep the checklist request and essential role information within its first
+Keep the checklist, naming guidance and essential role information within its first
 247 characters. Both roles also receive the [workspace image
 syntax](workspace-files.md#images-in-conversation-replies) in this prefix
 so they can show a local image in a reply. The main agent also learns to

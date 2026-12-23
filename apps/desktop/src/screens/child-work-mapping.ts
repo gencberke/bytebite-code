@@ -1,5 +1,6 @@
 import { createContext, type ReactNode } from 'react'
 import type { ChildWorkView } from '@/components/session-timeline/child-work-view'
+import { childWorkTitle } from '@/components/session-timeline/child-work-wording'
 import { effortLabel } from '@/components/composer/effort-wording'
 import type { ApprovalRequest, BackgroundTask, ChildRequests, HistoryItem } from '@/generated/contracts'
 import { elapsedLabel } from './background-task-mapping'
@@ -142,7 +143,7 @@ export function childWorkView(
   const delegated = child.origin === 'delegated'
   return {
     id: item.id,
-    title: child.title,
+    title: delegated ? child.title : childWorkTitle(child.title, child.brief),
     role: delegated ? undefined : child.role,
     ...(delegated ? { delegated } : {}),
     state,

@@ -358,6 +358,27 @@ export const subagentsTabModels = defineFixture({
   )
 })
 
+/** Short task names remain distinct when several children share a model. */
+export const subagentsTabTasks = defineFixture({
+  render: () => (
+    <PanelFrame width={320}>
+      <SubagentsPanel
+        entries={([
+          ['Claude quota audit', '1m 20s', 'GPT-6 Sol', 'High'],
+          ['Provider usage analysis', '1m 47s', 'GPT-6 Luna', 'Medium'],
+          ['Automatic request check', '1m 28s', 'GPT-6 Sol', 'High']
+        ] as const).map(([title, elapsedLabel, model, effortLabel]) => ({
+          child: { id: title, title, state: 'completed', elapsedLabel, model, effortLabel },
+          providerMark: codexMark,
+          providerName: 'Codex'
+        }))}
+        onSelect={noop}
+        onBack={noop}
+      />
+    </PanelFrame>
+  )
+})
+
 /** CS11: the foreground and background children have both returned their own results. */
 export const subagentsTabReportedResults = defineFixture({
   render: () => (

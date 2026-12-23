@@ -746,6 +746,35 @@ test('a child detail can load while the Session list fails, and a late detail ca
   assert.equal(engine.calls.filter(exact('Second')).length, 1, 'a resident child needs no separate read')
 })
 
+test('a short provider name can recover a task title without exposing the rest of the brief', async (t) => {
+  const ui = await renderApp(t)
+  const { SubagentsPanel } = await import('../src/components/session-timeline/child-work-panel')
+  const { childWorkView } = await import('../src/screens/child-work-mapping')
+  const { historyItem } = (await import(harnessUrl)) as Harness
+  const tasks = [
+    { title: 'Claude', brief: 'Claude kota analizi. İncelemeyi yalnızca yerel kayıtlarda yap.' },
+    { title: 'Claude', brief: 'Görev: Claude kullanım geçmişi\nAyrıntılı talimatlar burada.' },
+    { title: 'Claude', brief: 'Read /tmp/private.txt before starting.' },
+    { title: 'Claude', brief: 'Görev: Claude kullanım geçmişi', origin: 'delegated' as const },
+    { title: 'Claude SDK', brief: 'Görev: Kurulum kontrolü' }
+  ]
+  const entries = tasks.map((task, index) => {
+    const item = historyItem('session', 'turn', String(index), index, {
+      kind: 'subagent',
+      subagent: subagent({ ...task, state: 'completed', model: 'GPT-6 Sol' })
+    })
+    return { child: childWorkView(item, { providerName: 'Codex' })! }
+  })
+  await ui.render(<SubagentsPanel entries={entries} onSelect={() => {}} onBack={() => {}} />)
+  const rows = [...ui.container.querySelectorAll('button[data-child-id]')].map((row) => row.textContent!)
+  assert.match(rows[0]!, /Claude kota analizi/)
+  assert.match(rows[0]!, /GPT-6 Sol/)
+  assert.match(rows[1]!, /Claude kullanım geçmişi/)
+  assert.doesNotMatch(rows.join(' '), /İncelemeyi|Ayrıntılı|private|Kurulum/)
+  assert.doesNotMatch(rows[3]!, /kullanım geçmişi/, 'an explicitly delegated title stays intact')
+  assert.match(rows[4]!, /Claude SDK/)
+})
+
 test('retrying a later subagent page keeps focus in the populated list', async (t) => {
   const ui = await renderApp(t)
   const { SubagentsPanel } = await import('../src/components/session-timeline/child-work-panel')

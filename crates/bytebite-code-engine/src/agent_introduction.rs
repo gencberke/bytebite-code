@@ -10,10 +10,11 @@ use super::agent_credentials::AcceptedCredential;
 use super::{Engine, State};
 
 // Codex 0.178 shortens deferred tool descriptions to 250 characters.
-// Keep both the reporting instruction and each role's essentials in that prefix.
-const PROGRESS: &str = "Multi-step: list steps first in user's language via task tool or \
-    `update_progress`. Mark each done as soon as it finishes.";
-const MAIN: &str = "[ByteBite Code] = app messages. `capabilities`: models, limits.";
+// Keep reporting, child naming and each role's essentials in that prefix.
+const PROGRESS: &str =
+    "Multi-step: task tool/`update_progress` first, each done as soon as it finishes.";
+const NAMING: &str = "User's language: steps, 2-4 word subagent task names.";
+const MAIN: &str = "[ByteBite Code]=app. `capabilities`: models/limits.";
 const CHILD: &str =
     "Child Session. Final goes to parent. `send_message` with session_id \"parent\".";
 const IMAGES: &str = "![alt](path.png)";
@@ -27,8 +28,10 @@ const FORMAT: &str = " Prefer text or a table. Only when changing inputs or view
 const PAGES: &str = " For a mockup or full page, link one self-contained workspace .html (under 1 MB, no network) \
     alone in a paragraph; it runs in the chat.";
 const HONEST: &str = " Say when the chat cannot show something and embed a screenshot you have.";
-const DETAILS: &str = "Keep one step active. Update the list immediately on changes and before your \
-    final reply. Leave blocked steps open. Skip simple requests.";
+const DETAILS: &str = "List steps before starting. Keep one step active. Update the list immediately on \
+    changes and before your final reply. Leave blocked steps open. Skip simple requests. \
+    Name each subagent by subject and purpose (e.g. claude_quota_audit). Use the task_name, \
+    title or description field its tool supports.";
 
 /// The introduction for `session_id`'s agent.
 pub(super) fn introduction(state: &State, session_id: &str) -> String {
@@ -44,7 +47,7 @@ pub(super) fn introduction(state: &State, session_id: &str) -> String {
     } else {
         (
             MAIN,
-            "You are working in ByteBite Code. Its tools support Session management, messaging, delegation and provider discovery. Unread task results arrive as messages.",
+            "You are working in ByteBite Code. Its tools support Session management, messaging, delegation and provider discovery. App messages start with [ByteBite Code]. Unread task results arrive as messages.",
         )
     };
     let (hint, format, pages) = if delegated {
@@ -53,7 +56,7 @@ pub(super) fn introduction(state: &State, session_id: &str) -> String {
         let pages = if state.page_previews { PAGES } else { "" };
         (VISUALS, FORMAT, format!("{pages}{HONEST}"))
     };
-    format!("{PROGRESS} {role} {IMAGES}{hint}\n{DETAILS} {context}{format}{pages}")
+    format!("{PROGRESS} {NAMING} {role} {IMAGES}{hint}\n{DETAILS} {context}{format}{pages}")
 }
 
 impl Engine {

@@ -1135,6 +1135,10 @@ async fn check_introductions(enabled: bool) {
         .collect::<Vec<_>>();
     for text in &visible {
         assert!(text.contains("`update_progress`") && text.contains("done as soon as it finishes"));
+        assert!(
+            text.contains("User's language") && text.contains("2-4 word subagent task names"),
+            "{text}"
+        );
         assert!(text.contains("![alt](path.png)"), "{text}");
     }
     assert!(visible[0].contains("`capabilities`") && visible[0].contains("[ByteBite Code]"));

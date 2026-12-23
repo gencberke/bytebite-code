@@ -1,6 +1,6 @@
 import { cn } from '@/lib/class-names'
 import { ActivityMark, type ActivityState } from '@/components/ui/activity-mark'
-import { ArrowLeftIcon, ArrowRightIcon } from '@/components/ui/icons'
+import { ArrowLeftIcon, ArrowRightIcon, ChevronRightMdIcon } from '@/components/ui/icons'
 import { memo, useCallback, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
@@ -24,7 +24,7 @@ export type SubagentListEntry = {
 function SubagentCount({ count, mark, label }: { count: number; mark: ActivityState; label: string }) {
   if (!count) return null
   return (
-    <span className={cn('flex items-center gap-1', label === 'done' && 'ml-auto')}>
+    <span className={cn('flex items-center gap-1', (mark === 'done' || mark === 'pending') && 'ml-auto')}>
       <ActivityMark state={mark} className="size-3.5" />
       {count} {label}
     </span>
@@ -65,18 +65,27 @@ const SubagentListRow = memo(function SubagentListRow({
         aria-expanded={expanded}
         aria-controls={expanded ? reportId : undefined}
         onClick={() => onToggle(child.id)}
-        className="min-h-10 items-start gap-3 px-2 py-2 text-muted-foreground"
+        className="group/child min-h-10 items-start gap-2 px-2 py-2 text-muted-foreground"
       >
         <ChildWorkMark state={childWorkBadge(child)} providerMark={entry.providerMark} className="mt-0.5" />
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="flex items-start gap-3">
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="flex items-start gap-1.5">
             <span
               title={child.title}
-              className={cn('flex-1 text-row text-foreground', expanded ? 'font-medium wrap-anywhere' : 'truncate')}
+              className={cn('min-w-0 text-row font-medium text-foreground', expanded ? 'wrap-anywhere' : 'truncate')}
             >
               {child.title}
             </span>
-            {elapsed ? <span className="shrink-0 text-xs leading-5 tabular-nums">{elapsed}</span> : null}
+            <ChevronRightMdIcon
+              aria-hidden="true"
+              className={cn(
+                'mt-0.5 size-3.5 shrink-0 transition motion-reduce:transition-none',
+                expanded
+                  ? 'rotate-90'
+                  : 'can-hover:opacity-0 can-hover:group-hover/child:opacity-100 can-hover:group-focus-visible/child:opacity-100'
+              )}
+            />
+            {elapsed ? <span className="ml-auto shrink-0 text-xs leading-5 tabular-nums">{elapsed}</span> : null}
           </span>
           {identity || caption ? (
             <span className="flex items-baseline gap-1 text-xs">
@@ -106,7 +115,7 @@ const SubagentListRow = memo(function SubagentListRow({
         </span>
       </RowButton>
       {expanded ? (
-        <div id={reportId} className="flex flex-col items-start gap-2 px-3 pb-3">
+        <div id={reportId} className="flex flex-col items-start gap-2 pr-3 pb-3 pl-8">
           <span className="text-xs text-muted-foreground">
             {providerName && child.model ? `${providerName} · ` : null}
             {state}
@@ -270,7 +279,11 @@ export function SubagentsPanel({
           />
           <SubagentCount count={running.length} mark="working" label="running" />
           <SubagentCount count={failed} mark="error" label="failed" />
-          <SubagentCount count={settled.length - failed} mark={neutral ? 'pending' : 'done'} label="done" />
+          <SubagentCount
+            count={settled.length - failed}
+            mark={neutral ? 'pending' : 'done'}
+            label={neutral ? 'done' : 'completed'}
+          />
         </div>
       ) : (
         <p className="px-2 py-3 text-xs text-muted-foreground">{childWorkWording.noSubagents}</p>

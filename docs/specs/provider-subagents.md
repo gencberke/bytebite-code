@@ -307,6 +307,12 @@ governs appearance; the owner settled the flow on 2026-12-06:
   shows live counts and opens this tab. Chat rows show the reported role when
   present, title, state and duration above a full-width preview. Clicking a
   chat row opens the child's full detail directly.
+- **Task names (GEN-319):** The [agent introduction](session-delegation.md#what-an-agent-is-told-about-where-it-runs)
+  asks for a short task name. For a single-word native name, chat and panel
+  may use a short opening line or sentence of the brief that starts with
+  that name, or a marked task heading. Preserve the name alongside a different
+  heading unless it is the generic Subagent label. Keep delegated titles,
+  saved history and request attribution unchanged. No extra model call.
 - **Panel list (2026-12-23, option B, GEN-319):** Show counts above one list.
   Waiting children come first, followed by running and then settled children,
   in launch order within each set. Show the state badge, title and available
