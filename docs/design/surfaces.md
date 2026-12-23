@@ -220,8 +220,10 @@ or the settled outcome.
 The owner selected option B for the panel on 2026-12-23
 ([GEN-319](https://linear.app/gencberke/issue/GEN-319)). The Subagents tab
 has no idle outer divider. Counts sit above one list with waiting children first,
-then running and settled work. Active rows show a request or progress under the
-title. Settled rows keep the mark, title and duration on one line. Selecting a
+then running and settled work. Each row keeps the mark, task title and duration
+on one line. A muted line below names the child's model (provider if unavailable)
+and effort. A pending request, stop status or live progress takes the effort's
+place while the row is collapsed. Selecting a
 row opens one inset report with provider, state, a short excerpt when available
 and `View activity`. Selecting it again folds it. Back from activity restores the
 expanded row and the list position.
@@ -310,7 +312,7 @@ without a Turn line. Stop stays in the composer
 has "Compact idle sessions", a select row with When you return and Never;
 Before the cache expires is offered once built (`settings/compaction-setting`).
 
-The side panel starts closed and remembers each Session's visibility, ordered tabs and active tab across restarts. A single header holds the scrollable tab strip, New tab, tab actions and Close side panel. The tab strip and Changes follow A and New tab follows B (GEN-310). Both sidebars share the window transparency. New tab puts Changes with available line counts, Files with the workspace name and Subagents with their status directly below search. Recent paths only appear in search results. Search filters recent files, visible changes and files in loaded folder pages. ⌘⇧D opens or activates Changes, or hides the panel when Changes is already active. Files lists the workspace in pages, and a file opened from the tree or Changes has its own read-only tab. The viewer uses the editor surface and starts unwrapped. A conversation file link opens its file here by default, or in the preferred editor ([workspace files](../specs/workspace-files.md#implementation-slices-and-checks), slice 4). The approved comparison is `side-panel/panel-tabs` at `7c427ac`; the Open page's roomier tiles and the viewer's syntax colors (2026-11-25, owner request) await the owner's look.
+The side panel starts closed and remembers each Session's visibility, ordered tabs and active tab across restarts. A single header holds the scrollable tab strip, New tab, tab actions and Close side panel. The tab strip and Changes follow A and New tab follows B (GEN-310). Both sidebars share the window transparency. New tab keeps search at the top and centers the tools as one group in the remaining height, however many are available. Changes shows available line counts, Files the workspace name and Subagents their status. Recent paths only appear in search results. Search filters recent files, visible changes and files in loaded folder pages. ⌘⇧D opens or activates Changes, or hides the panel when Changes is already active. Files lists the workspace in pages, and a file opened from the tree or Changes has its own read-only tab. The viewer uses the editor surface and starts unwrapped. A conversation file link opens its file here by default, or in the preferred editor ([workspace files](../specs/workspace-files.md#implementation-slices-and-checks), slice 4). The approved comparison is `side-panel/panel-tabs` at `7c427ac`; the Open page's roomier tiles and the viewer's syntax colors (2026-11-25, owner request) await the owner's look.
 
 ## New Session and composer
 

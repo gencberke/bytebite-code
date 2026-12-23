@@ -53,7 +53,9 @@ const SubagentListRow = memo(function SubagentListRow({
   const status = childWorkStateLabel(child)
   const state = child.state === 'completed' ? 'Completed' : status.charAt(0).toUpperCase() + status.slice(1)
   const preview = expanded || child.state === 'running' ? childWorkPreview(child) : undefined
-  const caption = child.stop || child.state === 'waiting' ? state : preview
+  const identity = child.model ? childModelName(child.model) : providerName
+  const showStatus = !expanded && (!!child.stop || child.state === 'waiting')
+  const caption = showStatus ? state : (!expanded && preview) || child.effortLabel
   const elapsed = childWorkShowsElapsed(child.state) && (entry.elapsed ?? child.elapsedLabel)
   return (
     <div ref={row} className={expanded ? 'surface-inset my-1' : undefined}>
@@ -63,33 +65,50 @@ const SubagentListRow = memo(function SubagentListRow({
         aria-expanded={expanded}
         aria-controls={expanded ? reportId : undefined}
         onClick={() => onToggle(child.id)}
-        className={cn('min-h-10 gap-3 px-2 py-2 text-muted-foreground', !expanded && caption && 'items-start')}
+        className="min-h-10 items-start gap-3 px-2 py-2 text-muted-foreground"
       >
-        <ChildWorkMark
-          state={childWorkBadge(child)}
-          providerMark={entry.providerMark}
-          className={!expanded && caption ? 'mt-0.5' : undefined}
-        />
+        <ChildWorkMark state={childWorkBadge(child)} providerMark={entry.providerMark} className="mt-0.5" />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span
-            title={child.title}
-            className={cn('text-row text-foreground', expanded ? 'font-medium wrap-anywhere' : 'truncate')}
-          >
-            {child.title}
+          <span className="flex items-start gap-3">
+            <span
+              title={child.title}
+              className={cn('flex-1 text-row text-foreground', expanded ? 'font-medium wrap-anywhere' : 'truncate')}
+            >
+              {child.title}
+            </span>
+            {elapsed ? <span className="shrink-0 text-xs leading-5 tabular-nums">{elapsed}</span> : null}
           </span>
-          {!expanded && caption ? (
-            <span className={cn('truncate text-xs', child.state === 'waiting' && 'text-agent-question-text')}>
-              {caption}
+          {identity || caption ? (
+            <span className="flex items-baseline gap-1 text-xs">
+              {identity ? (
+                <span
+                  title={identity}
+                  className={cn('truncate', !expanded && preview && !showStatus && 'max-w-1/2 shrink-0')}
+                >
+                  {identity}
+                </span>
+              ) : null}
+              {identity && caption ? <span aria-hidden="true">·</span> : null}
+              {caption ? (
+                <span
+                  className={cn(
+                    'truncate',
+                    showStatus && 'shrink-0',
+                    showStatus && child.state === 'waiting' && 'text-agent-question-text'
+                  )}
+                >
+                  {caption}
+                </span>
+              ) : null}
             </span>
           ) : null}
-          {expanded || caption !== state ? <span className="sr-only">{state}</span> : null}
+          {!showStatus ? <span className="sr-only">{state}</span> : null}
         </span>
-        {elapsed ? <span className="shrink-0 text-xs leading-5 tabular-nums">{elapsed}</span> : null}
       </RowButton>
       {expanded ? (
         <div id={reportId} className="flex flex-col items-start gap-2 px-3 pb-3">
           <span className="text-xs text-muted-foreground">
-            {providerName ? `${providerName} · ` : null}
+            {providerName && child.model ? `${providerName} · ` : null}
             {state}
           </span>
           {preview ? <p className="text-row leading-relaxed wrap-anywhere text-foreground">{preview}</p> : null}

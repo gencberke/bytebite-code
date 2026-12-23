@@ -62,7 +62,7 @@ export function PanelOpenPage({
         </div>
       )}
       {!query && (
-        <ul className="flex flex-col gap-1">
+        <ul className="my-auto flex shrink-0 flex-col gap-1">
           {items.map((item) => {
             const Icon = icons[item.id]
             return (

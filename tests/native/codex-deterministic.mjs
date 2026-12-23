@@ -491,6 +491,22 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     const answers = (await jsonLines(join(app.control, 'peer.jsonl'))).filter((r) => r.stage === 'answer')
     assert.equal(answers.length, 1, "the child's approval was answered once, on its own id")
     await app.capture('children-settled')
+    await app.browser.$('button[aria-label="Show side panel"]').click()
+    const chooser = app.browser.$('[data-slot="panel-open-page"]')
+    await chooser.$('button*=Subagents').waitForDisplayed()
+    const offset = await chooser.execute((page) => {
+      const search = page.querySelector('input').getBoundingClientRect()
+      const tools = page.querySelector('ul').getBoundingClientRect()
+      return (tools.top + tools.bottom - search.bottom - page.getBoundingClientRect().bottom) / 2
+    })
+    assert.ok(Math.abs(offset) < 10, 'the tool group is centered in the space below search')
+    await app.appearance('panel-tools')
+    await chooser.$('button*=Subagents').click()
+    const agents = app.browser.$('[data-slot="subagents-panel"]')
+    await agents.$('button*=Ping').waitForDisplayed()
+    assert.match(await agents.$('button*=Ping').getText(), /gpt[- ]6[- ]sol/i, 'the child reports its resolved model')
+    assert.match(await agents.$('button*=Pong').getText(), /gpt[- ]6[- ]luna/i, 'the other child keeps its spawn model')
+    await app.appearance('child-models')
     app.result.assertions.push(
       "Codex's linked subagent threads showed as children of the parent Turn; the child's approval named it and was answered; the failed child shows its failure"
     )

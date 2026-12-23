@@ -334,6 +334,30 @@ export const subagentsTabAllDone = defineFixture({
   )
 })
 
+/** A task name can look like a provider even when the child ran on a different model. */
+export const subagentsTabModels = defineFixture({
+  render: () => (
+    <PanelFrame width={320}>
+      <SubagentsPanel
+        entries={[
+          {
+            child: { ...childWork.pingCompleted, title: 'Claude', model: 'GPT-6 Sol', effortLabel: 'High' },
+            providerMark: codexMark,
+            providerName: 'Codex'
+          },
+          {
+            child: { ...childWork.pingFailed, id: 'pong', title: 'Pong Check', model: 'GPT-6 Luna', effortLabel: 'Medium' },
+            providerMark: codexMark,
+            providerName: 'Codex'
+          }
+        ]}
+        onSelect={noop}
+        onBack={noop}
+      />
+    </PanelFrame>
+  )
+})
+
 /** CS11: the foreground and background children have both returned their own results. */
 export const subagentsTabReportedResults = defineFixture({
   render: () => (

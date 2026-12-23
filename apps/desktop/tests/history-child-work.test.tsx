@@ -356,6 +356,9 @@ test('a subagent is one line in its Turn and opens its own work in the Subagents
   const ping = list.querySelector('button[data-child-id="ping"]')!
   const pong = list.querySelector('button[data-child-id="pong"]')!
   assert.match(ping.textContent!, /Awaiting approval/)
+  assert.match(ping.textContent!, /sonnet/, 'the child model stays visible beside a pending request')
+  assert.match(pong.textContent!, /Claude Code/, 'a child without a model identifies its provider')
+  assert.doesNotMatch(pong.textContent!, /sonnet/, 'another child’s model cannot fill the gap')
   assert.doesNotMatch(list.textContent!, /Checking main\.rs|Investigate the reader|Pong crashed/)
   assert.equal(row('ping').querySelector('[data-current]'), null)
   await click(ping)

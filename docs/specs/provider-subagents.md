@@ -310,8 +310,10 @@ governs appearance; the owner settled the flow on 2026-12-06:
 - **Panel list (2026-12-23, option B, GEN-319):** Show counts above one list.
   Waiting children come first, followed by running and then settled children,
   in launch order within each set. Show the state badge, title and available
-  duration. Active rows also show the request, stop status or progress when
-  available. Toggle one inline report at a time without reading activity.
+  duration. Under the title, show the child's model or, when missing, its
+  provider. Never infer the model from the task name or parent. Follow with
+  the reported effort unless a collapsed row has a request, stop status or
+  progress to show instead. Toggle one inline report at a time without reading activity.
   It identifies the provider and state and shows the available excerpt.
   `View activity` opens the detail. Back returns to the list and preserves
   the open report when it is still present.

@@ -118,6 +118,8 @@ pending owner review ([GEN-358](https://linear.app/gencberke/issue/GEN-358)).
 The owner selected B (one list with inline reports) on December 23. The assembled
 panel awaits visual review against that direction. See `session-timeline/child-work`
 states `subagentsTabList`, `subagentsTabAllDone` and `subagentsTabReportedResults`.
+The model line in `subagentsTabModels` and the centered tool group in
+`side-panel/panel-tabs:newTabTools` are provisional follow-ups.
 The two-line chat rows in `narrowColumn` and `severalChildren`, and the detail header in
 `delegatedChild` and `splitPanelSettled`, are provisional pending owner review.
 So is `severalAfterTurn`: running children in one folded group and the
