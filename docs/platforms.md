@@ -5,11 +5,16 @@ fact. A capability is **works**, **limited** (how), **unavailable** (why) or
 **unverified**. Evidence never transfers between platforms or between builds:
 a cell describes the build named under it.
 
-macOS is the platform the owner works on. Windows is being built in the
-[Windows phase](plans/windows-phase.md) with an experimental unsigned installer. Linux is not
-built or checked.
+The [Windows port](plans/windows-phase.md) is integrated. Stable 0.3.0
+(`34dfafc4`) shipped for macOS arm64 and experimental Windows x64.
+Published assets and updater signatures do not establish an installed
+upgrade on either platform. Linux is not built or checked.
 
 ## Capability by platform
+
+On December 23 the Windows WebView2 development build passed C7 with
+keyboard resizing, narrow and wide layouts and maximized restore. These
+automated checks do not cover physical dragging or switching monitors.
 
 On December 22, the Windows 11 x64 0.3.0-beta.1 acceptance build with the
 Windows fixes passed window layout and maximized restore, minimize during

@@ -504,10 +504,14 @@ Session, durable, with `replayed`.
   `plan_allows_the_apps_tool_for_a_child_only_after_the_turn_is_verified`
   waits for the denial and checks the Request expired.
 
-## Next step
+## Evidence by scope
 
-The December 9 [delivery record](../archive/m2-delivery-2026-12-09.md)
-includes live endpoint calls from Claude Code, Codex and OpenCode. Antigravity
-was quota-limited. Compare those results with slice 5 on
-[GEN-300](https://linear.app/gencberke/issue/GEN-300) before selecting
-remaining checks. A successful call does not establish full live coverage.
+The December 7 call above and the December 9
+[delivery record](../archive/m2-delivery-2026-12-09.md) together cover one
+live call per provider for [GEN-300](https://linear.app/gencberke/issue/GEN-300).
+Antigravity was quota-limited on December 9. The December 23 scripted
+Windows checks covered process ownership, two Sessions on one Codex process,
+credential withdrawal and replacement after OpenCode Stop, and request
+deduplication across restart. Slice 6 is documented above. These checks
+do not establish the complete slice 5 start, wait and read sequence and
+credential scans for every live provider on one build.
