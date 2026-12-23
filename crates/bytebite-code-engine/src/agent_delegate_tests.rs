@@ -633,3 +633,46 @@ async fn a_childs_generated_title_names_its_task_and_its_line() {
     fixture.script.release("hold:named:Not this");
     fixture.script.release("hold:parent");
 }
+
+#[tokio::test]
+async fn implicit_launch_retries_share_work_but_distinct_ids_start_new_jobs() {
+    let (fixture, _store) = checked_fixture().await;
+    let (caller, token) = fixture.session("hold:caller").await;
+    let start = start_call("same brief");
+    let first = fixture.start_session(&token, start.clone()).await.unwrap();
+    let replay = fixture.start_session(&token, start).await.unwrap();
+    assert!(replay.replayed);
+    assert_eq!(first.session_id, replay.session_id);
+    let call = delegate_call("same brief");
+    let task = fixture.delegate(&token, call.clone()).await.unwrap();
+    let retry = fixture
+        .delegate(
+            &token,
+            DelegateCall {
+                wait: true,
+                isolation: Some(AgentIsolation::Shared),
+                ..call.clone()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(retry.replayed);
+    assert_eq!(task.task_id, retry.task_id);
+    let other = fixture
+        .delegate(
+            &token,
+            DelegateCall {
+                request_id: Some("new job".into()),
+                ..call
+            },
+        )
+        .await
+        .unwrap();
+    assert_ne!(task.task_id, other.task_id);
+    assert_eq!(fixture.tasks(&caller).len(), 2);
+    for child in [first.session_id, task.session_id, other.session_id] {
+        fixture.settled(&child, 0).await;
+    }
+    assert_eq!(fixture.script.prompts.lock().unwrap().len(), 4);
+    fixture.script.release("hold:caller");
+}

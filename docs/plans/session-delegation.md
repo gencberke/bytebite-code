@@ -351,6 +351,14 @@ the narrowest level), and GEN-309's archive rule for provider children.
 
 ## Implementation review
 
+- **GEN-368, no blocking findings.** On 2026-12-23, independent reviewer
+  Codex `/root/quotaqa` (GPT-6.3 Astra) reviewed the agent receipt and self-send
+  changes against `92abbaf3`, with final source tree `e1defb66`. No open
+  findings for this change. Follow-up covered the parent alias, definite
+  steer refusal and replay after a late steer. Scripted engine tests and the
+  endpoint protocol check cover the shared path. Live provider and packaged
+  app behavior remain unverified for this revision.
+
 - **State:** slices 1 (`1ab043d3`, store schema 16 and contracts), 2
   (`a45aa4e4`, `send_message`), 3 (`8b983b75`, `delegate` commit only), 4
   (`f1cda528`, settlement and result delivery, `delegate` on the endpoint)

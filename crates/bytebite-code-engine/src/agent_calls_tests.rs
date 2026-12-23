@@ -594,7 +594,11 @@ impl ProviderRuntime for Connection {
                                 unanswered.push_back(command_id);
                                 continue;
                             }
-                            let result = if request.text.starts_with(REFUSING) {
+                            let result = if request.text.starts_with("hold:steerable-late") {
+                                bytebite_code_provider::protocol::SteerResult::StartedNextTurn {
+                                    previous_usage: None,
+                                }
+                            } else if request.text.starts_with(REFUSING) {
                                 bytebite_code_provider::protocol::SteerResult::Rejected {
                                     reason: "no active turn".into(),
                                 }

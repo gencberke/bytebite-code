@@ -144,7 +144,7 @@ impl Engine {
             ));
         }
         // Hashed before the lock: a brief can be up to the endpoint's 1 MiB.
-        let digest = delegate.request_id.as_ref().map(|_| digest(&delegate));
+        let digest = digest(&delegate);
         let delegation = Delegation {
             prompt: prompt(&delegate.brief, delegate.role),
             brief: delegate.brief.clone(),

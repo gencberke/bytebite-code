@@ -14,7 +14,6 @@ use super::agent_calls::{
 };
 use super::agent_credentials::{CallerScope, TokenHash};
 use super::agent_delegate::{Delegation, delegated_parts};
-use super::history_store::{AgentRecords, AgentRequestRecord};
 use super::turn_start::{NewTurn, RuntimeModeLabel, StartedTurn};
 use super::{
     AdmissionFences, AdmissionResult, Engine, PreparedVersion, State, StoreRuntimeRegistry, id,
@@ -108,7 +107,7 @@ impl Engine {
             return Err(invalid("Leave `title` out or give it some text."));
         }
         // Hashed before the lock: a message can be up to the endpoint's 1 MiB.
-        let digest = start.request_id.as_ref().map(|_| digest(&start));
+        let digest = digest(&start);
         match self.start_agent_session(scope, hash, start, digest, None)? {
             Started::Session(reply) => Ok(reply),
             Started::Delegated(_) => Err(endpoint_error()),
@@ -123,7 +122,7 @@ impl Engine {
         scope: &CallerScope,
         hash: &TokenHash,
         start: StartSessionCall,
-        digest: Option<String>,
+        digest: String,
         delegation: Option<Delegation>,
     ) -> Result<Started, AgentCallFailure> {
         let delegated = delegation.is_some();
@@ -132,9 +131,7 @@ impl Engine {
             self.check_caller(&state, scope, hash)?;
             let caller_turn = working_turn(&state, &scope.session_id)?;
             let request_id = start.request_id.as_deref();
-            if let Some(replay) =
-                self.replay(&mut state, scope, request_id, digest.as_deref(), delegated)?
-            {
+            if let Some(replay) = self.replay(&mut state, scope, request_id, &digest, delegated)? {
                 return Ok(replay);
             }
             if delegated {
@@ -196,7 +193,7 @@ impl Engine {
         state: &mut State,
         scope: &CallerScope,
         request_id: Option<&str>,
-        digest: Option<&str>,
+        digest: &str,
         delegated: bool,
     ) -> Result<Option<Started>, AgentCallFailure> {
         Ok(if delegated {
@@ -225,7 +222,7 @@ impl Engine {
         scope: &CallerScope,
         hash: &TokenHash,
         start: StartSessionCall,
-        digest: Option<String>,
+        digest: String,
         plan: Plan,
         result: AdmissionResult,
         mut delegation: Option<Delegation>,
@@ -240,13 +237,9 @@ impl Engine {
             return Err(caller_not_active());
         }
         let request_id = start.request_id.as_deref();
-        if let Some(replay) = self.replay(
-            &mut state,
-            scope,
-            request_id,
-            digest.as_deref(),
-            delegation.is_some(),
-        )? {
+        if let Some(replay) =
+            self.replay(&mut state, scope, request_id, &digest, delegation.is_some())?
+        {
             return Ok(replay);
         }
         // Another task may have started in the tree during the version check.
@@ -402,17 +395,6 @@ impl Engine {
                 )
             }
         };
-        let record =
-            start
-                .request_id
-                .as_deref()
-                .zip(digest.as_deref())
-                .map(|(request_id, digest)| AgentRequestRecord {
-                    caller_session_id: &scope.session_id,
-                    request_id,
-                    input_digest: digest,
-                    payload: &payload,
-                });
         changes.splice(
             0..0,
             [
@@ -427,13 +409,15 @@ impl Engine {
                 },
             ],
         );
-        let records = AgentRecords {
-            request: record,
+        self.commit_agent_mutation(
+            &mut state,
+            scope,
+            start.request_id.as_deref(),
+            digest,
+            payload,
+            changes,
             tasks,
-        };
-        if !self.transition_recording(&mut state, changes, None, true, Some(&records)) {
-            return Err(endpoint_error());
-        }
+        )?;
         if let (Some(hold), Started::Delegated(delegated)) = (hold, &reply) {
             hold.open(&mut state, &scope.session_id, &delegated.task_id);
         }

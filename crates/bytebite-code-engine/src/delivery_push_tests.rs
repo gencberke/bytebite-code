@@ -30,7 +30,7 @@ fn result_of(task_id: &str, title: &str, brief: &str) -> String {
 }
 
 impl Fixture {
-    async fn steerable(&self, session: &str) {
+    pub(super) async fn steerable(&self, session: &str) {
         until(|| {
             self.engine
                 .read_session_control(session)
@@ -67,7 +67,7 @@ impl Fixture {
         until(|| self.pushed_task(parent, task_id).delivery == delivery).await;
     }
 
-    fn latest_steer_status(&self, session: &str) -> Option<SteerStatus> {
+    pub(super) fn latest_steer_status(&self, session: &str) -> Option<SteerStatus> {
         self.engine
             .read_session_control(session)
             .unwrap()
@@ -1193,6 +1193,17 @@ async fn a_running_childs_message_reaches_its_parent_as_the_apps_marked_text() {
     assert_eq!(sent.steer, Some(SteerStatus::Submitting));
     fixture.until_pushes(1).await;
     until(|| fixture.latest_steer_status(&parent) == Some(SteerStatus::Applied)).await;
+    // The receipt revealed the actual Session id. Retrying with it must
+    // not deliver the same report through a second steer.
+    let retry = fixture
+        .send(
+            &child,
+            send_call(&parent, "Halfway: two of four done.", None),
+        )
+        .await
+        .unwrap();
+    assert!(retry.replayed);
+    assert_eq!(retry.message_id, sent.message_id);
     assert_eq!(
         fixture.pushes(),
         [format!(

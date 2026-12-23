@@ -219,13 +219,19 @@ open, as each earlier step does:
 - **The sender**: `sender_session_id` on a user message Item and on a queued
   entry; `delegated_task_ids` on a queued entry that carries result
   deliveries, as `background_task_id` carries a background task's end.
-- **Receipts** for `delegate` and `send_message` in `agent_requests`, whose
-  digest covers the tool name and every argument but `request_id`.
+- **Receipts** (GEN-368). For `start_session`, `delegate` and `send_message`,
+  an explicit `request_id` saves the receipt in `agent_requests`. Without an
+  ID, the calling Turn keeps the first successful receipt for each tool and
+  normalized input in memory until it settles. A retry returns that receipt
+  even if the calls raced during a version check. Admission refusals create
+  no receipt.
+  To request the same work again in one Turn, supply a fresh ID. To retry
+  across Turns or restarts, use the same explicit ID from the first call.
 
-What commits together: a task, its child Session, the child's first Turn and
-message, the child entry and the receipt, in one transaction; a task's
-settlement and its delivery entry, in one transaction; an acknowledgement or
-disposal with the change that causes it.
+The task, its child Session, the child's first Turn and message, the child
+entry and any explicit ID receipt commit in one transaction. The task's
+settlement commits with its delivery entry. An acknowledgement or disposal
+commits with the change that causes it.
 
 ## Tools for delegation and messages
 
@@ -328,8 +334,9 @@ where the rules above leave a detail open:
 - **The parent task** of a task delegated by a child Session is that child
   Session's own task, from its `delegated_by`.
 - **Receipts.** The digest covers the tool name and every argument but
-  `request_id`, with an omitted `isolation` read as `shared`; a
-  `request_id` reused for another tool is a `request_conflict`.
+  `request_id` and `wait`. Omitted `isolation` means `shared`. Changing
+  `wait` only changes whether the caller waits on the same task.
+  Reusing a `request_id` for another tool is a `request_conflict`.
 
 ### `send_message`
 
@@ -451,13 +458,19 @@ where the rules above leave a detail open:
   not.
 - **The caller's own Session** needs the caller's working Turn too, at
   entry and at commit. During that Turn a message to itself steers or
-  queues; it never starts a Turn.
+  queues. Once a Turn has received its own message as its opening input or
+  as a steer, another self-send is `invalid_request`, even with a different
+  ID or text. Pending and uncertain steers keep the guard active. A definite
+  rejection of that steer permits a queued fallback. Replays still return the
+  existing receipt. Other targets and a new user Turn remain available.
 - **The steer's answer.** The call waits for the target's latest steer to
   name this one settled, deciding from each event's summary without the
   engine lock. A Session keeps only its latest steer, and a later one is
   accepted only once this one settled, so a steer a later one replaced
   reports the outcome its notice in the history records, without a
-  refusal's reason. Quit ends the wait at once with `submitting`.
+  refusal's reason. A steer that became the next Turn's input still reports
+  `applied` after a later steer replaces it. Quit ends the wait at once
+  with `submitting`.
 - **Receipts.** The digest is taken over the call with its tool name and
   its mode as resolved, so an omitted `mode` and `auto` are the same input;
   `start_session` keeps the digest schema 15 saved, its arguments alone,
@@ -1244,8 +1257,10 @@ GEN-301's rules are those of `send_message` above. In addition:
   `session_not_found` from then on.
 - **Receipts.** With a `request_id`, a repeat with the same input returns the
   first receipt with `replayed: true`, across runtime replacement and restart;
-  changed input is `request_conflict`. Without one, a call that passes admission
-  creates a new message. A message's receipt commits with the message.
+  changed input is `request_conflict`. Without one, the same text, resolved
+  target (`parent` or its actual ID) and mode within the same calling Turn
+  replay the receipt before choosing a delivery path. A pending steer cannot
+  also queue a retry. A message's receipt commits with the message.
 - **What the sender learns later.** `read_session` on the target shows the
   message once it is in the target's history, with its Turn; a queued message
   appears there when its Turn starts. A held queue, a rejected or uncertain
@@ -1458,7 +1473,7 @@ shows them; they are not delegated tasks and never reach the parent.
 | Target provider unavailable, model unknown, wider level | `provider_unavailable`, `model_unavailable` or `permission_escalation_denied` before anything is committed. |
 | Admission obstacle for a child or a started message | `not_admitted` with its `reason`; nothing committed. |
 | The caller's Turn settles during the call | `caller_not_active` at commit; nothing committed. A task already committed stands and is stopped only by a Stop that reaches it. |
-| Lost response after `delegate` or `send_message` | A retry with the same `request_id` returns the first receipt; without one the agent can find the child or message with `read_session`. |
+| Lost response after `delegate` or `send_message` | The same explicit ID replays the receipt. An identical call without an ID replays only in the same calling Turn. For later recovery use `read_session`. |
 | Child's provider fails to start | The child's first Turn fails as any Turn; the task settles failed and is delivered. |
 | Child's runtime dies | Turn interrupted per the lifecycle; task interrupted and delivered. |
 | Steer of a delivery or message rejected | A delivery falls back to the queue; a message reports `rejected`. |
@@ -1716,10 +1731,11 @@ Rules:
 - **`request_id`** makes `start_session` idempotent per calling Session, kept
   durably: the same ID with the same input returns the first receipt with
   `replayed: true`, across runtime replacement and restart; with different
-  input it is `request_conflict`. Without one, every call creates new work.
+  input it is `request_conflict`. Without one, identical calls replay within
+  the calling Turn only.
   Input is compared by a SHA-256 digest of every argument but `request_id`
-  (1 to 256 bytes); receipts are kept in the store (schema 15) until the
-  calling Session is deleted.
+  (1 to 256 bytes). The store keeps explicit ID receipts (schema 15) until
+  the calling Session is deleted.
 - **`wait`** pins `turn_id`, or the target's active Turn, or else its latest
   Turn, at the time of the call. It subscribes to the engine's events before
   reading state, and reads again only when that Turn settles, its Session is
@@ -1862,7 +1878,7 @@ get its own credential like any new attachment.
 | Unknown, revoked or missing token | `401`. No state is read or changed. |
 | Caller's attachment ended during a call | A read or wait ends; a mutation not yet committed is refused with `caller_not_active`. |
 | Caller's Turn stopped during a call | The provider drops the HTTP request. A wait ends. A mutation not yet committed fails the Turn fence; one already committed stands, since a started Session is independent of its creator. |
-| Lost response after a mutation | With `request_id`, a retry returns the first receipt with `replayed: true`. Without it, the agent can find the Session with `read_session`. |
+| Lost response after a mutation | The same `request_id` returns the first receipt with `replayed: true`. An identical unnamed start replays in the same Turn. Later, use `read_session` to find it. |
 | Target provider unavailable or model unknown | `provider_unavailable` or `model_unavailable` before anything is committed. |
 | Admission refuses | `not_admitted` with its `reason`; nothing committed. |
 | Quit | Credentials revoked, open calls dropped, listener closed; the provider reports a tool error to its model if its Turn is still alive. |

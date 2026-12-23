@@ -424,6 +424,14 @@ impl State {
                 if let Some(state) = self.sessions.get_mut(&session.id) {
                     let old_workspace = (state.summary.workspace != session.workspace)
                         .then(|| state.summary.workspace.clone());
+                    // A definite refusal permits a queue fallback. A later
+                    // rejection cannot release a different self-message.
+                    if let Some(steer) = &session.latest_steer
+                        && steer.status == SteerStatus::Rejected
+                        && state.self_input_item.as_deref() == Some(steer.item_id.as_str())
+                    {
+                        state.self_input_item = None;
+                    }
                     state.summary = session.clone();
                     state.detail.title = session.title.clone();
                     state.detail.project_id = session.project_id.clone();

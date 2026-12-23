@@ -705,9 +705,14 @@ fn notice_text(steer: &SteerReceipt) -> String {
     format!("{}\n\n{}", notice_label(steer.status), steer.text)
 }
 
+const CONTINUED_NOTICE: &str = "Steering continued in the next turn.";
+
 /// The status a steer's notice records: the outcome of a steer that the
 /// Session's latest steer no longer names (`notice_text` in reverse).
 pub(super) fn notice_status(text: &str) -> Option<SteerStatus> {
+    if text == CONTINUED_NOTICE {
+        return Some(SteerStatus::Applied);
+    }
     [
         SteerStatus::Submitting,
         SteerStatus::Rejected,
@@ -822,7 +827,7 @@ pub(super) fn settle_item(
     // Item positions are immutable. Keep the admission slot as a receipt
     // without duplicating a late message in search or the conversation.
     item.text = if continued {
-        "Steering continued in the next turn.".into()
+        CONTINUED_NOTICE.into()
     } else {
         notice_text(steer)
     };

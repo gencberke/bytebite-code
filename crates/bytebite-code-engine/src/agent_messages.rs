@@ -20,7 +20,6 @@ use super::agent_session_start::{caller_request_id, provider_unavailable};
 use super::continuation::FollowUp;
 use super::delegated_tasks::{self, DelegatedTask};
 use super::delivery_push::from_child;
-use super::history_store::{AgentRecords, AgentRequestRecord};
 use super::session_state::SessionState;
 use super::steering::{SteerInput, SteerTarget, notice_status};
 use super::{
@@ -310,16 +309,27 @@ impl Engine {
         caller_request_id(send.request_id.as_deref())?;
         let mode = send.mode.unwrap_or_default();
         // Hashed before the lock: a message can be up to the endpoint's 1 MiB.
-        let digest = send.request_id.as_ref().map(|_| digest(&send, mode));
-        let message_hash = Sha256::digest(send.message.as_bytes()).into();
+        let named_digest = send.request_id.as_ref().map(|_| digest(&send, mode));
+        let message_hash = Sha256::digest(send.message.as_bytes());
+        let digest;
         let (admission, guard, worker) =
             {
                 let mut state = self.0.lock_state().map_err(|_| endpoint_error())?;
                 self.check_caller(&state, scope, hash)?;
                 let caller_turn = fence(&state, scope)?;
-                if let Some(replay) =
-                    self.replay_message(&mut state, scope, &send, digest.as_deref())?
-                {
+                // Durable IDs keep their original wire digest. A Turn-local
+                // retry can use the real parent id learned from the receipt.
+                digest = match named_digest {
+                    Some(saved) => saved,
+                    None => {
+                        if send.session_id == PARENT {
+                            send.session_id = parent_of(&state, scope)?;
+                        }
+                        format!("send:{mode:?}:{message_hash:x}:{}", send.session_id)
+                    }
+                };
+                let message_hash = message_hash.into();
+                if let Some(replay) = self.replay_message(&mut state, scope, &send, &digest)? {
                     return Ok(replay);
                 }
                 if send.session_id == PARENT {
@@ -410,7 +420,7 @@ impl Engine {
         scope: &CallerScope,
         hash: &TokenHash,
         send: &SendMessageCall,
-        digest: Option<String>,
+        digest: String,
         mode: AgentSendMode,
         admission: Admission,
         result: AdmissionResult,
@@ -421,7 +431,7 @@ impl Engine {
         {
             return Err(caller_not_active());
         }
-        if let Some(replay) = self.replay_message(&mut state, scope, send, digest.as_deref())? {
+        if let Some(replay) = self.replay_message(&mut state, scope, send, &digest)? {
             return Ok(replay);
         }
         let disposition = self.disposition(&mut state, scope, &send.session_id, mode)?;
@@ -447,7 +457,7 @@ impl Engine {
         state: &mut State,
         scope: &CallerScope,
         send: &SendMessageCall,
-        digest: Option<&str>,
+        digest: &str,
     ) -> Result<Option<AgentSend>, AgentCallFailure> {
         let saved: Option<AgentSend> =
             self.saved_receipt(state, scope, send.request_id.as_deref(), digest)?;
@@ -485,6 +495,11 @@ impl Engine {
             return Err(endpoint_error());
         }
         let session = &state.sessions[target];
+        if target == scope.session_id && session.self_input_item.is_some() {
+            return Err(invalid(
+                "This Turn already received a message from itself. Do not send another to yourself.",
+            ));
+        }
         let latest = session.detail.turns.last();
         let steerable = accepts_guidance(state, target);
         let idle = latest.is_none_or(|turn| !turn.status.is_active());
@@ -561,7 +576,7 @@ impl Engine {
         state: &mut State,
         scope: &CallerScope,
         send: &SendMessageCall,
-        digest: Option<String>,
+        digest: String,
         disposition: Disposition,
     ) -> Result<AgentSend, AgentCallFailure> {
         let prepared = match disposition {
@@ -774,7 +789,7 @@ impl Engine {
         state: &mut State,
         scope: &CallerScope,
         send: &SendMessageCall,
-        digest: Option<String>,
+        digest: String,
         admission: Admission,
         result: AdmissionResult,
     ) -> Result<AgentSend, AgentCallFailure> {
@@ -993,7 +1008,7 @@ impl Engine {
         state: &mut State,
         scope: &CallerScope,
         send: &SendMessageCall,
-        digest: Option<String>,
+        digest: String,
         prepared: Prepared,
         version: Option<PreparedVersion>,
     ) -> Result<AgentSend, AgentCallFailure> {
@@ -1004,23 +1019,15 @@ impl Engine {
             task,
         } = prepared;
         let payload = serde_json::to_string(&reply).map_err(|_| endpoint_error())?;
-        let record =
-            send.request_id
-                .as_deref()
-                .zip(digest.as_deref())
-                .map(|(request_id, digest)| AgentRequestRecord {
-                    caller_session_id: &scope.session_id,
-                    request_id,
-                    input_digest: digest,
-                    payload: &payload,
-                });
-        let records = AgentRecords {
-            request: record,
-            tasks: task.into_iter().collect(),
-        };
-        if !self.transition_recording(state, changes, None, true, Some(&records)) {
-            return Err(endpoint_error());
-        }
+        self.commit_agent_mutation(
+            state,
+            scope,
+            send.request_id.as_deref(),
+            digest,
+            payload,
+            changes,
+            task.into_iter().collect(),
+        )?;
         // A new message ends any offer to continue an interrupted Turn, as
         // the user's Send and queued message do.
         if reply.delivery != AgentDelivery::Steered {

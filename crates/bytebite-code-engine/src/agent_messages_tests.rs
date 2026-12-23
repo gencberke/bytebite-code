@@ -811,18 +811,21 @@ async fn quit_ends_the_wait_for_a_steers_answer() {
             .is_some()
     })
     .await;
+    let input = send_call(&target, "never answered", None);
     let call = {
-        let fixture = fixture.clone();
-        tokio::spawn(async move {
-            fixture
-                .send(
-                    &token,
-                    send_call(&target, "never answered", Some(AgentSendMode::Steer)),
-                )
-                .await
-        })
+        let (fixture, token, input) = (fixture.clone(), token.clone(), input.clone());
+        tokio::spawn(async move { fixture.send(&token, input).await })
     };
     until(|| !fixture.script.steers.lock().unwrap().is_empty()).await;
+    // While the first steer awaits its acknowledgement, Auto would now
+    // queue the retry and spend a whole extra Turn on the same guidance.
+    let retry = tokio::time::timeout(Duration::from_secs(5), fixture.send(&token, input))
+        .await
+        .expect("replay never waits for the steer")
+        .unwrap();
+    assert!(retry.replayed);
+    assert_eq!(retry.steer, Some(SteerStatus::Submitting));
+    assert!(fixture.queue(&target).entries.is_empty());
     fixture.engine.shutdown().await;
     let reply = tokio::time::timeout(Duration::from_secs(5), call)
         .await
@@ -1201,4 +1204,175 @@ async fn a_saved_agent_command_stays_held_until_edited() {
     assert_eq!(fixture.script.prompts.lock().unwrap().len(), 3);
     assert!(fixture.queue(&target).entries.is_empty());
     fixture.script.release("hold:caller");
+}
+
+#[tokio::test]
+async fn a_late_steer_still_replays_as_applied_after_the_next_steer() {
+    let fixture = fixture();
+    let (_, token) = fixture.session("hold:caller").await;
+    let prompt = "hold:steerable-late";
+    let (target, _) = fixture.session(prompt).await;
+    fixture.steerable(&target).await;
+    let first = send_call(&target, "first", None);
+    let sent = fixture.send(&token, first.clone()).await.unwrap();
+    assert_eq!(sent.steer, Some(SteerStatus::Applied));
+    let next = fixture
+        .send(&token, send_call(&target, "next", None))
+        .await
+        .unwrap();
+    assert_eq!(next.steer, Some(SteerStatus::Applied));
+    assert_ne!(sent.turn_id, next.turn_id);
+    let retry = fixture.send(&token, first).await.unwrap();
+    assert_eq!(
+        retry,
+        AgentSend {
+            replayed: true,
+            ..sent
+        }
+    );
+    assert_eq!(fixture.script.steers.lock().unwrap().len(), 2);
+    fixture.script.release(prompt);
+    fixture.script.release("hold:caller");
+}
+
+#[tokio::test]
+async fn only_a_definite_self_steer_refusal_allows_a_queue_fallback() {
+    for (prompt, status) in [
+        (UNSURE, SteerStatus::Uncertain),
+        (REFUSING, SteerStatus::Rejected),
+    ] {
+        let fixture = fixture();
+        let (session, token) = fixture.session(prompt).await;
+        fixture.steerable(&session).await;
+        let call = send_call(&session, "note", None);
+        fixture.send(&token, call.clone()).await.unwrap();
+        until(|| fixture.latest_steer_status(&session) == Some(status)).await;
+        assert_eq!(
+            fixture.send(&token, call).await.unwrap().steer,
+            Some(status)
+        );
+        let queued = fixture
+            .send(
+                &token,
+                send_call(&session, "note", Some(AgentSendMode::Queue)),
+            )
+            .await;
+        if status == SteerStatus::Rejected {
+            assert_eq!(queued.unwrap().delivery, AgentDelivery::Queued);
+        } else {
+            assert_eq!(code(queued), AgentErrorCode::InvalidRequest);
+        }
+        fixture.script.release(prompt);
+    }
+}
+
+#[tokio::test]
+async fn a_self_steer_cannot_feed_itself_or_fall_back_to_the_queue() {
+    let fixture = fixture();
+    let prompt = "hold:steerable self";
+    let (session, token) = fixture.session(prompt).await;
+    fixture.steerable(&session).await;
+    let call = send_call(&session, "first steer", None);
+    let sent = fixture.send(&token, call.clone()).await.unwrap();
+    assert_eq!(sent.delivery, AgentDelivery::Steered);
+    until(|| fixture.latest_steer_status(&session) == Some(SteerStatus::Applied)).await;
+    assert!(fixture.send(&token, call).await.unwrap().replayed);
+    for mode in [AgentSendMode::Auto, AgentSendMode::Queue] {
+        assert_eq!(
+            code(
+                fixture
+                    .send(&token, send_call(&session, "again", Some(mode)))
+                    .await
+            ),
+            AgentErrorCode::InvalidRequest
+        );
+    }
+    assert_eq!(fixture.script.steers.lock().unwrap().len(), 1);
+    assert!(fixture.queue(&session).entries.is_empty());
+    fixture.script.release(prompt);
+}
+
+#[tokio::test]
+async fn a_self_queued_turn_cannot_queue_itself_again() {
+    let (fixture, _store) = checked_fixture().await;
+    let (session, token) = fixture.session("hold:seed").await;
+    let first = fixture
+        .send(&token, send_call(&session, "hold:repeat", None))
+        .await
+        .unwrap();
+    assert_eq!(first.delivery, AgentDelivery::Queued);
+    fixture.script.release("hold:seed");
+    fixture.received("hold:repeat").await;
+    let token = fixture.script.token("hold:repeat");
+    for (text, mode) in [
+        ("hold:repeat", None),
+        ("changed", Some(AgentSendMode::Queue)),
+    ] {
+        let mut call = send_call(&session, text, mode);
+        call.request_id = Some(id());
+        assert_eq!(
+            code(fixture.send(&token, call).await),
+            AgentErrorCode::InvalidRequest
+        );
+    }
+    assert!(fixture.queue(&session).entries.is_empty());
+    fixture.script.release("hold:repeat");
+    fixture.settled(&session, 1).await;
+    fixture.follow(&session, "hold:new user input");
+    fixture.received("hold:new user input").await;
+    let token = fixture.script.token("hold:new user input");
+    fixture
+        .send(&token, send_call(&session, "done", None))
+        .await
+        .unwrap();
+    fixture.script.release("hold:new user input");
+    fixture.settled(&session, 3).await;
+    assert_eq!(reciprocal_count(&fixture, "hold:repeat"), 1);
+    assert_eq!(reciprocal_count(&fixture, "done"), 1);
+}
+
+#[tokio::test]
+async fn implicit_message_retry_returns_the_first_receipt_across_a_racing_start() {
+    let (fixture, _store) = checked_fixture().await;
+    let fixture = Arc::new(fixture);
+    let (caller, token) = fixture.session("hold:caller").await;
+    let target = fixture.start("idle target");
+    fixture.settled(&target, 0).await;
+    let call = send_call(&target, "hold:once", None);
+    fixture
+        .script
+        .hold_probe
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let slow = tokio::spawn({
+        let (fixture, token, call) = (fixture.clone(), token.clone(), call.clone());
+        async move { fixture.send(&token, call).await }
+    });
+    fixture.script.probe_entered.notified().await;
+    let first = fixture
+        .send(
+            &token,
+            SendMessageCall {
+                mode: Some(AgentSendMode::Auto),
+                ..call.clone()
+            },
+        )
+        .await
+        .unwrap();
+    fixture.script.probe_release.notify_one();
+    let replay = slow.await.unwrap().unwrap();
+    assert!(replay.replayed);
+    assert_eq!(replay.message_id, first.message_id);
+    assert!(fixture.queue(&target).entries.is_empty());
+    fixture.script.release("hold:once");
+    fixture.settled(&target, 1).await;
+    assert!(fixture.send(&token, call.clone()).await.unwrap().replayed);
+    fixture.script.release("hold:caller");
+    fixture.settled(&caller, 0).await;
+    fixture.follow(&caller, "hold:next");
+    fixture.received("hold:next").await;
+    let token = fixture.script.token("hold:next");
+    assert!(!fixture.send(&token, call).await.unwrap().replayed);
+    until(|| reciprocal_count(&fixture, "hold:once") == 2).await;
+    fixture.script.release("hold:once");
+    fixture.script.release("hold:next");
 }

@@ -16,6 +16,10 @@ pub(super) struct SessionState {
     /// Stop can race a successful terminal. Late background events on the same
     /// runtime must still wait for Resume, until a new Turn replaces this one.
     pub latest_stop_requested: bool,
+    /// Successful id-less agent mutations, keyed by the normalized call digest.
+    pub implicit_receipts: HashMap<String, String>,
+    /// First input from this Session in the Turn, including a pending steer.
+    pub self_input_item: Option<Box<str>>,
     /// A Stop from the previous view follows a late steer, even if it just
     /// finished. An independent Send clears this link.
     pub previous_steer_turn: Option<Box<str>>,
@@ -119,6 +123,8 @@ impl SessionState {
             next_item: 0,
             question_anchor: None,
             latest_stop_requested: false,
+            implicit_receipts: HashMap::new(),
+            self_input_item: None,
             previous_steer_turn: None,
             completed_assistant_position: None,
             live_headers: HashMap::new(),
@@ -147,7 +153,12 @@ impl SessionState {
             self.question_anchor = None;
             self.completed_assistant_position = None;
             self.latest_stop_requested = false;
+            self.self_input_item = None;
+            self.implicit_receipts.clear();
             self.previous_steer_turn = None;
+        }
+        if !turn.status.is_active() {
+            self.implicit_receipts = HashMap::new();
         }
         self.latest_stop_requested |= turn.status == bytebite_code_contracts::TurnStatus::Stopping;
         self.next_turn = self.next_turn.max(u64::from(turn.position) + 1);
@@ -161,6 +172,14 @@ impl SessionState {
             && item.child_item_id.is_none()
             && self.turns.contains_key(&item.turn_id)
         {
+            // Both an opening message and a steer can feed the agent its
+            // own output. A mirrored child Item is never input to this Turn.
+            if self.self_input_item.is_none()
+                && matches!(item.kind, ItemKind::UserMessage | ItemKind::Notice)
+                && item.sender_session_id.as_deref() == Some(self.summary.id.as_str())
+            {
+                self.self_input_item = Some(item.id.as_str().into());
+            }
             self.question_anchor = Some(item.id.clone());
         }
         self.next_item = self.next_item.max(u64::from(item.position) + 1);

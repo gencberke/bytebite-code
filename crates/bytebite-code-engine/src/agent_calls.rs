@@ -10,6 +10,8 @@
 //! the caller's provider's call length (`Provider::agent_call_seconds`),
 //! read once at its first read.
 use super::agent_credentials::{AcceptedCredential, CallerScope, TokenHash};
+use super::delegated_tasks::DelegatedTask;
+use super::history_store::{AgentRecords, AgentRequestRecord};
 use super::{Engine, LocalError, State};
 use bytebite_code_contracts::agent_calls::{
     AGENT_LISTED_MODELS, AGENT_READ_LIMIT, AGENT_READ_MAX_LIMIT, AGENT_RESULT_BYTES,
@@ -20,8 +22,8 @@ use bytebite_code_contracts::agent_calls::{
     ReadSessionCall, StopSessionCall, WaitCall,
 };
 use bytebite_code_contracts::{
-    Command, EngineUpdate, InteractionMode, PermissionLevel, ProviderCheck, Turn, TurnStatus,
-    WorkModes,
+    Command, EngineUpdate, EntityUpdate, InteractionMode, PermissionLevel, ProviderCheck, Turn,
+    TurnStatus, WorkModes,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use std::net::SocketAddr;
@@ -174,17 +176,55 @@ impl Engine {
         Ok(())
     }
 
-    /// The first receipt this caller saved under `request_id`, or a
-    /// conflict when it came with other input. `None` without a request id.
+    /// Publish the receipt under the same lock as the work. Only explicit
+    /// IDs need a durable record in the transaction.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn commit_agent_mutation(
+        &self,
+        state: &mut State,
+        scope: &CallerScope,
+        request_id: Option<&str>,
+        digest: String,
+        payload: String,
+        changes: Vec<EntityUpdate>,
+        tasks: Vec<DelegatedTask>,
+    ) -> Result<(), AgentCallFailure> {
+        let request = request_id.map(|request_id| AgentRequestRecord {
+            caller_session_id: &scope.session_id,
+            request_id,
+            input_digest: &digest,
+            payload: &payload,
+        });
+        let records = AgentRecords { request, tasks };
+        if !self.transition_recording(state, changes, None, true, Some(&records)) {
+            return Err(endpoint_error());
+        }
+        if request_id.is_none() {
+            state
+                .sessions
+                .get_mut(&scope.session_id)
+                .expect("working caller")
+                .implicit_receipts
+                .insert(digest, payload);
+        }
+        Ok(())
+    }
+
+    /// Named requests survive restarts. With no id, replay only identical
+    /// calls in this working Turn, including races across version checks.
     pub(super) fn saved_receipt<T: serde::de::DeserializeOwned>(
         &self,
         state: &mut State,
         scope: &CallerScope,
         request_id: Option<&str>,
-        digest: Option<&str>,
+        digest: &str,
     ) -> Result<Option<T>, AgentCallFailure> {
-        let (Some(request_id), Some(digest)) = (request_id, digest) else {
-            return Ok(None);
+        let Some(request_id) = request_id else {
+            return state.sessions[&scope.session_id]
+                .implicit_receipts
+                .get(digest)
+                .map(|payload| serde_json::from_str(payload).map_err(|_| endpoint_error()))
+                .transpose();
         };
         let saved = match state.store.as_ref() {
             Some(store) => store.agent_request(&scope.session_id, request_id),
