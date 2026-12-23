@@ -10,6 +10,36 @@ Status: active
 
 No new persistent service, general browser, tool-server UI, arbitrary scripts, or published document workspace. The conversation itself retains each version. The existing pending tool-log highlighting work stays on [GEN-38](https://linear.app/gencberke/issue/GEN-38).
 
+## Windows linked pages
+
+[GEN-370](https://linear.app/gencberke/issue/GEN-370) tests the feasibility of the
+[linked page contract](../specs/visual-replies.md#linked-pages) on Windows for
+[GEN-363](https://linear.app/gencberke/issue/GEN-363). The owner requested a
+low-impact iframe prototype. The lead owns the probe and its checks. Windows
+continues to open the file until the assembled app proves isolation.
+
+The isolated experiment on WebView2 159.0.4402.78 used Tauri 2.12.5 and a
+private build of Wry 0.57.2. It restricted Wry's IPC setup and main-frame
+scripts to the top document. The host command worked and the sandboxed
+children had no Tauri globals or Wry IPC object. The host received only its
+own WebView2 test message. With the page CSP alone, preconnect and WebRTC
+still reached local listeners. Adding `Connection-Allowlist: ()` stopped
+observed TCP and UDP traffic. WebRTC could still create a peer, so count
+packets as well as checking the JavaScript result. DNS was not measured.
+
+Before enabling workspace pages:
+
+1. Keep the main-frame fix reproducible across dependency upgrades. Use a
+   distinct preview origin outside Tauri's trusted application origins,
+   confine top-level navigation and keep the existing one-use reader.
+2. Check isolation with trusted content before offering the capability to
+   the UI or agent. Compare a permitted request to an in-memory test route
+   with one blocked only by the allowlist. On missing evidence keep plain
+   file links. Check DNS separately.
+3. Extend the native `html-page` case to check both Windows paths, including
+   actual command isolation, network controls, expansion and unloading.
+   Repeat in the packaged policy and get independent QA before acceptance.
+
 ## Implementation review
 
 - **State:** no blocking findings
