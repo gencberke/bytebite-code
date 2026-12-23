@@ -305,7 +305,9 @@ export async function historyResync(app) {
   const id = (await app.identity()).session
   await saved(app, id)
   await rm(join(app.control, 'continue'))
-  const command = `Inspect approved history ${'subject 🙂 '.repeat(100)}END_OF_FULL_SUBJECT`
+  const command = `python3 - <<'PY'
+${'print("Inspect saved history 🙂")\n'.repeat(32)}# END_OF_FULL_SUBJECT
+PY`
   await writeFile(join(app.workspace, 'paging-approval-command.txt'), command)
   await app.send('Request approval while I read older saved history.')
   await until(async () => (await lastStatus(app)) === 'working', 'current work before its approval')
@@ -399,6 +401,44 @@ export async function historyResync(app) {
     'Stop targets current Turn while old history stays visible'
   )
   assert.equal(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), false)
+  const turn = (await app.browser.$$('[data-turn-status="completed"]')).at(-1)
+  const bar = turn.$('[data-slot="turn-line"]')
+  if ((await bar.getAttribute('aria-expanded')) === 'false') await bar.click()
+  const receipt = turn.$('[data-slot="request-receipt"]')
+  await receipt.waitForDisplayed()
+  await receipt.scrollIntoView({ block: 'center' })
+  await app.appearance('approval-preview')
+  const toggle = receipt.$('button[aria-expanded]')
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+  const folded = (await receipt.getSize()).height
+  assert.ok(folded < 160, 'a long approval leaves a compact receipt')
+  assert.match(await receipt.getText(), /Run once/)
+  await toggle.click()
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
+  assert.equal(await receipt.$('pre').getProperty('textContent'), command)
+  assert.ok((await receipt.getSize()).height > folded)
+  await app.appearance('approval-full')
+  await toggle.click()
+  assert.equal((await receipt.getSize()).height, folded)
+  assert.equal((await peer(app)).filter((r) => r.stage === 'answer').length, 1)
+  const origin = await app.browser.getUrl()
+  try {
+    await app.browser.url(
+      new URL(
+        '/fixtures.html?file=components/session-requests/request-timeline&state=longApprovalReceipt&bare=1&motion=reduced',
+        origin
+      ).href
+    )
+    await app.browser.$('[data-fixture-state="ready"]').waitForExist()
+    const disclosure = app.browser.$('[data-slot="request-receipt"] button[aria-expanded]')
+    await disclosure.waitForDisplayed()
+    await app.appearance('approval-preview-fixture')
+    await disclosure.click()
+    await app.appearance('approval-full-fixture')
+  } finally {
+    await app.browser.url(origin)
+    await app.browser.$('[data-engine-ready="true"]').waitForExist()
+  }
   app.result.assertions.push(
     'Actual host broadcast lag emits resyncRequired; a real reconnect restores the old reading anchor/current full approval; answer once, no extra provider probes/resume, and current follow-up Stop remain correct.'
   )

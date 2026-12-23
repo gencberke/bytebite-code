@@ -8,6 +8,10 @@ The [parity workflow](../workflows/ui-parity.md) defines the comparison;
 [separate tracks](../workflows/journey.md#design-and-engine-on-separate-tracks)
 says when a feature may close. Open work is in Linear.
 
+**Saved approval details.** `session-requests/request-timeline:longApprovalReceipt`
+is provisional for the folded and expanded states in `history-resync`.
+The existing short receipts and pending cards keep their baseline.
+
 **Import and capture layout review ([GEN-346](https://linear.app/gencberke/issue/GEN-346),
 [GEN-345](https://linear.app/gencberke/issue/GEN-345)).**
 Use `app-shell/review-directions:compare` to switch between a dialog, a
@@ -20,7 +24,7 @@ below remain references for individual states.
 **Multi-Session workspace (pending).** GEN-329, GEN-366 and GEN-367 use
 `session-list/session-preview` (temporaryProjects and activityPreview),
 `composer/composer:sessionReference` and `session-tabs/session-panes`
-(splitPreview, nestedDrafts and nestedTools). Compare with native
+(splitPreview, twoDrafts and twoTools). Compare with native
 `multi-session` and `history-selection`. Physical input and visual acceptance
 remain open.
 
@@ -118,8 +122,9 @@ pending owner review ([GEN-358](https://linear.app/gencberke/issue/GEN-358)).
 The owner selected B (one list with inline reports) on December 23. The assembled
 panel awaits visual review against that direction. See `session-timeline/child-work`
 states `subagentsTabList`, `subagentsTabAllDone` and `subagentsTabReportedResults`.
-The model line in `subagentsTabModels` and the centered tool group in
-`side-panel/panel-tabs:newTabTools` are provisional follow-ups.
+The model line in `subagentsTabModels`, task names and disclosure cues in
+`subagentsTabTasks` and the centered tool group in `side-panel/panel-tabs:newTabTools`
+are provisional follow-ups.
 The two-line chat rows in `narrowColumn` and `severalChildren`, and the detail header in
 `delegatedChild` and `splitPanelSettled`, are provisional pending owner review.
 So is `severalAfterTurn`: running children in one folded group and the

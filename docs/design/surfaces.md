@@ -46,11 +46,13 @@ mark and opens or moves its tab there. Dragging a tab within its strip reorders 
 
 **Pending multi-Session design** ([GEN-366](https://linear.app/gencberke/issue/GEN-366),
 [GEN-367](https://linear.app/gencberke/issue/GEN-367)). Keep the single-pane
-window bar. With several panes, put each strip and its Session actions directly
+window bar. With two panes, put each strip and its Session actions directly
 above its conversation. A short underline identifies the focused current tab.
 Use the existing chrome between conversations, a translucent fill and focus
-outline for the proposed half, and the same outline around a Composer that
-can receive a link. In a narrow pane, tools overlay that pane only. The
+outline for the proposed half (or the whole pane when two are open), and the
+same outline around a Composer that can receive a link. Tools in a pane narrow
+its conversation as in the single window, down to 200px each. A pane under
+400px shows the tools in place of the conversation until they close. The
 temporary sidebar comes in from the left with the existing footer. The
 anchored preview puts state, model and time above two lines of prompt and
 three of reply. The reference shows the local title with the chat mark
@@ -128,6 +130,15 @@ Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberk
   panel below the filters and scroll inside it. Usage on the right shows
   remaining subscription limits and a seven-day chart that switches between
   tokens and estimated API cost.
+
+**Chat-first proposal (pending, [GEN-356](https://linear.app/gencberke/issue/GEN-356)).**
+The owner finds the current layouts laborious and wants the conversation in
+front (2026-12-23). `dashboard/dashboard-chat-first` keeps the three layouts.
+In each, the composer stays at the foot and the conversation takes the height.
+Sessions and Usage open from the header. Balanced lists Projects in one line
+each and opens a recap inside the conversation. Priorities keeps only what
+needs the user beside the chat. Reading & chat keeps the recap beside it.
+Nothing is connected until the owner chooses.
 
 ## First run
 
@@ -220,8 +231,10 @@ or the settled outcome.
 The owner selected option B for the panel on 2026-12-23
 ([GEN-319](https://linear.app/gencberke/issue/GEN-319)). The Subagents tab
 has no idle outer divider. Counts sit above one list with waiting children first,
-then running and settled work. Each row keeps the mark, task title and duration
-on one line. A muted line below names the child's model (provider if unavailable)
+then running and settled work. The completed count says "done" if it includes
+a child without a confirmed outcome or one that stopped. Each row keeps the
+mark, medium-weight task name and duration on one line. Hover or keyboard
+focus reveals a chevron beside the name. It points down while the report is open. A muted line below names the child's model (provider if unavailable)
 and effort. A pending request, stop status or live progress takes the effort's
 place while the row is collapsed. Selecting a
 row opens one inset report with provider, state, a short excerpt when available
@@ -267,6 +280,11 @@ For supported Codex and Claude Code MCP approvals the shared card displays
 the app or connector name and the provider's message. An automatic decline
 appears in the conversation with its reason. The connector states await
 owner acceptance.
+
+A settled approval keeps its decision and status in view. Long subjects
+start with a short preview. “Show full details” opens the complete text
+with its line breaks in a bounded scrolling area. “Show less” folds it
+again. Pending approval cards still show the full subject.
 
 A question whose answer was sent and whose response path closed without
 confirmation shows “Answer sent · Delivery unconfirmed” in its saved receipt.
@@ -399,7 +417,10 @@ remain reachable when the row wraps. [Approved design](../decisions.md#d-57-adop
 
 At the minimum window width, opening the side panel reserves 240px for the
 conversation so the text field, Attach and Stop stay within reach. Each panel
-returns to its chosen width when space permits.
+returns to its chosen width when space permits. As the composer narrows, the
+permission label gives way first, leaving its icon. The model keeps its name
+and effort as long as they fit, then drops the effort, and last the name,
+leaving the provider mark (owner, 2026-12-23; `composer/composer-responsive:narrowing`).
 
 The composer floats over the transcript: the transcript runs on beneath it and fades out along the panel's foot, its end stopping clear of the composer. The composer is a pane with a light rim and sheen along its top, opaque by default; the Transparency setting (Appearance › Transparency) turns it into liquid glass at the chosen amount. The running Turn's collapsible task list follows the latest message. When the latest Turn ends with unfinished steps its list stays there, below the reply; its current step reads as in progress while subagents of that Turn still run, and as not reported otherwise. A completed list, and any earlier Turn's, is inside Worked for. The list folds in every place and keeps the user's choice for the app run (owner, 2026-12-22, GEN-319). Written Plans stay in the conversation when work is folded. The model-maker mark appears in the model chip and each picker model; an instance name is a group heading only when multiple instances of that provider exist. There is no Plan control (D-60). Typing `/` at the draft start opens the Session provider's own commands and Skills, and after whitespace its Skills only ([slash menu](../specs/slash-menu.md), GEN-75); a chosen command becomes plain text and a chosen Skill a pill. ByteBite Code adds no commands of its own (R8 is out of M2). See `components/new-session/` and `components/composer/` fixtures.
 

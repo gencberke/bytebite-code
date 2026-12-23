@@ -62,3 +62,20 @@ export const receiptAnswerSent = defineFixture({
     </ChatFrame>
   )
 })
+
+export const longApprovalReceipt = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <RequestReceipt
+        receipt={{
+          title: 'Run this command?',
+          detail: `python3 - <<'PY'
+${'print("Inspect saved history 🙂")\n'.repeat(32)}# END_OF_FULL_SUBJECT
+PY`,
+          answers: ['Run once'],
+          status: 'resolved'
+        }}
+      />
+    </ChatFrame>
+  )
+})
