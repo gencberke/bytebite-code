@@ -153,6 +153,7 @@ clean checkout after reorganization. Retire this plan once obligations transfer.
 
 ## Implementation review
 
-- **State:** not reviewed
-- **Last review:** none.
-- **Open findings:** not assessed.
+- **State:** not applicable. This assignment changes documentation and public templates only.
+- **Last review:** no application implementation. Record the independent
+  navigation check and any remaining acceptance on GEN-379.
+- **Open findings:** see the issue for documentation findings.

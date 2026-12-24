@@ -1,6 +1,11 @@
 # Contributing to ByteBite Code
 
-Start with the [macOS setup](README.md#run-on-macos). Feedback on a real task is useful even if you have no code to contribute. You can use [GitHub Issues](https://github.com/gencberke/bytebite-code/issues/new/choose) without access to the maintainer’s Linear workspace.
+Start with the [macOS or Windows setup](README.md#build-from-source). Feedback on a real task is useful even if you have no code to contribute. You can use [GitHub Issues](https://github.com/gencberke/bytebite-code/issues/new/choose) without access to the maintainer’s Linear workspace.
+
+Use the bug report for a failure, usability feedback for a confusing step,
+or a feature request for a new capability. Check [security reporting](SECURITY.md)
+before sharing sensitive details. The maintainer decides product direction.
+Discuss large changes and new visual directions before implementation.
 
 ## Before you change code
 
@@ -8,9 +13,21 @@ Search existing issues for the same behavior. For a larger change, describe the 
 
 Work on a branch in your fork or local clone. The [architecture guide](docs/architecture.md) explains which layer owns a change. For UI work, start with the [style guide](docs/design/STYLEGUIDE.md). Edit shared types in Rust and run `pnpm contracts` to regenerate the TypeScript definitions.
 
-If you use a coding agent, review the repository’s [Codex](.codex/config.toml) and [Claude Code](.claude/settings.json) hooks and Linear permissions before trusting the checkout. These integrations are optional.
+### Working with a coding agent
+
+Give your agent the public issue, expected outcome and boundaries. Start at
+[AGENTS.md](AGENTS.md) on the contributor path. Use a topic branch. Skip
+maintainer-only instructions about private tracking, direct commits to
+`main`, publishing and live provider access. Check the diff yourself,
+including generated files, dependencies and commands the agent ran.
+
+Before starting your agent, review the repository’s [Codex](.codex/config.toml) and [Claude Code](.claude/settings.json) hooks and Linear permissions before trusting the checkout. These integrations are optional.
 
 ## Verify the change
+
+Stage only the intended files and preview the selection with
+`pnpm check --quick --dry-run`. Check the behavior that changed and report
+any platform you could not exercise.
 
 | Goal | Command |
 | --- | --- |
@@ -23,4 +40,7 @@ The native case opens an app window and uses a scripted provider in a temporary 
 
 ## Open a pull request
 
-Describe the problem, the change, how you verified it and any gaps. Include before and after screenshots for visible changes, using sample data. Keep unrelated formatting out of the diff. If you adapt third-party material, update the [notices](THIRD_PARTY_NOTICES.md).
+Open a PR against `main` using the [template](.github/pull_request_template.md).
+Normal merges require an approving review from someone other than the last
+pusher. Address feedback on the same branch and request another review after
+pushing changes. Include local results even if GitHub shows no check runs. Include before and after screenshots for visible changes, using sample data. Keep unrelated formatting out of the diff. If you adapt third-party material, update the [notices](THIRD_PARTY_NOTICES.md).

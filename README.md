@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="#run-on-macos">Run on macOS</a> ·
+  <a href="#install-bytebite-code">Install</a> ·
   <a href="#your-first-session">First session</a> ·
   <a href="#find-your-way-around">Code map</a> ·
   <a href="https://github.com/gencberke/bytebite-code/issues/new/choose">Give feedback</a> ·
@@ -21,7 +21,12 @@
   <img src="docs/images/new-session-light.png" alt="ByteBite Code with projects and open sessions in the sidebar and the new session composer on the main branch of ledger-api." width="100%">
 </picture>
 
-**Early preview** · Look for a published Stable build in [Releases](https://github.com/gencberke/bytebite-code/releases). Until one is published, use the [macOS source instructions](#run-on-macos).
+## Install ByteBite Code
+
+Download the [latest Stable release](https://github.com/gencberke/bytebite-code/releases/latest)
+or choose a Beta marked **Pre-release** in [Releases](https://github.com/gencberke/bytebite-code/releases).
+Compare the download's SHA-256 with the matching checksum file. Quit an existing
+copy before a manual install.
 
 | System | First installation from a published release |
 | --- | --- |
@@ -58,6 +63,11 @@ Captured in the macOS app with scripted providers. The other screenshots use sam
 
 </details>
 
+## Build from source
+
+For Windows, follow [Building on Windows](docs/platforms.md#building-on-windows).
+For macOS, use the steps below. Installed builds need no development toolchain.
+
 ## Run on macOS
 
 Use Git, Xcode, [rustup](https://rustup.rs/), Node.js and pnpm. The tested setup is Apple silicon, Node.js 26.9.0 and pnpm 12.18.0. Rustup reads the [pinned Rust toolchain](rust-toolchain.toml) on the first build.
@@ -83,7 +93,18 @@ Session history is stored locally. Your chosen provider can receive prompts and 
 
 ## Give feedback
 
-[Open an issue](https://github.com/gencberke/bytebite-code/issues/new/choose) with the task you were trying to finish, where you got stuck and what you expected. A redacted screenshot helps. Remove private code, account details, local paths and secrets before posting.
+**Update failed or history looks missing?** Keep your project and app data
+intact. If the app opens, check the version and channel under **Settings →
+General → App updates**. Check whether you opened a development build with
+a separate store. Avoid deleting data, restoring over the current store or
+downgrading. An older build may be unable to read migrated history.
+
+[Search existing reports](https://github.com/gencberke/bytebite-code/issues)
+or [open an issue](https://github.com/gencberke/bytebite-code/issues/new/choose) with the task you were trying to finish, where you got stuck and what you expected. A redacted screenshot helps. Remove private code, account details, local paths and secrets before posting.
+
+For update problems include the OS, previous and target versions, channel,
+failure step and whether the app still launches. Keep databases, transcripts
+and raw logs private. For security concerns use the [security policy](SECURITY.md).
 
 ## Find your way around
 
@@ -97,4 +118,4 @@ Session history is stored locally. Your chosen provider can receive prompts and 
 
 ## License and credits
 
-ByteBite Code is available under the [MIT License](LICENSE). The project draws on T3 Code’s session behavior, Orca’s UI primitives and Capy’s window layout. See [third-party notices](THIRD_PARTY_NOTICES.md) for the materials used and their licenses.
+ByteBite Code is available under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for adapted materials, sources and licenses.

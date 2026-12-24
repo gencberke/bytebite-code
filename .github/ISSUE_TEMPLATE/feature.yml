@@ -1,0 +1,20 @@
+name: Feature request
+description: Suggest a capability for a development task.
+body:
+  - type: markdown
+    attributes:
+      value: Search existing requests first. Use sample data and keep private details out of this public report.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What do you want to accomplish?
+      description: Describe a real task and what prevents you from finishing it today.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would a good result look like?
+      description: Include the relevant platform or provider and any workaround you use.
+    validations:
+      required: true

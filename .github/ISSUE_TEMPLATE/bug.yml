@@ -3,7 +3,7 @@ description: Report a reproducible problem in ByteBite Code.
 body:
   - type: markdown
     attributes:
-      value: Use sample data. Remove access tokens, private code, personal paths and account details. Do not attach your session database or raw provider logs.
+      value: For security concerns, follow [SECURITY.md](https://github.com/gencberke/bytebite-code/blob/main/SECURITY.md). Use sample data. Remove access tokens, private code, personal paths and account details. Do not attach your session database or raw provider logs.
   - type: input
     id: environment
     attributes:

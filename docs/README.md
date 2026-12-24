@@ -1,6 +1,6 @@
 # ByteBite Code documentation
 
-New here? [Install the app and try a session](../README.md#run-on-macos),
+New here? [Install the app and try a session](../README.md#install-bytebite-code),
 [report a problem or contribute](../CONTRIBUTING.md), or follow a message
 through the [application layers](architecture.md#communication-paths).
 The links below include maintainer notes and private Linear records.
