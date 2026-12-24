@@ -1,7 +1,8 @@
 # Status
 
-Updated 2026-12-23. Stable **0.3.0** shipped at `34dfafc4` for macOS arm64
-and Windows x64. The [release workflow](workflows/release.md) covers signed
+Updated 2026-12-24. [Stable **0.3.1**](https://github.com/gencberke/bytebite-code/releases/tag/v0.3.1)
+(`ea0d0b57`) and [Beta **0.3.2-beta.1**](https://github.com/gencberke/bytebite-code/releases/tag/v0.3.2-beta.1)
+(`3fa7aa87`) shipped for macOS arm64 and Windows x64. The [release workflow](workflows/release.md) covers signed
 Stable and Beta updates. Check the installed version separately from the tag
 and the development checkout.
 

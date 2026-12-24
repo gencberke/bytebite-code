@@ -54,15 +54,15 @@ workspace. Every launch:
    client capabilities, the form elicitation capability, and the app's name
    and version as `clientInfo`;
 2. verifies protocol version 1 and `loadSession: true` in the reply;
-3. opens the conversation with `session/new {cwd, mcpServers}` for a
-   first Turn, or `session/load {sessionId, cwd, mcpServers}` for a
-   replacement runtime; `mcpServers` holds the app's
-   [agent endpoint](session-delegation.md#agent-endpoint) as an HTTP server
-   with the attachment's credential header when the endpoint is running, and
-   is empty otherwise; a `session/new` with the endpoint also carries the
-   app's [introduction](session-delegation.md#what-an-agent-is-told-about-where-it-runs)
-   as `_meta.antigravity.systemPrompt.append`, since Antigravity does not read
-   the server's `instructions`;
+3. opens a new conversation with `session/new`, resumes an existing one with
+   `session/load` or starts a [fork](session-fork.md) with `session/fork`.
+   All three send `cwd` and `mcpServers`. Load and fork also send `sessionId`.
+   When the attachment has an [agent endpoint](session-delegation.md#agent-endpoint),
+   the adapter includes its HTTP server and credential header and sends any
+   nonempty [introduction](session-delegation.md#what-an-agent-is-told-about-where-it-runs)
+   in `_meta.antigravity.systemPrompt.append` because Antigravity does not read
+   server `instructions`. A retry after withdrawing the endpoint sends an empty
+   server list and omits the introduction.
 4. applies the Turn's model, thinking level and mode with
    `session/set_config_option`, and waits for each reply to report the
    requested value before the prompt is written.
@@ -119,8 +119,9 @@ An approval offers Allow once and Decline, each only when the agent offered it.
 
 ## Entities
 
-- **Conversation reference:** the `sessionId` from `session/new`. It becomes the
-  Session's provider conversation reference when the first prompt is accepted.
+- **Conversation reference:** a new Session keeps the `sessionId` from
+  `session/new` when the first prompt is accepted. A fork binds the separate
+  `sessionId` returned by `session/fork` before sending its first prompt.
 - **Request:** an approval or question with its own app id. The adapter keeps
   the native JSON-RPC request id exactly as received; Antigravity sends string
   ids. It also keeps the tool call id and the offered options.

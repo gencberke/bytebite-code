@@ -46,7 +46,9 @@ tasks (X6 later).
 - **T3 Code** rules were read from source at the pin, never run. Where nothing
   else decides a behavior, T3 Code's is written here as the behavior (D-50),
   naming the file it comes from. Appearance never comes from T3 Code.
-- **Built** describes the tree at `d8f1201f`, read for this revision, not run.
+- **Built** starts from a source review of `d8f1201f` and includes later
+  implementation notes. See the [provider table](#what-each-provider-can-and-cannot-do)
+  for current capabilities.
 - **Observed** lines come from the live probes in the findings.
 - **Inferred** marks a conclusion drawn from reading that no source states.
 - A rule that departs from T3 Code, or where T3 Code has no answer, was put
@@ -75,7 +77,7 @@ Built:
   record as JSON), with no foreign key to either Session so that a deletion
   of either leaves it; and the contract fields of the
   [store section](#state-the-store-holds), generated into TypeScript. The
-  UI reads none of them yet.
+  UI uses `delegatedBy.parentSessionId` to identify the parent for notifications.
 - `delegate` (GEN-69 slices 3 and 4): the task, child Session, first
   Turn, child entry and receipt in one transaction; see the
   [as-built notes](#delegate). Listed on the endpoint and in the adapters'
@@ -109,7 +111,9 @@ Built:
   becomes a queued entry carrying `background_task_id`, a short notice as its
   visible text, and a provider prompt built at dispatch from the durable task
   record; a Stop or failure holds it with the rest of the queue (D-51).
-- Steering: only Codex declares the `steering` capability. A steer has a
+- Only Codex declared `steering` at `d8f1201f`. All four adapters now declare
+  it. [Provider and Turn restrictions](#what-each-provider-can-and-cannot-do)
+  determine when a steer is available. A steer has a
   durable receipt: submitting, applied, rejected or uncertain
   ([steer](session-continuation.md#steer-an-active-turn)).
 - `task_answer` (GEN-69, agreed by the owner on 2026-12-07): the parent's

@@ -76,7 +76,7 @@ observations of the UI for those turns.
 | Area | What changed |
 | --- | --- |
 | Shell | `AppShell` paints the chrome (`sidebar` tokens) and puts the conversation and the side panel into one edgeless `surface-panel`. The window bar carries the traffic lights, the sidebar toggle, the tabs (`SessionTabStrip`) and the Session's actions. The status bar is the sidebar's foot. |
-| Sidebar | The search pill and the New session row open it (`SidebarContent`). `SessionSection` headings are sentence case (`text-label`) with an optional action; the real Projects heading adds a project. The current row is a soft fill. |
+| Sidebar | The original `SidebarContent` opened with a search pill and the New session row. The [current sidebar](surfaces.md#shell-and-sidebar) uses a search icon beside the app name. `SessionSection` headings are sentence case (`text-label`) with an optional action; the real Projects heading adds a project. The current row is a soft fill. |
 | Status bar | Icons only (`StatusBarIcon`): Settings; Usage (`ProviderUsageIndicator`, pending design), Resources and Keep computer awake, each with its state in the tooltip. |
 | Tabs | `components/session-tabs/`: provider mark and title; the strip follows the app's selection ([Projects and Sessions](../specs/projects-and-sessions.md#ui)). |
 | Side panel | `components/side-panel/`: the tool list (`PanelTools`), Changes' back button and each Session's own panel (`useSidePanel`). |

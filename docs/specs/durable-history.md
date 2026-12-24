@@ -62,8 +62,11 @@ not overwrite already confirmed Item content.
 - A restored unfinished message need not retain an empty bubble. Explain that
   unfinished message content was not saved. Retained work without a confirmed
   result shows outcome unconfirmed; never infer success from a Turn's outcome.
-- No automatic deletion/pruning of saved history, or receipts.
-  Live subscription buffering may remain bounded; that is not history pruning.
+- The engine does not prune individual history entries or receipts. If the
+  user enables [archive retention](session-archive.md#commands-and-events),
+  expiry deletes the archived Session and its delegated descendants, even
+  when a descendant has no expiry of its own. Automatic deletion defaults to off.
+  Bounded live subscription buffers do not affect saved history.
 
 ## Transactions and recovery
 
@@ -115,7 +118,7 @@ and verify this startup lifecycle separately before asserting passive history
 reads. Unavailable providers do not hide history, and failed storage still starts
 no provider work. Earlier zero-traffic launch evidence predates this extension.
 
-A failed write withholds the failed transition and success, exposes the error, rejects new work and answers, and releases active runtimes best-effort. Last committed history, message text and saved attachments remain readable, and selecting another Session stays available as read-only navigation: nothing is persisted, so no receipt is stored and unread flags keep their saved value. A read failure after the write fault makes history unreadable as on healthy storage, and a store that cannot be read keeps its own error; no empty-store fallback or repair occurs. The storage state names its fault, `writeFailed` or `unreadable`, so the app words it without reading the error: after a failed write the notice reads "Saving stopped" (saved history can still be read; restart to save new work) and the composer "Saving stopped. Restart ByteBite Code to send"; an unreadable store keeps "History unavailable" and "History is unavailable". When a Turn's runtime ends after the failed write, its bar keeps the saved Working or Stopping status. The timeline hides live activity, outstanding request prompts and the elapsed time, since no finish time was saved. If the connection is renewed or renewal fails, the same retained timeline stays in this saved state until a fresh control snapshot establishes its runtime status. Saved messages and tool history remain readable (GEN-154). Single-owner locking, bounded waits and transactional SQLite recovery protect application-process crash consistency, without an additional power-loss guarantee. No automatic history or receipt pruning is performed.
+A failed write withholds the failed transition and success, exposes the error, rejects new work and answers, and releases active runtimes best-effort. Last committed history, message text and saved attachments remain readable, and selecting another Session stays available as read-only navigation: nothing is persisted, so no receipt is stored and unread flags keep their saved value. A read failure after the write fault makes history unreadable as on healthy storage, and a store that cannot be read keeps its own error; no empty-store fallback or repair occurs. The storage state names its fault, `writeFailed` or `unreadable`, so the app words it without reading the error: after a failed write the notice reads "Saving stopped" (saved history can still be read; restart to save new work) and the composer "Saving stopped. Restart ByteBite Code to send"; an unreadable store keeps "History unavailable" and "History is unavailable". When a Turn's runtime ends after the failed write, its bar keeps the saved Working or Stopping status. The timeline hides live activity, outstanding request prompts and the elapsed time, since no finish time was saved. If the connection is renewed or renewal fails, the same retained timeline stays in this saved state until a fresh control snapshot establishes its runtime status. Saved messages and tool history remain readable (GEN-154). Single-owner locking, bounded waits and transactional SQLite recovery protect application-process crash consistency, without an additional power-loss guarantee.
 
 ## Store and failure modes
 

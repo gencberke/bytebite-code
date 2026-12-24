@@ -200,7 +200,11 @@ The paging engine and the shared history interface are assembled in this
 checkout. Schema v8 made normalized Turn/Item headers and text parts canonical
 and removed duplicate legacy payload tables transactionally. Schema v9 added
 stored message attachments. Schema v10 adds Session-owned background tasks,
-their lifecycle and bounded output. Schema v11 records the Turn origin and keeps older Turns user-origin. Schema v12 adds the Session archive state; older Sessions read as unarchived. Schemas v13 to v15 add worktree bindings, a child's link to its subagent Item and agent request receipts; v16 adds delegated tasks, indexed by parent and child Session ([session delegation](specs/session-delegation.md#state-the-store-holds)). Sessions, original Requests, command receipts, settings,
+their lifecycle and bounded output. Schema v11 records the Turn origin and keeps older Turns user-origin. Schema v12 adds the Session archive state; older Sessions read as unarchived. Schemas v13 to v15 add worktree bindings, a child's link to its subagent Item and agent request receipts; v16 adds delegated tasks, indexed by parent and child Session ([session delegation](specs/session-delegation.md#state-the-store-holds)).
+Schema v17 stores [fork lineage](specs/durable-history.md#transactions-and-recovery)
+in the Session summary and native fork boundaries in Turn headers. A fork can
+exist before its first Turn. Older readers must refuse the store.
+Sessions, original Requests, command receipts, settings,
 Projects and owned-runtime records remain durable. The owning
 [paging specification](specs/paged-history.md) describes the accepted baseline
 and its verification limits. Selected first-flow evidence is on the
@@ -466,7 +470,10 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `restart_continuation` | Restart offers, their countdown and automatic continuation | sessions, settings, providers, closing | Session restart offers, restart readiness |
 | `session_title` | Generated Session titles and their jobs | sessions, settings, providers | Session title jobs, finishing title jobs |
 | `organization` | Projects, Session order, pin and deletion after attachment cleanup | sessions, projects, runtimes, recovery state | deletion reservations |
+| `session_fork` | Validating the source and fork point, creating the fork and binding its native conversation on first send | sessions, deletion reservations, providers, store | nothing directly. Proposes Session and fork marker updates |
 | `session_archive` | Archive and restore, and the shared inactivity and retention sweep (GEN-45, GEN-335) | sessions, settings, order, selection, closing, store | the archive sweep |
+| `external_sessions` | Discovering external conversations for a Project, checking for duplicates and importing the selected revision | projects, providers, epoch, sessions, draft, closing, store | nothing directly. Commits the import through `transition` |
+| `dashboard` | Admitting and cancelling Dashboard requests and retaining follow-up context | pending request, cancellation, chat, recovery state, closing, providers, sign-ins | pending request, cancellation and Dashboard chat |
 | `draft` | The draft target, model choice and draft inspection | draft, projects, providers, provider checks | draft generation, draft model/effort |
 | `model_memory` | The model and effort last chosen per provider instance and model, recalled for a new draft or follow-up | settings | nothing; proposes the saved setting |
 | `reported_model_options` | Efforts and labels a Session reported for models its catalog lists without them (OpenCode, GEN-302), saved per instance, merged into each check and shown at once | settings, provider checks, draft | listed models per instance |
@@ -475,6 +482,7 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `provider_checks` | Provider checks, startup checks, version observation | providers, checks, draft, fences, recovery state | check jobs, check fences, startup waiter |
 | `provider_maintenance` | Provider update notices, probes, installs and the updating gate | providers, checks, maintenance, settings | maintenance, check jobs and fences |
 | `provider_profiles` | Named provider profiles and their binding revisions | providers, fences | check fences, draft generation |
+| `provider_removal` | Removing and restoring built-in provider instances and updating affected Sessions | providers, sign-ins, maintenance, sessions | nothing directly. Proposes changes |
 | `provider_sign_in` | Running a provider's own sign-in for an instance, its cancel and the recheck after it | providers, checks, maintenance, recovery state, closing | sign-in runs |
 | `provider_registry` | Provider instances, adapters and profile bindings | its own registry | its own registry |
 | `usage_limits` | Provider plan usage limits: reads after checks and on request, the refresh interval, merging Turn updates | providers, checks, maintenance, closing | its own entries, reads and interval |
@@ -501,6 +509,7 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `session_preview`, `workspace_changes`, `editor` | Session preview text, workspace change reads, opening an editor | sessions, settings, store | nothing |
 | `workspace_files` | Bounded read-only workspace tree and file reads for the side panel, outside the lock, with each Session's first folder identity | sessions, epoch | nothing; its own read permits and identities |
 | `workspace_readers` | Registers blocking reads under the checkout claim lock and drains overlapping workers before a branch switch or worktree removal |
+| `provider_log` | Queueing provider diagnostics for a worker that writes and rotates log files | nothing in `State` | its own log files |
 | `local_errors` | The classified local error log | nothing | its own log file |
 | `measurement`, `measurement_store` | Measurement builds only (`measure` feature) | lock timing | its own output |
 | `bin/bytebite-code-measure-store` | Builds generated stores for the measurement workloads | measurement store generator | generated store files |
@@ -523,6 +532,7 @@ its public entry and the modules listed after it.
 | `compaction`, `limit_recovery` | Compaction outcomes and usage-limit recovery state |
 | `path_spelling` | Canonical on-disk path spelling shared across engine, checkpoint and runtime |
 | `provider_commands` | Slash-menu command and Skill catalog entries |
+| `external_sessions` | External Session previews, import candidates and their origins |
 | `session_archive` | A Session's archive state, its reason and the inactivity period |
 | `session_search` | Palette queries, title and message results, UTF-16 highlights, versioned message targets and Find occurrence navigation |
 | `history` | Bounded read-only projections of saved Session history |
@@ -540,6 +550,9 @@ its public entry and the modules listed after it.
 | Module | Owns |
 | --- | --- |
 | `lib.rs` | The `Provider` and `RuntimeRegistry` traits, controls and the usage-limits read |
+| `command_title` | Compact command labels for display |
+| `diagnostics` | The permitted provider activity categories and the sink that receives them |
+| `external_history` | The interface for decoding an already opened provider transcript |
 | `execution` | Runtime and attachment generations, shared-host contract, Turn execution, idle loss and independent close |
 | `agent_endpoint` | The agent endpoint grant a launch carries (address, credential and the introduction for a provider that does not read the server's), the server and tool names an adapter matches an approval against, the root process its credential is accepted from or its withdrawal, and the credential scrubbing every adapter applies to provider text |
 | `protocol` | `ProviderEvent` and the outcomes a provider reports |
@@ -557,6 +570,8 @@ its public entry and the modules listed after it.
 | Module | Owns |
 | --- | --- |
 | `lib.rs` | Platform runtime ownership (macOS private launchd/coalition jobs and Windows Job Objects); owned spawns, probes and cleanup |
+| `communication` | Observing decoded frames on each provider connection for diagnostics |
+| `provider_database` | Reading a provider's SQLite history without creating files beside the database |
 | `windows` | Windows Job Object process ownership, launcher bridge and bounded cleanup (`bytebite-code-owned-process`) |
 | `node_script`, `process_policy` | Resolving Node-backed provider scripts and per-process exit grace / cleanup policy |
 | `executable_search` | Where to look for a provider CLI |
@@ -598,6 +613,8 @@ its public entry and the modules listed after it.
 | `model_name` | A model's display name from a catalog slug |
 | `compatibility` | Codex's version policy |
 | `usage_limits` | Reading plan usage limits and the account update notification |
+| `models_cache` | Inspecting the local Codex model cache during passive checks |
+| `external_history` | Reading the workspace and importable conversation from a Codex rollout |
 | `usage_history` | Token use from Codex rollouts under `sessions` |
 | `attached_input` | Codex's content for attachments |
 | `measurement` | Measurement builds only: the app-server start line |
@@ -621,6 +638,7 @@ its public entry and the modules listed after it.
 | `title` | Generated titles |
 | `compatibility` | Claude Code's version policy |
 | `usage_limits` | Reading plan usage limits and the streamed rate-limit event |
+| `external_history` | Reading the workspace and importable conversation from a Claude Code transcript |
 | `usage_history` | Token use from Claude Code transcripts under `projects` |
 | `attached_input` | Claude's content blocks for attachments |
 
@@ -658,6 +676,7 @@ its public entry and the modules listed after it.
 | `request` | Antigravity's approvals and permission-method questions, and its form wording, on the shared Request code |
 | `catalog`, `command_catalog` | The model catalog from `agy models` and slash-command/Skill discovery |
 | `steering`, `subagent` | Steered prompts into a working Turn and native Antigravity subagents |
+| `dashboard` | Generating Dashboard replies with tool restrictions and validating the conversation ID for follow-ups |
 | `usage_history` | Request usage from local conversation databases |
 | `usage_limits` | Reading plan usage limits from `agy usage --json` |
 | `permission_mode` | The app's permission modes and Antigravity's `mode` setting |
@@ -730,6 +749,8 @@ values; the engine owns observation, commit and execution.
 | `external_link` | Opening a web link in the system browser (`open_external_link`); anything but http or https is refused |
 | `editor` | Finding and launching the chosen editor |
 | `notifications` (with `notifications/windows.rs`) | Background macOS notifications / Windows toasts, Dock badge / taskbar count and click-to-focus routing |
+| `page_preview` | Serving linked workspace HTML pages in isolated frames |
+| `provider_logs` | Revealing the diagnostic directory validated by the engine |
 | `window_appearance` | Native light or dark and the window material |
 | `window_close` | Closing the last window, reopening and explicit Quit by the saved close preference, asking first when the close would stop live work |
 | `keep_awake` | Keep awake: the platform sleep assertion/power request (macOS IOKit, Windows power request) by the saved mode and working Sessions, followed on its own engine subscription on one blocking thread, released at Quit; `read_keep_awake` and `keep-awake-changed` for the window |
@@ -766,7 +787,7 @@ Each is a proposal the owner can reverse.
 T3 Code has three separate mechanisms. Switching providers inside a session is deferred; the other two have separate inventory decisions:
 
 1. **Switch with handoff**: changing providers inside a session and handing context to the new provider is deferred. Model and option changes within the same provider are kept when supported.
-2. **Fork** ([draft](specs/session-fork.md), deferred past M2): start a new session from a point in another on the same provider, with the ability to transfer the result back.
+2. **[Fork](specs/session-fork.md)** lets the user open a new Session from an eligible point on the same provider. Codex, Claude Code and Antigravity support it. Bringing the result back to the source Session remains deferred.
 3. **Delegated tasks**: an agent uses an app-provided tool to start a child session with a selected provider and model and receive its result. The tools come from the agent endpoint, one local MCP server for every provider (D-72, [agent endpoint](specs/session-delegation.md#agent-endpoint)).
 
 ## Open questions
