@@ -1,6 +1,8 @@
 import {
   ArrowDownIcon,
   ArrowUpIcon,
+  ChevronDownMdIcon,
+  ChevronRightMdIcon,
   DotsHorizontalIcon,
   PencilIcon,
   PinIcon,
@@ -29,26 +31,57 @@ import { showMoreSessions, sidebarLabels } from './session-list-wording'
  * Working, Recent or the date groups in the activity view. Space above it and a sentence-case
  * heading set it apart, so sections never read as more sessions. No rule between sections
  * (owner's choice). Its action, such as Add project, sits at the end of the heading (after Capy).
+ * With `onToggle` the heading folds the section as a project bar does; it has no folder to show
+ * whether it is open, so a chevron does.
  */
 export function SessionSection({
   label,
   count,
   action,
-  children
+  children,
+  expanded = true,
+  onToggle
 }: {
   label: string
   count?: number
   action?: ReactNode
   children: ReactNode
+  expanded?: boolean
+  onToggle?: () => void
 }) {
+  const rowsId = useId()
+  const Chevron = expanded ? ChevronDownMdIcon : ChevronRightMdIcon
   return (
     <section aria-label={label} data-slot="session-section" className="flex flex-col gap-0.5 not-first:mt-4">
-      <header className="flex h-control-sm items-center gap-2 pr-1 pl-2 text-label text-sidebar-secondary-foreground">
-        <span className="min-w-0 flex-1 truncate">{label}</span>
+      <header
+        className={cn(
+          'flex h-control-sm items-center gap-2 pr-1 text-label text-sidebar-secondary-foreground',
+          onToggle ? 'rounded-md transition-colors can-hover:hover:bg-sidebar-row-hover' : 'pl-2'
+        )}
+      >
+        {onToggle ? (
+          <RowButton
+            // The heading around it carries the hover.
+            variant="quiet"
+            aria-expanded={expanded}
+            aria-controls={expanded ? rowsId : undefined}
+            onClick={onToggle}
+            className="h-full flex-1 gap-1 pl-2"
+          >
+            <span className="min-w-0 truncate">{label}</span>
+            <Chevron className="size-4 shrink-0" />
+          </RowButton>
+        ) : (
+          <span className="min-w-0 flex-1 truncate">{label}</span>
+        )}
         {count !== undefined && <span className="text-xs font-normal tabular-nums">{count}</span>}
         {action}
       </header>
-      {children}
+      {expanded ? (
+        <div id={rowsId} className="contents">
+          {children}
+        </div>
+      ) : null}
     </section>
   )
 }

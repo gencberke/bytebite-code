@@ -180,8 +180,14 @@ function useTodayStart() {
   return useSyncExternalStore(clock.subscribeMinute ?? clock.subscribe, () => localDayStart(now()))
 }
 
-/** Recents' key among the groups' shown counts; Project ids key the rest. */
+/** Recents' key among the groups' shown counts and folds; Project ids key the rest. */
 const recentsShelf = null
+
+/** The key of the group that lists a Session, or undefined when no such Session is listed. */
+function groupOf(sessions: SessionSummary[], id: string | undefined) {
+  const session = sessions.find((session) => session.id === id)
+  return session && (session.projectId ?? recentsShelf)
+}
 
 /**
  * Projects view or Activity view. Collapse and how many Sessions each group shows are deliberately
@@ -212,42 +218,37 @@ export function SessionSidebar({
   onActivityOrderChange,
   checkouts
 }: Props) {
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string | null>>(new Set())
   const [shelves, setShelves] = useState<ReadonlyMap<string | null, number>>(new Map())
   const [renamingProject, setRenamingProject] = useState<string>()
   const [removing, setRemoving] = useState<Project>()
-  const selectedProjectId = useMemo(
-    () => sessions.find((session) => session.id === selected)?.projectId,
-    [sessions, selected]
-  )
-  const renamingProjectId = useMemo(
-    () => sessions.find((session) => session.id === renaming)?.projectId,
-    [sessions, renaming]
-  )
-  // A folded Project opens for a selection or rename begun in Projects; while Activity shows,
-  // folded Projects stay folded, also when the user switches back (activity-view.md).
+  const selectedGroup = useMemo(() => groupOf(sessions, selected), [sessions, selected])
+  const renamingGroup = useMemo(() => groupOf(sessions, renaming), [sessions, renaming])
+  const unfold = (key: string | null) =>
+    setCollapsed((current) => {
+      if (!current.has(key)) return current
+      const next = new Set(current)
+      next.delete(key)
+      return next
+    })
+  const toggle = (key: string | null) =>
+    setCollapsed((current) => {
+      const next = new Set(current)
+      if (!next.delete(key)) next.add(key)
+      return next
+    })
+  // A folded group opens for a selection or rename begun in Projects; while Activity shows,
+  // folded groups stay folded, also when the user switches back (activity-view.md).
   const shownView = useRef(view)
   useEffect(() => {
     shownView.current = view
   }, [view])
   useEffect(() => {
-    if (selectedProjectId && shownView.current !== 'activity')
-      setCollapsed((current) => {
-        if (!current.has(selectedProjectId)) return current
-        const next = new Set(current)
-        next.delete(selectedProjectId)
-        return next
-      })
-  }, [selected, selectedProjectId])
+    if (selectedGroup !== undefined && shownView.current !== 'activity') unfold(selectedGroup)
+  }, [selected, selectedGroup])
   useEffect(() => {
-    if (renamingProjectId && shownView.current !== 'activity')
-      setCollapsed((current) => {
-        if (!current.has(renamingProjectId)) return current
-        const next = new Set(current)
-        next.delete(renamingProjectId)
-        return next
-      })
-  }, [renaming, renamingProjectId])
+    if (renamingGroup !== undefined && shownView.current !== 'activity') unfold(renamingGroup)
+  }, [renaming, renamingGroup])
   const groups = useMemo(() => sidebarProjects(projects), [projects])
   const { pinned, folders, byProject } = useMemo(() => sidebarSessions(sessions), [sessions])
   const activity = view === 'activity'
@@ -378,14 +379,7 @@ export function SessionSidebar({
                 key={project.id}
                 project={view}
                 expanded={expanded}
-                onToggle={() =>
-                  setCollapsed((current) => {
-                    const next = new Set(current)
-                    if (next.has(project.id)) next.delete(project.id)
-                    else next.add(project.id)
-                    return next
-                  })
-                }
+                onToggle={() => toggle(project.id)}
                 renaming={renamingProject === project.id}
                 onRenameCancel={() => setRenamingProject(undefined)}
                 onRenameCommit={(name) => {
@@ -419,13 +413,15 @@ export function SessionSidebar({
       {!activity ? (
         <SessionSection
           label={sidebarLabels.recents}
+          expanded={!collapsed.has(recentsShelf)}
+          onToggle={() => toggle(recentsShelf)}
           action={
             <IconButton size="xs" label={sidebarLabels.newProjectless} onClick={() => onNew(null)}>
               <PlusIcon />
             </IconButton>
           }
         >
-          {renderShelf(recentsShelf, folders)}
+          {collapsed.has(recentsShelf) ? null : renderShelf(recentsShelf, folders)}
         </SessionSection>
       ) : null}
       <RemoveProjectDialog
