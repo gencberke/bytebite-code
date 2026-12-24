@@ -6,6 +6,10 @@ on:
         description: Expected main commit (optional for manual runs)
         type: string
         required: false
+      cold:
+        description: Rebuild Rust dependencies without reading or saving a cache
+        type: boolean
+        default: false
       focused:
         description: Run focused checks after local acceptance (requires candidate SHA)
         type: boolean
@@ -178,6 +182,32 @@ jobs:
           npm install --global pnpm@12.18.0
           pnpm install --frozen-lockfile
           rustc -vV | grep -F "host: $TRIPLE"
+      - name: Identify locked Rust dependencies
+        if: ${{ !inputs.cold }}
+        id: dependencies
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          test -n "${ImageVersion:-}"
+          echo "image=$ImageVersion" >> "$GITHUB_OUTPUT"
+          node scripts/release-cache.mjs >> "$GITHUB_OUTPUT"
+      - name: Restore compiled dependencies for this target
+        if: steps.dependencies.outcome == 'success'
+        id: rust
+        timeout-minutes: 3
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: desktop-deps-v1-${{ matrix.triple }}-${{ steps.dependencies.outputs.image }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ steps.dependencies.outputs.digest }}
+          path: |
+            target/release/deps
+            target/release/build
+            target/release/.fingerprint
+      - name: Discard any partial restore before building
+        if: steps.rust.outcome != 'success' || steps.rust.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          if [[ -d target/release ]]; then mv target/release "$RUNNER_TEMP/incomplete-release"; fi
       - name: Build and sign the updater package
         env:
           SIGNING_KEY: ${{ secrets[matrix.key] }}
@@ -230,6 +260,34 @@ jobs:
           files=("$dir"/*)
           test "${#files[@]}" = 3
           gh release upload "$TAG" "${files[@]}"
+
+      # Remove all workspace and path-patched crates before saving. Cache
+      # maintenance failures must never fail a release or save after a failed clean.
+      - name: Exclude local crates from the dependency cache
+        if: steps.rust.outcome == 'success' && steps.rust.outputs.cache-hit != 'true' && steps.rust.outputs.cache-primary-key != ''
+        id: prune
+        timeout-minutes: 1
+        continue-on-error: true
+        env:
+          LOCAL_CRATES: ${{ steps.dependencies.outputs.local }}
+        run: |
+          set -euo pipefail
+          read -ra crates <<< "$LOCAL_CRATES"
+          test "${#crates[@]}" -gt 0
+          args=()
+          for crate in "${crates[@]}"; do args+=(-p "$crate"); done
+          cargo clean --locked --offline --release "${args[@]}"
+      - name: Save compiled dependencies for the next candidate
+        timeout-minutes: 3
+        if: steps.prune.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.rust.outputs.cache-primary-key }}
+          path: |
+            target/release/deps
+            target/release/build
+            target/release/.fingerprint
 
   verify:
     needs: [draft, package]

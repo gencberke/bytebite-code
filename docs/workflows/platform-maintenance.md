@@ -87,8 +87,9 @@ the next candidate, including both Mac updates.
    launch and stop, paths and Git, attachments and history, window behavior,
    UI layout, dependencies and packaging where affected. Fix shared causes
    once. Keep platform fixes in the same repository.
-3. Run `pnpm check --quick --all` on the target at the candidate commit.
-   Exercise affected behavior there. Record failures, skipped cases, OS,
+3. Use the candidate's per-target [release evidence](release.md#verify-each-package).
+   Count matching CI results once. Use focused CI only under the documented
+   owner authorization and local coverage rules. Exercise affected behavior there. Record failures, skipped cases, OS,
    architecture and exact SHA in the release evidence. If a fix changes
    the candidate, update the SHA and recheck affected targets.
 4. Apply the [release checklist](release.md#verify-each-package). Carry open

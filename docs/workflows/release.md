@@ -131,7 +131,16 @@ while Windows work is pending.
 The [workflow](../../.github/workflows/desktop-release.yml) requires public
 `gencberke/bytebite-code` and the current remote `main` tip. It uses standard
 hosted runners and uploads directly to the draft without Actions artifact
-storage or caching. Keep the public-only guard and standard runners.
+storage. Keep the public-only guard and standard runners.
+
+Package jobs reuse compiled Rust dependencies across version bumps on the
+same target, hosted image and toolchain. The [dependency key](../../scripts/release-cache.mjs)
+tracks the resolved graph. After upload, exclude local and patched crates
+before saving Cargo dependencies. No release bundle, installer or signing
+key belongs in the cache. A miss builds from scratch. A cache hit never
+skips package creation, launch checks or download verification. If results
+suggest a stale cache, select **Rebuild Rust dependencies** (`-F cold=true`) on a fresh draft
+before proceeding. This bypasses cache reads and writes on both platforms.
 
 1. Review the commit, dependencies and build scripts before granting a signing
    job access to the [signing keys](#signing-keys). Confirm the local and

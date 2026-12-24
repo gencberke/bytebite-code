@@ -931,6 +931,7 @@ export const DOMAINS = [
       'tests/tooling/documentation-check.test.mjs',
       'tests/tooling/dom-assertions.test.mjs',
       'tests/tooling/platform-seams.test.mjs',
+      'tests/tooling/release-cache.test.mjs',
       'tests/tooling/release-version.test.mjs',
       'tests/tooling/rust-boundaries.test.mjs',
       'tests/tooling/test-suite.test.mjs',
