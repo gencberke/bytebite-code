@@ -2,7 +2,9 @@
 
 Rules for every UI change. Token values live in `apps/desktop/src/styles/main.css` (canonical); this file documents roles and rules, not values.
 
-Three references, each for one thing. T3 Code decides behavior ([D-50](../decisions.md#d-50-t3-code-is-the-default-for-unspecified-behavior)). Orca gives the primitives, the density and the UX rules (`orca-reference/` holds its upstream documents), but not its screen structure: Orca is organized around worktrees and terminals, ByteBite Code around projects, sessions and turns. The Capy desktop app gives the window's frame and its layering by tone ([Capy appearance study](capy-appearance-study.md), [D-53](../decisions.md#d-53-capys-frame-and-a-tone-based-design-system)): a darker chrome holds the sidebar and the window bar, and one inset panel with rounded corners holds the work. Monochrome and the hammerhead are ByteBite Code's own. Where a surface is decided, [surfaces](surfaces.md) records the owner's choice; this guide says how every surface is built.
+The darker chrome surrounds one inset work panel. The hammerhead, restrained
+color and hierarchy by tone give ByteBite Code its identity. Use this guide
+for shared rules and [surfaces](surfaces.md) for decisions about one view.
 
 ## Principles
 
@@ -225,7 +227,7 @@ The washes are translucent, so one value reads the same on the canvas, a card, a
 
 ## Surfaces
 
-Surfaces separate by tone, as in Capy, and the eye reads the layers without counting lines. Four steps, each a surface sits on the one before it:
+Surfaces separate by tone, and the eye reads the layers without counting lines. Four steps, each a surface sits on the one before it:
 
 | Step   | Token                           | Holds                                                                                                   |
 | ------ | ------------------------------- | ------------------------------------------------------------------------------------------------------- |
@@ -302,8 +304,8 @@ Each composite ships with a fixture (`<name>.fixture.tsx`) that renders it with 
 
 1. Follow the closest sibling in `apps/desktop/src/components/`.
 2. Check `components/ui/` for a primitive that already encodes the pattern.
-3. Check the [Capy appearance study](capy-appearance-study.md) for the frame and the layering, and `orca-reference/` for the reasoning behind a control-level rule. It is an unchanged upstream copy, so where it differs from this guide this guide wins: its loading icon, hand-built focus rings, hover washes, label tracking, elevation levels and button sizes are replaced by [Controls](#controls), [States](#states) and [Surfaces](#surfaces). Its file paths, lint commands and Orca-only surfaces (worktree sidebar, settings shell, Monaco, plugin themes, SSH latency) do not apply.
-4. If a token question, `main.css` is canonical: use what is there or add a token in both light and dark.
+3. Check [surfaces](surfaces.md) for the closest approved state.
+4. For tokens use `main.css`. Supply both light and dark values for new tokens.
 5. Otherwise build the closest thing from existing tokens and primitives and list the choice on the issue for the owner ([UI parity](../workflows/ui-parity.md)). Ask first only before introducing a pattern or look that nothing above covers.
 
 ## Planned sidebar views

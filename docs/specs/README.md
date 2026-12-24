@@ -76,7 +76,7 @@ Original package-era [walking skeleton](../archive/specs/walking-skeleton.md), [
 
 The single Status line in each domain describes the behavior decision.
 `draft` leaves choices open. Isolate proposals from settled rules.
-`agreed` covers the stated scope under owner decisions or D-50. A later
+`agreed` covers the stated scope under the [decision rules](../working-agreement.md#owner-decisions-and-agent-decisions). A later
 proposal does not change an agreed rule. Older filenames ending in
 `-draft` are stable link targets. Read the Status line.
 

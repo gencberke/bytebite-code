@@ -1,6 +1,8 @@
 # Reference repositories
 
-Two external repositories inform this project. They are read-only inputs, checked out next to this repo, not vendored and not dependencies.
+T3 Code is an optional research source. The Orca and Capy material below
+records design history. The [current design](../design/STYLEGUIDE.md) is self-contained.
+Both repository checkouts are optional. They are read-only inputs, checked out next to this repo, not vendored and not dependencies.
 
 | Reference | Local path             | Pinned commit                              | We take                         |
 | --------- | ---------------------- | ------------------------------------------ | ------------------------------- |

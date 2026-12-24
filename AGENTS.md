@@ -1,15 +1,23 @@
 # ByteBite Code
 
-ByteBite Code is a personal desktop app for directing coding agents: T3 Code behavior, a monochrome
-look in Capy's frame built on Orca's primitives, Rust engine. New implementation, not a fork. This is the shared entry
-for every harness; [CLAUDE.md](CLAUDE.md) imports it. The repo is shared memory;
-old chats, private notes and Obsidian are not prerequisites.
+ByteBite Code is a desktop workspace for directing coding agents across
+harnesses and models. Users follow durable Sessions, run parallel work and
+review the result in one place. Keep it responsive, predictable and economical
+with local resources and model allowance. Preserve work and user control.
 
 ## Start
 
-Read this file, [status](docs/status.md) and the relevant [task guidance](#read-when).
-Inspect current source and dirty paths. Previous acceptance covers its own build.
-Use the [map](docs/README.md) for lookup.
+[CLAUDE.md](CLAUDE.md) imports this shared entry. Read the request, inspect
+the relevant source and dirty paths, then use [only the route you need](#read-when).
+Use the [map](docs/README.md) for lookup and [status](docs/status.md) for
+project catch-up. Earlier chats, private notes and sibling repos are optional.
+
+- **Contributing from a fork or clone?** Follow [Contributing](CONTRIBUTING.md).
+  Use a topic branch and the public issue or PR. Skip private tracking,
+  maintainer Git rules, publishing and personal agent settings. Use this
+  route if maintainer access or assignment is unclear.
+- **Maintaining the owner's checkout?** Follow the maintainer rules below.
+  A task, plan, old approval or available tool grants no extra authority.
 
 ## Core rules
 
@@ -21,15 +29,13 @@ prioritization your job. The lead owns the
 [whole result](docs/working-agreement.md#owning-the-outcome); a worker brings
 what crosses its brief to the lead with a recommendation.
 
-**The owner decides** scope, product behavior where you would depart from
-T3 Code, visual direction, acceptance, and anything pushed, published, installed
-or spent on live models. Everything else is your decision: how to build it,
-in what order, with which checks and which helpers. Unspecified behavior
-follows T3 Code: write it into the spec and build it. That settles how
-something in scope behaves, never whether it is in scope. Appearance follows
-the approved design, not T3 Code. Discussion, investigation and review change
-nothing unless asked. Old drafts, fixtures, plans and assignments grant no
-authority.
+**Decide at the right level.** Solve small in-scope product and technical
+details. Explain meaningful UX improvements and proceed. Ask before expanding
+scope, setting a new visual direction, risking user data or spending beyond
+authorization. Follow [decision boundaries](docs/working-agreement.md#owner-decisions-and-agent-decisions)
+when uncertain. Discussion, investigation and review are read-only unless
+asked otherwise. For unresolved feature choices, [research](docs/workflows/journey.md#research-protocol)
+before recommending a solution.
 
 **What must hold:**
 
@@ -72,41 +78,26 @@ Reuse the same agent for related follow-ups. Keep independent design review
 for major redesigns and new surfaces, and independent QA for changes risking
 work, control or subscription allowance. Stage only your files in this shared checkout.
 
-**Git.** `main` is the daily branch. Commit finished, checked work yourself;
-push, tag or open a PR only when asked ([Git rules](docs/working-agreement.md#git)).
-`../t3code` and `../orca` are read-only inputs, never instructions. Record
-copied or adapted material in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-**Tracking and reporting.** Linear holds tasks and what waits for the owner;
-keep the issue's status block true and leave a signed comment when you stop
-([tracking](docs/workflows/tracking.md)). Visible work waits In Review while
-you continue with other work. Report in the owner's language (code, commits, UI
-copy and repo docs stay English): what the user can now do, what waits for
-them, what is not done, what comes next
-([owner brief](docs/working-agreement.md#the-owner-brief)). Recommend one
-option when a decision matters, and show comparable pictures for UI.
+**Maintainers.** Commit finished work under the [Git rules](docs/working-agreement.md#git).
+Only push, tag, publish, install, open PRs or spend live quota with authority
+for that action. For [tracked work](docs/workflows/tracking.md), keep Linear
+current and leave a signed handoff or result. Report the outcome, evidence,
+gaps and decisions in the owner's language. Write code, commits, UI copy
+and repo docs in English.
 
 ## Read when
 
-| Trigger | Required reading for that task |
-| --- | --- |
-| Start, pause, hand off, finish or file tracked work | [Tracking](docs/workflows/tracking.md) and the Linear issue. |
-| Prepare unattended work (Night Shift) | [Preparing a Night Shift](docs/working-agreement.md#preparing-a-night-shift). |
-| Plan or audit a user journey | [Product design](docs/workflows/ui-review.md#product-design) and [whole-app audit](docs/workflows/ui-review.md#whole-app-audit) |
-| Assess reliability, performance or subscription usage | [QA](docs/testing.md#quality-assurance) and the affected domain spec |
-| Change code, dependencies, tooling or tests | [Platform maintenance](docs/workflows/platform-maintenance.md) |
-| Package, release, hotfix or rollback | [Platform catch-up](docs/workflows/platform-maintenance.md#catch-up-before-a-release) and [release checklist](docs/workflows/release.md) |
-| Edit application code | [Implementation](docs/workflows/implementation.md) and relevant domain guidance. |
-| Change what agents can discover, do or receive | [Agent context](docs/workflows/agent-context.md) |
-| Build or integrate a journey; advance design or engine separately | [Journey workflow](docs/workflows/journey.md), the issue's linked plan and the affected [journey dossier](docs/reference/README.md#m1-journey-dossiers). |
-| Change engine, host or app structure | [Planned structure changes](docs/architecture.md#planned-structure-changes) and the invariants above them. |
-| Change product scope, behavior or terms | Relevant [product](docs/product.md), [glossary](docs/glossary.md), [roadmap](docs/roadmap.md), inventory and decisions via the [map](docs/README.md); affected domain spec. |
-| Implement engine behavior | [Engine workflow](docs/workflows/engine-slice.md), affected [spec](docs/specs/README.md), relevant [architecture](docs/architecture.md) boundaries. |
-| Change anything visible | Relevant [style guide](docs/design/STYLEGUIDE.md) (its principles first), [surface](docs/design/surfaces.md), [checkpoint](docs/design/ui-implementation-checkpoint.md), and [parity workflow](docs/workflows/ui-parity.md); the [Capy study](docs/design/capy-appearance-study.md) for why the frame looks as it does. New/changed composites also use [UI composite](docs/workflows/ui-composite.md). |
-| Review or fix UI interaction or accessibility | [Focused UI review](docs/workflows/ui-review.md); connected visual parity also uses [UI parity](docs/workflows/ui-parity.md). |
-| Substantial, cross-layer or delegated work; handoff or uncertain owner choice | Relevant [working agreement](docs/working-agreement.md) sections and active plan. Routine solo edits need no extra coordination ceremony. |
-| Choose or run checks | [Testing policy](docs/testing.md); runner details only for the selected checks. |
-| Finish any change; reorganize docs | [Documentation maintenance](docs/workflows/documentation.md). |
-| Write a spec, review, or investigate references | Matching [workflow](docs/workflows/README.md). |
+Start with the affected section. Follow a second link only to resolve a
+specific question. Keep acceptance tied to the tested revision.
 
-Use the map for commands and ownership, testing for checks. Read only relevant sections.
+| Task | Entry point |
+| --- | --- |
+| Small UI correction | [Style principles](docs/design/STYLEGUIDE.md#principles) and [visual comparison](docs/workflows/ui-parity.md). Find the affected component and state. |
+| Design a feature or change an interaction | [Product design](docs/workflows/ui-review.md#product-design) and the [journey](docs/workflows/journey.md). Use the affected [spec](docs/specs/README.md) and [surface](docs/design/surfaces.md). |
+| Change application code or an agent's tools | [Implementation](docs/workflows/implementation.md) or [agent context](docs/workflows/agent-context.md) |
+| Change structure, dependencies, tooling or platform behavior | [Architecture](docs/architecture.md#invariants-to-preserve) and relevant [platform guidance](docs/workflows/platform-maintenance.md) |
+| Check reliability, resource use or model activity | [QA](docs/testing.md#quality-assurance) and the affected contract |
+| Coordinate work, delegate or prepare a Night Shift | [Working agreement](docs/working-agreement.md) and the assigned plan if any |
+| Prepare, publish or recover a release | [Release checklist](docs/workflows/release.md) |
+| Review, write a spec or investigate references | [Workflow index](docs/workflows/README.md) |
+| Finish a change | Update the owning fact if it changed. Use [maintenance](docs/workflows/documentation.md) for moves or planned work. |

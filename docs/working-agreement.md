@@ -6,20 +6,19 @@ and evidence rules are in [AGENTS](../AGENTS.md); the [Git rules](#git) are here
 
 ## Owner decisions and agent decisions
 
-Ask when a choice changes product outcome, scope, acceptance, authority, an
-unsettled visual choice, or a dependency with material cost/licensing/weight.
-Decide routine structure, names, work order, consistency fixes and risk-based
-test selection within existing rules; small standard dev dependencies already
-implied by the task need no extra decision. State consequential assumptions.
-Binding decision entries require owner agreement; mark unsettled choices proposed.
+Within the authorized outcome, use the [product principles](product.md#principles)
+and existing contracts. When several solutions fit, recommend one and explain
+the tradeoff. Apply the following boundaries.
 
-Unspecified behavior is not an owner question by default (D-50). Read how T3 Code
-behaves in `../t3code`, write that into the spec and build it. Ask the owner only
-when you would depart from T3 Code, when it has no answer, or when a provider
-cannot do it. Appearance is never taken from T3 Code: the approved design decides.
-Scope is not behavior: what the inventory or a decision puts outside the milestone
-stays the owner's to bring in. A missing design state is not a stop either: build
-it as a pending composite and list it for the owner ([UI parity](workflows/ui-parity.md)).
+| Choice | Action |
+| --- | --- |
+| Small product details, structure, task order, focused checks and low-cost dependencies | Decide and verify. For example, reuse the existing sort order for a new list. |
+| A meaningful UX improvement within scope | Explain the effect and continue without waiting. Preserve the visual language and existing commitments. |
+| New scope, unresolved visual direction, changed acceptance, material cost or licensing, irreversible effects | Ask the owner before committing to the choice. Continue independent work. |
+
+Research unresolved choices [proportionally](workflows/journey.md#research-protocol).
+An external precedent cannot settle an owner decision. Mark proposals as such.
+Record a binding product decision only with the owner's agreement.
 
 For substantial work, first state the goal, key unknowns and done criteria.
 Give one recommended option and its reason; use a comparison table when useful.
@@ -110,20 +109,16 @@ grants no permissions. Reuse answers already given for this run.
 ## Roles and delegation
 
 [D-81](decisions.md#d-81-delegate-in-small-batches-and-review-the-whole-experience).
-The lead may organize work within the owner's request without asking for each
-assignment. Existing harness limits and permissions for external actions,
-live models, visible runs, packaging and Git still apply. The lead keeps one
-completion owner and a single report for the owner.
+The session working with the owner owns delivery and integration by default.
+Split work by concrete outcomes and write boundaries when useful. Engine,
+UI and integration are responsibilities that can move with the task.
+The owner decides scope, product tradeoffs, visual direction and acceptance.
 
-| Responsibility | Accountable for |
-| --- | --- |
-| Product owner | Scope, product tradeoffs, visual direction and acceptance |
-| Lead | [End-to-end delivery](#owning-the-outcome), dependencies, shared contracts and decisive evidence |
-| [Product Design](workflows/ui-review.md#product-design) | The whole journey, interaction model, accessibility and visual coherence |
-| Engine | Domain behavior, storage, protocol and recovery |
-| UI | Components, state mapping, keyboard and pointer interaction |
-| Integration | The assembled flow at a known revision across all affected layers |
-| [QA](testing.md#quality-assurance) | Reproducing failures, regressions, resource costs and unnecessary provider work |
+Two perspectives apply throughout the work. [Product Design](workflows/ui-review.md#product-design)
+questions the journey, accessibility and visual coherence before and after
+implementation. [QA](testing.md#quality-assurance) probes failures, recovery,
+performance and unnecessary model work. Each can challenge the proposed
+solution before it becomes costly. Bring in independent reviewers as below.
 
 ### When to delegate
 
@@ -197,6 +192,9 @@ evidence, gaps and recommendations. The lead acts on cross-role findings
 and checks the decisive evidence on the assembled result.
 
 ## Git
+
+These rules apply to the owner’s shared checkout. External contributors
+follow [the PR workflow](../CONTRIBUTING.md).
 
 `main` is the shared daily checkout. Use `git worktree list` to find concurrent checkouts. Push, tag or open a PR
 only when asked.

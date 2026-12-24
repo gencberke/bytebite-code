@@ -151,8 +151,7 @@ to the highest remaining risk within the owner's goal.
 ## Later milestone work in Linear
 
 Linear's phase guides link to the delivery packages and their acceptance
-checklists. The [current request](workflows/tracking.md#authority) sets scope. Unspecified behavior
-follows D-50 and visible work follows approved composites.
+checklists. The [current request](workflows/tracking.md#authority) sets scope. Resolve new choices through the [spec workflow](workflows/spec.md).
 
 - [M2 packages](https://linear.app/gencberke/document/m2-orchestration-0be2626c13ba)
   cover work across Sessions, lifecycle and interruption, attention and archive,
@@ -229,8 +228,7 @@ For current work use the [stabilization scope](#stabilization-before-m3).
 
 Each row is one user-visible result and its issue. State, order and blockers are
 in Linear, not repeated here. A feature starts from the owner's request and an
-agreed spec, which the agent writes from T3 Code's behavior where none exists
-(D-50). Design and engine may advance separately, but the feature
+settled [behavior contract](workflows/spec.md). Design and engine may advance separately, but the feature
 closes only when the real app matches the approved design
 ([separate tracks](workflows/journey.md#design-and-engine-on-separate-tracks)).
 
@@ -335,5 +333,5 @@ package's order in the table above.
   physical-input and owner visual evidence remain separate requirements.
 
 The [spec index](specs/README.md) lists the implemented engine behaviors for packages 3 to 7, from provider instances
-through the remaining daily-use flows. For a remaining behavior without a spec, derive it from T3 Code (D-50, [spec workflow](workflows/spec.md)). Fixtures
+through the remaining daily-use flows. For a remaining behavior without a spec, use the [spec workflow](workflows/spec.md). Fixtures
 and old overnight permissions are a source of neither behavior nor authority.

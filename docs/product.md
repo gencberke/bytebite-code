@@ -1,18 +1,25 @@
 # Product
 
-ByteBite Code is a desktop app for directing coding agents. Each user runs a local copy with their own provider accounts. The first public preview is intended for people willing to try it on their own projects and share feedback.
-
-It combines three references:
-
-- **Behavior from T3 Code.** How sessions are managed: projects, sessions, turns, and provider-supported model and option selection.
-- **Frame from Capy.** The window's layout and its layering by tone: a darker chrome around one inset panel that holds the work ([D-53](decisions.md#d-53-capys-frame-and-a-tone-based-design-system), [Capy study](design/capy-appearance-study.md)).
-- **Primitives from Orca.** Controls, density and UX rules.
-
-The look is ByteBite Code's own: monochrome, with the hammerhead as its mark. The [style guide](design/STYLEGUIDE.md) states its principles and rules. It is a new implementation informed by these references, not a fork of any. The engine is written in Rust; nothing is ported line by line.
+ByteBite Code brings multiple coding agents, harnesses and models into one
+desktop workspace. A developer can direct parallel work, delegate across
+providers and review changes without juggling separate applications. Each
+installation uses the developer's own provider accounts.
 
 ## Principles
 
-1. **Session first.** The durable conversation and its work history is the center of the product. Session history must survive app restarts in the first release, and sessions can resume when supported by the provider. Everything else (diffs, terminals, git) is seen through a session.
+The owner's daily development work sets priorities. User feedback exposes
+problems and contributors can propose solutions. Keep a coherent monochrome
+workspace with the hammerhead as its mark. The [style guide](design/STYLEGUIDE.md)
+and [surfaces](design/surfaces.md) describe that experience.
+
+**Cheap** means delivering the same reliable result with responsive interaction
+and economical use of time, CPU, memory, disk and model allowance. Protect
+user control and data first. Keep app-controlled effects predictable under
+retries and interruption, even when model outputs vary. Measure the affected
+cost and [check the failure path](testing.md#quality-assurance) before claiming
+an improvement.
+
+1. **Session first.1. **Session first.** The durable conversation and its work history is the center of the product. Session history must survive app restarts in the first release, and sessions can resume when supported by the provider. Everything else (diffs, terminals, git) is seen through a session.
 2. **Provider choice.** In the currently planned releases, a session stays with its provider. Within the session, the user can change the model and options such as reasoning effort when the provider supports them. Title generation is a separate application operation and may use the one globally selected provider/model without changing the session's provider or conversation (D-39).
 3. **The engine owns the truth.** In the real product, domain state belongs to the engine; the UI holds derived read caches and interaction state. Development uses the real app and fixture previews (D-42). The separate mock entry is retired (D-56).
 4. **Small on purpose.** Built for a small group’s daily work. A feature without a place in that work is not built.
@@ -52,20 +59,22 @@ Decided by the owner:
 - Running or controlling the app across machines: remote access, tunnels, pairing, a hosted web client, a mobile client.
 - Opening a user-operated terminal inside ByteBite Code.
 - Automatically sending usage information or error reports outside the machine.
-- An in-app iOS Simulator or Android Emulator panel.
 - Editing a sent message to rerun the session from that point.
 - Exporting a session to a file.
 - Administrator-managed machine-wide policy.
 
 Switching providers within a session and handing over its context is deferred for possible future consideration.
 
-Everything else T3 Code does follows its row in [t3code-inventory.md](reference/t3code-inventory.md): Keep defines scope, Later is revisited after the first release, and Cut is excluded. See the [roadmap](roadmap.md) for milestone placement and [status](status.md) for delivery. D-41 explicitly defers exact Revert and the
-Session-to-Project move portion of O24 beyond M1; managed projectless launch,
-ordinary organization remains in M1. D-43 selects current uncommitted workspace
-Changes for the initial diff view; per-Turn diff/checkpoint-comparison UI is not
-required. Detailed Git/branch management follows later; the standalone checkpoint
-foundation and historical previews are retained.
+## Future direction
+
+Browser and computer control, emulator integration and broader MCP, Skill and
+plugin support are possibilities for a larger developer workspace. Each needs
+a concrete use case and a scope decision. Check the [roadmap](roadmap.md)
+and [domain specs](specs/README.md) for current commitments. The
+[original inventory](reference/t3code-inventory.md) explains earlier scope.
 
 ## Owner
 
-One product owner; the intended users are the owner and at most a few friends. Product questions the docs do not answer go to the owner, not to a guess.
+One product owner sets direction and accepts major changes. See the
+[decision boundaries](working-agreement.md#owner-decisions-and-agent-decisions)
+for choices agents make independently.

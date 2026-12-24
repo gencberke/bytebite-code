@@ -4,6 +4,9 @@ Durable decisions and the reasoning behind them, newest last. Add an entry when 
 
 Status is one of: `proposed` (recommended, owner has not confirmed), `accepted`, `superseded by D-n`.
 
+For current policy start with [D-95](#d-95-bytebite-code-owns-product-decisions)
+and follow its links. Older records explain the choices in force at the time.
+
 ## Find a decision by topic
 
 The linked entries carry the decision, its status and any later corrections.
@@ -960,7 +963,7 @@ and [UI parity](workflows/ui-parity.md).
 
 ## D-50: T3 Code is the default for unspecified behavior
 
-Status: accepted
+Status: superseded by D-95
 
 Owner, 2026-11-20 ("T3 Code gibi yapsın"). Most open issues were marked as needing
 agreement with the owner first, so they could not start.
@@ -1017,6 +1020,8 @@ directory with which to check the initial adoption.
 ## D-53: Capy's frame and a tone-based design system
 
 Status: accepted
+
+Updated by [D-95](#d-95-bytebite-code-owns-product-decisions) for design authority.
 
 Owner, 2026-11-20, in the [GEN-30](https://linear.app/gencberke/issue/GEN-30)
 design walk-through, after examining the Capy desktop app as a second visual
@@ -2056,3 +2061,18 @@ inside the conversation. Usage stays visible and folds in both layouts, since
 hiding it behind a button lost the sense of a dashboard. See
 [behavior](specs/dashboard.md) and [visual details](design/surfaces.md#dashboard).
 App acceptance is separate.
+
+## D-95: ByteBite Code owns product decisions
+
+Status: accepted
+
+Owner, 2026-12-25, [GEN-379](https://linear.app/gencberke/issue/GEN-379).
+The [product](product.md) and [decision boundaries](working-agreement.md#owner-decisions-and-agent-decisions)
+guide new choices. T3 Code is a research source. Behavior already adopted
+under D-50 stands until explicitly changed. Use ByteBite Code's own style
+guide and approved surfaces. D-53's visual choices stand without requiring
+upstream design research. Preserve the history of adapted work.
+
+The main session owns integration. Assign help by task without a fixed
+role or model roster. Keep [independent design and QA](working-agreement.md#when-to-delegate)
+for the risks in D-81.

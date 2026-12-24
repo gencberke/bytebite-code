@@ -5,20 +5,17 @@ The [index](../specs/README.md#index) groups related contracts by user goal.
 
 ## Choose the owner
 
-1. Confirm scope against the [roadmap](../roadmap.md), [inventory](../reference/t3code-inventory.md)
-   and [decisions](../decisions.md). Cover Keep and retained parts of Partial
-   rows. Mention excluded behavior only to explain the boundary.
+1. Start from the request and the [product](../product.md). Check the
+   [roadmap](../roadmap.md) and decisions when a scope boundary matters.
 2. Prefer the existing domain. Use at most two primary permanent references
    per feature, one for behavior and one for design when visible. Link to a
    shared rule wherever it is consumed. A new spec needs a distinct lifecycle,
    consumer contract or failure boundary that can be verified independently.
    For example, current Git status and a Turn's before/after comparison answer
    different questions. Never split by implementation layer or conversation.
-3. Consult the [reference workflow](reference-port.md), findings and applicable
-   [architecture](../architecture.md). Use T3 Code for unspecified in-scope
-   behavior (D-50). Record the revision and paths. Ask with a recommendation
-   when departing from it, when it has no answer or a provider cannot comply.
-   Keep those choices explicitly provisional.
+3. [Research](journey.md#research-protocol) open questions and apply
+   [decision boundaries](../working-agreement.md#owner-decisions-and-agent-decisions).
+   Identify where a provider cannot support the proposed behavior.
 
 ## Describe the contract
 
@@ -29,8 +26,8 @@ Use plain domain language. Keep implementation order in the plan. Link a new
 spec once as a single bullet under the appropriate index group.
 
 Use [decision status](../specs/README.md#decision-status) only in the spec.
-Start with `draft`. Mark `agreed` when D-50 or explicit decisions settle the
-scope. Keep proposals separate. Raise unresolved choices on the issue and
+Start with `draft`. Mark `agreed` once the in-scope rules are settled
+and no product decision remains open. Keep proposals separate. Raise unresolved choices on the issue and
 record durable owner answers in [decisions](../decisions.md). A draft can
 include settled behavior. A passing test cannot settle a product question.
 
