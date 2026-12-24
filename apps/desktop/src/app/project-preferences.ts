@@ -1,3 +1,5 @@
+import type { SessionSummary } from '../generated/contracts.ts'
+
 /** Device-local launch preferences. Project ids are resolved against the current snapshot. */
 const lastKey = 'bytebite.lastProject'
 const draftKey = 'bytebite.draftProject'
@@ -37,6 +39,20 @@ export function projectModel(id: string): ProjectModel | undefined {
     // A malformed preference must not prevent opening a project.
   }
   return undefined
+}
+
+/** When the user last put a Session's model to work. A compaction starts a Turn by itself, but is no activity. */
+const usedAt = (session: SessionSummary) =>
+  (session.latestTurnCompaction ? undefined : session.latestTurnStartedAtMs) ?? session.lastActivityAtMs
+
+/** What the Project's latest Turn ran with. Sessions an agent started do not count: the user chose no model there. */
+export function lastUsedModel(sessions: SessionSummary[], projectId: string): ProjectModel | undefined {
+  let last: SessionSummary | undefined
+  for (const session of sessions) {
+    if (session.projectId !== projectId || session.createdBySessionId || session.delegatedBy) continue
+    if (!last || usedAt(session) > usedAt(last)) last = session
+  }
+  return last && { instance: last.providerInstance, model: last.latestModelSelection.model }
 }
 
 export function saveProjectModel(id: string, choice?: ProjectModel) {

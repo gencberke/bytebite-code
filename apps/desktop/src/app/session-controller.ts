@@ -4,7 +4,7 @@ import { ComposerFlow, type ComposerSendMode } from './composer-flow.ts'
 import { BranchFlow } from './branch-flow.ts'
 import { WorktreeFlow } from './worktree-flow.ts'
 import { ArchiveChoice } from './archive-choice.ts'
-import { lastProject, rememberProject, projectModel } from './project-preferences.ts'
+import { lastProject, lastUsedModel, rememberProject, projectModel, type ProjectModel } from './project-preferences.ts'
 import { ArchiveUndo } from './archive-undo.ts'
 import type {
   ApprovalRequest,
@@ -224,6 +224,8 @@ export class SessionController {
   /** An accepted archive opening, kept until another selection succeeds or the Session leaves. */
   private archivedSelection?: string
   private desiredProjectId: string | null = null
+  /** The Project's model the New session draft last started with; a pick made since then is the user's. */
+  private draftModel?: ProjectModel
   private pendingSelections = new Set<SelectionRequest>()
   private knownProjects = new Set<string>()
   private sessionIds: string[] = []
@@ -1782,6 +1784,17 @@ export class SessionController {
     if (error !== undefined) release()
   }
 
+  /**
+   * The Project's last used model, unless its provider was removed, cannot start work or no longer
+   * offers it. A catalog that is still being read may offer it.
+   */
+  private usableLastModel(projectId: string) {
+    const last = lastUsedModel(this.state.snapshot?.sessions ?? [], projectId)
+    const instance = this.source.providers?.read().instances.find((entry) => entry.id === last?.instance)
+    if (!instance || !['ready', 'unsupported', 'checking', 'unchecked'].includes(instance.status)) return undefined
+    return !instance.models.length || instance.models.some((entry) => entry.id === last?.model) ? last : undefined
+  }
+
   configure = (
     model: string | null = null,
     effort: string | null = null,
@@ -1798,7 +1811,9 @@ export class SessionController {
       .then(async () => {
         if (this.closed) return
         let notice: string | undefined
-        const choice = applyDefault && projectId ? projectModel(projectId) : undefined
+        const choice =
+          applyDefault && projectId ? (projectModel(projectId) ?? this.usableLastModel(projectId)) : undefined
+        if (applyDefault) this.draftModel = choice
         const providers = this.source.providers
         if (choice && providers) {
           const state = providers.read()
@@ -1858,8 +1873,11 @@ export class SessionController {
         project.id === this.state.draftProjectId &&
         !projectModel(project.id) &&
         this.state.workspaceDraft.checked
-      )
-        return
+      ) {
+        const owner = this.owner ?? this
+        const last = owner.usableLastModel(project.id)
+        if (last?.instance === owner.draftModel?.instance && last?.model === owner.draftModel?.model) return
+      }
     }
     if (project) await this.chooseTarget(project.root, project.id)
     else if (this.source.workspaces && !this.source.workspaces.fixtureFolder) {
