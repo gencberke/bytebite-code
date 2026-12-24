@@ -1,10 +1,9 @@
 # UI development tooling
 
-Use these optional tools for a particular component or interaction. The
-fixture gallery remains the visual reference: the [style guide](../design/STYLEGUIDE.md)
-holds its rules and the [checkpoint](../design/ui-implementation-checkpoint.md)
-names its current working revision; [testing](../testing.md) and [UI parity](ui-parity.md) govern product
-acceptance. Existing fixture states keep their previous approval status.
+Choose a tool for the state under review. The [checkpoint](../design/ui-implementation-checkpoint.md)
+pins approved references. The gallery also includes proposals. See the
+[style guide](../design/STYLEGUIDE.md#verifying-ui-work) for capture commands
+and [UI parity](ui-parity.md) for the real app comparison.
 
 ## Interactive previews
 
@@ -16,13 +15,11 @@ and motion choices. Both local servers bind to loopback and may choose another
 port if one is occupied. Restart Cosmos after adding a new fixture directory if
 the running server does not discover it.
 
-Cosmos adapters currently import 24 of the gallery's 78 fixture modules and
-explicitly select exports from them. Modules without an adapter include
-`session-tabs/session-tab-strip`, `side-panel/panel-tabs` and `ui/controls`.
+[Cosmos adapters](../../apps/desktop/cosmos/gallery-fixtures.tsx) select a subset of gallery
+exports. Check the adapter before assuming a state is available in both.
 The adapters render the original gallery fixtures with the gallery frame and its
 declared width. Keep the adapter's frame styles in sync with the gallery.
-Pending additions stay in the gallery for review under the existing
-[parity workflow](ui-parity.md).
+Follow the [preview lifecycle](ui-composite.md) for pending additions.
 
 The earlier ApplicationSettings pilot remains available and is pending owner
 review. The separate **application-settings / Interactive** preview renders the

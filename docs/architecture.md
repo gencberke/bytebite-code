@@ -6,8 +6,7 @@ Step 3 and the first Codex Turn are accepted under their specs (D-17 to D-23). T
 
 ## Desktop application
 
-Features are developed in the real application, with fixture design previews as
-the visual reference (decision D-42). The foundation was rebuilt and consolidated
+Features use the real application and [pinned design references](design/ui-implementation-checkpoint.md). The foundation was rebuilt and consolidated
 into one checkout in November 2026; the
 [archived recovery plan](archive/architecture-recovery-2026-11-15.md) keeps that
 record. Responsibilities are narrowed feature by feature as work touches each boundary;

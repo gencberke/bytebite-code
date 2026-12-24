@@ -10,6 +10,19 @@ The [parity workflow](../workflows/ui-parity.md) defines the comparison;
 [separate tracks](../workflows/journey.md#design-and-engine-on-separate-tracks)
 says when a feature may close. Open work is in Linear.
 
+## Scope of December acceptance
+
+On 2026-12-24 the owner accepted the features marked **macOS daily use**
+below on 0.3.2-beta.1. This covers the named workflows only. Preserve
+unverified interactions and separate platform decisions. The examples
+identify what to compare and do not extend approval to every fixture.
+
+**Archive actions ([GEN-334](https://linear.app/gencberke/issue/GEN-334)).**
+Archive styling, quick archive and Copy ID were accepted for **macOS daily use**.
+The retention decision on GEN-335 is separate.
+
+## Surface references
+
 **Claude child usage.** `usage/usage-page:subagentTokens` is provisional for
 the cache-write breakdown under Totals in Settings → Usage → Tokens
 ([GEN-369](https://linear.app/gencberke/issue/GEN-369)).
@@ -24,8 +37,9 @@ Use `app-shell/review-directions:compare` to switch between a dialog, a
 preview beside the project or above the draft, and a right panel. The
 `importDialog`, `importLocal`, `importPanel`, `captureDialog`, `captureLocal`
 and `capturePanel` states show each layout without the comparison controls.
-These are synthetic proposals pending owner review. The earlier fixtures
-below remain references for individual states.
+These are synthetic proposals. The import entry and continuation policy
+were accepted for **macOS daily use**. Capture consent and layout remain
+separate decisions on GEN-345.
 
 **Multi-Session workspace (pending).** GEN-329, GEN-366 and GEN-367 use
 `session-list/session-preview` (temporaryProjects and activityPreview),
@@ -37,10 +51,12 @@ remain open.
 **External Sessions ([GEN-79](https://linear.app/gencberke/issue/GEN-79)).**
 Reference in `session-list/external-sessions` with
 `review`, `partial`, `empty`, `unavailable` and `confirmation`. The connected dialog uses one selection per import.
-Import session below the composer, project defaults inside the model picker
-([GEN-351](https://linear.app/gencberke/issue/GEN-351)), the Recents shortcut, interrupted-message
-action and Session details export await owner review. Use the native
-`external-sessions` case to capture them together.
+Import, preview and export were accepted for **macOS daily use**. Use one
+client at a time. [GEN-351](https://linear.app/gencberke/issue/GEN-351)
+records the approved layout at `44e75964` with Import session below the
+composer and project defaults in the model picker. The native
+`external-sessions` case also shows the Recents shortcut and interrupted
+message action. The layout decision does not verify Windows input.
 
 **Window capture ([GEN-83](https://linear.app/gencberke/issue/GEN-83)).**
 Reference in `attachments/window-capture` with `review`,
@@ -48,25 +64,27 @@ Reference in `attachments/window-capture` with `review`,
 `inDraft` and `inDraftWithText`. No connected capture or approved parity.
 
 **Diff comments ([GEN-50](https://linear.app/gencberke/issue/GEN-50)).**
-The line editor and removable comment are pending owner review. Compare
+Diff comments and quoted follow-ups were accepted for **macOS daily use**. Compare
 `changes-panel/workspace-changes:lineComment` and
 `composer/composer:withReviewComment` with `diff-comments`.
 
 **Provider logs ([GEN-81](https://linear.app/gencberke/issue/GEN-81)).**
-The folder action in General → Diagnostics is pending owner review.
+Logs and the Diagnostics folder action were accepted for **macOS daily use**.
 See `settings/application-settings:providerLogs` and `providerLogsFailed`.
 
 **Composer file mentions ([GEN-48](https://linear.app/gencberke/issue/GEN-48)).**
 The file list reuses the command and Skill picker. Compare
 `composer/composer:fileMentions` to the `workspace-files` captures.
-The file results, waiting, partial and failure states are pending review.
+File mentions were accepted for **macOS daily use**.
 
 **Whole-app review of 2026-12-22 ([GEN-348](https://linear.app/gencberke/issue/GEN-348)).**
-New and pending owner review: actions in the palette
+Shortcut, archive, navigation and approval improvements were accepted for
+**macOS daily use**. Turkish physical shortcuts lack independent testing.
+The review covered actions in the palette
 (`session-search/session-search:actionsOnly`, `actionByName`, `recent`), the
 shortcut list (`shortcuts/shortcut-overview`), Undo after an archive
 (`session-list/archive-tray:justArchived`) and the greeting that names waiting
-Sessions (`new-session/new-session:sessionsWaiting`). Changed and pending:
+Sessions (`new-session/new-session:sessionsWaiting`). Other comparison states include
 fixed-width Session tabs with `+` outside the scrolling strip
 (`session-tabs/session-tab-strip`), Save beside Cancel while a queued message
 is edited (`composer/composer`), no navigator mark for a single Turn, provider
@@ -76,12 +94,12 @@ update popover (`status-bar/status-bar`), and approval cards that say what is
 asked with Decline (`session-requests/approval-card`).
 
 **Session search ([GEN-49](https://linear.app/gencberke/issue/GEN-49)).**
-The palette uses the existing Session search design. The single-message
-example, read failure and Find bar are pending review. Compare
+Saved search and Find were accepted for **macOS daily use**. Physical
+keyboard input was not separately tested. Compare
 `session-search/session-search:savedReply` and `find` with the H1 captures.
 
 **Chat images ([GEN-343](https://linear.app/gencberke/issue/GEN-343)).**
-The sent image tile and the viewport-sized previews are pending owner review.
+Chat thumbnails and previews were accepted for **macOS daily use**.
 Use `attachments/attachments:sentThumbnail`, `sentPreview`, `replyThumbnail`
 and `replyPreview` for the comparison.
 
@@ -96,7 +114,8 @@ Dock appearance still needs comparison.
 **Turn navigator ([GEN-327](https://linear.app/gencberke/issue/GEN-327)).**
 The owner approved `session-view/turn-navigator:interactive` at `abbd669d`
 on 2026-12-15. Use the compact hover and selected captures on the issue.
-This approval covers the fixture only.
+That approval covered the fixture only. Turn navigation was later accepted
+for **macOS daily use**.
 
 **Product name ([GEN-325](https://linear.app/gencberke/issue/GEN-325)).**
 The idle composer and its demo say “Message ByteBite Code”. Review the
@@ -121,8 +140,8 @@ The app section in `status-bar/status-bar:appUpdateAvailable` is a new proposal
 ([GEN-338](https://linear.app/gencberke/issue/GEN-338)). The previous approval
 covers the provider controls alone.
 The What's New dialog and Updates entry in
-`status-bar/status-bar:releaseHistory` and `appUpdateAvailable` are provisional
-pending owner review ([GEN-358](https://linear.app/gencberke/issue/GEN-358)).
+`status-bar/status-bar:releaseHistory` and `appUpdateAvailable` illustrate
+the feature accepted for **macOS daily use** ([GEN-358](https://linear.app/gencberke/issue/GEN-358)).
 
 **Subagents in chat and the side panel ([GEN-319](https://linear.app/gencberke/issue/GEN-319)).**
 The owner selected B (one list with inline reports) on December 23. The assembled
@@ -156,8 +175,7 @@ owner approved in [D-53](../decisions.md#d-53-capys-frame-and-a-tone-based-desig
 [surfaces](surfaces.md)). The owner accepted the native fixture/app pairs and
 their listed differences on 2026-11-20, which pins this revision as the
 approved baseline ([GEN-130](https://linear.app/gencberke/issue/GEN-130), with
-the GEN-30 checklist). A later visible change is compared with it and needs its
-own acceptance. Existing accepted states retain their baseline.
+the GEN-30 checklist). Compare later changes under [D-96](../decisions.md#d-96-preview-new-designs-and-reserve-review-for-owner-decisions). Existing accepted states retain their baseline.
 
 **December 13 decisions.** [GEN-310](https://linear.app/gencberke/issue/GEN-310)
 pins `app-shell/design-comparison:compare` at `fb2f63b9`. Compose A's body
@@ -599,8 +617,8 @@ Use the visual replies case for keyboard and resting table controls.
 
 The [GEN-357](https://linear.app/gencberke/issue/GEN-357) comparison uses
 `session-timeline/chat-markdown` states `visualReply` and `technicalReply`
-in the native `visual-replies` case. These are provisional examples at
-the desktop conversation width. The [surface](surfaces.md#conversation-and-requests)
+in the native `visual-replies` case. These illustrate the desktop width. Completed visual replies were accepted
+at `35db9e27` on 2026-12-22. The [surface](surfaces.md#conversation-and-requests)
 describes the affected states. Previous chat acceptance did not cover them.
 The linked page card (`linkedPage` at `e4d24691`, native case `html-page`) is
 provisional for [GEN-363](https://linear.app/gencberke/issue/GEN-363) and

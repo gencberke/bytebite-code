@@ -75,7 +75,7 @@ kills one above 1.5 GB or 180 s/file, find the loop. Never rerun or raise limits
 work first. Delegate only on explicit request, for a clear benefit from
 independent parallel work, or for [required independent review](docs/working-agreement.md#when-to-delegate).
 Reuse the same agent for related follow-ups. Keep independent design review
-for major redesigns and new surfaces, and independent QA for changes risking
+for major redesigns, new surfaces and new composites, and independent QA for changes risking
 work, control or subscription allowance. Stage only your files in this shared checkout.
 
 **Maintainers.** Commit finished work under the [Git rules](docs/working-agreement.md#git).

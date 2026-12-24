@@ -13,8 +13,8 @@ contains common rules. Each workflow adds only its task-specific steps.
 | Maintain shared behavior across operating systems | [Platform maintenance](platform-maintenance.md) |
 | Prepare a release or recover from a bad update | [Release checklist](release.md) |
 | Use component previews or pattern checks | [UI tooling](ui-tooling.md) |
-| Research, design fixture states or connect a real journey | [Journey development](journey.md) |
-| Investigate T3 Code or Orca | [Reference port](reference-port.md) |
+| Research, preview a design or connect a real journey | [Journey development](journey.md) |
+| Investigate an upstream reference | [Reference port](reference-port.md) |
 | Write/change a behavior specification | [Spec](spec.md) |
 | Implement engine behavior | [Engine slice](engine-slice.md) |
 | Create/change a UI composite | [UI composite](ui-composite.md) |

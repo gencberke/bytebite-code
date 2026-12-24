@@ -292,7 +292,9 @@ Light and dark modes, one Transparency choice for the whole window (Off, 40%, 60
 
 ## Verifying UI work
 
-Each composite ships with a fixture (`<name>.fixture.tsx`) that renders it with fixed data in each meaningful state. A UI change is verified by rendering the fixture in light and dark and looking at it, not by reading the diff.
+Inspect the rendered change in light and dark. Use the [pinned reference](ui-implementation-checkpoint.md)
+and the running app. Keep reusable and hard-to-reach states in fixtures.
+For temporary studies follow [the preview lifecycle](../workflows/ui-composite.md).
 
 - **Writing a fixture.** Put `<name>.fixture.tsx` next to the component. Each named export, wrapped in `defineFixture` from `@/fixtures/define-fixture`, is one state. Name exports after the state they show. The gallery lists them alphabetically, not in source order.
 - **Opening the gallery.** Run `pnpm fixtures` in `apps/desktop`. The URL carries the selection (`/fixtures.html?file=components/ui/button&theme=dark`, plus `&palette=warm` or `&palette=cool` for a color theme), so a state can be reopened or captured directly.
@@ -309,9 +311,11 @@ Each composite ships with a fixture (`<name>.fixture.tsx`) that renders it with 
 5. Preview a new pattern using existing primitives. Get the owner's decision
    before adopting a new visual direction. For corrections follow [UI parity](../workflows/ui-parity.md).
 
-## Planned sidebar views
+## Sidebar views
 
-- **Project view:** list sessions under their respective projects; projectless sessions follow the project groups in a Recents section (D-37).
-- **Activity view:** offer ordering by last activity or by attention. Last-activity ordering uses date groups such as Today and Yesterday; working sessions appear separately while running, then return to their date group. Attention ordering uses Needs you, Working and Recent sections, with errors ahead of pending approvals within Needs you; other priority details remain open.
-
-The chosen Activity switch and status bar anatomy are in [surfaces](surfaces.md). Resource measurement and keep-awake remain unresolved inventory dependencies; the design alone does not authorize them. Mark Sessions that need attention or have completed work in the sidebar.
+[Projects and Sessions](../specs/projects-and-sessions.md) defines project
+groups and Recents. [Activity](../specs/activity-view.md) defines ordering
+and attention states. Follow [Shell and sidebar](surfaces.md#shell-and-sidebar)
+for the switch, rows and status indicators. Check the existing
+[sidebar screen](../../apps/desktop/src/screens/session-sidebar.tsx) before
+proposing a change to grouping or navigation.

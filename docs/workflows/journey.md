@@ -79,7 +79,7 @@ material adapted from elsewhere.
 
 ## Reference and evidence rules
 
-- Approved fixtures are visual contracts for their composite states. Preserve the
+- A pinned image or approved fixture defines its covered states. Preserve the
   approved baseline; a provisional working revision is not owner approval.
 - An accepted reference retains its commit, state or scenario, capability profile
   where applicable, and captures. Changed UI or transitions require fresh review;

@@ -1,7 +1,9 @@
 # Roadmap
 
-**After M2:** [Stabilization before M3](#stabilization-before-m3) ·
-[Review by build and issue list](https://linear.app/gencberke/document/m2-orchestration-0be2626c13ba)
+Start with [current capabilities](status.md) and [later milestones](#later-milestone-work-in-linear).
+Use [stabilization](#stabilization-before-m3) and the
+[review by build](https://linear.app/gencberke/document/m2-orchestration-0be2626c13ba)
+to interpret earlier delivery decisions.
 
 Scope and delivery dependencies. Tasks and their state are in Linear
 ([tracking](workflows/tracking.md)); [status](status.md) is the short starting
@@ -9,10 +11,9 @@ point, and [plans](plans/README.md) hold technical instructions for substantial
 work. A row here is not permission to start it. Older codes are translated in the
 [old identifier map](backlog.md#old-identifiers).
 
-The first release includes every Keep capability and the Keep part of Partial
-rows in the [inventory](reference/t3code-inventory.md) (D-13), except the explicit
-D-41 deferrals for Session-to-Project move and exact Revert. Later is revisited
-after the first release. Behavior follows the [current specs](specs/README.md).
+The [original inventory](reference/t3code-inventory.md) records the first
+release targets (D-13) and D-41 deferrals. Consult the [domain specs](specs/README.md)
+for intended behavior and the relevant build for actual availability.
 
 ## Foundations and delivery history
 
@@ -25,12 +26,9 @@ establish parity: every visible change follows [UI parity](workflows/ui-parity.m
 
 ## Journey delivery
 
-Features are built as connected user journeys in the real application, with
-fixture design previews as the visual reference (decision D-42, which replaced
-mandatory mock-first development). Follow the
-[journey workflow](workflows/journey.md): proportional research, required fixture
-design states, a small real connected flow, affected native/visual verification
-and owner acceptance. The [journey record](journeys.md) defines the ten journeys
+Use the [journey workflow](workflows/journey.md) for proportional research,
+new design previews, real integration, affected checks and any owner decisions.
+The [journey record](journeys.md) defines the ten journeys
 and keeps their evidence up to 2026-11-20; later evidence is in each issue's
 result (D-49). Historical mock evidence remains separate. Decision
 D-41 defers exact Revert and moving a Session into a Project beyond M1.
