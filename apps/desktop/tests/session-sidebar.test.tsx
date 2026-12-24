@@ -158,6 +158,19 @@ test('a read Done mark fades on the clock without preparing menus, and a selecte
       assert.deepEqual(menus, [], 'clock ticks do not prepare Session menus')
       await show('b')
       assert.deepEqual(rowIds(folded()), ['a', 'b'])
+      // Recents folds from its heading the same way and opens for a selected Session without a Project.
+      const recents = container.querySelector<HTMLElement>('section[aria-label="Recents"]')!
+      const heading = recents.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+      await React.act(async () => heading.click())
+      assert.equal(heading.getAttribute('aria-expanded'), 'false')
+      assert.deepEqual(rowIds(), ['top', 'a', 'b', 'open'])
+      await show('open')
+      assert.deepEqual(rowIds(recents), [], 'selecting a Session in a Project leaves Recents folded')
+      await show()
+      assert.deepEqual(rowIds(recents), [], 'an empty selection leaves Recents folded')
+      await show('folder')
+      assert.equal(heading.getAttribute('aria-expanded'), 'true')
+      assert.deepEqual(rowIds(recents), ['folder'])
     } finally {
       await React.act(async () => root.unmount())
     }

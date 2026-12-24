@@ -2,7 +2,9 @@
 // They check rhythm and density; ordering logic belongs to the engine and the screen layer.
 import { defineFixture } from '@/fixtures/define-fixture'
 import { useState } from 'react'
-import { MoreSessions, ProjectGroup } from './session-list-groups'
+import { IconButton } from '@/components/ui/icon-button'
+import { PlusIcon } from '@/components/ui/icons'
+import { MoreSessions, ProjectGroup, SessionSection } from './session-list-groups'
 import { SessionRow } from './session-row'
 import { manySessions, projects, sessions } from './session-list-samples'
 import { SidebarFrame } from '@/fixtures/sidebar-frame'
@@ -58,6 +60,30 @@ function GroupControlsFixture({ initiallyExpanded = true }: { initiallyExpanded?
 }
 export const projectGroupControls = defineFixture({ render: () => <GroupControlsFixture /> })
 export const projectGroupFolded = defineFixture({ render: () => <GroupControlsFixture initiallyExpanded={false} /> })
+
+/** Recents folds from its heading like a Project (GitHub #5, pending owner review). */
+function RecentsFixture({ initiallyExpanded = true }: { initiallyExpanded?: boolean }) {
+  const [expanded, setExpanded] = useState(initiallyExpanded)
+  return (
+    <SidebarFrame>
+      <SessionSection
+        label="Recents"
+        expanded={expanded}
+        onToggle={() => setExpanded(!expanded)}
+        action={
+          <IconButton size="xs" label="New session without a project">
+            <PlusIcon />
+          </IconButton>
+        }
+      >
+        <SessionRow session={sessions.designReference} />
+        <SessionRow session={sessions.engineIpc} />
+      </SessionSection>
+    </SidebarFrame>
+  )
+}
+export const recentsControls = defineFixture({ render: () => <RecentsFixture /> })
+export const recentsFolded = defineFixture({ render: () => <RecentsFixture initiallyExpanded={false} /> })
 
 /**
  * A Project of twelve Sessions (GEN-290, pending owner review): its newest five and the one
