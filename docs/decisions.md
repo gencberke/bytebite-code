@@ -1249,7 +1249,8 @@ contrast, and one translucent-sidebar switch.
    face (SF Pro) replaces Geist as the default; Geist stays a choice. The
    interface size is 14px, so sidebar rows and the conversation share one size;
    prose runs at line height 1.5. Dark-mode reading text sits close to white.
-   Appearance offers the face, an interface size (13–16px) and a code size
+   Appearance offers the face, an interface size (13–16px; 10–16px proposed
+   2026-12-25, pending owner review) and a code size
    (12–14px); every text size derives from them. This replaces D-53's fixed
    four sizes with a base-relative scale.
 2. **Composer** ([GEN-198](https://linear.app/gencberke/issue/GEN-198)). The

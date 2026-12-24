@@ -73,7 +73,7 @@ pub enum InterfaceFont {
 }
 
 /// The interface type size in pixels: every text size derives from it (D-59).
-pub const UI_FONT_SIZES: std::ops::RangeInclusive<u8> = 13..=16;
+pub const UI_FONT_SIZES: std::ops::RangeInclusive<u8> = 10..=16;
 /// The size of code, diffs and command output in pixels.
 pub const CODE_FONT_SIZES: std::ops::RangeInclusive<u8> = 12..=14;
 const DEFAULT_UI_FONT_SIZE: u8 = 14;
@@ -270,6 +270,10 @@ mod tests {
         assert_eq!(preferences.font, InterfaceFont::Geist);
         assert_eq!(preferences.ui_font_size, 16);
         assert_eq!(preferences.code_font_size, 12);
+        let ui_size = |size: u8| {
+            AppearancePreferences::from_setting(&json!({"uiFontSize": size})).ui_font_size
+        };
+        assert_eq!((ui_size(10), ui_size(9)), (10, 14));
         let defaults = AppearancePreferences::from_setting(&json!({"uiFontSize": 9.5}));
         assert_eq!(
             (defaults.font, defaults.ui_font_size),
