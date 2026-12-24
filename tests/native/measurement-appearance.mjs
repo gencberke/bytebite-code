@@ -23,7 +23,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { until } from './codex-app.mjs'
 
-const LABELS = { off: 'Off', medium: '40%', high: '60%', max: '80%' }
+const LABELS = { off: 'Off', low: '20%', medium: '40%', high: '60%', max: '80%' }
 const MODES = { light: 'Light', dark: 'Dark' }
 const MOTIONS = { full: 'Full', reduced: 'Reduced', system: 'System' }
 
@@ -60,7 +60,7 @@ const PAGE_PROBES = {
 function requested() {
   const translucency = process.env.BYTEBITE_CODE_MEASURE_TRANSLUCENCY
   if (translucency !== undefined && !Object.hasOwn(LABELS, translucency))
-    throw new Error(`BYTEBITE_CODE_MEASURE_TRANSLUCENCY must be off, medium, high or max, not '${translucency}'`)
+    throw new Error(`BYTEBITE_CODE_MEASURE_TRANSLUCENCY must be off, low, medium, high or max, not '${translucency}'`)
   for (const name of [
     'BYTEBITE_CODE_MEASURE_BACKDROP',
     'BYTEBITE_CODE_MEASURE_WINDOW_MATERIAL',

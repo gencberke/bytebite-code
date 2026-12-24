@@ -575,13 +575,13 @@ expand the implementation scope above.
   own state in the sidebar rather than Error, since removing was a choice; the
   composer says why they cannot continue.
 - Transparency is one choice for the whole window (D-59, amended by D-66): Off,
-  40%, 60% or 80%, all drawn over the system's sidebar material
+  20% (pending owner review), 40%, 60% or 80%, all drawn over the system's sidebar material
   (`NSVisualEffectView`; Liquid Glass was retired for GPU cost). It applies to
   the sidebar, the conversation, the composer (glass over the transcript) and
   Settings together, keeping the conversation panel more opaque than the chrome
-  (75%, 60% or 45% opaque, measured over the desktop with the chrome's tint
+  (88%, 75%, 60% or 45% opaque, measured over the desktop with the chrome's tint
   beneath it) so text keeps its contrast. Legacy `translucent` and `liquidGlass`
-  values, the retired 20% `low` level and earlier per-surface switches migrate
+  values and earlier per-surface switches migrate
   to the nearest offered level. The window has no native title bar: the traffic lights sit
   on the window bar's line, in the inset the shell reserves, and the bars drag the
   window. Over a busy desktop, secondary text on a translucent surface moves toward

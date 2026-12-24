@@ -37,7 +37,7 @@ const choices = {
   colorTheme: ['neutral', 'warm', 'cool', 'midnight', 'forest', 'graphite'],
   providerColors: [true, false],
   contrast: ['standard', 'high'],
-  translucency: ['off', 'medium', 'high', 'max'],
+  translucency: ['off', 'low', 'medium', 'high', 'max'],
   motion: ['system', 'full', 'reduced'],
   font: ['system', 'geist'],
   uiFontSize: uiFontSizes,
@@ -67,9 +67,8 @@ export function appearanceFromSetting(value: unknown): AppearancePreferences {
     if ((choices[key] as readonly unknown[]).includes(field)) Object.assign(result, { [key]: field })
   }
   if (!choices.translucency.includes(stored.translucency as never)) {
-    // D-59 saved `translucent` or `liquidGlass`, and D-66 first offered a 20% `low`; all three
-    // become `medium` (40%), the least transparent level now offered.
-    if (['translucent', 'liquidGlass', 'low'].includes(stored.translucency as string)) {
+    // D-59 saved `translucent` or `liquidGlass`; both become `medium` (40%), the level closest to them.
+    if (['translucent', 'liquidGlass'].includes(stored.translucency as string)) {
       result.translucency = 'medium'
     } else if (stored.translucency === undefined) {
       // Before D-59 each surface had its own switch and an optional transparency preset.

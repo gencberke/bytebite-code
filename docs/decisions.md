@@ -1471,6 +1471,10 @@ ablation measurements on Apple M2 (`artifacts/measure-matrix/2026-11-25T13-07-58
    (`--translucent-sidebar`, `--translucent-conversation`, `--translucent-composer`),
    keeping the conversation panel more opaque than the chrome for contrast and
    keeping the native window backing intact when stepping between levels.
+   *Proposed amendment, 2026-12-25, pending owner review: offer `20%` (`low`)
+   again.* The first one went in the same change that corrected the conversation's
+   layer (`857020dd`). Until then the conversation let about 2% of the desktop
+   through at 20%; it now lets 12% through. A saved `low` keeps its meaning.
 3. **Migration.** Saved `translucent` and `liquidGlass` values decode to `medium`
    (40%), matching the prior tuned opacity without regressing readability.
 
