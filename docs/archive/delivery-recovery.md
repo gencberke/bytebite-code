@@ -1,3 +1,5 @@
+> Historical assignment retired 2026-12-25 from `docs/plans/delivery-recovery.md`. Original statuses, links and steps confer no authority or acceptance. See [session-delegation](../specs/session-delegation.md).
+
 # Delivery recovery
 
 Status: active. Implementation plan and review record for [GEN-313](https://linear.app/gencberke/issue/GEN-313).

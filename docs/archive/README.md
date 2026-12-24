@@ -11,6 +11,26 @@ checkout may need a transfer or rerun. The recorded result and build identity
 remain useful provenance; absence is never a fresh pass. A later correction is
 a dated annotation or successor link, not silent rewriting of an observation.
 
+## Plans retired on 2026-12-25
+
+Earlier issue links to `docs/plans/<name>.md` resolve here by the same
+filename and heading. Recover originals with `git show 96c4f0cc:docs/plans/<name>.md`.
+The linked issues retain separate decisions, measurement and platform work.
+
+| Delivery record | Current contract | Related work |
+| --- | --- | --- |
+| [The agent endpoint](agent-endpoint.md) | [session-delegation](../specs/session-delegation.md) | [GEN-302](https://linear.app/gencberke/issue/GEN-302) |
+| [Delivery recovery](delivery-recovery.md) | [session-delegation](../specs/session-delegation.md) | — |
+| [Diff line comments](diff-comments.md) | [workspace-changes](../specs/workspace-changes.md) | — |
+| [External Sessions](external-sessions.md) | [external-sessions](../specs/external-sessions.md) | [GEN-345](https://linear.app/gencberke/issue/GEN-345) |
+| [Live conversation](live-conversation.md) | [session-lifecycle](../specs/session-lifecycle.md) | [GEN-220](https://linear.app/gencberke/issue/GEN-220), [GEN-225](https://linear.app/gencberke/issue/GEN-225), [GEN-35](https://linear.app/gencberke/issue/GEN-35) |
+| [M2 stabilization](m2-stabilization.md) | [session-delegation](../specs/session-delegation.md) | [GEN-70](https://linear.app/gencberke/issue/GEN-70), [GEN-335](https://linear.app/gencberke/issue/GEN-335), [GEN-225](https://linear.app/gencberke/issue/GEN-225), [GEN-35](https://linear.app/gencberke/issue/GEN-35) |
+| [M3 reliability review](m3-review.md) | [session-search](../specs/session-search.md) | [GEN-345](https://linear.app/gencberke/issue/GEN-345) |
+| [Provider communication diagnostics](provider-diagnostics.md) | [provider-diagnostics](../specs/provider-diagnostics.md) | — |
+| [Delegated tasks and messages between Sessions](session-delegation.md) | [session-delegation](../specs/session-delegation.md) | [GEN-70](https://linear.app/gencberke/issue/GEN-70), [GEN-302](https://linear.app/gencberke/issue/GEN-302) |
+| [Session search](session-search.md) | [session-search](../specs/session-search.md) | — |
+| [Visual replies in chat](visual-replies.md) | [visual-replies](../specs/visual-replies.md) | [GEN-371](https://linear.app/gencberke/issue/GEN-371), [GEN-38](https://linear.app/gencberke/issue/GEN-38) |
+
 ## Records retired on 2026-12-12
 
 - [M2 delivery snapshot](m2-delivery-2026-12-09.md) preserves the December 9

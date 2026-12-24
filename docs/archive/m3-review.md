@@ -1,3 +1,5 @@
+> Historical assignment retired 2026-12-25 from `docs/plans/m3-review.md`. Original statuses, links and steps confer no authority or acceptance. See [session-search](../specs/session-search.md). Separate scope remains with [GEN-345](https://linear.app/gencberke/issue/GEN-345).
+
 # M3 reliability review
 
 Status: active

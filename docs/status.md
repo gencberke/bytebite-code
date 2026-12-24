@@ -1,10 +1,9 @@
 # Status
 
-Updated 2026-12-24. [Stable **0.3.1**](https://github.com/gencberke/bytebite-code/releases/tag/v0.3.1)
-(`ea0d0b57`) and [Beta **0.3.2-beta.1**](https://github.com/gencberke/bytebite-code/releases/tag/v0.3.2-beta.1)
-(`3fa7aa87`) shipped for macOS arm64 and Windows x64. The [release workflow](workflows/release.md) covers signed
-Stable and Beta updates. Check the installed version separately from the tag
-and the development checkout.
+Check [published builds](https://github.com/gencberke/bytebite-code/releases)
+for Stable and Beta. Compare the installed version and revision separately
+from the tag and development checkout. See the [release workflow](workflows/release.md)
+for signed updates on macOS arm64 and Windows x64.
 
 ## What is in the app
 
@@ -18,7 +17,7 @@ and [domain specs](specs/README.md) for provider differences.
   The [M2 delivery record](archive/m2-delivery-2026-12-09.md) covers the signed
   0.2.16 tag at `ca9de4cd`, schema 12 → 16 and the same-version reinstall at
   `c4ff0122` with grouped subagents. Version alone cannot identify that build.
-- The [stabilization review](plans/m2-stabilization.md#implementation-review)
+- The [stabilization review](archive/m2-stabilization.md#implementation-review)
   and [OpenCode plan](plans/opencode-adapter.md) distinguish shipped behavior,
   scripted checks and live evidence. For the next milestone see
   [M3](https://linear.app/gencberke/document/m3-visibility-and-polish-798983430b30).
@@ -33,9 +32,8 @@ in-place upgrades, relaunch and retained history on
 [GEN-338](https://linear.app/gencberke/issue/GEN-338).
 
 Use the [development app with its own store](README.md#development-commands)
-for isolated testing. See [live conversation](plans/live-conversation.md)
-for Stop, navigation and usage limits, and [delivery recovery](plans/delivery-recovery.md)
-for interrupted results and replay. Check the issue's
+for isolated testing. See [delegation and delivery](specs/session-delegation.md) for
+interrupted results and replay. Check the issue's
 [handoff](workflows/tracking.md#resuming-work) before continuing.
 
 Recheck `git worktree list`, `git status -sb` in each relevant checkout and

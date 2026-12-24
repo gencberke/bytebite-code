@@ -1,3 +1,5 @@
+> Historical assignment retired 2026-12-25 from `docs/plans/visual-replies.md`. Original statuses, links and steps confer no authority or acceptance. See [visual-replies](../specs/visual-replies.md). Separate scope remains with [GEN-371](https://linear.app/gencberke/issue/GEN-371), [GEN-38](https://linear.app/gencberke/issue/GEN-38).
+
 # Visual replies in chat
 
 Status: active

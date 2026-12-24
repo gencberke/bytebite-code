@@ -1,3 +1,5 @@
+> Historical assignment retired 2026-12-25 from `docs/plans/session-search.md`. Original statuses, links and steps confer no authority or acceptance. See [session-search](../specs/session-search.md).
+
 # Session search
 
 Status: active

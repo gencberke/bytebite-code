@@ -1,3 +1,5 @@
+> Historical assignment retired 2026-12-25 from `docs/plans/provider-diagnostics.md`. Original statuses, links and steps confer no authority or acceptance. See [provider-diagnostics](../specs/provider-diagnostics.md).
+
 # Provider communication diagnostics
 
 Status: active

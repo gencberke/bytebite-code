@@ -1,3 +1,5 @@
+> Historical assignment retired 2026-12-25 from `docs/plans/m2-stabilization.md`. Original statuses, links and steps confer no authority or acceptance. See [session-delegation](../specs/session-delegation.md). Separate scope remains with [GEN-70](https://linear.app/gencberke/issue/GEN-70), [GEN-335](https://linear.app/gencberke/issue/GEN-335), [GEN-225](https://linear.app/gencberke/issue/GEN-225), [GEN-35](https://linear.app/gencberke/issue/GEN-35).
+
 # M2 stabilization
 
 Status: active. [GEN-310](https://linear.app/gencberke/issue/GEN-310) and

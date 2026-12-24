@@ -1,3 +1,5 @@
+> Historical assignment retired 2026-12-25 from `docs/plans/external-sessions.md`. Original statuses, links and steps confer no authority or acceptance. See [external-sessions](../specs/external-sessions.md). Separate scope remains with [GEN-345](https://linear.app/gencberke/issue/GEN-345).
+
 # External Sessions
 
 Status: active

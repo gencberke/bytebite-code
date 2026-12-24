@@ -1,3 +1,5 @@
+> Historical assignment retired 2026-12-25 from `docs/plans/agent-endpoint.md`. Original statuses, links and steps confer no authority or acceptance. See [session-delegation](../specs/session-delegation.md). Separate scope remains with [GEN-302](https://linear.app/gencberke/issue/GEN-302).
+
 # The agent endpoint
 
 Status: active. The original slice order below records the build from its

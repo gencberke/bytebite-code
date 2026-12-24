@@ -1,3 +1,5 @@
+> Historical assignment retired 2026-12-25 from `docs/plans/session-delegation.md`. Original statuses, links and steps confer no authority or acceptance. See [session-delegation](../specs/session-delegation.md). Separate scope remains with [GEN-70](https://linear.app/gencberke/issue/GEN-70), [GEN-302](https://linear.app/gencberke/issue/GEN-302).
+
 # Delegated tasks and messages between Sessions
 
 Status: active. The original slice order below records the build from its

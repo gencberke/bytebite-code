@@ -149,7 +149,7 @@ the endpoint.
 
 ## Slice 0 probes for the build
 
-Run on 2026-12-06 for the [build plan](../plans/agent-endpoint.md), all
+Run on 2026-12-06 for the [build plan](../archive/agent-endpoint.md), all
 **verified** by the implementer session unless marked. Installed versions:
 Claude Code 2.1.330, codex-cli 0.172.0, agy 1.5.25 (it was 1.5.24 above).
 A throwaway Python server outside the repo spoke the spec's final transport:

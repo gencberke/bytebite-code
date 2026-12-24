@@ -45,7 +45,7 @@ file, not every document in a category.
 | Work, handoffs and owner decisions | [Working agreement](working-agreement.md), task [workflows](workflows/README.md) |
 | Check selection / execution details | [Testing policy](testing.md) / [native testing guide](testing-native.md) |
 | What works on which operating system; building on Windows | [Platforms](platforms.md) |
-| Technical plan for substantial work | One [plan](plans/README.md) linked from its issue; no plan per chat or routine edit |
+| Technical plan for dependencies, risk or handoffs | One [plan](plans/README.md) linked from its issue; no plan per chat or routine edit |
 | Why a choice was made / previous observations | [Decisions](decisions.md) / [archive](archive/README.md) |
 | Findings from other projects | [References](reference/README.md) |
 

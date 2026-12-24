@@ -1,3 +1,5 @@
+> Historical assignment retired 2026-12-25 from `docs/plans/live-conversation.md`. Original statuses, links and steps confer no authority or acceptance. See [session-lifecycle](../specs/session-lifecycle.md). Separate scope remains with [GEN-220](https://linear.app/gencberke/issue/GEN-220), [GEN-225](https://linear.app/gencberke/issue/GEN-225), [GEN-35](https://linear.app/gencberke/issue/GEN-35).
+
 # Live conversation
 
 Status: active. [GEN-311](https://linear.app/gencberke/issue/GEN-311),

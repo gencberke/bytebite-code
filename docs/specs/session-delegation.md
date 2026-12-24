@@ -16,7 +16,7 @@ For the [agent endpoint](#agent-endpoint): `apps/server/src/mcp/{McpSessionRegis
 [agent interface findings](../reference/m2-agent-interface-findings.md).
 Child presentation: [provider subagents](provider-subagents.md) and its
 [findings](../reference/m2-provider-subagents-findings.md). Build plan:
-[session delegation plan](../plans/session-delegation.md).
+[session delegation plan](../archive/session-delegation.md).
 
 ## Purpose
 
@@ -1533,7 +1533,7 @@ work in another Session, read it, wait for it and stop it. Delegation
 ([GEN-69](https://linear.app/gencberke/issue/GEN-69)) and messages
 ([GEN-301](https://linear.app/gencberke/issue/GEN-301)) add their tools to the
 same endpoint and credential; nothing here is specific to them. The
-[build plan](../plans/agent-endpoint.md) holds slices, owners and checks; the
+[build plan](../archive/agent-endpoint.md) holds slices, owners and checks; the
 [findings](../reference/m2-agent-interface-findings.md#slice-0-probes-for-the-build)
 hold the probes behind the provider rows.
 

@@ -1,18 +1,31 @@
 # Task tracking
 
-Linear holds tracked work and what waits for the owner. Read this when you
-start, pause, hand off or finish tracked work, or decide where new work
-belongs. The project is [ByteBite Code](https://linear.app/gencberke/project/sphyrna-e25be85fa014)
-in team `GEN`, so issues are `GEN-<number>`.
+Maintainer board [ByteBite Code](https://linear.app/gencberke/project/sphyrna-e25be85fa014)
+uses team `GEN`. Name work by issue and user outcome. See the
+[old identifier map](../backlog.md#old-identifiers) for prior codes.
 
-Linear has tasks, their order, who works on what and the result of each task.
-The repo has scope, specs, design, decisions, plans and check result files.
-Never keep the same status in both: a repo document links to an issue instead
-of repeating its state.
+Contributors use [GitHub](../../CONTRIBUTING.md). Maintainers use Linear for
+new features, coordination, later action or owner review. A routine fix
+completed in one session needs only a commit with its result and checks.
+Keep work order, blockers and handoffs on the issue. Keep lasting decisions
+and behavior in the repo.
 
-Name work by issue number and what it does for the user ("GEN-21, the question
-card Enter bug"), not by a stage or package code. The
-[old identifier map](../backlog.md#old-identifiers) translates older codes.
+## From GitHub to release
+
+Search public reports and Linear for the same outcome first. Preserve the
+original issue or PR as the public thread. Check the affected build, impact,
+reproduction and evidence. Link a confirmed bug to an existing issue or file
+one in Backlog, even if found during other authorized work. Bring ideas to
+the owner before adding them. For example, [#5](https://github.com/gencberke/bytebite-code/issues/5)
+links into [GEN-373](https://linear.app/gencberke/issue/GEN-373) on the private side.
+
+Prioritize lost work, control, runaway cost and broken upgrades before
+polish. Keep a bounded outcome and a next action. Split recurring reports by
+cause and close completed work. Never leave a catch-all issue running.
+The release maintainer checks linked reports against shipped builds, then
+drafts the version, fix, remaining limitations and a way to retry. Get explicit
+permission before posting or closing publicly. Keep private links, diagnostics
+and identities out of public replies. Track pending follow-up separately.
 
 ## States
 
@@ -28,8 +41,7 @@ card Enter bug"), not by a stage or package code. The
 **Assigned to the owner means waiting for the owner.** Agent work stays
 unassigned. Labels: `engine`, `ui`, `tooling` for the area; `Bug`, `Feature`,
 `Improvement` for the kind; `owner-decision` when an owner choice blocks the
-work; `needs-spec` when the agent still has to write the spec from T3 Code's
-behavior. Milestones follow the [roadmap](../roadmap.md).
+work; `needs-spec` when the agent still has to settle the affected contract. Milestones follow the [roadmap](../roadmap.md).
 
 ## The issue
 
@@ -54,8 +66,8 @@ Older issues keep a `## Trail` list in the description; leave it and add no more
 
 ## Working an issue
 
-1. **Start.** Read the description and the comments, then the documents it
-   links. Move it to In Progress and comment that you took it.
+1. **Start.** Read the description, latest handoff and relevant links.
+   Use older comments to resolve gaps. Move it to In Progress and comment that you took it.
 2. **Stop.** Whenever you stop without finishing, comment what is done, the
    exact next step and whether uncommitted work is in the tree, and move the
    issue to Todo. After a commit that changes what the owner can try, update
@@ -64,14 +76,11 @@ Older issues keep a `## Trail` list in the description; leave it and add no more
    the status block: what the user can now do, what to try, what remains. Put
    the evidence in a comment: the commit, the check result file, the pictures,
    and the repo documents you updated
-   ([which one owns what](documentation.md#which-document-to-update)). Work the
-   owner must see goes to In Review, assigned to the owner. Work with nothing
-   visible goes to Done without waiting.
+   ([which one owns what](documentation.md#which-document-to-update)). For a specific outstanding owner decision, give the
+   question and assign In Review to the owner. Otherwise close on evidence
+   once acceptance is met. Missing engineering proof stays with the agent.
 4. **Leftovers.** Required acceptance stays on the issue until met. Anything
    beyond it follows [where work belongs](#where-work-belongs).
-
-A small authorized change that fits no issue records its checks and outcome in
-the commit.
 
 ## Resuming work
 
@@ -81,10 +90,8 @@ but the code exists, trace the commits before rebuilding. A Done issue does
 not mean every provider, variant or later build was accepted. Correct a stale
 status block when you are working the issue; flag it in a read-only review.
 
-A handoff, in either direction, names the revision, dirty paths, what was
-checked and where the evidence is, open risks and the next action. The lead
-tells the owner what is in the installed app, what exists only on a branch
-and one thing to try.
+Hand off the revision, dirty paths, evidence, risks and next action.
+Distinguish the installed build from branch-only work.
 
 ## Reading the board
 
@@ -100,7 +107,7 @@ Search the existing package and its children before filing.
 | Unit | Use it for |
 | --- | --- |
 | Milestone | A phase such as M2 or M3. |
-| Package issue | One user outcome with a reviewable acceptance list; link a plan when the technical work is substantial. |
+| Package issue | One user outcome. Link a [plan](../plans/README.md) for significant dependencies, risk or handoffs. |
 | Sub-issue | A part that needs its own priority, evidence, decision or review. |
 | Checklist item | Implementation steps, small fixes and polish that share the package's delivery and review. |
 
@@ -112,26 +119,24 @@ the exact list.
 
 ## Issues with visible UI
 
-An issue that changes what the user sees (a control, state, text, layout or
-motion) is Done only when the real app matches the approved design in the
-affected states, or the owner approved each listed difference. Attach the
-[review screenshots](ui-parity.md#review-screenshots). A feature reached
-through the UI is visible even when most of its work was in the engine. Fixes
-the user cannot see, refactors, tooling and docs close on their own checks.
+Compare affected states in the real app against the approved design.
+Attach [evidence](ui-parity.md#review-screenshots). A correction matching
+that design can close immediately after verification. Preview a new design
+before integration. Ask about specific differences or outstanding acceptance.
+Keep implementation, comparison and owner decisions distinct, including for
+[separate tracks](journey.md#design-and-engine-on-separate-tracks).
 
-The owner reviews visible work in batches while using the app. When the
-affected native case passes and you have compared the pairs yourself, write
-the **Try** line, move the issue to In Review, assign the owner and continue
-with other work. The session that hears the owner's answer records its date
-and exact scope in a comment and closes the issue, or returns it to Todo with
-the next step. Design and engine may be tracked apart
-([separate tracks](journey.md#design-and-engine-on-separate-tracks)); the
-package stays open until the assembled app is accepted.
+Beta can ship before final visual acceptance. Update **Try** on affected
+reviews with the available build. For [Stable](release.md), show the owner
+only pending decisions included in the candidate. Record the date, build and
+items explicitly covered by their answer. Close only those with technical
+evidence and acceptance. Return rejected work to Todo with a next step.
+Publication alone settles no review.
 
 ### Keep reviews current
 
 Every issue assigned to the owner must hold one question the owner can still
-answer on a build they can open. Check this at a design change, a build
+answer on a build or preview they can open. Check this at a design change, a build
 handoff and an owner decision for the affected surface:
 
 - An installation, a version number or elapsed time never settles a review.
@@ -152,8 +157,7 @@ nothing, and none grants push, live-model, packaging or deletion permission.
 ## Access
 
 Codex uses the `linear` MCP server; Claude Code uses `plugin:design:linear`.
-The project settings (`.claude/settings.json`, `.codex/config.toml`)
-pre-approve reading, searching, saving and commenting. If a tool is refused,
+If a tool is refused,
 say so and continue; do not skip the update silently. Pictures use
 `prepare_file_upload`; if it is refused, name the local capture folder and say
 the pictures are only there.

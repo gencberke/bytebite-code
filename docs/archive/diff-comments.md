@@ -1,3 +1,5 @@
+> Historical assignment retired 2026-12-25 from `docs/plans/diff-comments.md`. Original statuses, links and steps confer no authority or acceptance. See [workspace-changes](../specs/workspace-changes.md).
+
 # Diff line comments
 
 Status: active
