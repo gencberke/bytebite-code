@@ -125,25 +125,12 @@ completion owner and a single report for the owner.
 | Integration | The assembled flow at a known revision across all affected layers |
 | [QA](testing.md#quality-assurance) | Reproducing failures, regressions, resource costs and unnecessary provider work |
 
-### Model and reasoning effort by role
-
-For Codex, use the following defaults whenever delegating, including during
-a Night Shift. The owner selects the Lead's model and effort in the active
-session (Flex). The product owner is the user. Blank Claude Code cells leave
-that harness unconfigured.
-
-| Role | Codex model | Codex effort | Claude Code model | Claude Code effort |
-| --- | --- | --- | --- | --- |
-| Lead | Flex | Flex | | |
-| Product Design | `gpt-6.3-astra` | high | | |
-| Engine | `gpt-6.2-sol` | high | | |
-| UI | `gpt-6.3-astra` | medium | | |
-| Integration | `gpt-6.2-sol` | high | | |
-| QA | `gpt-6.3-astra` | high | | |
-
 ### When to delegate
 
 Work solo by default. Roles describe responsibilities one agent can cover.
+Follow the owner's model and effort choices. Otherwise use the active
+harness's defaults.
+
 Unless the owner requests delegation or an independent check is required,
 first identify a distinct task that can run alongside your own work and
 whose benefit outweighs the extra context and coordination. Otherwise do it
