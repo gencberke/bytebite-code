@@ -11,6 +11,8 @@ checkout may need a transfer or rerun. The recorded result and build identity
 remain useful provenance; absence is never a fresh pass. A later correction is
 a dated annotation or successor link, not silent rewriting of an observation.
 
+[Session delegation build notes](delegation-build-notes.md) preserve the source pins and delivery sequence.
+
 ## Plans retired on 2026-12-25
 
 Earlier issue links to `docs/plans/<name>.md` resolve here by the same
