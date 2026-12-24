@@ -16,6 +16,7 @@ link for who is working, what is next and what waits for acceptance.
 
 | Plan | Purpose |
 | --- | --- |
+| [Documentation and project workflows](documentation.md) | Give owners, agents, contributors and users a short route from feedback to a supported release ([GEN-379](https://linear.app/gencberke/issue/GEN-379)). |
 | [Multi-Session workspace](multi-session.md) | Sidebar previews, Session references and nested conversation panes ([GEN-367](https://linear.app/gencberke/issue/GEN-367)). |
 | [Visual replies](visual-replies.md) | Local interactive explanations and ordinary streaming ([GEN-357](https://linear.app/gencberke/issue/GEN-357)). |
 | [M3 reliability review](m3-review.md) | Cross-feature failure recovery and search measurements ([GEN-347](https://linear.app/gencberke/issue/GEN-347)). |
