@@ -95,8 +95,10 @@ fn apply_material(window: &WebviewWindow, translucency: Translucency) {
         Translucency::Off => None,
         // The system's sidebar material (NSVisualEffectView): blurs the desktop once in
         // WindowServer without Liquid Glass's continuous idle GPU cost; the webview's CSS
-        // opacity tokens set the 40% / 60% / 80% transparency level (GEN-47, D-66).
-        Translucency::Medium | Translucency::High | Translucency::Max => Some(Effect::Sidebar),
+        // opacity tokens set the 20% / 40% / 60% / 80% transparency level (GEN-47, D-66).
+        Translucency::Low | Translucency::Medium | Translucency::High | Translucency::Max => {
+            Some(Effect::Sidebar)
+        }
     };
     let effects = material.map(|effect| WindowEffectsConfig {
         effects: vec![effect],
@@ -206,7 +208,7 @@ pub fn follow(engine: Engine, window: WebviewWindow) {
                 apply_theme(&window, next.mode);
             }
             // Tauri replaces the native material view on every set_effects call; stepping between
-            // 40% / 60% / 80% keeps the same NSVisualEffectView backing and changes only CSS alpha.
+            // the levels keeps the same NSVisualEffectView backing and changes only CSS alpha.
             if next.translucent() != current.translucent() {
                 apply_material(&window, next.translucency);
             }

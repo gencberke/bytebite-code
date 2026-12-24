@@ -66,7 +66,7 @@ test('a saved value from another version keeps the fields it can read and defaul
   assert.deepEqual(source.read().draft, source.read().committed)
 })
 
-test('legacy translucency values and pre-D-59 switches migrate to 40/60/80% levels', async () => {
+test('legacy translucency values and pre-D-59 switches migrate to the offered levels', async () => {
   const load = async (/** @type {Record<string, unknown>} */ value) => {
     const source = appearanceSource(
       async (command) => receipt(command),
@@ -78,7 +78,7 @@ test('legacy translucency values and pre-D-59 switches migrate to 40/60/80% leve
   }
   assert.equal(await load({ translucency: 'translucent' }), 'medium')
   assert.equal(await load({ translucency: 'liquidGlass' }), 'medium')
-  assert.equal(await load({ translucency: 'low' }), 'medium', 'the retired 20% level becomes 40%')
+  assert.equal(await load({ translucency: 'low' }), 'low')
   assert.equal(await load({ translucency: 'high' }), 'high')
   assert.equal(await load({ translucency: 'max' }), 'max')
   assert.equal(await load({ translucentSidebar: false, material: 'liquidGlass' }), 'off')
