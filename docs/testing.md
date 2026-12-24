@@ -1,23 +1,18 @@
 # Testing
 
-Read this policy when choosing checks or evaluating evidence for a change. Owner
-policy D-20 prioritizes a small set of acceptance tests against the running app;
-test counts and coverage percentages are not goals. For setup, commands, case
-requirements and historical evidence, use the [native testing guide](testing-native.md).
+D-20 favors a few acceptance checks against the running app. For setup,
+commands and case requirements see the [native guide](testing-native.md).
 
 ## Select checks by change impact
 
-D-36: identify changed behavior, shared dependencies and concrete failure risks,
-then select the smallest checks that prove them and all agreed acceptance criteria.
-Name the selected checks in the issue's evidence comment, or in the plan for
-planned work; add the reason only where the selection is not obvious. Expand the selection
-when implementation reveals broader impact. No feature, package, merge or handoff
-automatically requires a full suite; do not weaken acceptance to reduce a run.
+D-36. Map changed behavior, dependencies and risks to the smallest checks
+that prove agreed acceptance. Record the selection with evidence. Broaden
+when impact grows. No handoff automatically requires a full suite.
 
 | Change | Relevant evidence |
 | --- | --- |
 | Documentation | Navigation, whitespace and semantic consistency; check tooling if changed. No app run. |
-| Appearance | `pnpm check:ui`; affected fixture/app states in light, dark and the color themes, and parity comparison; native interaction when layout, focus or hit targets affect behavior. |
+| Appearance | `pnpm check:ui`; affected reference and app states in light, dark and the color themes, and parity comparison; native interaction when layout, focus or hit targets affect behavior. |
 | UI and engine user flow | The affected flow on the assembled native app and adjacent behavior sharing its path. |
 | Persistence, protocol, cancellation, concurrency or recovery | Real-store/process integration for affected invariants and failures, plus native flows for user-visible effects. |
 | Workspace Changes and Git reads | The `bytebite-code-checkpoint` tests, the app-level Changes source test and the `workspace-changes` native case; commands are under [current Changes](testing-native.md#current-workspace-changes). |
@@ -227,8 +222,10 @@ every layer or add a broad component-unit suite by default.
 
 One completion owner checks the assembled source/build and runs affected combined
 checks whether one session or several delivered the feature. Separate UI and engine
-passes cannot close a shared user flow. Reuse applicable observations only with their
-build identity and limits. Apply required visual parity and all agreed acceptance
+passes cannot close a shared user flow. Reuse evidence only if source inputs, build flags, platform,
+dependencies, data and scenario still match. Record identity and limits.
+Repeat only invalidated checks unless a failure or new risk warrants more.
+Selection does not automatically reuse a prior pass. Apply required visual parity and all agreed acceptance
 criteria; say in the issue's result which scenarios passed, failed or were not
 verified. Investigate and retain failures; a focused pass is not an
 aggregate pass. Manual observations, fixture inspection and automated native runs
@@ -248,7 +245,8 @@ Measure only a named resource problem: startup or navigation scaling, stream
 IPC/CPU, control latency, cache or buffer retention, or renderer work.
 Distinguish encoded bytes, retained content and process memory. Record the
 baseline, source, fixture, tools and budget before optimizing; use paired
-samples and account for variance. Try removing redundant work before
+samples under the same workload and account for variance. Include extra
+provider requests, retries and model usage when affected. Try removing redundant work before
 redesigning concurrency or buffering. An unnecessary optimization may be
 rejected; a correctness obligation stays open. A structural change or an old
 probe claims no native performance benefit.
@@ -296,7 +294,7 @@ Run only affected cases with `pnpm test:native --built --case <id>` and its suit
 first; the [native guide](testing-native.md#commands-and-prerequisites) names the
 cases. For a visible change this includes the short `--ui-parity` capture of the
 surface it touches: its app case and, where one exists, its `*-fixtures` case.
-Where the surface has no fixture capture, extend the capture or record the gap
+Where no fixture applies, use the approved image or record the gap
 ([UI parity](workflows/ui-parity.md#process), step 3). The default full native run, a repeated run or the full
 `pnpm check` needs the owner's word, or the owner saying they are away; this
 holds for every row of the tables above, including the aggregate. Closing an

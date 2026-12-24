@@ -17,6 +17,23 @@ Stable draft. In SemVer, `0.2.23 > 0.2.23-beta.N > 0.2.22`, so both Stable and
 Beta users upgrade cleanly, and new Stable installs keep the Stable default
 channel. Changing the prerelease checkbox on an old Beta release is not used.
 
+## Authority and pending reviews
+
+A request to **publish** a named channel and candidate includes its necessary
+push, workflow dispatch and publication once checks and decisions are complete.
+Do not ask twice for the same scope. A preparation request alone permits
+local preparation. Push or dispatch only if authorized, and stop at the draft
+unless publication is explicit. Pause on a failed check, changed scope or
+new risk. Focused CI, installation, live usage, credentials, deleting a draft
+and public replies each need their own authority.
+
+Match the candidate diff to [pending owner decisions](tracking.md#issues-with-visible-ui).
+Beta may ship before final visual acceptance. Before Stable, show only affected
+open reviews with the build, what to try, comparable images when relevant
+and the exact decision. Hold Stable for unresolved choices. A single answer
+may cover an explicit list. Record the scope and leave missing technical proof
+open. Publishing a version never accepts unrelated work.
+
 ## What's New
 
 Before preparing a release, run the preparation dry run to learn the next
@@ -47,7 +64,7 @@ for the offline lock refresh). Review changes and target gaps since each
    versions. A draft may exist even if a check failed. Hold it on any failure.
 4. On the candidate commit, `pnpm release:verify --draft` repeats the download
    check if needed. Complete the [remaining package checks](#verify-each-package),
-   review notes and wait for publication approval.
+   review notes and confirm [authority and decisions](#authority-and-pending-reviews).
 5. After [publication](#publish-and-record), run `pnpm release:verify --public`
    from the same commit. It checks the anonymous app catalog, tag and downloads.
    Test **Update & restart** on an older signed installation of each OS.
@@ -159,10 +176,14 @@ matching `.sig` file and the listed checksum file. Keep the exact filenames.
 
 The workflow checks package contents. Record these additional checks separately.
 
-- Use the workflow's `pnpm check --quick --all` results for each selected target,
-  or run that command locally for a target without matching CI evidence.
-  Reuse matching [catch-up evidence](platform-maintenance.md#catch-up-before-a-release).
-  Record any omitted suites and cover the affected release behavior explicitly.
+- The standard preparation command dispatches full non-window checks
+  (`pnpm check --quick --all`). Use those per-target results once. If the owner
+  requests [focused verification](#individual-steps-for-a-custom-version),
+  map matching local evidence to the exact candidate, platform and affected
+  risks before dispatch. Record omissions. If coverage is insufficient, use the
+  standard route. Packaging, signed downloads and installed upgrades each
+  prove different things. [Catch-up](platform-maintenance.md#catch-up-before-a-release)
+  still applies.
 - With installation authorized, use disposable data to test a clean install
   and an upgrade from the last version shipped on that platform. Verify
   start, provider discovery, a scripted session, Stop, quit, restart and
@@ -209,6 +230,10 @@ Push, tag, install or publish only with the [owner's authorization](../working-a
    channel offer and refusal while work is active. Confirm **Update & restart**
    succeeds when idle. Switching back to Stable must never downgrade.
    Record results and any gaps in the release issue.
+5. Update **Try** on included open reviews with the available channel and
+   build. Close only explicitly accepted and verified items. Follow the
+   [public reports](tracking.md#from-github-to-release) through delivery.
+   Record a pending reply when posting is not authorized.
 
 ## Signed app updates
 
@@ -278,7 +303,7 @@ Follow the same [verification](#verify-each-package) and
 
 ## Hotfix and recovery
 
-If a release fails, flag the affected download and stop its rollout. Identify
+If a release fails, follow the [user recovery steps](../../README.md#give-feedback), flag the affected download and stop its rollout. Identify
 the last working artifact and the installed schema. Offer an earlier build
 only when it can read the current store safely. Otherwise preserve the data
 and prepare a forward fix. Restoring a backup can discard newer work and

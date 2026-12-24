@@ -1,6 +1,6 @@
 # ByteBite Code surfaces
 
-These are the owner's current surface choices. The [style guide](STYLEGUIDE.md) owns general visual rules; the [parity checkpoint](ui-implementation-checkpoint.md) records what is actually verified. A fixture is a design reference, not proof that a capability works. The original answers and their revisions are preserved in [the archive](../archive/ui-design-answers-2026-11-13.md).
+These are the owner's current surface choices. The [style guide](STYLEGUIDE.md) owns general visual rules; the [parity checkpoint](ui-implementation-checkpoint.md) pins approved designs. Use [app evidence](../workflows/ui-parity.md#review-screenshots) to verify actual behavior. The original answers and their revisions are preserved in [the archive](../archive/ui-design-answers-2026-11-13.md).
 
 The [original baseline](../decisions.md#d-53-capys-frame-and-a-tone-based-design-system)
 was accepted on [GEN-130](https://linear.app/gencberke/issue/GEN-130).

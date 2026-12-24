@@ -8,7 +8,8 @@ a cell describes the build named under it.
 The [Windows port](plans/windows-phase.md) is integrated. Stable 0.3.0
 (`34dfafc4`) shipped for macOS arm64 and experimental Windows x64.
 Published assets and updater signatures do not establish an installed
-upgrade on either platform. Linux is not built or checked.
+upgrade on either platform. Linux is not built or checked. For a new candidate
+use [per-target package and installation checks](workflows/release.md#verify-each-package).
 
 ## Capability by platform
 

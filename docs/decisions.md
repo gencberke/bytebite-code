@@ -903,6 +903,8 @@ Owner, 2026-11-16, answering GEN-47's open questions: the Motion setting joins M
 
 Status: accepted
 
+Updated 2026-12-25. D-96 supersedes conflicting preview and owner review rules.
+
 Owner, 2026-11-20, once one command reported the state of the tree truthfully
 ([GEN-65](https://linear.app/gencberke/issue/GEN-65)). The owner uses the app and
 says what is wrong; the owner does not release each task. The design standard is
@@ -1679,6 +1681,8 @@ first Session has reported its values.
 
 Status: accepted
 
+Updated 2026-12-25. D-96 supersedes conflicting preview and owner review rules.
+
 Owner, 2026-12-07 ([GEN-307](https://linear.app/gencberke/issue/GEN-307)): a
 fixture that shows an older design of something the app has today misleads
 comparison and review, so every fixture shows today's design. A part that
@@ -2076,3 +2080,16 @@ upstream design research. Preserve the history of adapted work.
 The main session owns integration. Assign help by task without a fixed
 role or model roster. Keep [independent design and QA](working-agreement.md#when-to-delegate)
 for the risks in D-81.
+
+## D-96: Preview new designs and reserve review for owner decisions
+
+Status: accepted
+
+Owner, 2026-12-25, [GEN-379](https://linear.app/gencberke/issue/GEN-379).
+Preview new visual directions before integration. Keep approved references
+and useful reusable states. Temporary proposals can retire after review and
+dependency checks. Existing design corrections close on matching app proof
+and the applicable independent checks. Only outstanding owner choices go
+to [review](workflows/tracking.md#issues-with-visible-ui). Beta can precede
+final acceptance. Stable review covers only the named candidate and listed
+decisions. Existing safety, independent review and test rules still apply.

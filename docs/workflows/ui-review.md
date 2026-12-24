@@ -61,7 +61,7 @@ An audit does not authorize a full native run.
 
 Identify the user action, supported states and consequences from the brief,
 current source and relevant spec. For visual parity, pin the reference and use
-fresh fixture/app captures in matching states as the parity workflow requires.
+the approved design and fresh app captures in matching states as the parity workflow requires.
 Inspect success plus applicable pending, disabled, empty, error, retry and cancel
 states. Unsupported controls stay absent. A missing fixture, a screenshot or
 source alone does not establish connected behavior or acceptance; label

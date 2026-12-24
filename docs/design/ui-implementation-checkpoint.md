@@ -1,9 +1,11 @@
 # UI implementation checkpoint
 
-This page pins a fixture revision and approval status for each affected
-surface. Follow the linked Linear result for verification and acceptance of
-the real app. From 2026-11-20 (D-49) the account of a comparison (captures, checks,
-what was seen) goes in the Linear issue's result, not here; earlier comparisons are in the [archive](../archive/ui-implementation-checkpoint-before-gen-130.md).
+Pin the approved design revision and covered states here. For new approvals,
+link a [sanitized reference](../workflows/ui-parity.md#review-screenshots)
+in `docs/images/` and name any reusable fixture. Existing fixture pins remain
+valid for their approved states. A provisional preview stays clearly marked.
+The issue holds app verification and the owner's actual decision. See
+[earlier comparisons](../archive/ui-implementation-checkpoint-before-gen-130.md).
 The [parity workflow](../workflows/ui-parity.md) defines the comparison;
 [separate tracks](../workflows/journey.md#design-and-engine-on-separate-tracks)
 says when a feature may close. Open work is in Linear.

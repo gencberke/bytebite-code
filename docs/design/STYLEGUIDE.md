@@ -15,7 +15,7 @@ The system exists so that the next screen already looks like the rest without an
 3. **Few values, used everywhere.** Four type sizes and two weights; three radii (plus `full` for pills and `xs` for small marks); spacing on the 4px grid; five control heights, with the palette's search field the one exception. Hierarchy comes from the text color steps and position, not from new sizes. A value the system lacks becomes a token, never a one-off.
 4. **The role decides the value.** A control's height, a surface's radius and a row's padding follow from what it is (a toolbar control, a surface, a list row), so neighbours line up on their own.
 5. **Truthful and calm.** Feedback matches real state and real duration; motion is short, has a purpose and honors reduced motion; nothing moves for decoration except the ocean scene (D-68).
-6. **Checked, not remembered.** `pnpm check:ui` enforces the mechanical part, a fixture shows each state in light and dark, and the [parity workflow](../workflows/ui-parity.md) compares the real app with it.
+6. **Checked, not remembered.** `pnpm check:ui` enforces the mechanical part, a reference shows affected states in light and dark, and the [parity workflow](../workflows/ui-parity.md) compares the real app with it.
 
 ## Identity
 
@@ -306,7 +306,8 @@ Each composite ships with a fixture (`<name>.fixture.tsx`) that renders it with 
 2. Check `components/ui/` for a primitive that already encodes the pattern.
 3. Check [surfaces](surfaces.md) for the closest approved state.
 4. For tokens use `main.css`. Supply both light and dark values for new tokens.
-5. Otherwise build the closest thing from existing tokens and primitives and list the choice on the issue for the owner ([UI parity](../workflows/ui-parity.md)). Ask first only before introducing a pattern or look that nothing above covers.
+5. Preview a new pattern using existing primitives. Get the owner's decision
+   before adopting a new visual direction. For corrections follow [UI parity](../workflows/ui-parity.md).
 
 ## Planned sidebar views
 

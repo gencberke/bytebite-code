@@ -10,12 +10,11 @@ holds historical observations. Later evidence is the issue's result (D-49).
 
 A connected product journey, its states and transitions remain the unit of
 development and acceptance. Start with the [product design review](ui-review.md#product-design). Research the relevant behavior and design before
-choices; use existing dossiers proportionally. Design affected states as fixture
-previews, then integrate through the real UI, host, engine and SQLite. Reuse
+choices; use existing dossiers proportionally. Preview new designs before integration, then connect through the real UI, host, engine and SQLite. Reuse
 `AppShell`, composites, tokens and the real connection. Only the external provider
 may be scripted for repeatable development and native acceptance.
 
-Verify affected native flows, actual effects and fixture/app parity; keep design
+Verify affected native flows, actual effects and design/app parity; keep design
 review, owner acceptance and behavior evidence distinct. Close the journey on the
 assembled app and route residuals through the [issue policy](tracking.md#where-work-belongs). If a
 real limitation conflicts with an accepted experience, present the evidence and agree a change;
@@ -36,20 +35,19 @@ approved design with real data.
 
 | Track | Produces | Complete when |
 | --- | --- | --- |
-| Design | Composite and fixture states, viewed in the gallery or Cosmos ([UI composite](ui-composite.md)) | The owner approves the states and the approved revision is pinned in the [checkpoint](../design/ui-implementation-checkpoint.md) |
+| Design | Composite preview, using the gallery or Cosmos where useful ([UI composite](ui-composite.md)) | The owner approves the states and the approved revision is pinned in the [checkpoint](../design/ui-implementation-checkpoint.md) |
 | Engine | Agreed spec, generated contracts, engine behavior ([engine slice](engine-slice.md)) | Real-store and process checks pass for the affected behavior |
-| Connection | The screen maps real data onto the approved composite | The affected native flow passes, fixture and app match in the same states ([UI parity](ui-parity.md)) and the owner accepts the pairs |
+| Connection | The screen maps real data onto the approved composite | The affected native flow passes, the app matches the approved states ([UI parity](ui-parity.md)) and required decisions are recorded |
 
-- The approved fixture is the contract. The screen maps and composes; it adds no
+- The pinned design is the contract. The screen maps and composes; it adds no
   markup, layout or copy of its own. Whichever track runs second adapts to the
   first through the agreed view shape, not by bending the design in the screen.
 - Design first: write what the design needs from the engine in
   [engine needs](../design/engine-needs.md). Until the engine supplies it, the
   real app leaves the element out; it never fakes it or shows a disabled
   placeholder.
-- Engine first: the real app shows only what an approved or pending composite
-  covers. A missing state is built as a pending composite and listed for the
-  owner; it is not improvised inside the screen.
+- Engine first, preview missing designs before wiring them in. Follow the
+  [visual decision process](ui-parity.md#process).
 - When real data does not fit the approved design, show the owner both pictures
   and a recommendation. Do not edit the fixture to hide the difference and do
   not quietly diverge in the app.
