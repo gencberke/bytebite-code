@@ -9,7 +9,7 @@ const applies = {
   'rust-boundaries': /(^|\/)Cargo\.toml$|^scripts\/rust-boundaries\.mjs$/,
   'rust-format': /\.rs$|(^|\/)\.?rustfmt\.toml$/,
   'ui-typecheck':
-    /^(apps\/desktop\/((src|tests)\/.*\.tsx?|vite\.config\.ts|tsconfig[^/]*\.json)|tests\/app\/.*\.(mjs|ts))$/,
+    /^(apps\/desktop\/((src|tests|cosmos)\/.*\.tsx?|(?:cosmos\.)?vite\.config\.ts|tsconfig[^/]*\.json)|tests\/app\/.*\.(mjs|ts))$/,
   'ui-system': /^scripts\/ui-system-check\.mjs$/
 }
 

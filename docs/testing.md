@@ -165,7 +165,9 @@ mock world is gone (D-56, GEN-173). In native runs, A2 and A5 run on the
 test-support fake provider, and the runner prints them as test-adapter evidence,
 separate from the real-adapter suites.
 
-The UI typecheck also covers the component tests, the Cosmos fixtures and
+TypeScript reuses per-project build information in `apps/desktop/node_modules/.tmp`.
+For suspect state, force a fresh check with `pnpm --dir apps/desktop exec tsc -b --force`.
+The UI typecheck covers component tests, Cosmos previews and
 `tests/app`, whose `.mjs` files are checked against the generated contracts
 without strict null checks. Give a hand-built wire value its contract type
 with JSDoc; a deliberately partial one goes through `partialWire` from

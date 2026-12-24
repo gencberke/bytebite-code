@@ -16,6 +16,12 @@ test('an icon change, an unknown path and a clean tree cannot start a full suite
   assert.deepEqual(fileChecks([], false), [])
 })
 
+test('a Cosmos-only edit checks its types without expanding to a suite', () => {
+  for (const path of ['apps/desktop/cosmos/button.cosmos.tsx', 'apps/desktop/cosmos.vite.config.ts']) {
+    assert.deepEqual(selectSteps(['ui-typecheck', ...suites], [path]).run, ['ui-typecheck'])
+  }
+})
+
 test('a mixed change retains the affected static checks and runs each dedicated test once', () => {
   const paths = [
     'docs/testing.md',
