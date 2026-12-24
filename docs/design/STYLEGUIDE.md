@@ -129,7 +129,7 @@ Message prose sits on 24px lines with 16px between paragraphs (owner, 2026-11-23
 
 ## Typography
 
-One family, few sizes, two weights: hierarchy comes from the text color steps and weight, not from size. Every size derives from two Appearance settings (D-59): the interface size (13–16px, 14 by default, `--ui-font-size`) and the code size (12–14px, 12 by default, `--code-font-size`). Changing them scales every surface together, so never write a size in pixels or rem.
+One family, few sizes, two weights: hierarchy comes from the text color steps and weight, not from size. Every size derives from two Appearance settings (D-59): the interface size (10–16px, 14 by default, `--ui-font-size`) and the code size (12–14px, 12 by default, `--code-font-size`). Changing them scales every surface together, so never write a size in pixels or rem.
 
 | Role                                                                                        | Size                           | Weight                           |
 | ------------------------------------------------------------------------------------------- | ------------------------------ | -------------------------------- |

@@ -66,6 +66,21 @@ test('a saved value from another version keeps the fields it can read and defaul
   assert.deepEqual(source.read().draft, source.read().committed)
 })
 
+test('a saved interface size is read down to 10 px', async () => {
+  for (const [stored, shown] of [
+    [10, 10],
+    [9, 14]
+  ]) {
+    const source = appearanceSource(
+      async (command) => receipt(command),
+      async () => snapshot(1, { uiFontSize: stored }),
+      commandId
+    )
+    await source.load()
+    assert.equal(source.read().committed.uiFontSize, shown)
+  }
+})
+
 test('legacy translucency values and pre-D-59 switches migrate to the offered levels', async () => {
   const load = async (/** @type {Record<string, unknown>} */ value) => {
     const source = appearanceSource(

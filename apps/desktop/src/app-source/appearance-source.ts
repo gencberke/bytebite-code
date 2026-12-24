@@ -29,7 +29,7 @@ export const defaultAppearance: AppearancePreferences = {
 }
 
 /** Interface and code type sizes in pixels, as `UI_FONT_SIZES` and `CODE_FONT_SIZES` in the contracts. */
-export const uiFontSizes = [13, 14, 15, 16] as const
+export const uiFontSizes = [10, 11, 12, 13, 14, 15, 16] as const
 export const codeFontSizes = [12, 13, 14] as const
 
 const choices = {

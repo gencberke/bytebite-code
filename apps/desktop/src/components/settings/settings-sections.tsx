@@ -107,7 +107,7 @@ export function AppearanceSettings({
         <ChoiceRow
           label="Interface size"
           value={String(value.uiFontSize)}
-          options={{ 13: '13 px', 14: '14 px', 15: '15 px', 16: '16 px' }}
+          options={{ 10: '10 px', 11: '11 px', 12: '12 px', 13: '13 px', 14: '14 px', 15: '15 px', 16: '16 px' }}
           onChange={(size) => onChange({ ...value, uiFontSize: Number(size) })}
         />
         <ChoiceRow
