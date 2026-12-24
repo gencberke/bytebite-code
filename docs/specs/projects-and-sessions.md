@@ -267,8 +267,16 @@ order.
 
 In the New session model picker, save the selected provider instance and model as the
 Project default, replace it or clear it. Resolve by Project id, including
-after a rename. Without a default, use ordinary model memory. Never change
-an existing Session’s provider. Effort stays under provider model memory.
+after a rename. Never change an existing Session’s provider. Effort stays under
+provider model memory.
+
+Without a default, a new draft starts with the provider instance and model of the
+Project's latest Turn ([#6](https://github.com/gencberke/bytebite-code/issues/6)).
+It is read from the Project's active Sessions and not stored; Sessions an agent
+started and compactions do not count. Use ordinary model memory when the Project
+has no such Session, or when its provider was removed or cannot start work, or no
+longer offers the model. Returning to an empty draft keeps a model picked there
+until the Project's last used model changes.
 
 Plain Tab inserts four spaces at the caret. A completion menu takes priority.
 Shift+Tab goes back. In an idle composer Escape then Tab moves forward.
