@@ -156,8 +156,9 @@ needs the user or is at work: a Request, a working Turn, background tasks, a pau
 error, or an unread failure. Pinned Sessions are not limited. How many a group shows is view state
 and is not stored.
 
-A Project group or Recents is collapsed or expanded by clicking its header; that is view state and is
-not stored. Selecting or renaming a Session in a collapsed one expands it.
+A Project group or Recents is collapsed or expanded by clicking its header. The device remembers the
+collapsed ones, so they stay collapsed after relaunch and when a hidden sidebar shows again. Selecting
+or renaming a Session in a collapsed one expands it.
 Ordering, membership and Project colors are derived when the list data changes.
 Elapsed-time labels refresh independently, and folded groups defer their Session rows.
 Draft edits reuse the current list of Session identities. The tab strip resolves
