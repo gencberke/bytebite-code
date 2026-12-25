@@ -64,7 +64,8 @@ A paragraph in a settled reply that contains only a link to a workspace `.mp3`,
 `.wav` or `.m4a` file shows a player: Play or Pause, a position slider, the
 time and the volume. The card shows no file name; the link's words stay for Find
 and screen readers. Every player shares one volume, kept for the next start, and
-the speaker mutes it. Links inside a sentence or a list,
+the speaker mutes it. The volume slider opens beside the speaker on hover or
+keyboard focus and stays open on touch devices. Links inside a sentence or a list,
 and files outside the workspace, are unchanged or fail on the card.
 
 Nothing is read before the first Play, so the length appears then. The host
