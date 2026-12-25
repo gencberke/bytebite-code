@@ -16,6 +16,7 @@ link for who is working, what is next and what waits for acceptance.
 
 | Plan | Purpose |
 | --- | --- |
+| [Resource stability](resource-stability.md) | Compare repeated sidebar and split-pane use before changing scheduling or cache limits ([GEN-395](https://linear.app/gencberke/issue/GEN-395)). |
 | [Remote access](remote-access.md) | Draft delivery and acceptance plan for all thirteen first-release capabilities ([GEN-380](https://linear.app/gencberke/issue/GEN-380)). |
 | [Documentation and project workflows](documentation.md) | Give owners, agents, contributors and users a short route from feedback to a supported release ([GEN-379](https://linear.app/gencberke/issue/GEN-379)). |
 | [Multi-Session workspace](multi-session.md) | Sidebar previews, Session references and up to two conversation panes ([GEN-367](https://linear.app/gencberke/issue/GEN-367)). |
