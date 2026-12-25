@@ -10,7 +10,7 @@ export type MotionSetting = 'system' | 'full' | 'reduced'
 export type PaletteSetting = 'neutral' | 'warm' | 'cool' | 'midnight' | 'forest' | 'graphite'
 export type ContrastSetting = 'standard' | 'high'
 export type FontSetting = 'system' | 'geist'
-export type TranslucencySetting = 'off' | 'low' | 'medium' | 'high' | 'max'
+export type TranslucencySetting = 'off' | 'low' | 'mediumLow' | 'medium' | 'high' | 'max'
 export type AppearanceSettingsValue = {
   theme: ThemeSetting
   palette: PaletteSetting
@@ -123,7 +123,7 @@ export function AppearanceSettings({
           label="Transparency"
           description="Show the desktop through the window. Conversations stay more opaque for readability."
           value={value.translucency}
-          options={{ off: 'Off', low: '20%', medium: '40%', high: '60%', max: '80%' }}
+          options={{ off: 'Off', low: '20%', mediumLow: '30%', medium: '40%', high: '60%', max: '80%' }}
           onChange={(translucency) => onChange({ ...value, translucency })}
         />
       </SettingsGroup>

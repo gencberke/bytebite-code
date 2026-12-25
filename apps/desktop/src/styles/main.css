@@ -499,14 +499,14 @@
 
 /*
  * How opaque the translucent surfaces stay over the system's sidebar window material (D-66).
- * The four levels name how much of the desktop shows through the chrome: Low 20%, Medium 40%
- * (also the default for translucent fixtures), High 60% and Max 80%. The conversation stays more
- * opaque than the chrome so reading text keeps its contrast: 88%, 75%, 60% and 45%.
+ * The five levels name how much of the desktop shows through the chrome: Low 20%, Medium low 30%,
+ * Medium 40% (also the default for translucent fixtures), High 60% and Max 80%. The conversation
+ * stays more opaque than the chrome so reading text keeps its contrast: 88%, 82%, 75%, 60% and 45%.
  *
  * The conversation panel sits on the chrome's tint (AppShell and SettingsPage paint the chrome
  * on their root), so its own layer is thinner than the opacity it should reach. A panel layer at
  * alpha c over a chrome tint at alpha s lets (1 - c)(1 - s) of the desktop through, so
- * c = 1 - (1 - conversation) / (1 - s): 40%, 37.5%, 33.3% and 31.25%.
+ * c = 1 - (1 - conversation) / (1 - s): 40%, 40%, 37.5%, 33.3% and 31.25%.
  */
 :root,
 :root[data-window-material='medium'] {
@@ -518,6 +518,11 @@
   --translucent-sidebar: 80%;
   --translucent-conversation: 40%;
   --translucent-composer: 84%;
+}
+:root[data-window-material='mediumLow'] {
+  --translucent-sidebar: 70%;
+  --translucent-conversation: 40%;
+  --translucent-composer: 75%;
 }
 :root[data-window-material='high'] {
   --translucent-sidebar: 40%;

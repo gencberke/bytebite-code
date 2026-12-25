@@ -48,7 +48,7 @@ test('the font and type sizes reach the root, where every text size derives from
 
 test('transparency levels reach data-window-material on the root and clear when off', () => {
   const element = root()
-  for (const level of /** @type {const} */ (['low', 'medium', 'high', 'max'])) {
+  for (const level of /** @type {const} */ (['low', 'mediumLow', 'medium', 'high', 'max'])) {
     applyAppearance(element, { ...defaultAppearance, translucency: level }, false)
     assert.equal(element.dataset.windowMaterial, level)
   }
