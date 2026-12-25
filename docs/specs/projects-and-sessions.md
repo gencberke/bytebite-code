@@ -283,10 +283,14 @@ until the Project's last used model changes.
 Plain Tab inserts four spaces at the caret or indents the selected lines, keeping
 the selection direction. A highlighted completion takes priority. Modified Tab
 and arrow keys keep their platform navigation and selection behavior, including
-Shift+Tab to go back. In an idle composer Escape then Tab moves forward.
+Shift+Tab to go back. Escape then Tab moves forward.
 Text drops in the draft stay native, while dropped files use attachment intake.
 Indentation, command and file completion use the editor's undo history where
 available. Completing an unchanged token still places the caret after its space.
+Two Escape presses within two seconds stop the working Turn; a held key counts
+once. Another key, leaving the message box, another Turn or Session, or the
+Turn's end starts over. Closing a menu, Find or a queue edit does not count.
+The Stop button acts at once (GEN-378).
 After Stop settles as interrupted, **Edit stopped message** restores the
 complete opening text and [copies of its files](message-attachments.md#ownership)
 while the draft has no text or files; Up does the same after any Turn when

@@ -93,6 +93,8 @@ type ComposerProps = {
   draftAction?: ReactNode
   onSend: (mode: SendMode) => void
   onStop: () => void
+  /** The Turn that Stop ends. A first Escape press never counts toward stopping another one. */
+  stopTarget?: string
   /**
    * A queued message is loaded into the box: a line names it with Cancel, Enter saves (`sendMode`
    * `save`) and Escape cancels. `id` names the message; a new one takes focus.
@@ -101,6 +103,9 @@ type ComposerProps = {
   autoFocus?: boolean
   className?: string
 }
+
+/** How long a first Escape waits for the second one that stops the Turn (GEN-378). */
+const stopConfirmMs = 2000
 
 function messageHint(turn: ComposerTurnState, mode: SendMode) {
   if (mode === 'save') return 'Edit the queued message'
@@ -112,7 +117,7 @@ function messageHint(turn: ComposerTurnState, mode: SendMode) {
 
 /**
  * The message bar: the draft across its top, and a foot row with Attach, the controls and Send.
- * Enter sends, Shift+Enter breaks the line, Mod+Enter sends the alternate way, Esc stops.
+ * Enter sends, Shift+Enter breaks the line, Mod+Enter sends the alternate way, Esc twice stops.
  */
 export function Composer({
   draft: message,
@@ -154,6 +159,7 @@ export function Composer({
   draftAction,
   onSend,
   onStop,
+  stopTarget,
   editing,
   autoFocus,
   className
@@ -198,8 +204,22 @@ export function Composer({
   const [heldReason, setHeldReason] = useState<string>()
   if (heldReason !== undefined && heldReason !== primaryReason && heldReason !== alternateReason)
     setHeldReason(undefined)
+  // The first Escape arms Stop for this Turn; time, another key, leaving the box or the Turn's end disarm it.
+  const [armedStop, setArmedStop] = useState<{ target?: string }>()
+  if (armedStop && (turn !== 'working' || editing || armedStop.target !== stopTarget)) setArmedStop(undefined)
+  useEffect(() => {
+    if (!armedStop) return
+    const timer = setTimeout(() => setArmedStop(undefined), stopConfirmMs)
+    return () => clearTimeout(timer)
+  }, [armedStop])
   // A read-only box says why in place of its placeholder; a draft kept in it hides that, so the reason shows here.
-  const shownReason = hasDraft ? (readOnly ? disabledReason : heldReason) : undefined
+  const shownReason = armedStop
+    ? 'Press Esc again to stop'
+    : hasDraft
+      ? readOnly
+        ? disabledReason
+        : heldReason
+      : undefined
 
   // The `/` menu is open while the caret ends a `/query` that starts the draft or follows
   // whitespace, until Esc dismisses it for that `/query`: typing on keeps it closed, while a new
@@ -340,6 +360,7 @@ export function Composer({
     if (event.nativeEvent.isComposing) return
     const leave = tabMovesFocus.current
     tabMovesFocus.current = false
+    if (armedStop && event.key !== 'Escape') setArmedStop(undefined)
     if (event.key === 'Tab' && (leave || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey)) return
     // Closing an editor can transfer focus while Enter is still down.
     if (event.key === 'Enter' && event.repeat && !event.shiftKey) {
@@ -434,7 +455,7 @@ export function Composer({
       return
     }
 
-    if (event.key === 'Escape' && !editing && turn !== 'working') tabMovesFocus.current = true
+    if (event.key === 'Escape' && !editing) tabMovesFocus.current = true
     if (event.key === 'Escape' && editing) {
       event.preventDefault()
       editing.onCancel()
@@ -443,7 +464,10 @@ export function Composer({
 
     if (event.key === 'Escape' && turn === 'working') {
       event.preventDefault()
-      onStop()
+      // Holding the key repeats it; only a second press confirms.
+      if (event.repeat) return
+      setArmedStop(armedStop ? undefined : { target: stopTarget })
+      if (armedStop) onStop()
     }
   }
 
@@ -546,6 +570,7 @@ export function Composer({
         aria-description="Tab indents. Press Escape then Tab to move focus forward."
         onBlur={() => {
           tabMovesFocus.current = false
+          setArmedStop(undefined)
         }}
         // A prompt is not prose: macOS autocorrect would rewrite code, paths and other languages.
         spellCheck={false}

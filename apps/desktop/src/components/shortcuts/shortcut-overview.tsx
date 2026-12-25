@@ -53,8 +53,8 @@ export function ShortcutOverview({
                   <div key={row.title} className="flex min-h-control-md items-center justify-between gap-4 text-row">
                     <dt className="min-w-0">{row.title}</dt>
                     <dd className="flex shrink-0 items-center gap-0.5">
-                      {row.keys.map((key) => (
-                        <Kbd key={key}>{key}</Kbd>
+                      {row.keys.map((key, index) => (
+                        <Kbd key={index}>{key}</Kbd>
                       ))}
                     </dd>
                   </div>

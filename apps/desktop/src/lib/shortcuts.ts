@@ -29,6 +29,8 @@ type Chord = {
   glyph: string
   mod?: boolean
   shift?: boolean
+  /** Presses in a row it takes; the composer counts them. One unless set. */
+  presses?: number
   /** A text field holding text keeps the key for its caret, as ⌘↑ and ⌘↓ move it to the text's start and end. */
   yieldsToText?: boolean
 }
@@ -55,12 +57,13 @@ export const shortcuts: Record<ShortcutId, { title: string; chord: Chord }> = {
   'navigate-forward': { title: 'Forward', chord: { key: ']', glyph: ']', mod: true } },
   'projects-view': { title: 'Projects view', chord: { key: '1', glyph: '1', mod: true } },
   'activity-view': { title: 'Activity view', chord: { key: '2', glyph: '2', mod: true } },
-  'stop-turn': { title: 'Stop the running turn', chord: { key: 'Escape', glyph: 'Esc' } }
+  'stop-turn': { title: 'Stop the running turn', chord: { key: 'Escape', glyph: 'Esc', presses: 2 } }
 }
 
 /** "⇧⌘P" on macOS, "Ctrl+Shift+P" elsewhere. */
 export function shortcutLabel(id: ShortcutId): string {
-  const { key, glyph, mod, shift } = shortcuts[id].chord
+  const { key, glyph, mod, shift, presses } = shortcuts[id].chord
+  if (presses) return Array(presses).fill(glyph).join(' ')
   if (isMacPlatform) return `${shift ? '⇧' : ''}${mod ? '⌘' : ''}${glyph}`
   const name = key === 'ArrowUp' ? 'Up' : key === 'ArrowDown' ? 'Down' : glyph
   return [mod && 'Ctrl', shift && 'Shift', name].filter(Boolean).join('+')
@@ -71,7 +74,8 @@ export function shortcutKeys(id: ShortcutId): string[] {
   return chordKeys(shortcuts[id].chord)
 }
 
-function chordKeys({ key, glyph, mod, shift }: Chord): string[] {
+function chordKeys({ key, glyph, mod, shift, presses }: Chord): string[] {
+  if (presses) return Array<string>(presses).fill(glyph)
   if (isMacPlatform) return [shift && '⇧', mod && '⌘', glyph].filter((part): part is string => Boolean(part))
   const name = key === 'ArrowUp' ? 'Up' : key === 'ArrowDown' ? 'Down' : glyph
   return [mod && 'Ctrl', shift && 'Shift', name].filter((part): part is string => Boolean(part))

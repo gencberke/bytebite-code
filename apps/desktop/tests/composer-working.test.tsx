@@ -163,6 +163,58 @@ test('the working composer keeps Stop in the send slot and submits drafts by key
       await enter()
       assert.deepEqual(events, ['queue', 'steer', 'queue', 'stop', 'queue'])
 
+      // GEN-378: one Escape only arms Stop and says so; a second, distinct press stops the same Turn once.
+      events.length = 0
+      const escape = (init: KeyboardEventInit = {}, key = 'Escape') =>
+        React.act(async () => {
+          container
+            .querySelector('textarea')!
+            .dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }))
+        })
+      const hint = 'Press Esc again to stop'
+      await render({ stopTarget: 'turn-1' })
+      await escape()
+      assert.deepEqual(events, [])
+      assert.equal(reason()?.textContent, hint)
+      await escape({ repeat: true })
+      assert.deepEqual(events, [], 'holding the key does not confirm')
+      await escape()
+      assert.deepEqual(events, ['stop'])
+      assert.equal(reason()?.textContent, '')
+      await escape()
+      assert.deepEqual(events, ['stop'], 'the next press arms again')
+      await render({ stopTarget: 'turn-2' })
+      assert.equal(reason()?.textContent, '', 'another Turn starts unarmed')
+      await escape()
+      await escape({}, 'a')
+      await escape()
+      assert.deepEqual(events, ['stop'], 'another key between the presses disarms')
+      await React.act(async () => {
+        const field = container.querySelector('textarea')!
+        field.focus()
+        field.blur()
+      })
+      await escape()
+      assert.deepEqual(events, ['stop'], 'leaving the box disarms')
+      await React.act(async () => new Promise((resolve) => setTimeout(resolve, 2100)))
+      assert.equal(reason()?.textContent, '', 'the first press expires')
+      await escape()
+      assert.deepEqual(events, ['stop'])
+      const cancelled: string[] = []
+      await render({
+        stopTarget: 'turn-2',
+        sendMode: 'save',
+        editing: { id: 'q', onCancel: () => cancelled.push('q') }
+      })
+      assert.equal(reason()?.textContent, '')
+      await escape()
+      assert.deepEqual([cancelled, events], [['q'], ['stop']], 'Escape leaves a queue edit without arming Stop')
+      await render({ stopTarget: 'turn-2' })
+      await escape()
+      assert.deepEqual(events, ['stop'])
+      await React.act(async () => stop()?.click())
+      assert.deepEqual(events, ['stop', 'stop'], 'the Stop button stays immediate')
+
       // GEN-285: an idle Session that cannot send says why on Enter too, beside the draft.
       await render({
         turn: 'idle',
@@ -173,7 +225,7 @@ test('the working composer keeps Stop in the send slot and submits drafts by key
       assert.equal(reason()?.textContent, '')
       await enter()
       assert.equal(reason()?.textContent, 'Choose a folder first.')
-      assert.deepEqual(events, ['queue', 'steer', 'queue', 'stop', 'queue'], 'nothing was sent')
+      assert.deepEqual(events, ['stop', 'stop'], 'nothing was sent')
       // A short wait shows its progress in the send slot instead.
       await render({
         turn: 'idle',

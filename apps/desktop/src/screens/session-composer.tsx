@@ -412,6 +412,7 @@ export function ComposerPane({
           })
       }}
       onStop={() => void stop()}
+      stopTarget={turn?.id}
       autoFocus={autoFocus}
     />
   )
