@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import {
   cargoWorkspaceVersion,
@@ -95,4 +96,13 @@ test('versions, the installer name and SHA256SUMS', () => {
   assert.equal(installerName('ByteBite Code', '0.2.20'), 'ByteBite Code_0.2.20_x64-setup.exe')
   assert.equal(installerName('ByteBite Code', '0.2.21-beta.3'), 'ByteBite Code_0.2.21-beta.3_x64-setup.exe')
   assert.equal(sha256Sums([{ sha256: 'ab', name: 'a b.exe' }]), 'ab  a b.exe\n')
+})
+
+test('the Windows window keeps what the shared one sets, except the macOS title bar', () => {
+  const mainWindow = (file) =>
+    JSON.parse(readFileSync(new URL(`../../apps/desktop/src-tauri/${file}`, import.meta.url), 'utf8')).app.windows[0]
+  const shared = mainWindow('tauri.conf.json')
+  for (const macOnly of ['titleBarStyle', 'hiddenTitle', 'trafficLightPosition']) delete shared[macOnly]
+  // Tauri replaces the shared `windows` array with the platform's; it does not merge the two.
+  assert.partialDeepStrictEqual(mainWindow('tauri.windows.conf.json'), shared)
 })

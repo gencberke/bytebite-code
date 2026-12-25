@@ -40,6 +40,8 @@ const toolingTests = new Map([
   ['scripts/measure-matrix-lib.mjs', ['measure-matrix']],
   ['scripts/test-suite-lib.mjs', ['test-suite']],
   ['scripts/windows-package-contract.mjs', ['windows-package']],
+  ['apps/desktop/src-tauri/tauri.conf.json', ['windows-package']],
+  ['apps/desktop/src-tauri/tauri.windows.conf.json', ['windows-package']],
   ['tests/domain-manifest.mjs', ['test-suite']],
   ['tests/native/fixture-pair.mjs', ['native-fixture-pair']]
 ])
