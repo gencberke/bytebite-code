@@ -74,8 +74,8 @@ pub enum InterfaceFont {
     Geist,
 }
 
-/// What moves behind New session (D-98).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+/// What moves behind New session (D-98): one of the app's scenes, or a file of the user's own.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum NewSessionScene {
     #[default]
@@ -84,6 +84,26 @@ pub enum NewSessionScene {
     KoiPond,
     Meadow,
     Migration,
+    /// A file name in the scenes folder. The ocean stands in while the file is missing or wrong.
+    Custom(String),
+}
+
+/// One file in the user's scenes folder, as text the renderer checks.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomSceneFile {
+    pub file: String,
+    pub text: String,
+    /// Why the file could not be read.
+    pub error: Option<String>,
+}
+
+/// The user's scenes folder and its files.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomScenes {
+    pub folder: String,
+    pub files: Vec<CustomSceneFile>,
 }
 
 /// The interface type size in pixels: every text size derives from it (D-59).
@@ -95,7 +115,7 @@ const DEFAULT_CODE_FONT_SIZE: u8 = 12;
 
 /// The owner's appearance choices. Missing or unknown fields fall back to their defaults, so a
 /// value saved by another version never blocks startup.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppearancePreferences {
     pub mode: AppearanceMode,
@@ -240,6 +260,11 @@ mod tests {
             AppearancePreferences::from_setting(&json!({"newSessionScene": "volcano"}))
                 .new_session_scene,
             NewSessionScene::Ocean
+        );
+        let custom = json!({"newSessionScene": {"custom": "dragon.json"}});
+        assert_eq!(
+            AppearancePreferences::from_setting(&custom).new_session_scene,
+            NewSessionScene::Custom("dragon.json".into())
         );
         assert_eq!(
             AppearancePreferences::from_setting(&json!("dark")),

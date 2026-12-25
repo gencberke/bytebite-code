@@ -19,7 +19,8 @@ export type SceneFrame = {
 }
 
 type SceneBackdropProps = {
-  scene?: SceneId
+  /** One of the app's scenes, or one read from the user's file. */
+  scene?: SceneId | Scene
   /** Whether the scene moves. A still scene is drawn once and again only when it must be. */
   moving?: boolean
   /**
@@ -388,13 +389,24 @@ function startScene(
  * is set up once for its canvas; a change of props updates it in place. Where WebGL 2 is missing,
  * or the system takes its context and cannot give it back, `fallback` shows instead.
  */
-export function SceneBackdrop({ scene = 'ocean', ...props }: SceneBackdropProps) {
+export function SceneBackdrop({ scene: chosen = 'ocean', ...props }: SceneBackdropProps) {
+  const scene = typeof chosen === 'string' ? sceneOf(chosen) : chosen
   // Another scene is another canvas, with a program of its own.
-  return <SceneCanvas key={scene} scene={scene} {...props} />
+  return <SceneCanvas key={keyOf(scene)} {...props} scene={scene} />
+}
+
+const keys = new WeakMap<Scene, number>()
+let lastKey = 0
+
+/** A key that stays with the scene for as long as it is the same object. */
+function keyOf(scene: Scene) {
+  const key = keys.get(scene) ?? ++lastKey
+  keys.set(scene, key)
+  return key
 }
 
 function SceneCanvas({
-  scene: id,
+  scene,
   moving = false,
   framesPerSecond = 8,
   always = false,
@@ -404,12 +416,11 @@ function SceneCanvas({
   fallback,
   onFallbackChange,
   className
-}: SceneBackdropProps & { scene: SceneId }) {
+}: SceneBackdropProps & { scene: Scene }) {
   const viewRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const onFrameRef = useRef(onFrame)
   onFrameRef.current = onFrame
-  const scene = sceneOf(id)
   const [visit] = useState(() => Math.floor(Math.random() * scene.moments.length))
   const start = scene.moments[(moment ?? visit) % scene.moments.length] ?? 0
   // A page without WebGL 2 or resize observation shows the fallback from the start.

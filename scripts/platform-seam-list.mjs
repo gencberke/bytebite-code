@@ -104,7 +104,7 @@ export const SEAMS = [
     files: [
       'apps/desktop/src-tauri/src/editor.rs',
       'apps/desktop/src-tauri/src/external_link.rs',
-      'apps/desktop/src-tauri/src/provider_logs.rs'
+      'apps/desktop/src-tauri/src/folder_window.rs'
     ]
   },
   {

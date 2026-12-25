@@ -69,6 +69,10 @@ export function appearanceFromSetting(value: unknown): AppearancePreferences {
     const field = stored[key]
     if ((choices[key] as readonly unknown[]).includes(field)) Object.assign(result, { [key]: field })
   }
+  // A scene of the user's own is saved by its file name.
+  const scene = stored.newSessionScene
+  if (scene && typeof scene === 'object' && 'custom' in scene && typeof scene.custom === 'string')
+    result.newSessionScene = { custom: scene.custom }
   if (!choices.translucency.includes(stored.translucency as never)) {
     // D-59 saved `translucent` or `liquidGlass`; both become `medium` (40%), the level closest to them.
     if (['translucent', 'liquidGlass'].includes(stored.translucency as string)) {

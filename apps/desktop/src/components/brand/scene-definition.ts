@@ -48,6 +48,8 @@ export const sceneFields = ['water', 'stars', 'ripples', 'grass', 'wind'] as con
 export type SceneField = (typeof sceneFields)[number]
 
 export type Scene = {
+  /** What Appearance calls a scene of the user's own; the app's scenes are named there. */
+  name?: string
   field: SceneField
   shapes: ScenePart[][]
   /** From the furthest to the nearest: a later figure passes over an earlier one. */
@@ -56,8 +58,11 @@ export type Scene = {
   moments: number[]
 }
 
-/** What one frame may cost: every figure is tested in every character cell. */
-const MOST = { shapes: 8, parts: 40, points: 240, cast: 24, moments: 8 }
+/**
+ * What a scene may cost: every figure is tested in every character cell of a frame, and every point
+ * of an `outline`, all shapes together, in every pixel its piece covers when the scene is first drawn.
+ */
+export const MOST = { shapes: 8, parts: 40, points: 240, outline: 6000, cast: 24, moments: 8 }
 
 /** How many points a smooth outline gets between two of its own. */
 const SMOOTHNESS = 8
@@ -205,11 +210,18 @@ export function readScene(raw: unknown): Scene {
   const scene = values(raw, 'scene')
   const shapes = values(scene.shapes, 'shapes')
   const names = list(Object.keys(shapes), 'shapes', 1, MOST.shapes) as string[]
+  const { name } = scene
+  if (name !== undefined && (typeof name !== 'string' || !name.trim() || name.length > 40))
+    fail('name', 'must be 1 to 40 characters')
+  const drawn = names.map((shape) =>
+    list(shapes[shape], `shapes.${shape}`, 1, MOST.parts).flatMap((part, i) => readPart(part, `shapes.${shape}[${i}]`))
+  )
+  const outline = drawn.flat().reduce((sum, part) => sum + (part.kind === 'ellipse' ? 1 : part.points.length), 0)
+  if (outline > MOST.outline) fail('shapes', `have ${outline} outline points; the most is ${MOST.outline}`)
   return {
+    name: name as string | undefined,
     field: choice(scene.field, 'field', sceneFields),
-    shapes: names.map((name) =>
-      list(shapes[name], `shapes.${name}`, 1, MOST.parts).flatMap((part, i) => readPart(part, `shapes.${name}[${i}]`))
-    ),
+    shapes: drawn,
     cast: list(scene.cast, 'cast', 1, MOST.cast).map((entry, i): SceneFigure => {
       const at = `cast[${i}]`
       const figure = values(entry, at)
@@ -228,4 +240,15 @@ export function readScene(raw: unknown): Scene {
     }),
     moments: list(scene.moments, 'moments', 1, MOST.moments).map((time, i) => number(time, `moments[${i}]`, 0, 10_000))
   }
+}
+
+/** Reads a scene file's text, or throws an error that names the first thing wrong in it. */
+export function readSceneFile(text: string): Scene {
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch (error) {
+    throw new Error(`is not valid JSON (${error instanceof Error ? error.message : 'unreadable'})`, { cause: error })
+  }
+  return readScene(raw)
 }

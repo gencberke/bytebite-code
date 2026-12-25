@@ -9,6 +9,7 @@ import type { ProviderSource } from './provider-source'
 import type { WorkspaceChangesSource } from './workspace-changes-source'
 import type { SettingsSource } from './settings-source'
 import type { AppearanceSource } from './appearance-source'
+import type { CustomScenesSource } from './custom-scenes-source'
 import type { SidePanelSource } from './side-panel-source'
 import type { SidebarPreferencesSource } from './sidebar-preferences-source'
 import type { DiagnosticsSource } from './diagnostics-source'
@@ -90,6 +91,7 @@ export interface SessionSource {
   readonly workspaceChanges?: WorkspaceChangesSource
   readonly settings?: SettingsSource
   readonly appearance?: AppearanceSource
+  readonly customScenes?: CustomScenesSource
   readonly sidePanels?: SidePanelSource
   readonly sidebarPreferences?: SidebarPreferencesSource
   readonly sessionArchive?: SessionArchiveSource

@@ -1,7 +1,11 @@
 import type { SceneId } from '@/components/brand/scenes'
 import type { TimelineDetail } from '@/components/session-timeline/timeline-detail'
+import { ClipboardWriter } from '@/components/session-timeline/copy-button'
+import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { shortcutLabel } from '@/lib/shortcuts'
+import { useContext, useEffect, useState } from 'react'
+import { RowError } from './provider-parts'
 import { ChoiceRow, SettingsGroup, SettingsRow } from './settings-rows'
 
 export type SidebarViewSetting = 'projects' | 'activity'
@@ -12,6 +16,27 @@ export type PaletteSetting = 'neutral' | 'warm' | 'cool' | 'midnight' | 'forest'
 export type ContrastSetting = 'standard' | 'high'
 export type FontSetting = 'system' | 'geist'
 export type TranslucencySetting = 'off' | 'min' | 'low' | 'mediumLow' | 'medium' | 'high' | 'max'
+/** One of the app's scenes, or `file:` and the name of a file of the user's own. */
+export type SceneSetting = SceneId | `file:${string}`
+export const isOwnScene = (scene: SceneSetting): scene is `file:${string}` => scene.startsWith('file:')
+
+/** The scenes in the user's folder, what is wrong with the files that have none, and how to add one. */
+export type OwnScenesView = {
+  scenes: { file: string; name: string }[]
+  problems: string[]
+  /** What the user gives their agent. */
+  prompt: string
+  onOpenFolder: () => Promise<void>
+}
+
+const appScenes: Record<SceneId, string> = {
+  ocean: 'Ocean',
+  orbit: 'Orbit',
+  koiPond: 'Koi pond',
+  meadow: 'Meadow',
+  migration: 'Migration'
+}
+
 export type AppearanceSettingsValue = {
   theme: ThemeSetting
   palette: PaletteSetting
@@ -19,7 +44,7 @@ export type AppearanceSettingsValue = {
   /** System follows the system's reduced-motion setting (GEN-47). */
   motion: MotionSetting
   /** What moves behind New session (D-98). */
-  scene: SceneId
+  scene: SceneSetting
   /** One choice for the whole window: the desktop shows through every surface (D-59). */
   providerColors: boolean
   translucency: TranslucencySetting
@@ -49,11 +74,78 @@ export function SidebarSettingsGroup({
   )
 }
 
+/** The app's scenes, then the user's by name. A chosen file that is gone keeps its place in the list. */
+function sceneOptions(value: SceneSetting, own: OwnScenesView | undefined) {
+  const options: Record<string, string> = { ...appScenes }
+  for (const { file, name } of own?.scenes ?? []) options[`file:${file}`] = name
+  if (!(value in options)) options[value] = `${value.slice('file:'.length)} (unavailable)`
+  return options as Record<SceneSetting, string>
+}
+
+/** How the user adds a scene: the prompt for their agent, the folder it writes to and what went wrong. */
+function OwnScenes({ prompt, problems, onOpenFolder }: OwnScenesView) {
+  const writeText = useContext(ClipboardWriter)
+  const [copied, setCopied] = useState(false)
+  const [failure, setFailure] = useState<string>()
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(false), 2000)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+  const attempt = async (work: () => Promise<void>, otherwise: string) => {
+    setFailure(undefined)
+    try {
+      await work()
+      return true
+    } catch (error) {
+      setFailure(typeof error === 'string' ? error : otherwise)
+      return false
+    }
+  }
+  const shown = failure ? [failure, ...problems] : problems
+  return (
+    <SettingsRow
+      label="Create your own scene"
+      description={
+        <div className="flex flex-col gap-1.5">
+          Copy the prompt and give it to any coding agent. The scene it draws joins the list above.
+          {shown.map((problem) => (
+            <RowError key={problem}>{problem}</RowError>
+          ))}
+        </div>
+      }
+    >
+      <div className="ml-auto flex gap-1">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="font-normal"
+          onClick={() => void attempt(onOpenFolder, 'The scenes folder could not be opened.')}
+        >
+          Open folder
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() =>
+            void attempt(() => writeText(prompt), 'The prompt could not be copied.').then((done) => setCopied(done))
+          }
+        >
+          {copied ? 'Copied' : 'Copy prompt'}
+        </Button>
+      </div>
+    </SettingsRow>
+  )
+}
+
 export function AppearanceSettings({
   value,
+  ownScenes,
   onValueChange: onChange
 }: {
   value: AppearanceSettingsValue
+  /** Absent where the app has no scenes folder. */
+  ownScenes?: OwnScenesView
   onValueChange: (value: AppearanceSettingsValue) => void
 }) {
   return (
@@ -103,9 +195,10 @@ export function AppearanceSettings({
           label="New session scene"
           description="The animated drawing behind the New session page."
           value={value.scene}
-          options={{ ocean: 'Ocean', orbit: 'Orbit', koiPond: 'Koi pond', meadow: 'Meadow', migration: 'Migration' }}
+          options={sceneOptions(value.scene, ownScenes)}
           onChange={(scene) => onChange({ ...value, scene })}
         />
+        {ownScenes ? <OwnScenes {...ownScenes} /> : null}
       </SettingsGroup>
       <SettingsGroup title="Text">
         <ChoiceRow

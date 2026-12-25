@@ -2147,6 +2147,8 @@ pub fn typescript() -> String {
         Translucency::decl(&config),
         MotionPreference::decl(&config),
         NewSessionScene::decl(&config),
+        CustomSceneFile::decl(&config),
+        CustomScenes::decl(&config),
         InterfaceFont::decl(&config),
         AppearancePreferences::decl(&config),
         ReasoningDetail::decl(&config),

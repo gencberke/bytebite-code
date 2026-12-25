@@ -50,8 +50,10 @@ mod attachment_commands;
 mod background_worker;
 #[cfg(windows)]
 mod clipboard;
+mod custom_scenes;
 mod editor;
 mod external_link;
+mod folder_window;
 mod keep_awake;
 #[cfg(feature = "measure")]
 mod measurement;
@@ -714,6 +716,9 @@ fn main() {
             if let Ok(folder) = &directory {
                 app.manage(window_appearance::FrameStore::new(folder));
             }
+            app.manage(custom_scenes::SceneFolder(
+                directory.as_ref().ok().map(|data| data.join("scenes")),
+            ));
             let engine = match directory {
                 Ok(directory) => Engine::open_with_managed_workspaces_and_errors(
                     workspace.clone(),
@@ -808,6 +813,8 @@ fn main() {
             read_archived_sessions,
             read_local_error_log,
             provider_logs::open_provider_logs,
+            custom_scenes::read_custom_scenes,
+            custom_scenes::open_scenes_folder,
             dashboard_request,
             cancel_dashboard_request,
             read_usage_history,

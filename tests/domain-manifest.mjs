@@ -143,6 +143,7 @@ export const DOMAINS = [
       'apps/desktop/tests/session-working-after-write-failure.test.tsx',
       'apps/desktop/tests/new-session-launch.test.tsx',
       'apps/desktop/tests/scene-backdrop-stage.test.tsx',
+      'apps/desktop/tests/custom-scenes.test.tsx',
       'apps/desktop/tests/scene-files.test.tsx',
       'apps/desktop/tests/restart-countdown.test.tsx',
       'apps/desktop/tests/limit-recovery.test.tsx',

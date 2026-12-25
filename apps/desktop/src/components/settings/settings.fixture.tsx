@@ -15,6 +15,16 @@ export const appearance = defineFixture({
   )
 })
 
+/** A file in the user's scenes folder that the app cannot draw. */
+export const sceneProblem = defineFixture({
+  width: 1100,
+  render: () => (
+    <WindowFrame>
+      <SettingsDemo pageId="appearance" sceneProblem />
+    </WindowFrame>
+  )
+})
+
 export const sessionView = defineFixture({
   width: 1100,
   render: () => (

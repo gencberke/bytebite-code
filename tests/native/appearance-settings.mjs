@@ -1,6 +1,6 @@
 import { chooseSetting } from './steps/settings-steps.mjs'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { until } from './codex-app.mjs'
 
@@ -171,7 +171,36 @@ export async function appearanceSettings(app) {
     await browser.saveScreenshot(join(app.output, `app-scene-${scene.toLowerCase().replace(' ', '-')}.png`))
     await openAppearance()
   }
+
+  // A file put in the scenes folder joins the list, a wrong one is explained, and the choice
+  // survives a restart. With its file gone, the ocean draws and the choice keeps its place.
+  const folder = join(app.dataDir, 'scenes')
+  const orbit = new URL('../../apps/desktop/src/components/brand/scenes/orbit.json', import.meta.url)
+  const own = { ...JSON.parse(await readFile(orbit, 'utf8')), name: 'Night Shift' }
   await closeSettings()
+  await mkdir(folder, { recursive: true })
+  await writeFile(join(folder, 'night-shift.json'), JSON.stringify(own))
+  await writeFile(join(folder, 'broken.json'), JSON.stringify({ ...own, field: 'lava' }))
+  await openAppearance()
+  await browser.$('p*=broken.json: field must be one of').waitForDisplayed()
+  await browser.$('button=Copy prompt').waitForDisplayed()
+  await browser.$('button=Copy prompt').scrollIntoView({ block: 'center' })
+  await browser.saveScreenshot(join(app.output, 'app-own-scene-settings.png'))
+  await chooseSetting(browser, 'New session scene', 'Night Shift')
+  await saved()
+  await closeSettings()
+  await app.close()
+  await app.open()
+  browser = app.browser
+  await browser.$('button=New session').click()
+  await browser.$('canvas[data-slot="scene-backdrop"]').waitForDisplayed()
+  await browser.saveScreenshot(join(app.output, 'app-scene-own.png'))
+  await rm(join(folder, 'night-shift.json'))
+  await openAppearance()
+  await browser.$('button[aria-label="New session scene, night-shift.json (unavailable)"]').waitForDisplayed()
+  await closeSettings()
+  await browser.$('canvas[data-slot="scene-backdrop"]').waitForDisplayed()
+  await browser.saveScreenshot(join(app.output, 'app-scene-own-missing.png'))
 
   const origin = await browser.getUrl()
   for (const theme of ['light', 'dark']) {
@@ -189,6 +218,6 @@ export async function appearanceSettings(app) {
   await browser.url(origin)
   await browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
   app.result.assertions.push(
-    'Full is the default. System follows the webview media query, Full and Reduced override it on the one-shot working dot. The time and sidebar stay still, and Reduced persists across restart, as does the New session scene, each of which draws. Transparency is one choice that reaches the shell behind Settings and Settings itself, and its controls match in light and dark.'
+    'Full is the default. System follows the webview media query, Full and Reduced override it on the one-shot working dot. The time and sidebar stay still, and Reduced persists across restart, as does the New session scene, each of which draws. A scene file in the data folder is offered, drawn after a restart and replaced by the ocean once removed; a wrong one is explained. Transparency is one choice that reaches the shell behind Settings and Settings itself, and its controls match in light and dark.'
   )
 }

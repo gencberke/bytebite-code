@@ -3,6 +3,7 @@ import { useRef, useState, type ReactNode, type RefObject } from 'react'
 import { HammerheadArt } from '@/components/brand/hammerhead-art'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
 import { SceneBackdrop } from '@/components/brand/scene-backdrop'
+import type { Scene } from '@/components/brand/scene-definition'
 import type { SceneId } from '@/components/brand/scenes'
 import { HeadlineLink } from './headline-link'
 import type { LaunchLocationView } from './new-session-view'
@@ -27,7 +28,7 @@ type NewSessionLaunchProps = {
    */
   backdrop?: (quiet: RefObject<HTMLElement | null>) => ReactNode
   /** The scene chosen in Appearance; the ocean without one. */
-  scene?: SceneId
+  scene?: SceneId | Scene
   /**
    * Where the Session will work, as the Project picker's headline word (GEN-290), which the
    * composer then does not repeat. Without it the headline asks only "What should we work on?"

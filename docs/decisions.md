@@ -2139,10 +2139,17 @@ offers more scenes in the same drawing style, and later lets users add their own
 2. **A scene is data.** One engine (`components/brand/scene-*.ts`) draws a JSON
    file from `components/brand/scenes/`: shapes, a cast with courses, and one of
    the engine's fields. Nothing in a file runs, and the reader names what is
-   wrong in one, so files written by users or their agents can follow without
-   a new trust boundary. A new kind of field is app code.
+   wrong in one. A new kind of field is app code.
 3. **Tones.** A shape may shade parts of itself, such as stripes, a visor or
    a planet's bands, because shading by depth alone made new figures read as blobs.
+4. **Scenes of the user's own.** Appearance copies a prompt that carries the
+   whole format and an example, for any coding agent. The agent writes a JSON
+   file into `scenes/` in the application's data folder. The app reads the
+   folder at start, when New session or Settings appears and when the window
+   gets focus; each good file joins the list and each wrong one is explained
+   there. The host passes on at most 50 ordinary files of up to 256 KB each,
+   from that folder alone, and the renderer checks them. The choice is saved by
+   file name. The ocean stands in while the file is missing or wrong.
 
 Why data rather than plug-in code: a drawing needs no code, and code from a
 friend's agent inside the app would.

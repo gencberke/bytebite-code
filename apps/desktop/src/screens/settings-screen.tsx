@@ -24,6 +24,8 @@ import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
 import { providerEntry, removedProviders } from './provider-mapping'
 import { applicationSettingsView, notificationSettingsView, titleChoiceId } from './settings-mapping'
 import { appearanceSettingsValue, appearanceFromSettings } from './appearance-mapping'
+import { useCustomScenes } from '@/app/use-custom-scenes'
+import { ownScenesView } from './custom-scenes'
 import { useAppearance } from './use-appearance'
 import { useProviders } from './use-providers'
 import type { ProviderUpdateRequests } from '@/app/provider-update-requests'
@@ -278,6 +280,8 @@ export function SettingsScreen({
   const sidebar = useSidebarPreferences(controller)
   const appearanceSource = controller.source.appearance
   const appearance = useAppearance(appearanceSource)
+  const scenesSource = controller.source.customScenes
+  const scenes = useCustomScenes(scenesSource)
   const pages = settingsPages(controller)
   const shown = pages.includes(page) ? page : 'providers'
   const general = shown === 'general'
@@ -323,6 +327,7 @@ export function SettingsScreen({
       {appearanceSource && appearance && shown === 'appearance' ? (
         <AppearanceSettings
           value={appearanceSettingsValue(appearance.draft)}
+          ownScenes={scenesSource && scenes ? ownScenesView(scenesSource, scenes) : undefined}
           onValueChange={(value) => appearanceSource.update(appearanceFromSettings(value))}
         />
       ) : null}

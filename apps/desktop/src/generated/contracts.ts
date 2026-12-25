@@ -77,7 +77,15 @@ export type Translucency = "off" | "min" | "low" | "mediumLow" | "medium" | "hig
 
 export type MotionPreference = "system" | "full" | "reduced";
 
-export type NewSessionScene = "ocean" | "orbit" | "koiPond" | "meadow" | "migration";
+export type NewSessionScene = "ocean" | "orbit" | "koiPond" | "meadow" | "migration" | { "custom": string };
+
+export type CustomSceneFile = { file: string, text: string,
+/**
+ * Why the file could not be read.
+ */
+error: string | null, };
+
+export type CustomScenes = { folder: string, files: Array<CustomSceneFile>, };
 
 export type InterfaceFont = "system" | "geist";
 

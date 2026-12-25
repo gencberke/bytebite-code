@@ -96,6 +96,8 @@ function render(ready: boolean) {
 }
 
 if (isWindowsPlatform) render(false)
-// The one startup read of the settings store: the first paint already uses the saved theme, and
+// The one startup read of the settings store: the first paint already uses the saved theme and scene, and
 // side panels and the settings form start from the same read. The host applies the window's side.
-void Promise.all([source.settingsStore.load(), source.pagePreviewReady]).then(() => render(true))
+void Promise.all([source.settingsStore.load(), source.customScenes.refresh(), source.pagePreviewReady]).then(() =>
+  render(true)
+)

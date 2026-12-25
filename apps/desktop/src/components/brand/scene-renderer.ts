@@ -46,7 +46,7 @@ void main() {
 const sceneShader = (scene: Scene, deepest: number[]) => `#version 300 es
 precision highp float;
 const int COUNT = ${scene.cast.length};
-const float DEEPEST[${deepest.length}] = float[](${deepest.map(float).join(', ')});
+const float DEEPEST[${deepest.length}] = float[](${deepest.map((depth) => float(Math.max(depth, 0.001))).join(', ')});
 const vec2 ORIGIN = vec2(${float(ORIGIN_S)}, ${float(ORIGIN_N)});
 uniform vec2 uGrid;
 uniform float uCellAspect;

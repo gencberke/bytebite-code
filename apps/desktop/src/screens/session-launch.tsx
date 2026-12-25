@@ -18,6 +18,8 @@ import { providerTarget, versionNoticeOf, type VersionWarnings } from './provide
 import { ComposerWorkspaceMenu, workspaceChoiceView } from './composer-workspace-menu'
 import { ComposerPane } from './session-composer'
 import { waitingSessions } from './session-commands'
+import { useCustomScenes } from '@/app/use-custom-scenes'
+import { chosenScene } from './custom-scenes'
 import { useAppearance } from './use-appearance'
 import { orderedProjects, orderedSessions, projectViews, recentFolders } from './session-list-mapping'
 
@@ -71,7 +73,10 @@ export function LaunchPane({
       }
   const waiting = waitingSessions(controller)
   const external = controller.source.externalSessions
-  const scene = useAppearance(controller.source.appearance)?.draft.newSessionScene
+  const scene = chosenScene(
+    useAppearance(controller.source.appearance)?.draft.newSessionScene,
+    useCustomScenes(controller.source.customScenes)
+  )
   return (
     <NewSessionLaunch
       scene={scene}

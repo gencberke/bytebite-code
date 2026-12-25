@@ -15,15 +15,19 @@ import { providerEntries } from './provider-management-samples'
 import { archivedRows } from './session-archive-samples'
 import { ArchivedSessionsGroup, AutomaticArchiveGroup } from './session-archive-settings'
 import { SettingsPage } from './settings-page'
+import { scenePrompt } from '@/components/brand/scene-prompt'
 import { AppearanceSettings, SessionViewSettings, type AppearanceSettingsValue } from './settings-sections'
 
 import type { SettingsPageId } from './settings-view'
 export function SettingsDemo({
   pageId: initial = 'general',
-  failed = false
+  failed = false,
+  sceneProblem = false
 }: {
   pageId?: SettingsPageId
   failed?: boolean
+  /** One file in the scenes folder is wrong. */
+  sceneProblem?: boolean
 }) {
   const [dashboard, setDashboard] = useState(sampleDashboard)
   const [minutes, setMinutes] = useState(0)
@@ -128,7 +132,18 @@ export function SettingsDemo({
           onRetry={() => setLog(true)}
         />
       )}
-      {page === 'appearance' && <AppearanceSettings value={appearance} onValueChange={setAppearance} />}
+      {page === 'appearance' && (
+        <AppearanceSettings
+          value={appearance}
+          ownScenes={{
+            scenes: [{ file: 'lighthouse-bay.json', name: 'Lighthouse Bay' }],
+            problems: sceneProblem ? ['dragon.json: cast[0].length must be a number from 0.02 to 1.5'] : [],
+            prompt: scenePrompt('/Users/sam/Library/Application Support/dev.bytebite.code/scenes'),
+            onOpenFolder: async () => undefined
+          }}
+          onValueChange={setAppearance}
+        />
+      )}
       {page === 'notifications' && (
         <NotificationSettings view={{ value: notifications }} onValueChange={setNotifications} />
       )}

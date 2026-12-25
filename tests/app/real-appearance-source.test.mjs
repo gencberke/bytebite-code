@@ -69,6 +69,21 @@ test('a saved value from another version keeps the fields it can read and defaul
   assert.deepEqual(source.read().draft, source.read().committed)
 })
 
+test('a scene of the user’s own is read back by its file name', async () => {
+  for (const [stored, shown] of [
+    [{ custom: 'bay.json' }, { custom: 'bay.json' }],
+    [{ custom: 5 }, 'ocean']
+  ]) {
+    const source = appearanceSource(
+      async (command) => receipt(command),
+      async () => snapshot(1, { newSessionScene: stored }),
+      commandId
+    )
+    await source.load()
+    assert.deepEqual(source.read().committed.newSessionScene, shown)
+  }
+})
+
 test('a saved interface size is read down to 10 px', async () => {
   for (const [stored, shown] of [
     [10, 10],

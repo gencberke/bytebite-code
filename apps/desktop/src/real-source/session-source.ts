@@ -22,6 +22,7 @@ import { RealWorkspaceFiles } from './workspace-files-source'
 import { WorkspacePreviewBudget } from './workspace-preview-budget'
 import { RealWorkspaceChanges, WorkspaceChangeReads } from './workspace-changes-source'
 import { SettingsStore } from './settings-store'
+import { RealCustomScenes } from './custom-scenes-source'
 import { RealDiagnostics } from './diagnostics-source'
 import { RealBackgroundTasks } from './background-tasks-source'
 import { RealUsageHistory } from './usage-history-source'
@@ -45,6 +46,7 @@ const messageCommands = new Set<Command['kind']>([
 
 type RealSessionSource = SessionSource & {
   appearance: SettingsStore['appearance']
+  customScenes: RealCustomScenes
   settingsStore: SettingsStore
   pagePreviewReady: Promise<void>
 }
@@ -139,6 +141,10 @@ export function createRealSessionSource(): RealSessionSource {
   )
   const notificationSettings = settingsStore.notifications!
   const notifications = new SessionNotifications(tauriNotificationHost, notificationSettings.preferences)
+  const customScenes = new RealCustomScenes(
+    () => invoke('read_custom_scenes'),
+    () => invoke('open_scenes_folder')
+  )
   const diagnostics = new RealDiagnostics(
     () => invoke('read_local_error_log'),
     () => invoke('open_provider_logs')
@@ -182,6 +188,7 @@ export function createRealSessionSource(): RealSessionSource {
   const shared: Omit<RealSessionSource, 'connect'> = {
     appUpdates: appUpdates(),
     appearance: settingsStore.appearance,
+    customScenes,
     attachments,
     backgroundTasks,
     diagnostics,

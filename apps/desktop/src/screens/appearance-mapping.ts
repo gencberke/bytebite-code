@@ -1,4 +1,4 @@
-import type { AppearanceSettingsValue } from '@/components/settings/settings-sections'
+import { isOwnScene, type AppearanceSettingsValue } from '@/components/settings/settings-sections'
 import type { AppearancePreferences } from '@/generated/contracts'
 
 /** The saved preferences as the Appearance page shows them. */
@@ -10,7 +10,7 @@ export function appearanceSettingsValue(value: AppearancePreferences): Appearanc
     contrast: value.contrast,
     translucency: value.translucency,
     motion: value.motion,
-    scene: value.newSessionScene,
+    scene: typeof value.newSessionScene === 'object' ? `file:${value.newSessionScene.custom}` : value.newSessionScene,
     font: value.font,
     uiFontSize: value.uiFontSize,
     codeFontSize: value.codeFontSize
@@ -26,7 +26,7 @@ export function appearanceFromSettings(value: AppearanceSettingsValue): Appearan
     contrast: value.contrast,
     translucency: value.translucency,
     motion: value.motion,
-    newSessionScene: value.scene,
+    newSessionScene: isOwnScene(value.scene) ? { custom: value.scene.slice('file:'.length) } : value.scene,
     font: value.font,
     uiFontSize: value.uiFontSize,
     codeFontSize: value.codeFontSize
