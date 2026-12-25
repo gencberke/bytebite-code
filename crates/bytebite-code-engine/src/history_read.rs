@@ -981,6 +981,7 @@ impl HistoryStore {
     }
     /// Verify and epochize an item row whose header and columns were already
     /// fetched from `paging_items`, avoiding a second lookup on the same row.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn decode_verified_item(
         &self,
         session: &str,
@@ -1084,6 +1085,7 @@ impl HistoryStore {
             serde_json::from_str(header).map_err(|_| Self::storage_error(session, None))?;
         let invalid = || Self::storage_error(session, Some(&identity.id));
         verify_turn_header(&self.connection, identity, &turn)?;
+        #[allow(clippy::type_complexity)]
         let (
             OverviewLinks {
                 items,
