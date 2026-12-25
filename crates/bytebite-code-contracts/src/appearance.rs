@@ -37,14 +37,15 @@ pub enum Contrast {
 }
 
 /// How much of the desktop shows through the window over the system's sidebar material (D-66):
-/// `Off`, or five transparency levels (`Low` 20%, `MediumLow` 30%, `Medium` 40%, `High` 60%, `Max`
-/// 80%) for the sidebar, conversation, composer and Settings together. Liquid Glass was retired for GPU cost;
+/// `Off`, or six transparency levels (`Min` 10%, `Low` 20%, `MediumLow` 30%, `Medium` 40%, `High` 60%,
+/// `Max` 80%) for the sidebar, conversation, composer and Settings together. Liquid Glass was retired for GPU cost;
 /// legacy `translucent` and `liquidGlass` values migrate to `Medium`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum Translucency {
     #[default]
     Off,
+    Min,
     Low,
     MediumLow,
     Medium,
@@ -234,6 +235,7 @@ mod tests {
             read(json!({"translucency": "liquidGlass"})),
             Translucency::Medium
         );
+        assert_eq!(read(json!({"translucency": "min"})), Translucency::Min);
         assert_eq!(read(json!({"translucency": "low"})), Translucency::Low);
         assert_eq!(
             read(json!({"translucency": "mediumLow"})),

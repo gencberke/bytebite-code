@@ -1488,6 +1488,9 @@ ablation measurements on Apple M2 (`artifacts/measure-matrix/2026-11-25T13-07-58
    layer (`857020dd`). Until then the conversation let about 2% of the desktop
    through at 20%; it now lets 12% through. A saved `low` keeps its meaning.
    30% sits between that and 40% for a busy desktop, and lets 18% through.
+   *Proposed 2026-12-25, pending owner review: add `10%` (`min`).* Windows shows the
+   desktop without blur, so sharp text behind the window still competes at 20%.
+   The conversation lets 6% through.
 3. **Migration.** Saved `translucent` and `liquidGlass` values decode to `medium`
    (40%), matching the prior tuned opacity without regressing readability.
 

@@ -102,8 +102,9 @@ fn apply_material(window: &WebviewWindow, translucency: Translucency) {
         Translucency::Off => None,
         // The system's sidebar material (NSVisualEffectView): blurs the desktop once in
         // WindowServer without Liquid Glass's continuous idle GPU cost; the webview's CSS
-        // opacity tokens set the 20% / 30% / 40% / 60% / 80% transparency level (GEN-47, D-66).
-        Translucency::Low
+        // opacity tokens set the 10% / 20% / 30% / 40% / 60% / 80% transparency level (GEN-47, D-66).
+        Translucency::Min
+        | Translucency::Low
         | Translucency::MediumLow
         | Translucency::Medium
         | Translucency::High

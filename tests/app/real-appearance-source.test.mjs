@@ -93,6 +93,7 @@ test('legacy translucency values and pre-D-59 switches migrate to the offered le
   }
   assert.equal(await load({ translucency: 'translucent' }), 'medium')
   assert.equal(await load({ translucency: 'liquidGlass' }), 'medium')
+  assert.equal(await load({ translucency: 'min' }), 'min')
   assert.equal(await load({ translucency: 'low' }), 'low')
   assert.equal(await load({ translucency: 'mediumLow' }), 'mediumLow')
   assert.equal(await load({ translucency: 'high' }), 'high')
