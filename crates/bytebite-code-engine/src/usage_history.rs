@@ -361,7 +361,10 @@ fn read_transcript(
             |(records, resume)| (records, resume.parser, resume.offset),
         );
     file.seek(SeekFrom::Start(offset))?;
-    let mut reader = std::io::BufReader::with_capacity(64 * 1024, file);
+    // Stop at the size seen before opening: a line completed while it is read would otherwise
+    // come back in two broken halves and be skipped by every later read.
+    let rest = file.take(metadata.len().saturating_sub(offset));
+    let mut reader = std::io::BufReader::with_capacity(64 * 1024, rest);
     let found = Arc::make_mut(&mut records);
     let mut line = Vec::new();
     loop {
@@ -382,7 +385,7 @@ fn read_transcript(
         parser.line(String::from_utf8_lossy(&line).trim_end(), found);
     }
     let malformed = parser.malformed_records();
-    let guard = resume_guard(&mut reader.into_inner(), offset);
+    let guard = resume_guard(&mut reader.into_inner().into_inner(), offset);
     Ok(CachedTranscript {
         size: metadata.len(),
         modified,

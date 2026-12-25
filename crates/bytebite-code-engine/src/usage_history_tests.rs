@@ -466,6 +466,16 @@ fn a_growing_transcript_reads_only_what_was_appended() {
         .collect();
     write(&path, &rewritten, now + 4);
     assert_eq!(scan(), (used("second", 9.0), 10));
+
+    // A line completed after the file was measured is left whole for the next read.
+    append(start, now + 5);
+    let measured = std::fs::metadata(&path).unwrap();
+    append(&format!("{end}\n"), now + 6);
+    let mut reading = source("one", "Test", root.path(), false).source;
+    reading.parser = || Box::new(CarriedModel(String::new()));
+    let transcript = read_transcript(&path, &reading, &measured, None).unwrap();
+    assert_eq!(transcript.records.len(), 9);
+    assert!(transcript.resume.is_none());
 }
 
 #[test]
