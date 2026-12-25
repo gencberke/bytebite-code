@@ -37,8 +37,8 @@ type ComposerProps = {
   sendMode: SendMode
   /** What Mod+Enter does instead. Absent when there is no choice. */
   alternateMode?: SendMode
-  /** The message that started the last Turn; ↑ in the empty box brings its text back to write from. */
-  previousMessage?: string
+  /** Puts the message that started the last Turn back in the empty box, on ↑ or Edit stopped message. */
+  onBringBack?: () => void
   interrupted?: boolean
   /** Why nothing can be sent now. Shown on Send. */
   disabledReason?: string
@@ -122,7 +122,7 @@ export function Composer({
   turn,
   sendMode,
   alternateMode,
-  previousMessage,
+  onBringBack,
   interrupted,
   disabledReason,
   modeDisabledReasons,
@@ -402,7 +402,7 @@ export function Composer({
 
     if (
       event.key === 'ArrowUp' &&
-      previousMessage &&
+      onBringBack &&
       !message &&
       !attachments.length &&
       !comments.length &&
@@ -413,7 +413,7 @@ export function Composer({
       !(event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
     ) {
       event.preventDefault()
-      onDraftChange(previousMessage)
+      onBringBack()
       return
     }
 
@@ -644,12 +644,12 @@ export function Composer({
           {turn === 'idle' ? (draftAction ?? send) : send}
         </div>
       </div>
-      {interrupted && previousMessage && !message && !readOnly && !editing && !pending ? (
+      {interrupted && onBringBack && !message && !readOnly && !editing && !pending ? (
         <Button
           variant="ghost"
           className="self-start"
           onClick={() => {
-            onDraftChange(previousMessage)
+            onBringBack()
             textarea.current?.focus()
           }}
         >

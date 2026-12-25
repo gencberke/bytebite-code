@@ -182,6 +182,11 @@ Saved quotes wrap above the draft with a muted excerpt, comment and remove contr
 The `visualReply` and `technicalReply` examples in `chat-markdown.fixture.tsx`
 illustrate [GEN-357](https://linear.app/gencberke/issue/GEN-357).
 
+Turns show only their time, so a faint centered line names each new day: Today,
+Yesterday or the date. The conversation's first Turn has one when it is not
+today's or when it follows a fork's inherited Turns, which have none (`session-timeline/session-turn:acrossDays`). From an hour on, a
+duration reads “1h 15m”.
+
 The live Turn starts with still, left-aligned text alone, such as “Working for
 12s”. Completion and failure can carry their outcome mark. Show provider
 reasoning as “Thinking”, including the Session view setting. Fold consecutive

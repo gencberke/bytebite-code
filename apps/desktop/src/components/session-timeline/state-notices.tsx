@@ -170,20 +170,21 @@ export function TurnOutcomeNotice({
   status,
   error,
   failureDetail,
-  unsavedContent
+  unsavedContent,
+  onTryAgain
 }: {
   status: 'completed' | 'interrupted' | 'failed'
   error?: string
   failureDetail?: string
   /** A message was still streaming when the Turn ended; its unfinished text is not kept. */
   unsavedContent: boolean
+  /** Sends the failed Turn's message again as it was. */
+  onTryAgain?: () => void
 }) {
   return (
     <>
-      {/* An interruption's own line already says that unfinished content is not saved. */}
-      {unsavedContent && (status !== 'interrupted' || error) ? (
-        <PlainNotice>Unfinished message content was not saved.</PlainNotice>
-      ) : null}
+      {/* A stopped reply keeps the text it had shown, so this speaks only when text was really lost. */}
+      {unsavedContent ? <PlainNotice>Unfinished message content was not saved.</PlainNotice> : null}
       {error ? (
         <TonedNotice
           notice={{
@@ -192,9 +193,14 @@ export function TurnOutcomeNotice({
             body: error,
             details: failureDetail
           }}
+          actions={
+            onTryAgain ? (
+              <Button variant="outline" size="sm" onClick={onTryAgain}>
+                Try again
+              </Button>
+            ) : undefined
+          }
         />
-      ) : status === 'interrupted' ? (
-        <PlainNotice>Completed messages are saved. Unfinished content is not.</PlainNotice>
       ) : null}
     </>
   )

@@ -196,13 +196,20 @@ export const turnOutcomes = defineFixture({
         user={<UserMessage message={prompt} />}
         bar={bars.failed}
         work={<ToolRun run={settledRun} />}
-        kept={<TurnOutcomeNotice status="failed" error="Codex exited before the turn finished." unsavedContent />}
+        kept={
+          <TurnOutcomeNotice
+            status="failed"
+            error="Codex exited before the turn finished."
+            unsavedContent={false}
+            onTryAgain={() => {}}
+          />
+        }
       />
       <SessionTurn
         user={<UserMessage message={prompt} />}
         bar={bars.interrupted}
         work={<ToolRun run={settledRun} />}
-        kept={<TurnOutcomeNotice status="interrupted" unsavedContent={false} />}
+        kept={<TurnOutcomeNotice status="interrupted" unsavedContent />}
       />
     </ChatFrame>
   )

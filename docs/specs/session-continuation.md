@@ -103,6 +103,16 @@ five minutes. It saves that provenance with the new Turn, so restarting does
 not reset the limit. A manual follow-up ends the chain.
 
 
+## Try a failed message again
+
+The latest Turn's failure notice offers **Try again** when the user wrote its
+message. It sends the same text and Skills as a new follow-up with the current
+next-message settings and leaves the composer's draft alone. The failed Turn
+stays in history. A lost receipt repeats the same command id while
+the Session stays open in its pane. The action is
+absent for a usage limit (which has its own notice), a message with
+attachments, a Session with queued messages, or while Send itself is blocked.
+
 ## Next-message model selection
 
 A saved Session can set its next model and reasoning effort on its original

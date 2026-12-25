@@ -1,6 +1,7 @@
 import type { ReadingPosition } from '../lib/reading-position'
 import { attachmentTargetKey } from '../app-source/attachment-source.ts'
 import { ComposerFlow, type ComposerSendMode } from './composer-flow.ts'
+import { hasSentReviewComments, readSentText, userMessageOf } from './sent-message.ts'
 import { BranchFlow } from './branch-flow.ts'
 import { WorktreeFlow } from './worktree-flow.ts'
 import { ArchiveChoice } from './archive-choice.ts'
@@ -28,7 +29,7 @@ import { ChildRequestControls } from './child-request-controls.ts'
 import { DelegatedChildHistories } from './delegated-child-histories.ts'
 import { HistoryCacheBudget, HistoryReadPool } from './history-cache-budget.ts'
 import type { PlatformSource } from '../app-source/platform-source'
-import type { SessionConnection, SessionSource } from '../app-source/session-source'
+import { UnconfirmedCommand, type SessionConnection, type SessionSource } from '../app-source/session-source.ts'
 import type { SendBlock } from './send-block'
 import type { ConversationState, QuestionAnswer, QuestionRequest } from '../app-source/conversation-source'
 import { isConfiguring } from '../app-source/work-control-source.ts'
@@ -141,6 +142,11 @@ export type ComposerView = {
 }
 
 type SelectionRequest = { id?: string; fromArchive: boolean }
+
+/** A read error is a plain object with a message, not an Error. */
+function readFailure(error: unknown) {
+  return typeof error === 'object' && error !== null && 'message' in error ? String(error.message) : String(error)
+}
 
 const sessionTarget = (id: string): AttachmentTarget => ({ kind: 'session', id })
 
@@ -966,7 +972,13 @@ export class SessionController {
   }
   /** The latest action error of the target in view, else the app-wide error. */
   get actionError() {
-    return this.state.actionErrors[attachmentTargetKey(this.composerTarget())] ?? this.state.error
+    const error = this.state.actionErrors[attachmentTargetKey(this.composerTarget())]
+    const { selected, control } = this.state
+    const tried = selected ? this.unconfirmedTries.get(selected) : undefined
+    // The Turn that follows shows that the message arrived after all.
+    if (tried && error === tried.error && control?.latestTurn && control.latestTurn.id !== tried.turnId)
+      return this.state.error
+    return error ?? this.state.error
   }
   /** Runs one action per key at a time, so a repeated click while it is pending sends nothing. */
   private once = async (key: string, run: () => Promise<unknown>) => {
@@ -1040,6 +1052,92 @@ export class SessionController {
   }
   commandId = () => this.source.commandId()
   setDraft = (value: string) => this.composer.setDraft(value)
+
+  /** Puts the message that started the last Turn back in the empty box, to write from. */
+  bringBackMessage = () => {
+    const sessionId = this.state.selected
+    const message = userMessageOf(this.state.control?.latestTurn)
+    if (!sessionId || message?.sessionId !== sessionId) return Promise.resolve()
+    const restore = (text: string) => {
+      // The user may have gone elsewhere or begun another message while a long one was read.
+      if (this.closed || this.state.selected !== sessionId) return
+      if (userMessageOf(this.state.control?.latestTurn)?.id !== message.id) return
+      if (this.composer.editing() || this.composer.readDraft()) return
+      this.setDraft(text)
+    }
+    if (message.text.complete) {
+      restore(message.text.preview)
+      return Promise.resolve()
+    }
+    return this.once(`bring-back:${sessionId}`, async () => {
+      try {
+        const text = await readSentText(this.source.historyReader, this.historyReads, message)
+        if (hasSentReviewComments(text)) throw new Error('A message with review comments cannot be edited again.')
+        restore(text)
+        this.setActionError(sessionTarget(sessionId))
+      } catch (error) {
+        if (!this.closed) this.setActionError(sessionTarget(sessionId), readFailure(error))
+      }
+    })
+  }
+
+  /** The failed Turn's message can be sent again as it was. Saved attachments cannot be sent again. */
+  canTryAgain(turn: TurnOverview) {
+    const { control } = this.state
+    return (
+      turn.status === 'failed' &&
+      !turn.limit &&
+      control?.latestTurn?.id === turn.id &&
+      !control.summary.queue.entries.length &&
+      !userMessageOf(turn)?.attachments?.length &&
+      !!userMessageOf(turn)
+    )
+  }
+
+  /** Each Session's try whose receipt was lost: trying that Turn again repeats the same command. */
+  private readonly unconfirmedTries = new Map<string, { turnId: string; command: Command; error: string }>()
+
+  /** Sends the failed Turn's message again. The draft in the composer stays. */
+  tryAgain = (turn: TurnOverview) =>
+    this.once(`try-again:${turn.sessionId}`, async () => {
+      const message = userMessageOf(turn)
+      const available = () => this.state.selected === turn.sessionId && this.canTryAgain(turn) && !this.block
+      if (!message || !available()) return
+      const target = sessionTarget(turn.sessionId)
+      try {
+        const tried = this.unconfirmedTries.get(turn.sessionId)
+        let command = tried?.turnId === turn.id ? tried.command : undefined
+        if (!command) {
+          const text = await readSentText(this.source.historyReader, this.historyReads, message)
+          // Another message may have been sent while a long one was read.
+          if (this.closed || !available()) return
+          const commandId = this.commandId()
+          command = message.skills?.length
+            ? {
+                kind: 'submitAttachedMessage',
+                commandId,
+                target: { kind: 'session', sessionId: turn.sessionId },
+                text,
+                attachmentIds: [],
+                skills: message.skills
+              }
+            : { kind: 'sendMessage', commandId, sessionId: turn.sessionId, text }
+        }
+        this.latestRequest++
+        this.publish()
+        const receipt = await this.source.submit(command)
+        this.unconfirmedTries.delete(turn.sessionId)
+        this.setActionError(target, receipt.accepted ? undefined : (receipt.error ?? 'Message was rejected'))
+      } catch (error) {
+        if (this.closed) return
+        let shown = readFailure(error)
+        if (error instanceof UnconfirmedCommand) {
+          shown = `The message may not have been sent (${error.message}). Try again repeats the same message.`
+          this.unconfirmedTries.set(turn.sessionId, { turnId: turn.id, command: error.command, error: shown })
+        }
+        this.setActionError(target, shown)
+      }
+    })
   get attachmentTarget() {
     return this.composer.target
   }

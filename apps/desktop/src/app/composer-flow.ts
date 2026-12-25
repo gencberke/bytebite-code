@@ -175,6 +175,25 @@ function outgoingText(draft: ComposerDraft | undefined) {
   return withSessionReferences(messageWithComments(text, draft.comments), ids)
 }
 
+/**
+ * What was typed after the sent text while its receipt was outstanding. Undefined when the sent
+ * text itself was edited: the draft is then another message and stays whole.
+ */
+function typedAfter(current: ComposerDraft | undefined, sent: ComposerDraft | undefined) {
+  const now = splitSessionReferences(current?.text ?? '')
+  const before = splitSessionReferences(sent?.text ?? '')
+  if (!now.text.startsWith(before.text)) return undefined
+  const added = now.text.slice(before.text.length)
+  // "test" that became "tests" is a correction, not more to say.
+  if (before.text && /\S$/.test(before.text) && /^\S/.test(added)) return undefined
+  // Drop the space that parted the two, but keep the first line's indentation.
+  const parting = /^(?:[^\S\n]*\n)+/.exec(added)?.[0]
+  return withSessionReferences(
+    !added.trim() ? '' : parting ? added.slice(parting.length) : added.trimStart(),
+    now.ids.filter((id) => !before.ids.includes(id))
+  )
+}
+
 type TargetComposerSnapshot = {
   key: string
   draft: ComposerDraft | undefined
@@ -1151,13 +1170,32 @@ export class ComposerFlow {
     if (this.state.targets[key]?.error === attachmentWhileSending) this.patch(key, { error: undefined })
     if (consumeIds) this.native?.consume(target, consumeIds)
     const current = this.state.drafts
-    if (current[key] === capturedText) {
+    const rest = typedAfter(current[key], capturedText)
+    if (rest !== undefined) {
       this.forgetAll(key)
-      if (capturedText) {
+      // Words typed after a first message belong to the Session it started.
+      const session = target.kind !== 'session' && receipt.sessionId
+      const restKey = session ? attachmentTargetKey({ kind: 'session', id: session }) : key
+      if (current[key]) {
         this.store.storage.write(key, '')
         this.store.storage.writeSkills(key, undefined)
         this.store.storage.writeComments(key, undefined)
         this.update({ drafts: { ...current, [key]: { text: '' } } }, key)
+      }
+      if (rest) {
+        // That Session may already hold a draft; the words join it.
+        const kept = this.state.drafts[restKey]
+        const parts = [kept?.text ?? '', rest].map(splitSessionReferences)
+        const text = withSessionReferences(
+          parts
+            .map((part) => part.text)
+            .filter(Boolean)
+            .join('\n\n'),
+          [...new Set(parts.flatMap((part) => part.ids))]
+        )
+        this.forgetAll(restKey)
+        this.store.storage.write(restKey, text)
+        this.update({ drafts: { ...this.state.drafts, [restKey]: { ...kept, text } } }, restKey)
       }
     }
     if (!this.store.closed && target.kind !== 'session' && receipt.sessionId) firstMessageAccepted(receipt.sessionId)

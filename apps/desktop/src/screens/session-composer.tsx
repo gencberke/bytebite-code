@@ -3,6 +3,7 @@ import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { ProviderState } from '@/app-source/provider-source'
 import type { FollowUpBehavior, SettingsSource } from '@/app-source/settings-source'
 import type { WorkModes } from '@/app-source/work-control-source'
+import { hasSentReviewComments, userMessageOf } from '@/app/sent-message'
 import type { SessionController } from '@/app/session-controller'
 import { AttachmentFeedback } from '@/components/attachments/attachment-details'
 import { AttachmentIntake } from '@/components/attachments/attachment-intake'
@@ -64,13 +65,10 @@ export function followUpModes(
     : { sendMode: 'queue', alternateMode: 'steer' }
 }
 
-/** What the user wrote to start the last Turn. A text too long for its preview is not brought back cut short. */
-function lastSentText(turn: TurnOverview | undefined) {
-  const message = turn?.userMessage
-  if (message && /(?:^|\n\n)Review comments\n\n`{3,}\n/.test(message.text.preview)) return
-  return message && !message.senderSessionId && !message.childRequest && message.text.complete
-    ? message.text.preview
-    : undefined
+/** Whether the message that started the last Turn has text to write from again. */
+function canBringBack(turn: TurnOverview | undefined) {
+  const text = userMessageOf(turn)?.text.preview
+  return !!text && !hasSentReviewComments(text)
 }
 
 const noSubscription = () => () => {}
@@ -320,7 +318,7 @@ export function ComposerPane({
       sendMode={sendMode}
       restoredAttachmentCount={edit ? 0 : restoredSteer || restoredQueue || restoredSend}
       alternateMode={alternateMode}
-      previousMessage={lastSentText(turn)}
+      onBringBack={canBringBack(turn) ? () => void controller.bringBackMessage() : undefined}
       interrupted={turn?.status === 'interrupted' && !queueMode}
       modeDisabledReasons={{
         queue: queueReason,

@@ -6,12 +6,16 @@ import { WorkspaceSessionNotice } from '@/components/session-list/workspace-sess
 import { AwaitingRequestRow } from '@/components/session-requests/awaiting-request-row'
 import { questionFallbackTitle } from '@/components/session-requests/request-wording'
 import { LiveTaskList, tasksComplete } from '@/components/session-timeline/task-list'
+import { activityDateLabel } from '@/components/session-list/session-list-wording'
+import { DayLine } from '@/components/session-timeline/day-line'
 import { RecoveryNotice } from '@/components/session-timeline/recovery-notice'
 import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
 import { TurnActivityLine } from '@/components/session-timeline/turn-activity-line'
 import { turnStoppingLabel } from '@/components/session-timeline/turn-wording'
 import type { HistoryItem } from '@/generated/contracts'
 import { turnTaskList, turnTokensLabel } from './conversation-mapping'
+import { localDayStart } from './activity-sections'
+import { useTodayStart } from './use-today-start'
 import { SessionBackgroundTasks, subscribeToNothing } from './session-background-tasks'
 import { HistoryTurn } from './history-turn'
 import { limitNoticeChangesAtMs, limitNoticeView } from './limit-notice-mapping'
@@ -90,6 +94,17 @@ export const OpenSessionTimeline = memo(function OpenSessionTimeline({
     else limited = !!turn.limit
     if (turn.origin === 'provider' && turn.backgroundTaskId) continuedTasks.add(turn.backgroundTaskId)
   }
+  // Turns say only their time, so a new day is named, and so is the first when it is not today
+  // or when it follows the Turns a fork inherited, which have no day lines.
+  const todayStart = useTodayStart()
+  const days = new Map<string, string>()
+  const opening = page && !historyEdges(page).first?.hasOlder
+  turns.forEach((turn, index) => {
+    const day = localDayStart(turn.startedAtMs)
+    const before = turns[index - 1]
+    if (before ? localDayStart(before.startedAtMs) !== day : opening && (day < todayStart || session?.fork))
+      days.set(turn.id, activityDateLabel(day, todayStart))
+  })
   const latest = view.control?.latestTurn
   if (latest?.origin === 'provider' && latest.backgroundTaskId) continuedTasks.add(latest.backgroundTaskId)
   const steerItem = view.work?.steer?.itemId
@@ -168,6 +183,7 @@ export const OpenSessionTimeline = memo(function OpenSessionTimeline({
                     const recovery = restartContinuation?.turnId === row.id ? restartContinuation : undefined
                     return (
                       <Fragment key={row.id}>
+                        {days.has(row.id) ? <DayLine label={days.get(row.id)!} /> : null}
                         <HistoryTurn
                           replyActions={
                             controller.canFork(session, row) ? (
@@ -213,6 +229,11 @@ export const OpenSessionTimeline = memo(function OpenSessionTimeline({
                             ) : null
                           }
                           savedTasks={tasksStayLast ? null : settledTasks}
+                          onTryAgain={
+                            !block && !view.workEndedUnsaved && controller.canTryAgain(row)
+                              ? () => void controller.tryAgain(row)
+                              : undefined
+                          }
                           limit={
                             row.status === 'failed' && row.limit
                               ? {

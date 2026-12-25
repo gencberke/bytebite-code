@@ -1,7 +1,7 @@
 import type { BackgroundActivity, BackgroundSessions } from '@/app-source/background-tasks-source'
 import { foldedGroups, rememberFoldedGroups } from '@/app/project-preferences'
 import { ComposeEditSquareIcon, GridIcon, PlusIcon } from '@/components/ui/icons'
-import { type ReactNode, memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { type ReactNode, memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { Command, Project, SessionSummary, WorkspaceCheckout } from '@/generated/contracts'
 import type { ActivityOrder, SidebarView } from '@/app-source/sidebar-preferences-source'
 import { SidebarContent } from '@/components/app-shell/sidebar-content'
@@ -17,8 +17,8 @@ import { SessionRow } from '@/components/session-list/session-row'
 import type { SessionPreviewView } from '@/components/session-list/session-preview-view'
 import { sidebarLabels } from '@/components/session-list/session-list-wording'
 import { IconButton } from '@/components/ui/icon-button'
-import { PresentationClock } from '@/lib/presentation-clock'
-import { activitySections, localDayStart } from './activity-sections'
+import { activitySections } from './activity-sections'
+import { useTodayStart } from './use-today-start'
 import {
   keepsListed,
   sessionRow,
@@ -173,13 +173,6 @@ const SidebarSessionItem = memo(
     previous.card?.checkout === next.card?.checkout &&
     previous.renaming === next.renaming
 )
-
-/** The local midnight that starts today, read on the minute clock so date groups turn over at midnight. */
-function useTodayStart() {
-  const clock = useContext(PresentationClock)
-  const now = clock.getMinuteSnapshot ?? clock.getSnapshot ?? clock.now
-  return useSyncExternalStore(clock.subscribeMinute ?? clock.subscribe, () => localDayStart(now()))
-}
 
 /** Recents' key among the groups' shown counts and folds; Project ids key the rest. */
 const recentsShelf = null

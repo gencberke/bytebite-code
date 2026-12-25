@@ -1,7 +1,8 @@
-import { useState, type ReactNode } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { AssistantMessage } from './assistant-message'
+import { DayLine } from './day-line'
 import { ReasoningRow } from './reasoning-row'
 import { SessionTurn } from './session-turn'
 import { TimelineDetailContext, type TimelineDetail } from './timeline-detail'
@@ -29,6 +30,25 @@ export const settledFolded = defineFixture({
         work={work}
         answer={<AssistantMessage message={answer} showControls />}
       />
+    </ChatFrame>
+  )
+})
+
+/** A conversation continued on another day. */
+export const acrossDays = defineFixture({
+  render: () => (
+    <ChatFrame>
+      {['Wednesday, December 23', 'Yesterday', 'Today'].map((label) => (
+        <Fragment key={label}>
+          <DayLine label={label} />
+          <SessionTurn
+            user={<UserMessage message={prompt} />}
+            bar={bars.completed}
+            work={work}
+            answer={<AssistantMessage message={answer} showControls />}
+          />
+        </Fragment>
+      ))}
     </ChatFrame>
   )
 })

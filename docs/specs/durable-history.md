@@ -60,7 +60,8 @@ not overwrite already confirmed Item content.
   provider settlements: recovery still omits unfinished text and shows the
   application-closed or lost-connection notice (GEN-285).
 - A restored unfinished message need not retain an empty bubble. Explain that
-  unfinished message content was not saved. Retained work without a confirmed
+  unfinished message content was not saved, only when some was lost: a stopped
+  reply that kept its shown text says nothing. Retained work without a confirmed
   result shows outcome unconfirmed; never infer success from a Turn's outcome.
 - The engine does not prune individual history entries or receipts. If the
   user enables [archive retention](session-archive.md#commands-and-events),

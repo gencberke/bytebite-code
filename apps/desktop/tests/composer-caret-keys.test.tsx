@@ -47,7 +47,11 @@ test('⌘↑ and ⌘↓ move the caret in a written draft and change the Session
     const { isMacPlatform } = await import('../src/lib/platform-keys')
 
     const { matchesShortcut } = await import('../src/lib/shortcuts')
-    for (const [key, id] of [['[', 'navigate-back'], [']', 'navigate-forward'], ['/', 'show-shortcuts']] as const) {
+    for (const [key, id] of [
+      ['[', 'navigate-back'],
+      [']', 'navigate-forward'],
+      ['/', 'show-shortcuts']
+    ] as const) {
       const altGr = { key, ctrlKey: true, altKey: true, metaKey: false, shiftKey: false }
       assert.equal(matchesShortcut(altGr, id), false)
       assert.ok(matchesShortcut({ ...altGr, altKey: false }, id))
@@ -72,7 +76,7 @@ test('⌘↑ and ⌘↓ move the caret in a written draft and change the Session
               turn="idle"
               sendMode="send"
               interrupted
-              previousMessage="Run the tests again"
+              onBringBack={() => drafts.push('Run the tests again')}
               onDraftChange={(value) => drafts.push(value)}
               onSend={() => {}}
               onStop={() => {}}

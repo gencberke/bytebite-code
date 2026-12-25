@@ -127,6 +127,7 @@ function FullHistoryTurn({
   savedTasks,
   kept,
   limit,
+  onTryAgain,
   inherited,
   replyActions,
   creatingWorktree = false,
@@ -148,6 +149,8 @@ function FullHistoryTurn({
   kept?: ReactNode
   /** A Turn stopped at a usage limit shows the limit notice in place of its failure notice. */
   limit?: LimitSlot
+  /** Sends a failed Turn's message again. */
+  onTryAgain?: () => void
   inherited?: boolean
   replyActions?: ReactNode
   /** The Session's new worktree is being made; the agent starts after it. */
@@ -170,10 +173,7 @@ function FullHistoryTurn({
   ) : undefined
   const final = turn.finalAssistantMessage
   // A compaction's notice tells how it ended, failure and stop included (GEN-73).
-  const hasOutcome =
-    !turn.compaction &&
-    !unsettled &&
-    (status === 'interrupted' || turn.hasUnfinishedMessageContent || !!turn.error || !!limit)
+  const hasOutcome = !turn.compaction && !unsettled && (turn.hasUnfinishedMessageContent || !!turn.error || !!limit)
   const answer = final ? (
     <HistoryReply
       history={history}
@@ -292,6 +292,7 @@ function FullHistoryTurn({
                     error={turn.error && !limit ? error.text : undefined}
                     failureDetail={turn.failureDetail}
                     unsavedContent={turn.hasUnfinishedMessageContent}
+                    onTryAgain={onTryAgain}
                   />
                   {limit ? <LiveLimitNotice limit={limit} /> : null}
                 </HistoryContent>

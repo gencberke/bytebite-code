@@ -17,6 +17,7 @@ const engineUrl = new URL('../../../tests/app/scripted-engine-connection.ts', im
 type Engine = {
   snapshot: Snapshot
   controls: Map<string, { runtimePresent: boolean }>
+  texts: Map<string, string>
   addSession(
     id: string,
     options: { turns: number; status: TurnStatus; summary: Partial<SessionSummary> }
@@ -408,6 +409,230 @@ test('closing a pane during Send keeps a single receipt and leaves the other dra
   assert.equal(windowFlow.readDraft(), 'Left draft')
   reopened.close()
   windowFlow.close()
+})
+
+test('words typed while a message is being sent stay, and the sent ones leave', async () => {
+  const { ComposerFlow } = await import('../src/app/composer-flow')
+  let target: { kind: 'session' | 'draft'; id: string } = { kind: 'session', id: 'open' }
+  let settle!: (receipt: CommandReceipt) => void
+  let sent = 0
+  const flow = new ComposerFlow(
+    {
+      commandId: () => `send-${++sent}`,
+      submit: () => new Promise<CommandReceipt>((resolve) => (settle = resolve))
+    },
+    () => ({ target, beforeSend() {}, firstMessageAccepted() {} })
+  )
+  const send = async (first: string, whileSending: string, accepted = true) => {
+    flow.setDraft(first)
+    const receipt = flow.send()
+    flow.setDraft(whileSending)
+    const sessionId = target.kind === 'session' ? target.id : 'started'
+    settle({
+      commandId: `send-${sent}`,
+      sessionId,
+      accepted,
+      projectId: null,
+      turnId: 'turn',
+      error: accepted ? null : 'Refused'
+    })
+    await receipt
+    return flow.readDraft()
+  }
+  const link = '[[read_session session_id="other"]]'
+  assert.equal(await send('First.', 'First. And a second thought'), 'And a second thought')
+  assert.equal(await send(`First.\n\n${link}`, `First. More\n\n${link}`), 'More', 'the sent link is not sent twice')
+  assert.equal(await send('First.', 'Fist. Edited'), 'Fist. Edited', 'an edited message is a new one')
+  assert.equal(await send('Run test', 'Run tests'), 'Run tests', 'finishing a word is an edit')
+  assert.equal(await send('List:', 'List:\n\n  one\n  two'), '  one\n  two', 'indentation stays')
+  assert.equal(await send('First.', 'First. More', false), 'First. More', 'a refused message is still unsent')
+
+  target = { kind: 'session', id: 'started' }
+  flow.setDraft('Already here')
+  target = { kind: 'draft', id: 'new' }
+  assert.equal(await send('Start.', 'Start. Then this'), '', 'New session is empty again')
+  target = { kind: 'session', id: 'started' }
+  assert.equal(flow.readDraft(), 'Already here\n\nThen this', 'the words join the draft of the Session they are for')
+  flow.close()
+})
+
+/** Publishes the open Session's only Turn with a message whose preview is cut short. */
+function longMessage(engine: Engine, text: string, patch: Partial<TurnOverview> = {}) {
+  const turn = engine.latestTurn('open')!
+  const message = turn.userMessage!
+  engine.texts.set(message.text.textRef.id, text)
+  engine.changeTurn({
+    ...turn,
+    ...patch,
+    userMessage: {
+      ...message,
+      text: { ...message.text, preview: text.slice(0, 512), complete: false, byteLength: String(text.length) }
+    }
+  })
+}
+const failure = (turn: TurnOverview) => ({
+  status: 'failed' as const,
+  error: { ...turn.modelId, preview: 'The connection dropped.', complete: true }
+})
+// Two reads long, so the parts must join.
+const longText = 'Check every payout. '.repeat(5000).trim()
+
+test('a stopped message too long for its preview comes back whole', async () => {
+  let engine!: Engine
+  await withComposer(
+    'interrupted',
+    async ({ updateEngine, editDraft, click, key, draft }) => {
+      await updateEngine(() => longMessage(engine, longText))
+      await editDraft('')
+      await click(' Edit stopped message')
+      assert.equal(draft(), longText)
+      await editDraft('')
+      await key('ArrowUp')
+      assert.equal(draft(), longText)
+    },
+    0,
+    {},
+    (value) => (engine = value)
+  )
+})
+
+test('Try again sends a failed message whole, keeps the draft and repeats one command after a lost reply', async () => {
+  let engine!: Engine
+  await withComposer(
+    'failed',
+    async ({ updateEngine, click, draft, visible, hasButton, attempted, accepted }) => {
+      await updateEngine(() => longMessage(engine, longText, failure(engine.latestTurn('open')!)))
+      assert.ok(hasButton('Try again'))
+      // The reply is lost and the engine has not published the new Turn yet.
+      const change = engine.changeTurn.bind(engine)
+      engine.changeTurn = () => {}
+      await click('Try again')
+      assert.match(visible(), /may not have been sent/)
+      engine.changeTurn = change
+      await click('Try again')
+      assert.equal(attempted.length, 2)
+      assert.deepEqual(attempted[1], attempted[0])
+      assert.equal(accepted.length, 1)
+      assert.equal(accepted[0]?.kind === 'sendMessage' && accepted[0].text, longText)
+      assert.equal(draft(), 'Check the failing test')
+      assert.doesNotMatch(visible(), /may not have been sent/)
+    },
+    1,
+    {},
+    (value) => (engine = value)
+  )
+})
+
+test('a lost Try again reply says nothing more once its Turn arrives', async () => {
+  let engine!: Engine
+  await withComposer(
+    'failed',
+    async ({ updateEngine, click, visible, hasButton, accepted }) => {
+      const failed = engine.latestTurn('open')!
+      const skill = {
+        name: 'review',
+        path: '/skills/review',
+        providerInstance: 'default',
+        workspace: '/workspace',
+        source: 'user' as const,
+        userInvocationOnly: false
+      }
+      await updateEngine(() =>
+        engine.changeTurn({ ...failed, ...failure(failed), userMessage: { ...failed.userMessage!, skills: [skill] } })
+      )
+      const change = engine.changeTurn.bind(engine)
+      let arrived: TurnOverview | undefined
+      engine.changeTurn = (turn) => (arrived = turn)
+      const invoke = engine.invoke
+      let sent: Command | undefined
+      engine.invoke = async (name, args) => {
+        if (args?.command?.kind !== 'submitAttachedMessage') return invoke(name, args)
+        sent = args.command
+        throw new Error('The reply was lost')
+      }
+      await click('Try again')
+      assert.ok(sent?.kind === 'submitAttachedMessage')
+      assert.deepEqual([sent.skills, sent.attachmentIds], [[skill], []], 'its Skills go with it')
+      assert.match(visible(), /may not have been sent/)
+      await updateEngine(() =>
+        change(arrived ?? { ...failed, id: 'open-t2', position: failed.position + 1, status: 'working' })
+      )
+      assert.doesNotMatch(visible(), /may not have been sent/)
+      assert.equal(hasButton('Try again'), false)
+      assert.equal(accepted.length, 0)
+    },
+    0,
+    {},
+    (value) => (engine = value)
+  )
+})
+
+test('Try again is offered only when the same message can be sent', async () => {
+  let engine!: Engine
+  await withComposer(
+    'failed',
+    async ({ updateEngine, hasButton }) => {
+      const failed = { ...engine.latestTurn('open')!, ...failure(engine.latestTurn('open')!) }
+      const offered = async (turn: TurnOverview) => {
+        await updateEngine(() => engine.changeTurn(turn))
+        return hasButton('Try again')
+      }
+      assert.equal(await offered(failed), true)
+      const message = failed.userMessage!
+      const file = { id: 'a', name: 'notes.txt', kind: 'text' as const, mimeType: 'text/plain', sizeBytes: 5 }
+      assert.equal(await offered({ ...failed, userMessage: { ...message, attachments: [file] } }), false)
+      assert.equal(await offered({ ...failed, userMessage: { ...message, senderSessionId: 'other' } }), false)
+      assert.equal(await offered({ ...failed, status: 'interrupted' }), false)
+      assert.equal(await offered(failed), true)
+    },
+    0,
+    {},
+    (value) => (engine = value)
+  )
+})
+
+test('a stop names lost text only when some was lost, and days part the conversation', async () => {
+  let engine!: Engine
+  await withComposer(
+    'interrupted',
+    async ({ updateEngine, visible }) => {
+      const turn = engine.latestTurn('open')!
+      const lost = /Unfinished message content was not saved/
+      const days = () => [...document.querySelectorAll('[data-slot="day-line"]')].map((line) => line.textContent)
+      const now = new Date()
+      const at = (daysAgo: number) =>
+        new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo, 0, 0, 1).getTime()
+      const publish = (daysAgo: number, unsaved: boolean) =>
+        updateEngine(() =>
+          engine.changeTurn({
+            ...turn,
+            startedAtMs: at(daysAgo),
+            settledAtMs: at(daysAgo) + 4_503_000,
+            hasUnfinishedContent: unsaved,
+            hasUnfinishedMessageContent: unsaved
+          })
+        )
+      await publish(0, false)
+      assert.doesNotMatch(visible(), /not saved|Unfinished/)
+      assert.match(visible(), /Interrupted after 1h 15m/)
+      assert.deepEqual(days(), [], 'a conversation of today needs no date')
+      await publish(1, true)
+      assert.match(visible(), lost)
+      await updateEngine(() =>
+        engine.changeTurn({
+          ...turn,
+          id: 'open-t2',
+          position: turn.position + 1,
+          startedAtMs: at(0),
+          settledAtMs: at(0)
+        })
+      )
+      assert.deepEqual(days(), ['Yesterday', 'Today'])
+    },
+    0,
+    {},
+    (value) => (engine = value)
+  )
 })
 
 for (const followUp of ['queue', 'steer']) {

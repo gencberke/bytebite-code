@@ -575,6 +575,18 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     app.result.assertions.push(
       "Provider-reported Turn failure shows the provider's error; accepted partial text retained"
     )
+    const messages = () => app.browser.$$('[data-slot="user-message"]').map((message) => message.getText())
+    const [sent] = await messages()
+    await app.browser.$('button=Try again').click()
+    await until(
+      async () => (await app.browser.$$('[data-turn-status="failed"]').length) === 2,
+      'the same message starts another Turn'
+    )
+    const texts = await messages()
+    assert.equal(texts.length, 2)
+    assert.equal(texts[1].split('\n')[0], sent.split('\n')[0])
+    assert.equal(await app.browser.$$('button=Try again').length, 1, 'only the latest failed Turn offers it')
+    app.result.assertions.push('Try again sends the failed message again as a new Turn')
   })
   await scenario('C5-silent-exit', 'silent-exit', async (app) => {
     await app.setup()
