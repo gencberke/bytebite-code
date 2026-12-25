@@ -6,7 +6,7 @@ Proposal for [GEN-388](https://linear.app/gencberke/issue/GEN-388). It extends
 [durable history](durable-history.md) and leaves the
 [paged history contract](paged-history-contract.md) unchanged. The two parts
 can be approved separately. The owner approved Part 1 on 2026-12-25. Its code
-is `history_space.rs`. Part 2 is open.
+is `history_space.rs`. Part 2 has a proposed design and is open.
 
 Sources: the engine at `c367f67e` (`history_store.rs`, `history_index.rs`,
 `history_read.rs`, `history_canonical.rs`), T3 Code
@@ -136,8 +136,106 @@ T3 Code met the same problem at a larger size and changed course in December 202
 | Store at most 128 KB per output | About a fifth less output | Loses the middle of long output for everyone |
 | Existing [archive retention](session-archive.md#commands-and-events) | Bounds growth by deleting whole Sessions | Off by default, and it deletes the conversation too |
 
-The first option needs its own design: the setting, the age, what a reader sees in
-place of deleted output, and what a fork or a provider switch still needs from it.
+### Proposed design: delete old output
+
+Proposed on 2026-12-25 and not built. The owner decides the questions at the end.
+
+#### What the observed store holds
+
+210 MB of output in 21,723 texts, over eleven days of use:
+
+| Output size | Texts | Total |
+| --- | --- | --- |
+| Under 4 KiB | 11,529 | 17 MB |
+| 4 to 16 KiB | 8,041 | 68 MB |
+| 16 to 128 KiB | 1,939 | 57 MB |
+| Over 128 KiB | 214 | 69 MB |
+
+Keeping short output costs little: texts under 4 KiB are half of all texts and a
+twelfth of the bytes. Saved images are not a cause, at about 0.5 MB.
+
+#### Setting
+
+Settings, on the page that holds automatic archive and retention, because all three
+remove saved history after a time.
+
+- **Name:** Delete old command and tool output.
+- **Description:** Messages, file changes and what each command did stay. Deleted output
+  cannot be restored.
+- **Values:** Off, 7, 14, 30 and 90 days. **Off by default.**
+- **Turning it on** first asks for confirmation. The dialog names the amount that will be deleted now,
+  such as "This deletes 120 MB of output older than 30 days." Shortening the period asks again.
+- **Turning it off** stops at once. It does not bring anything back.
+
+Key: `general.deleteOutputAfterDays`, absent when Off. An unknown value never enables deletion.
+
+#### What is deleted
+
+The `output` text of an Item, when all of these hold:
+
+- the Item is a finished command, tool, MCP or web search call that succeeded;
+- its Session has had no activity for the chosen period, measured as
+  [automatic archive](session-archive.md#states-and-transitions) measures it;
+- its Session is not pinned, has no working Turn, Request, queue, live task or armed
+  recovery;
+- the output is over 4 KiB.
+
+Everything else stays: messages, reasoning, plans, file changes and diffs, the command or
+tool input, its description, status, exit code and duration. Failed calls keep their
+output, because it explains the failure. A long Session in daily use keeps all of its output.
+
+Measuring the Session rather than each call follows T3 Code. A user who returns to a Session
+finds it whole or finds it old, never with a moving edge through the middle.
+
+#### What the reader sees
+
+The row looks the same. Opening it shows the command and, in place of the output, the quiet
+line "Output deleted to save space". There is no Retry and no Copy output, since nothing failed and
+nothing is left to copy. The provider's own dropped-bytes notice is a different fact and does not
+appear with it.
+
+#### What else reads old output
+
+| Reader | Effect |
+| --- | --- |
+| Fork and resume | None. Both use the provider's own conversation, which this setting does not touch |
+| A delegated task's link to its child | None. The task id is saved in the Item header when the call finishes |
+| Session search and find | None. They read messages |
+| Background task output | Separate table with its own bounded tail. Unchanged |
+| Provider's own files | Not touched. The setting covers this app's history only |
+
+#### How
+
+- **Marker.** The saved work header gains an optional `outputDeletedAtMs`, and its output value
+  becomes empty with a new revision, so open views and cached bodies refresh. Older apps ignore
+  the field and show a call without output. The schema stays 17.
+- **Worker.** One owner in the engine, paced like Part 1: up to 16 Items per transaction,
+  then a rest of three times the step. It checks eligibility again inside the transaction,
+  so a Session that became active keeps its output.
+- **When.** After startup recovery, when the setting changes, and hourly while it is on.
+- **Space.** Freed pages go to the Part 1 worker, which shrinks the file. Part 1 must ship first.
+- **Failure.** A failed batch rolls back, records a local error and waits for the next pass.
+  A kill leaves whole Items, deleted or not.
+
+#### Expected result
+
+At the observed 17 MB a day, 30 days settle near 520 MB of output, 14 days near 240 MB. These are
+upper estimates for a user who finishes Sessions, and a lower bound for one who keeps
+the same Sessions active for weeks.
+
+#### Acceptance
+
+| Required before release |
+| --- |
+| Off, missing and unknown values delete nothing through a real launch |
+| Only eligible output goes. Failed, short, recent, pinned and busy cases keep theirs, and every message and diff reads back byte for byte |
+| A Session that becomes active between selection and deletion keeps its output |
+| A fork and a resume of a cleaned Session still work through a scripted provider |
+| Kill and full disk during a pass leave each Item whole or deleted, with a passing integrity check |
+| The last stable release opens and writes a cleaned store |
+| The file shrinks on disk, and commits stay under 5 ms at p95 during the pass |
+| An open row changes to the deleted line without losing the reading position |
+| Independent QA, since the change deletes user data on a timer |
 
 ### Alternative: compress old output
 
@@ -289,7 +387,8 @@ bring back a launch message design before release.
 
 ## Open questions
 
-1. Which option should limit growth? Recommended: an opt-in setting that deletes
-   old command and tool output, off by default.
-2. Windows: conversion time, step time and the space check on two drives are not
+1. Should growth be limited by the [proposed setting](#proposed-design-delete-old-output)? Recommended: yes, Off by
+   default, with 30 days as the first value offered.
+2. Should failed calls keep their output? Recommended: yes.
+3. Windows: conversion time, step time and the space check on two drives are not
    measured. They are due before the next Windows release.
