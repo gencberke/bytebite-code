@@ -19,6 +19,7 @@ import type { BranchSource } from '@/app-source/branch-source'
 import type { WorktreeSource } from '@/app-source/worktree-source'
 import { RealAttachments } from './attachment-source'
 import { RealWorkspaceFiles } from './workspace-files-source'
+import { WorkspacePreviewBudget } from './workspace-preview-budget'
 import { RealWorkspaceChanges, WorkspaceChangeReads } from './workspace-changes-source'
 import { SettingsStore } from './settings-store'
 import { RealDiagnostics } from './diagnostics-source'
@@ -127,6 +128,7 @@ export function createRealSessionSource(): RealSessionSource {
     submit
   )
   const changeReads = new WorkspaceChangeReads()
+  const previewBudget = new WorkspacePreviewBudget()
   const workControl = createRealWorkControlSource(submit)
   const settingsStore = new SettingsStore(
     submit,
@@ -255,7 +257,8 @@ export function createRealSessionSource(): RealSessionSource {
       (request) => invoke('read_workspace_directory', { request }),
       (request) => invoke('read_workspace_file', { request }),
       settingsStore.sidePanels,
-      settingsStore.markdownMode
+      settingsStore.markdownMode,
+      previewBudget
     )
     let connected = false
     return {

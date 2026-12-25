@@ -300,7 +300,11 @@ Session, Turn and settings events provide invalidation and preference changes.
 Use a small bounded number of concurrent reads (at most four for the visible
 panel), a five-second deadline per read, and bounded in-memory caching.
 Release inactive bodies and expired directory results before trying another
-read under pressure. Use one pending refresh per target. The client must
+read under pressure. Inactive text and image previews share a 10 MiB
+accounting budget across the window, at two bytes per text or base64 character.
+Each pane keeps its visible body and its own tabs, reading positions and
+workspace binding. Reopen an evicted body with a fresh read.
+Use one pending refresh per target. The client must
 handle results independently of its current selection order.
 
 Use Rust-generated shared contracts in `bytebite-code-contracts`.

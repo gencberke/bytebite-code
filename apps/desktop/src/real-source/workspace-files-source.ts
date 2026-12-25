@@ -1,6 +1,5 @@
 import type {
   DirectoryRead,
-  FileRead,
   MarkdownMode,
   ReadingAnchor,
   VisibleWorkspaceFiles,
@@ -17,22 +16,19 @@ import type {
   WorkspaceDirectoryPage
 } from '../generated/contracts'
 import { canOpenFileTab, closePanelTab } from '../components/side-panel/side-panels.ts'
+import { WorkspacePreviewBudget, type BudgetedPreview } from './workspace-preview-budget.ts'
 import { foldersOverlap } from './workspace-folders.ts'
 import { readFile, type FileQuery } from './workspace-file-read.ts'
 
 type Folder = DirectoryRead & { stale?: boolean; pages: number; used: number }
-type Preview = FileRead & {
-  stale?: boolean
+type Preview = BudgetedPreview & {
   loaded?: boolean
-  used: number
   target?: Extract<VisibleWorkspaceFiles, { kind: 'file' }>
 }
 /** `invalidated`: the workspace may have changed while this read was in flight. */
 type ChatImageRead = { pending: boolean; used: number; image?: WorkspaceChatImage; invalidated?: boolean }
 type SessionFiles = {
   workspace: string
-  // Turns settle in position order, and their later change measurements can arrive in any order.
-  settledPosition: number
   binding?: string
   unavailable?: boolean
   folders: Map<string, Folder>
@@ -49,7 +45,6 @@ const emptyTree = { folders: new Map<string, DirectoryRead>(), expanded: new Set
 const chatImageBudget = 32 * 1024 * 1024
 const chatImageLimit = 64
 const chatImageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
-const inactiveBudget = 10 * 1024 * 1024
 const inactiveDirectoryLimit = 20_000
 const ancestors = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '')
 
@@ -69,8 +64,14 @@ function keepEntries(shown: WorkspaceDirectoryEntry[] | undefined, read: Workspa
   return same ? shown : read
 }
 
+// Sessions can invalidate a sibling workspace without ever opening Files.
+// Keep only the workspace identity and settlement fence until the first use.
+type Workspace = { workspace: string; settledPosition: number }
+
 export class RealWorkspaceFiles implements WorkspaceFilesSource {
-  private sessions = new Map<string, SessionFiles>()
+  private readonly workspaces = new Map<string, Workspace>()
+  private readonly sessions = new Map<string, SessionFiles>()
+  private readonly previews: WorkspacePreviewBudget
   private epoch?: string
   private visible?: VisibleWorkspaceFiles
   private listeners = new Set<() => void>()
@@ -90,12 +91,14 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
     directory: (request: ListWorkspaceDirectoryRequest) => Promise<WorkspaceDirectoryPage>,
     query: FileQuery,
     panels: SidePanelSource,
-    markdown: { read(): MarkdownMode; save(mode: MarkdownMode): void }
+    markdown: { read(): MarkdownMode; save(mode: MarkdownMode): void },
+    previews = new WorkspacePreviewBudget()
   ) {
     this.directory = directory
     this.query = query
     this.panels = panels
     this.markdown = markdown
+    this.previews = previews
   }
 
   version = () => this.revision
@@ -109,7 +112,8 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
     this.revision++
     for (const listener of this.listeners) listener()
   }
-  tree: WorkspaceFilesSource['tree'] = (id) => this.sessions.get(id) ?? emptyTree
+  tree: WorkspaceFilesSource['tree'] = (id) =>
+    this.sessions.get(id) ?? { ...emptyTree, workspace: this.workspaces.get(id)?.workspace }
   file = (id: string, path: string) => this.sessions.get(id)?.files.get(path)
 
   snapshot(
@@ -120,20 +124,17 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
     this.epoch = snapshot.epoch
     let changed = false
     const ids = new Set(snapshot.sessions.map(({ id }) => id))
-    for (const [id, session] of this.sessions) {
+    for (const id of this.workspaces.keys()) {
       if (!ids.has(id)) {
+        this.workspaces.delete(id)
         this.sessions.delete(id)
         this.clearWaiting(id)
         changed = true
-      } else {
-        for (const path of session.files.keys()) {
-          if (!this.panels.read()[id]?.tabs.some((tab) => tab.kind === 'file' && tab.path === path))
-            session.files.delete(path)
-        }
       }
     }
+    this.dropClosedTabs()
     for (const { id, workspace } of snapshot.sessions) {
-      const before = this.sessions.get(id)
+      const before = this.workspaces.get(id)
       if (before && !epochChanged && before.workspace === workspace) continue
       this.resetSession(id, workspace)
       if (before) this.clearFileTabs(id, reconcileTabs)
@@ -147,6 +148,7 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
   }
 
   private clearWaiting(id: string) {
+    if (!this.waiting.size) return
     const prefix = JSON.stringify([id]).slice(0, -1) + ','
     for (const key of this.waiting.keys()) {
       if (key.startsWith(prefix)) this.waiting.delete(key)
@@ -155,18 +157,29 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
 
   private resetSession(id: string, workspace: string, binding?: string) {
     this.clearWaiting(id)
-    this.sessions.set(id, {
-      workspace,
+    this.sessions.delete(id)
+    this.workspaces.set(id, { workspace, settledPosition: -1 })
+    if (binding) this.openSession(id, binding)
+  }
+
+  private openSession(id: string, binding?: string) {
+    const previous = this.sessions.get(id)
+    if (previous) return previous
+    const entry = this.workspaces.get(id)
+    if (!entry) return
+    const session: SessionFiles = {
+      workspace: entry.workspace,
       binding,
-      settledPosition: -1,
       folders: new Map(),
       expanded: new Set(),
       files: new Map(),
       images: new Map(),
-      imageScope: {},
+      imageScope: entry,
       imageRetryNeeded: false,
       scrollTop: 0
-    })
+    }
+    this.sessions.set(id, session)
+    return session
   }
 
   private clearFileTabs(id: string, reconcileTabs = true) {
@@ -184,15 +197,24 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
     })
   }
 
-  start() {
-    return this.panels.subscribe(() => {
-      for (const [id, session] of this.sessions) {
-        const tabs = this.panels.read()[id]?.tabs
-        for (const path of session.files.keys()) {
-          if (!tabs?.some((tab) => tab.kind === 'file' && tab.path === path)) session.files.delete(path)
-        }
+  private dropClosedTabs = () => {
+    if (!this.sessions.size) return
+    const panels = this.panels.read()
+    for (const [id, session] of this.sessions) {
+      const tabs = panels[id]?.tabs
+      for (const path of session.files.keys()) {
+        if (!tabs?.some((tab) => tab.kind === 'file' && tab.path === path)) session.files.delete(path)
       }
-    })
+    }
+  }
+
+  start() {
+    const disconnect = this.previews.connect(this.inactivePreviews)
+    const unsubscribe = this.panels.subscribe(this.dropClosedTabs)
+    return () => {
+      unsubscribe()
+      disconnect()
+    }
   }
 
   event(event: EngineEvent) {
@@ -200,7 +222,7 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
     // The engine names every Session in the switched worktree, by worktree identity.
     if (update.kind === 'checkoutSwitched') for (const id of update.sessionIds) this.invalidateSession(id)
     else if (update.kind === 'turnChanged' && ['completed', 'failed', 'interrupted'].includes(update.turn.status)) {
-      const origin = this.sessions.get(update.sessionId)
+      const origin = this.workspaces.get(update.sessionId)
       if (!origin?.workspace || update.turn.position <= origin.settledPosition) return
       origin.settledPosition = update.turn.position
       // A Turn can write anywhere in its folder, and a Session above or below it shows the same files.
@@ -229,6 +251,7 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
   close() {
     this.closed = true
     this.waiting.clear()
+    this.workspaces.clear()
     this.sessions.clear()
     this.publish()
     this.listeners.clear()
@@ -237,12 +260,25 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
   setVisible = (target?: VisibleWorkspaceFiles) => {
     const previous = this.visible
     this.visible = target
+    // A queued preview has no worker yet. Keep its tab and reading metadata
+    // for activation, and leave already running reads in their slots.
     if (
-      !target ||
-      previous?.sessionId !== target.sessionId ||
-      previous.kind !== target.kind ||
-      (target.kind === 'file' &&
-        previous.kind === 'file' &&
+      previous?.kind === 'file' &&
+      (target?.kind !== 'file' || target.sessionId !== previous.sessionId || target.path !== previous.path)
+    ) {
+      const { sessionId, path } = previous
+      const file = this.file(sessionId, path)
+      if (file && this.waiting.delete(JSON.stringify([sessionId, 'file', path]))) {
+        file.pending = false
+        file.stale = true
+        this.publish()
+      }
+    }
+    if (
+      previous?.sessionId !== target?.sessionId ||
+      previous?.kind !== target?.kind ||
+      (target?.kind === 'file' &&
+        previous?.kind === 'file' &&
         (previous.path !== target.path || previous.reveal !== target.reveal || previous.deleted !== target.deleted))
     ) {
       this.trim()
@@ -253,7 +289,7 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
   private activate() {
     const target = this.visible
     if (!target || this.syncing) return
-    const session = this.sessions.get(target.sessionId)
+    const session = this.openSession(target.sessionId)
     if (!session) return
     if (target.kind === 'files') {
       for (const path of ['', ...session.expanded]) {
@@ -270,7 +306,7 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
           previous.target?.line !== target.line ||
           previous.target?.endLine !== target.endLine ||
           previous.target?.reveal !== target.reveal)
-      if (previous) previous.used = ++this.clock
+      if (previous) previous.used = this.previews.touch()
       if (!previous || previous.stale || positioned || previous.target?.deleted !== target.deleted)
         this.readPreview(target, positioned)
     }
@@ -316,7 +352,7 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
   }
 
   toggleFolder = (id: string, path: string) => {
-    const session = this.sessions.get(id)
+    const session = this.openSession(id)
     if (!session) return
     if (session.expanded.has(path)) session.expanded.delete(path)
     else {
@@ -337,14 +373,14 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
     this.publish()
   }
   selectPath = (id: string, path: string) => {
-    const session = this.sessions.get(id)
+    const session = this.openSession(id)
     if (session) {
       session.selected = path
       this.publish()
     }
   }
   rememberTreeScroll = (id: string, top: number) => {
-    const session = this.sessions.get(id)
+    const session = this.openSession(id)
     if (session) session.scrollTop = top
   }
   setWrap = (id: string, path: string, wrap: boolean) => {
@@ -388,11 +424,12 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
     }
   }
 
-  chatImageScope = (id: string) => (this.syncing ? undefined : this.sessions.get(id)?.imageScope)
+  chatImageScope = (id: string) =>
+    this.syncing ? undefined : (this.sessions.get(id)?.imageScope ?? this.workspaces.get(id))
   chatImage = (id: string, path: string) => this.sessions.get(id)?.images.get(path)?.image
 
   loadChatImage = (id: string, path: string) => {
-    const session = this.sessions.get(id)
+    const session = this.openSession(id)
     if (!session || this.syncing || this.closed) return
     const previous = session.images.get(path)
     if (previous) {
@@ -492,7 +529,7 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
   }
 
   private readFolder(id: string, path: string, append = false) {
-    const session = this.sessions.get(id)
+    const session = this.openSession(id)
     if (!session || this.syncing) return
     const previous = session.folders.get(path)
     if (append && (!previous?.page?.nextCursor || previous.pending)) return
@@ -598,7 +635,7 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
       ...before,
       target,
       wrap: before?.wrap ?? false,
-      used: ++this.clock,
+      used: this.previews.touch(),
       mode: positioned || (!before && target.line !== undefined) ? 'source' : (before?.mode ?? this.markdown.read()),
       pending: true,
       stale: false,
@@ -733,28 +770,15 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
       }
     }
 
-    const inactive = [...this.sessions].flatMap(([id, session]) =>
-      [...session.files]
-        .filter(
-          ([path, file]) =>
-            file.result &&
-            !(this.visible?.kind === 'file' && this.visible.sessionId === id && this.visible.path === path)
-        )
-        .map(([, file]) => file)
-    )
-    let bytes = 0
-    for (const file of inactive.sort((a, b) => b.used - a.used)) {
-      const content = file.result?.content
-      if (!content) continue
-      bytes +=
-        content.kind === 'image'
-          ? content.dataBase64.length * 2
-          : content.kind === 'textComplete' || content.kind === 'textWindow'
-            ? content.text.length * 2
-            : 0
-      if (bytes > inactiveBudget) {
-        file.result = undefined
-        file.stale = true
+    this.previews.trim()
+  }
+
+  private readonly inactivePreviews = (inactive: BudgetedPreview[]) => {
+    const visible = this.visible
+    for (const [id, session] of this.sessions) {
+      for (const [path, file] of session.files) {
+        if (!file.result || (visible?.kind === 'file' && visible.sessionId === id && visible.path === path)) continue
+        inactive.push(file)
       }
     }
   }

@@ -875,3 +875,72 @@ test('cross-session chat image count and budget evictions mark only the evicted 
   )
   budgetHarness.close()
 })
+
+test('two panes share inactive preview capacity without evicting a visible file or its reading position', async () => {
+  const { ScriptedEngine, openRealController, sessionSummary } = await import('./scripted-engine-connection.ts')
+  const engine = new ScriptedEngine({ sessions: [sessionSummary('left'), sessionSummary('right')] })
+  const reads = []
+  engine.handlers.set('read_workspace_file', (args) => {
+    const request = /** @type {import('../../apps/desktop/src/generated/contracts').ReadWorkspaceFileRequest} */ (
+      args.request
+    )
+    reads.push([request.sessionId, request.path])
+    return result(request, piece(request.sessionId.padEnd(1024 * 1024, 'x')))
+  })
+  const window = await openRealController(engine)
+  try {
+    const pane = window.source.createPane()
+    const connection = pane.connect({ snapshot() {}, event() {}, resync() {}, error: assert.fail })
+    const a = window.source.workspaceFiles
+    const b = pane.workspaceFiles
+    const open = async (files, sessionId, path) => {
+      window.source.sidePanels.save(showFileTab(window.source.sidePanels.read(), sessionId, { path }))
+      files.setVisible({ sessionId, kind: 'file', path })
+      await tick()
+      assert.ok(files.file(sessionId, path)?.result.content.text.startsWith(sessionId))
+    }
+    const anchor = { line: 2, offset: 0, left: 0 }
+    await open(a, 'left', 'old.md')
+    a.rememberFilePosition('left', 'old.md', anchor)
+    await open(a, 'left', 'visible.md')
+    for (let i = 0; i < 6; i++) await open(b, 'right', i + '.md')
+    assert.ok(a.file('left', 'visible.md').result)
+    assert.ok(b.file('right', '5.md').result)
+    assert.equal(a.file('left', 'old.md').result?.content.kind, undefined)
+    assert.deepEqual(a.file('left', 'old.md').anchor, anchor)
+    assert.equal(reads.length, 8)
+    await open(b, 'right', '4.md')
+    assert.equal(reads.length, 8, 'reactivating a retained preview should not cause a read')
+    connection.close()
+    assert.equal(b.file('right', '4.md'), undefined)
+    await open(a, 'left', 'old.md')
+    assert.equal(reads.length, 9)
+    assert.deepEqual(a.file('left', 'old.md').anchor, anchor)
+  } finally {
+    window.close()
+  }
+})
+
+test('a fast tab switch lets the visible preview pass obsolete queued reads and reloads them on demand', async () => {
+  const started = []
+  const releases = []
+  const { source, open, close } = harness(dir, (request) => {
+    started.push(request.path)
+    return new Promise((resolve) => releases.push(() => resolve(result(request, piece(request.path)))))
+  })
+  for (let i = 0; i < 8; i++) open({ path: i + '.txt' })
+  assert.equal(started.length, 4)
+  releases.shift()()
+  await tick()
+  assert.deepEqual(started, ['0.txt', '1.txt', '2.txt', '3.txt', '7.txt'])
+  for (const release of releases.splice(0)) release()
+  await tick()
+  assert.equal(completeText(source, '7.txt'), '7.txt')
+  assert.equal(source.file('s', '5.txt').pending, false)
+  open({ path: '5.txt' })
+  assert.equal(started.at(-1), '5.txt')
+  releases.shift()()
+  await tick()
+  assert.equal(completeText(source, '5.txt'), '5.txt')
+  close()
+})

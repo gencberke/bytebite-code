@@ -1,0 +1,41 @@
+import type { FileRead } from '../app-source/workspace-files-source'
+
+const inactivePreviewBytes = 10 * 1024 * 1024
+export type BudgetedPreview = FileRead & { used: number; stale?: boolean }
+
+// The window shares a limit and recency order, never file content. Ask each
+// connected pane for its inactive bodies so a closed tab cannot be retained
+// by a second cache. Metadata, including reading anchors, stays in the pane.
+export class WorkspacePreviewBudget {
+  private readonly panes = new Set<(inactive: BudgetedPreview[]) => void>()
+  private clock = 0
+
+  connect(collect: (inactive: BudgetedPreview[]) => void) {
+    this.panes.add(collect)
+    return () => this.panes.delete(collect)
+  }
+
+  touch() {
+    return ++this.clock
+  }
+
+  trim() {
+    const inactive: BudgetedPreview[] = []
+    for (const collect of this.panes) collect(inactive)
+    let bytes = 0
+    for (const file of inactive.sort((a, b) => b.used - a.used)) {
+      const content = file.result?.content
+      if (!content) continue
+      bytes +=
+        content.kind === 'image'
+          ? content.dataBase64.length * 2
+          : content.kind === 'textComplete' || content.kind === 'textWindow'
+            ? content.text.length * 2
+            : 0
+      if (bytes > inactivePreviewBytes) {
+        file.result = undefined
+        file.stale = true
+      }
+    }
+  }
+}
