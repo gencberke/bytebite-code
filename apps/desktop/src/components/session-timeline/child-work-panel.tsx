@@ -15,6 +15,9 @@ export type SubagentListEntry = {
   elapsed?: ReactNode
   /** Live activity (tool calls, messages, awaiting requests) shown when opened in detail view. */
   activity?: ReactNode
+  /** A delegated Session can supply its own chronological detail. */
+  details?: ReactNode
+  sessionId?: string
   /** A delegated child's provider mark (GEN-69). */
   providerMark?: ReactNode
   providerName?: string
@@ -221,9 +224,10 @@ export function SubagentsPanel({
   if (selectedId) {
     return (
       <ChildWorkPanel
-        key={selectedId}
+        key={selected?.sessionId ?? selectedId}
         child={selected?.child}
         elapsed={selected?.elapsed}
+        details={selected?.details}
         activity={selected ? selected.activity : feedback}
         providerMark={selected?.providerMark}
         onOpenSession={selected?.onOpenSession}
@@ -336,6 +340,7 @@ export function ChildWorkPanel({
   child,
   elapsed,
   activity,
+  details,
   providerMark,
   onOpenSession,
   onBack,
@@ -346,6 +351,8 @@ export function ChildWorkPanel({
   elapsed?: ReactNode
   /** The child's own Items (tool runs, messages, awaiting requests, nested subagents). */
   activity?: ReactNode
+  /** A delegated Session can supply its own chronological detail. */
+  details?: ReactNode
   /** A delegated child's provider mark (GEN-69). */
   providerMark?: ReactNode
   /** Open a delegated child's own Session (GEN-69). */
@@ -420,7 +427,7 @@ export function ChildWorkPanel({
       </div>
       {/* The child's own work reads page by page as the reader scrolls, as a Turn's does. */}
       <div data-slot="child-work-scroll" data-history-scroll className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
-        {child ? <ChildWorkDetails child={child} activity={activity} /> : activity}
+        {details ?? (child ? <ChildWorkDetails child={child} activity={activity} /> : activity)}
       </div>
     </div>
   )

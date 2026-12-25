@@ -254,6 +254,10 @@ and retains the keyboard focus ring. Missing fields are named in the tooltip.
 When neither is available the line reads "Not reported". The brief uses an
 inset. A reported result or failure appears in reading text before Activity
 so the answer stays near the assignment even with a long tool history.
+From a delegated child's second Turn on, Activity shows the conversation
+instead of repeating the latest brief and result above it. Each prompt
+precedes its work and reply. The panel follows new messages at the bottom
+and pauses following while the reader scrolls back.
 Children launched together share one header
 with their counts and a stack of their marks, up to five; subagent lines
 stand a step taller than transcript lines; a child that outlives its Turn stays in view under the

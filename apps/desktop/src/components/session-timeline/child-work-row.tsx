@@ -196,22 +196,46 @@ export function ChildWorkBrief({ text }: { text: string }) {
  */
 export function ChildWorkDetails({
   child,
-  activity
+  activity,
+  conversation = false
 }: {
   child: ChildWorkView
   /** The child's own Items, composed from the timeline's composites. */
   activity?: ReactNode
+  /** The activity includes the full prompts and replies in reading order. */
+  conversation?: boolean
 }) {
+  const content = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const body = content.current
+    const scroll = body?.closest<HTMLElement>('[data-history-scroll]')
+    if (!conversation || !body || !scroll) return
+    let following = true
+    const track = () => {
+      following = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 2
+    }
+    const follow = () => {
+      if (following) scroll.scrollTop = scroll.scrollHeight
+    }
+    follow()
+    const observer = new ResizeObserver(follow)
+    observer.observe(body)
+    scroll.addEventListener('scroll', track)
+    return () => {
+      observer.disconnect()
+      scroll.removeEventListener('scroll', track)
+    }
+  }, [conversation])
   const outcomeNote = childWorkOutcomeNote(child)
   return (
-    <div className="flex flex-col gap-4">
-      {child.brief ? (
+    <div ref={content} className="flex flex-col gap-4">
+      {!conversation && child.brief ? (
         <section className="surface-inset flex flex-col gap-1 px-2 py-2">
           <h4 className="px-1 text-xs font-medium text-muted-foreground">{childWorkWording.briefHeading}</h4>
           <ChildWorkBrief text={child.brief} />
         </section>
       ) : null}
-      {child.result && childWorkSettled(child.state) ? (
+      {!conversation && child.result && childWorkSettled(child.state) ? (
         <section className="flex flex-col gap-1">
           <h4 className="px-1 text-label text-foreground">{childWorkWording.resultHeading}</h4>
           <ChildWorkMessage text={child.result} />
@@ -226,7 +250,7 @@ export function ChildWorkDetails({
       {activity ? (
         <section className="flex flex-col gap-1">
           <h4 className="px-1 text-xs font-medium text-muted-foreground">{childWorkWording.workHeading}</h4>
-          <div className="flex flex-col gap-1">{activity}</div>
+          <div className={conversation ? 'flex flex-col gap-3' : 'flex flex-col gap-1'}>{activity}</div>
         </section>
       ) : null}
       {outcomeNote ? <p className="px-1 text-xs text-muted-foreground">{outcomeNote}</p> : null}

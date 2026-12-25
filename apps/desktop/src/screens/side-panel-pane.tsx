@@ -24,6 +24,7 @@ import { workspaceChangesCounts, workspaceChangesView } from './workspace-change
 import { childWaitingKey, childWaitingOf } from './child-work-mapping'
 import { SessionBackgroundTasks } from './session-background-tasks'
 import type { ModelLabel } from './model-labels'
+import { SenderSessions } from './message-sender'
 import { SubagentsPane } from './subagents-pane'
 import { HistoryContent } from '@/components/session-timeline/history-content'
 import { fileNameOf } from '@/lib/path-names'
@@ -208,18 +209,20 @@ export function SidePanelPane({
           <HistoryContent view={{ pending: true }} onRetry={() => undefined} />
         ) : (
           <SessionBackgroundTasks.Provider value={controller}>
-            <SubagentsPane
-              key={selected}
-              history={history}
-              provider={provider}
-              modelLabel={modelLabelFor(providerInstance)}
-              waiting={waiting}
-              selectedId={active.childId}
-              onSelect={sidePanel.showSubagent}
-              onBack={() => sidePanel.showSubagent()}
-              childHistories={controller.childHistories}
-              onOpenSession={openChildSession}
-            />
+            <SenderSessions.Provider value={controller}>
+              <SubagentsPane
+                key={selected}
+                history={history}
+                provider={provider}
+                modelLabel={modelLabelFor(providerInstance)}
+                waiting={waiting}
+                selectedId={active.childId}
+                onSelect={sidePanel.showSubagent}
+                onBack={() => sidePanel.showSubagent()}
+                childHistories={controller.childHistories}
+                onOpenSession={openChildSession}
+              />
+            </SenderSessions.Provider>
           </SessionBackgroundTasks.Provider>
         )
       ) : showingChanges && workspaceChanges ? null : active?.kind === 'files' && source && tree ? (

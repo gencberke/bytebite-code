@@ -75,24 +75,23 @@ export function SubagentsPane({
     if (!child) return []
     const delegated = delegatedChild(item)
     // Only the open child reads its work: a delegated child's from its own Session (GEN-69).
-    const activity =
-      item.id !== selectedId ? undefined : delegated ? (
-        childHistories ? (
-          <DelegatedChildActivity
-            histories={childHistories}
-            sessionId={delegated.sessionId}
-            provider={delegated.provider}
-          />
-        ) : undefined
-      ) : (
-        <HistorySubagentActivity history={history} child={item} />
-      )
+    const selected = item.id === selectedId
     const entry: SubagentListEntry = {
       child,
       providerMark: childMark(item, navigation),
       providerName: delegated ? providerDisplayName(delegated.provider) : providerName,
       elapsed: childRunning(item) ? <ChildElapsed startedAtMs={item.subagent!.startedAtMs} /> : undefined,
-      activity,
+      sessionId: delegated?.sessionId,
+      activity: selected && !delegated ? <HistorySubagentActivity history={history} child={item} /> : undefined,
+      details:
+        selected && delegated && childHistories ? (
+          <DelegatedChildActivity
+            child={child}
+            histories={childHistories}
+            sessionId={delegated.sessionId}
+            provider={delegated.provider}
+          />
+        ) : undefined,
       onOpenSession: selectedId && delegated ? onOpenSession?.(delegated.sessionId) : undefined
     }
     if (!selectedId) rowCache.set(item, entry)

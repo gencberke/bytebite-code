@@ -465,7 +465,9 @@ test('a delegated child is followed, answered and opened from its parent, never 
 test("a delegated child's later Turns load in the Subagents tab, on a budget apart from its parent's", async (t) => {
   const ui = await renderApp(t)
   const { SessionScreen } = await import('../src/screens/session-screen')
-  const { ScriptedEngine, openRealController, settle, historyItem } = (await import(harnessUrl)) as Harness
+  const { ScriptedEngine, openRealController, settle, historyItem, turnOverview, textValue } = (await import(
+    harnessUrl
+  )) as Harness
   const engine = new ScriptedEngine({})
   const parent = engine.addSession('parent', {
     status: 'working',
@@ -484,6 +486,27 @@ test("a delegated child's later Turns load in the Subagents tab, on a budget apa
       delegatedBy: { parentSessionId: parent.id, taskId: 'task-1' }
     }
   })
+  const conversationTurn = (position: number, status: 'working' | 'completed') => {
+    const id = `child-t${position}`
+    const prompt = historyItem(child.id, id, `${id}-user`, 0, {
+      kind: 'userMessage',
+      senderSessionId: parent.id,
+      text: textValue(`${id}-prompt`, `Review patch ${position}`)
+    })
+    const answer = historyItem(child.id, id, `${id}-answer`, 1, {
+      text: textValue(`${id}-reply`, `Findings ${position}`),
+      completed: status === 'completed'
+    })
+    engine.items.set(id, [prompt, answer])
+    engine.changeTurn(
+      turnOverview(child.id, id, position, status, {
+        itemCount: 2,
+        userMessage: prompt,
+        finalAssistantMessage: answer.completed ? answer : null
+      })
+    )
+  }
+  for (let position = 1; position <= 5; position++) conversationTurn(position, 'completed')
   const parentTurn = engine.latestTurn(parent.id)!
   engine.items.set(parentTurn.id, [
     historyItem(parent.id, parentTurn.id, 'entry', 1, {
@@ -534,6 +557,22 @@ test("a delegated child's later Turns load in the Subagents tab, on a budget apa
     parentRetained,
     "the child's history counts against a budget of its own, never the parent timeline's"
   )
+
+  const messages = () =>
+    ui.container.querySelector('[data-slot="child-work-scroll"]')!.textContent!.match(/Review patch \d|Findings \d/g)
+  const earlier = [1, 2, 3, 4, 5].flatMap((n) => [`Review patch ${n}`, `Findings ${n}`])
+  assert.deepEqual(messages(), earlier)
+  assert.equal(
+    ui.container.querySelector('[data-slot="child-work-scroll"] [data-slot="message-sender"] button')?.textContent,
+    parent.title
+  )
+  for (const state of ['working', 'completed'] as const) {
+    await ui.act(async () => {
+      conversationTurn(6, state)
+      await settle()
+    })
+    assert.deepEqual(messages(), [...earlier, 'Review patch 6', 'Findings 6'], state)
+  }
 
   // A connection gap reads the open child's history again from the snapshot that ends the gap,
   // never from the snapshot the gap made stale (sixth outside review).

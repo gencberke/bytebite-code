@@ -297,7 +297,7 @@ export async function delegationStates(app, { shot }) {
   assert.ok(!(await sidebarRows(app)).includes(ids.child), 'the settled child stays off the sidebar')
   // The settled parent Turn folds its work, line included; its detail stays open beside it.
   const panelText = () =>
-    browser.execute(() => document.querySelector('[data-slot="child-work-panel"]')?.textContent ?? '')
+    app.browser.execute(() => document.querySelector('[data-slot="child-work-panel"]')?.textContent ?? '')
   await until(async () => /done/.test(await panelText()), 'the detail shows the settled child')
   observed.panelSettled = await panelText()
   await shot(app, 'delegation-delivered', { extraRegions })
@@ -311,6 +311,17 @@ export async function delegationStates(app, { shot }) {
   observed.childView = await browser.$('[data-slot="app-panel"]').getText()
   assert.ok(!(await sidebarRows(app)).includes(ids.child), 'the opened child stays off the sidebar')
   await shot(app, 'delegation-child-opened')
+
+  // Continue in the same child Session. Its original task report alone cannot
+  // describe both exchanges when the parent reopens the detail.
+  await app.send('Check the file a second time.')
+  await browser.$('[aria-label="Approval request"]').waitForDisplayed({ timeout: 15000 })
+  await app.choose('Decline')
+  await until(
+    async () =>
+      (await turns(app)).length === 2 && (await (await turns(app))[1].getAttribute('data-turn-status')) === 'completed',
+    'the child finishes its second Turn'
+  )
 
   // Quit and relaunch: the result is neither lost nor delivered again.
   await app.close()
@@ -326,6 +337,12 @@ export async function delegationStates(app, { shot }) {
   assert.ok(!(await sidebarRows(app)).includes(ids.child), 'the child stays off the sidebar after the relaunch')
   observed.afterRelaunch = { deliveries: (await deliveries(app)).length, turns: (await turns(app)).length }
   await app.capture('delegation-after-relaunch')
+  await app.browser.$('[data-slot="child-work-end-line"] button').click()
+  await until(
+    async () => /Write approved\.txt.*Written.*Check the file a second time\..*Denied/s.test(await panelText()),
+    'both child exchanges appear in order'
+  )
+  await app.capture('delegation-conversation')
 }
 
 /** What the app pushed into the parent's working Turn, as the provider received it. */
