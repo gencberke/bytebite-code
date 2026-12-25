@@ -947,6 +947,70 @@ async fn attached_first_message_is_refused_after_its_draft_moves() {
     engine.shutdown().await;
 }
 
+#[tokio::test]
+async fn a_sent_file_is_copied_to_its_session_draft_and_sent_again() {
+    let folder = TempDir::new().unwrap();
+    let peer = Arc::new(Peer::default());
+    let engine = open(folder.path(), peer.clone());
+    let sent = attach(&engine, None, "note.txt", b"evidence");
+    let draft = || AttachedMessageTarget::Draft {
+        expected_draft_revision: None,
+    };
+    let first = engine.dispatch(attached("first", draft(), std::slice::from_ref(&sent)));
+    let session = first.session_id.unwrap();
+    wait(|| peer.requests.lock().unwrap().len() == 1).await;
+    settle(&engine, &peer, &session).await;
+    let item = engine
+        .read_session_control(&session)
+        .unwrap()
+        .latest_turn
+        .unwrap()
+        .user_message
+        .unwrap()
+        .id;
+    let other = attach(&engine, None, "other.txt", b"other");
+    let elsewhere = engine
+        .dispatch(attached("other", draft(), &[other]))
+        .session_id
+        .unwrap();
+    wait(|| peer.requests.lock().unwrap().len() == 2).await;
+
+    // Only the exact Session, message and file open it.
+    for (session, item, id) in [
+        (elsewhere.as_str(), item.as_str(), sent.id.as_str()),
+        (session.as_str(), "another-item", sent.id.as_str()),
+        (session.as_str(), item.as_str(), "another-file"),
+    ] {
+        assert!(engine.prepare_saved_attachment(session, item, id).is_err());
+    }
+
+    let copy = engine
+        .prepare_saved_attachment(&session, &item, &sent.id)
+        .unwrap();
+    assert_ne!(copy.id, sent.id);
+    assert_eq!((copy.name.as_str(), copy.size_bytes), ("note.txt", 8));
+    let again = engine.dispatch(attached(
+        "again",
+        AttachedMessageTarget::Session {
+            session_id: session.clone(),
+        },
+        std::slice::from_ref(&copy),
+    ));
+    assert!(again.accepted, "{again:?}");
+    wait(|| peer.requests.lock().unwrap().len() == 3).await;
+    match &peer.requests.lock().unwrap()[2].attachments[0] {
+        PreparedAttachment::File { path, .. } => assert_eq!(fs::read(path).unwrap(), b"evidence"),
+        PreparedAttachment::Image { .. } => panic!("the copy is not a file"),
+    }
+    assert!(
+        engine
+            .read_message_attachment(&session, &item, &sent.id)
+            .is_ok(),
+        "the first message keeps its own file"
+    );
+    engine.shutdown().await;
+}
+
 async fn settle(engine: &Engine, peer: &Peer, session: &str) {
     wait(|| {
         peer.finish.notify_one();

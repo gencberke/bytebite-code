@@ -106,12 +106,13 @@ not reset the limit. A manual follow-up ends the chain.
 ## Try a failed message again
 
 The latest Turn's failure notice offers **Try again** when the user wrote its
-message. It sends the same text and Skills as a new follow-up with the current
-next-message settings and leaves the composer's draft alone. The failed Turn
-stays in history. A lost receipt repeats the same command id while
-the Session stays open in its pane. The action is
-absent for a usage limit (which has its own notice), a message with
-attachments, a Session with queued messages, or while Send itself is blocked.
+message. It sends the same text, Skills and
+[copies of its files](message-attachments.md#ownership) as a new follow-up with
+the current next-message settings and leaves the composer's draft alone. The
+failed Turn stays in history. If a file cannot be copied, nothing is sent and
+the reason shows. A lost receipt repeats the same command id while the Session
+stays open in its pane. The action is absent for a usage limit (which has its
+own notice), a Session with queued messages, or while Send itself is blocked.
 
 ## Next-message model selection
 

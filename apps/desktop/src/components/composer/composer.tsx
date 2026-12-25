@@ -644,7 +644,7 @@ export function Composer({
           {turn === 'idle' ? (draftAction ?? send) : send}
         </div>
       </div>
-      {interrupted && onBringBack && !message && !readOnly && !editing && !pending ? (
+      {interrupted && onBringBack && !message && !attachments.length && !readOnly && !editing && !pending ? (
         <Button
           variant="ghost"
           className="self-start"

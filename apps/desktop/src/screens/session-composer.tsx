@@ -65,10 +65,11 @@ export function followUpModes(
     : { sendMode: 'queue', alternateMode: 'steer' }
 }
 
-/** Whether the message that started the last Turn has text to write from again. */
+/** Whether the message that started the last Turn has text or files to write from again. */
 function canBringBack(turn: TurnOverview | undefined) {
-  const text = userMessageOf(turn)?.text.preview
-  return !!text && !hasSentReviewComments(text)
+  const message = userMessageOf(turn)
+  if (!message) return false
+  return (!!message.text.preview || !!message.attachments?.length) && !hasSentReviewComments(message.text.preview)
 }
 
 const noSubscription = () => () => {}

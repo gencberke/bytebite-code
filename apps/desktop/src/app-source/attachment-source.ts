@@ -1,4 +1,4 @@
-import type { SessionAttachmentPage } from '../generated/contracts'
+import type { MessageAttachment, SessionAttachmentPage } from '../generated/contracts'
 
 export type AttachmentTarget = { kind: 'draft' | 'session'; id: string }
 export type AttachmentOrigin = 'select' | 'drop' | 'paste'
@@ -51,6 +51,12 @@ export interface NativeAttachmentSource {
   removeSession(sessionId: string): void
   prepareSend(target: AttachmentTarget, clientIds: string[]): Promise<PreparedNativeSend>
   restoreForkFiles?(target: AttachmentTarget, ids: string[], itemId: string): Promise<void>
+  /** Adds copies of a saved message's files to its Session's draft. */
+  restoreSent(sessionId: string, itemId: string, attachments: MessageAttachment[]): void
+  /** Copies a saved message's files for a Send that leaves the draft alone; all or none. */
+  copySent(sessionId: string, itemId: string, attachments: MessageAttachment[]): Promise<string[]>
+  /** Releases copies that no message took. */
+  discardCopies(sessionId: string, attachmentIds: string[]): Promise<void>
   consume(target: AttachmentTarget, clientIds: string[]): void
   listSent(sessionId: string, offset: number): Promise<SessionAttachmentPage>
   preview(source: AttachmentPreviewTarget): Promise<AttachmentSample>

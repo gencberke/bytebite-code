@@ -28,7 +28,8 @@ pub struct MessageAttachment {
     rename_all_fields = "camelCase"
 )]
 pub enum MessageAttachmentInput {
-    ForkRetry {
+    /// A file of a message already saved in the draft's Session.
+    SavedMessage {
         item_id: String,
         attachment_id: String,
     },

@@ -7,6 +7,7 @@ import type {
   Command,
   CommandReceipt,
   EngineUpdate,
+  HistoryItem,
   SessionSummary,
   Snapshot,
   TurnOverview,
@@ -18,6 +19,7 @@ type Engine = {
   snapshot: Snapshot
   controls: Map<string, { runtimePresent: boolean }>
   texts: Map<string, string>
+  items: Map<string, HistoryItem[]>
   addSession(
     id: string,
     options: { turns: number; status: TurnStatus; summary: Partial<SessionSummary> }
@@ -567,6 +569,52 @@ test('a lost Try again reply says nothing more once its Turn arrives', async () 
   )
 })
 
+test('files of the last message come back to the box, or go with Try again without touching it', async () => {
+  let engine!: Engine
+  await withComposer(
+    'failed',
+    async ({ updateEngine, editDraft, click, key, draft, hasButton }) => {
+      const failed = engine.latestTurn('open')!
+      const file = { id: 'a', name: 'notes.txt', kind: 'text' as const, mimeType: 'text/plain', sizeBytes: 5 }
+      const message = { ...failed.userMessage!, attachments: [file] }
+      engine.items.set(failed.id, [message])
+      await updateEngine(() => engine.changeTurn({ ...failed, ...failure(failed), userMessage: message }))
+      const invoke = engine.invoke
+      const sent: Command[] = []
+      engine.invoke = async (name, args) => {
+        if (args?.command?.kind !== 'submitAttachedMessage') return invoke(name, args)
+        sent.push(args.command)
+        return {
+          commandId: args.command.commandId,
+          sessionId: 'open',
+          accepted: false,
+          projectId: null,
+          turnId: null,
+          error: 'Refused'
+        }
+      }
+      await click('Try again')
+      const [command] = sent
+      assert.deepEqual(command?.kind === 'submitAttachedMessage' && command.attachmentIds, ['retry-a'])
+      assert.equal(draft(), 'Check the failing test')
+      assert.equal(hasButton('Remove notes.txt'), false, 'the draft takes no file from it')
+
+      await key('ArrowUp')
+      assert.equal(hasButton('Remove notes.txt'), false, 'a written draft is never replaced')
+      await editDraft('')
+      await key('ArrowUp')
+      assert.equal(draft(), message.text.preview)
+      assert.ok(hasButton('Remove notes.txt'))
+      await editDraft('')
+      await key('ArrowUp')
+      assert.equal(draft(), '', 'nor is a draft that holds a file')
+    },
+    0,
+    {},
+    (value) => (engine = value)
+  )
+})
+
 test('Try again is offered only when the same message can be sent', async () => {
   let engine!: Engine
   await withComposer(
@@ -579,8 +627,6 @@ test('Try again is offered only when the same message can be sent', async () => 
       }
       assert.equal(await offered(failed), true)
       const message = failed.userMessage!
-      const file = { id: 'a', name: 'notes.txt', kind: 'text' as const, mimeType: 'text/plain', sizeBytes: 5 }
-      assert.equal(await offered({ ...failed, userMessage: { ...message, attachments: [file] } }), false)
       assert.equal(await offered({ ...failed, userMessage: { ...message, senderSessionId: 'other' } }), false)
       assert.equal(await offered({ ...failed, status: 'interrupted' }), false)
       assert.equal(await offered(failed), true)

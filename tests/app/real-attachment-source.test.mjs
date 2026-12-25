@@ -438,3 +438,39 @@ test('scrolling past a sent image releases its thumbnail even if decoding finish
   assert.deepEqual(held.revoked, ['blob:late', 'blob:current'])
   source.close()
 })
+
+test('a sent message gives copies to its draft or to one Send, and a failed copy leaves none behind', async () => {
+  const files = [metadata('photo', 'a.txt'), metadata('sheet', 'b.txt')]
+  const saved = (attachmentId) => ({ kind: 'savedMessage', itemId: 'item', attachmentId })
+  let missing = true
+  const { source, calls } = fixture({
+    prepare: async (owner, input) => {
+      calls.push(['prepare', owner, input])
+      if (input.attachmentId === 'sheet' && missing) throw new Error('The saved attachment file is missing from disk.')
+      return metadata(`copy-${input.attachmentId}`, 'a.txt')
+    }
+  })
+  await assert.rejects(source.copySent('saved', 'item', files), /missing from disk/)
+  assert.deepEqual(calls, [
+    ['prepare', 'saved', saved('photo')],
+    ['prepare', 'saved', saved('sheet')],
+    ['remove', 'saved', 'copy-photo']
+  ])
+  assert.deepEqual(source.draft(session), [], 'a copy for one Send never shows in the draft')
+
+  source.restoreSent('saved', 'item', files)
+  await setImmediate()
+  assert.deepEqual(
+    source.draft(session).map(({ name, status }) => [name, status]),
+    [
+      ['a.txt', 'ready'],
+      ['b.txt', 'error']
+    ]
+  )
+  missing = false
+  await source.retry(session, source.draft(session)[1].id, () => true)
+  await setImmediate()
+  const ids = source.draft(session).map(({ id }) => id)
+  const prepared = await source.prepareSend(session, ids)
+  assert.deepEqual(prepared.ready && prepared.attachmentIds, ['copy-photo', 'copy-sheet'])
+})

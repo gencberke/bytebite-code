@@ -71,6 +71,10 @@ The store retains an independent copy of each attachment on disk under
 `attachments/` alongside its SQLite metadata row. A staged attachment belongs
 to the New session draft or an identified existing Session. Draft removal
 releases only an unclaimed attachment in that draft and deletes its disk file.
+A file of a saved message can be copied to a new draft attachment of the same
+Session, so a stopped or failed message can be written or sent again. The exact
+Session, message and attachment identity are required, no user path is reopened
+and the first message keeps its file.
 During preparation the body is written to a temporary file outside the engine
 lock. Startup reclaims interrupted writes as well as abandoned draft rows and
 files, including after Quit during preparation. Accepted attachments belong to
@@ -116,8 +120,8 @@ entry, and attachment identity.
   target in view is the one shown. A later success of an action, or a send,
   clears that target's action error; switching away and back keeps it.
 - `prepare_message_attachment` takes optional `draftSessionId` and an
-  `input` of kind `selectedPath` with `path`, or `bytes` with `name`
-  and `dataBase64`. It returns the attachment's ID, name, kind, canonical
+  `input` of kind `selectedPath` with `path`, `bytes` with `name`
+  and `dataBase64`, or `savedMessage` with `itemId` and `attachmentId`. It returns the attachment's ID, name, kind, canonical
   MIME type and size.
 - A ready draft image shows a thumbnail in the composer (GEN-281). The
   renderer decodes a pasted or dropped file it still holds directly when the

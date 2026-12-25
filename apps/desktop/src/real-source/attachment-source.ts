@@ -15,7 +15,10 @@ import type { MessageAttachment, MessageAttachmentContent, MessageAttachmentInpu
 import { fileNameOf } from '../lib/path-names.ts'
 import { browserThumbnails, type AttachmentThumbnails } from './attachment-thumbnail.ts'
 
-type IntakeFile = { kind: 'selectedPath'; path: string } | { kind: 'file'; file: File }
+type IntakeFile =
+  | { kind: 'selectedPath'; path: string }
+  | { kind: 'file'; file: File }
+  | { kind: 'saved'; itemId: string; attachment: MessageAttachment }
 type IntakeRecord = {
   target: AttachmentTarget
   input: IntakeFile
@@ -43,9 +46,12 @@ const owner = (target: AttachmentTarget) => (target.kind === 'session' ? target.
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : typeof error === 'string' ? error : 'The attachment could not be prepared.'
 
+const savedInput = (itemId: string, attachmentId: string) => ({ kind: 'savedMessage' as const, itemId, attachmentId })
+
 async function inputFor(input: IntakeFile): Promise<MessageAttachmentInput> {
   // Native picker/drop paths are one-use selection grants. Arbitrary paths are never read here.
   if (input.kind === 'selectedPath') return input
+  if (input.kind === 'saved') return savedInput(input.itemId, input.attachment.id)
   const file = input.file
   if (file.size > fileLimit) throw new Error('Choose a file up to 50 MiB.')
   const bytes = new Uint8Array(await file.arrayBuffer())
@@ -119,7 +125,8 @@ export class RealAttachments implements NativeAttachmentSource {
     for (const input of inputs.slice(0, slots)) {
       const id = this.commandId()
       const file = input.kind === 'file' ? input.file : undefined
-      const name = input.kind === 'file' ? input.file.name : fileNameOf(input.path)
+      const saved = input.kind === 'saved' ? input.attachment : undefined
+      const name = input.kind === 'selectedPath' ? fileNameOf(input.path) : (saved ?? file)!.name
       const record: IntakeRecord = {
         target: { ...target },
         input,
@@ -127,9 +134,9 @@ export class RealAttachments implements NativeAttachmentSource {
           id,
           origin,
           name,
-          size: file?.size ?? 0,
-          type: file?.type ?? '',
-          kind: file?.type.startsWith('image/') ? 'image' : 'file',
+          size: saved?.sizeBytes ?? file?.size ?? 0,
+          type: saved?.mimeType ?? file?.type ?? '',
+          kind: saved?.kind === 'image' || file?.type.startsWith('image/') ? 'image' : 'file',
           status: 'preparing'
         }
       }
@@ -264,9 +271,33 @@ export class RealAttachments implements NativeAttachmentSource {
       if (!record?.prepared) continue
       const attachmentId = record.prepared.id
       record.prepared = undefined
-      record.task = this.prepare(record, { kind: 'forkRetry', itemId, attachmentId })
+      record.task = this.prepare(record, savedInput(itemId, attachmentId))
       await record.task
     }
+  }
+
+  restoreSent(sessionId: string, itemId: string, attachments: MessageAttachment[]) {
+    this.intake(
+      { kind: 'session', id: sessionId },
+      'select',
+      attachments.map((attachment) => ({ kind: 'saved', itemId, attachment }))
+    )
+  }
+
+  async copySent(sessionId: string, itemId: string, attachments: MessageAttachment[]) {
+    const copies: string[] = []
+    try {
+      for (const { id } of attachments) copies.push((await this.port.prepare(sessionId, savedInput(itemId, id))).id)
+    } catch (error) {
+      await this.discardCopies(sessionId, copies)
+      throw error
+    }
+    return copies
+  }
+
+  async discardCopies(sessionId: string, attachmentIds: string[]) {
+    // Startup reclaims a copy that could not be removed now.
+    for (const id of attachmentIds) await this.port.remove(sessionId, id).catch(() => undefined)
   }
 
   /** A positive receipt transfers ownership to the engine. It now serves the queue or history. */

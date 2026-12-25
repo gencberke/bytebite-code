@@ -23,7 +23,7 @@ export type MessageAttachmentKind = "text" | "image" | "pdf" | "docx" | "file";
 
 export type MessageAttachment = { id: string, name: string, mimeType: string, kind: MessageAttachmentKind, sizeBytes: number, };
 
-export type MessageAttachmentInput = { "kind": "forkRetry", itemId: string, attachmentId: string, } | { "kind": "selectedPath", path: string, } | { "kind": "bytes", name: string, dataBase64: string, };
+export type MessageAttachmentInput = { "kind": "savedMessage", itemId: string, attachmentId: string, } | { "kind": "selectedPath", path: string, } | { "kind": "bytes", name: string, dataBase64: string, };
 
 export type AttachedMessageTarget = { "kind": "draft", expectedDraftRevision: string | null, } | { "kind": "session", sessionId: string, } | { "kind": "steer", sessionId: string, expectedTurnId: string, expectedProviderInstance: string, } | { "kind": "queue",
 /**

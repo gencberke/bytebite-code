@@ -1,3 +1,4 @@
+import { pastePhoto } from './attachments.mjs'
 import assert from 'node:assert/strict'
 import { executableName } from '../../scripts/toolchain.mjs'
 import { execFileSync } from 'node:child_process'
@@ -563,6 +564,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     })
   await scenario('C5-reported', 'reported-failure', async (app) => {
     await app.setup()
+    await pastePhoto(app, 'evidence.png')
     await app.send()
     await app.partial()
     await app.gate('continue')
@@ -586,7 +588,16 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     assert.equal(texts.length, 2)
     assert.equal(texts[1].split('\n')[0], sent.split('\n')[0])
     assert.equal(await app.browser.$$('button=Try again').length, 1, 'only the latest failed Turn offers it')
-    app.result.assertions.push('Try again sends the failed message again as a new Turn')
+    const pictures = '[data-slot="saved-attachments"] button[aria-label="Inspect evidence.png"]'
+    assert.equal(await app.browser.$$(pictures).length, 2, 'each Turn keeps its own copy of the picture')
+    const field = app.browser.$('textarea[aria-label="Message"]')
+    await field.click()
+    await app.browser.keys('ArrowUp')
+    await app.browser.$('ul[aria-label="Attachments"] button[aria-label="Inspect evidence.png"]').waitForDisplayed()
+    assert.notEqual(await field.getValue(), '')
+    app.result.assertions.push(
+      'Try again sends the failed message and its picture as a new Turn; Up brings both back to the box'
+    )
   })
   await scenario('C5-silent-exit', 'silent-exit', async (app) => {
     await app.setup()

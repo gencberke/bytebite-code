@@ -15,6 +15,7 @@ import type {
   AttachedMessageTarget,
   Command,
   CommandReceipt,
+  HistoryItem,
   MessageAttachment,
   SkillSelection
 } from '../generated/contracts'
@@ -560,6 +561,17 @@ export class ComposerFlow {
       return
     }
     if (this.native) this.showIntake(target, this.native.files(target, origin, files))
+  }
+
+  /** Puts a saved message's text and copies of its files in its Session's empty draft. */
+  restoreSent = (message: HistoryItem, text: string) => {
+    const context = this.context()
+    const { target } = context
+    if (this.closed || archivedTarget(context) || this.status(target).sending || this.editing(target)) return
+    if (target.kind !== 'session' || target.id !== message.sessionId) return
+    if (outgoingText(this.state.drafts[attachmentTargetKey(target)]) || this.draftAttachments.length) return
+    this.setDraft(text)
+    if (message.attachments?.length) this.native?.restoreSent(target.id, message.id, message.attachments)
   }
 
   pasteText = (text: string) => {

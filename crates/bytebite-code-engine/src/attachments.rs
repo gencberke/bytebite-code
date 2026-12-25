@@ -286,21 +286,23 @@ impl Engine {
         self.prepare_message_attachment(draft_session_id, name, bytes)
     }
 
-    /// The failed Turn retains its files. Retry gets new draft IDs without reopening user paths.
-    pub fn prepare_fork_retry(
+    /// Copies a file of the Session's own saved message to its draft. The message keeps its file;
+    /// the copy gets a new draft ID, and no user path is opened again.
+    pub fn prepare_saved_attachment(
         &self,
         session: &str,
         item: &str,
         id: &str,
     ) -> Result<MessageAttachment, String> {
         let (attachment,_,file) = self.with_attachments(|state,db,dir| {
-            let summary = &state.sessions.get(session).ok_or("Session not found")?.summary;
-            if summary.fork.is_none() || summary.provider_conversation_reference.is_some() {
-                return Err("The fork has already started.".into());
+            if !state.sessions.contains_key(session) {
+                return Err("The attachment's session no longer exists.".into());
             }
             let (raw,blob):(String,Vec<u8>) = db.query_row(
                 "SELECT metadata,original FROM message_attachments WHERE id=?1 AND session_id=?2 AND item_id=?3 AND length(CAST(metadata AS BLOB))<=2048",
-                params![id,session,item], |row| Ok((row.get(0)?,row.get(1)?))).map_err(|e|e.to_string())?;
+                params![id,session,item], |row| Ok((row.get(0)?,row.get(1)?)))
+                .optional().map_err(|e|e.to_string())?
+                .ok_or_else(|| String::from("Attachment not found for this message or draft."))?;
             open_saved(dir,id,&raw,&blob)
         })?;
         self.prepare_message_attachment_file(Some(session), &attachment.name, file)

@@ -288,10 +288,11 @@ Text drops in the draft stay native, while dropped files use attachment intake.
 Indentation, command and file completion use the editor's undo history where
 available. Completing an unchanged token still places the caret after its space.
 After Stop settles as interrupted, **Edit stopped message** restores the
-complete opening text while the draft is empty; Up does the same after any Turn.
-A message longer than its preview is read whole first. Attachments and Skills
-do not come back. A message sent with review comments is not offered, or is
-refused once read when its preview was too short to show them.
+complete opening text and [copies of its files](message-attachments.md#ownership)
+while the draft is empty; Up does the same after any Turn. A message longer
+than its preview is read whole first. Skills do not come back. A message sent
+with review comments is not offered, or is refused once read when its preview
+was too short to show them.
 The next Send creates a follow-up and preserves earlier work and history.
 
 ## Differences from the reference

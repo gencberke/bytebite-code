@@ -1062,8 +1062,7 @@ export class SessionController {
       // The user may have gone elsewhere or begun another message while a long one was read.
       if (this.closed || this.state.selected !== sessionId) return
       if (userMessageOf(this.state.control?.latestTurn)?.id !== message.id) return
-      if (this.composer.editing() || this.composer.readDraft()) return
-      this.setDraft(text)
+      this.composer.restoreSent(message, text)
     }
     if (message.text.complete) {
       restore(message.text.preview)
@@ -1081,16 +1080,17 @@ export class SessionController {
     })
   }
 
-  /** The failed Turn's message can be sent again as it was. Saved attachments cannot be sent again. */
+  /** The failed Turn's message can be sent again as it was. */
   canTryAgain(turn: TurnOverview) {
     const { control } = this.state
+    const message = userMessageOf(turn)
     return (
       turn.status === 'failed' &&
       !turn.limit &&
       control?.latestTurn?.id === turn.id &&
       !control.summary.queue.entries.length &&
-      !userMessageOf(turn)?.attachments?.length &&
-      !!userMessageOf(turn)
+      !!message &&
+      (!message.attachments?.length || !!this.composer.native)
     )
   }
 
@@ -1104,29 +1104,36 @@ export class SessionController {
       const available = () => this.state.selected === turn.sessionId && this.canTryAgain(turn) && !this.block
       if (!message || !available()) return
       const target = sessionTarget(turn.sessionId)
+      const files = message.attachments ?? []
+      const native = this.composer.native
+      let copies: string[] = []
       try {
         const tried = this.unconfirmedTries.get(turn.sessionId)
         let command = tried?.turnId === turn.id ? tried.command : undefined
         if (!command) {
           const text = await readSentText(this.source.historyReader, this.historyReads, message)
-          // Another message may have been sent while a long one was read.
-          if (this.closed || !available()) return
+          if (files.length && native) copies = await native.copySent(turn.sessionId, message.id, files)
+          // Another message may have been sent while a long one was read or its files were copied.
+          if (this.closed || !available()) return void native?.discardCopies(turn.sessionId, copies)
           const commandId = this.commandId()
-          command = message.skills?.length
-            ? {
-                kind: 'submitAttachedMessage',
-                commandId,
-                target: { kind: 'session', sessionId: turn.sessionId },
-                text,
-                attachmentIds: [],
-                skills: message.skills
-              }
-            : { kind: 'sendMessage', commandId, sessionId: turn.sessionId, text }
+          command =
+            message.skills?.length || copies.length
+              ? {
+                  kind: 'submitAttachedMessage',
+                  commandId,
+                  target: { kind: 'session', sessionId: turn.sessionId },
+                  text,
+                  attachmentIds: copies,
+                  ...(message.skills?.length ? { skills: message.skills } : {})
+                }
+              : { kind: 'sendMessage', commandId, sessionId: turn.sessionId, text }
         }
         this.latestRequest++
         this.publish()
         const receipt = await this.source.submit(command)
         this.unconfirmedTries.delete(turn.sessionId)
+        if (!receipt.accepted && command.kind === 'submitAttachedMessage')
+          void native?.discardCopies(turn.sessionId, command.attachmentIds)
         this.setActionError(target, receipt.accepted ? undefined : (receipt.error ?? 'Message was rejected'))
       } catch (error) {
         if (this.closed) return
