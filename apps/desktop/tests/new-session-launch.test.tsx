@@ -5,7 +5,7 @@ import { setImmediate } from 'node:timers/promises'
 import { JSDOM } from 'jsdom'
 import { saveProjectModel } from '../src/app/project-preferences'
 import type { SessionController } from '../src/app/session-controller'
-import type { Command, EngineUpdate, ProviderCheck, Snapshot } from '../src/generated/contracts'
+import type { Command, EngineUpdate, ProviderCheck, SessionSummary, Snapshot } from '../src/generated/contracts'
 
 // The real source over a scripted engine (tests/app); typed here only as far as this test uses it.
 type Engine = {
@@ -17,6 +17,7 @@ type Engine = {
 type Harness = {
   ScriptedEngine: new () => Engine
   providerCheck(instanceId: string, name: string): ProviderCheck
+  sessionSummary(id: string, patch: Partial<SessionSummary>): SessionSummary
   openRealController(engine: Engine): Promise<{ controller: SessionController; close(): void }>
 }
 const harnessUrl = new URL('../../../tests/app/scripted-engine-connection.ts', import.meta.url).href
@@ -91,7 +92,7 @@ test('New session names its Project in the headline, keeps provider actions in t
   const { SessionScreen } = await import('../src/screens/session-screen')
   const { TooltipProvider } = await import('../src/components/ui/tooltip')
 
-  const { ScriptedEngine, openRealController, providerCheck } = (await import(harnessUrl)) as Harness
+  const { ScriptedEngine, openRealController, providerCheck, sessionSummary } = (await import(harnessUrl)) as Harness
   const engine = new ScriptedEngine()
   const project = { id: 'terminal', name: 'Terminal', root: '/workspace/terminal', pinned: false, position: 0 }
   const claude = providerCheck('claude', 'Claude')
@@ -253,6 +254,23 @@ test('New session names its Project in the headline, keeps provider actions in t
     const restart = new ScriptedEngine()
     restart.snapshot.projects = [project]
     restart.snapshot.draft = { ...restart.snapshot.draft!, workspace: '' }
+    const other = { ...project, id: 'other', root: '/personal/terminal', position: 1 }
+    restart.snapshot.projects.push(other)
+    restart.snapshot.providerChecks.push(claude)
+    const used = (id: string, projectId: string, lastActivityAtMs: number, model: string, patch = {}) =>
+      sessionSummary(id, {
+        projectId,
+        lastActivityAtMs,
+        provider: 'Claude',
+        providerInstance: 'claude',
+        latestModelSelection: { provider: 'Claude', model, effort: null },
+        ...patch
+      })
+    restart.snapshot.sessions = [
+      used('older', project.id, 1, 'model-a', { providerInstance: 'default', provider: 'Codex' }),
+      used('newest', project.id, 3, 'model-a'),
+      used('elsewhere', other.id, 9, 'retired')
+    ]
     const reopened = await openRealController(restart)
     try {
       await flush()
@@ -262,11 +280,42 @@ test('New session names its Project in the headline, keeps provider actions in t
       saveProjectModel(project.id, { instance: 'removed', model: 'gone' })
       const before = restart.dispatched.length
       await reopened.controller.chooseTarget(project.root, project.id)
-      assert.ok(restart.dispatched.slice(before).some(
-        (c) => c.kind === 'configure' && c.projectId === project.id && c.model === null
-      ))
+      assert.ok(
+        restart.dispatched
+          .slice(before)
+          .some((c) => c.kind === 'configure' && c.projectId === project.id && c.model === null)
+      )
       assert.equal(reopened.controller.read().workspaceDraft.checked, true)
       assert.match(reopened.controller.actionError ?? '', /Project provider unavailable/)
+
+      // Without a saved default a project starts with what its newest Session used (GitHub #6).
+      const chosen = async (target: typeof project) => {
+        const from = restart.dispatched.length
+        await reopened.controller.chooseTarget(target.root, target.id)
+        return restart.dispatched
+          .slice(from)
+          .flatMap((c) =>
+            c.kind === 'selectProvider' ? [c.providerInstance] : c.kind === 'configure' ? [c.model] : []
+          )
+      }
+      saveProjectModel(project.id)
+      assert.deepEqual(await chosen(project), ['claude', 'model-a'])
+      assert.deepEqual(await chosen(other), [null], 'a model the provider no longer offers changes nothing')
+      assert.equal(reopened.controller.actionError, undefined)
+      const send = (check: ProviderCheck) => restart.emit({ kind: 'providerCheckChanged', check })
+      send({
+        ...claude,
+        error: 'Please sign in to Claude.',
+        availability: null,
+        lastSuccessfulCatalog: claude.availability
+      })
+      await flush()
+      assert.deepEqual(await chosen(project), [null], 'a provider that cannot run is not suggested')
+      send(claude)
+      await flush()
+      restart.emit({ kind: 'draftChanged', draft: { ...restart.snapshot.draft!, projectId: project.id } })
+      await flush()
+      assert.deepEqual(await chosen(project), [null], 'a draft already in the Project keeps its choice')
     } finally {
       reopened.close()
     }

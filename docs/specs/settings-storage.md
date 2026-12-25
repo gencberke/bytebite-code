@@ -140,7 +140,9 @@ or enforce that restriction on arbitrary values.
 - `bytebite-code.modelMemory` ([GEN-190](https://linear.app/gencberke/issue/GEN-190)):
   engine-owned. Per provider instance, the last model chosen and, per model,
   its last effort. Only an explicit choice writes it: a draft model or effort
-  choice, or an accepted next-message model of a saved Session. A new draft,
+  choice, or an accepted next-message model of a saved Session. A model that
+  arrives with a new target (a Project default or its last used model) does
+  not. A new draft,
   a changed target and a provider switch start from the instance's remembered
   model, and a model chosen without an effort gets its remembered effort. A
   remembered model or effort the current catalog does not offer falls back to

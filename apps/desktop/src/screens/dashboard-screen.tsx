@@ -127,7 +127,9 @@ export function DashboardScreen({
   return (
     <Dashboard
       rememberLayout
-      notice={actionError ? <ActionErrorNotice error={actionError} onDismiss={controller.dismissError} /> : undefined}
+      notice={
+        actionError ? <ActionErrorNotice error={actionError} onDismiss={controller.dismissActionError} /> : undefined
+      }
       view={view}
       actions={{
         open,

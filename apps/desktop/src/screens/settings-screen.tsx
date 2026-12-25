@@ -316,7 +316,9 @@ export function SettingsScreen({
           <SettingsSaveStatus view={save.view} onRetry={save.retry} />
         ) : undefined
       }
-      notice={actionError ? <ActionErrorNotice error={actionError} onDismiss={controller.dismissError} /> : undefined}
+      notice={
+        actionError ? <ActionErrorNotice error={actionError} onDismiss={controller.dismissActionError} /> : undefined
+      }
     >
       {appearanceSource && appearance && shown === 'appearance' ? (
         <AppearanceSettings

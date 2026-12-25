@@ -274,13 +274,14 @@ Project default, replace it or clear it. Resolve by Project id, including
 after a rename. Never change an existing Session’s provider. Effort stays under
 provider model memory.
 
-Without a default, a new draft starts with the provider instance and model of the
-Project's latest Turn ([#6](https://github.com/gencberke/bytebite-code/issues/6)).
+Without a default, a draft entering another Project starts with the provider instance
+and model of the Project's latest Turn ([#6](https://github.com/gencberke/bytebite-code/issues/6)).
 It is read from the Project's active Sessions and not stored; Sessions an agent
-started and compactions do not count. Use ordinary model memory when the Project
-has no such Session, or when its provider was removed or cannot start work, or no
-longer offers the model. Returning to an empty draft keeps a model picked there
-until the Project's last used model changes.
+started and compactions do not count. Suggest them only while that instance is ready
+and offers the model; otherwise, as at launch before the provider check ends, use
+ordinary model memory without a notice. A draft already in the Project keeps its
+choice, and returning to an empty draft keeps a model picked there until the Project's
+last used model changes. Neither a default nor a suggestion changes model memory.
 
 Plain Tab inserts four spaces at the caret or indents the selected lines, keeping
 the selection direction. A highlighted completion takes priority. Modified Tab

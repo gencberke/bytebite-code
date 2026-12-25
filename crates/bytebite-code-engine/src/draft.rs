@@ -292,7 +292,16 @@ impl Engine {
             let selected = select(&availability, &draft.provider, model, effort);
             match selected {
                 Ok(selection) => {
-                    model_memory::remember(state, changes, &draft.provider_instance, &selection);
+                    // A model that comes with another Project or folder is its default or a
+                    // suggestion, not a choice the user made for this provider.
+                    if !target_changed {
+                        model_memory::remember(
+                            state,
+                            changes,
+                            &draft.provider_instance,
+                            &selection,
+                        );
+                    }
                     state.draft_model = Some(selection.model.clone());
                     state.draft_effort = selection.effort.clone();
                     draft.selection = Some(selection);

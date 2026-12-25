@@ -217,6 +217,37 @@ async fn a_new_draft_starts_with_the_last_model_and_each_models_last_effort() {
     engine.shutdown().await;
 }
 
+/// A model sent together with another target is that Project's default or its last used model,
+/// so opening such a draft leaves the user's own choice alone.
+#[tokio::test]
+async fn a_model_that_comes_with_another_target_is_used_but_not_remembered() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let engine = open(directory.path(), workspace.path(), true);
+    choose(&engine, workspace.path(), None, None);
+    settled(&engine).await;
+    choose(&engine, workspace.path(), Some("deep"), Some("medium"));
+
+    choose(&engine, other.path(), Some("fast"), None);
+    assert_eq!(settled(&engine).await, pair("fast", "medium"));
+    engine.shutdown().await;
+    drop(engine);
+
+    let engine = open(directory.path(), workspace.path(), true);
+    choose(&engine, workspace.path(), None, None);
+    assert_eq!(settled(&engine).await, pair("deep", "medium"));
+
+    // Choosing a model in place is the user's own choice.
+    choose(&engine, workspace.path(), Some("fast"), None);
+    engine.shutdown().await;
+    drop(engine);
+    let engine = open(directory.path(), workspace.path(), true);
+    choose(&engine, workspace.path(), None, None);
+    assert_eq!(settled(&engine).await, pair("fast", "medium"));
+    engine.shutdown().await;
+}
+
 /// OpenCode's models offer no effort until a Session reports one (GEN-302): such a model is
 /// chosen without an effort, from the provider check and by hand, an effort named for it is
 /// refused, and it is remembered like any other model.

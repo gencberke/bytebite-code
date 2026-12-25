@@ -980,12 +980,15 @@ export class SessionController {
       return this.state.error
     return error ?? this.state.error
   }
-  /** The user has read the error of the target in view: clears it with every error behind it. */
-  dismissError = () => {
-    const target = this.composerTarget()
-    this.composer.dismissError(target)
-    this.setActionError(target)
+  /** Clears what `actionError` shows. A composer error stays for the screen that shows it. */
+  dismissActionError = () => {
+    this.setActionError(this.composerTarget())
     this.update({ error: undefined })
+  }
+  /** Clears the one error the conversation shows for the target in view, whichever kind it is. */
+  dismissError = () => {
+    this.composer.dismissError(this.composerTarget())
+    this.dismissActionError()
   }
   /** Runs one action per key at a time, so a repeated click while it is pending sends nothing. */
   private once = async (key: string, run: () => Promise<unknown>) => {
@@ -1910,14 +1913,13 @@ export class SessionController {
   }
 
   /**
-   * The Project's last used model, unless its provider was removed, cannot start work or no longer
-   * offers it. A catalog that is still being read may offer it.
+   * The Project's last used model, only while its provider is ready to run and offers it.
    */
   private usableLastModel(projectId: string) {
     const last = lastUsedModel(this.state.snapshot?.sessions ?? [], projectId)
     const instance = this.source.providers?.read().instances.find((entry) => entry.id === last?.instance)
-    if (!instance || !['ready', 'unsupported', 'checking', 'unchecked'].includes(instance.status)) return undefined
-    return !instance.models.length || instance.models.some((entry) => entry.id === last?.model) ? last : undefined
+    const usable = instance?.status === 'ready' || instance?.status === 'unsupported'
+    return last && usable && instance.models.some((entry) => entry.id === last.model) ? last : undefined
   }
 
   configure = (
@@ -1936,23 +1938,49 @@ export class SessionController {
       .then(async () => {
         if (this.closed) return
         let notice: string | undefined
-        const choice =
-          applyDefault && projectId ? (projectModel(projectId) ?? this.usableLastModel(projectId)) : undefined
-        if (applyDefault) this.draftModel = choice
+        const pinned = applyDefault && projectId ? projectModel(projectId) : undefined
         const providers = this.source.providers
-        if (choice && providers) {
+        if (pinned && providers) {
+          this.draftModel = pinned
           const state = providers.read()
-          if (state.instances.some((instance) => instance.id === choice.instance)) {
-            if (state.selectedId !== choice.instance) {
-              const switched = await providers.select(choice.instance, this.commandId())
+          if (state.instances.some((instance) => instance.id === pinned.instance)) {
+            if (state.selectedId !== pinned.instance) {
+              const switched = await providers.select(pinned.instance, this.commandId())
               if (!switched.accepted) throw new Error(switched.error ?? 'Project provider unavailable')
               if (this.closed || generation !== this.configureGeneration) return
             }
-            model = choice.model
+            model = pinned.model
           } else {
             model = null
             notice = 'Project provider unavailable. Clear the project default or choose another provider.'
           }
+        } else if (applyDefault && projectId && providers) {
+          // Entering another Project, or returning after its last used model changed, suggests what
+          // its newest work used (GitHub #6) only when it can run now. A suggestion is no choice of
+          // the user's, so it never reports a problem.
+          const last = this.usableLastModel(projectId)
+          const enteredProject = projectId !== this.state.snapshot?.draft?.projectId
+          const lastModelChanged =
+            this.draftModel !== undefined &&
+            (last?.instance !== this.draftModel.instance || last?.model !== this.draftModel.model)
+          if (enteredProject || lastModelChanged) {
+            if (last) {
+              const state = providers.read()
+              const ready =
+                state.selectedId === last.instance || (await providers.select(last.instance, this.commandId())).accepted
+              if (this.closed || generation !== this.configureGeneration) return
+              if (ready) {
+                model = last.model
+                this.draftModel = last
+              } else {
+                this.draftModel = undefined
+              }
+            } else {
+              this.draftModel = undefined
+            }
+          }
+        } else if (applyDefault) {
+          this.draftModel = undefined
         }
         const receipt = await this.source.submit({
           kind: 'configure',
