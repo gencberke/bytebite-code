@@ -108,7 +108,7 @@ function AudioPlayer({ src, name, children }: { src?: string; name: string; chil
       role="group"
       aria-label={name}
       data-slot="chat-audio"
-      className="relative surface-inset my-3 flex h-control-lg items-center gap-2 pr-4 pl-1 text-xs text-chat-foreground-faint first:mt-0 last:mb-0"
+      className="relative surface-inset my-3 flex h-control-lg items-center gap-2 px-1 text-xs text-chat-foreground-faint first:mt-0 last:mb-0"
     >
       <audio
         ref={audio}
@@ -160,18 +160,27 @@ function AudioPlayer({ src, name, children }: { src?: string; name: string; chil
             ? clock(position)
             : `${clock(position)} / ${clock(length)}`}
       </span>
-      <IconButton size="sm" label={level ? 'Mute' : 'Unmute'} onClick={() => changeVolume(level ? 0 : audible)}>
-        {level ? <SoundOnIcon /> : <SoundOffIcon />}
-      </IconButton>
-      <Slider
-        className="w-16 shrink-0"
-        trackClassName="bg-accent"
-        max={1}
-        step={0.05}
-        value={[level]}
-        thumbProps={{ className: 'size-3', 'aria-label': 'Volume', 'aria-valuetext': `${Math.round(level * 100)}%` }}
-        onValueChange={([next]) => next !== undefined && changeVolume(next)}
-      />
+      {/* The slider opens away from the speaker, so the button stays under the pointer. */}
+      <div className="group/volume flex shrink-0 items-center">
+        <div className="w-20 overflow-hidden transition-reveal can-hover:w-0 can-hover:opacity-0 can-hover:group-hover/volume:w-20 can-hover:group-hover/volume:opacity-100 can-hover:group-has-[:focus-visible]/volume:w-20 can-hover:group-has-[:focus-visible]/volume:opacity-100">
+          <Slider
+            className="mx-2 h-control-sm w-16"
+            trackClassName="bg-accent"
+            max={1}
+            step={0.05}
+            value={[level]}
+            thumbProps={{
+              className: 'size-3',
+              'aria-label': 'Volume',
+              'aria-valuetext': `${Math.round(level * 100)}%`
+            }}
+            onValueChange={([next]) => next !== undefined && changeVolume(next)}
+          />
+        </div>
+        <IconButton size="sm" label={level ? 'Mute' : 'Unmute'} onClick={() => changeVolume(level ? 0 : audible)}>
+          {level ? <SoundOnIcon /> : <SoundOffIcon />}
+        </IconButton>
+      </div>
     </div>
   )
 }

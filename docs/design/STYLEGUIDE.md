@@ -217,7 +217,7 @@ The washes are translucent, so one value reads the same on the canvas, a card, a
 ## Motion
 
 - Three durations: `--motion-fast` (120ms) for state feedback, `--motion-base` (160ms) for floating surfaces arriving, `--motion-slow` (240ms) for dialogs and panels. Three curves: `--motion-ease`, `ease-out` for entering, `ease-settle` for a small overshoot (a switch thumb).
-- State changes use `transition-control`. One named property (`transition-colors`, `transition-opacity`) is fine; `transition-all` is not.
+- State changes use `transition-control`. One named property (`transition-colors`, `transition-opacity`) is fine; `transition-all` is not. A control that opens sideways in its row uses `transition-reveal`.
 - Menus, popovers and tooltips arrive with `floating-motion`, from the side they are anchored to. Dialogs use `dialog-motion` over `backdrop-motion`.
 - [GEN-316](https://linear.app/gencberke/issue/GEN-316) keeps the live Turn duration left-aligned and still, with no leading icon. The current tab's working dot scales down and back once over 420 ms (`work-arrival`). Its ring, sidebar marks and background tasks stay still. A waiting Request's label pulses once on arrival (`pulse-once`). Reduced motion disables both signals.
 - Keep progress feedback static after arrival. Do not rotate loaders, blink text or animate gradients. A moving gradient repainted every frame and cost a quarter of a core in the transparent window (GEN-193). Apart from the scene (D-68, D-98), nothing moves at rest.
