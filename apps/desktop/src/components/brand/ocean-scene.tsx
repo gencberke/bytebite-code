@@ -108,12 +108,14 @@ type OceanStage = { update(settings: OceanSettings): void; dispose(): void }
 type OceanState = 'lost' | 'drawn' | 'unavailable'
 
 /**
- * Draws the scene on `canvas` and keeps it fitted, inked and moving as `settings` and the page
- * allow. Returns nothing where WebGL 2 is unavailable; tells `changed` when a lost context leaves
- * the canvas blank, when a redraw brings it back, and when it cannot be set up again. Draws only
- * when something it shows has changed: a still scene draws once.
+ * Draws the scene on `canvas`, seen through `view`, the box that clips it, and keeps it fitted,
+ * inked and moving as `settings` and the page allow. Returns nothing where WebGL 2 is unavailable;
+ * tells `changed` when a lost context leaves the canvas blank, when a redraw brings it back, and
+ * when it cannot be set up again. Draws only when something it shows has changed: a still scene
+ * draws once.
  */
 function startOcean(
+  view: HTMLElement,
   canvas: HTMLCanvasElement,
   sprites: HTMLImageElement,
   initial: OceanSettings,
@@ -177,7 +179,7 @@ function startOcean(
   const placeCalm = () => {
     const element = settings.quiet?.current
     if (!renderer) return false
-    const box = canvas.getBoundingClientRect()
+    const box = view.getBoundingClientRect()
     const around = element?.getBoundingClientRect()
     if (box.width < 1 || box.height < 1) return false
     const calm = around && {
@@ -208,7 +210,7 @@ function startOcean(
   const fit = (entry?: ResizeObserverEntry) => {
     if (!renderer) return
     scale = window.devicePixelRatio || 1
-    const box = canvas.getBoundingClientRect()
+    const box = view.getBoundingClientRect()
     let width = Math.round(box.width * scale)
     let height = Math.round(box.height * scale)
     const exact = entry?.devicePixelContentBoxSize?.[0]
@@ -223,6 +225,9 @@ function startOcean(
     if (sizeChanged) {
       fitted = key
       renderer.resize(width, height, font, FONT_SIZE * scale)
+      // The canvas may be larger than the view; one of its pixels stays one device pixel.
+      canvas.style.width = `${canvas.width / scale}px`
+      canvas.style.height = `${canvas.height / scale}px`
       aspect = renderer.grid().aspect
       calmed = ''
     }
@@ -247,7 +252,7 @@ function startOcean(
           onScreen = entry?.isIntersecting ?? true
           sync()
         })
-        seen.observe(canvas)
+        seen.observe(view)
       }
     } else {
       document.removeEventListener('visibilitychange', sync)
@@ -293,19 +298,19 @@ function startOcean(
     } else halt()
   }
 
-  // One observer for the canvas and the quiet element, so a resize that moves both draws once.
+  // One observer for the view and the quiet element, so a resize that moves both draws once.
   const resized = new ResizeObserver((entries) => {
-    const own = entries.find((entry) => entry.target === canvas)
+    const own = entries.find((entry) => entry.target === view)
     safely(() => {
       if (own) fit(own)
       else if (placeCalm()) draw()
     })
   })
   try {
-    resized.observe(canvas, { box: 'device-pixel-content-box' })
+    resized.observe(view, { box: 'device-pixel-content-box' })
   } catch {
     // WebKit has no device-pixel box; the CSS box rounded to device pixels stands in.
-    resized.observe(canvas)
+    resized.observe(view)
   }
   let observed = settings.quiet?.current ?? undefined
   if (observed) resized.observe(observed)
@@ -410,6 +415,7 @@ export function OceanScene({
   onFallbackChange,
   className
 }: OceanSceneProps) {
+  const viewRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const onFrameRef = useRef(onFrame)
   onFrameRef.current = onFrame
@@ -425,8 +431,9 @@ export function OceanScene({
   const stageRef = useRef<OceanStage>(undefined)
 
   useEffect(() => {
+    const view = viewRef.current
     const canvas = canvasRef.current
-    if (!canvas) return
+    if (!view || !canvas) return
     let stopped = false
     const sheet = new Image()
     const changed = (next: OceanState) => {
@@ -438,7 +445,7 @@ export function OceanScene({
     }
     sheet.onload = () => {
       if (stopped) return
-      stageRef.current = startOcean(canvas, sheet, settingsRef.current, () => onFrameRef.current, changed)
+      stageRef.current = startOcean(view, canvas, sheet, settingsRef.current, () => onFrameRef.current, changed)
       if (!stageRef.current) setState('unavailable')
     }
     sheet.onerror = () => {
@@ -466,16 +473,17 @@ export function OceanScene({
   if (state === 'unavailable') return fallback ?? null
   // While the context is lost the canvas stays, hidden, to hear when it is restored.
   const canvas = (
-    <canvas
-      ref={canvasRef}
-      data-slot="ocean-scene"
+    <div
+      ref={viewRef}
       aria-hidden="true"
-      className={cn(
-        'pointer-events-none block size-full font-mono text-chat-foreground-strong',
-        state === 'lost' && 'invisible',
-        className
-      )}
-    />
+      className={cn('pointer-events-none size-full overflow-hidden', state === 'lost' && 'invisible', className)}
+    >
+      <canvas
+        ref={canvasRef}
+        data-slot="ocean-scene"
+        className="block size-full font-mono text-chat-foreground-strong"
+      />
+    </div>
   )
   // The canvas keeps its place among its siblings, so React never replaces it.
   return (

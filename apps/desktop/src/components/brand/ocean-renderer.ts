@@ -21,6 +21,17 @@ const STROKE = RAMP.length
 /** A character cell's height over its font size, as in the `ascii-art` rule. */
 const LINE_HEIGHT = 1.22
 
+/** Maximum spare space along either dimension, in device pixels. */
+const BUFFER_MARGIN = 128
+
+/** Start exact. Leave room on both sides of a resize threshold so a handle moving back and
+ * forth by a pixel cannot keep replacing a full-resolution WebGL drawing buffer. */
+function bufferSize(size: number, current: number, initial: boolean) {
+  if (initial) return size
+  if (size <= current && current - size <= BUFFER_MARGIN) return current
+  return size + BUFFER_MARGIN / 2
+}
+
 const float = (value: number) => value.toFixed(4)
 
 const VERTEX = `#version 300 es
@@ -213,11 +224,10 @@ function texture(gl: WebGL2RenderingContext, unit: number, filter: number): WebG
 }
 
 /** The glyphs side by side, white on black, each in a cell of whole device pixels. */
-function glyphSheet(font: string, fontPixels: number): { sheet: HTMLCanvasElement; width: number; height: number } {
+function glyphSheet(face: string, fontPixels: number): { sheet: HTMLCanvasElement; width: number; height: number } {
   const sheet = document.createElement('canvas')
   const context = sheet.getContext('2d')
   if (!context) throw new Error('no 2d context')
-  const face = `500 ${fontPixels}px ${font}`
   context.font = face
   const width = Math.max(1, Math.round(context.measureText('M').width))
   const height = Math.max(1, Math.round(fontPixels * LINE_HEIGHT))
@@ -253,7 +263,10 @@ export type OceanWater = { sharpness: number; glow: number }
 export type OceanCalm = { x: number; y: number; width: number; height: number }
 
 export type OceanRenderer = {
-  /** Fits the scene to the canvas: its size in device pixels and the font's size in them. */
+  /**
+   * Fits the scene to a view of this size in device pixels, with the font's size in them. The
+   * canvas is made up to `BUFFER_MARGIN` larger; the scene fills its top left corner.
+   */
   resize(width: number, height: number, font: string, fontPixels: number): void
   setLook(look: OceanLook): void
   setWater(water: OceanWater): void
@@ -305,16 +318,20 @@ function setUpOcean(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, sprit
   gl.uniform1i(charactersAt.uScene, 1)
   gl.uniform1i(charactersAt.uGlyphs, 2)
 
-  let cols = 1
-  let rows = 1
+  // No grid until the first resize, which allocates the scene's texture.
+  let cols = 0
+  let rows = 0
   let cell = { width: 1, height: 1 }
+  let view = { width: 1, height: 1 }
+  // The font used for the current glyph texture and whether it had loaded.
+  let drawnFace = ''
   let calm: OceanCalm | undefined
   /** The scene's width for its height; the grid may reach a little past the canvas. */
   const aspect = () => (cols * cell.width) / (rows * cell.height)
 
   const placeCalm = () => {
     gl.useProgram(scene)
-    if (!calm) return gl.uniform4f(sceneAt.uCalm, 0, 0, 0, 0)
+    if (!calm || !rows) return gl.uniform4f(sceneAt.uCalm, 0, 0, 0, 0)
     // The ellipse in scene heights, the scene's own unit.
     const height = rows * cell.height
     gl.uniform4f(sceneAt.uCalm, calm.x * aspect(), calm.y, calm.width / height, calm.height / height)
@@ -322,26 +339,40 @@ function setUpOcean(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, sprit
 
   return {
     resize(width, height, font, fontPixels) {
-      // The sheet first: if it cannot be drawn, the canvas keeps its size and nothing has changed.
-      const made = glyphSheet(font, fontPixels)
-      canvas.width = width
-      canvas.height = height
-      cell = { width: made.width, height: made.height }
-      cols = Math.ceil(width / cell.width)
-      rows = Math.ceil(height / cell.height)
-      gl.activeTexture(gl.TEXTURE2)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, made.sheet)
-      gl.activeTexture(gl.TEXTURE1)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, cols, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
-      gl.bindFramebuffer(gl.FRAMEBUFFER, target)
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sceneTexture, 0)
+      const face = `500 ${fontPixels}px ${font}`
+      // A font that loads after the sheet was drawn with its stand-in needs a new sheet.
+      const wanted = `${face} ${document.fonts.check(face, GLYPHS)}`
+      if (wanted !== drawnFace) {
+        // The sheet first: if it cannot be drawn, the canvas keeps its size and nothing has changed.
+        const made = glyphSheet(face, fontPixels)
+        gl.activeTexture(gl.TEXTURE2)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, made.sheet)
+        cell = { width: made.width, height: made.height }
+        drawnFace = wanted
+      }
+      // Assigning either side makes the browser replace the drawing buffer, even with the same number.
+      const bufferWidth = bufferSize(width, canvas.width, !cols)
+      const bufferHeight = bufferSize(height, canvas.height, !rows)
+      if (canvas.width !== bufferWidth) canvas.width = bufferWidth
+      if (canvas.height !== bufferHeight) canvas.height = bufferHeight
+      view = { width, height }
+      const nextCols = Math.ceil(width / cell.width)
+      const nextRows = Math.ceil(height / cell.height)
+      if (nextCols !== cols || nextRows !== rows) {
+        cols = nextCols
+        rows = nextRows
+        gl.activeTexture(gl.TEXTURE1)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, cols, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+        gl.bindFramebuffer(gl.FRAMEBUFFER, target)
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sceneTexture, 0)
+      }
       gl.useProgram(scene)
       gl.uniform2f(sceneAt.uGrid, cols, rows)
       gl.uniform1f(sceneAt.uCellAspect, cell.width / cell.height)
       placeCalm()
       gl.useProgram(characters)
       gl.uniform4f(charactersAt.uCell, cell.width, cell.height, 1 / cell.width, 1 / cell.height)
-      gl.uniform2f(charactersAt.uFlip, height, rows)
+      gl.uniform2f(charactersAt.uFlip, bufferHeight, rows)
     },
     setLook(look) {
       gl.useProgram(characters)
@@ -366,7 +397,8 @@ function setUpOcean(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, sprit
       gl.drawArrays(gl.TRIANGLES, 0, 3)
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-      gl.viewport(0, 0, canvas.width, canvas.height)
+      // The view is the buffer's top left corner; WebGL counts rows from the bottom.
+      gl.viewport(0, canvas.height - view.height, view.width, view.height)
       gl.useProgram(characters)
       gl.drawArrays(gl.TRIANGLES, 0, 3)
     },
