@@ -212,7 +212,7 @@ export function Composer({
   const [caret, setCaret] = useState<{ draft: string; at: number }>()
   const position = caret?.draft === draft ? caret.at : draft.length
   const fileToken = fileMentions && !readOnly ? fileTokenAt(draft, position) : undefined
-  const token = fileToken ?? (slashMenu && position >= 0 ? slashTokenAt(draft, position) : undefined)
+  const token = fileToken ?? (slashMenu && !readOnly && position >= 0 ? slashTokenAt(draft, position) : undefined)
   const tokenStart = token?.start
   const tokenQuery = token?.query
   const menuItems = fileToken ? undefined : slashMenu?.items
@@ -262,6 +262,33 @@ export function Composer({
     number | { start: number; end: number; direction: HTMLTextAreaElement['selectionDirection'] }
   >(undefined)
 
+  // Route text-only edits through the focused editor's Undo stack. The input event owns the
+  // draft change on success. A WebView without insertText still gets the controlled edit.
+  const replaceText = (
+    from: number,
+    to: number,
+    text: string,
+    caret: typeof nextCaret.current = from + text.length
+  ) => {
+    const field = textarea.current
+    if (!field || field.readOnly || field.value !== draft) return
+    if (maxLength !== undefined && draft.length + text.length - (to - from) > maxLength) return
+    if (typeof caret === 'number' && draft.slice(from, to) === text) {
+      nextCaret.current = undefined
+      field.setSelectionRange(caret, caret)
+      setCaret({ draft, at: caret })
+      return
+    }
+    const doc = field.ownerDocument
+    nextCaret.current = caret
+    if (doc.activeElement === field && doc.execCommand) {
+      field.setSelectionRange(from, to)
+      doc.execCommand('insertText', false, text)
+      if (field.value !== draft) return
+    }
+    onDraftChange(draft.slice(0, from) + text + draft.slice(to))
+  }
+
   // Removing a pill keeps the reader typing in the box.
   const removeSkill = (id: string) => {
     onRemoveSkill?.(id)
@@ -282,8 +309,7 @@ export function Composer({
       )
         return
       const inserted = fileMention(item.path)
-      nextCaret.current = before.length + inserted.length
-      onDraftChange(before + inserted + after.replace(/^ /, ''))
+      replaceText(token.start, position + Number(after.startsWith(' ')), inserted)
       setActiveId(undefined)
       element.focus()
       return
@@ -291,8 +317,7 @@ export function Composer({
     onChooseSlashItem?.(item)
     if (item.kind === 'command') {
       const inserted = `${item.token} `
-      nextCaret.current = inserted.length
-      onDraftChange(inserted + after.replace(/^\s+/, ''))
+      replaceText(0, draft.length - after.trimStart().length, inserted)
     } else {
       nextCaret.current = before.length
       onDraftChange(before + (token.start === 0 ? after.replace(/^\s+/, '') : after))
@@ -315,7 +340,7 @@ export function Composer({
     if (event.nativeEvent.isComposing) return
     const leave = tabMovesFocus.current
     tabMovesFocus.current = false
-    if (leave && event.key === 'Tab') return
+    if (event.key === 'Tab' && (leave || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey)) return
     // Closing an editor can transfer focus while Enter is still down.
     if (event.key === 'Enter' && event.repeat && !event.shiftKey) {
       event.preventDefault()
@@ -324,13 +349,14 @@ export function Composer({
 
     if (menuOpen) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return
         event.preventDefault()
         const step = event.key === 'ArrowDown' ? 1 : -1
         if (optionCount > 0)
           highlight(active < 0 ? (step > 0 ? 0 : optionCount - 1) : (active + step + optionCount) % optionCount)
         return
       }
-      if ((event.key === 'Enter' && !event.shiftKey) || (event.key === 'Tab' && (!fileOpen || !event.shiftKey))) {
+      if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
         const item = items[active]
         if (item || (retry && active === items.length)) {
           event.preventDefault()
@@ -346,31 +372,27 @@ export function Composer({
       }
     }
 
-    // Backspace at the very start removes the last skill pill.
     const element = event.currentTarget
-    if (event.key === 'Tab' && !readOnly && !(event.shiftKey || event.ctrlKey || event.metaKey || event.altKey)) {
+    if (event.key === 'Tab' && !readOnly) {
       event.preventDefault()
       const { selectionStart: start, selectionEnd: end } = element
       const indent = '    '
       if (start === end) {
-        if (maxLength !== undefined && draft.length + indent.length > maxLength) return
-        nextCaret.current = start + indent.length
-        onDraftChange(draft.slice(0, start) + indent + draft.slice(end))
+        replaceText(start, end, indent)
       } else {
         const line = draft.slice(0, start).lastIndexOf('\n') + 1
         // An endpoint at column zero belongs to the previous selected line.
         const selected = draft.slice(line, end)
         const indented = indent + selected.replace(/\n(?!$)/g, '\n' + indent)
-        if (maxLength !== undefined && draft.length + indented.length - selected.length > maxLength) return
-        nextCaret.current = {
+        replaceText(line, end, indented, {
           start: start + indent.length,
           end: end + indented.length - selected.length,
           direction: element.selectionDirection
-        }
-        onDraftChange(draft.slice(0, line) + indented + draft.slice(end))
+        })
       }
       return
     }
+    // Backspace at the very start removes the last skill pill.
     const lastSkill = skills.at(-1)
     if (event.key === 'Backspace' && lastSkill && element.selectionStart === 0 && element.selectionEnd === 0) {
       event.preventDefault()

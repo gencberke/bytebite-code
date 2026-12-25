@@ -46,6 +46,8 @@ test(
     try {
       const React = await import('react')
       const { createRoot } = await import('react-dom/client')
+      const { AttachmentIntake } = await import('../src/components/attachments/attachment-intake')
+      const dropped: string[] = []
       const { ComposerDropOwner } = await import('../src/screens/composer-drop-owner')
       const { Dialog, DialogContent, DialogTitle, DialogDescription } = await import('../src/components/ui/dialog')
       const { TooltipProvider } = await import('../src/components/ui/tooltip')
@@ -67,7 +69,9 @@ test(
             <TooltipProvider>
               {mounted ? (
                 <ComposerDropOwner listenDrag={listenDrag} accepts={() => !switching}>
-                  <textarea aria-label="Message" />
+                  <AttachmentIntake onFiles={(_, files) => dropped.push(...files.map((file) => file.name))}>
+                    <textarea aria-label="Message" />
+                  </AttachmentIntake>
                 </ComposerDropOwner>
               ) : null}
               <Dialog open={dialogOpen}>
@@ -83,6 +87,15 @@ test(
         await render(false)
         assert.equal(accepts?.(), true)
         const pane = document.getElementById('root')!
+        const drop = (types: string[], files: File[]) =>
+          pane.querySelector('textarea')!.dispatchEvent(
+            Object.assign(new window.Event('drop', { bubbles: true, cancelable: true }), {
+              dataTransfer: { types, files }
+            })
+          )
+        assert.ok(drop(['text/plain'], []), 'the field handles text drops natively')
+        assert.equal(drop(['Files', 'text/plain'], [new window.File(['x'], 'test.txt')]), false)
+        assert.deepEqual(dropped, ['test.txt'])
         pane.dataset.paneActive = 'false'
         assert.equal(accepts?.(), false, 'an unfocused split cannot also take the native file drop')
         pane.dataset.paneActive = 'true'

@@ -9,6 +9,7 @@ export type ShortcutId =
   | 'next-waiting'
   | 'new-tab'
   | 'close-tab'
+  | 'select-reading-text'
   | 'find-in-session'
   | 'toggle-sidebar'
   | 'open-settings'
@@ -40,6 +41,7 @@ export const shortcuts: Record<ShortcutId, { title: string; chord: Chord }> = {
   'next-waiting': { title: 'Next session that needs you', chord: { key: 'j', glyph: 'J', mod: true } },
   'new-tab': { title: 'New tab', chord: { key: 't', glyph: 'T', mod: true } },
   'close-tab': { title: 'Close tab', chord: { key: 'w', glyph: 'W', mod: true } },
+  'select-reading-text': { title: 'Select text in the current message or code block', chord: { key: 'a', glyph: 'A', mod: true } },
   'find-in-session': { title: 'Find in session', chord: { key: 'f', glyph: 'F', mod: true } },
   'toggle-sidebar': { title: 'Toggle sidebar', chord: { key: 'b', glyph: 'B', mod: true } },
   'open-settings': { title: 'Settings', chord: { key: ',', glyph: ',', mod: true } },

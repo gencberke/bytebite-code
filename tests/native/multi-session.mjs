@@ -133,12 +133,48 @@ async function previews(app, id, prompt) {
   await browser.$(row(id)).waitForDisplayed()
 }
 
+async function textInteractions(browser, prompt) {
+  const message = '[data-slot="user-message"] [data-slot="chat-markdown"]'
+  await browser.$(message).waitForDisplayed()
+  // Start inside a passage, as this driver cannot synthesize WebKit's mouse text selection.
+  const styles = await browser.execute((message) => {
+    document.activeElement?.blur?.()
+    const text = document.querySelector(message)
+    getSelection().collapse(text.querySelector('p').firstChild, 1)
+    const select = (node) => getComputedStyle(node).webkitUserSelect || getComputedStyle(node).userSelect
+    return [select(text), select(document.querySelector('[data-slot="turn-line"] span'))]
+  }, message)
+  assert.notEqual(styles[0], 'none')
+  assert.equal(styles[1], 'none', 'the work header is a control, not part of the passage')
+  await browser.keys([process.platform === 'darwin' ? 'Meta' : 'Control', 'a'])
+  assert.equal(await browser.execute(() => getSelection().toString()), prompt, 'only this message is selected')
+  const mixed = await browser.execute((message) => {
+    const response = document.querySelector('[data-slot="assistant-message"] [data-slot="chat-markdown"]')
+    getSelection().setBaseAndExtent(document.querySelector(message), 0, response, response.childNodes.length)
+    return getSelection().toString()
+  }, message)
+  assert.ok(mixed.includes(prompt))
+  assert.doesNotMatch(mixed, /Worked for/, 'dragging across a turn skips its controls')
+  const editor = browser.$(field)
+  await editor.setValue('one\ntwo')
+  await browser.execute((selector) => document.querySelector(selector).setSelectionRange(0, 7), field)
+  await browser.keys('Tab')
+  await until(async () => (await editor.getValue()) === '    one\n    two', 'Tab indents both selected lines')
+  // WebDriver keys do not perform the OS Edit menu's default action. Use WebKit's actual undo stack.
+  await browser.execute(() => document.execCommand('undo'))
+  assert.equal(await editor.getValue(), 'one\ntwo', 'Undo removes the indentation without losing the text')
+  await browser.execute(() => document.execCommand('redo'))
+  assert.equal(await editor.getValue(), '    one\n    two')
+  await editor.clearValue()
+}
+
 export async function multiSession(app) {
   const { browser } = app
   await app.setup()
   await app.gate('continue')
   const prompt = 'Review the parser changes'
   const a = await createSession(app, prompt, 1)
+  await textInteractions(browser, prompt)
   const b = await createSession(app, 'Check the release notes', 2)
   const checklist = Array.from({ length: 48 }, (_, i) => `- Review workspace change ${i + 1} before release.`).join(
     '\n'

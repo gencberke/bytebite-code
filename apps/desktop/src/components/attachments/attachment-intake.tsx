@@ -46,6 +46,7 @@ export function AttachmentIntake({
         }
       }}
       onDragLeave={(event) => {
+        if (!depth.current) return
         event.preventDefault()
         if (--depth.current <= 0) {
           depth.current = 0
@@ -53,10 +54,13 @@ export function AttachmentIntake({
         }
       }}
       onDrop={(event) => {
+        // Leave text moves and copies to the editor, including its native Undo history.
+        const files = Array.from(event.dataTransfer.files)
+        if (!files.length && !event.dataTransfer.types.includes('Files') &&
+          event.target instanceof Element && event.target.matches('textarea') && event.dataTransfer.types.includes('text/plain')) return
         event.preventDefault()
         depth.current = 0
         setDragging(false)
-        const files = Array.from(event.dataTransfer.files)
         if (files.length) onFiles('drop', files)
       }}
       onPaste={(event) => {

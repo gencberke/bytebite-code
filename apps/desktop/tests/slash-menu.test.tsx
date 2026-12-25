@@ -85,7 +85,9 @@ test('the slash menu inserts commands as text, turns Skills into pills and offer
               chosen.push(item.id)
               if (item.kind === 'skill')
                 setSkills((current) =>
-                  current.some((pill) => pill.id === item.id) ? current : [...current, { id: item.id, label: item.label }]
+                  current.some((pill) => pill.id === item.id)
+                    ? current
+                    : [...current, { id: item.id, label: item.label }]
                 )
             }}
             skills={skills}
@@ -138,6 +140,30 @@ test('the slash menu inserts commands as text, turns Skills into pills and offer
       )
       assert.equal(field().getAttribute('aria-expanded'), 'true')
 
+      for (const modifier of ['shiftKey', 'ctrlKey', 'metaKey', 'altKey']) {
+        const key = new window.KeyboardEvent('keydown', {
+          key: 'Tab',
+          [modifier]: true,
+          bubbles: true,
+          cancelable: true
+        })
+        await React.act(async () => {
+          field().dispatchEvent(key)
+        })
+        assert.equal(key.defaultPrevented, false, modifier + ' + Tab stays available for navigation')
+        assert.equal(field().value, '/')
+        assert.deepEqual(chosen, [])
+      }
+      const extend = new window.KeyboardEvent('keydown', {
+        key: 'ArrowDown',
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true
+      })
+      await React.act(async () => {
+        field().dispatchEvent(extend)
+      })
+      assert.equal(extend.defaultPrevented, false, 'Shift + Arrow extends the draft selection')
       // A list that changes under the highlight keeps it on its row.
       const highlighted = () => document.getElementById(field().getAttribute('aria-activedescendant')!)?.textContent
       await press('ArrowDown')
@@ -153,11 +179,7 @@ test('the slash menu inserts commands as text, turns Skills into pills and offer
 
       await type('/re')
       assert.equal(opened, 2, 'typing a query asks no more')
-      assert.deepEqual(
-        options(),
-        ['/reviewProject', '/code-reviewUser'],
-        'names that start with the query come first'
-      )
+      assert.deepEqual(options(), ['/reviewProject', '/code-reviewUser'], 'names that start with the query come first')
 
       // A command becomes plain text at the draft start, the caret after its space.
       await type('/comp')
@@ -166,6 +188,14 @@ test('the slash menu inserts commands as text, turns Skills into pills and offer
       assert.equal(field().selectionStart, '/compact '.length)
       assert.equal(container.querySelector('[role="listbox"]'), null)
 
+      // Completing an already complete token still moves the caret past the existing space.
+      await type('/compact text', 8)
+      await press('Tab')
+      assert.equal(field().value, '/compact text')
+      assert.equal(field().selectionStart, 9)
+      await type('/compact text!', 14)
+      assert.equal(field().selectionStart, 14, 'the completed token no longer owns the caret')
+
       // After whitespace only Skills are offered; choosing one removes the query and adds its pill.
       await type('/compact fix the parser /rev')
       assert.deepEqual(headings(), ['Skills'])
@@ -173,7 +203,7 @@ test('the slash menu inserts commands as text, turns Skills into pills and offer
       await press('Enter')
       assert.equal(field().value, '/compact fix the parser ')
       assert.deepEqual(pills(), ['code-review'])
-      assert.deepEqual(chosen, ['command:compact', 'skill:code-review'])
+      assert.deepEqual(chosen, ['command:compact', 'command:compact', 'skill:code-review'])
 
       // Removing a pill with the pointer leaves the reader typing in the box.
       const remove = container.querySelector<HTMLButtonElement>('[aria-label="Remove code-review"]')!

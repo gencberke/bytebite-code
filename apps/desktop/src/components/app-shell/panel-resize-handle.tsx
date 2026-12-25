@@ -1,5 +1,6 @@
-import { useRef, type KeyboardEvent, type PointerEvent } from 'react'
+import { useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react'
 import { cn } from '@/lib/class-names'
+import { guardDragSelection } from '@/lib/text-selection'
 
 type PanelResizeHandleProps = {
   /** The panel edge the handle sits on. Dragging away from the panel widens it. */
@@ -13,31 +14,43 @@ type PanelResizeHandleProps = {
 
 const KEY_STEP = 16
 
-/** Keeps text from being selected while a drag sweeps over the page. */
-function setPageSelectable(selectable: boolean) {
-  const style = document.documentElement.style
-  style.userSelect = selectable ? '' : 'none'
-  style.setProperty('-webkit-user-select', selectable ? '' : 'none')
-}
-
 /**
  * A panel's inner edge: an 8 px hit area with a 1 px line on hover, focus and while dragging.
  * Dragging or the arrow keys change the width within its bounds.
  */
 export function PanelResizeHandle({ edge, label, width, min, max, onWidthChange }: PanelResizeHandleProps) {
   const direction = edge === 'right' ? 1 : -1
-  const drag = useRef<{ startX: number; startWidth: number; lastWidth: number; changed?: boolean } | null>(null)
+  const drag = useRef<{
+    pointer: number
+    guard: AbortController
+    startX: number
+    startWidth: number
+    lastWidth: number
+    changed?: boolean
+  } | null>(null)
   const clamp = (value: number) => Math.min(Math.max(value, min), max)
 
+  useLayoutEffect(() => () => drag.current?.guard.abort(), [])
+
+  const finish = () => {
+    const active = drag.current
+    if (!active) return
+    active.guard.abort()
+    drag.current = null
+    if (active.changed) onWidthChange(active.lastWidth)
+  }
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || !event.isPrimary || drag.current) return
     // Without this the drag also starts a text selection across the panels it crosses.
     event.preventDefault()
     event.currentTarget.setPointerCapture(event.pointerId)
-    drag.current = { startX: event.clientX, startWidth: width, lastWidth: width }
-    setPageSelectable(false)
+    const guard = new AbortController()
+    guardDragSelection(guard.signal)
+    window.addEventListener('blur', finish, { signal: guard.signal })
+    drag.current = { pointer: event.pointerId, guard, startX: event.clientX, startWidth: width, lastWidth: width }
   }
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    if (!drag.current) return
+    if (drag.current?.pointer !== event.pointerId) return
     const next = clamp(drag.current.startWidth + direction * (event.clientX - drag.current.startX))
     // A drag against a limit must not save a temporarily compressed width.
     if (next === drag.current.lastWidth) return
@@ -45,11 +58,8 @@ export function PanelResizeHandle({ edge, label, width, min, max, onWidthChange 
     drag.current.changed = true
     onWidthChange(next, true)
   }
-  const onPointerUp = () => {
-    if (!drag.current) return
-    if (drag.current.changed) onWidthChange(drag.current.lastWidth)
-    drag.current = null
-    setPageSelectable(true)
+  const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    if (drag.current?.pointer === event.pointerId) finish()
   }
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return

@@ -28,7 +28,7 @@ export function FileTargetLink({
         openFile.open({ path })
       }}
       className={cn(
-        'pointer-events-auto min-w-0 cursor-pointer truncate rounded-xs text-left underline decoration-chat-foreground-faint decoration-dotted underline-offset-4 transition-control focus-ring hover:decoration-current',
+        'pointer-events-auto select-text min-w-0 cursor-pointer truncate rounded-xs text-left underline decoration-chat-foreground-faint decoration-dotted underline-offset-4 transition-control focus-ring hover:decoration-current',
         className
       )}
     >

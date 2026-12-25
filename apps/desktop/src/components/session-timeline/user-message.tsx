@@ -97,7 +97,7 @@ export function UserMessage({
       ) : (
         <div
           className={cn(
-            'flex items-center gap-1 text-xs text-chat-foreground-faint',
+            'flex select-none items-center gap-1 text-xs text-chat-foreground-faint',
             message.delivery === 'sent' &&
               'can-hover:opacity-0 can-hover:group-focus-within/user:opacity-100 can-hover:group-hover/user:opacity-100'
           )}

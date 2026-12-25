@@ -6,7 +6,7 @@ import type { ReactNode } from 'react'
  */
 export function BlockHeader({ icon, children, actions }: { icon?: ReactNode; children: ReactNode; actions?: ReactNode }) {
   return (
-    <header className="flex h-control-md shrink-0 items-center gap-2 pr-1 pl-3 text-xs text-chat-foreground-faint [&_svg]:shrink-0">
+    <header className="flex h-control-md shrink-0 select-none items-center gap-2 pr-1 pl-3 text-xs text-chat-foreground-faint [&_svg]:shrink-0">
       {icon}
       <span className="min-w-0 flex-1 truncate font-medium">{children}</span>
       {actions}

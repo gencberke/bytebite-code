@@ -610,3 +610,70 @@ test('Settings opens in a tab over the Session, which keeps its draft and return
     await screen.close()
   }
 })
+
+test('resizing locks selection only for the active pointer and releases it on blur or removal', async () => {
+  const screen = await mountScreen()
+  const { document, act } = screen
+  const window = document.defaultView!
+  const handle = document.querySelector<HTMLElement>('[aria-label="Resize sidebar"]')!
+  handle.setPointerCapture = () => {}
+  const pointer = (type: string, pointerId = 1) =>
+    handle.dispatchEvent(Object.assign(new window.MouseEvent(type, { bubbles: true }), { pointerId, isPrimary: true }))
+  const selectable = () =>
+    document.body.dispatchEvent(new window.Event('selectstart', { bubbles: true, cancelable: true }))
+  try {
+    pointer('pointerdown')
+    pointer('pointerup', 2)
+    assert.equal(selectable(), false)
+    await act(() => {
+      window.dispatchEvent(new window.Event('blur'))
+    })
+    assert.ok(selectable())
+    pointer('pointerdown')
+    pointer('pointercancel')
+    assert.ok(selectable())
+    pointer('pointerdown')
+    await screen.click(document.querySelector('button[aria-label="Hide sidebar"]'))
+    assert.equal(handle.isConnected, false)
+    assert.ok(selectable())
+    assert.notEqual(document.documentElement.style.userSelect, 'none')
+  } finally {
+    await screen.close()
+  }
+})
+
+test('Select All expands a passage within its message and leaves editable fields alone', async () => {
+  const screen = await mountScreen()
+  const { document } = screen
+  const window = document.defaultView!
+  const { isMacPlatform } = await import('../src/lib/platform-keys')
+  const selectAll = (target: Element, init: KeyboardEventInit = {}) =>
+    target.dispatchEvent(
+      new window.KeyboardEvent('keydown', {
+        bubbles: true,
+        cancelable: true,
+        key: 'a',
+        metaKey: isMacPlatform,
+        ctrlKey: !isMacPlatform,
+        ...init
+      })
+    )
+  try {
+    await screen.open('a')
+    const field = screen.composer()
+    const message = document.querySelector('[data-slot="user-message"] [data-slot="chat-markdown"]')!
+    assert.ok(message?.textContent)
+    const selection = document.getSelection()!
+    field.blur()
+    selection.collapse(message.querySelector('p')!.firstChild!, 1)
+    assert.ok(selectAll(document.body, { isComposing: true }))
+    assert.ok(selectAll(document.body, { altKey: true }))
+    assert.equal(selectAll(document.body), false)
+    assert.equal(selection.toString(), message.textContent)
+    await screen.type(field, 'private draft')
+    assert.ok(selectAll(field))
+    assert.equal(field.value, 'private draft')
+  } finally {
+    await screen.close()
+  }
+})

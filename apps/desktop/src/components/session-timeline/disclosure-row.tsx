@@ -19,7 +19,7 @@ type DisclosureRowProps = {
   nested?: boolean
 }
 
-const rowText = 'min-h-control-sm px-1 text-sm text-chat-foreground-faint hover:text-chat-foreground'
+const rowText = 'min-h-control-sm select-none px-1 text-sm text-chat-foreground-faint hover:text-chat-foreground'
 
 function Chevron({ expanded }: { expanded: boolean }) {
   return (

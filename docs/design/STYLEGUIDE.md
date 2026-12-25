@@ -283,6 +283,12 @@ A menu row with a second line (a description under its label) takes `py-1.5`; it
 - Missing data shows a direct action to get it. Toasts for transient results; inline persistent errors when the user must read, retry or act.
 - Shortcuts: `metaKey` on macOS, `ctrlKey` elsewhere; labels show the binding the platform actually uses. Every binding lives in `lib/shortcuts.ts`; show one with `ShortcutHint`, never a typed label.
 
+### Text interaction
+
+- Keep message prose, inline file references, diagnostic details, code and file contents selectable. Control labels, draggable tabs, disclosure rows, timestamps and line numbers stay out of a passage. A card can contain both controls and readable text. Do not disable selection on the whole card or window.
+- A Session drag or panel resize blocks new selections only for its own gesture. Release the guard on drop, cancellation, lost capture, window blur and unmount.
+- With a caret or selection in reading content, the platform Select All shortcut acts on the innermost message, code block or rendered file/diff text. It never loads missing history or file rows. Leave text fields, input methods and their native copy, selection and undo shortcuts to the editor.
+
 ## Appearance options
 
 Light and dark modes, one Transparency choice for the whole window (Off, 20%, 30%, 40%, 60% or 80%; D-66), six color themes in each mode (Neutral, Warm, Cool, Midnight, Forest, Graphite) with a Standard or High contrast, the Text settings of [Typography](#typography), and Motion (System, Full or Reduced). The agreed design is in [surfaces](surfaces.md).

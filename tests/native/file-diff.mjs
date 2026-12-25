@@ -78,6 +78,20 @@ export async function largeFileDiff(app) {
   )
   const firstRows = await fileDiffRows(app, 0)
   assert.ok(firstRows.length < 500, 'the 10003-line diff mounts only a small viewport window')
+  await app.browser.execute(() => {
+    document.activeElement?.blur?.()
+    const line = document
+      .querySelector('[data-slot="diff-lines"] diffs-container')
+      .shadowRoot.querySelector('[data-line]')
+    getSelection().collapse(line, 0)
+  })
+  await app.browser.keys([process.platform === 'darwin' ? 'Meta' : 'Control', 'a'])
+  const passage = await app.browser.execute(() => {
+    const text = getSelection().toString()
+    getSelection().removeAllRanges()
+    return text.slice(0, 100)
+  })
+  assert.match(passage, /^old 1\nold 2\n/, 'Select All stays inside the rendered code column without line numbers')
   await app.appearance('large-diff-start')
   const geometry = await diffScroll(app, 'end')
   app.result.diffWindow = { geometry, startMounted: firstRows.length }

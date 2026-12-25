@@ -49,7 +49,7 @@ export function AssistantMessage({
         className="text-reading text-chat-foreground"
       />
       {showControls && !streaming && (
-        <div className="-ml-1 flex items-center gap-1 text-xs text-chat-foreground-faint">
+        <div className="-ml-1 flex select-none items-center gap-1 text-xs text-chat-foreground-faint">
           {inherited ? null : <CopyButton text={message.text} label="Copy reply" />}
           <span className={inherited ? 'pl-1 tabular-nums' : 'tabular-nums'}>{message.timeLabel}</span>
           {inherited ? null : actions}

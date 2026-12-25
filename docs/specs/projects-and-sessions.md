@@ -280,8 +280,13 @@ has no such Session, or when its provider was removed or cannot start work, or n
 longer offers the model. Returning to an empty draft keeps a model picked there
 until the Project's last used model changes.
 
-Plain Tab inserts four spaces at the caret. A completion menu takes priority.
-Shift+Tab goes back. In an idle composer Escape then Tab moves forward.
+Plain Tab inserts four spaces at the caret or indents the selected lines, keeping
+the selection direction. A highlighted completion takes priority. Modified Tab
+and arrow keys keep their platform navigation and selection behavior, including
+Shift+Tab to go back. In an idle composer Escape then Tab moves forward.
+Text drops in the draft stay native, while dropped files use attachment intake.
+Indentation, command and file completion use the editor's undo history where
+available. Completing an unchanged token still places the caret after its space.
 After Stop settles as interrupted, **Edit stopped message** restores the
 complete opening text when available in the preview and the draft is empty.
 The next Send creates a follow-up and preserves earlier work and history.

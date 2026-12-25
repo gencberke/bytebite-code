@@ -3,6 +3,7 @@ import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
 import { IconButton } from '@/components/ui/icon-button'
 import { SidebarFloatingLeftIcon } from '@/components/ui/icons'
 import { cn } from '@/lib/class-names'
+import { selectReadingText } from '@/lib/text-selection'
 import { PanelResizeHandle } from './panel-resize-handle'
 import { panelLimit, useElementWidth } from './panel-sizing'
 import { useSidebarPeek } from './use-sidebar-peek'
@@ -82,6 +83,13 @@ export function AppShell({
 }: AppShellProps) {
   const body = useRef<HTMLDivElement>(null)
   useImperativeHandle(shellRef, () => body.current!, [])
+  useLayoutEffect(() => {
+    const shell = body.current
+    if (!shell || covered) return
+    const select = (event: KeyboardEvent) => selectReadingText(event, shell)
+    window.addEventListener('keydown', select)
+    return () => window.removeEventListener('keydown', select)
+  }, [covered])
   const bodyWidth = useElementWidth(body)
   const controls = useRef<HTMLElement>(null)
   const controlsWidth = useElementWidth(controls)

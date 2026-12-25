@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 
+import { guardDragSelection } from '@/lib/text-selection'
 import { sessionReferenceDrop } from '@/components/composer/session-reference'
 import { paneRects, placeInLayout, type Direction, type Layout, type Placement } from './session-layout'
 
@@ -46,9 +47,7 @@ export function useSessionTabDrag(single: string, layout: Layout, place?: PlaceT
       cancel?.()
       const controller = new AbortController()
       const options = { signal: controller.signal, capture: true }
-      // WebKit can start selecting outside the row (including portalled previews)
-      // before the drag threshold. Keep normal click focus and release with the gesture.
-      window.addEventListener('selectstart', (e) => e.preventDefault(), options)
+      guardDragSelection(controller.signal)
       let active = false
       let cancelled = false
       let captured = false
