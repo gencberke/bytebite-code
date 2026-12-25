@@ -1,12 +1,12 @@
 # Windows frame
 
-Status: active, design drawn, host work open
+Status: active, Windows verified, owner review on macOS pending
 
 The app draws its own window frame on Windows, so the tabs and the main frame
 reach the window's top edge as they do on macOS. Owner, 2026-12-25; this
-settles decision 3 of the [Windows phase](windows-phase.md). The design is
-drawn. The host work below is open and needs a Windows machine. It ends with a
-review on the owner's Mac.
+settles decision 3 of the [Windows phase](windows-phase.md). The approved design and
+Windows host work are on `gen-391-windows-frame`. Review on the owner's Mac
+remains open.
 
 ## Design
 
@@ -50,27 +50,71 @@ Do not change it to match the app. Bring a conflict back with pictures.
 
 ## Acceptance
 
-In the built app on Windows 11, at 100% and 150% scale:
+Tested 2026-12-25 on Windows 11 Pro build 26300, WebView2, with the built
+Tauri acceptance app and a scripted Codex peer. Display 1 was 1920 × 1080 at
+96 DPI and display 2 was 1440 × 1080 at 144 DPI. The results combine the
+frame and Snap builds. After the final focus fix, rechecked minimize, restore,
+dialog controls, Snap hover and close at both scales and captured the five
+states in both themes. The final tested source tree is `c6ef4744`.
 
-| Check | Expected |
-| --- | --- |
-| Drag an empty part of each top row | The window moves; dragging down from maximized restores it |
-| Double-click an empty part | Maximizes and restores; the glyph follows |
-| Resize from all edges and corners | Works, including the top edge above the tabs |
-| Maximize | Nothing is cut off at the screen's edges; an auto-hidden taskbar still opens |
-| Win+arrows; pointer over Maximize | The window snaps; the Snap menu opens |
-| Alt+Space, Alt+F4, Win+Down | As in any Windows app |
-| Close with work running | The same confirmation on every path |
-| Dialog open; first run; Settings; side panel; split; Dashboard | All three buttons are visible, uncovered and work |
-| Move between displays with different scales | Buttons and hit targets stay aligned |
-| High contrast and keyboard | Buttons are visible and named, with a visible focus |
+| Check | Expected | 100% | 150% |
+| --- | --- | --- | --- |
+| Drag an empty part of each top row | The window moves; dragging down from maximized restores it | Moved on all tested rows. Dragging down restored. | Moved on all tested rows. Dragging down restored. |
+| Double-click an empty part | Maximizes and restores; the glyph follows | Pass, Maximize → Restore → Maximize. | Pass, glyph followed both transitions. |
+| Resize from all edges and corners | Works, including the top edge above the tabs | Pass, four edges and four corners, including above tabs and Maximize. | Pass, all eight grips including the top strip. |
+| Maximize | Nothing is cut off at the screen's edges; an auto-hidden taskbar still opens | Pass, 1920 × 1032 fixed and 1920 × 1079 auto-hidden. Bottom edge revealed the bar. | Pass, 1440 × 1008 fixed and 1440 × 1079 auto-hidden. Bottom edge revealed the bar. |
+| Win+arrows; pointer over Maximize | The window snaps; the Snap menu opens | Win+Left snapped. Hover opened Snap layouts. | Win+Left snapped. Hover opened Snap layouts. |
+| Alt+Space, Alt+F4, Win+Down | As in any Windows app | System menu opened, close requested, Down restored then minimized. | System menu opened, close requested, Down restored then minimized. |
+| Close with work running | The same confirmation on every path | Button, Alt+F4 and WM_CLOSE showed the same prompt. Cancel kept work running. Quit exited. | Same three paths and outcomes. Escape also kept work running. |
+| Dialog open; first run; Settings; side panel; split; Dashboard | All three buttons are visible, uncovered and work | Pass in all six states. Caption actions kept the dialog open. | All three worked in all six states. Scrollbars can obscure tab titles in narrow views. |
+| Move between displays with different scales | Buttons and hit targets stay aligned | Returned from 150%. Maximize hit width 44 physical px, hover and click aligned. | Dragged from 100%. Maximize hit width 66 physical px, hover and click aligned. |
+| High contrast and keyboard | Buttons are visible and named, with a visible focus | Pass, named glyphs, visible focus ring, Tab, Enter and Space. | Pass, named glyphs, visible focus ring, Tab, Enter and Space. |
 
-Capture the five window fixtures' states from the app in light and dark for the
-comparison. Run the [checks for the changed files](../testing.md) and confirm that
-the macOS configuration did not change.
+- Dragged empty space in the sidebar, tab row, first run, Settings, Dashboard,
+  side panel and both split panes. The restored window kept its rounded corners
+  and shadow. Releasing a press outside Maximize canceled it.
+- Tab reached the caption from the confirmation. Pressing Close again left it
+  open. At 100% canceling a confirmation over an expanded native page preview
+  returned to the preview. Closing an idle window exited without a prompt.
+- Compared `conversation`, `sidePanel`, `settings`, `split` and `narrowInactive`
+  in light and dark against `07fdec69` at 1280 × 800 and 800 × 800 (inactive).
+  The buttons occupy the same 44 × 36 CSS px each. The fixture includes a
+  simulated 1 px border. The built app reaches the client edge. Session content
+  differs. The fixtures, shared layout and base and macOS window configs are
+  unchanged.
+- Open for review on GEN-391. At 150% in a narrow split (about 894 CSS px)
+  or side panel, WebView2 scrollbars can obscure tab text. All three caption
+  buttons remain usable. The existing quit message also points to a Keep
+  sessions running setting unavailable on Windows.
+- Restored both displays to 100%, fixed taskbars and high contrast off.
+
+### Checks
+
+Passed `pnpm check --quick` after its dry run, `pnpm check:ui`,
+`pnpm check:platform-seams`, `pnpm native:build` and focused
+`pnpm test:native --built --codex --case` runs for `C7-window-layout`,
+`C7-window-close-confirm` and `C7-minimize`. Minimize initially left WebView2
+visible because the client size stayed nonzero. The case passed after following
+the native minimized state. The final build also restored the active glyph
+color after WebView2 regained focus.
+
+**Not run**
+
+- macOS build and app, full native suite and full `pnpm check`
+- Screen reader, selecting a Snap flyout tile and the extra nested native
+  preview check at 150%
 
 If the frame breaks moving, resizing or closing the window and cannot be fixed, turn the
 decorations back on and leave `WindowControlsArea` out: the shell needs no other change.
+
+## Implementation review
+
+- **State:** no blocking findings
+- **Last review:** Independent Codex reviewer `frame_qa`, 2026-12-25, through
+  `c6ef4744`. Reviewed frame control, close, minimize, dialog and Snap paths,
+  including the final focus and permission changes. The native dialog finding
+  was fixed and rechecked.
+- **Open findings:** none
 
 ## Review
 
