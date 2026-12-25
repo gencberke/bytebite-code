@@ -102,6 +102,39 @@ tab retest below covers `5a06edc4`.
   Windows.
 - Restored both displays to 100%, fixed taskbars and high contrast off.
 
+### Narrow split retest on Windows
+
+Built `fc9bc24c` with `pnpm native:build` on 2026-12-25. Tested the native
+WebView2 app with the sidebar open, two equal panes, a running scripted session
+and different unsent drafts in the two panes. Widths are measured with
+`innerWidth`. At 150% the 1100 px and resize runs extended onto the first
+display. WebView2 reported 1.5 and the window stayed at 144 DPI.
+
+| Width (CSS px) | Scale | Close pane | Window buttons and Snap | Empty row drag and double-click |
+| --- | --- | --- | --- | --- |
+| 800 | 100% | Pass, left at start and right after scrolling 120 px | Pass | Pass |
+| 800 | 150% | Pass, left at start and right after scrolling 120 px | Pass | Pass |
+| 893 | 100% | Pass, left at start and right after scrolling 27 px | Pass | Pass |
+| 893 | 150% | Pass, left at start and right after scrolling 26.67 px | Pass | Pass |
+| 1100 | 100% | Pass, both visible without scrolling | Pass | Pass |
+| 1100 | 150% | Pass, both visible without scrolling | Pass | Pass |
+
+- The 800 px app matched the `splitNarrow` row positions at both scales
+  after accounting for the fixture's 1 physical px border. Both panes began
+  36 CSS px below the caption at all three widths. At 800 and 893 px the
+  right Close pane button needed horizontal scrolling to be fully visible.
+  At the right end it closed only that pane. Closing either pane left the
+  window open and preserved the opposite draft.
+- At every size, dragging the blank row moved the window and double-clicking
+  maximized it. Minimize, Maximize and Restore worked. Hover opened the Windows
+  Snap menu. Close window prompted for running work and Escape kept both
+  panes. Confirming Quit exited the app at each scale.
+- Dragged the window edge from 1130 to 1222 CSS px and back. Both panes moved
+  together once per crossing, from y=36 at 1175 to y=0 at 1176 and above.
+  No flicker or missing draft appeared in the WebView2 animation frame samples
+  (424 at 100%, 421 at 150%). This sampled layout and draft values, without
+  recording the desktop compositor. Restored display 2 to 100%.
+
 ### Checks
 
 Passed `pnpm check --quick` after its dry run, `pnpm check:ui`,
@@ -114,7 +147,6 @@ color after WebView2 regained focus.
 
 **Not run**
 
-- The narrow split after that fix in the built Windows app, at both scales
 - macOS build and app, full native suite and full `pnpm check`
 - Screen reader, selecting a Snap flyout tile and the extra nested native
   preview check at 150%
@@ -132,7 +164,7 @@ decorations back on and leave `WindowControlsArea` out: the shell needs no other
   `c6ef4744`. Reviewed frame control, close, minimize, dialog and Snap paths,
   including the final focus and permission changes. The native dialog finding
   was fixed and rechecked.
-- **Open findings:** none in the host work. The narrow split fix awaits a Windows retest
+- **Open findings:** none in the host work. Windows acceptance for `fc9bc24c` is recorded above.
 
 ## Review
 
