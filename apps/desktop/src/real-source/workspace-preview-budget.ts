@@ -22,17 +22,19 @@ export class WorkspacePreviewBudget {
   trim() {
     const inactive: BudgetedPreview[] = []
     for (const collect of this.panes) collect(inactive)
-    let bytes = 0
+    let remaining = inactivePreviewBytes
     for (const file of inactive.sort((a, b) => b.used - a.used)) {
       const content = file.result?.content
       if (!content) continue
-      bytes +=
+      const bytes =
         content.kind === 'image'
           ? content.dataBase64.length * 2
           : content.kind === 'textComplete' || content.kind === 'textWindow'
             ? content.text.length * 2
             : 0
-      if (bytes > inactivePreviewBytes) {
+      // An evicted image spends nothing. Older small previews can still fit.
+      if (bytes <= remaining) remaining -= bytes
+      else {
         file.result = undefined
         file.stale = true
       }

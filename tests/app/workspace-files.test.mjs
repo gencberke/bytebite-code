@@ -944,3 +944,56 @@ test('a fast tab switch lets the visible preview pass obsolete queued reads and 
   assert.equal(completeText(source, '5.txt'), '5.txt')
   close()
 })
+
+test('an oversized image leaves smaller inactive previews usable across panes and late reads stay closed', async () => {
+  const { ScriptedEngine, openRealController, sessionSummary } = await import('./scripted-engine-connection.ts')
+  const engine = new ScriptedEngine({ sessions: [sessionSummary('left'), sessionSummary('right')] })
+  const reads = []
+  let finishRead
+  engine.handlers.set('read_workspace_file', (args) => {
+    const request = /** @type {import('../../apps/desktop/src/generated/contracts').ReadWorkspaceFileRequest} */ (
+      args.request
+    )
+    reads.push(request.path)
+    const response = result(
+      request,
+      request.path.endsWith('.png')
+        ? { kind: 'image', mimeType: 'image/png', width: 1200, height: 800, dataBase64: 'A'.repeat(6 * 1024 * 1024) }
+        : piece('still cached')
+    )
+    if (request.path === 'late.png')
+      return new Promise((resolve) => {
+        finishRead = () => resolve(response)
+      })
+    return response
+  })
+  const window = await openRealController(engine)
+  try {
+    const pane = window.source.createPane()
+    const connection = pane.connect({ snapshot() {}, event() {}, resync() {}, error: assert.fail })
+    const left = window.source.workspaceFiles
+    const right = pane.workspaceFiles
+    const open = async (files, sessionId, path) => {
+      window.source.sidePanels.save(showFileTab(window.source.sidePanels.read(), sessionId, { path }))
+      files.setVisible({ sessionId, kind: 'file', path })
+      await tick()
+    }
+    await open(left, 'left', 'notes.md')
+    left.setVisible()
+    await open(right, 'right', 'large.png')
+    assert.equal(right.file('right', 'large.png').result.content.kind, 'image')
+    right.setVisible()
+    assert.equal(right.file('right', 'large.png').result, undefined)
+    await open(left, 'left', 'notes.md')
+    assert.deepEqual(reads, ['notes.md', 'large.png'])
+    await open(right, 'right', 'late.png')
+    connection.close()
+    finishRead()
+    await tick()
+    assert.equal(right.file('right', 'late.png'), undefined)
+    const content = left.file('left', 'notes.md').result.content
+    assert.ok(content.kind === 'textComplete' && content.text === 'still cached')
+  } finally {
+    window.close()
+  }
+})
