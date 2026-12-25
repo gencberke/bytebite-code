@@ -9,6 +9,7 @@ const saved = {
   contrast: 'high',
   translucency: 'medium',
   motion: 'reduced',
+  newSessionScene: 'orbit',
   font: 'geist',
   uiFontSize: 15,
   codeFontSize: 13
@@ -46,6 +47,7 @@ test('a saved value from another version keeps the fields it can read and defaul
         contrast: 'loud',
         translucency: 'mica',
         motion: 'slow',
+        newSessionScene: 'volcano',
         uiFontSize: 30,
         codeFontSize: '13',
         extra: true
@@ -60,6 +62,7 @@ test('a saved value from another version keeps the fields it can read and defaul
     contrast: 'standard',
     translucency: 'off',
     motion: 'full',
+    newSessionScene: 'ocean',
     uiFontSize: 14,
     codeFontSize: 12
   })

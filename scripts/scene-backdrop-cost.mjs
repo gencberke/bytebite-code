@@ -2,7 +2,7 @@
 // Chrome: how busy the page's main thread is and how much processor time the page and the GPU
 // process take, for the still scene and the moving one.
 //
-//   node scripts/ocean-scene-cost.mjs [--origin http://127.0.0.1:5179] [--seconds 20] [--scale 2]
+//   node scripts/scene-backdrop-cost.mjs [--origin http://127.0.0.1:5179] [--seconds 20] [--scale 2]
 //
 // It needs a running Vite server for apps/desktop. Chrome is not the native webview: these numbers
 // show the design's order of magnitude, not what the app costs in WKWebView.
@@ -116,13 +116,13 @@ try {
       gpu: processor('GPU')
     }
   }
-  const frames = () => evaluate(`Number(document.querySelector('[data-slot=ocean-readout]')?.dataset.frames ?? 0)`)
+  const frames = () => evaluate(`Number(document.querySelector('[data-slot=scene-readout]')?.dataset.frames ?? 0)`)
 
   for (const state of STATES) {
     await page('Page.navigate', {
-      url: `${origin}/fixtures.html?file=components/brand/ocean-scene&state=${state}&theme=dark&bare=1`
+      url: `${origin}/fixtures.html?file=components/brand/scene-backdrop&state=${state}&theme=dark&bare=1`
     })
-    await waitFor(() => evaluate(`Boolean(document.querySelector('[data-slot=ocean-scene]'))`), `state ${state}`)
+    await waitFor(() => evaluate(`Boolean(document.querySelector('[data-slot=scene-backdrop]'))`), `state ${state}`)
     await sleep(3000)
     const [before, framesBefore] = [await reading(), await frames()]
     await sleep(seconds * 1000)

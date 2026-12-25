@@ -356,8 +356,8 @@ working Turn says so only in its line above the work. D-55 also keeps Stop in th
 (no separate Stop above it) and drops the launch's Connection details row
 ([GEN-140](https://linear.app/gencberke/issue/GEN-140)).
 
-On New session, “Welcome back”, or how many Sessions need the user as a link to the next one (pending review), and the headline question sit over the ocean
-scene (D-68); where it cannot be drawn, the still Turn hammerhead, a soft glow
+On New session, “Welcome back”, or how many Sessions need the user as a link to the next one (pending review), and the headline question sit over the scene
+chosen in Appearance, the ocean by default (D-68, D-98); where it cannot be drawn, the still Turn hammerhead, a soft glow
 and a dot texture stand in. Sending the first message starts the Session. The
 composer holds Attach and a round Send control. Stop takes Send's place during work.
 When the working Turn cannot take the draft (for example the model catalog is
@@ -598,7 +598,7 @@ expand the implementation scope above.
   are not permission to introduce arbitrary palette values: the tinted themes keep
   Neutral's lightness steps and add one tint per mode, Midnight and Forest one
   accent for the focus ring and links. Appearance (System/
-  Light/Dark, color theme, contrast, Motion, the Text group of D-59 and Transparency) is
+  Light/Dark, color theme, contrast, Motion, New session scene, the Text group of D-59 and Transparency) is
   saved and applied by the real app.
 - The UI system pass's bolder moves (GEN-63), approved in their fixtures on
   2026-11-16: an empty surface has one 20px title (New session gave its title up for

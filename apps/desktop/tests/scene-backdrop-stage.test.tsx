@@ -3,7 +3,7 @@ import test, { type TestContext } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { JSDOM } from 'jsdom'
 
-// GEN-271, GEN-273: the still ocean scene behind New session. Rendered with the real component
+// GEN-271, GEN-273: the scene behind New session. Rendered with the real component
 // over a stand-in WebGL 2 context: a still scene costs nothing for changes it does not show, and a
 // first draw that fails gives way to the fallback instead of a blank canvas.
 
@@ -61,7 +61,7 @@ async function withStage(t: TestContext, run: (stage: Stage) => Promise<void>) {
     Object.defineProperty(window.HTMLCanvasElement.prototype, side, {
       ...native,
       set(this: HTMLCanvasElement, value: number) {
-        if (this.dataset.slot === 'ocean-scene') work[count]++
+        if (this.dataset.slot === 'scene-backdrop') work[count]++
         native.set!.call(this, value)
       }
     })
@@ -83,7 +83,8 @@ async function withStage(t: TestContext, run: (stage: Stage) => Promise<void>) {
       if (name === 'viewport') return (...args: unknown[]) => void (viewport = args)
       if (name === 'texImage2D')
         return (...args: unknown[]) => {
-          if (args.length === 9) work.grids++
+          // The grid is allocated empty; the shapes arrive with their pixels.
+          if (args.length === 9 && args.at(-1) === null) work.grids++
           else if (args.at(-1) instanceof window.HTMLCanvasElement) work.uploads++
         }
       return () => ({})
@@ -128,13 +129,6 @@ async function withStage(t: TestContext, run: (stage: Stage) => Promise<void>) {
     requestAnimationFrame: window.requestAnimationFrame.bind(window),
     cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
     WebGL2RenderingContext: class {},
-    Image: class {
-      onload: (() => void) | null = null
-      onerror: (() => void) | null = null
-      set src(_: string) {
-        queueMicrotask(() => this.onload?.())
-      }
-    },
     ResizeObserver: class {
       constructor(callback: (entries: { target: Element }[]) => void) {
         observed = callback
@@ -192,15 +186,15 @@ async function withStage(t: TestContext, run: (stage: Stage) => Promise<void>) {
 async function mount(props: { moving?: boolean } = {}) {
   const React = await import('react')
   const { createRoot } = await import('react-dom/client')
-  const { OceanScene } = await import('../src/components/brand/ocean-scene')
+  const { SceneBackdrop } = await import('../src/components/brand/scene-backdrop')
   const container = document.createElement('div')
   document.body.append(container)
   const root = createRoot(container)
   const render = async (moving: boolean) => {
     await React.act(async () =>
-      root.render(<OceanScene moving={moving} fallback={<div data-slot="ocean-fallback" />} />)
+      root.render(<SceneBackdrop moving={moving} fallback={<div data-slot="scene-fallback" />} />)
     )
-    // The sprite sheet loads, then the stage starts.
+    // The stage starts after the effect.
     await React.act(() => setImmediate())
   }
   await render(props.moving ?? false)
@@ -241,9 +235,9 @@ test('a first draw that cannot make its glyph sheet shows the fallback', async (
   await withStage(t, async (stage) => {
     stage.setTwoD(false)
     const scene = await mount()
-    assert.equal(scene.container.querySelector('[data-slot="ocean-fallback"]'), null)
+    assert.equal(scene.container.querySelector('[data-slot="scene-fallback"]'), null)
     await stage.resize()
-    assert.ok(scene.container.querySelector('[data-slot="ocean-fallback"]'), 'the fallback replaces the scene')
+    assert.ok(scene.container.querySelector('[data-slot="scene-fallback"]'), 'the fallback replaces the scene')
     assert.equal(scene.container.querySelector('canvas'), null)
     assert.equal(stage.draws(), 0)
     await scene.unmount()
@@ -313,7 +307,7 @@ test('a resize replaces only what the new size, font or pixel ratio changes', as
     canvas.style.fontFamily = 'Consolas'
     await stage.resize(200, 100)
     assert.deepEqual(stage.work(), before)
-    assert.ok(scene.container.querySelector('[data-slot="ocean-fallback"]'), 'the fallback replaces the scene')
+    assert.ok(scene.container.querySelector('[data-slot="scene-fallback"]'), 'the fallback replaces the scene')
     await scene.unmount()
   })
 })

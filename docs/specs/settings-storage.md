@@ -46,9 +46,9 @@ or enforce that restriction on arbitrary values.
 
 - `appearance` ([GEN-47](https://linear.app/gencberke/issue/GEN-47)): the typed
   `AppearancePreferences` value in `bytebite-code-contracts` (mode, color theme, provider
-  colors, contrast, translucency, motion, font and text sizes). Missing or unreadable
+  colors, contrast, translucency, motion, New session scene, font and text sizes). Missing or unreadable
   fields use their defaults (System, Neutral, provider colors on, Standard contrast,
-  transparency off, Full motion, system font, 14 px UI and 12 px code), so a value from another
+  transparency off, Full motion, the ocean scene, system font, 14 px UI and 12 px code), so a value from another
   version never blocks startup. The UI saves the choices with `saveSetting` and applies
   them to the page. The host reads the setting at
   startup, updates native light/dark when mode changes, and replaces the native

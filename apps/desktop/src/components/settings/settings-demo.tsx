@@ -50,6 +50,7 @@ export function SettingsDemo({
     providerColors: true,
     contrast: 'standard',
     motion: 'system',
+    scene: 'ocean',
     translucency: 'off',
     font: 'system',
     uiFontSize: 14,

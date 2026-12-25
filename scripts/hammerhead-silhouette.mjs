@@ -1,6 +1,6 @@
 // The hammerhead's silhouette from above and the way a silhouette is posed. Shared by the scripts
 // that draw it: hammerhead-sketches.mjs (the Turn sketch and ByteBite's poses) and
-// ocean-sprites.mjs.
+// ocean-shapes.mjs.
 
 // ---------- The silhouette, top-down, in body coordinates ----------
 // s runs along the body from the tail tip (0) to the front of the head (1); n is lateral.

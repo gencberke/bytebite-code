@@ -1,35 +1,25 @@
-// Design (prototype, GEN-271, GEN-272): the ocean seen from above, drawn in characters behind a
-// surface.
+// A scene drawn in characters behind a surface: the ocean (D-68), or another one chosen in Appearance.
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { cn } from '@/lib/class-names'
 import { motionReduced } from '@/lib/motion-preference'
-import { createOceanRenderer, type OceanLook, type OceanRenderer, type OceanWater } from './ocean-renderer'
-import { oceanSprites } from './ocean-sprites'
-import { OCEAN_MOMENTS, placeSwimmers, swimmerBuffer } from './ocean-swimmers'
-
-export { OCEAN_MOMENTS } from './ocean-swimmers'
+import { figureBuffer, placeFigures } from './scene-cast'
+import type { Scene } from './scene-definition'
+import { createSceneRenderer, type SceneLook, type SceneRenderer } from './scene-renderer'
+import { sceneOf, type SceneId } from './scenes'
 
 /** What one drawn frame cost, for the prototype's readout. */
-export type OceanFrame = {
+export type SceneFrame = {
   cols: number
   rows: number
-  /** Milliseconds of script the frame took: placing the swimmers and issuing the two draws. */
+  /** Milliseconds of script the frame took: placing the figures and issuing the two draws. */
   scriptMs: number
   /** Frames drawn since the scene started, and seconds of scene time. */
   frames: number
   time: number
 }
 
-/** How much light the water carries, from a few thin lines to a full net with a glow beside it. */
-export type OceanWaterDensity = 'sparse' | 'medium' | 'dense'
-
-const WATER: Record<OceanWaterDensity, OceanWater> = {
-  sparse: { sharpness: 28, glow: 0 },
-  medium: { sharpness: 16, glow: 0.5 },
-  dense: { sharpness: 9, glow: 1 }
-}
-
-type OceanSceneProps = {
+type SceneBackdropProps = {
+  scene?: SceneId
   /** Whether the scene moves. A still scene is drawn once and again only when it must be. */
   moving?: boolean
   /**
@@ -42,15 +32,14 @@ type OceanSceneProps = {
    * prototype and measuring it: the app never sets it.
    */
   always?: boolean
-  water?: OceanWaterDensity
   /**
    * What the scene keeps quiet around, such as a greeting and its composer: wherever it is laid
    * out over the canvas and however large it grows.
    */
   quiet?: RefObject<HTMLElement | null>
-  /** Which of `OCEAN_MOMENTS` to show. Without it, each visit picks one. */
+  /** Which of the scene's composed moments to show. Without it, each visit picks one. */
   moment?: number
-  onFrame?: (frame: OceanFrame) => void
+  onFrame?: (frame: SceneFrame) => void
   /** Shown instead where WebGL 2 is unavailable or its context cannot be restored. */
   fallback?: ReactNode
   /** Told when `fallback` shows or hides, so a surface can restore what the scene replaced. */
@@ -77,35 +66,34 @@ function channels(color: string): [number, number, number] {
   return [red / 255, green / 255, blue / 255]
 }
 
-/** The swimmers take the text color; the water's light takes `--ocean-water`, the scene's own. */
-export function lookOf(canvas: HTMLCanvasElement): OceanLook {
+/** The figures take the text color; the field takes `--ocean-water`, the scenes' own. */
+export function lookOf(canvas: HTMLCanvasElement): SceneLook {
   const style = getComputedStyle(canvas)
   const ink = channels(style.color)
   const lightInk = 0.2126 * ink[0] + 0.7152 * ink[1] + 0.0722 * ink[2] > 0.5
   return {
     ink,
-    water: channels(style.getPropertyValue('--ocean-water')),
-    // On white, saturated blue reads louder than gray ink, so the water steps back further.
-    waterStrength: lightInk ? 0.5 : 0.4,
+    field: channels(style.getPropertyValue('--ocean-water')),
+    // On white, saturated blue reads louder than gray ink, so the field steps back further.
+    fieldStrength: lightInk ? 0.5 : 0.4,
     inkStrength: lightInk ? 0.38 : 0.5
   }
 }
 
-type OceanSettings = {
+type SceneSettings = {
   moving: boolean
   framesPerSecond: number
   always: boolean
-  water: OceanWaterDensity
   quiet: RefObject<HTMLElement | null> | undefined
   /** Seconds of scene time the scene shows when it starts or its moment changes. */
   start: number
 }
 
 /** The scene's life on one canvas: made once, then told when its settings change. */
-type OceanStage = { update(settings: OceanSettings): void; dispose(): void }
+type SceneStage = { update(settings: SceneSettings): void; dispose(): void }
 
 /** What the stage tells its surface: the context is lost for now, back, or gone for good. */
-type OceanState = 'lost' | 'drawn' | 'unavailable'
+type SceneState = 'lost' | 'drawn' | 'unavailable'
 
 /**
  * Draws the scene on `canvas`, seen through `view`, the box that clips it, and keeps it fitted,
@@ -114,23 +102,23 @@ type OceanState = 'lost' | 'drawn' | 'unavailable'
  * when it cannot be set up again. Draws only when something it shows has changed: a still scene
  * draws once.
  */
-function startOcean(
+function startScene(
   view: HTMLElement,
   canvas: HTMLCanvasElement,
-  sprites: HTMLImageElement,
-  initial: OceanSettings,
-  listener: () => ((frame: OceanFrame) => void) | undefined,
-  changed: (state: OceanState) => void
-): OceanStage | undefined {
+  scene: Scene,
+  initial: SceneSettings,
+  listener: () => ((frame: SceneFrame) => void) | undefined,
+  changed: (state: SceneState) => void
+): SceneStage | undefined {
   // A shader that fails to build is unavailable too; the canvas, and its context, go with the scene.
   const setUp = () => {
     try {
-      return createOceanRenderer(canvas, sprites)
+      return createSceneRenderer(canvas, scene)
     } catch {
       return undefined
     }
   }
-  let renderer: OceanRenderer | undefined = setUp()
+  let renderer: SceneRenderer | undefined = setUp()
   if (!renderer) return undefined
   // A draw that fails, as when no 2D context is left for the glyph sheet, gives way to the
   // fallback rather than leaving a blank canvas; the surface then disposes the stage.
@@ -146,7 +134,7 @@ function startOcean(
   }
 
   let settings = initial
-  const swimmers = swimmerBuffer()
+  const figures = figureBuffer(scene.cast)
   let aspect = 1
   let scale = 1
   let time = settings.start
@@ -165,7 +153,7 @@ function startOcean(
   const draw = () => {
     if (!renderer) return
     const started = performance.now()
-    renderer.draw(time, placeSwimmers(time, aspect, swimmers))
+    renderer.draw(time, placeFigures(scene.cast, time, aspect, figures))
     frames++
     if (showingLost) {
       showingLost = false
@@ -326,7 +314,6 @@ function startOcean(
   const restored = () => {
     renderer = setUp()
     if (!renderer) return changed('unavailable')
-    renderer.setWater(WATER[settings.water])
     fitted = ''
     calmed = ''
     inked = ''
@@ -356,7 +343,6 @@ function startOcean(
     attributeFilter: ['class', 'data-theme', 'data-palette', 'data-contrast', 'data-font', 'data-motion']
   })
 
-  renderer.setWater(WATER[settings.water])
   // The resize observer's first delivery fits and draws the scene.
   sync()
 
@@ -364,8 +350,7 @@ function startOcean(
     update(next) {
       const previous = settings
       settings = next
-      if (next.water !== previous.water) renderer?.setWater(WATER[next.water])
-      let redraw = next.water !== previous.water
+      let redraw = false
       const element = next.quiet?.current ?? undefined
       if (element !== observed) {
         if (observed) resized.unobserve(observed)
@@ -403,65 +388,68 @@ function startOcean(
  * is set up once for its canvas; a change of props updates it in place. Where WebGL 2 is missing,
  * or the system takes its context and cannot give it back, `fallback` shows instead.
  */
-export function OceanScene({
+export function SceneBackdrop({ scene = 'ocean', ...props }: SceneBackdropProps) {
+  // Another scene is another canvas, with a program of its own.
+  return <SceneCanvas key={scene} scene={scene} {...props} />
+}
+
+function SceneCanvas({
+  scene: id,
   moving = false,
   framesPerSecond = 8,
   always = false,
-  water = 'medium',
   quiet,
   moment,
   onFrame,
   fallback,
   onFallbackChange,
   className
-}: OceanSceneProps) {
+}: SceneBackdropProps & { scene: SceneId }) {
   const viewRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const onFrameRef = useRef(onFrame)
   onFrameRef.current = onFrame
-  const [visit] = useState(() => Math.floor(Math.random() * OCEAN_MOMENTS.length))
-  const start = OCEAN_MOMENTS[(moment ?? visit) % OCEAN_MOMENTS.length] ?? OCEAN_MOMENTS[0]
+  const scene = sceneOf(id)
+  const [visit] = useState(() => Math.floor(Math.random() * scene.moments.length))
+  const start = scene.moments[(moment ?? visit) % scene.moments.length] ?? 0
   // A page without WebGL 2 or resize observation shows the fallback from the start.
-  const [state, setState] = useState<OceanState>(() =>
+  const [state, setState] = useState<SceneState>(() =>
     typeof WebGL2RenderingContext !== 'undefined' && typeof ResizeObserver !== 'undefined' ? 'drawn' : 'unavailable'
   )
-  const settings: OceanSettings = { moving, framesPerSecond, always, water, quiet, start }
+  const settings: SceneSettings = { moving, framesPerSecond, always, quiet, start }
   const settingsRef = useRef(settings)
   settingsRef.current = settings
-  const stageRef = useRef<OceanStage>(undefined)
+  const stageRef = useRef<SceneStage>(undefined)
 
   useEffect(() => {
     const view = viewRef.current
     const canvas = canvasRef.current
     if (!view || !canvas) return
-    let stopped = false
-    const sheet = new Image()
-    const changed = (next: OceanState) => {
+    const changed = (next: SceneState) => {
       if (next === 'unavailable') {
         stageRef.current?.dispose()
         stageRef.current = undefined
       }
       setState(next)
     }
-    sheet.onload = () => {
+    // Disposing gives the canvas's context up for good, so an effect that is undone at once, as
+    // StrictMode does, must not have taken it.
+    let stopped = false
+    queueMicrotask(() => {
       if (stopped) return
-      stageRef.current = startOcean(view, canvas, sheet, settingsRef.current, () => onFrameRef.current, changed)
+      stageRef.current = startScene(view, canvas, scene, settingsRef.current, () => onFrameRef.current, changed)
       if (!stageRef.current) setState('unavailable')
-    }
-    sheet.onerror = () => {
-      if (!stopped) setState('unavailable')
-    }
-    sheet.src = oceanSprites.sheet
+    })
     return () => {
       stopped = true
       stageRef.current?.dispose()
       stageRef.current = undefined
     }
-  }, [])
+  }, [scene])
 
   useEffect(() => {
     stageRef.current?.update(settingsRef.current)
-  }, [moving, framesPerSecond, always, water, quiet, start])
+  }, [moving, framesPerSecond, always, quiet, start])
 
   const onFallbackChangeRef = useRef(onFallbackChange)
   onFallbackChangeRef.current = onFallbackChange
@@ -480,7 +468,7 @@ export function OceanScene({
     >
       <canvas
         ref={canvasRef}
-        data-slot="ocean-scene"
+        data-slot="scene-backdrop"
         className="block size-full font-mono text-chat-foreground-strong"
       />
     </div>

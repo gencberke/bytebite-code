@@ -1,17 +1,14 @@
-// Design (prototype, GEN-271, GEN-272): the ocean scene in characters, to judge its look and what
-// it costs. Still and moving on its own, then behind the New session greeting in each water
-// density, and its composed moments; the scene takes the Turn sketch's place (owner, 2026-11-26).
-// Moving states count their frames in `data-frames` for scripts/ocean-scene-cost.mjs; `cost`
-// times a large window's frame.
+// The scenes behind New session: still and moving on their own, each behind the greeting, and the
+// composed moments a visit may start from. Moving states count their frames in `data-frames` for
+// scripts/scene-backdrop-cost.mjs; `cost` times a large window's frame.
 import { useEffect, useRef, useState } from 'react'
 import { NewSessionDemo } from '@/components/new-session/new-session-demo'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { gitProject } from '@/components/new-session/new-session-samples'
 import { defineFixture } from '@/fixtures/define-fixture'
-import { createOceanRenderer } from './ocean-renderer'
-import { lookOf, OCEAN_MOMENTS, OceanScene, type OceanFrame, type OceanWaterDensity } from './ocean-scene'
-import { oceanSprites } from './ocean-sprites'
-import { placeSwimmers, swimmerBuffer } from './ocean-swimmers'
+import { lookOf, SceneBackdrop, type SceneFrame } from './scene-backdrop'
+import { figureBuffer, placeFigures } from './scene-cast'
+import { createSceneRenderer } from './scene-renderer'
+import { sceneOf, type SceneId } from './scenes'
 
 /**
  * Writes each frame's count, and with `text` its numbers, straight into the page, so the readout
@@ -19,7 +16,7 @@ import { placeSwimmers, swimmerBuffer } from './ocean-swimmers'
  */
 function useReadout({ text = false } = {}) {
   const ref = useRef<HTMLParagraphElement>(null)
-  const onFrame = (frame: OceanFrame) => {
+  const onFrame = (frame: SceneFrame) => {
     const readout = ref.current
     if (!readout) return
     readout.dataset.frames = String(frame.frames)
@@ -34,9 +31,9 @@ function Frame({ moving, always = false }: { moving: boolean; always?: boolean }
   return (
     <div className="flex w-240 flex-col gap-2 bg-chat-canvas p-4">
       <div className="h-150">
-        <OceanScene moving={moving} always={always} moment={0} onFrame={readout.onFrame} />
+        <SceneBackdrop moving={moving} always={always} moment={0} onFrame={readout.onFrame} />
       </div>
-      <p ref={readout.ref} data-slot="ocean-readout" className="text-xs text-chat-foreground-faint tabular-nums">
+      <p ref={readout.ref} data-slot="scene-readout" className="text-xs text-chat-foreground-faint tabular-nums">
         Not drawn: WebGL 2 is unavailable here.
       </p>
     </div>
@@ -71,22 +68,21 @@ function Cost() {
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
-    const sheet = new Image()
-    sheet.onload = () => {
-      const renderer = createOceanRenderer(canvas, sheet)
+    const measure = () => {
+      const scene = sceneOf('ocean')
+      const renderer = createSceneRenderer(canvas, scene)
       const gl = canvas.getContext('webgl2')
       if (!renderer || !gl) return setResult('WebGL 2 is unavailable here.')
       const scale = window.devicePixelRatio || 1
       renderer.resize(LARGE.width * scale, LARGE.height * scale, getComputedStyle(canvas).fontFamily, 6 * scale)
-      renderer.setWater({ sharpness: 16, glow: 0.5 })
       // Inked as the visible scenes are: with no look, every character is transparent.
       renderer.setLook(lookOf(canvas))
       renderer.setCalm({ ...CALM, width: CALM.width * scale, height: CALM.height * scale })
       const { cols, rows, aspect } = renderer.grid()
-      const swimmers = swimmerBuffer()
+      const figures = figureBuffer(scene.cast)
       const pixel = new Uint8Array(4)
       const frame = (time: number) => {
-        renderer.draw(time, placeSwimmers(time, aspect, swimmers))
+        renderer.draw(time, placeFigures(scene.cast, time, aspect, figures))
         // Reading a pixel back makes the GPU finish the frame before the clock is read.
         gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
       }
@@ -98,12 +94,12 @@ function Cost() {
         `${canvas.width} × ${canvas.height} device pixels · ${cols} × ${rows} characters · ${each.toFixed(2)} ms a frame, script and GPU · ${((each * 12) / 10).toFixed(1)}% of one core at 12 frames a second`
       )
     }
-    sheet.src = oceanSprites.sheet
+    measure()
   }, [])
   return (
     <div className="flex w-240 flex-col gap-2 bg-chat-canvas p-4">
       <canvas ref={canvasRef} aria-hidden="true" className="h-150 w-full font-mono text-chat-foreground-strong" />
-      <p data-slot="ocean-cost" className="text-xs text-chat-foreground-faint tabular-nums">
+      <p data-slot="scene-cost" className="text-xs text-chat-foreground-faint tabular-nums">
         {result}
       </p>
     </div>
@@ -113,75 +109,67 @@ function Cost() {
 export const cost = defineFixture({ render: () => <Cost /> })
 
 type BehindProps = {
+  scene?: SceneId
   moving?: boolean
-  water?: OceanWaterDensity
   moment?: number
 }
 
 /** New session as the app shows it, with the scene's settings chosen here. */
-function BehindNewSession({ moving = false, water, moment = 0 }: BehindProps) {
+function BehindNewSession({ scene, moving = false, moment = 0 }: BehindProps) {
   const readout = useReadout()
   return (
     <div className="relative flex h-150 w-240 flex-col bg-chat-canvas">
       <NewSessionDemo
         location={gitProject}
         backdrop={(quiet) => (
-          <OceanScene
+          <SceneBackdrop
+            scene={scene}
             moving={moving}
             always={moving}
-            water={water}
             quiet={quiet}
             moment={moment}
             onFrame={readout.onFrame}
           />
         )}
       />
-      <p ref={readout.ref} data-slot="ocean-readout" hidden />
+      <p ref={readout.ref} data-slot="scene-readout" hidden />
     </div>
   )
 }
 
 export const behindNewSession = defineFixture({ render: () => <BehindNewSession /> })
 
-export const behindNewSessionSparse = defineFixture({ render: () => <BehindNewSession water="sparse" /> })
-
-export const behindNewSessionDense = defineFixture({ render: () => <BehindNewSession water="dense" /> })
-
 export const behindNewSessionMoving = defineFixture({ render: () => <BehindNewSession moving /> })
 
-const DENSITIES: OceanWaterDensity[] = ['sparse', 'medium', 'dense']
+const behindMoving = (scene: SceneId) =>
+  defineFixture({ render: () => <BehindNewSession key={scene} scene={scene} moving /> })
 
-/** The water's density switched live on one scene, which also shows the scene updating in place. */
-function ChooseWater() {
-  const [water, setWater] = useState<OceanWaterDensity>('medium')
-  return (
-    <div className="flex flex-col gap-2">
-      <ToggleGroup
-        type="single"
-        value={water}
-        onValueChange={(next) => next && setWater(next as OceanWaterDensity)}
-        aria-label="Water"
-      >
-        {DENSITIES.map((density) => (
-          <ToggleGroupItem key={density} value={density} className="capitalize">
-            {density}
-          </ToggleGroupItem>
-        ))}
-      </ToggleGroup>
-      <BehindNewSession water={water} />
-    </div>
-  )
-}
+export const orbit = behindMoving('orbit')
 
-export const chooseWater = defineFixture({ render: () => <ChooseWater /> })
+export const koiPond = behindMoving('koiPond')
+
+export const meadow = behindMoving('meadow')
+
+export const migration = behindMoving('migration')
 
 /** Every composed moment a visit may show, behind New session. */
-export const moments = defineFixture({
-  render: () => (
-    <div className="grid w-max grid-cols-2 gap-3">
-      {OCEAN_MOMENTS.map((time, index) => (
-        <BehindNewSession key={time} moment={index} />
-      ))}
-    </div>
-  )
-})
+const momentsOf = (scene: SceneId) =>
+  defineFixture({
+    render: () => (
+      <div className="grid w-max grid-cols-2 gap-3">
+        {sceneOf(scene).moments.map((time, index) => (
+          <BehindNewSession key={time} scene={scene} moment={index} />
+        ))}
+      </div>
+    )
+  })
+
+export const oceanMoments = momentsOf('ocean')
+
+export const orbitMoments = momentsOf('orbit')
+
+export const koiPondMoments = momentsOf('koiPond')
+
+export const meadowMoments = momentsOf('meadow')
+
+export const migrationMoments = momentsOf('migration')

@@ -14,7 +14,7 @@ The system exists so that the next screen already looks like the rest without an
 2. **Tone before line.** Layers separate by a step of tone (chrome, panel, raised, inset), so the eye reads depth without counting boxes. A line appears only where tone cannot do the job ([Surfaces](#surfaces)).
 3. **Few values, used everywhere.** Four type sizes and two weights; three radii (plus `full` for pills and `xs` for small marks); spacing on the 4px grid; five control heights, with the palette's search field the one exception. Hierarchy comes from the text color steps and position, not from new sizes. A value the system lacks becomes a token, never a one-off.
 4. **The role decides the value.** A control's height, a surface's radius and a row's padding follow from what it is (a toolbar control, a surface, a list row), so neighbours line up on their own.
-5. **Truthful and calm.** Feedback matches real state and real duration; motion is short, has a purpose and honors reduced motion; nothing moves for decoration except the ocean scene (D-68).
+5. **Truthful and calm.** Feedback matches real state and real duration; motion is short, has a purpose and honors reduced motion; nothing moves for decoration except New session's scene (D-68, D-98).
 6. **Checked, not remembered.** `pnpm check:ui` enforces the mechanical part, a reference shows affected states in light and dark, and the [parity workflow](../workflows/ui-parity.md) compares the real app with it.
 
 ## Identity
@@ -28,11 +28,11 @@ Monochrome and quiet. Neutral grays carry the chrome; color is reserved for stat
 Two exceptions identify providers and the app itself.
 
 - Use the model maker's original mark (OpenCode uses its own). Appearance → Provider colors is on by default. Use the [Dashboard](surfaces.md#dashboard) brand artwork and matching series across the app. When off, marks inherit text color and provider series use distinct chart grays. Keep critical limit warnings visible in both modes.
-- The ocean scene's water light, `--ocean-water`, used by the scene alone: the text color in the neutral themes, blue in Cool and Midnight, green in Forest ([D-68](../decisions.md#d-68-the-ocean-scene-replaces-the-turn-sketch-behind-new-session)).
+- The field behind New session's scenes, such as the ocean's light, `--ocean-water`, used by the scenes alone: the text color in the neutral themes, blue in Cool and Midnight, green in Forest ([D-68](../decisions.md#d-68-the-ocean-scene-replaces-the-turn-sketch-behind-new-session)).
 
 The hammerhead is monochrome in the app and on its icon.
 
-- New session shows the ocean scene (D-68): the water's light and the swimmers in characters on one canvas, quiet around the greeting and composer, moving at 8 frames a second under the Motion setting and resting while a dialog covers the draft. Where WebGL 2 is missing, the text-colored glow and dot grid stand in. First run shows the same scene beside its steps ([D-88](../decisions.md#d-88-the-first-run-opens-beside-the-ocean-scene)); the Turn sketch stands in for it there and on New session.
+- New session shows the scene chosen in Appearance, the ocean by default ([D-98](../decisions.md#d-98-new-session-offers-five-scenes)). The ocean (D-68): the water's light and the swimmers in characters on one canvas, quiet around the greeting and composer, moving at 8 frames a second under the Motion setting and resting while a dialog covers the draft. Where WebGL 2 is missing, the text-colored glow and dot grid stand in. First run shows the same scene beside its steps ([D-88](../decisions.md#d-88-the-first-run-opens-beside-the-ocean-scene)); the Turn sketch stands in for it there and on New session.
 - The app icon uses the high-contrast Akıntı artwork ([D-87](../decisions.md#d-87-the-high-contrast-hammerhead-icon)). Keep both eyes inside the tile. The source is `apps/desktop/src-tauri/icons/AppIcon.icon`. On macOS with Xcode, run `node scripts/build-app-icon.mjs` to refresh the catalog, ICNS, window PNG and gallery previews, then `node scripts/build-windows-icon.mjs` to refresh the Windows ICO.
 - A Project is marked by a monochrome folder in a secondary text step, open while its group shows its Sessions (after Codex, owner 2026-11-23); Projects carry no color or initials.
 
@@ -220,7 +220,7 @@ The washes are translucent, so one value reads the same on the canvas, a card, a
 - State changes use `transition-control`. One named property (`transition-colors`, `transition-opacity`) is fine; `transition-all` is not.
 - Menus, popovers and tooltips arrive with `floating-motion`, from the side they are anchored to. Dialogs use `dialog-motion` over `backdrop-motion`.
 - [GEN-316](https://linear.app/gencberke/issue/GEN-316) keeps the live Turn duration left-aligned and still, with no leading icon. The current tab's working dot scales down and back once over 420 ms (`work-arrival`). Its ring, sidebar marks and background tasks stay still. A waiting Request's label pulses once on arrival (`pulse-once`). Reduced motion disables both signals.
-- Keep progress feedback static after arrival. Do not rotate loaders, blink text or animate gradients. A moving gradient repainted every frame and cost a quarter of a core in the transparent window (GEN-193). Apart from the ocean scene (D-68), nothing moves at rest.
+- Keep progress feedback static after arrival. Do not rotate loaders, blink text or animate gradients. A moving gradient repainted every frame and cost a quarter of a core in the transparent window (GEN-193). Apart from New session's scene (D-68), nothing moves at rest.
 - A row whose work is no longer running shows no running mark ([GEN-291](https://linear.app/gencberke/issue/GEN-291)). A call left running when its Turn settled says its outcome is unconfirmed. A command that outlives its Turn is a background task with the stationary ring.
 - A streaming reply is revealed at a steady pace, in steps, and its new text appears without a fade (D-61): an opacity transition on inline text cannot be composited, so WebKit repaints the text every frame. Reduced motion and a hidden window show the reply as it arrives.
 - Reduced motion is honored per element: the recipes do it themselves, anything else uses `motion-safe:` or `motion-reduce:`.

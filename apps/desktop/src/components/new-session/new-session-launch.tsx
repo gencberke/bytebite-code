@@ -2,7 +2,8 @@ import { ExclamationMarkCircleIcon } from '@/components/ui/icons'
 import { useRef, useState, type ReactNode, type RefObject } from 'react'
 import { HammerheadArt } from '@/components/brand/hammerhead-art'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
-import { OceanScene } from '@/components/brand/ocean-scene'
+import { SceneBackdrop } from '@/components/brand/scene-backdrop'
+import type { SceneId } from '@/components/brand/scenes'
 import { HeadlineLink } from './headline-link'
 import type { LaunchLocationView } from './new-session-view'
 import type { HeadlineLead } from './workspace-picker'
@@ -22,9 +23,11 @@ type NewSessionLaunchProps = {
   art?: ReactNode
   /**
    * What fills the canvas behind everything, given the greeting and composer to keep clear of.
-   * Defaults to the ocean scene, moving under the Motion setting, or the glow and its dot grid where it cannot be drawn.
+   * Defaults to `scene`, moving under the Motion setting, or the glow and its dot grid where it cannot be drawn.
    */
   backdrop?: (quiet: RefObject<HTMLElement | null>) => ReactNode
+  /** The scene chosen in Appearance; the ocean without one. */
+  scene?: SceneId
   /**
    * Where the Session will work, as the Project picker's headline word (GEN-290), which the
    * composer then does not repeat. Without it the headline asks only "What should we work on?"
@@ -54,6 +57,7 @@ export function NewSessionLaunch({
   actions,
   art,
   backdrop,
+  scene,
   place,
   checkout,
   checkoutLead = 'on',
@@ -71,7 +75,8 @@ export function NewSessionLaunch({
         {backdrop ? (
           backdrop(quiet)
         ) : (
-          <OceanScene
+          <SceneBackdrop
+            scene={scene}
             moving={!covered}
             quiet={quiet}
             fallback={<div className="new-session-glow size-full" />}

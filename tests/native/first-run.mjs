@@ -46,7 +46,7 @@ export async function firstRun(app) {
     await browser.$('h1=Welcome to ByteBite Code').waitForDisplayed()
     await shot('first-run-welcome')
     // The ocean rests while the window is not focused, as this one may be; told it is, it moves.
-    await browser.$('[data-slot="ocean-scene"]').waitForDisplayed()
+    await browser.$('[data-slot="scene-backdrop"]').waitForDisplayed()
     await browser.execute(() => {
       document.hasFocus = () => true
       window.dispatchEvent(new Event('focus'))

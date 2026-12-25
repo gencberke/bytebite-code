@@ -1,19 +1,20 @@
-// Design (prototype, GEN-271, GEN-272): draws the ocean scene in characters on a WebGL canvas.
+// Draws a New session scene in characters on a WebGL canvas (GEN-271, GEN-272).
 //
 // Two passes. The first paints the scene one pixel for each character cell, a picture a few
-// hundred pixels wide: the water's light and every swimmer. Inside a swimmer a cell is shaded
+// hundred pixels wide: the scene's field and every figure. Inside a figure a cell is shaded
 // denser toward the middle; on its outline it takes a stroke, `/ \ | _ -`, that follows the
-// outline's direction, so a small or far swimmer still reads as a drawn shape. The second pass
+// outline's direction, so a small or far figure still reads as a drawn shape. The second pass
 // covers the canvas: each pixel finds its cell, reads that one value and copies its pixel of the
 // character from a sheet. So a frame costs a handful of numbers on the CPU and two small draws on
-// the GPU, whatever the window's size. Only the time and the swimmers change from frame to frame;
+// the GPU, whatever the window's size. Only the time and the figures change from frame to frame;
 // everything else is set when the size, the theme or the look changes.
-import { oceanSprites } from './ocean-sprites'
-import { SWIMMER_COUNT } from './ocean-swimmers'
+import type { Scene } from './scene-definition'
+import { sceneFieldShaders } from './scene-fields'
+import { drawShapes, EXTENT, ORIGIN_N, ORIGIN_S, PLAIN_TONE, REACH, SIZE, type ShapeSheet } from './scene-shapes'
 
 /** Ink from faint to dense: the ramp of the ASCII hammerhead. */
 const RAMP = ' .,:-=+*#%@'
-/** Strokes for a swimmer's outline, after the ramp on the glyph sheet; `-` is the ramp's own. */
+/** Strokes for a figure's outline, after the ramp on the glyph sheet; `-` is the ramp's own. */
 const STROKES = '_|/\\'
 const GLYPHS = RAMP + STROKES
 const DASH = RAMP.indexOf('-')
@@ -41,35 +42,28 @@ void main() {
 }`
 
 // One pixel is one character cell: red is the cell's glyph on the sheet, green how strongly it is
-// inked, blue 1 for a swimmer and 0 for water.
-const SCENE = `#version 300 es
+// inked, blue 1 for a figure and 0 for the field.
+const sceneShader = (scene: Scene, deepest: number[]) => `#version 300 es
 precision highp float;
-const int COUNT = ${SWIMMER_COUNT};
-const float DEEPEST[${oceanSprites.count}] = float[](${oceanSprites.deepest.map(float).join(', ')});
-const vec2 ORIGIN = vec2(${float(oceanSprites.originS)}, ${float(oceanSprites.originN)});
+const int COUNT = ${scene.cast.length};
+const float DEEPEST[${deepest.length}] = float[](${deepest.map(float).join(', ')});
+const vec2 ORIGIN = vec2(${float(ORIGIN_S)}, ${float(ORIGIN_N)});
 uniform vec2 uGrid;
 uniform float uCellAspect;
 uniform float uTime;
-uniform vec2 uWater;
 uniform vec4 uCalm;
-uniform sampler2D uSprites;
-// Three for each swimmer: x, y and its heading's cosine and sine; length, sprite, ink and bend;
-// the tail's swing and where in its beat it is.
-uniform vec4 uSwimmers[COUNT * 3];
+uniform sampler2D uShapes;
+// Three for each figure: x, y and its heading's cosine and sine; length, shape, ink and bend;
+// the tail's swing, where in its beat it is and how wide its wings are open.
+uniform vec4 uFigures[COUNT * 3];
 out vec4 cell;
 
-// Light on water seen from above: a slow net of bright lines with a softer glow beside them,
-// stronger toward the light. uWater sets how thin the lines are and how much glow there is.
-float water(vec2 p, float aspect) {
-  vec2 q = p * 8.0;
-  float t = uTime * 0.1;
-  q += 0.6 * vec2(sin(q.y * 0.9 + t), cos(q.x * 0.8 - t * 0.8));
-  float wave = sin(q.x * 1.9 + t) + sin(q.y * 2.3 - t * 1.3) + sin((q.x + q.y) * 1.4 + t * 0.7);
-  float ridge = 1.0 - abs(wave) / 3.0;
-  float lines = 0.36 * pow(ridge, uWater.x) + uWater.y * 0.17 * ridge * ridge * ridge * ridge;
-  float light = 1.0 - smoothstep(0.0, 1.3, distance(p, vec2(0.76 * aspect, 0.05)));
-  return lines * (0.25 + 0.75 * light);
-}
+const float FLOWER = ${float(RAMP.indexOf('*'))};
+const float DOT = ${float(RAMP.indexOf('.'))};
+const float UPRIGHT = ${float(STROKE + 1)};
+const float RISING = ${float(STROKE + 2)};
+const float FALLING = ${float(STROKE + 3)};
+${sceneFieldShaders[scene.field]}
 
 // The stroke for an outline whose outward direction is 'outward', in scene units, y downward.
 float stroke(vec2 outward) {
@@ -86,7 +80,7 @@ void main() {
   vec2 p = vec2(gl_FragCoord.x * uCellAspect, uGrid.y - gl_FragCoord.y) / uGrid.y;
   vec2 cellSize = vec2(uCellAspect, 1.0) / uGrid.y;
   // 0 inside the quiet zone, 1 outside it. The zone is a superellipse, nearly a rounded
-  // rectangle, the shape of the column in front; no swimmer is inked inside it and the water
+  // rectangle, the shape of the column in front; no figure is inked inside it and the field
   // keeps only a trace.
   float quiet = 1.0;
   if (uCalm.z > 0.0) {
@@ -95,14 +89,20 @@ void main() {
     quiet = smoothstep(0.9, 1.1, sqrt(sqrt(dot(q, q))));
   }
 
-  float density = water(p, uGrid.x * uCellAspect / uGrid.y) * mix(0.15, 1.0, quiet);
-  float glyph = floor(clamp(density, 0.0, 1.0) * ${float(RAMP.length - 1)} + 0.5);
+  float mark = -1.0;
   float ink = 1.0;
-  float swimmer = 0.0;
+  vec2 at = floor(vec2(gl_FragCoord.x, uGrid.y - gl_FragCoord.y));
+  float density = field(p, at, uGrid.x * uCellAspect / uGrid.y, mark, ink) * mix(0.15, 1.0, quiet);
+  float glyph = floor(clamp(density, 0.0, 1.0) * ${float(RAMP.length - 1)} + 0.5);
+  if (mark >= 0.0) {
+    glyph = mark;
+    ink *= mix(0.12, 1.0, quiet);
+  }
+  float figure = 0.0;
   for (int i = 0; i < COUNT; i++) {
-    vec4 place = uSwimmers[i * 3];
-    vec4 shape = uSwimmers[i * 3 + 1];
-    vec4 swim = uSwimmers[i * 3 + 2];
+    vec4 place = uFigures[i * 3];
+    vec4 shape = uFigures[i * 3 + 1];
+    vec4 swim = uFigures[i * 3 + 2];
     vec2 d = p - place.xy;
     // Along the body from the tail (0) to the head (1), and across it, in body lengths.
     vec2 body = vec2(dot(d, place.zw), d.y * place.z - d.x * place.w) / shape.x + vec2(0.5, 0.0);
@@ -111,42 +111,48 @@ void main() {
     body.y += swim.x * tail * tail * sin(body.x * 5.0 - swim.y);
     // A body on a turn bows toward the turn's middle; the picture is of a straight body.
     body.y -= shape.w * (body.x - 0.5) * (body.x - 0.5);
-    vec2 uv = (body - ORIGIN) / ${float(oceanSprites.extent)};
+    // A wing beat narrows the body across.
+    body.y /= swim.z;
+    vec2 uv = (body - ORIGIN) / ${float(EXTENT)};
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) continue;
-    int sprite = int(shape.y);
-    vec3 texel = texture(uSprites, vec2((float(sprite) + uv.x) / ${float(oceanSprites.count)}, uv.y)).rgb;
-    vec3 decoded = (texel * 255.0 - 127.5) / 127.5;
+    int picture = int(shape.y);
+    vec4 texel = texture(uShapes, vec2((float(picture) + uv.x) / ${float(deepest.length)}, uv.y));
+    vec3 decoded = (texel.rgb * 255.0 - 127.5) / 127.5;
     // How far inside the outline the cell's middle lies, in scene heights; negative outside.
-    float depth = decoded.x * ${float(oceanSprites.reach)} * shape.x;
+    float depth = decoded.x * ${float(REACH)} * shape.x;
+    // Narrowed, the outline runs steeper along the body and every point lies nearer to it.
+    vec2 outward = vec2(decoded.y, decoded.z / swim.z);
+    depth *= length(decoded.yz + 1e-6) / length(outward + 1e-6);
     // Out of the body, turned from the picture's axes to the scene's.
-    vec2 normal = normalize(decoded.y * place.zw + decoded.z * vec2(-place.w, place.z) + 1e-6);
+    vec2 normal = normalize(outward.x * place.zw + outward.y * vec2(-place.w, place.z) + 1e-6);
     // The outline is the band of cells it passes through: within half a cell of it, measured
     // across it, on either side. So a body thinner than a cell is still one unbroken stroke.
     float band = 0.5 * dot(abs(normal), cellSize);
     // Past the sheet's reach the distance is only "far outside", which never marks a cell.
     if (depth <= -3.0 * band || decoded.x < -0.98) continue;
     if (depth <= -band) {
-      // The next cell out stays clear, so the water and deeper swimmers never run into the
-      // outline. Inside the quiet zone the swimmer is not drawn, so neither is its margin.
+      // The next cell out stays clear, so the field and further figures never run into the
+      // outline. Inside the quiet zone the figure is not drawn, so neither is its margin.
       if (quiet > 0.0) {
         glyph = 0.0;
-        swimmer = 0.0;
+        figure = 0.0;
       }
       continue;
     }
-    swimmer = 1.0;
+    figure = 1.0;
     if (depth < band) {
       glyph = stroke(normal);
       ink = mix(0.62, 1.0, shape.z) * quiet;
     } else {
       // The hammerhead's shading: light near the edge, dense where the body is thick. A far
-      // swimmer is shaded lighter as well as inked fainter.
-      float fill = (0.18 + 0.82 * pow(depth / (DEEPEST[sprite] * shape.x), 0.6)) * mix(0.45, 1.0, shape.z);
+      // figure is shaded lighter as well as inked fainter. The shape's own tone darkens or lightens it.
+      float fill = (0.18 + 0.82 * pow(depth / (DEEPEST[picture] * shape.x), 0.6)) * mix(0.45, 1.0, shape.z);
+      fill *= texel.a * ${float(255 / PLAIN_TONE)};
       glyph = floor(clamp(fill, 0.0, 1.0) * ${float(RAMP.length - 1)} + 0.5);
       ink = mix(0.5, 1.0, shape.z) * quiet;
     }
   }
-  cell = vec4(glyph / 255.0, ink, swimmer, 1.0);
+  cell = vec4(glyph / 255.0, ink, figure, 1.0);
 }`
 
 const CHARACTERS = `#version 300 es
@@ -157,7 +163,7 @@ uniform sampler2D uGlyphs;
 uniform vec4 uCell;
 uniform vec2 uFlip;
 uniform vec3 uInk;
-uniform vec3 uWater;
+uniform vec3 uField;
 uniform vec2 uStrength;
 out vec4 color;
 
@@ -168,7 +174,7 @@ void main() {
   float glyph = floor(scene.r * 255.0 + 0.5);
   float ink = texelFetch(uGlyphs, ivec2(pixel - at * uCell.xy + vec2(glyph * uCell.x, 0.0)), 0).r;
   float alpha = ink * scene.g * mix(uStrength.x, uStrength.y, scene.b);
-  color = vec4(mix(uWater, uInk, scene.b) * alpha, alpha);
+  color = vec4(mix(uField, uInk, scene.b) * alpha, alpha);
 }`
 
 /** A linked program; its shaders are released once linked, and everything is released on failure. */
@@ -243,43 +249,48 @@ function glyphSheet(face: string, fontPixels: number): { sheet: HTMLCanvasElemen
   return { sheet, width, height }
 }
 
-export type OceanLook = {
-  /** The color of the swimmers and of the water's light, as red, green and blue from 0 to 1. */
+export type SceneLook = {
+  /** The color of the figures and of the field, as red, green and blue from 0 to 1. */
   ink: [number, number, number]
-  water: [number, number, number]
-  /** How opaque the water's characters and the swimmers' characters are. */
-  waterStrength: number
+  field: [number, number, number]
+  /** How opaque the field's characters and the figures' characters are. */
+  fieldStrength: number
   inkStrength: number
 }
-
-/** How much light the water carries: how thin its bright lines are and how much glow is beside them. */
-export type OceanWater = { sharpness: number; glow: number }
 
 /**
  * Where the scene keeps quiet, under the text and controls in front of it: a superellipse, nearly a
  * rounded rectangle, whose middle is in shares of the canvas and whose half-width and half-height
  * are in device pixels.
  */
-export type OceanCalm = { x: number; y: number; width: number; height: number }
+export type SceneCalm = { x: number; y: number; width: number; height: number }
 
-export type OceanRenderer = {
+export type SceneRenderer = {
   /**
    * Fits the scene to a view of this size in device pixels, with the font's size in them. The
    * canvas is made up to `BUFFER_MARGIN` larger; the scene fills its top left corner.
    */
   resize(width: number, height: number, font: string, fontPixels: number): void
-  setLook(look: OceanLook): void
-  setWater(water: OceanWater): void
-  setCalm(calm: OceanCalm | undefined): void
-  /** Draws the scene `time` seconds along, with every swimmer as `swimmers` places it. */
-  draw(time: number, swimmers: Float32Array): void
+  setLook(look: SceneLook): void
+  setCalm(calm: SceneCalm | undefined): void
+  /** Draws the scene `time` seconds along, with every figure as `figures` places it. */
+  draw(time: number, figures: Float32Array): void
   /** Columns and rows of characters, and how wide the scene is for its height. */
   grid(): { cols: number; rows: number; aspect: number }
   dispose(): void
 }
 
+/** Each scene's shapes, drawn once for the app's life. */
+const sheets = new WeakMap<Scene, ShapeSheet>()
+
+function sheetOf(scene: Scene) {
+  const sheet = sheets.get(scene) ?? drawShapes(scene.shapes)
+  sheets.set(scene, sheet)
+  return sheet
+}
+
 /** Sets the scene up on the canvas, or returns nothing where WebGL 2 is unavailable. */
-export function createOceanRenderer(canvas: HTMLCanvasElement, sprites: TexImageSource): OceanRenderer | undefined {
+export function createSceneRenderer(canvas: HTMLCanvasElement, scene: Scene): SceneRenderer | undefined {
   const gl = canvas.getContext('webgl2', {
     alpha: true,
     antialias: false,
@@ -289,7 +300,7 @@ export function createOceanRenderer(canvas: HTMLCanvasElement, sprites: TexImage
   })
   if (!gl) return undefined
   try {
-    return setUpOcean(canvas, gl, sprites)
+    return setUpScene(canvas, gl, scene, sheetOf(scene))
   } catch (error) {
     // Whatever was made before the failure goes with the context, which the scene gives up.
     gl.getExtension('WEBGL_lose_context')?.loseContext()
@@ -297,15 +308,20 @@ export function createOceanRenderer(canvas: HTMLCanvasElement, sprites: TexImage
   }
 }
 
-function setUpOcean(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, sprites: TexImageSource): OceanRenderer {
-  const scene = compile(gl, SCENE)
+function setUpScene(
+  canvas: HTMLCanvasElement,
+  gl: WebGL2RenderingContext,
+  definition: Scene,
+  sheet: ShapeSheet
+): SceneRenderer {
+  const scene = compile(gl, sceneShader(definition, sheet.deepest))
   const characters = compile(gl, CHARACTERS)
-  const sceneAt = uniforms(gl, scene, ['uGrid', 'uCellAspect', 'uTime', 'uWater', 'uCalm', 'uSprites', 'uSwimmers'])
-  const charactersAt = uniforms(gl, characters, ['uScene', 'uGlyphs', 'uCell', 'uFlip', 'uInk', 'uWater', 'uStrength'])
+  const sceneAt = uniforms(gl, scene, ['uGrid', 'uCellAspect', 'uTime', 'uCalm', 'uShapes', 'uFigures'])
+  const charactersAt = uniforms(gl, characters, ['uScene', 'uGlyphs', 'uCell', 'uFlip', 'uInk', 'uField', 'uStrength'])
 
-  // Unit 0 holds the swimmers, unit 1 the scene, unit 2 the glyphs; nothing rebinds them.
+  // Unit 0 holds the shapes, unit 1 the scene, unit 2 the glyphs; nothing rebinds them.
   texture(gl, 0, gl.LINEAR)
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, sprites)
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, sheet.width, SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, sheet.pixels)
   const sceneTexture = texture(gl, 1, gl.NEAREST)
   texture(gl, 2, gl.NEAREST)
   const target = gl.createFramebuffer()
@@ -313,7 +329,7 @@ function setUpOcean(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, sprit
   gl.disable(gl.BLEND)
 
   gl.useProgram(scene)
-  gl.uniform1i(sceneAt.uSprites, 0)
+  gl.uniform1i(sceneAt.uShapes, 0)
   gl.useProgram(characters)
   gl.uniform1i(charactersAt.uScene, 1)
   gl.uniform1i(charactersAt.uGlyphs, 2)
@@ -325,7 +341,7 @@ function setUpOcean(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, sprit
   let view = { width: 1, height: 1 }
   // The font used for the current glyph texture and whether it had loaded.
   let drawnFace = ''
-  let calm: OceanCalm | undefined
+  let calm: SceneCalm | undefined
   /** The scene's width for its height; the grid may reach a little past the canvas. */
   const aspect = () => (cols * cell.width) / (rows * cell.height)
 
@@ -377,23 +393,19 @@ function setUpOcean(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, sprit
     setLook(look) {
       gl.useProgram(characters)
       gl.uniform3fv(charactersAt.uInk, look.ink)
-      gl.uniform3fv(charactersAt.uWater, look.water)
-      gl.uniform2f(charactersAt.uStrength, look.waterStrength, look.inkStrength)
-    },
-    setWater(water) {
-      gl.useProgram(scene)
-      gl.uniform2f(sceneAt.uWater, water.sharpness, water.glow)
+      gl.uniform3fv(charactersAt.uField, look.field)
+      gl.uniform2f(charactersAt.uStrength, look.fieldStrength, look.inkStrength)
     },
     setCalm(next) {
       calm = next
       placeCalm()
     },
-    draw(time, swimmers) {
+    draw(time, figures) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, target)
       gl.viewport(0, 0, cols, rows)
       gl.useProgram(scene)
       gl.uniform1f(sceneAt.uTime, time)
-      gl.uniform4fv(sceneAt.uSwimmers, swimmers)
+      gl.uniform4fv(sceneAt.uFigures, figures)
       gl.drawArrays(gl.TRIANGLES, 0, 3)
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, null)

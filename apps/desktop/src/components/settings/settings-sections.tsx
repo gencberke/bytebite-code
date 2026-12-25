@@ -1,3 +1,4 @@
+import type { SceneId } from '@/components/brand/scenes'
 import type { TimelineDetail } from '@/components/session-timeline/timeline-detail'
 import { Switch } from '@/components/ui/switch'
 import { shortcutLabel } from '@/lib/shortcuts'
@@ -17,6 +18,8 @@ export type AppearanceSettingsValue = {
   contrast: ContrastSetting
   /** System follows the system's reduced-motion setting (GEN-47). */
   motion: MotionSetting
+  /** What moves behind New session (D-98). */
+  scene: SceneId
   /** One choice for the whole window: the desktop shows through every surface (D-59). */
   providerColors: boolean
   translucency: TranslucencySetting
@@ -95,6 +98,13 @@ export function AppearanceSettings({
           value={value.motion}
           options={{ system: 'System', full: 'Full', reduced: 'Reduced' }}
           onChange={(motion) => onChange({ ...value, motion })}
+        />
+        <ChoiceRow
+          label="New session scene"
+          description="The animated drawing behind the New session page."
+          value={value.scene}
+          options={{ ocean: 'Ocean', orbit: 'Orbit', koiPond: 'Koi pond', meadow: 'Meadow', migration: 'Migration' }}
+          onChange={(scene) => onChange({ ...value, scene })}
         />
       </SettingsGroup>
       <SettingsGroup title="Text">

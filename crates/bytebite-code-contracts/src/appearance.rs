@@ -74,6 +74,18 @@ pub enum InterfaceFont {
     Geist,
 }
 
+/// What moves behind New session (D-98).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum NewSessionScene {
+    #[default]
+    Ocean,
+    Orbit,
+    KoiPond,
+    Meadow,
+    Migration,
+}
+
 /// The interface type size in pixels: every text size derives from it (D-59).
 pub const UI_FONT_SIZES: std::ops::RangeInclusive<u8> = 10..=16;
 /// The size of code, diffs and command output in pixels.
@@ -92,6 +104,7 @@ pub struct AppearancePreferences {
     pub contrast: Contrast,
     pub translucency: Translucency,
     pub motion: MotionPreference,
+    pub new_session_scene: NewSessionScene,
     pub font: InterfaceFont,
     /// One of [`UI_FONT_SIZES`].
     pub ui_font_size: u8,
@@ -108,6 +121,7 @@ impl Default for AppearancePreferences {
             contrast: Contrast::default(),
             translucency: Translucency::default(),
             motion: MotionPreference::default(),
+            new_session_scene: NewSessionScene::default(),
             font: InterfaceFont::default(),
             ui_font_size: DEFAULT_UI_FONT_SIZE,
             code_font_size: DEFAULT_CODE_FONT_SIZE,
@@ -167,6 +181,9 @@ impl AppearancePreferences {
         if let Some(Ok(motion)) = field("motion").map(serde_json::from_value) {
             preferences.motion = motion;
         }
+        if let Some(Ok(scene)) = field("newSessionScene").map(serde_json::from_value) {
+            preferences.new_session_scene = scene;
+        }
         if let Some(Ok(font)) = field("font").map(serde_json::from_value) {
             preferences.font = font;
         }
@@ -198,7 +215,7 @@ mod tests {
 
     #[test]
     fn unreadable_fields_keep_their_defaults_and_the_rest_is_used() {
-        let stored = json!({"mode": "dark", "colorTheme": "sepia", "contrast": "high", "providerColors": false, "translucency": "high", "motion": "reduced"});
+        let stored = json!({"mode": "dark", "colorTheme": "sepia", "contrast": "high", "providerColors": false, "translucency": "high", "motion": "reduced", "newSessionScene": "koiPond"});
         assert_eq!(
             AppearancePreferences::from_setting(&stored),
             AppearancePreferences {
@@ -207,6 +224,7 @@ mod tests {
                 provider_colors: false,
                 translucency: Translucency::High,
                 motion: MotionPreference::Reduced,
+                new_session_scene: NewSessionScene::KoiPond,
                 ..AppearancePreferences::default()
             }
         );
@@ -217,6 +235,11 @@ mod tests {
         assert_eq!(
             AppearancePreferences::from_setting(&json!({"motion": "slow"})).motion,
             MotionPreference::Full
+        );
+        assert_eq!(
+            AppearancePreferences::from_setting(&json!({"newSessionScene": "volcano"}))
+                .new_session_scene,
+            NewSessionScene::Ocean
         );
         assert_eq!(
             AppearancePreferences::from_setting(&json!("dark")),

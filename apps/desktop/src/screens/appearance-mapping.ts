@@ -10,6 +10,7 @@ export function appearanceSettingsValue(value: AppearancePreferences): Appearanc
     contrast: value.contrast,
     translucency: value.translucency,
     motion: value.motion,
+    scene: value.newSessionScene,
     font: value.font,
     uiFontSize: value.uiFontSize,
     codeFontSize: value.codeFontSize
@@ -25,6 +26,7 @@ export function appearanceFromSettings(value: AppearanceSettingsValue): Appearan
     contrast: value.contrast,
     translucency: value.translucency,
     motion: value.motion,
+    newSessionScene: value.scene,
     font: value.font,
     uiFontSize: value.uiFontSize,
     codeFontSize: value.codeFontSize

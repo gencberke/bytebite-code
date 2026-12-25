@@ -12,7 +12,7 @@ import {
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { WindowControlsInset } from '@/components/app-shell/window-controls-inset'
 import { HammerheadArt } from '@/components/brand/hammerhead-art'
-import { OceanScene } from '@/components/brand/ocean-scene'
+import { SceneBackdrop } from '@/components/brand/scene-backdrop'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { CommandToCopy, RowError, SignInPageLink } from '@/components/settings/provider-parts'
 import { SettingsChoice } from '@/components/settings/settings-rows'
@@ -131,7 +131,7 @@ export function Onboarding({
             />
           )}
           <div aria-hidden="true" className="pointer-events-none min-w-0 flex-1">
-            <OceanScene moving fallback={<StillSea />} />
+            <SceneBackdrop moving fallback={<StillSea />} />
           </div>
         </main>
       </div>

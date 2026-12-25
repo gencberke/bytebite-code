@@ -77,9 +77,11 @@ export type Translucency = "off" | "min" | "low" | "mediumLow" | "medium" | "hig
 
 export type MotionPreference = "system" | "full" | "reduced";
 
+export type NewSessionScene = "ocean" | "orbit" | "koiPond" | "meadow" | "migration";
+
 export type InterfaceFont = "system" | "geist";
 
-export type AppearancePreferences = { mode: AppearanceMode, colorTheme: ColorTheme, providerColors: boolean, contrast: Contrast, translucency: Translucency, motion: MotionPreference, font: InterfaceFont,
+export type AppearancePreferences = { mode: AppearanceMode, colorTheme: ColorTheme, providerColors: boolean, contrast: Contrast, translucency: Translucency, motion: MotionPreference, newSessionScene: NewSessionScene, font: InterfaceFont,
 /**
  * One of [`UI_FONT_SIZES`].
  */

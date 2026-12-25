@@ -18,6 +18,7 @@ import { providerTarget, versionNoticeOf, type VersionWarnings } from './provide
 import { ComposerWorkspaceMenu, workspaceChoiceView } from './composer-workspace-menu'
 import { ComposerPane } from './session-composer'
 import { waitingSessions } from './session-commands'
+import { useAppearance } from './use-appearance'
 import { orderedProjects, orderedSessions, projectViews, recentFolders } from './session-list-mapping'
 
 /** The New session draft: where it starts, with which provider, and its composer. */
@@ -70,8 +71,10 @@ export function LaunchPane({
       }
   const waiting = waitingSessions(controller)
   const external = controller.source.externalSessions
+  const scene = useAppearance(controller.source.appearance)?.draft.newSessionScene
   return (
     <NewSessionLaunch
+      scene={scene}
       waiting={{ count: waiting.length, onOpen: () => void controller.select(waiting[0]?.id) }}
       actions={
         currentProject &&

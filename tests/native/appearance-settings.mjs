@@ -129,6 +129,9 @@ export async function appearanceSettings(app) {
   await app.terminal('completed', { expand: false })
 
   await openAppearance()
+  await browser.$('button[aria-label="New session scene, Ocean"]').waitForDisplayed()
+  await chooseSetting(browser, 'New session scene', 'Orbit')
+  await saved()
   await chooseMotion('Reduced', 'reduced')
   await closeSettings()
   await app.close()
@@ -136,6 +139,7 @@ export async function appearanceSettings(app) {
   browser = app.browser
   await openAppearance()
   await browser.$('button[aria-label="Motion, Reduced"]').waitForDisplayed()
+  await browser.$('button[aria-label="New session scene, Orbit"]').waitForDisplayed()
   assert.equal(await browser.execute(() => document.documentElement.dataset.motion), 'reduced')
 
   assert.equal(await colors().getAttribute('aria-checked'), 'false')
@@ -158,6 +162,15 @@ export async function appearanceSettings(app) {
     await browser.$('section[aria-label="Theme"]').saveScreenshot(join(app.output, `app-theme-${theme}.png`))
     await captureTransparency(`app-transparency-${theme}`)
   }
+  for (const scene of ['Orbit', 'Koi pond', 'Meadow', 'Migration', 'Ocean']) {
+    await chooseSetting(browser, 'New session scene', scene)
+    await saved()
+    await closeSettings()
+    await browser.$('button=New session').click()
+    await browser.$('canvas[data-slot="scene-backdrop"]').waitForDisplayed()
+    await browser.saveScreenshot(join(app.output, `app-scene-${scene.toLowerCase().replace(' ', '-')}.png`))
+    await openAppearance()
+  }
   await closeSettings()
 
   const origin = await browser.getUrl()
@@ -176,6 +189,6 @@ export async function appearanceSettings(app) {
   await browser.url(origin)
   await browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
   app.result.assertions.push(
-    'Full is the default. System follows the webview media query, Full and Reduced override it on the one-shot working dot. The time and sidebar stay still, and Reduced persists across restart. Transparency is one choice that reaches the shell behind Settings and Settings itself, and its controls match in light and dark.'
+    'Full is the default. System follows the webview media query, Full and Reduced override it on the one-shot working dot. The time and sidebar stay still, and Reduced persists across restart, as does the New session scene, each of which draws. Transparency is one choice that reaches the shell behind Settings and Settings itself, and its controls match in light and dark.'
   )
 }

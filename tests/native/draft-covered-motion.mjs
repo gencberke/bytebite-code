@@ -13,11 +13,11 @@ export async function draftCoveredMotion(app) {
   await chooseSetting(browser, 'Motion', 'Full')
   await close().click()
   await hostWindow(app.control, 'restore')
-  const canvas = browser.$('canvas[data-slot="ocean-scene"]')
+  const canvas = browser.$('canvas[data-slot="scene-backdrop"]')
   await canvas.waitForDisplayed()
   const sample = () =>
     browser.executeAsync((done) => {
-      const gl = document.querySelector('canvas[data-slot="ocean-scene"]')?.getContext('webgl2')
+      const gl = document.querySelector('canvas[data-slot="scene-backdrop"]')?.getContext('webgl2')
       if (!gl) return done({ draws: 0, focused: document.hasFocus(), context: false })
       const draw = gl.drawArrays
       let draws = 0
