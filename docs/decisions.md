@@ -2127,7 +2127,7 @@ visual acceptance is separate.
 
 ## D-98: New session offers five scenes
 
-Status: accepted; the look of the four new scenes waits for the owner
+Status: accepted; the owner accepted the redrawn scenes on 2026-12-26
 
 Owner, 2026-12-25, extending D-68: friends liked the ocean, so Appearance
 offers more scenes in the same drawing style, and later lets users add their own.
@@ -2164,6 +2164,25 @@ offers more scenes in the same drawing style, and later lets users add their own
    leaves it no room, and carries on when another Session is selected. This
    extends D-68's one decorative motion to conversations for readers who ask
    for it.
+
+Cost in sessions, measured on 2026-12-26 at `d119916d` (release build, Orbit,
+dark, 1700×950 window; medians of four runs, scrolling of two). CPU is host plus
+WebContent; the WebKit GPU process is not sampled, and GPU and power are the
+whole computer's.
+
+| State | No scene | Still | Moving |
+| --- | --- | --- | --- |
+| Agent working, no text yet | 30 ms/s | 35 ms/s | 61 ms/s |
+| Reply streaming | 205 ms/s | 206 ms/s | 225 ms/s |
+| Reply finished | 19 ms/s | 15 ms/s | 51 ms/s |
+| Scrolling 2,000 items | 489 ms/s | not measured | 505 ms/s |
+| GPU while streaming | 5% | 25% | 29% |
+| Power while streaming | 4.2 W | 5.0 W | 5.2 W |
+| WebContent peak while streaming | 199 MB | 245 MB | 359 MB |
+
+Moving costs 2 to 3% of one core, inside D-68's 5% budget. No scrolling frame
+passed 33 ms with or without it. The added memory and GPU use are why Show in
+sessions stays off by default.
 
 Why data rather than plug-in code: a drawing needs no code, and code from a
 friend's agent inside the app would.
