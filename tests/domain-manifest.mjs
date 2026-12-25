@@ -121,7 +121,8 @@ export const DOMAINS = [
       'tests/app/session-list-publication.test.mjs',
       'tests/app/session-archive-source.test.mjs',
       'tests/app/navigation-history.test.mjs',
-      'tests/app/real-work-control-source.test.mjs'
+      'tests/app/real-work-control-source.test.mjs',
+      'tests/app/draft-project-model.test.mjs'
     ],
     componentTests: [
       'apps/desktop/tests/session-search.test.tsx',

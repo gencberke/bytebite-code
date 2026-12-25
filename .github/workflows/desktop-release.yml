@@ -130,7 +130,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ -d "$CACHE_DIR" ]]; then mv "$CACHE_DIR" "$RUNNER_TEMP/incomplete-release"; fi
+          if [[ -d "$CACHE_DIR" ]]; then rm -rf "$CACHE_DIR"; fi
       - run: pnpm check --quick --all --dry-run
         if: ${{ !inputs.focused }}
       - name: Keep preinstalled Git LFS filters out of disposable test repositories
