@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, readFile, writeFile, rm, symlink, link, unlink } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, rm, stat, symlink, link, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
 import { backup, DatabaseSync } from 'node:sqlite'
 import { CodexApp, until, jsonLines, alive, waitForPopoverControl } from './codex-app.mjs'
 import { inspectHistoryStore } from './history-store-inspection.mjs'
+import { sessionAction } from './projects-and-sessions.mjs'
 
 // Migration cases share the expected version of a freshly opened app store.
 export const currentHistorySchema = 17
@@ -804,6 +805,48 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     await app.capture('transaction-rejected')
     app.result.assertions.push(
       'Real SQLite trigger aborts command after entity row writes; all rows roll back and no provider thread/Turn effect escapes'
+    )
+  })
+  await scenario('H7-space', 'ordinary', async (app) => {
+    await app.setup()
+    await app.send()
+    await app.partial()
+    await app.gate('continue')
+    await app.terminal('completed')
+    const { session } = await app.identity()
+    await app.close()
+    // A store from before freed pages were tracked, with 12 MB more saved text.
+    const pragma = (db, name) => Object.values(db.prepare(`PRAGMA ${name}`).get())[0]
+    const db = new DatabaseSync(database(app))
+    db.exec('PRAGMA auto_vacuum=NONE; VACUUM')
+    assert.equal(pragma(db, 'auto_vacuum'), 0)
+    db.prepare("INSERT INTO paging_texts VALUES ('filler', ?, 'filler', 'output', 'filler', 12000000, '')").run(session)
+    const part = db.prepare("INSERT INTO paging_text_parts VALUES ('filler', ?, ?, ?)")
+    for (let n = 0; n < 200; n++) part.run(n, n * 60000, 'saved output '.repeat(5000).slice(0, 60000))
+    db.close()
+    const before = await saveStore(app, 'before-rewrite')
+    const records = await app.records()
+    await app.open()
+    await passiveStartup(app, records)
+    await app.selectSession()
+    assert.equal(await app.state(), 'completed')
+    const opened = new DatabaseSync(database(app), { readOnly: true })
+    assert.equal(pragma(opened, 'auto_vacuum'), 2)
+    opened.close()
+    assert.deepEqual((await saveStore(app, 'after-rewrite')).history.sessions, before.history.sessions)
+    const full = (await stat(database(app))).size
+    const { title } = before.history.sessions[0]
+    await sessionAction(app, session, title, 'Delete…')
+    await app.browser.$('[role="dialog"]').$('button=Delete').click()
+    await until(
+      async () => (await stat(database(app))).size < full - 11_000_000,
+      'the history file gives the space back'
+    )
+    assert.equal(await app.browser.$('[data-slot="storage-error"]').isExisting(), false)
+    app.result.space = { before: full, after: (await stat(database(app))).size }
+    await app.capture('session-deleted')
+    app.result.assertions.push(
+      'A store from an earlier version keeps its history through the one-time rewrite, and deleting its Session in the app shrinks the file on disk'
     )
   })
   await scenario('H6', 'live', async (app) => {

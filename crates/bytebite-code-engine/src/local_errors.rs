@@ -59,6 +59,8 @@ pub enum LocalError {
     StorageOpen,
     StorageRead,
     StorageWrite,
+    /// Freed space could not be returned to the disk; history itself is intact (GEN-388).
+    StorageSpace,
     Recovery,
     ProviderCheck(ErrorProvider),
     /// A check found the provider's CLI signed out (GEN-298).
@@ -100,6 +102,10 @@ impl LocalError {
             Self::StorageWrite => (
                 "storage.write",
                 "History or Settings could not be saved. Check access and available disk space, then relaunch.",
+            ),
+            Self::StorageSpace => (
+                "storage.space",
+                "Disk space from deleted sessions could not be returned. History is unchanged. Check available disk space, then relaunch.",
             ),
             Self::Recovery => (
                 "provider.recovery",

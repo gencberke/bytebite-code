@@ -34,6 +34,7 @@ mod history_live;
 mod history_projection;
 mod history_read;
 mod history_recovery;
+mod history_space;
 mod history_store;
 mod limit_recovery;
 mod live_fragments;
@@ -207,6 +208,8 @@ struct State {
     store: Option<HistoryStore>,
     epoch: String,
     sequence: u32,
+    /// A worker is returning the disk space of deleted Sessions (GEN-388).
+    returning_space: bool,
     // `fault` tells a refused write (committed history stays readable and navigation
     // stays available, but nothing new is persisted) from unreadable storage.
     storage: Option<StorageState>,
@@ -1008,6 +1011,7 @@ impl Engine {
             store: None,
             epoch,
             sequence: 0,
+            returning_space: false,
             sessions: HashMap::new(),
             projects: HashMap::new(),
             settings: BTreeMap::new(),
@@ -1108,7 +1112,12 @@ impl Engine {
             Ok(store)
         });
         match loaded {
-            Ok(store) => state.store = Some(store),
+            Ok(store) => {
+                if let Some(log) = error_log.as_ref().filter(|_| store.rewrite_failed) {
+                    log.record(LocalError::StorageSpace);
+                }
+                state.store = Some(store);
+            }
             Err(error) => {
                 if let Some(log) = &error_log {
                     log.record(LocalError::StorageOpen);
@@ -1231,6 +1240,10 @@ impl Engine {
                 .recovery_worker
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(worker);
+        }
+        // Space a Quit or a crash left to return.
+        if let Ok(mut state) = engine.0.lock_state() {
+            engine.return_freed_space(&mut state);
         }
         #[cfg(feature = "measure")]
         measurement::record_event("startup.engineReady", None, None, None, Some(ready));
@@ -1885,6 +1898,9 @@ impl Engine {
                             self.fail_storage_read(state, &error);
                             return false;
                         }
+                    }
+                    if !removed.is_empty() {
+                        self.return_freed_space(state);
                     }
                     for session_id in removed {
                         self.remove_restart(state, &session_id);

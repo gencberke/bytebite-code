@@ -5,12 +5,14 @@ Status: draft
 Proposal for [GEN-388](https://linear.app/gencberke/issue/GEN-388). It extends
 [durable history](durable-history.md) and leaves the
 [paged history contract](paged-history-contract.md) unchanged. The two parts
-can be approved separately. Nothing here is implemented.
+can be approved separately. The owner approved Part 1 on 2026-12-25. Its code
+is `history_space.rs`. Part 2 is open.
 
 Sources: the engine at `c367f67e` (`history_store.rs`, `history_index.rs`,
 `history_read.rs`, `history_canonical.rs`), T3 Code
 [#54684](https://github.com/pingdotgg/t3code/pull/54684) and the
-[synthetic measurements](#measurements) below.
+later storage changes listed under [Part 2](#what-t3-code-chose), and the
+[measurements](#measurements) below.
 
 ## Purpose
 
@@ -20,14 +22,15 @@ History stays exact, and the running Turn does not wait for housekeeping.
 
 One observed store grew from 60 MB to 402 MB in nine days. Text bodies are about
 255 MB of it: 103 MB command output, 90 MB tool output, the rest messages and
-diffs. The other 147 MB (headers, keys, indexes, previews, free pages) has
-not been broken down. Reads and commits are already fast, so the goal is disk
-space, not speed.
+diffs. At 423 MB the file holds 268 MB of text bodies, 65 MB of Item rows (mostly
+work headers with their previews), 37 MB of text rows (19 MB of it previews) and
+about 45 MB of indexes. No page is free, and no Session is archived. Reads and
+commits are already fast, so the goal is disk space, not speed.
 
 Neither part limits growth by itself. Only deleting Sessions does, by hand or
 through [archive retention](session-archive.md#commands-and-events), which is off by default.
 
-| | Part 1: return freed space | Part 2: compress old output |
+| | Part 1: return freed space | Compressing old output, one Part 2 option |
 | --- | --- | --- |
 | User gets | Deleting Sessions shrinks the file | Same history in less space |
 | Estimate for the 402 MB store | Whatever is free now, then every later deletion | About 100 MB once, and about a quarter less growth |
@@ -68,9 +71,13 @@ neither file is clearly the history. `VACUUM` rewrites the same file.
   large as the store until the app closes.
 - **After a deletion.** Once the deletion commits, start a background worker
   if more than 1,024 pages (4 MB) are free. It takes the engine lock, frees 16
-  pages, releases the lock and waits 5 ms, until no page is free. It
-  finishes with a truncating checkpoint, since the file only shrinks then.
-- **At launch.** Start the same worker if free pages remain from last time.
+  pages, releases the lock and rests three times as long as the step took, at
+  least 5 ms, until no page is free. So it uses at most a quarter of the lock on
+  any disk, as T3 Code does for large backlogs. It finishes with a truncating
+  checkpoint, since the file only shrinks then.
+- **At launch.** Start the same worker under the same condition.
+- **What stays.** Up to 4 MB of free pages wait for new history to reuse them, so
+  small deletions do not shrink and regrow the file.
 
 The worker must read `PRAGMA incremental_vacuum(N)` to its last row. In
 rusqlite 0.41.1 `execute_batch` frees one page whatever `N` is, and `execute`
@@ -84,12 +91,12 @@ also returns an error. T3 Code's PR fixed the same mistake in its driver.
 | Disk full or an error during conversion | Keep the store as it was, record a [local error](local-error-log.md), open history normally |
 | Quit or crash during the worker | Each step is its own transaction. The rest continues at the next launch |
 | A step fails | Stop until the next deletion or launch. This is not a failed write: no transition was lost, so saving continues |
-| A diagnostic reader stays open | The file shrinks after the reader ends. Until then the WAL grows, so stop at 16 MB of WAL and retry later |
+| A diagnostic reader stays open | The file shrinks after the reader ends. Until then the WAL grows, so stop at 16 MB of WAL and continue after the next deletion or launch |
 
 **Downgrade.** The mode is a standard SQLite file setting and the schema stays
 17. An older app opens the store and reads and writes it. It does not run the
-worker, so freed pages wait for reuse or the next upgrade. This follows from
-the file format and has not been tried with a published app.
+worker, so freed pages wait for reuse or the next upgrade. The engine of v0.3.1
+opened a converted 347 MB store, renamed and deleted Sessions and left it intact.
 
 **Running Turn.** The conversion finishes before any Turn can start. The worker
 shares the engine lock with streaming, so a step is the longest added wait.
@@ -97,14 +104,43 @@ Steps of 16 pages took 1.1 ms at the median and 2.4 ms at p95. The rare
 40 to 60 ms steps were probably automatic WAL checkpoints, which are not
 unique to this work.
 
-**First launch.** By extrapolation, converting 400 MB takes about 3.5 seconds
-on the test Mac and needs about 850 MB free. The engine opens during app
+**First launch.** Converting 353 MB through the engine took 1.5 to 3.8 seconds on
+the test Mac. It needs 2.4 times the used size free, about 1 GB for 400 MB. The engine opens during app
 setup, so this is a slower launch, once. After a crash it also delays cleanup
 of leftover provider processes by the same time.
 
-## Part 2: compress old output
+## Part 2: limit growth
 
-### Behavior
+Part 1 returns space only when Sessions are deleted. Something else has to stop a
+history from growing with daily use. This is open and needs the owner.
+
+### What T3 Code chose
+
+T3 Code met the same problem at a larger size and changed course in December 2026:
+
+| Change | State | Lesson here |
+| --- | --- | --- |
+| [#55332](https://github.com/pingdotgg/t3code/pull/55332), [#55421](https://github.com/pingdotgg/t3code/pull/55421): compress saved output | Closed unmerged | Saved a third, but added read cost and a format older versions refuse |
+| [#63120](https://github.com/pingdotgg/t3code/pull/63120): delete old tool output, an opt-in setting | Merged | Output older than three days was never opened on 19 machines over six days |
+| #63120 also stores at most 131,072 characters of each new tool text, for everyone | Merged | Here the same limit would save about 41 of 209 MB, and lose exact text |
+| [#64302](https://github.com/pingdotgg/t3code/pull/64302): rest in proportion to each step, stop at a log limit | Merged | Both are in Part 1 |
+| [#63046](https://github.com/pingdotgg/t3code/pull/63046): keep a reserve of free pages | Open | Part 1 keeps 4 MB |
+
+### Options
+
+| Option | Effect on the observed store | Cost |
+| --- | --- | --- |
+| **Delete old command and tool output, an opt-in setting (recommended)** | Bounds growth: only recent output stays. At the observed 17 MB of output a day, 30 days hold about 520 MB, 14 days about 240 MB | Deleted output cannot be shown again. Messages, diffs and titles stay. No new format |
+| Compress old output | About 100 MB once and a quarter less growth, still unbounded | Older versions cannot open the history. Design below |
+| Store at most 128 KB per output | About a fifth less output | Loses the middle of long output for everyone |
+| Existing [archive retention](session-archive.md#commands-and-events) | Bounds growth by deleting whole Sessions | Off by default, and it deletes the conversation too |
+
+The first option needs its own design: the setting, the age, what a reader sees in
+place of deleted output, and what a fork or a provider switch still needs from it.
+
+### Alternative: compress old output
+
+#### Behavior
 
 - **What.** Only the `output` text of a completed command or tool Item, once
   its Turn has been settled for 24 hours. Messages, reasoning, titles, paths and
@@ -121,7 +157,7 @@ of leftover provider processes by the same time.
 - **Progress.** Schema 18 adds a `packed` flag to `paging_texts` and a partial
   index over unpacked output. Rewriting a body clears its flag.
 
-### What stays the same
+#### What stays the same
 
 - **Exact text and Copy.** Reads return the original bytes. Byte length,
   preview, text id and revision describe the uncompressed text and do not change,
@@ -139,7 +175,7 @@ and `text_matches`. It refuses output above 64 KiB, a wrong length, a failed
 checksum or invalid UTF-8 with today's storage error for that body. The rest of
 the Session stays readable.
 
-### Interruption and failure
+#### Interruption and failure
 
 | Event | Result |
 | --- | --- |
@@ -186,11 +222,24 @@ here come from one Mac. Windows differs in ways that need measuring:
 
 ## Measurements
 
-Synthetic stores only, 2026-12-25, M2 MacBook Air with 16 GB. SQLite 3.54.1 through
-rusqlite 0.41.1, WAL with FULL sync, 4 KiB pages. A scratch program wrote the
-Item and text tables of schema 17 with this repository's diffs, logs and
-search output. It did not run the engine. Each case ran once, so treat small
-differences as noise. Killing the process does not prove safety on power loss.
+Through the real engine, 2026-12-25, M2 MacBook Air with 16 GB, release build. The
+synthetic store has 353 MB, 140 Sessions and 29,400 Items.
+
+| Case | Result |
+| --- | --- |
+| Convert at first launch | 1.5 to 3.8 s, text and Items identical. Later launches 2 ms |
+| Delete 56 of 140 Sessions | 347 to 212 MB, returned in about 16 s |
+| Commits before / while returning space | p50 0.50 / 0.50 ms, p95 0.68 / 1.73 ms, max 2.8 / 15 ms |
+| Kill during conversion, 9 times, and while deleting or returning, 4 times | Integrity check passes, no text changed, and the next launch finishes the conversion |
+| Volume too small | Conversion skipped, history opens |
+| Volume fills during the conversion | Conversion fails, history opens unchanged. The next launch with room converts |
+
+SQLite's own rewrite of a copy of the observed 424 MB store took 4.2 s and left
+416 MB, so the first launch alone saves little there.
+
+Earlier measurements of the raw SQLite operations, on synthetic stores with the
+Item and text tables of schema 17. Each case ran once, so treat small differences
+as noise. Killing the process does not prove safety on power loss.
 
 | Case | Result |
 | --- | --- |
@@ -218,11 +267,11 @@ Tests use synthetic stores and must fail without the change.
 | 1 | Deleting Sessions shrinks the file on disk through the real engine, and a step frees the number of pages it asked for |
 | 1 | Conversion killed, out of space on either volume, and blocked by a reader: history opens unchanged each time |
 | 1 | Search, usage paging and find return the same results before and after conversion |
-| 1 | The last published app opens, reads and writes a converted store |
-| 2 | Every output reads back byte for byte through paging and Copy, including multi-byte text across a part edge |
-| 2 | Corrupt, truncated and oversized compressed parts fail only their own body |
-| 2 | An Item rewritten after compression, a deletion during a batch, and a fork of a compressed Session |
-| 2 | Upgrade from 17, a failed upgrade, and refusal by an older app without changing the file |
+| 1 | The last stable release opens, reads and writes a converted store |
+| Compression | Every output reads back byte for byte through paging and Copy, including multi-byte text across a part edge |
+| Compression | Corrupt, truncated and oversized compressed parts fail only their own body |
+| Compression | An Item rewritten after compression, a deletion during a batch, and a fork of a compressed Session |
+| Compression | Upgrade from 17, a failed upgrade, and refusal by an older app without changing the file |
 | Both | A scripted Turn streams during the work. Added wait stays under 5 ms at p95 against the same run without it |
 | Both | The above on macOS arm64 and Windows x64, with conversion time for a 400 MB synthetic store on each |
 
@@ -238,12 +287,7 @@ bring back a launch message design before release.
 
 ## Open questions
 
-**Recommendation:** build Part 1 now. It fixes what users can see, keeps
-older versions working and is needed for Part 2 to shrink anything. Hold Part 2
-until Part 1 has shipped and the 147 MB outside text bodies is explained, since
-that may hold a larger or simpler saving.
-
-1. Should Part 1 be built, including one slower launch to convert an existing
-   history (about 3.5 seconds for 400 MB)? Recommended: yes.
-2. Should Part 2 follow later, accepting that versions more than one release
-   back can no longer open the history? Recommended: decide after Part 1 ships.
+1. Which option should limit growth? Recommended: an opt-in setting that deletes
+   old command and tool output, off by default.
+2. Windows: conversion time, step time and the space check on two drives are not
+   measured. They are due before the next Windows release.

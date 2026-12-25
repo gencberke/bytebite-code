@@ -87,6 +87,8 @@ pub(super) struct HistoryStore {
     pub path: PathBuf,
     pub(super) attachments_dir: PathBuf,
     temporary_attachments_dir: bool,
+    /// An older store could not be rewritten to track freed pages; it works as before.
+    pub(super) rewrite_failed: bool,
     pub(super) epoch: String,
     pub(super) cursor_key: RandomState,
 }
@@ -369,6 +371,7 @@ impl HistoryStore {
             if count != 0 {
                 return Err("Unrecognized history schema; the existing file was preserved".into());
             }
+            super::history_space::track_from_creation(&connection).map_err(|e| e.to_string())?;
         }
         // Validate/read v1 before any mutation. All schema/data changes below share one transaction.
         let legacy = if version == 1 {
@@ -629,6 +632,8 @@ impl HistoryStore {
         connection
             .pragma_update(None, "synchronous", "FULL")
             .map_err(|e| e.to_string())?;
+        let rewrite_failed = ownership.is_some()
+            && super::history_space::track_existing(&connection, &path).is_err();
         drop(wait);
         Ok(Self {
             connection,
@@ -636,6 +641,7 @@ impl HistoryStore {
             path,
             attachments_dir,
             temporary_attachments_dir,
+            rewrite_failed,
             epoch: uuid::Uuid::new_v4().to_string(),
             cursor_key: RandomState::new(),
         })

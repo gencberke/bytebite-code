@@ -119,7 +119,7 @@ async function projectAction(app, project, action) {
   await app.browser.keys('ArrowDown')
   await chooseMenu(app, action)
 }
-async function sessionAction(app, id, title, action) {
+export async function sessionAction(app, id, title, action) {
   await app.browser.$(`[data-session-row-id="${id}"] button[aria-label="Session actions: ${title}"]`).click()
   await app.browser.keys('ArrowDown')
   await chooseMenu(app, action)

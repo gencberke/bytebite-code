@@ -1,7 +1,7 @@
 use super::*;
 use rusqlite::{Connection, params};
 
-fn turn(session: &str, position: u32) -> Turn {
+pub(crate) fn turn(session: &str, position: u32) -> Turn {
     Turn {
         native_boundary: None,
         changes: None,
@@ -31,7 +31,13 @@ fn turn(session: &str, position: u32) -> Turn {
         settled_at_ms: Some(f64::from(position) + 1.0),
     }
 }
-fn item(session: &str, turn_id: &str, position: u32, kind: ItemKind, text: String) -> Item {
+pub(crate) fn item(
+    session: &str,
+    turn_id: &str,
+    position: u32,
+    kind: ItemKind,
+    text: String,
+) -> Item {
     Item {
         delegated_task_ids: None,
         child_request: None,
