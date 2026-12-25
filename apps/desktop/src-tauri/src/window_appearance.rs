@@ -2,11 +2,15 @@
 //! window material that shows through translucent surfaces. The webview paints the tokens; the
 //! host owns only what the webview cannot draw.
 
+#[cfg(target_os = "macos")]
+use bytebite_code_contracts::Translucency;
 use bytebite_code_contracts::{
-    APPEARANCE_SETTING_KEY, AppearanceMode, AppearancePreferences, EngineUpdate, Translucency,
+    APPEARANCE_SETTING_KEY, AppearanceMode, AppearancePreferences, EngineUpdate,
 };
 use bytebite_code_engine::Engine;
+#[cfg(target_os = "macos")]
 use tauri::utils::config::WindowEffectsConfig;
+#[cfg(target_os = "macos")]
 use tauri::window::{Effect, EffectState};
 use tauri::{Theme, WebviewWindow};
 use tokio::sync::broadcast::error::RecvError;
@@ -92,6 +96,7 @@ fn apply_theme(window: &WebviewWindow, mode: AppearanceMode) {
     let _ = window.set_theme(theme);
 }
 
+#[cfg(target_os = "macos")]
 fn apply_material(window: &WebviewWindow, translucency: Translucency) {
     let material = match translucency {
         Translucency::Off => None,
@@ -112,7 +117,6 @@ fn apply_material(window: &WebviewWindow, translucency: Translucency) {
         color: None,
         interactive: false,
     });
-    #[cfg(target_os = "macos")]
     let opaque = effects.is_none();
     // Measurement builds only (GEN-228): keep the transparent window but drop the native
     // material, so a run can separate the material's cost from the window's transparency.
@@ -124,63 +128,60 @@ fn apply_material(window: &WebviewWindow, translucency: Translucency) {
     } else {
         effects
     };
-    #[cfg(target_os = "macos")]
-    {
-        let _ = window.with_webview(move |view| {
-            use objc2_app_kit::{NSColor, NSWindow};
+    let _ = window.with_webview(move |view| {
+        use objc2_app_kit::{NSColor, NSWindow};
 
-            // Tauri calls this closure on the main thread. The webview owns this NSWindow
-            // for the duration of the callback; never carry its pointer outside the closure.
-            let Some(native) = (unsafe { view.ns_window().cast::<NSWindow>().as_ref() }) else {
-                return;
-            };
-            // A visually solid but non-opaque window still makes WindowServer composite
-            // the desktop underneath it. Use a real opaque backing until material is enabled.
-            // With a material, fill the window with its own color at 1% alpha rather than
-            // clear: a non-opaque, shadowed window with fully clear pixels makes WindowServer
-            // redraw it about 55 times a second at rest (up to 75% device GPU on an M2),
-            // and the faint fill brings that to zero without a visible change (GEN-228).
-            let color = if opaque {
-                NSColor::windowBackgroundColor()
-            } else {
-                NSColor::windowBackgroundColor().colorWithAlphaComponent(0.01)
-            };
-            // Measurement builds only (GEN-228): restore the fully clear backing, so a run
-            // can reproduce the redraw cost the faint fill removes.
-            #[cfg(feature = "measure")]
-            let color = if !opaque
-                && std::env::var_os("BYTEBITE_CODE_MEASURE_WINDOW_BACKGROUND")
-                    .is_some_and(|value| value == "clear")
-            {
-                NSColor::clearColor()
-            } else {
-                color
-            };
-            native.setBackgroundColor(Some(&color));
-            native.setOpaque(opaque);
-            // Measurement builds only (GEN-228): drop the window shadow, so a run can test
-            // whether a non-opaque window's shadow keeps WindowServer compositing at rest.
-            #[cfg(feature = "measure")]
-            if std::env::var_os("BYTEBITE_CODE_MEASURE_WINDOW_SHADOW")
-                .is_some_and(|value| value == "none")
-            {
-                native.setHasShadow(false);
-            }
-            // Measurement builds only (GEN-228): mark the window opaque while it keeps its
-            // material, so a run can tell the window's opacity flag from what it draws.
-            #[cfg(feature = "measure")]
-            if std::env::var_os("BYTEBITE_CODE_MEASURE_WINDOW_OPAQUE")
-                .is_some_and(|value| value == "true")
-            {
-                native.setOpaque(true);
-            }
-            #[cfg(feature = "acceptance")]
-            {
-                crate::acceptance::record_window_opacity(native.isOpaque());
-                crate::acceptance::record_window_shadow(native.hasShadow());
-            }
-        });
-    }
+        // Tauri calls this closure on the main thread. The webview owns this NSWindow
+        // for the duration of the callback; never carry its pointer outside the closure.
+        let Some(native) = (unsafe { view.ns_window().cast::<NSWindow>().as_ref() }) else {
+            return;
+        };
+        // A visually solid but non-opaque window still makes WindowServer composite
+        // the desktop underneath it. Use a real opaque backing until material is enabled.
+        // With a material, fill the window with its own color at 1% alpha rather than
+        // clear: a non-opaque, shadowed window with fully clear pixels makes WindowServer
+        // redraw it about 55 times a second at rest (up to 75% device GPU on an M2),
+        // and the faint fill brings that to zero without a visible change (GEN-228).
+        let color = if opaque {
+            NSColor::windowBackgroundColor()
+        } else {
+            NSColor::windowBackgroundColor().colorWithAlphaComponent(0.01)
+        };
+        // Measurement builds only (GEN-228): restore the fully clear backing, so a run
+        // can reproduce the redraw cost the faint fill removes.
+        #[cfg(feature = "measure")]
+        let color = if !opaque
+            && std::env::var_os("BYTEBITE_CODE_MEASURE_WINDOW_BACKGROUND")
+                .is_some_and(|value| value == "clear")
+        {
+            NSColor::clearColor()
+        } else {
+            color
+        };
+        native.setBackgroundColor(Some(&color));
+        native.setOpaque(opaque);
+        // Measurement builds only (GEN-228): drop the window shadow, so a run can test
+        // whether a non-opaque window's shadow keeps WindowServer compositing at rest.
+        #[cfg(feature = "measure")]
+        if std::env::var_os("BYTEBITE_CODE_MEASURE_WINDOW_SHADOW")
+            .is_some_and(|value| value == "none")
+        {
+            native.setHasShadow(false);
+        }
+        // Measurement builds only (GEN-228): mark the window opaque while it keeps its
+        // material, so a run can tell the window's opacity flag from what it draws.
+        #[cfg(feature = "measure")]
+        if std::env::var_os("BYTEBITE_CODE_MEASURE_WINDOW_OPAQUE")
+            .is_some_and(|value| value == "true")
+        {
+            native.setOpaque(true);
+        }
+        #[cfg(feature = "acceptance")]
+        {
+            crate::acceptance::record_window_opacity(native.isOpaque());
+            crate::acceptance::record_window_shadow(native.hasShadow());
+        }
+    });
     let _ = window.set_effects(effects);
 }
 
@@ -190,6 +191,7 @@ pub fn follow(engine: Engine, window: WebviewWindow) {
     let mut events = engine.subscribe().events;
     let mut current = saved(&engine);
     apply_theme(&window, current.mode);
+    #[cfg(target_os = "macos")]
     apply_material(&window, current.translucency);
     tauri::async_runtime::spawn(async move {
         loop {
@@ -213,6 +215,7 @@ pub fn follow(engine: Engine, window: WebviewWindow) {
             }
             // Tauri replaces the native material view on every set_effects call; stepping between
             // the levels keeps the same NSVisualEffectView backing and changes only CSS alpha.
+            #[cfg(target_os = "macos")]
             if next.translucent() != current.translucent() {
                 apply_material(&window, next.translucency);
             }
