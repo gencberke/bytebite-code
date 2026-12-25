@@ -104,6 +104,16 @@ export function SessionTabStrip({
               data-slot="session-tab"
               data-tab-id={tab.id}
               data-current={current ? 'true' : undefined}
+              onMouseDown={(event) => {
+                // Over tabs that scroll, Chromium would start autoscroll and never send the click.
+                if (event.button === 1) event.preventDefault()
+              }}
+              onAuxClick={(event) => {
+                // React also bubbles events here from the tab's menu, which renders outside it.
+                if (event.button !== 1 || !closable || !event.currentTarget.contains(event.target as Node)) return
+                event.preventDefault()
+                onClose(tab.id)
+              }}
               className={cn(
                 'group/tab relative flex h-control-sm w-56 min-w-24 items-center rounded-md text-muted-foreground transition-control',
                 // Another tab keeps its wash while its menu is open.
