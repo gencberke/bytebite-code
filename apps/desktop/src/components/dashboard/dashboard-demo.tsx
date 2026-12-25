@@ -1,12 +1,12 @@
 // The live Dashboard with isolated sample interactions.
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { dashboardProject } from '@/lib/dashboard-layout'
 import { Button } from '@/components/ui/button'
 import { Dashboard } from './dashboard'
 import { sampleActions, directionSample as sample, sampleTurn, recaps } from './dashboard-samples'
 import type { DashboardActions, DashboardView } from './dashboard-view'
 
-export function DashboardStudy({ initial }: { initial?: Partial<DashboardView> }) {
+export function DashboardStudy({ initial, notice }: { initial?: Partial<DashboardView>; notice?: ReactNode }) {
   const [view, setView] = useState<DashboardView>({ ...sample, ...initial })
   const [message, setMessage] = useState('')
   const update = (change: Partial<DashboardView>) => {
@@ -61,7 +61,7 @@ export function DashboardStudy({ initial }: { initial?: Partial<DashboardView> }
   }
   return (
     <div className="surface-panel @container relative flex h-full min-h-0 w-full flex-col overflow-hidden text-foreground">
-      <Dashboard view={view} actions={actions} />
+      <Dashboard view={view} actions={actions} notice={notice} />
       {message && (
         <Button
           className="absolute inset-x-4 bottom-4 mx-auto h-auto max-w-full whitespace-normal"
