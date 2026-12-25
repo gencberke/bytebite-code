@@ -20,10 +20,11 @@ pub(super) const STALE_AFTER_MS: f64 = 70.0 * 60_000.0;
 /// Antigravity): the longest idle time after which their caches were still
 /// reliably read (spec, "Prompt cache lifetimes").
 const UNREPORTED_CACHE_MINUTES: u32 = 30;
-/// Start this long before the cache expires. The lifetime counts from the
+/// Start this long before the cache expires, the owner's choice: after 50 idle
+/// minutes on a one-hour cache, 20 on an unreported one. The lifetime counts from the
 /// Turn's last model request, which began before the Turn settled, and the
 /// compaction still has to resume the conversation.
-const CACHE_LEAD_MINUTES: u32 = 5;
+const CACHE_LEAD_MINUTES: u32 = 10;
 /// Why a message refused to steer a compaction (T3 Code).
 pub(super) const STEER_REFUSAL: &str = "Wait for context compaction to finish before steering.";
 /// The queue's reason after a compaction failed or never confirmed.

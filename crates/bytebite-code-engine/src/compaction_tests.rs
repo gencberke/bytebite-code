@@ -757,7 +757,7 @@ async fn an_idle_session_compacts_while_the_user_is_away() {
     let f = Fixture::new(CONTEXT).await;
     assert!(f.compaction_armed(), "a completed Turn arms the wake");
     let before = f.listed();
-    f.away_for(24.0);
+    f.away_for(19.0);
     sleep(Duration::from_millis(100)).await;
     assert_eq!(f.latest().position, 0, "not due yet");
     f.away_for(2.0);
@@ -791,7 +791,7 @@ async fn an_idle_session_compacts_while_the_user_is_away() {
 #[tokio::test]
 async fn a_reported_cache_lifetime_sets_when_the_session_compacts() {
     let f = Fixture::with_cache(CONTEXT, 60).await;
-    f.away_for(54.0);
+    f.away_for(49.0);
     sleep(Duration::from_millis(100)).await;
     assert_eq!(f.latest().position, 0, "the hour is not nearly over");
     f.away_for(2.0);

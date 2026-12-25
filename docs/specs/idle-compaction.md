@@ -91,9 +91,9 @@ process still running.
 | OpenCode | 30 minutes | None reported, and it depends on the model's provider. Assumed, not measured. |
 | Antigravity | 30 minutes | None reported. Google documents a best-effort lifetime. In the app's history the cached share of a Turn's input stayed high after up to an hour, over few samples, so 30 minutes is an assumption shared with Codex. |
 
-The compaction starts five minutes before the lifetime ends, counted from the
-Turn's settlement: after 55 idle minutes on Claude Code's one-hour cache and
-after 25 on the others. T3 Code leads by two minutes but counts from
+The compaction starts ten minutes before the lifetime ends, counted from the
+Turn's settlement: after 50 idle minutes on Claude Code's one-hour cache and
+after 20 on the others (the owner, 2026-12-25). T3 Code leads by two minutes but counts from
 the last request's start, which the app does not record; the longer lead covers
 that request and resuming the conversation. A five-minute cache gets no wake:
 the user may still be reading.
@@ -146,7 +146,7 @@ longer be forked, as after any new Turn.
 | Session idle | The user sends `/compact` (Codex: exactly `/compact` without attachments or Skills; Claude Code: `/compact` with optional instructions; Antigravity: exactly `/compact`) | A `manual` compaction Turn starts with the user's message. |
 | A Turn working | The user sends `/compact` | It never steers. It waits in the queue for the Turn to end, as the slash menu says. |
 | Session eligible and stale, setting `onReturn` or `beforeCacheExpires` | The user sends a message | One saved transition accepts an `onReturn` compaction Turn and the user's message as the first queued entry behind it. The compaction starts; the message waits in the queue tray and starts as its own Turn when the compaction completes. Send is unchanged (D-78). |
-| A Turn completes over the floor, setting `beforeCacheExpires` | — | Set the Session's wake for five minutes before the cache expires, replacing any earlier one. |
+| A Turn completes over the floor, setting `beforeCacheExpires` | — | Set the Session's wake for ten minutes before the cache expires, replacing any earlier one. |
 | Wake due | — | Recheck eligibility under the same admission lock a Send takes. If it still holds, start a `beforeCacheExpires` compaction Turn. If not, skip this idle spell silently. A released runtime resumes the conversation for it, as for any Turn (D-64). |
 | Wake waiting | A new Turn starts, the setting changes, the Session is archived or deleted, or the cache expired while the computer slept | Drop the wake. A newly completed Turn sets its own; choosing While you're away sets those whose cache still lives. |
 | Wake due | A provider update, a profile change or another admission obstacle refuses the Turn | Skip this idle spell silently. |
@@ -268,7 +268,7 @@ minutes while the app is quit, then relaunching. CPL1 is
   five-minute counts reaches the adapter on the stream-JSON frames it reads,
   and on which frame. The adapter reads it from the assistant frame's usage, the
   message Claude Code also saves in its transcripts. If the stream lacks it,
-  Claude Sessions compact after 25 idle minutes instead of 55.
+  Claude Sessions compact after 20 idle minutes instead of 50.
 - **C3, every provider:** Stop during a compaction: Claude's interrupt control
   request, Codex's `turn/interrupt` and ACP `session/cancel`; what each reports
   and whether the conversation stays usable afterwards.

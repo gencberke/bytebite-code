@@ -2118,5 +2118,6 @@ OpenCode. The lead's choices: this is the default; the [moments](specs/idle-comp
 follow each provider's reported or measured cache lifetime. When you return
 stays as a choice and as the fallback after a missed moment. The cost is one
 compaction for an idle Session over 200,000 tokens even if the user never
-returns to it. The notice takes the divider already used inside a Turn; its
+returns to it. The owner accepted that cost over a rule that guesses who
+returns, and set the moments: 50 idle minutes on Claude Code, 20 on the others. The notice takes the divider already used inside a Turn; its
 visual acceptance is separate.
