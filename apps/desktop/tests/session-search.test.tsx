@@ -540,3 +540,80 @@ test('Find distinguishes an unreadable history window from a removed target', as
     await ui.close()
   }
 })
+test('a slow message search exposes ranked titles and never lets a late preview replace full results', async (t) => {
+  const { ScriptedEngine, openRealController, settle } = (await import(harnessUrl)) as Harness
+  const { useSessionSearch } = await import('@/app/use-session-search')
+  const ui = await mountSearch()
+  const engine = new ScriptedEngine()
+  engine.addSession('active')
+  const app = await openRealController(engine)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    const picks = new Map<string, string>()
+    type Results = import('@/generated/contracts').SessionSearchResults
+    const full: Array<(value: Results) => void> = []
+    const previews: Array<(value: Results) => void> = []
+    const source = {
+      search: () => new Promise<Results>((resolve) => full.push(resolve)),
+      titles: () => new Promise<Results>((resolve) => previews.push(resolve)),
+      find: async () => assert.fail('no Find')
+    }
+    const results = (query: string, title: string): Results => ({
+      epoch: engine.snapshot.epoch,
+      sequence: engine.snapshot.sequence,
+      query,
+      sessions: [{ sessionId: 'active', title, titleMatches: [], recentAtMs: 0 }],
+      messages: []
+    })
+    let reset!: (query: string) => void
+    function Palette() {
+      const search = useSessionSearch({ controller: app.controller, source, picks, onClose() {}, onFind() {} })
+      reset = search.reset
+      return <output>{search.result?.sessions[0]?.title}</output>
+    }
+    const tick = (ms: number) =>
+      React.act(async () => {
+        t.mock.timers.tick(ms)
+        await settle()
+      })
+    await React.act(() => ui.root.render(<Palette />))
+    await React.act(() => reset('one'))
+    await tick(400)
+    assert.equal(full.length, 1)
+    assert.equal(previews.length, 1)
+    await React.act(async () => {
+      previews[0]!(results('one', 'First'))
+      await settle()
+    })
+    assert.equal(document.querySelector('output')?.textContent, 'First')
+    await React.act(() => reset('two'))
+    await tick(400)
+    assert.equal(full.length, 1, 'the second scan waits for the first')
+    assert.equal(previews.length, 2, 'the title lookup can pass a pending scan')
+    await React.act(async () => {
+      full[0]!(results('one', 'Stale'))
+      await settle()
+    })
+    assert.equal(document.querySelector('output')?.textContent, '')
+    await React.act(async () => {
+      full[1]!(results('two', 'Final'))
+      await settle()
+    })
+    await React.act(async () => {
+      previews[1]!(results('two', 'Late'))
+      await settle()
+    })
+    assert.equal(document.querySelector('output')?.textContent, 'Final')
+    await React.act(() => reset('fast'))
+    await tick(125)
+    await React.act(async () => {
+      full[2]!(results('fast', 'Fast'))
+      await settle()
+    })
+    await tick(500)
+    assert.equal(previews.length, 2, 'warm searches do not ask twice')
+  } finally {
+    app.close()
+    await ui.close()
+  }
+})

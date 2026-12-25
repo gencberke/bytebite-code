@@ -15,6 +15,7 @@ const searches = (query: string) => !asksForActions(query)
 function resultRows(
   result: SessionSearchResults,
   sidebar: SidebarView,
+  partial: boolean,
   background?: BackgroundSessions
 ): SessionSearchResultsView {
   const summaries = new Map(listedSessions(sidebar.sessions).map((s) => [s.id, s]))
@@ -64,7 +65,8 @@ function resultRows(
         ]
       : []
   })
-  return { kind: 'results', sessions, messages }
+  if (partial && !sessions.length) return { kind: 'searching' }
+  return { kind: 'results', sessions, messages, partial }
 }
 
 export function SessionSearch({ actions, ...props }: Omit<SearchRequest, 'searches'> & { actions: FrameActions }) {
@@ -75,7 +77,7 @@ export function SessionSearch({ actions, ...props }: Omit<SearchRequest, 'search
     () => windowCommands(controller, actions, sidebar, selection),
     [controller, actions, sidebar, selection]
   )
-  const { query, result, missing, opening, failed, reset, open, dismiss, transfer } = useSessionSearch({
+  const { query, result, partial, missing, opening, failed, reset, open, dismiss, transfer } = useSessionSearch({
     ...props,
     searches
   })
@@ -103,7 +105,7 @@ export function SessionSearch({ actions, ...props }: Omit<SearchRequest, 'search
           ? { kind: 'error', retry: () => reset(query) }
           : !result || opening
             ? { kind: 'searching' }
-            : resultRows(result, sidebar, controller.source.backgroundTasks?.backgroundTaskSessions())
+            : resultRows(result, sidebar, partial, controller.source.backgroundTasks?.backgroundTaskSessions())
       }
     />
   )

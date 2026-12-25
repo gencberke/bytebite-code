@@ -165,13 +165,30 @@ impl Engine {
         &self,
         input: SessionSearchQuery,
     ) -> Result<SessionSearchResults, String> {
+        self.search_saved(input, true)
+    }
+
+    /// Rank the same bounded titles without waiting on a cold message index.
+    /// The palette can open these while its full search is still running.
+    pub fn search_session_titles(
+        &self,
+        input: SessionSearchQuery,
+    ) -> Result<SessionSearchResults, String> {
+        self.search_saved(input, false)
+    }
+
+    fn search_saved(
+        &self,
+        input: SessionSearchQuery,
+        include_messages: bool,
+    ) -> Result<SessionSearchResults, String> {
         let query: String = input.query.trim().chars().take(200).collect();
         let terms = Terms::new(&query);
         // One retry if a message settles or a Session changes visibility while
         // searching. Never claim that mixed results belong to a newer sequence.
         for _ in 0..2 {
             let revision = self.0.lock_state()?.search.revision;
-            match self.search_once(&input, &query, &terms) {
+            match self.search_once(&input, &query, &terms, include_messages) {
                 Ok(Some(results)) => return Ok(results),
                 Ok(None) => {}
                 Err(error) => {
@@ -189,8 +206,9 @@ impl Engine {
         input: &SessionSearchQuery,
         query: &str,
         terms: &Terms,
+        include_messages: bool,
     ) -> Result<Option<SessionSearchResults>, String> {
-        let (indexed, candidates) = if terms.searches_messages() {
+        let (indexed, candidates) = if include_messages && terms.searches_messages() {
             let (rev, rows) = self.0.search_index.candidates(self, terms)?;
             (Some(rev), rows)
         } else {

@@ -212,6 +212,7 @@ export function createRealSessionSource(): RealSessionSource {
     },
     sessionSearch: {
       search: (query) => invoke('search_sessions', { query }),
+      titles: (query) => invoke('search_sessions', { query, titlesOnly: true }),
       find: (query) => invoke('find_in_session', { query })
     },
     providers,

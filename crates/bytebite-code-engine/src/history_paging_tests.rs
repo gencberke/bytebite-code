@@ -7375,7 +7375,16 @@ fn search_history(dir: &tempfile::TempDir, sessions: u32, first_turns: u32) -> E
 fn saved_search_keeps_message_matches_beyond_the_title_limit() {
     let dir = tempfile::tempdir().unwrap();
     let engine = search_history(&dir, 21, 2);
+    let titles = engine
+        .search_session_titles(SessionSearchQuery {
+            query: "migration".into(),
+            active_session_id: Some("session-1".into()),
+            picked_session_id: None,
+        })
+        .unwrap();
+    assert!(titles.messages.is_empty());
     let results = search(&engine, "migration");
+    assert_eq!(titles.sessions, results.sessions);
     assert_eq!(results.sessions.len(), 20);
     assert_eq!(results.messages.len(), 1);
     assert_eq!(results.messages[0].session_id, "migration-session-0");

@@ -17,13 +17,14 @@ export function useSessionSearch({ controller, source, onClose, onFind, picks, s
   const [query, setQuery] = useState('')
   const [refresh, setRefresh] = useState(0)
   const [missing, setMissing] = useState(false)
-  const [result, setResult] = useState<SessionSearchResults>()
+  const [response, setResponse] = useState<{ rows: SessionSearchResults; active?: string; partial: boolean }>()
   const [failed, setFailed] = useState(false)
   const [opening, setOpening] = useState(false)
   const generation = useRef(0)
   const transfer = useRef(false)
   const active = controller.read().selected
   const epoch = controller.read().snapshot?.epoch
+  const result = response?.active === active && response?.rows.epoch === epoch ? response?.rows : undefined
   const key = query.trim().toLowerCase()
   const idle = searches ? !searches(query) : false
 
@@ -31,24 +32,46 @@ export function useSessionSearch({ controller, source, onClose, onFind, picks, s
     if (opening || failed || idle) return
     const ticket = ++generation.current
     const current = () => ticket === generation.current
+    // A cold index can occupy the message reader for seconds, including while typing
+    // the next query. Start one independent, bounded title lookup only on a slow read.
+    let pending = true
+    const titleReader = source.titles
+    const input = { query, activeSessionId: active ?? null, pickedSessionId: picks.get(key) ?? null }
+    const preview =
+      key && titleReader
+        ? setTimeout(() => {
+            const wanted = () => pending && current()
+            if (!wanted()) return
+            void readSearch(titleReader, wanted, () => titleReader(input)).then(
+              (rows) => {
+                if (wanted() && rows?.sessions.length && rows.epoch === controller.read().snapshot?.epoch)
+                  setResponse({ rows, active, partial: true })
+              },
+              () => {
+                // The full read owns failure and retry. An empty preview is never a no-match result.
+              }
+            )
+          }, 260)
+        : undefined
     const timer = setTimeout(
       () => {
-        void readSearch(source.search, current, () =>
-          source.search({ query, activeSessionId: active ?? null, pickedSessionId: picks.get(key) ?? null })
-        ).then(
+        void readSearch(source.search, current, () => source.search(input)).then(
           (rows) => {
+            pending = false
             if (!current() || !rows) return
-            if (rows.epoch === controller.read().snapshot?.epoch) setResult(rows)
+            if (rows.epoch === controller.read().snapshot?.epoch) setResponse({ rows, active, partial: false })
             else setFailed(true)
           },
           () => {
-            if (ticket === generation.current) setFailed(true)
+            pending = false
+            if (current()) setFailed(true)
           }
         )
       },
       key ? 120 : 0
     )
     return () => {
+      clearTimeout(preview)
       clearTimeout(timer)
       if (current()) generation.current++
     }
@@ -64,7 +87,7 @@ export function useSessionSearch({ controller, source, onClose, onFind, picks, s
   function reset(value: string, unavailable = false) {
     generation.current++
     setMissing(unavailable)
-    setResult(undefined)
+    setResponse(undefined)
     setFailed(false)
     setOpening(false)
     setQuery(value)
@@ -143,5 +166,16 @@ export function useSessionSearch({ controller, source, onClose, onFind, picks, s
       }
     }
   }
-  return { query, result, missing, opening, failed, reset, open, dismiss, transfer }
+  return {
+    query,
+    result,
+    partial: response?.partial ?? false,
+    missing,
+    opening,
+    failed,
+    reset,
+    open,
+    dismiss,
+    transfer
+  }
 }

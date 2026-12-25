@@ -100,6 +100,7 @@ export function SessionSearchPanel({
               </CommandGroup>
             ) : null}
             {actions}
+            {results.partial && <CommandStatus role="status">Searching…</CommandStatus>}
             {results.messages.length > 0 ? (
               <CommandGroup heading="Messages">
                 {results.messages.map((message) => (

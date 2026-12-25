@@ -32,4 +32,4 @@ export type SessionSearchResultsView =
   | { kind: 'recent'; sessions: SessionResultView[] }
   | { kind: 'searching' }
   | { kind: 'error'; retry(): void }
-  | { kind: 'results'; sessions: SessionResultView[]; messages: MessageResultView[] }
+  | { kind: 'results'; sessions: SessionResultView[]; messages: MessageResultView[]; partial?: boolean }

@@ -517,10 +517,15 @@ async fn import_external_session(
 async fn search_sessions(
     engine: State<'_, Engine>,
     query: SessionSearchQuery,
+    titles_only: Option<bool>,
 ) -> Result<SessionSearchResults, String> {
     let engine = engine.inner().clone();
     background_worker::run("Session search failed", move || {
-        engine.search_sessions(query)
+        if titles_only.unwrap_or(false) {
+            engine.search_session_titles(query)
+        } else {
+            engine.search_sessions(query)
+        }
     })
     .await?
 }
