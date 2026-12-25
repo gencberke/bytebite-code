@@ -615,6 +615,60 @@ test('files of the last message come back to the box, or go with Try again witho
   )
 })
 
+test('Try again survives leaving its Session, and a lost try gives up its copies to the next message', async () => {
+  let engine!: Engine
+  await withComposer(
+    'failed',
+    async ({ updateEngine, click, selectSession, enter }) => {
+      const failed = engine.latestTurn('open')!
+      const file = { id: 'a', name: 'notes.txt', kind: 'text' as const, mimeType: 'text/plain', sizeBytes: 5 }
+      const message = { ...failed.userMessage!, attachments: [file] }
+      engine.items.set(failed.id, [message])
+      await updateEngine(() => engine.changeTurn({ ...failed, ...failure(failed), userMessage: message }))
+      const invoke = engine.invoke
+      const sent: Command[] = []
+      const removed: unknown[] = []
+      engine.invoke = async (name, args) => {
+        if (name === 'remove_draft_attachment') removed.push(args)
+        if (args?.command?.kind !== 'submitAttachedMessage') return invoke(name, args)
+        sent.push(args.command)
+        throw new Error('The reply was lost')
+      }
+      const copying = engine.hold((call) => call.name === 'prepare_message_attachment')
+      await click('Try again')
+      await selectSession('other')
+      await updateEngine(() => copying.release())
+      assert.equal(sent.length, 1, 'the message goes to the Session it was tried in')
+      assert.deepEqual(removed, [], 'its copies stay while the same command can be repeated')
+
+      await selectSession('open')
+      await enter()
+      assert.equal(removed.length, 1)
+    },
+    0,
+    {},
+    (value) => {
+      engine = value
+      engine.addSession('other', { turns: 1, status: 'completed', summary: {} })
+    }
+  )
+})
+
+test('an empty box with a review comment still takes the last message', async () => {
+  const { ComposerFlow } = await import('../src/app/composer-flow')
+  const target = { kind: 'session' as const, id: 'commented' }
+  const flow = new ComposerFlow({ commandId: () => 'id', submit: () => Promise.reject(new Error('unused')) }, () => ({
+    target,
+    beforeSend() {},
+    firstMessageAccepted() {}
+  }))
+  assert.ok(flow.addComment('commented', { quote: 'A reply', comment: 'Why?' }))
+  flow.restoreSent({ sessionId: 'commented' } as HistoryItem, 'Bring this back')
+  assert.equal(flow.readDraft(), 'Bring this back')
+  assert.equal(flow.readComments().length, 1)
+  flow.close()
+})
+
 test('Try again is offered only when the same message can be sent', async () => {
   let engine!: Engine
   await withComposer(

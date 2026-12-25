@@ -289,7 +289,8 @@ Indentation, command and file completion use the editor's undo history where
 available. Completing an unchanged token still places the caret after its space.
 After Stop settles as interrupted, **Edit stopped message** restores the
 complete opening text and [copies of its files](message-attachments.md#ownership)
-while the draft is empty; Up does the same after any Turn. A message longer
+while the draft has no text or files; Up does the same after any Turn when
+it has no Skills or comments either. A message longer
 than its preview is read whole first. Skills do not come back. A message sent
 with review comments is not offered, or is refused once read when its preview
 was too short to show them.

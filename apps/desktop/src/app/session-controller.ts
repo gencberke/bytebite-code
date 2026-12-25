@@ -1097,6 +1097,14 @@ export class SessionController {
   /** Each Session's try whose receipt was lost: trying that Turn again repeats the same command. */
   private readonly unconfirmedTries = new Map<string, { turnId: string; command: Command; error: string }>()
 
+  /** Another message replaces a try whose receipt was lost. Files the engine did take stay with it. */
+  private abandonTry(sessionId: string) {
+    const command = this.unconfirmedTries.get(sessionId)?.command
+    this.unconfirmedTries.delete(sessionId)
+    if (command?.kind === 'submitAttachedMessage')
+      void this.composer.native?.discardCopies(sessionId, command.attachmentIds)
+  }
+
   /** Sends the failed Turn's message again. The draft in the composer stays. */
   tryAgain = (turn: TurnOverview) =>
     this.once(`try-again:${turn.sessionId}`, async () => {
@@ -1114,7 +1122,9 @@ export class SessionController {
           const text = await readSentText(this.source.historyReader, this.historyReads, message)
           if (files.length && native) copies = await native.copySent(turn.sessionId, message.id, files)
           // Another message may have been sent while a long one was read or its files were copied.
-          if (this.closed || !available()) return void native?.discardCopies(turn.sessionId, copies)
+          // A Session left meanwhile still gets its message; the engine refuses one that no longer fits.
+          if (this.closed || (this.state.selected === turn.sessionId && !available()))
+            return void native?.discardCopies(turn.sessionId, copies)
           const commandId = this.commandId()
           command =
             message.skills?.length || copies.length
@@ -1128,8 +1138,10 @@ export class SessionController {
                 }
               : { kind: 'sendMessage', commandId, sessionId: turn.sessionId, text }
         }
-        this.latestRequest++
-        this.publish()
+        if (this.state.selected === turn.sessionId) {
+          this.latestRequest++
+          this.publish()
+        }
         const receipt = await this.source.submit(command)
         this.unconfirmedTries.delete(turn.sessionId)
         if (!receipt.accepted && command.kind === 'submitAttachedMessage')
@@ -1716,6 +1728,7 @@ export class SessionController {
         // Sending acts on the errors in view; they stay with no other target.
         this.setActionError(target)
         if (this.state.error) this.setError()
+        if (selected) this.abandonTry(selected)
         // The user sees their own message: a send or steer returns the open Session to its
         // latest Turn, wherever its reader was. A queued message starts no Turn yet, so the
         // reader keeps their place, as in T3 Code.
