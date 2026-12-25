@@ -119,7 +119,8 @@ export const SEAMS = [
     files: [
       'apps/desktop/src-tauri/src/window_appearance.rs',
       'apps/desktop/src-tauri/src/window_appearance/frame.rs',
-      'apps/desktop/src-tauri/src/window_close.rs'
+      'apps/desktop/src-tauri/src/window_close.rs',
+      'apps/desktop/src-tauri/src/window_snap.rs'
     ]
   },
   {

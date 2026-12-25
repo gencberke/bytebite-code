@@ -62,6 +62,8 @@ mod provider_logs;
 mod renderer_events;
 mod window_appearance;
 mod window_close;
+#[cfg(windows)]
+mod window_snap;
 
 #[derive(Default)]
 struct RendererConnection(Mutex<Option<tauri::async_runtime::JoinHandle<()>>>);
@@ -807,6 +809,8 @@ fn main() {
             open_editor,
             #[cfg(windows)]
             clipboard::copy_text,
+            #[cfg(windows)]
+            window_snap::set_maximize_target,
             external_link::open_external_link,
             keep_awake::read_keep_awake,
             connect,
