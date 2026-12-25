@@ -4,7 +4,7 @@ import { cn } from '@/lib/class-names'
 import { motionReduced } from '@/lib/motion-preference'
 import { figureBuffer, placeFigures } from './scene-cast'
 import type { Scene } from './scene-definition'
-import { createSceneRenderer, type SceneLook, type SceneRenderer } from './scene-renderer'
+import { createSceneRenderer, type SceneLook } from './scene-renderer'
 import { sceneOf, type SceneId } from './scenes'
 
 /** What one drawn frame cost, for the prototype's readout. */
@@ -50,6 +50,8 @@ type SceneBackdropProps = {
    * out over the canvas and however large it grows.
    */
   quiet?: RefObject<HTMLElement | null>
+  /** A conversation leaves only the strips beside its full-height text column visible. */
+  sides?: boolean
   /** Which of the scene's composed moments to show. Without it, each visit picks one. */
   moment?: number
   onFrame?: (frame: SceneFrame) => void
@@ -104,7 +106,7 @@ type SceneSettings = {
   start: number
 }
 
-/** The scene's life on one canvas: made once, then told when its settings change. */
+/** The scene's life across its canvases: made once, then told when its settings change. */
 type SceneStage = { update(settings: SceneSettings): void; dispose(): void }
 
 /** What the stage tells its surface: the context is lost for now, back, or gone for good. */
@@ -120,21 +122,34 @@ type SceneState = 'lost' | 'drawn' | 'unavailable'
 function startScene(
   view: HTMLElement,
   canvas: HTMLCanvasElement,
+  right: HTMLCanvasElement | null,
   scene: Scene,
   initial: SceneSettings,
   listener: () => ((frame: SceneFrame) => void) | undefined,
   changed: (state: SceneState) => void
 ): SceneStage | undefined {
   // A shader that fails to build is unavailable too; the canvas, and its context, go with the scene.
-  const setUp = () => {
+  const setUp = (target: HTMLCanvasElement) => {
     try {
-      return createSceneRenderer(canvas, scene)
+      return createSceneRenderer(target, scene)
     } catch {
       return undefined
     }
   }
-  let renderer: SceneRenderer | undefined = setUp()
-  if (!renderer) return undefined
+  // One clock and one cast for both edges. A lost context pauses the whole scene.
+  const primary = { target: canvas, renderer: setUp(canvas) }
+  const surfaces = right ? [primary, { target: right, renderer: setUp(right) }] : [primary]
+  const release = () => {
+    for (const surface of surfaces) {
+      surface.renderer?.dispose()
+      surface.renderer = undefined
+    }
+  }
+  const ready = () => surfaces.every((surface) => surface.renderer !== undefined)
+  if (!ready()) {
+    release()
+    return undefined
+  }
   // A draw that fails, as when no 2D context is left for the glyph sheet, gives way to the
   // fallback rather than leaving a blank canvas; the surface then disposes the stage.
   const safely = (work: () => void) => {
@@ -142,15 +157,14 @@ function startScene(
       work()
     } catch {
       halt()
-      renderer?.dispose()
-      renderer = undefined
+      release()
       changed('unavailable')
     }
   }
 
   let settings = initial
   const figures = figureBuffer(scene.cast)
-  let aspect = 1
+  let grid = { cols: 0, rows: 0, aspect: 1 }
   let scale = 1
   let time = settings.start
   let frames = 0
@@ -168,22 +182,23 @@ function startScene(
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
 
   const draw = () => {
-    if (!renderer) return
+    if (!ready()) return
     const started = performance.now()
-    renderer.draw(time, placeFigures(scene.cast, time, aspect, figures))
+    placeFigures(scene.cast, time, grid.aspect, figures)
+    for (const surface of surfaces) surface.renderer?.draw(time, figures)
     frames++
     if (showingLost) {
       showingLost = false
       changed('drawn')
     }
-    listener()?.({ ...renderer.grid(), scriptMs: performance.now() - started, frames, time })
+    listener()?.({ ...grid, scriptMs: performance.now() - started, frames, time })
   }
   // The quiet zone follows the element over the canvas, in shares of the canvas for its middle and
   // device pixels for its half sizes.
   // Returns whether the zone moved.
   const placeCalm = () => {
     const element = settings.quiet?.current
-    if (!renderer) return false
+    if (!ready()) return false
     const box = view.getBoundingClientRect()
     const around = element?.getBoundingClientRect()
     if (box.width < 1 || box.height < 1) return false
@@ -206,29 +221,30 @@ function startScene(
     const key = calm ? `${calm.x.toFixed(4)} ${calm.y.toFixed(4)} ${calm.width} ${calm.height}` : 'none'
     if (key === calmed) return false
     calmed = key
-    renderer.setCalm(calm)
+    for (const surface of surfaces) surface.renderer?.setCalm(calm)
     return true
   }
   // The colors come from the theme; channels are read again only when the theme's strings change.
   const ink = () => {
-    if (!renderer) return false
+    if (!ready()) return false
     const style = getComputedStyle(canvas)
     const key = `${style.color} ${style.getPropertyValue('--ocean-water')} ${settings.ink}`
     if (key === inked) return false
     inked = key
     const look = lookOf(canvas)
-    renderer.setLook({
+    const colors = {
       ...look,
       fieldStrength: look.fieldStrength * settings.ink,
       inkStrength: look.inkStrength * settings.ink
-    })
+    }
+    for (const surface of surfaces) surface.renderer?.setLook(colors)
     return true
   }
   // Sized in whole device pixels, so every character lands on the pixel grid and stays sharp. The
   // exact device box is used where the browser gives one that agrees with the pixel ratio; an
   // emulated ratio, as in a capture, leaves it at the screen's own.
   const fit = (entry?: ResizeObserverEntry) => {
-    if (!renderer) return
+    if (!primary.renderer || !ready()) return
     scale = window.devicePixelRatio || 1
     const box = view.getBoundingClientRect()
     let width = Math.round(box.width * scale)
@@ -240,15 +256,22 @@ function startScene(
     }
     if (width < 1 || height < 1) return
     const font = getComputedStyle(canvas).fontFamily
-    const key = `${width} ${height} ${scale} ${font}`
+    const column = right && settings.quiet?.current?.getBoundingClientRect()
+    // Both strips use the full grid and meet the centered text column on a device pixel.
+    const edge = column ? Math.max(1, Math.round((width - column.width * scale) / 2)) : width
+    const key = `${width} ${height} ${scale} ${font} ${edge}`
     const sizeChanged = key !== fitted
     if (sizeChanged) {
       fitted = key
-      renderer.resize(width, height, font, FONT_SIZE * scale)
-      // The canvas may be larger than the view; one of its pixels stays one device pixel.
-      canvas.style.width = `${canvas.width / scale}px`
-      canvas.style.height = `${canvas.height / scale}px`
-      aspect = renderer.grid().aspect
+      for (const { target, renderer } of surfaces) {
+        const x = target === right ? width - edge : 0
+        renderer?.resize(width, height, font, FONT_SIZE * scale, { x, width: edge })
+        // The canvas may be larger than its strip; one pixel stays one device pixel.
+        target.style.width = `${target.width / scale}px`
+        target.style.height = `${target.height / scale}px`
+        if (target === right) target.style.left = `${x / scale}px`
+      }
+      grid = primary.renderer.grid()
       calmed = ''
     }
     const calmMoved = placeCalm()
@@ -286,7 +309,7 @@ function startScene(
   }
 
   const shouldMove = () =>
-    renderer !== undefined &&
+    ready() &&
     settings.moving &&
     !crowded &&
     !document.hidden &&
@@ -313,7 +336,7 @@ function startScene(
     }, 1000 / settings.framesPerSecond)
   }
   const sync = () => {
-    listen(renderer !== undefined && settings.moving)
+    listen(ready() && settings.moving)
     if (shouldMove()) {
       if (!timer && !request) next()
     } else halt()
@@ -323,7 +346,7 @@ function startScene(
   const resized = new ResizeObserver((entries) => {
     const own = entries.find((entry) => entry.target === view)
     safely(() => {
-      if (own) fit(own)
+      if (own || right) fit(own)
       else if (placeCalm()) draw()
     })
   })
@@ -340,21 +363,27 @@ function startScene(
   const lost = (event: Event) => {
     event.preventDefault()
     halt()
-    renderer = undefined
+    for (const surface of surfaces) if (surface.target === event.target) surface.renderer = undefined
     showingLost = true
     changed('lost')
   }
-  const restored = () => {
-    renderer = setUp()
-    if (!renderer) return changed('unavailable')
+  const restored = (event: Event) => {
+    for (const surface of surfaces) {
+      if (surface.target !== event.target) continue
+      surface.renderer = setUp(surface.target)
+      if (!surface.renderer) return changed('unavailable')
+    }
+    if (!ready()) return
     fitted = ''
     calmed = ''
     inked = ''
     safely(fit)
     sync()
   }
-  canvas.addEventListener('webglcontextlost', lost)
-  canvas.addEventListener('webglcontextrestored', restored)
+  for (const { target } of surfaces) {
+    target.addEventListener('webglcontextlost', lost)
+    target.addEventListener('webglcontextrestored', restored)
+  }
   // A move to a display of another density changes the pixels but not the CSS box.
   let resolution = window.matchMedia(`(resolution: ${scale}dppx)`)
   const resolutionChanged = () => {
@@ -407,25 +436,27 @@ function startScene(
       resolution.removeEventListener('change', resolutionChanged)
       listen(false)
       themed.disconnect()
-      canvas.removeEventListener('webglcontextlost', lost)
-      canvas.removeEventListener('webglcontextrestored', restored)
-      renderer?.dispose()
+      for (const { target } of surfaces) {
+        target.removeEventListener('webglcontextlost', lost)
+        target.removeEventListener('webglcontextrestored', restored)
+      }
+      release()
     }
   }
 }
 
 /**
- * The scene on a canvas that fills its box. It is decoration: assistive technology skips it and it
+ * The scene fills its box. It is decoration: assistive technology skips it and it
  * takes no pointer. It moves only while it is asked to, motion is not reduced (Settings,
  * Appearance, Motion; System follows the system's setting), the window is visible and focused,
- * and the canvas is on screen; otherwise it rests on its last frame and costs nothing. The scene
- * is set up once for its canvas; a change of props updates it in place. Where WebGL 2 is missing,
+ * and the view is on screen. Otherwise it rests on its last frame. A change in movement or
+ * strength updates the scene in place. Where WebGL 2 is missing,
  * or the system takes its context and cannot give it back, `fallback` shows instead.
  */
 export function SceneBackdrop({ scene: chosen = 'ocean', ...props }: SceneBackdropProps) {
   const scene = typeof chosen === 'string' ? sceneOf(chosen) : chosen
-  // Another scene is another canvas, with a program of its own.
-  return <SceneCanvas key={keyOf(scene)} {...props} scene={scene} />
+  // Changing the scene or its canvas layout needs fresh WebGL contexts.
+  return <SceneCanvas key={`${keyOf(scene)}-${!!props.sides}`} {...props} scene={scene} />
 }
 
 const keys = new WeakMap<Scene, number>()
@@ -446,6 +477,7 @@ function SceneCanvas({
   framesPerSecond = 8,
   always = false,
   quiet,
+  sides,
   moment,
   onFrame,
   fallback,
@@ -454,6 +486,7 @@ function SceneCanvas({
 }: SceneBackdropProps & { scene: Scene }) {
   const viewRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const rightRef = useRef<HTMLCanvasElement>(null)
   const onFrameRef = useRef(onFrame)
   onFrameRef.current = onFrame
   const [visit] = useState(() => Math.floor(Math.random() * scene.moments.length))
@@ -486,7 +519,15 @@ function SceneCanvas({
     let stopped = false
     queueMicrotask(() => {
       if (stopped) return
-      stageRef.current = startScene(view, canvas, scene, settingsRef.current, () => onFrameRef.current, changed)
+      stageRef.current = startScene(
+        view,
+        canvas,
+        rightRef.current,
+        scene,
+        settingsRef.current,
+        () => onFrameRef.current,
+        changed
+      )
       if (!stageRef.current) setState('unavailable')
     })
     return () => {
@@ -513,13 +554,19 @@ function SceneCanvas({
     <div
       ref={viewRef}
       aria-hidden="true"
-      className={cn('pointer-events-none size-full overflow-hidden', state === 'lost' && 'invisible', className)}
+      className={cn(
+        'pointer-events-none size-full overflow-hidden',
+        sides && 'relative',
+        state === 'lost' && 'invisible',
+        className
+      )}
     >
       <canvas
         ref={canvasRef}
         data-slot="scene-backdrop"
         className="block size-full font-mono text-chat-foreground-strong"
       />
+      {sides && <canvas ref={rightRef} data-slot="scene-backdrop" className="absolute top-0" />}
     </div>
   )
   // The canvas keeps its place among its siblings, so React never replaces it.

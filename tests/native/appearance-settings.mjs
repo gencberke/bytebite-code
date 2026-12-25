@@ -229,11 +229,22 @@ export async function appearanceSettings(app) {
   await until(
     () =>
       browser.execute(() => {
-        const canvas = document.querySelector('canvas[data-slot="scene-backdrop"]')
-        const view = canvas.parentElement.getBoundingClientRect()
-        return view.width > 1300 && canvas.getBoundingClientRect().width >= view.width
+        const [left, right] = document.querySelectorAll('canvas[data-slot="scene-backdrop"]')
+        if (!left || !right) return false
+        const view = left.parentElement.getBoundingClientRect()
+        const a = left.getBoundingClientRect()
+        const b = right.getBoundingClientRect()
+        return (
+          view.width > 1300 &&
+          a.width > 0 &&
+          b.width > 0 &&
+          a.left <= view.left &&
+          b.right >= view.right &&
+          b.left - a.right > view.width / 3 &&
+          left.width + right.width < view.width * devicePixelRatio * 0.7
+        )
       }),
-    'the scene fills the widened conversation'
+    'the scene reaches both edges without allocating the middle of the widened conversation'
   )
   await browser.saveScreenshot(join(app.output, 'app-scene-in-wide-session.png'))
   await browser.setWindowSize(width, height)

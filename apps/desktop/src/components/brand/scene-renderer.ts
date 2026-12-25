@@ -4,9 +4,8 @@
 // hundred pixels wide: the scene's field and every figure. Inside a figure a cell is shaded
 // denser toward the middle; on its outline it takes a stroke, `/ \ | _ -`, that follows the
 // outline's direction, so a small or far figure still reads as a drawn shape. The second pass
-// covers the canvas: each pixel finds its cell, reads that one value and copies its pixel of the
-// character from a sheet. So a frame costs a handful of numbers on the CPU and two small draws on
-// the GPU, whatever the window's size. Only the time and the figures change from frame to frame;
+// covers the visible strip of the grid. Each pixel finds its cell, reads that one value and copies
+// its pixel of the character from a sheet. Only the time and figures change from frame to frame;
 // everything else is set when the size, the theme or the look changes.
 import type { Scene } from './scene-definition'
 import { sceneFieldShaders } from './scene-fields'
@@ -163,16 +162,17 @@ const CHARACTERS = `#version 300 es
 precision highp float;
 uniform sampler2D uScene;
 uniform sampler2D uGlyphs;
-// A cell's width and height in device pixels, and their inverses; the canvas's height and rows.
+// A cell's width and height in device pixels, and their inverses.
 uniform vec4 uCell;
-uniform vec2 uFlip;
+// Buffer height, rows and horizontal offset in the full scene.
+uniform vec3 uFlip;
 uniform vec3 uInk;
 uniform vec3 uField;
 uniform vec2 uStrength;
 out vec4 color;
 
 void main() {
-  vec2 pixel = vec2(gl_FragCoord.x, uFlip.x - gl_FragCoord.y);
+  vec2 pixel = vec2(gl_FragCoord.x + uFlip.z, uFlip.x - gl_FragCoord.y);
   vec2 at = floor(pixel * uCell.zw);
   vec4 scene = texelFetch(uScene, ivec2(at.x, uFlip.y - 1.0 - at.y), 0);
   float glyph = floor(scene.r * 255.0 + 0.5);
@@ -271,10 +271,10 @@ export type SceneCalm = { x: number; y: number; width: number; height: number }
 
 export type SceneRenderer = {
   /**
-   * Fits the scene to a view of this size in device pixels, with the font's size in them. The
-   * canvas is made up to `BUFFER_MARGIN` larger; the scene fills its top left corner.
+   * Fit the full grid in device pixels and draw just `strip` when given. The buffer can have up
+   * to `BUFFER_MARGIN` spare pixels beyond the drawn area at its right and bottom.
    */
-  resize(width: number, height: number, font: string, fontPixels: number): void
+  resize(width: number, height: number, font: string, fontPixels: number, strip?: { x: number; width: number }): void
   setLook(look: SceneLook): void
   setCalm(calm: SceneCalm | undefined): void
   /** Draws the scene `time` seconds along, with every figure as `figures` places it. */
@@ -342,7 +342,7 @@ function setUpScene(
   let cols = 0
   let rows = 0
   let cell = { width: 1, height: 1 }
-  let view = { width: 1, height: 1 }
+  let view = { x: 0, width: 1, height: 1 }
   // The font used for the current glyph texture and whether it had loaded.
   let drawnFace = ''
   let calm: SceneCalm | undefined
@@ -358,7 +358,7 @@ function setUpScene(
   }
 
   return {
-    resize(width, height, font, fontPixels) {
+    resize(width, height, font, fontPixels, strip) {
       const face = `500 ${fontPixels}px ${font}`
       // A font that loads after the sheet was drawn with its stand-in needs a new sheet.
       const wanted = `${face} ${document.fonts.check(face, GLYPHS)}`
@@ -371,11 +371,11 @@ function setUpScene(
         drawnFace = wanted
       }
       // Assigning either side makes the browser replace the drawing buffer, even with the same number.
-      const bufferWidth = bufferSize(width, canvas.width, !cols)
+      const bufferWidth = bufferSize(strip?.width ?? width, canvas.width, !cols)
       const bufferHeight = bufferSize(height, canvas.height, !rows)
       if (canvas.width !== bufferWidth) canvas.width = bufferWidth
       if (canvas.height !== bufferHeight) canvas.height = bufferHeight
-      view = { width, height }
+      view = { x: strip?.x ?? 0, width: strip?.width ?? width, height }
       const nextCols = Math.ceil(width / cell.width)
       const nextRows = Math.ceil(height / cell.height)
       if (nextCols !== cols || nextRows !== rows) {
@@ -392,7 +392,7 @@ function setUpScene(
       placeCalm()
       gl.useProgram(characters)
       gl.uniform4f(charactersAt.uCell, cell.width, cell.height, 1 / cell.width, 1 / cell.height)
-      gl.uniform2f(charactersAt.uFlip, bufferHeight, rows)
+      gl.uniform3f(charactersAt.uFlip, bufferHeight, rows, view.x)
     },
     setLook(look) {
       gl.useProgram(characters)
@@ -406,7 +406,10 @@ function setUpScene(
     },
     draw(time, figures) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, target)
-      gl.viewport(0, 0, cols, rows)
+      // Keep the original cell coordinates even when the strip starts partway through a glyph.
+      const first = Math.floor(view.x / cell.width)
+      const end = Math.ceil((view.x + view.width) / cell.width)
+      gl.viewport(first, 0, end - first, rows)
       gl.useProgram(scene)
       gl.uniform1f(sceneAt.uTime, time)
       gl.uniform4fv(sceneAt.uFigures, figures)

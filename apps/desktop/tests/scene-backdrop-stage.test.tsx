@@ -187,7 +187,10 @@ async function withStage(t: TestContext, run: (stage: Stage) => Promise<void>) {
   }
 }
 
-type Shown = Pick<ComponentProps<typeof SceneBackdropType>, 'moving' | 'movement' | 'strength' | 'quiet' | 'onFrame'>
+type Shown = Pick<
+  ComponentProps<typeof SceneBackdropType>,
+  'moving' | 'movement' | 'strength' | 'quiet' | 'sides' | 'onFrame'
+>
 
 async function mount(props: Shown = {}) {
   const React = await import('react')
@@ -231,6 +234,37 @@ test('a still scene draws once and ignores root changes that do not touch its lo
 
     await scene.render({ moving: true })
     assert.equal(stage.sightObservers(), 1, 'a moving scene watches whether it is on screen')
+    await scene.unmount()
+  })
+})
+
+test('the two sides of a conversation keep one scene and recover together after context loss', async (t) => {
+  await withStage(t, async (stage) => {
+    const { act } = await import('react')
+    const frames: number[] = []
+    const quiet = { current: document.createElement('div') }
+    const scene = await mount({ quiet, sides: true, onFrame: (frame) => frames.push(frame.cols) })
+    await stage.resize(1200, 600)
+    const [left, right] = scene.container.querySelectorAll('canvas')
+    assert.ok(left && right)
+    assert.equal(left.width + right.width, 600, 'the text column has no drawing buffer')
+    assert.equal(right.style.left, '900px')
+    assert.deepEqual(frames, [300], 'one frame on the full grid of four-pixel cells')
+
+    const context = (canvas: HTMLCanvasElement, event: string) =>
+      act(async () => {
+        canvas.dispatchEvent(new stage.window.Event(event, { cancelable: true }))
+      })
+    await context(right, 'webglcontextlost')
+    await context(left, 'webglcontextlost')
+    await stage.resize(1600, 600)
+    await context(right, 'webglcontextrestored')
+    assert.ok(scene.container.querySelector('[data-slot="scene-fallback"]'))
+    assert.deepEqual(frames, [300], 'no half-scene while the other side is lost')
+    await context(left, 'webglcontextrestored')
+    assert.equal(scene.container.querySelector('[data-slot="scene-fallback"]'), null)
+    assert.deepEqual(frames, [300, 400], 'the restored frame uses the new size')
+    assert.equal(right.style.left, '1200px')
     await scene.unmount()
   })
 })

@@ -31,7 +31,7 @@ export function SessionScene({
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
           {/* Taller than the view, so the scene fades toward the sides and never at the top or bottom. */}
           <div ref={column} className="absolute inset-x-0 -inset-y-full mx-auto max-w-(--chat-content-max-width)" />
-          <SceneBackdrop {...view} quiet={column} moving={moving} />
+          <SceneBackdrop {...view} quiet={column} sides moving={moving} />
         </div>
       ) : null}
       {children}
