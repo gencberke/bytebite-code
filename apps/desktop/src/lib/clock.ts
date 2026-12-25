@@ -12,51 +12,70 @@ const MINUTE_MS = 60_000
 /** The longest delay `setTimeout` keeps; a longer one fires at once. */
 export const MAX_TIMER_DELAY_MS = 2_147_483_647
 
-/** Cache the observed tick so useSyncExternalStore always has a stable snapshot. */
-export function createSystemClock(): Clock {
-  let now = Date.now()
-  let timer: ReturnType<typeof setInterval> | undefined
-  const listeners = new Set<() => void>()
-  let minuteNow = Date.now()
-  let minuteTimer: ReturnType<typeof setInterval> | undefined
-  const minuteListeners = new Set<() => void>()
-  return {
-    now: () => Date.now(),
-    getSnapshot: () => now,
-    subscribe(listener) {
-      listeners.add(listener)
-      if (!timer) {
-        now = Date.now()
-        timer = setInterval(() => {
-          now = Date.now()
-          for (const notify of listeners) notify()
-        }, 1000)
+/** Only presentation snapshots pause. Deadlines and user actions always read wall time. */
+export function createSystemClock(page: Document | undefined = globalThis.document): Clock {
+  let hidden = false
+
+  function cadence(ms: number) {
+    const listeners = new Set<() => void>()
+    let snapshot = Date.now()
+    let timer: ReturnType<typeof setInterval> | undefined
+
+    function stop() {
+      if (timer !== undefined) clearInterval(timer)
+      timer = undefined
+    }
+
+    function start(now: number) {
+      snapshot = now
+      if (!listeners.size || hidden) return
+      timer = setInterval(() => {
+        snapshot = Date.now()
+        for (const notify of listeners) notify()
+      }, ms)
+    }
+
+    function subscribe(listener: () => void) {
+      if (!seconds.listeners.size && !minutes.listeners.size) {
+        hidden = page?.visibilityState === 'hidden'
+        page?.addEventListener('visibilitychange', visibilityChanged)
       }
+      const first = !listeners.size
+      listeners.add(listener)
+      if (first) start(Date.now())
       return () => {
         listeners.delete(listener)
-        if (!listeners.size && timer) {
-          clearInterval(timer)
-          timer = undefined
-        }
-      }
-    },
-    getMinuteSnapshot: () => minuteNow,
-    subscribeMinute(listener) {
-      minuteListeners.add(listener)
-      if (!minuteTimer) {
-        minuteNow = Date.now()
-        minuteTimer = setInterval(() => {
-          minuteNow = Date.now()
-          for (const notify of minuteListeners) notify()
-        }, MINUTE_MS)
-      }
-      return () => {
-        minuteListeners.delete(listener)
-        if (!minuteListeners.size && minuteTimer) {
-          clearInterval(minuteTimer)
-          minuteTimer = undefined
-        }
+        if (!listeners.size) stop()
+        if (!seconds.listeners.size && !minutes.listeners.size)
+          page?.removeEventListener('visibilitychange', visibilityChanged)
       }
     }
+    return { listeners, start, stop, subscribe, read: () => snapshot }
+  }
+
+  const seconds = cadence(1000)
+  const minutes = cadence(MINUTE_MS)
+  function visibilityChanged() {
+    const next = page?.visibilityState === 'hidden'
+    if (hidden === next) return
+    hidden = next
+    if (hidden) {
+      seconds.stop()
+      minutes.stop()
+      return
+    }
+    // A single render can read both clocks, including on the other side of midnight.
+    const now = Date.now()
+    seconds.start(now)
+    minutes.start(now)
+    for (const notify of new Set([...seconds.listeners, ...minutes.listeners])) notify()
+  }
+
+  return {
+    now: () => Date.now(),
+    getSnapshot: seconds.read,
+    subscribe: seconds.subscribe,
+    getMinuteSnapshot: minutes.read,
+    subscribeMinute: minutes.subscribe
   }
 }
