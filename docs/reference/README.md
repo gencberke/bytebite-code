@@ -23,6 +23,7 @@ are recorded in the [Capy appearance study](../design/capy-appearance-study.md).
 
 ## Files here
 
+- [Remote access research](remote-access-findings.md) — T3 Connect, private relay options, host authority and Linux capacity for GEN-380.
 - [t3code-inventory.md](t3code-inventory.md): every T3 Code capability with a keep / cut / later decision by the owner. Written in roadmap step 1; the decision column is filled in step 2.
 - [orca-screens.md](orca-screens.md): which Orca layout and component patterns carry which ByteBite Code concept.
 - [orca-composer-findings.md](orca-composer-findings.md), [orca-timeline-findings.md](orca-timeline-findings.md): Orca detail behind the composer and timeline sections of [orca-screens.md](orca-screens.md).
