@@ -25,9 +25,12 @@ function revealProject(node: HTMLElement | null) {
 function DashboardHeader({ view, actions, selected }: Props & { selected?: DashboardCard }) {
   const changed = view.cards.filter((card) => card.stale).length
   return (
-    <header className="flex h-bar shrink-0 items-center gap-1 px-4 text-muted-foreground">
+    <header
+      data-tauri-drag-region
+      className="flex h-bar shrink-0 select-none items-center gap-1 px-4 text-muted-foreground"
+    >
       <h1 className="mr-2 shrink-0 text-label text-foreground">{view.date}</h1>
-      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+      <div data-tauri-drag-region className="flex min-w-0 flex-1 items-center gap-1 self-stretch overflow-x-auto">
         {view.layout === 'reading' && (
           <div className="flex gap-1" role="group" aria-label="Recent projects">
             {view.cards.map((card) => (

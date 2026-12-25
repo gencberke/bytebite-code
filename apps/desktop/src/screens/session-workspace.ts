@@ -20,6 +20,8 @@ type Group = Pane & { controller: SessionController }
  * Preserve the controller of a visible Session when it moves to another group. */
 export class SessionWorkspace {
   readonly view: ViewStore<Workspace>
+  /** The Settings tab: the pane whose strip holds it, and whether it covers the frame. */
+  readonly settings = new ViewStore<{ pane?: string; shown: boolean }>({ shown: false })
   private readonly root: SessionController
   private controllers: Map<string, SessionController>
   private serial = 1
@@ -69,6 +71,7 @@ export class SessionWorkspace {
         this.view.publish({ layout: replacePane(layout, { key: group.key, tabs }), focused })
       },
       begin: () => {
+        this.hideSettings()
         const token = ++this.navigation
         this.operation++
         return () => {
@@ -224,7 +227,24 @@ export class SessionWorkspace {
     }
   }
 
+  /** Opens Settings beside the focused pane's tabs, or shows its open tab. */
+  openSettings = () => this.settings.publish({ pane: this.settingsPane() ?? this.view.read().focused, shown: true })
+
+  /** Returns to the Sessions and keeps the tab. Every navigation does. */
+  hideSettings = () => this.settings.publish({ ...this.settings.read(), shown: false })
+
+  closeSettings = () => this.settings.publish({ shown: false })
+
+  /** The pane whose strip holds the Settings tab; the focused one takes it over from a closed pane. */
+  settingsPane() {
+    const { pane } = this.settings.read()
+    if (!pane) return undefined
+    const { layout, focused } = this.view.read()
+    return panes(layout).some(({ key }) => key === pane) ? pane : focused
+  }
+
   focus = async (controller: SessionController) => {
+    this.hideSettings()
     const { layout, focused } = this.view.read()
     const group = this.groups().find((p) => p.controller === controller)
     if (!group) return false

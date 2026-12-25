@@ -1031,7 +1031,10 @@ reference ([Capy appearance study](design/capy-appearance-study.md)).
 
 - **Frame.** Sphyrna takes Capy's frame and distribution, not only its colors:
   a darker chrome holds the sidebar, the window bar and the status bar, and one
-  edgeless inset panel holds the work. It stays monochrome and keeps its model
+  edgeless inset panel holds the work. *Amended, owner 2026-12-25: no bar spans
+  the window. The main frame runs flush to its top, right and bottom edges and
+  holds the tabs and Session actions, as the Claude and Codex apps do; Settings
+  opens there in its own tab. Only the first run keeps the inset panel.* It stays monochrome and keeps its model
   picker. One Session tab strip replaces Capy's two; search and New session sit
   at the top of the sidebar; the status bar is icons only; the side panel lists
   its tools and each Session keeps its own across restarts, as T3 Code does.
@@ -1262,7 +1265,8 @@ contrast, and one translucent-sidebar switch.
    whole app: Off, Translucent or Liquid Glass, replacing the per-surface
    switches, Amount and Material. Settings opens as a smaller window over the
    app with the app blurred behind it and previews every change live; the rule
-   that Settings stays opaque is withdrawn. Large areas use the native window
+   that Settings stays opaque is withdrawn. *Amended, owner 2026-12-25: Settings
+   is a tab in the main frame instead of a window over the app.* Large areas use the native window
    material; CSS blur stays on small surfaces.
 4. **Themes** ([GEN-200](https://linear.app/gencberke/issue/GEN-200)). A theme
    sets background tone, text and a restrained accent for light and dark:

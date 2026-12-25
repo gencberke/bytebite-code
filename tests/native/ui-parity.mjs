@@ -266,7 +266,7 @@ const regions = {
   settledTasks: '[data-slot="task-list"]',
   dock: '[data-slot="session-view"] > div:last-child',
   status: '[data-slot="status-bar"]',
-  titlebar: '[data-slot="app-shell"] > header',
+  titlebar: '[data-slot="frame-bar"]',
   outcomeNotice: '[data-slot="toned-notice"][role="alert"]',
   restartOffer: '[data-slot="history-recovery"] [data-slot="toned-notice"]',
   restartFixture: '[data-fixture-root] [data-slot="toned-notice"]',

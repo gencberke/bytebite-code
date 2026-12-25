@@ -1,6 +1,8 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
 import { SessionTabStrip } from '@/components/session-tabs/session-tab-strip'
+import { settingsTabTitle } from '@/components/session-tabs/session-tab-wording'
+import { settingsTab } from '@/components/session-tabs/session-tabs'
 import type { SessionWorkspace } from './session-workspace'
 import type { SessionMenuActions } from '@/components/session-list/session-menu'
 import type { SessionSummary } from '@/generated/contracts'
@@ -129,14 +131,19 @@ function SidebarArchive({
   )
 }
 
-/** The window bar's tabs; titles, states and menus follow the listed Sessions. */
+/** What the strip needs of the Settings tab it holds. */
+export type SettingsTab = { current: boolean; onSelect: () => void; onClose: () => void }
+
+/** One strip's tabs, Settings last when it holds it; titles, states and menus follow the listed Sessions. */
 export function TabsPane({
   controller,
   tabs,
+  settings,
   sessionActions
 }: {
   controller: SessionController
   tabs: ReturnType<SessionWorkspace['tabs']>
+  settings?: SettingsTab
   sessionActions: (row: SessionSummary) => SessionMenuActions
 }) {
   const { sessions, readAtMs } = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
@@ -151,10 +158,10 @@ export function TabsPane({
   const { tabs: views, rows } = sessionTabs(tabs.ids, sessions, archived, { backgroundTaskSessions, readAtMs })
   return (
     <SessionTabStrip
-      tabs={views}
-      currentId={tabs.current}
-      onSelect={tabs.select}
-      onClose={tabs.close}
+      tabs={settings ? [...views, { id: settingsTab, title: settingsTabTitle, settings: true }] : views}
+      currentId={settings?.current ? settingsTab : tabs.current}
+      onSelect={(id) => (id === settingsTab ? settings?.onSelect() : tabs.select(id))}
+      onClose={(id) => (id === settingsTab ? settings?.onClose() : tabs.close(id))}
       onNewTab={tabs.openDraftTab}
       menu={(sessionId) => {
         const row = rows.get(sessionId)

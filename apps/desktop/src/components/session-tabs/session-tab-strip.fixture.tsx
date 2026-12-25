@@ -3,11 +3,9 @@ import { defineFixture } from '@/fixtures/define-fixture'
 import { draftTab } from './session-tabs'
 import { SessionTabsDemo } from './session-tabs-demo'
 
-// The window bar over the panel, on the chrome. Select, close and + act on the local selection.
+// The main frame's top row. Select, close and + act on the local selection.
 function Bar({ children }: { children: ReactNode }) {
-  return (
-    <div className="flex h-bar items-center rounded-md border bg-sidebar px-2 text-sidebar-foreground">{children}</div>
-  )
+  return <div className="flex h-bar items-center rounded-md border bg-panel px-2 text-foreground">{children}</div>
 }
 
 /**

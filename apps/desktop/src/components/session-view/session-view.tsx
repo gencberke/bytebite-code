@@ -716,7 +716,7 @@ export function SessionView({ readingPositions, sessionId, timeline, dock, compo
           }}
           onKeyDown={onKeyDown}
           onWheel={onWheel}
-          className={`${marks ? '@max-[54rem]:pl-14' : ''} ${paged ? 'history-paged' : 'scrollbar-stable'}${awayFromEnd || !dockClearsFade ? ' history-fade' : ''} min-h-0 flex-1 overflow-y-auto px-3 pt-8 pb-8${history ? ' scroll-anchor-manual' : ''}`}
+          className={`${marks ? '@max-[54rem]:pl-14' : ''} ${paged ? 'history-paged' : 'scrollbar-stable'}${awayFromEnd || !dockClearsFade ? ' transcript-fade' : ''} min-h-0 flex-1 overflow-y-auto px-3 pt-8 pb-8${history ? ' scroll-anchor-manual' : ''}`}
         >
           <div ref={content} className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-6">
             {history ? <HistoryEdge view={{ ...history, onLoad: loadOlder }} /> : null}

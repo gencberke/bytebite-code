@@ -60,7 +60,7 @@ export const overflow320 = defineFixture({
   )
 })
 
-/** The window bar's Session tabs above the panel's, so the two strips are judged together. */
+/** The main frame's Session tabs above the panel's, so the two strips are judged together. */
 function UnderWindowBar({ name, children }: { name: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-2">

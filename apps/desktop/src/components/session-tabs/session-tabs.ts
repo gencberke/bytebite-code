@@ -8,6 +8,9 @@
 /** The New session draft's tab. A Session id never takes this value. */
 export const draftTab = '#new-session'
 
+/** The Settings tab. It follows no Session, so it never enters `SessionTabs`. */
+export const settingsTab = '#settings'
+
 export type SessionTabs = {
   /** Open tabs in strip order: Session ids and at most one `draftTab`. */
   ids: string[]

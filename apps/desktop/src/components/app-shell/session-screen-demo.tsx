@@ -52,6 +52,8 @@ type ScreenProps = {
   collapsed?: boolean
   defaultSidebarPeek?: boolean
   newSessionOpen?: boolean
+  /** The Settings page, open in its tab over the Session. */
+  settings?: ReactNode
   /** The side panel open on its tool list or on Changes. */
   sidePanel?: 'tools' | 'changes'
   /** Bind ⌘B and ⌘⇧D on this screen. Only one screen on the page takes the keys. */
@@ -78,6 +80,7 @@ export function SessionScreen({
   collapsed = false,
   defaultSidebarPeek,
   newSessionOpen = false,
+  settings,
   sidePanel: initialPanel,
   shortcuts = false,
   translucent = false
@@ -117,9 +120,7 @@ export function SessionScreen({
         />
       ) : null}
       <AppShell
-        className={
-          compact ? 'relative min-w-0 flex-1 [&>header>div>span[aria-hidden]]:hidden' : 'relative min-w-0 flex-1'
-        }
+        className={compact ? 'relative min-w-0 flex-1 [&>header>span[aria-hidden]]:hidden' : 'relative min-w-0 flex-1'}
         sidebarCollapsed={sidebarCollapsed}
         defaultSidebarPeek={defaultSidebarPeek}
         onSidebarCollapsedChange={setSidebarCollapsed}
@@ -166,12 +167,13 @@ export function SessionScreen({
           </SidebarContent>
         }
         tabs={center && !newSessionOpen ? undefined : <SessionTabsDemo draft={newSessionOpen} />}
+        cover={settings ? { tabs: <SessionTabsDemo settings />, page: settings } : undefined}
         titlebarActions={
           center
             ? undefined
             : (actionsPreview ?? (
                 // As the app: the Session's actions live on its tab's "···" (owner, 2026-11-20), and the
-                // window bar holds the Session details and the side panel. Fork is planned (GEN-67).
+                // main frame's top row holds the Session details and the side panel. Fork is planned (GEN-67).
                 <SessionActions
                   inspector={
                     <SessionInspector

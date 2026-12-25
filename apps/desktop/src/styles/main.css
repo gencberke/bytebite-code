@@ -315,7 +315,7 @@
   --agent-working: color-mix(in oklch, var(--color-yellow-600) 60%, var(--color-yellow-700));
   --agent-question-text: var(--color-orange-700);
   /*
-   * The window chrome: the sidebar, the window bar and the margin around the inset panel all sit
+   * The window chrome: the sidebar and the margin around an inset panel (the first run) sit
    * on it. It is a step darker than the panel in light and dark (capy-appearance-study.md).
    */
   --sidebar: #f3f3f3;
@@ -871,15 +871,20 @@
 }
 
 /*
- * The inset panel on the chrome: the conversation and the settings pages. It is a step of tone
+ * The window's main frame beside the sidebar, flush with the window's edges. It is a step of tone
  * off the chrome and draws no edge; translucent, it lets the window material through.
  */
-@utility surface-panel {
-  border-radius: var(--radius-xl);
+@utility surface-frame {
   background-color: var(--panel);
   &[data-translucent] {
     background-color: color-mix(in srgb, var(--panel) var(--translucent-conversation, 100%), transparent);
   }
+}
+
+/* The same tone as an inset panel on the chrome: the first run. */
+@utility surface-panel {
+  @apply surface-frame;
+  border-radius: var(--radius-xl);
 }
 
 /* Menus, popovers and pickers: one shape and one elevation. They float over anything, so they keep a hairline. */
@@ -1254,7 +1259,6 @@
   }
 }
 
-/* Settings as a window over the app (D-59): large enough for its pages, inset from the window. */
 /* A usage meter's track: the spent share is hatched in the current text color (GEN-113). */
 @utility usage-meter {
   background-image: repeating-linear-gradient(
@@ -1262,12 +1266,6 @@
     color-mix(in srgb, currentColor 32%, transparent) 0 2px,
     transparent 2px 5px
   );
-}
-
-@utility settings-window {
-  --settings-window-width: min(60rem, calc(100vw - 4rem));
-  display: flex;
-  height: min(42rem, calc(100vh - 4rem));
 }
 
 /*
@@ -1280,9 +1278,14 @@
   mask-image: linear-gradient(to right, black calc(100% - 1.5rem), transparent);
 }
 
-/* Content fades out along its foot instead of being cut: the transcript under the composer, a folded plan. */
+/* Content fades out along its foot instead of being cut: a folded plan. */
 @utility history-fade {
   mask-image: linear-gradient(to top, transparent, black 1.5rem);
+}
+
+/* The transcript, scrolled away from its end, fades under the main frame's top row and the composer. */
+@utility transcript-fade {
+  mask-image: linear-gradient(to bottom, transparent, black 1.5rem calc(100% - 1.5rem), transparent);
 }
 
 /*
@@ -1430,9 +1433,10 @@
   transform: translateZ(0);
 }
 
-/* Pause background shell animations while a modal covers the window (Settings, dialogs, preview). */
+/* Pause background animations while a modal covers the window (dialogs, preview) or Settings the frame. */
 [data-slot='app-shell'][data-covered],
-[data-slot='app-shell'][data-covered] * {
+[data-slot='app-shell'][data-covered] *,
+[data-slot='main-frame'][data-covered] * {
   animation-play-state: paused !important;
 }
 
@@ -1469,7 +1473,7 @@
   outline-offset: 2px;
 }
 [data-session-pane][data-pane-active='true'] [data-slot='session-tab'][data-current] {
-  box-shadow: inset 0 -2px var(--sidebar-foreground);
+  box-shadow: inset 0 -2px var(--foreground);
 }
 
 [data-tab-dragging] {

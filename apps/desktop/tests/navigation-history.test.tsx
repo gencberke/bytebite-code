@@ -560,3 +560,53 @@ for (const created of ['a', 'c']) {
     }
   })
 }
+
+test('Settings opens in a tab over the Session, which keeps its draft and returns by its row, Back or Escape', async () => {
+  const screen = await mountScreen()
+  const { document, act, button, click, composer, open, selected, type } = screen
+  const page = () => document.querySelector('[data-slot="settings-page"]')
+  const tab = () => document.querySelector<HTMLElement>('[data-slot="session-tab"][data-tab-id="#settings"]')
+  const covered = () => document.querySelector('[data-slot="main-frame"]')!.hasAttribute('inert')
+  const gear = () => document.querySelector<HTMLButtonElement>('button[aria-label="Settings"]')
+  const show = async () => {
+    await click(gear())
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    assert.ok(page() && covered(), 'Settings covers the Session')
+    assert.ok(tab()?.hasAttribute('data-current'), 'its tab is current')
+  }
+  try {
+    await open('a')
+    const message = composer()
+    await type(message, 'Keep this unsent message')
+    await show()
+    assert.equal(document.querySelector('[role="dialog"]'), null)
+    assert.equal(document.querySelectorAll('[data-session-row-id]').length, 3, 'the sidebar stays in reach')
+
+    await open('a')
+    assert.equal(page(), null, 'the row of the covered Session returns to it')
+    assert.equal(covered(), false)
+    assert.equal(composer(), message, 'the Session stayed mounted')
+    assert.equal(message.value, 'Keep this unsent message')
+    assert.ok(tab() && !tab()!.hasAttribute('data-current'), 'the Settings tab stays open')
+
+    await show()
+    await click(button('Back'))
+    assert.equal(page(), null)
+    assert.equal(selected(), 'a', 'Back from Settings is the Session it covered')
+
+    await show()
+    await open('b')
+    assert.equal(page(), null)
+    assert.equal(selected(), 'b')
+
+    await show()
+    await act(() => {
+      page()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    assert.equal(page(), null)
+    assert.equal(tab(), null, 'Escape closes the tab')
+    assert.equal(selected(), 'b')
+  } finally {
+    await screen.close()
+  }
+})

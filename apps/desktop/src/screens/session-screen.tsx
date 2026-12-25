@@ -57,7 +57,7 @@ import { SessionArchiveChoice } from './session-archive-choice'
 import { ComposerPane } from './session-composer'
 import { LaunchPane } from './session-launch'
 import { SessionDeletion } from './session-deletion'
-import { SidebarPane, TabsPane } from './session-list-panes'
+import { SidebarPane, TabsPane, type SettingsTab } from './session-list-panes'
 
 const { Deferred: DashboardScreen } = deferredScreen(() =>
   import('./dashboard-screen').then((module) => module.DashboardScreen)
@@ -80,6 +80,7 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
   const [workspace] = useState(() => new SessionWorkspace(root))
   useLayoutEffect(workspace.connect, [workspace])
   const { layout, focused } = useSyncExternalStore(workspace.view.subscribe, workspace.view.read)
+  const settings = useSyncExternalStore(workspace.settings.subscribe, workspace.settings.read)
   useLayoutEffect(() => {
     // A shortcut or a notification can activate a visible neighbor without a pointer event.
     // Never let Enter submit the draft that just lost the window's selection.
@@ -115,7 +116,6 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
   const [deleting, setDeleting] = useState<SessionSummary>()
   const [collapsed, setCollapsed] = useSidebarCollapsed()
   const [dismissedVersionWarnings, setDismissedVersionWarnings] = useState<ReadonlySet<string>>(() => new Set())
-  const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsPage, setSettingsPage] = useState<SettingsPageId>('general')
   const [searchOpen, setSearchOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
@@ -132,8 +132,10 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
         .querySelector<HTMLElement>('textarea[aria-label="Message"]:not([data-pane-active="false"] *)')
         ?.focus({ preventScroll: true })
   }, [])
+  // Settings covers the Session, so what acts on the open Session waits behind it.
+  const settingsShown = settings.shown && !!controller.source.providers
   const showFind =
-    search && selected
+    search && selected && !settingsShown
       ? () => {
           const field = document.querySelector<HTMLInputElement>(
             '[data-slot="session-find"]:not([data-pane-active="false"] *) input'
@@ -149,16 +151,19 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
     if (!search || find?.sessionId !== selected) setFind(undefined)
   }, [search, selected, find])
   const focusReturn = useRef('button[aria-label="Settings"]')
-  const openSettings = useCallback((fromShortcut = false) => {
-    focusReturn.current =
-      fromShortcut && document.activeElement?.closest('[data-slot="session-find"]')
-        ? '[data-slot="session-find"]:not([data-pane-active="false"] *) input'
-        : fromShortcut &&
-            document.activeElement?.matches('textarea[aria-label="Message"]:not([data-pane-active="false"] *)')
-          ? 'textarea[aria-label="Message"]:not([data-pane-active="false"] *)'
-          : 'button[aria-label="Settings"]'
-    setSettingsOpen(true)
-  }, [])
+  const openSettings = useCallback(
+    (fromShortcut = false) => {
+      focusReturn.current =
+        fromShortcut && document.activeElement?.closest('[data-slot="session-find"]')
+          ? '[data-slot="session-find"]:not([data-pane-active="false"] *) input'
+          : fromShortcut &&
+              document.activeElement?.matches('textarea[aria-label="Message"]:not([data-pane-active="false"] *)')
+            ? 'textarea[aria-label="Message"]:not([data-pane-active="false"] *)'
+            : 'button[aria-label="Settings"]'
+      workspace.openSettings()
+    },
+    [workspace]
+  )
   const openProviderSettings = useCallback(
     (returnTo: string) => {
       setSettingsPage('providers')
@@ -169,7 +174,7 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
   )
   const closeSettings = () => {
     controller.source.diagnostics?.closeLog()
-    setSettingsOpen(false)
+    workspace.closeSettings()
     // A notice that opened Settings is gone once its problem is solved there; the composer is next.
     requestAnimationFrame(() =>
       (
@@ -184,20 +189,21 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
     () =>
       notifications?.onOpenSession((id) => {
         controller.source.diagnostics?.closeLog()
-        setSettingsOpen(false)
+        workspace.hideSettings()
         setSearchOpen(false)
         setShortcutsOpen(false)
         setDeleting(undefined)
         controller.archiveChoice.close()
         void controller.openFromNotification(id)
       }),
-    [controller, notifications]
+    [controller, notifications, workspace]
   )
   const storageError = frame.storage?.error
   const recoveryError = frame.runtimeRecoveryError
   const providerUpdates = providers?.updates
   sessionIds.current = new Set(frame.sessionIds)
   const selectListed = (id: string) => {
+    workspace.hideSettings()
     const view = controller.selectedSession.read()
     if (
       view.selected === id &&
@@ -229,18 +235,17 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
       void openDraft()
     }
   })
-  const inspection = useAttachmentInspection(controller, settingsOpen, selected)
+  const inspection = useAttachmentInspection(controller, settingsShown, selected)
   const { gallery, dialog, closeGallery } = useImageGallery()
   useEffect(() => {
     closeGallery()
-  }, [savedSession, settingsOpen, frame.dashboard, closeGallery])
+  }, [savedSession, settingsShown, frame.dashboard, closeGallery])
   const archiveChoice = useSyncExternalStore(controller.archiveChoice.subscribe, controller.archiveChoice.read)
   // A dialog over the window keeps the window's shortcuts from acting behind it (sixth outside review).
-  const shortcutsEnabled =
-    !searchOpen && !shortcutsOpen && !settingsOpen && !inspection.target && !dialog && !archiveChoice && !deleting
+  const shortcutsEnabled = !searchOpen && !shortcutsOpen && !inspection.target && !dialog && !archiveChoice && !deleting
   useShortcuts({ 'search-sessions': showSearch, 'find-in-session': showFind }, shortcutsEnabled)
   useEffect(() => {
-    if (!find || !shortcutsEnabled) return
+    if (!find || !shortcutsEnabled || settingsShown) return
     // Escape closes Find before a focused composer can stop work or cancel a queue edit.
     const close = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
@@ -256,10 +261,13 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
     }
     window.addEventListener('keydown', close, true)
     return () => window.removeEventListener('keydown', close, true)
-  }, [find, shortcutsEnabled, closeFind])
-  useShortcuts({ 'navigate-back': history.back, 'navigate-forward': history.forward }, shortcutsEnabled)
+  }, [find, shortcutsEnabled, settingsShown, closeFind])
+  // Back from Settings is the Session it covers.
+  const goBack = settingsShown ? workspace.hideSettings : history.back
+  useShortcuts({ 'navigate-back': goBack, 'navigate-forward': history.forward }, shortcutsEnabled)
   const toggleSidebar = () => setCollapsed((value) => !value)
-  const toggleChanges = selected && workspaceChanges ? () => activeTools.current?.toggleTool('changes') : undefined
+  const toggleChanges =
+    selected && workspaceChanges && !settingsShown ? () => activeTools.current?.toggleTool('changes') : undefined
   useSessionShortcuts(controller, {
     selected,
     enabled: shortcutsEnabled,
@@ -267,7 +275,11 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
     onToggleSidebar: toggleSidebar,
     onToggleChanges: toggleChanges,
     onNewTab: frame.dashboard ? () => void openDraft() : tabs.openDraftTab,
-    onCloseTab: groups.length > 1 || tabs.ids.length > 1 ? () => tabs.close(tabs.current) : undefined,
+    onCloseTab: settingsShown
+      ? closeSettings
+      : groups.length > 1 || tabs.ids.length > 1
+        ? () => tabs.close(tabs.current)
+        : undefined,
     onShowShortcuts: showShortcuts
   })
   const sessionActions = sessionMenuActions(controller, {
@@ -329,17 +341,53 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
     (entry) => (entry.state === 'failed' || entry.state === 'outdated') && !entry.manualCommand
   )
   const native = controller.composer.native
-  const settingsCovered = settingsOpen && !!controller.source.providers
   const modalCovered =
     searchOpen ||
     shortcutsOpen ||
-    settingsCovered ||
     Boolean(native && inspection.target) ||
     Boolean(dialog) ||
     Boolean(deleting) ||
     Boolean(archiveChoice)
 
-  const shellRef = useSessionTabDrag(focused, layout, modalCovered || frame.dashboard ? undefined : workspace.place)
+  const shellRef = useSessionTabDrag(
+    focused,
+    layout,
+    modalCovered || settingsShown || frame.dashboard ? undefined : workspace.place
+  )
+  const settingsPane = workspace.settingsPane()
+  const settingsGroup = groups.find(({ key }) => key === settingsPane)
+  const settingsTab: SettingsTab = {
+    current: settingsShown,
+    onSelect: workspace.openSettings,
+    onClose: () => (settingsShown ? closeSettings() : workspace.closeSettings())
+  }
+  const cover =
+    settingsShown && settingsGroup
+      ? {
+          tabs: (
+            <TabsPane
+              controller={settingsGroup.controller}
+              tabs={workspace.tabs(settingsGroup)}
+              settings={settingsTab}
+              sessionActions={sessionActions}
+            />
+          ),
+          page: (
+            <SettingsScreen
+              appUpdate={appUpdate}
+              controller={controller}
+              page={settingsPage}
+              onPageChange={setSettingsPage}
+              onClose={closeSettings}
+              updateRequests={updateRequests}
+              onOpenArchived={(id) => {
+                controller.source.diagnostics?.closeLog()
+                void controller.openArchived(id)
+              }}
+            />
+          )
+        }
+      : undefined
   const shell = ({ tabs: strip, actions, panel, children }: PaneSlots) => (
     <SessionReferenceProvider source={root.sidebar} onOpen={openReference}>
       <AppShell
@@ -350,9 +398,9 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
         covered={modalCovered}
         navigation={
           <NavigationButtons
-            canGoBack={history.canGoBack}
+            canGoBack={settingsShown || history.canGoBack}
             canGoForward={history.canGoForward}
-            onBack={history.back}
+            onBack={goBack}
             onForward={history.forward}
           />
         }
@@ -378,6 +426,7 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
         }
         tabs={strip}
         titlebarActions={actions}
+        cover={cover}
         rightPanel={panel}
         statusBar={
           <StatusBar
@@ -433,7 +482,10 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
                 showShortcuts,
                 find: showFind,
                 toggleChanges,
-                showFiles: selected && workspaceFiles ? () => activeTools.current?.showTool('files') : undefined
+                showFiles:
+                  selected && workspaceFiles && !settingsShown
+                    ? () => activeTools.current?.showTool('files')
+                    : undefined
               }}
               onClose={() => setSearchOpen(false)}
               onFind={(hit) =>
@@ -445,20 +497,6 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
             <ShortcutOverview
               dashboardAvailable={Boolean(controller.source.dashboard) && !storageError}
               onClose={() => setShortcutsOpen(false)}
-            />
-          ) : null}
-          {settingsOpen && controller.source.providers ? (
-            <SettingsScreen
-              appUpdate={appUpdate}
-              controller={controller}
-              page={settingsPage}
-              onPageChange={setSettingsPage}
-              onClose={closeSettings}
-              updateRequests={updateRequests}
-              onOpenArchived={(id) => {
-                closeSettings()
-                void controller.openArchived(id)
-              }}
             />
           ) : null}
           {dialog}
@@ -490,14 +528,15 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
         active={key === focused}
         tools={key === focused ? activeTools : undefined}
         tabs={workspace.tabs(group)}
+        settingsTab={key === settingsPane ? settingsTab : undefined}
         sessionActions={sessionActions}
         selectListed={selectListed}
         providers={providers}
         modelLabelFor={modelLabelFor}
         versionWarnings={versionWarnings}
         notices={notices}
-        modalCovered={modalCovered}
-        settingsCovered={settingsCovered}
+        modalCovered={modalCovered || settingsShown}
+        settingsCovered={settingsShown}
         inspection={inspection}
         gallery={gallery}
         find={find}
@@ -523,6 +562,7 @@ function SessionContent({
   active,
   tools,
   tabs,
+  settingsTab,
   sessionActions,
   selectListed,
   providers,
@@ -540,6 +580,7 @@ function SessionContent({
   active: boolean
   tools?: Ref<PaneTools>
   tabs: ReturnType<SessionWorkspace['tabs']>
+  settingsTab?: SettingsTab
   sessionActions: ReturnType<typeof sessionMenuActions>
   selectListed: (id: string) => void
   providers: ReturnType<typeof useProviders>
@@ -671,7 +712,9 @@ function SessionContent({
     <TimelineDetailSettings source={controller.source.settings} folds={controller.timelineFolds}>
       <OpenFileContext.Provider value={openFile}>
         {render({
-          tabs: !frame.dashboard && <TabsPane controller={controller} tabs={tabs} sessionActions={sessionActions} />,
+          tabs: !frame.dashboard && (
+            <TabsPane controller={controller} tabs={tabs} settings={settingsTab} sessionActions={sessionActions} />
+          ),
           actions: !frame.dashboard && (
             <SessionActions
               onFork={selected && forkable ? () => void controller.createFork(selected) : undefined}

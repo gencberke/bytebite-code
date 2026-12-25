@@ -30,7 +30,7 @@ export function SessionPanes({
   const minWidth = Math.max(...groups.map((p) => (PANE_MIN.width * 100) / p.rect.width))
   const minHeight = Math.max(...groups.map((p) => (PANE_MIN.height * 100) / p.rect.height))
   return (
-    <div data-slot="session-panes" className="flex min-h-0 flex-1 overflow-auto bg-sidebar">
+    <div data-slot="session-panes" className="flex min-h-0 flex-1 overflow-auto">
       <div data-slot="pane-layout" className="relative flex-1" style={{ minWidth, minHeight }}>
         {groups.map(({ key, rect }) => (
           <section
@@ -45,12 +45,7 @@ export function SessionPanes({
               if (e.button === 0 && !(e.target as Element).closest('[data-tab-strip]')) onFocus(key)
             }}
             style={{ left: rect.left + '%', top: rect.top + '%', width: rect.width + '%', height: rect.height + '%' }}
-            className={cn(
-              'absolute flex min-w-0 flex-col',
-              rect.left > 0 && 'pl-1',
-              rect.left + rect.width < 100 && 'pr-1',
-              rect.top + rect.height < 100 && 'pb-1'
-            )}
+            className={cn('absolute flex min-w-0 flex-col', rect.left > 0 && 'border-l', rect.top > 0 && 'border-t')}
           >
             {render(key)}
           </section>
@@ -74,14 +69,14 @@ export function PaneFrame({ tabs, actions, panel, children, onClose }: PaneSlots
   const panelWidth = Math.min(preferred ?? Math.max(PANE_PANEL.initial, Math.round((width ?? 0) * 0.4)), panelMax)
   return (
     <>
-      <div className="flex h-bar shrink-0 items-center gap-1 bg-sidebar px-1 text-sidebar-foreground">
+      <div data-tauri-drag-region className="flex h-bar shrink-0 select-none items-center gap-1 px-2">
         {tabs}
         {actions}
         <IconButton label="Close pane" onClick={onClose}>
           <XIcon />
         </IconButton>
       </div>
-      <div ref={body} className="surface-panel relative flex min-h-0 flex-1 overflow-hidden">
+      <div ref={body} className="relative flex min-h-0 flex-1 overflow-hidden">
         <div
           data-slot="session-conversation"
           inert={replaces}

@@ -22,8 +22,8 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Turn           | One run of work in a Session, begun by a user message or a background task continuation.        | T3 Code's contracts call this a Run. ByteBite Code uses Turn (D-12). |
 | Attempt        | One execution of a turn by a provider. A turn gets a new attempt when it is retried or restarted.         | T3 Code: RunAttempt.                                                                  |
 | Item           | One entry in a session's timeline: user message, assistant message, reasoning, tool call, command, file change, approval request, checkpoint, notice, error. | T3 Code: TurnItem.                              |
-| Session tab    | A tab on the window bar showing an open Session, or the New session draft. It is view state of the window, not a stored record. | T3 Code has no tabs; ByteBite Code takes Capy's window tabs (one strip). |
-| Side panel     | The panel on the right of the inset panel beside a Session. Its tabs hold Changes, Files and each opened file; each Session remembers its own, across restarts. | T3 Code's right panel, per thread; ByteBite Code lists only the tools it has. |
+| Session tab    | A tab on the main frame's top row showing an open Session, or the New session draft. It is view state of the window, not a stored record. | T3 Code has no tabs; ByteBite Code takes Capy's window tabs (one strip). |
+| Side panel     | The panel on the right of the main frame beside a Session. Its tabs hold Changes, Files and each opened file; each Session remembers its own, across restarts. | T3 Code's right panel, per thread; ByteBite Code lists only the tools it has. |
 | Notification | A platform notification (macOS notification / Windows toast) ByteBite Code shows while it is in the background, when a Session completes or fails or waits for an approval or an answer. At most one per Session; the Dock badge (macOS) or taskbar overlay (Windows) counts those shown, and clicking one opens its Session. | T3 Code's desktop notification, without its sound or in-app toasts. [Notifications](specs/notifications.md). |
 | Work dock | The area above the composer for active work controls and feedback, including the queue, tasks and pending Requests. | See [surfaces](design/surfaces.md). |
 | Queued message | A message sent while a Turn works, kept in the Session's durable queue with its captured model, effort and work modes, and started as the next Turn in order. It can be edited or deleted until it starts. The queue tray above the composer shows the queue. | [Queued messages](specs/queued-messages-draft.md). T3 Code: queued runs. |
@@ -37,7 +37,7 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 
 | Term | Meaning | Note |
 | --- | --- | --- |
-| Chrome | The darker frame of the window: the sidebar, the window bar and the status bar. It recedes behind the work. | Capy's frame ([D-53](decisions.md#d-53-capys-frame-and-a-tone-based-design-system)). |
+| Chrome | The darker part of the window: the sidebar with the window's controls and the status bar. It recedes behind the work. | Capy's frame ([D-53](decisions.md#d-53-capys-frame-and-a-tone-based-design-system)). |
 | Window bar | The bar across the top of the window: the traffic lights, the sidebar toggle, the Session tabs and the Session's actions. On macOS (and the approved frame) the window has no native title bar; Windows currently uses the system title bar. | Older docs say "titlebar". |
 | Inset panel | The one edgeless panel with rounded corners that holds the work: the conversation, the side panel, the settings pages. | `surface-panel` in the [style guide](design/STYLEGUIDE.md#surfaces). |
 | Status bar | The sidebar's foot: a row of icons, each naming its state in its tooltip. | Shows only what the app can back. |

@@ -153,7 +153,7 @@ async function openSettings(app) {
 
 async function closeSettings(app) {
   await app.browser.$('button[aria-label="Close settings"]').click()
-  await app.browser.$('[role="dialog"].settings-window').waitForExist({ reverse: true })
+  await app.browser.$('[data-slot="settings-page"]').waitForExist({ reverse: true })
 }
 const checks = (app) => app.browser.$('button[aria-label="Check for provider updates"]')
 const checkState = (app, enabled) =>

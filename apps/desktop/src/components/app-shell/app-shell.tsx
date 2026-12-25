@@ -15,21 +15,25 @@ const RIGHT_PANEL = { initial: 480, min: 320, max: 900 }
 // 216px message bar and wrapping controls still fit beside both panels.
 const CONVERSATION_MIN = 240
 const STATUS_RAIL = 40 // A 24px icon with 8px padding on either side.
-const PANEL_INSET = 8 // pr-2, plus pl-2 when the sidebar is collapsed.
 
 type AppShellProps = {
   shellRef?: Ref<HTMLDivElement>
-  /** The sidebar under the window bar: the app's name with view toggle and search, New session and the session list. */
+  /** The sidebar under the window's controls: the app's name with view toggle and search, New session and the session list. */
   sidebar: ReactNode
-  /** The window bar's tabs, over the panel. */
+  /** The tabs on the main frame's top row. Without tabs and actions the row shows only while the sidebar is hidden. */
   tabs?: ReactNode
-  /** Controls at the right end of the window bar, such as the session's actions. */
+  /** Controls at the right end of the main frame's top row, such as the session's actions. */
   titlebarActions?: ReactNode
-  /** The panel's main area: a session view, the New session draft or the landing. */
+  /** The main frame's content: a session view, the New session draft or the landing. */
   children: ReactNode
+  /**
+   * A page over the main frame and the side panel, such as Settings, with the tabs on its own top
+   * row. Both stay laid out behind it, so a Session keeps its place, its draft and its panel.
+   */
+  cover?: { tabs: ReactNode; page: ReactNode }
   /** An optional full-height panel on the right, such as the changes. */
   rightPanel?: ReactNode
-  /** The sidebar's foot. Moves inside the main panel when the sidebar is hidden. */
+  /** The sidebar's foot. Moves inside the main frame when the sidebar is hidden. */
   statusBar?: ReactNode
   rememberLayout?: boolean
   sidebarCollapsed: boolean
@@ -37,9 +41,8 @@ type AppShellProps = {
   defaultSidebarPeek?: boolean
   onSidebarCollapsedChange: (collapsed: boolean) => void
   /**
-   * Let the window's native material show through every surface (D-59): the chrome (sidebar,
-   * window bar and the margin around the panel), the conversation panel and the composer, which
-   * turns to glass over the transcript. The shell only stops painting opaque surfaces; the
+   * Let the window's native material show through every surface (D-59): the sidebar, the main
+   * frame and the composer, which turns to glass over the transcript. The shell only stops painting opaque surfaces; the
    * material itself comes from the Tauri window.
    */
   translucent?: boolean
@@ -51,12 +54,12 @@ type AppShellProps = {
 }
 
 /**
- * The window, after Capy: everything sits on the chrome (the sidebar surface) except one inset
- * panel with rounded corners, which holds the conversation. The
- * window bar runs across the top: the traffic lights and the sidebar toggle, then Back and Forward
- * at the sidebar's right edge, then the tabs and the session's actions over the panel. The toggle
- * stays beside the traffic lights whether the sidebar shows or not; Back and Forward join it while
- * the sidebar is hidden. The bar drags the window.
+ * The window: the sidebar on the chrome and the main frame beside it, each running the window's
+ * full height with its own top row (after the Claude and Codex apps; owner, 2026-12-25). The
+ * sidebar's row holds the traffic lights and the sidebar toggle, then Back and Forward at its
+ * right edge; the main frame's holds the tabs and the session's actions. With the sidebar hidden
+ * its controls stay in place, over the start of the main frame's row, so they keep focus.
+ * Both rows drag the window.
  */
 export function AppShell({
   shellRef,
@@ -64,6 +67,7 @@ export function AppShell({
   tabs,
   titlebarActions,
   children,
+  cover,
   rightPanel,
   statusBar,
   rememberLayout = false,
@@ -78,13 +82,15 @@ export function AppShell({
   const body = useRef<HTMLDivElement>(null)
   useImperativeHandle(shellRef, () => body.current!, [])
   const bodyWidth = useElementWidth(body)
+  const controls = useRef<HTMLElement>(null)
+  const controlsWidth = useElementWidth(controls)
   const [preferredSidebarWidth, setSidebarWidth] = usePanelWidth('sidebar', SIDEBAR, rememberLayout)
   const [preferredRightWidth, setRightWidth] = usePanelWidth('workspace', RIGHT_PANEL, rememberLayout)
   const peek = useSidebarPeek(sidebarCollapsed && !covered, defaultSidebarPeek)
 
   // Keep requested widths across viewport and visibility changes. Use the same
   // available space for the rendered widths and the ranges of the separators.
-  const panelSpace = (bodyWidth ?? Infinity) - CONVERSATION_MIN - PANEL_INSET * (sidebarCollapsed ? 2 : 1)
+  const panelSpace = (bodyWidth ?? Infinity) - CONVERSATION_MIN
   const sidebarWidth = sidebarCollapsed
     ? 0
     : Math.min(preferredSidebarWidth, panelLimit(SIDEBAR, panelSpace - (rightPanel ? RIGHT_PANEL.min : 0)))
@@ -101,106 +107,105 @@ export function AppShell({
       data-translucent-sidebar={translucent || undefined}
       data-composer-glass={translucent || undefined}
       className={cn(
-        'flex h-full min-h-0 text-sidebar-foreground',
+        'relative flex h-full min-h-0 text-sidebar-foreground',
         translucent ? 'bg-sidebar/(--translucent-sidebar)' : 'bg-sidebar',
         className
       )}
     >
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header
-          data-tauri-drag-region
-          data-translucent={translucent || undefined}
-          className="flex h-bar shrink-0 select-none items-center"
+      <header
+        ref={controls}
+        data-tauri-drag-region
+        style={sidebarCollapsed ? undefined : { width: sidebarWidth }}
+        className="absolute top-0 left-0 z-10 flex h-bar select-none items-center gap-0.5 px-2"
+      >
+        <WindowControlsInset />
+        <SidebarToggle
+          peeking={peek.open}
+          collapsed={sidebarCollapsed}
+          onToggle={() => onSidebarCollapsedChange(!sidebarCollapsed)}
+        />
+        {/* After Codex, Back and Forward sit at the sidebar's right edge; collapsed, beside the toggle. */}
+        {sidebarCollapsed ? null : <div data-tauri-drag-region className="flex-1 self-stretch" />}
+        {navigation}
+      </header>
+      {sidebarCollapsed && !covered && !peek.open ? (
+        <div
+          aria-hidden
+          data-slot="sidebar-edge"
+          className="absolute top-bar bottom-0 left-0 z-50 w-2"
+          onPointerEnter={peek.enter}
+        />
+      ) : null}
+      {peek.open ? (
+        <aside
+          aria-label="Sessions"
+          data-slot="sidebar-peek"
+          ref={peek.panel}
+          onPointerLeave={peek.leave}
+          style={{ width: preferredSidebarWidth }}
+          className={cn('absolute top-bar bottom-0 left-0 z-50 max-w-full', peek.withdrawn && 'pointer-events-none')}
         >
           <div
-            data-tauri-drag-region
-            style={sidebarCollapsed ? undefined : { width: sidebarWidth }}
-            className="flex h-full shrink-0 items-center gap-0.5 px-2"
+            className={cn(
+              'flex h-full select-none flex-col rounded-r-lg bg-sidebar shadow-floating [&_input]:select-text',
+              'transition-transform duration-(--motion-base) ease-settle motion-reduce:transition-none starting:-translate-x-full',
+              peek.withdrawn && '-translate-x-full'
+            )}
           >
-            <WindowControlsInset />
-            <SidebarToggle
-              peeking={peek.open}
-              collapsed={sidebarCollapsed}
-              onToggle={() => onSidebarCollapsedChange(!sidebarCollapsed)}
-            />
-            {/* After Codex, Back and Forward sit at the sidebar's right edge; collapsed, beside the toggle. */}
-            {sidebarCollapsed ? null : <div data-tauri-drag-region className="flex-1 self-stretch" />}
-            {navigation}
+            <div className="flex min-h-0 flex-1 flex-col">{sidebar}</div>
+            {statusBar}
           </div>
+        </aside>
+      ) : sidebarCollapsed ? null : (
+        <aside
+          aria-label="Sessions"
+          data-translucent={translucent || undefined}
+          style={{ width: sidebarWidth }}
+          className="relative flex shrink-0 select-none flex-col pt-bar [&_input]:select-text"
+        >
+          <div className="flex min-h-0 flex-1 flex-col">{sidebar}</div>
+          {statusBar}
+          <PanelResizeHandle
+            edge="right"
+            label="Resize sidebar"
+            width={sidebarWidth}
+            min={SIDEBAR.min}
+            max={sidebarMax}
+            onWidthChange={setSidebarWidth}
+          />
+        </aside>
+      )}
+
+      <div
+        data-slot="main-frame"
+        data-translucent={translucent || undefined}
+        data-covered={!!cover || undefined}
+        inert={!!cover}
+        className={cn('surface-frame flex min-w-0 flex-1 flex-col text-foreground', cover && 'invisible')}
+      >
+        {tabs || titlebarActions || sidebarCollapsed ? (
           <div
+            data-slot="frame-bar"
             data-tauri-drag-region
-            className={cn('flex h-full min-w-0 flex-1 items-center gap-1 pr-2', sidebarCollapsed && 'pl-1')}
+            style={sidebarCollapsed ? { paddingLeft: controlsWidth } : undefined}
+            className="flex h-bar shrink-0 select-none items-center gap-1 px-2"
           >
-            {tabs ?? <div data-tauri-drag-region className="flex-1 self-stretch" />}
+            {(!cover && tabs) || <div data-tauri-drag-region className="flex-1 self-stretch" />}
             {titlebarActions}
           </div>
-        </header>
-
-        <div className="relative flex min-h-0 flex-1">
-          {sidebarCollapsed && !covered && !peek.open ? (
-            <div
-              aria-hidden
-              data-slot="sidebar-edge"
-              className="absolute inset-y-0 left-0 z-50 w-2"
-              onPointerEnter={peek.enter}
-            />
+        ) : null}
+        <div
+          data-slot="app-panel"
+          data-has-panel-status-bar={(sidebarCollapsed && !!statusBar) || undefined}
+          className="@container/panel relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
+        >
+          <main className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</main>
+          {/* Keep the narrow panel's icon rail space while its controls live in the overlay. */}
+          {(peek.open || cover) && sidebarCollapsed && statusBar ? (
+            <div aria-hidden className="order-first hidden w-10 shrink-0 @max-[65rem]/panel:block" />
+          ) : sidebarCollapsed ? (
+            statusBar
           ) : null}
-          {peek.open ? (
-            <aside
-              aria-label="Sessions"
-              data-slot="sidebar-peek"
-              ref={peek.panel}
-              onPointerLeave={peek.leave}
-              style={{ width: preferredSidebarWidth }}
-              className={cn('absolute inset-y-0 left-0 z-50 max-w-full', peek.withdrawn && 'pointer-events-none')}
-            >
-              <div
-                className={cn(
-                  'flex h-full select-none flex-col rounded-r-lg bg-sidebar shadow-floating [&_input]:select-text',
-                  'transition-transform duration-(--motion-base) ease-settle motion-reduce:transition-none starting:-translate-x-full',
-                  peek.withdrawn && '-translate-x-full'
-                )}
-              >
-                <div className="flex min-h-0 flex-1 flex-col">{sidebar}</div>
-                {statusBar}
-              </div>
-            </aside>
-          ) : sidebarCollapsed ? null : (
-            <aside
-              aria-label="Sessions"
-              data-translucent={translucent || undefined}
-              style={{ width: sidebarWidth }}
-              className="relative flex shrink-0 select-none flex-col [&_input]:select-text"
-            >
-              <div className="flex min-h-0 flex-1 flex-col">{sidebar}</div>
-              {statusBar}
-              <PanelResizeHandle
-                edge="right"
-                label="Resize sidebar"
-                width={sidebarWidth}
-                min={SIDEBAR.min}
-                max={sidebarMax}
-                onWidthChange={setSidebarWidth}
-              />
-            </aside>
-          )}
-
-          <div className={cn('flex min-w-0 flex-1 pr-2 pb-2', sidebarCollapsed && 'pl-2')}>
-            <div
-              data-slot="app-panel"
-              data-translucent={translucent || undefined}
-              data-has-panel-status-bar={(sidebarCollapsed && !!statusBar) || undefined}
-              className="surface-panel @container/panel relative flex min-w-0 flex-1 overflow-hidden text-foreground"
-            >
-              <main className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</main>
-              {/* Keep the narrow panel's icon rail space while its controls live in the overlay. */}
-              {peek.open && statusBar ? (
-                <div aria-hidden className="order-first hidden w-10 shrink-0 @max-[65rem]/panel:block" />
-              ) : sidebarCollapsed ? (
-                statusBar
-              ) : null}
-            </div>
-          </div>
         </div>
       </div>
       {rightPanel ? (
@@ -208,8 +213,12 @@ export function AppShell({
           data-slot="side-panel"
           aria-label="Workspace"
           data-translucent={translucent || undefined}
+          inert={!!cover}
           style={{ width: rightWidth }}
-          className="relative flex shrink-0 flex-col border-l has-[[data-panel-tab=subagents][aria-current]]:border-transparent"
+          className={cn(
+            'relative flex shrink-0 flex-col border-l has-[[data-panel-tab=subagents][aria-current]]:border-transparent',
+            cover && 'invisible'
+          )}
         >
           <PanelResizeHandle
             edge="left"
@@ -221,6 +230,27 @@ export function AppShell({
           />
           {rightPanel}
         </aside>
+      ) : null}
+      {cover ? (
+        <div
+          data-slot="frame-cover"
+          data-translucent={translucent || undefined}
+          style={{ left: sidebarWidth }}
+          className="surface-frame absolute inset-y-0 right-0 flex flex-col text-foreground"
+        >
+          <div
+            data-slot="frame-bar"
+            data-tauri-drag-region
+            style={sidebarCollapsed ? { paddingLeft: controlsWidth } : undefined}
+            className="flex h-bar shrink-0 select-none items-center gap-1 px-2"
+          >
+            {cover.tabs}
+          </div>
+          <div className="@container/panel relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+            <main className="flex min-h-0 min-w-0 flex-1 flex-col">{cover.page}</main>
+            {sidebarCollapsed && !peek.open ? statusBar : null}
+          </div>
+        </div>
       ) : null}
     </div>
   )

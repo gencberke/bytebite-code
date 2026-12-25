@@ -73,8 +73,8 @@ Tokens pair a surface with a foreground that meets contrast on it; use them toge
 | `destructive`                      | Delete, discard, irreversible actions, error states                                                      | Cancel                                 |
 | `border`                           | Hairlines: floating surfaces, control edges, and a one-sided rule where two areas of the same tone meet  | Boxing a surface (use a tone step)     |
 | `ring`                             | Focus-visible outlines and selection halos                                                               | Persistent decoration                  |
-| `sidebar*`                         | The window chrome: the sidebar, the window bar and its tabs, the status bar, the margin around the panel | Any surface inside the panel           |
-| `panel`                            | The inset panel: the conversation, the changes panel, the settings pages                                 | The chrome                             |
+| `sidebar*`                         | The window chrome: the sidebar with the window's controls, the status bar, the margin around the first run's panel | Any surface inside the main frame      |
+| `panel`                            | The main frame: the tabs, the conversation and the settings pages; the first run's inset panel | The chrome                             |
 | `editor-surface`                   | Diff and code viewer panes                                                                               | App chrome                             |
 | `agent-working`, `agent-question`  | Agent run state: working, waiting on the user                                                            | Generic warning or emphasis            |
 | `status-success`, `status-warning` | Result and needs-attention states                                                                        | Decoration                             |
@@ -87,7 +87,7 @@ List rows: idle transparent, hover `bg-accent`, the persistent current row is `b
 The chrome is the exception. The sidebar sits on it (`bg-sidebar`), a step darker than the panel in light and dark, and its rows use the `sidebar-row-*` tokens:
 
 - Hover: `bg-sidebar-row-hover`.
-- Current row (`data-current="true"`): a soft fill, `bg-sidebar-row-current`, with no border or shadow. A Session tab on the window bar takes the same two steps.
+- Current row (`data-current="true"`): a soft fill, `bg-sidebar-row-current`, with no border or shadow. A Session tab sits on the main frame, so it takes `accent` like any other row there.
 
 The shared shape lives in `components/session-list/session-surface.tsx`.
 
@@ -184,14 +184,14 @@ target outside them.
 | ------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- |
 | `control-lg`  | 36px   | The one prominent action of a surface; the search field of a command list in a picker                                                                        | `lg`          |
 | `control-md`  | 32px   | Standalone actions and forms: dialog footers, request decisions, fields and sidebar rows.                                                      | `default`     |
-| `control-sm`  | 28px   | Toolbars and headers: window bar controls and Session tabs, panel headers, launch pickers, notice and settings-row actions. Menu items and transcript lines. | `sm`          |
+| `control-sm`  | 28px   | Toolbars and headers: the window's controls and Session tabs, panel headers, launch pickers, notice and settings-row actions. Menu items and transcript lines. | `sm`          |
 | `control-xs`  | 24px   | Inside a dense row, or a block's own header or footer: a code block's header and the status bar's icons                                 | `xs`          |
 | `control-2xs` | 20px   | Inline with a line of text                                                                                                                                   | `2xs`         |
 
 - Write `h-control-sm`, `min-h-control-sm` or `size-control-xs`, never a raw `h-7`. Controls in one row share a step.
 - Controls keep their edge (fields, outline buttons, checkboxes, `Kbd`): it marks something to act on. Surfaces never draw one ([Surfaces](#surfaces)).
 - Spacing moves on 4px steps: `1`, `2`, `3`, `4`, `6`, `8` (4 to 32px) for padding, margins and gaps, then `12`, `16`, `24` for page layout. `0.5` and `1.5` (2 and 6px) only between an icon and its label inside a control. A row's inline padding is `px-2` or `px-3`, so text edges line up down the sidebar, a menu and a card. A settings row in its well is the one wider row: `px-4` and at least 52px tall (`min-h-13`), so a label and its description sit beside their control.
-- Bars: the window bar, the side panel's header and the status bar (the sidebar's foot) are `h-bar` (36px). Controls on the window bar and the side panel's header take the `sm` step; the status bar holds icons only (`StatusBarIcon`, the `xs` step), each naming its state in its tooltip.
+- Bars: the main frame's top row, the sidebar's controls beside it, the side panel's header and the status bar (the sidebar's foot) are `h-bar` (36px). Controls on the main frame's row and the side panel's header take the `sm` step; the status bar holds icons only (`StatusBarIcon`, the `xs` step), each naming its state in its tooltip.
 - An icon-only control is an `IconButton`. Its `label` is required: it is the accessible name and the tooltip. `hint` adds a `ShortcutHint` after it.
 - A full-width row that acts is a `RowButton`: `wash` in lists, panels and cards, `quiet` for a line of the transcript, `sidebar` on the sidebar, `menu` in a popover that reads as a menu. The caller sets height and padding; hover, pressed, current, focus and disabled come from the primitive.
 - Forms: `Field` puts one label size and one gap above a control. `Input` for text, `NativeSelect` (the platform's select with the field's look) for a short list of plain values, `Switch` for on/off, `ToggleGroup` for one of a few named values.
@@ -231,13 +231,13 @@ Surfaces separate by tone, and the eye reads the layers without counting lines. 
 
 | Step   | Token                           | Holds                                                                                                   |
 | ------ | ------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Chrome | `sidebar`                       | The sidebar, the window bar and its tabs, the status bar, the margin around the panel                   |
-| Panel  | `panel` (`surface-panel`)       | The conversation, the side panel, the settings pages                                                    |
+| Chrome | `sidebar`                       | The sidebar with the window's controls, the status bar, the margin around the first run's panel |
+| Panel  | `panel` (`surface-frame`, `surface-panel`) | The main frame with its tabs and the conversation, the settings pages |
 | Raised | `card`, `popover`, the composer | Cards that ask for something, menus, popovers, dialogs, the composer                                    |
 | Inset  | `inset` (`surface-inset`)       | Wells inside a surface: code, output, a diff, a plan, a settings group, a list or a box inside a dialog |
 
 - A surface differs from the one beneath it by one step, never by a box. `pnpm check:ui` rejects a bare `border` or `divide-*` in a composite (`box`); primitives and fixture files are exempt, so a fixture's own frame proves nothing about this rule.
-- A line is drawn in five places only: a one-sided rule where two areas of the same tone meet (the side panel beside the conversation, a sticky header over content scrolling under it); the header and row rules of a Markdown table on the canvas, which has no well to hold its rows apart; a quiet rail on the left that marks nesting (the calls of a tool run, a request's receipt, a Markdown blockquote); an edge on a floating surface or a control; and attention (a pending request, an error, a drop target).
+- A line is drawn in five places only: a one-sided rule where two areas of the same tone meet (the side panel beside the conversation, two panes of a split, a sticky header over content scrolling under it); the header and row rules of a Markdown table on the canvas, which has no well to hold its rows apart; a quiet rail on the left that marks nesting (the calls of a tool run, a request's receipt, a Markdown blockquote); an edge on a floating surface or a control; and attention (a pending request, an error, a drop target).
 - A filled control never sits on a surface of its own tone. An action inside a well or a card is an `outline` button; a track (a segmented choice, an off switch) is a translucent tint, so it stays a step above whatever holds it.
 - Rows inside a well are separated by space, not rules.
 
@@ -247,11 +247,13 @@ Surfaces separate by tone, and the eye reads the layers without counting lines. 
 | `surface-card`            | A card raised off the panel: a pending request, a setup prompt. Its edge shows in light only, where card and panel share a tone; a border color class (`border-agent-question`) turns it into an attention edge.                                |
 | `surface-glass`           | The composer and the docked task tray on top of it: an opaque pane with a light top rim, liquid glass the transcript blurs through while the window is translucent (`data-composer-glass`). Nothing else. The shared request/queue tray (`ComposerTray`) sits on `surface-card` with a `bg-inset` queue list and `bg-card` rows so entries read apart from each other and from the composer. |
 | `text-fade`               | One line of text that fades out at its end instead of an ellipsis: sidebar titles, project names, an Activity card's Project line and latest Turn                                                                                                |
-| `history-fade`            | Content that fades out at its foot instead of being cut: the transcript's scroller under the composer, a folded plan                                                                                                                            |
+| `history-fade`            | Content that fades out at its foot instead of being cut: a folded plan                                                                                                                            |
+| `transcript-fade` | The transcript's scroller away from its end: it fades under the main frame's top row and under the composer |
 | `surface-inset`           | A well one step below its surface, with no edge: code, a command and its output, a diff, a plan, a settings group, a list or a box inside a dialog or card. `BlockHeader` (`components/session-timeline`) is its title row in the conversation. |
 | `menu-item`, `menu-label` | Every row and group heading of a menu, picker or command list                                                                                                                                                                                   |
 | `sidebar-row`             | A selectable row on the sidebar surface                                                                                                                                                                                                         |
-| `surface-panel`           | The inset panel of the shell and of the settings page (`AppShell`, `SettingsPage`); nothing else. With `data-translucent` it lets the window material through, in the shell and in Settings alike (D-59).                                   |
+| `surface-frame` | The window's main frame and the Settings page over it (`AppShell`), flush with the window's edges; nothing else. With `data-translucent` it lets the window material through |
+| `surface-panel`           | The inset panel of the first run; nothing else.                                   |
 | `HammerheadArt`           | The app's mark: the still ASCII hammerhead (`components/brand`), above the New session greeting                                                                                                                                          |
 | `text-label`              | Category labels                                                                                                                                                                                                                                 |
 

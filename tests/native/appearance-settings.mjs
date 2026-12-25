@@ -52,7 +52,7 @@ export async function appearanceSettings(app) {
   assert.equal(await browser.execute(() => document.documentElement.dataset.providerColors), 'off')
   await browser.$('button[aria-label="Motion, Full"]').waitForDisplayed()
   assert.equal(await browser.execute(() => document.documentElement.dataset.motion), 'full')
-  // Settings opens over the app, which stays mounted behind it, so a change shows on both at once (D-59).
+  // Settings covers the main frame in its own tab; the sidebar beside it shows a change at once.
   assert.equal(await browser.$('[data-slot="app-shell"]').isExisting(), true)
   const windowOpaque = (value) =>
     until(
@@ -63,7 +63,7 @@ export async function appearanceSettings(app) {
     browser.execute(() => ({
       root: document.documentElement.dataset.windowMaterial ?? null,
       shell: document.querySelector('[data-slot="app-shell"]')?.hasAttribute('data-translucent-sidebar') ?? false,
-      settings: document.querySelector('[data-slot="settings-page"]')?.hasAttribute('data-translucent') ?? false
+      settings: document.querySelector('[data-slot="frame-cover"]')?.hasAttribute('data-translucent') ?? false
     }))
   await browser.$('button[aria-label="Transparency, Off"]').waitForDisplayed()
   await windowOpaque(true)

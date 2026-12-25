@@ -1,5 +1,12 @@
 import { useLayoutEffect, useRef } from 'react'
-import { ChatIcon, ComposeEditSquareIcon, DotsHorizontalIcon, PlusIcon, XIcon } from '@/components/ui/icons'
+import {
+  ChatIcon,
+  ComposeEditSquareIcon,
+  DotsHorizontalIcon,
+  PlusIcon,
+  SettingsIcon,
+  XIcon
+} from '@/components/ui/icons'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { useShownState, type SessionActivity } from '@/components/session-list/session-activity-time'
 import type { ProviderView, SessionState } from '@/components/session-list/session-list-view'
@@ -19,6 +26,8 @@ export type SessionTabView = {
   title: string
   /** The New session draft rather than a Session. */
   draft?: boolean
+  /** The app's Settings rather than a Session. Its close button always shows. */
+  settings?: boolean
   /** The Session's provider, whose mark leads the tab. */
   provider?: ProviderView
   /** The Session's state, shown at the tab's end as its sidebar row shows it. */
@@ -54,8 +63,8 @@ function TabState({ activity }: { activity: NonNullable<SessionTabView['activity
 }
 
 /**
- * The open Sessions along the window bar, after Capy's window tabs: one strip, on the chrome
- * above the panel. A tab names its Session after its provider's mark, its title fading at its end
+ * The open Sessions, after Capy's window tabs: one strip on the top row of the main frame, or of
+ * each pane of a split. A tab names its Session after its provider's mark, its title fading at its end
  * as a sidebar row's does, and ends with the Session's state as the row's icon. With a pointer,
  * the close button and a Session's "···" show only while the tab is hovered, keyboard-focused or
  * its menu is open, in the state's place (owner, 2026-12-03). The last tab, when it is the draft,
@@ -75,7 +84,7 @@ export function SessionTabStrip({
     const current = strip.current?.querySelector<HTMLElement>('[data-tab-id][data-current]')
     current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   }, [strip, currentId, tabs.length])
-  const lone = tabs.length === 1 && tabs[0]?.draft
+  const lone = tabs.filter((tab) => !tab.settings).length === 1
   return (
     <div data-tab-strip data-tauri-drag-region className="flex min-w-0 flex-1 items-center gap-1 self-stretch">
       <nav
@@ -86,8 +95,9 @@ export function SessionTabStrip({
       >
         {tabs.map((tab) => {
           const current = tab.id === currentId
-          const Icon = tab.draft ? ComposeEditSquareIcon : ChatIcon
-          const actions = tab.draft ? undefined : menu?.(tab.id)
+          const Icon = tab.settings ? SettingsIcon : tab.draft ? ComposeEditSquareIcon : ChatIcon
+          const closable = !(lone && tab.draft)
+          const actions = tab.draft || tab.settings ? undefined : menu?.(tab.id)
           return (
             <div
               key={tab.id}
@@ -95,15 +105,15 @@ export function SessionTabStrip({
               data-tab-id={tab.id}
               data-current={current ? 'true' : undefined}
               className={cn(
-                'group/tab relative flex h-control-sm w-56 min-w-24 items-center rounded-md text-sidebar-secondary-foreground transition-control',
-                // The current tab keeps its fill under the pointer; another tab keeps its wash while its menu is open.
+                'group/tab relative flex h-control-sm w-56 min-w-24 items-center rounded-md text-muted-foreground transition-control',
+                // Another tab keeps its wash while its menu is open.
                 current
-                  ? 'bg-sidebar-row-current text-sidebar-foreground work-arrival'
-                  : 'can-hover:hover:bg-sidebar-row-hover has-data-[state=open]:bg-sidebar-row-hover'
+                  ? 'bg-accent text-foreground work-arrival'
+                  : 'can-hover:hover:bg-accent has-data-[state=open]:bg-accent'
               )}
             >
               <RowButton
-                data-tab-handle={tab.id}
+                data-tab-handle={tab.settings ? undefined : tab.id}
                 variant="quiet"
                 aria-current={current ? 'page' : undefined}
                 title={tab.title}
@@ -112,7 +122,9 @@ export function SessionTabStrip({
                   'h-full gap-2 pr-2 pl-2 text-row',
                   // Room for the buttons only where they show: always without a pointer, otherwise
                   // while the tab is hovered, keyboard-focused or has its menu open.
-                  !lone &&
+                  tab.settings && 'pr-8',
+                  closable &&
+                    !tab.settings &&
                     !actions &&
                     'pr-8 can-hover:pr-2 can-hover:group-hover/tab:pr-8 can-hover:group-has-[:focus-visible]/tab:pr-8',
                   actions &&
@@ -148,23 +160,23 @@ export function SessionTabStrip({
                   </DropdownMenuContent>
                 </DropdownMenu>
               ) : null}
-              {lone ? null : (
+              {closable ? (
                 <IconButton
                   size="2xs"
-                  label={`Close ${tab.title}`}
+                  label={tab.settings ? 'Close settings' : `Close ${tab.title}`}
                   tooltip="Close tab"
                   onClick={() => onClose(tab.id)}
-                  className={cn('absolute right-1 can-hover:opacity-0', revealed)}
+                  className={cn('absolute right-1', !tab.settings && ['can-hover:opacity-0', revealed])}
                 >
                   <XIcon />
                 </IconButton>
-              )}
+              ) : null}
             </div>
           )
         })}
       </nav>
       {/* Outside the scrolling tabs, so a crowded strip never pushes it out of view. */}
-      <IconButton label="New session tab" onClick={onNewTab} className="shrink-0 text-sidebar-secondary-foreground">
+      <IconButton label="New session tab" onClick={onNewTab} className="shrink-0 text-muted-foreground">
         <PlusIcon />
       </IconButton>
       <div data-tauri-drag-region className="min-w-4 flex-1 self-stretch" />

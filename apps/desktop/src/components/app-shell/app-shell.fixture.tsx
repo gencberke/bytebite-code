@@ -11,6 +11,7 @@ import { ToolRun } from '@/components/session-timeline/tool-run'
 import { UserMessage } from '@/components/session-timeline/user-message'
 import { NewSessionDemo } from '@/components/new-session/new-session-demo'
 import { gitProject } from '@/components/new-session/new-session-samples'
+import { SettingsDemo } from '@/components/settings/settings-demo'
 import { defineFixture } from '@/fixtures/define-fixture'
 
 import { SessionScreen, settledTurns } from './session-screen-demo'
@@ -88,4 +89,26 @@ export const sidePanelTools = defineFixture({
 export const translucent = defineFixture({
   width: 1280,
   render: () => <SessionScreen sidebar={<ProjectViewSample />} timeline={settledTurns} composer={{}} translucent />
+})
+
+/** Settings fills the main frame in its own tab (owner, 2026-12-25). The Session waits behind it. */
+export const settingsOpen = defineFixture({
+  width: 1280,
+  render: () => (
+    <SessionScreen sidebar={<ProjectViewSample />} timeline={settledTurns} composer={{}} settings={<SettingsDemo />} />
+  )
+})
+export const settingsCollapsedTranslucent = defineFixture({
+  width: 1000,
+  render: () => (
+    <SessionScreen
+      sidebar={<ProjectViewSample />}
+      timeline={settledTurns}
+      composer={{}}
+      settings={<SettingsDemo />}
+      sidePanel="changes"
+      collapsed
+      translucent
+    />
+  )
 })

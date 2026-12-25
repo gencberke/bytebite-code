@@ -1,8 +1,6 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { SidebarNavButton } from '@/components/app-shell/sidebar-nav-button'
 import { RowButton } from '@/components/ui/row-button'
-import { IconButton } from '@/components/ui/icon-button'
-import { ChevronRightMdIcon, XIcon } from '@/components/ui/icons'
 import { NativeSelect } from '@/components/ui/native-select'
 import { cn } from '@/lib/class-names'
 import { settingsDestinations, settingsGroups } from './settings-destinations'
@@ -13,8 +11,6 @@ type SettingsPageProps = {
   pages?: SettingsPageId[]
   className?: string
   focusOnMount?: boolean
-  /** The window lets the desktop through (D-59): Settings follows it, over the blurred app. */
-  translucent?: boolean
   onPageChange: (id: SettingsPageId) => void
   onClose: () => void
   sections?: string[]
@@ -35,12 +31,15 @@ function sectionLabel(title: string) {
   return title
 }
 
+/**
+ * The Settings tab's page in the main frame (owner, 2026-12-25): its pages at the left, the current
+ * one in a column under its name. It sits on the frame's own surface; the tab closes it, as Escape does.
+ */
 export function SettingsPage({
   pageId: page,
   pages,
   className,
   focusOnMount,
-  translucent,
   onPageChange,
   onClose,
   saveStatus,
@@ -61,113 +60,107 @@ export function SettingsPage({
     section?.scrollIntoView({ block: 'start', inline: 'nearest' })
   }
 
+  // Escape leaves Settings unless a menu, a dialog or a control elsewhere takes it first.
+  const root = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const close = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+      const { target } = event
+      if (target === document.body || (target instanceof Node && root.current?.contains(target))) onClose()
+    }
+    window.addEventListener('keydown', close)
+    return () => window.removeEventListener('keydown', close)
+  }, [onClose])
+
   return (
     <div
+      ref={root}
       data-slot="settings-page"
-      data-translucent={translucent || undefined}
-      className={cn(
-        '@container/settings flex h-full min-h-0 w-full flex-col text-sidebar-foreground',
-        translucent ? 'bg-sidebar/(--translucent-sidebar) backdrop-blur-xl' : 'bg-sidebar',
-        className
-      )}
+      className={cn('@container/settings flex h-full min-h-0 w-full text-foreground', className)}
     >
-      <header className="flex h-bar shrink-0 items-center gap-1.5 pr-2 pl-4 text-row">
-        <span className="text-sidebar-secondary-foreground">Settings</span>
-        <ChevronRightMdIcon aria-hidden="true" className="size-3.5 shrink-0 text-sidebar-secondary-foreground" />
-        <h1 ref={heading} tabIndex={focusOnMount ? -1 : undefined} className="font-medium @max-2xl/settings:sr-only">
-          {pageLabel}
-        </h1>
-        <NativeSelect
-          className="max-w-44 @2xl/settings:hidden"
-          aria-label={sections?.length ? 'Settings page or section' : 'Settings page'}
-          value={page}
-          onChange={(event) => {
-            const next = settingsDestinations.find(({ id }) => id === event.target.value)
-            if (next) onPageChange(next.id)
-            else jumpToSection(event.target.value)
-          }}
-        >
-          {settingsDestinations.filter(available).map(({ id, label }) => (
-            <option key={id} value={id}>
-              {label}
-            </option>
-          ))}
-          {sections?.length ? (
-            <optgroup label={`In ${pageLabel}`}>
-              {sections.map((title) => (
-                <option key={title} value={title}>
-                  {sectionLabel(title)}
+      <aside
+        aria-label="Settings pages"
+        className="flex w-52 shrink-0 flex-col gap-4 overflow-y-auto px-2 pt-8 pb-12 @max-2xl/settings:hidden"
+      >
+        <nav aria-label="Pages" className="flex shrink-0 flex-col gap-4">
+          {settingsGroups
+            .map((group) => group.filter(available))
+            .filter((group) => group.length)
+            .map((group) => (
+              <div key={group[0]!.id} className="flex flex-col gap-0.5">
+                {group.map(({ id, icon, label }) => (
+                  <SidebarNavButton
+                    key={id}
+                    icon={icon}
+                    label={label}
+                    current={id === page}
+                    onSelect={() => onPageChange(id)}
+                  />
+                ))}
+              </div>
+            ))}
+        </nav>
+        {sections?.length ? (
+          <nav aria-label={`${pageLabel} sections`} className="flex shrink-0 flex-col">
+            <p className="px-2 pb-1 text-xs font-medium text-sidebar-secondary-foreground">In {pageLabel}</p>
+            {sections.map((title) => (
+              <RowButton
+                key={title}
+                variant="sidebar"
+                className="h-control-sm px-2 text-xs"
+                onClick={() => jumpToSection(title)}
+              >
+                {sectionLabel(title)}
+              </RowButton>
+            ))}
+          </nav>
+        ) : null}
+      </aside>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div key={page} ref={content} data-slot="settings-content" className="min-h-0 flex-1 overflow-y-auto">
+          <div
+            className={cn(
+              'mx-auto flex max-w-196 flex-col gap-6 px-6 pt-8 pb-12 @max-4xl/settings:px-4',
+              '[&_[data-slot=native-select]]:max-w-full'
+            )}
+          >
+            <h1 ref={heading} tabIndex={focusOnMount ? -1 : undefined} className="text-title @max-2xl/settings:sr-only">
+              {pageLabel}
+            </h1>
+            <NativeSelect
+              className="self-start @2xl/settings:hidden"
+              aria-label={sections?.length ? 'Settings page or section' : 'Settings page'}
+              value={page}
+              onChange={(event) => {
+                const next = settingsDestinations.find(({ id }) => id === event.target.value)
+                if (next) onPageChange(next.id)
+                else jumpToSection(event.target.value)
+              }}
+            >
+              {settingsDestinations.filter(available).map(({ id, label }) => (
+                <option key={id} value={id}>
+                  {label}
                 </option>
               ))}
-            </optgroup>
-          ) : null}
-        </NativeSelect>
-        <IconButton label="Close settings" className="ml-auto text-sidebar-secondary-foreground" onClick={onClose}>
-          <XIcon />
-        </IconButton>
-      </header>
-      <div className="flex min-h-0 flex-1 pr-2 pb-2 @max-2xl/settings:pl-2">
-        <aside
-          aria-label="Settings pages"
-          className="flex w-48 shrink-0 flex-col gap-4 overflow-y-auto px-1.5 py-2 @max-2xl/settings:hidden"
-        >
-          <nav aria-label="Pages" className="flex shrink-0 flex-col gap-4">
-            {settingsGroups
-              .map((group) => group.filter(available))
-              .filter((group) => group.length)
-              .map((group) => (
-                <div key={group[0]!.id} className="flex flex-col gap-0.5">
-                  {group.map(({ id, icon, label }) => (
-                    <SidebarNavButton
-                      key={id}
-                      icon={icon}
-                      label={label}
-                      current={id === page}
-                      onSelect={() => onPageChange(id)}
-                    />
+              {sections?.length ? (
+                <optgroup label={`In ${pageLabel}`}>
+                  {sections.map((title) => (
+                    <option key={title} value={title}>
+                      {sectionLabel(title)}
+                    </option>
                   ))}
-                </div>
-              ))}
-          </nav>
-          {sections?.length ? (
-            <nav aria-label={`${pageLabel} sections`} className="flex shrink-0 flex-col">
-              <p className="px-2 pb-1 text-xs font-medium text-sidebar-secondary-foreground">In {pageLabel}</p>
-              {sections.map((title) => (
-                <RowButton
-                  key={title}
-                  variant="sidebar"
-                  className="h-control-sm px-2 text-xs"
-                  onClick={() => jumpToSection(title)}
-                >
-                  {sectionLabel(title)}
-                </RowButton>
-              ))}
-            </nav>
-          ) : null}
-        </aside>
-        <main
-          data-translucent={translucent || undefined}
-          className="surface-panel flex min-w-0 flex-1 flex-col overflow-hidden text-foreground"
-        >
-          <div key={page} ref={content} data-slot="settings-content" className="min-h-0 flex-1 overflow-y-auto">
-            <div
-              className={cn(
-                'mx-auto flex max-w-196 flex-col gap-6 px-6 py-6 @max-4xl/settings:px-4',
-                '[&_[data-slot=native-select]]:max-w-full'
-              )}
-            >
-              {children}
-            </div>
+                </optgroup>
+              ) : null}
+            </NativeSelect>
+            {children}
           </div>
-          {notice && (
-            <div className="max-h-1/3 shrink-0 overflow-y-auto px-6 py-2 @max-4xl/settings:px-4">{notice}</div>
-          )}
-          {saveStatus && (
-            <div className="max-h-1/3 shrink-0 overflow-y-auto border-t px-6 py-2 @max-4xl/settings:px-4">
-              {saveStatus}
-            </div>
-          )}
-        </main>
+        </div>
+        {notice && <div className="max-h-1/3 shrink-0 overflow-y-auto px-6 py-2 @max-4xl/settings:px-4">{notice}</div>}
+        {saveStatus && (
+          <div className="max-h-1/3 shrink-0 overflow-y-auto border-t px-6 py-2 @max-4xl/settings:px-4">
+            {saveStatus}
+          </div>
+        )}
       </div>
     </div>
   )

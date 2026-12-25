@@ -7,9 +7,7 @@ import { applicationSettings, appSettingsPages, errorLog } from './application-s
 import type { ApplicationSettingsView, ErrorLogView } from './application-settings-view'
 import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
 import { sidebarPreferenceFailed } from '@/components/session-list/session-list-wording'
-import { useState, type ReactNode } from 'react'
-import { Button } from '@/components/ui/button'
-import { SettingsWindow } from './settings-window'
+import type { ReactNode } from 'react'
 
 function Sample({
   page = 'general',
@@ -223,8 +221,16 @@ export const titleEndpointUnavailable = defineFixture({
   )
 })
 // GEN-81 pending. The separate row never opens a real directory in the gallery.
-export const providerLogs = defineFixture({render: () => <Sample providerLogs={async () => undefined} />})
-export const providerLogsFailed = defineFixture({render: () => <Sample providerLogs={async () => {throw new Error('Unavailable')}} />})
+export const providerLogs = defineFixture({ render: () => <Sample providerLogs={async () => undefined} /> })
+export const providerLogsFailed = defineFixture({
+  render: () => (
+    <Sample
+      providerLogs={async () => {
+        throw new Error('Unavailable')
+      }}
+    />
+  )
+})
 
 export const log = defineFixture({ render: () => <Sample logView={errorLog} /> })
 export const logFailed = defineFixture({
@@ -263,15 +269,7 @@ export const connectedLogFailed = defineFixture({
 })
 
 // GEN-299. The connected General destinations in a window-sized viewport.
-function PageNavigation({
-  page = 'general',
-  failed = false,
-  onClose
-}: {
-  page?: 'general' | 'sessions'
-  failed?: boolean
-  onClose?: () => void
-}) {
+function PageNavigation({ page = 'general', failed = false }: { page?: 'general' | 'sessions'; failed?: boolean }) {
   const view: ApplicationSettingsView = {
     ...withSidebar,
     autoContinue: true,
@@ -283,14 +281,13 @@ function PageNavigation({
   const ignore = () => {}
   return (
     <SettingsPage
-      className={onClose ? undefined : 'h-dvh w-dvw'}
-      focusOnMount={Boolean(onClose)}
+      className="h-dvh w-dvw"
       pageId={page}
       pages={appSettingsPages}
       sections={settingsSections(page, view, { diagnostics: true })}
       saveStatus={<SettingsSaveStatus view={view.save} onRetry={ignore} />}
       onPageChange={ignore}
-      onClose={onClose ?? ignore}
+      onClose={ignore}
     >
       {page === 'sessions' ? (
         <ApplicationSettings
@@ -323,40 +320,23 @@ export const sessionsNavigation = defineFixture({ render: () => <PageNavigation 
 export const generalNavigation = defineFixture({ render: () => <PageNavigation /> })
 export const generalNavigationFailed = defineFixture({ render: () => <PageNavigation failed /> })
 
-// GEN-299. Open each export in isolation to exercise the dialog's focus and Escape behavior.
-function CurrentSettingsWindow({ sessionView = false }: { sessionView?: boolean }) {
-  // Do not stack modal focus traps over the whole file in gallery mode.
-  const [open, setOpen] = useState(() => new URLSearchParams(window.location.search).has('state'))
-  const [failed, setFailed] = useState(true)
-  const close = () => setOpen(false)
-  if (!open) return <Button onClick={() => setOpen(true)}>Open settings</Button>
-  return (
-    <SettingsWindow onClose={close}>
-      {sessionView ? (
-        <SettingsPage
-          pageId="session-view"
-          pages={appSettingsPages}
-          focusOnMount
-          onClose={close}
-          onPageChange={() => {}}
-          saveStatus={
-            <SettingsSaveStatus
-              view={failed ? { status: 'error', error: 'Settings write test failure' } : { status: 'saved' }}
-              onRetry={() => setFailed(false)}
-            />
-          }
-        >
-          <SessionViewSettings
-            detail={{ reasoning: 'folded', toolCalls: 'folded', commandOutput: 'open' }}
-            onDetailChange={() => {}}
-          />
-        </SettingsPage>
-      ) : (
-        <PageNavigation onClose={close} />
-      )}
-    </SettingsWindow>
+/** Session view with a refused save: the save status and its Retry stay under the page. */
+export const sessionViewSaveFailed = defineFixture({
+  render: () => (
+    <SettingsPage
+      className="h-dvh w-dvw"
+      pageId="session-view"
+      pages={appSettingsPages}
+      onClose={() => {}}
+      onPageChange={() => {}}
+      saveStatus={
+        <SettingsSaveStatus view={{ status: 'error', error: 'Settings write test failure' }} onRetry={() => {}} />
+      }
+    >
+      <SessionViewSettings
+        detail={{ reasoning: 'folded', toolCalls: 'folded', commandOutput: 'open' }}
+        onDetailChange={() => {}}
+      />
+    </SettingsPage>
   )
-}
-
-export const generalWindow = defineFixture({ render: () => <CurrentSettingsWindow /> })
-export const sessionViewSaveFailedWindow = defineFixture({ render: () => <CurrentSettingsWindow sessionView /> })
+})

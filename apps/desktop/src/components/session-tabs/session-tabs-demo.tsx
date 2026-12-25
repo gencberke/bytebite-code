@@ -1,7 +1,8 @@
 // Fixture support: the tab strip on fixed Session data, following a local selection.
 import { useState } from 'react'
 import { sessions } from '@/components/session-list/session-list-samples'
-import { draftTab } from './session-tabs'
+import { settingsTabTitle } from './session-tab-wording'
+import { draftTab, settingsTab } from './session-tabs'
 import { SessionTabStrip, type SessionTabView } from './session-tab-strip'
 import { useSessionTabs } from './use-session-tabs'
 
@@ -20,12 +21,15 @@ export function SessionTabsDemo({
   open = ['idempotency', 'engineIpc', 'backpressure'],
   selected: initialSelected = 'idempotency',
   draft = false,
+  settings,
   openMenuId
 }: {
   open?: (SampleId | typeof draftTab)[]
   selected?: SampleId
   /** Open on the New session draft instead. */
   draft?: boolean
+  /** Settings, current in its own tab after the Sessions. */
+  settings?: boolean
   /** The tab whose "···" menu renders open. */
   openMenuId?: SampleId
 }) {
@@ -39,8 +43,8 @@ export function SessionTabsDemo({
   })
   return (
     <SessionTabStrip
-      tabs={tabs.ids.map(view)}
-      currentId={tabs.current}
+      tabs={[...tabs.ids.map(view), ...(settings ? [{ id: settingsTab, title: settingsTabTitle, settings }] : [])]}
+      currentId={settings ? settingsTab : tabs.current}
       onSelect={tabs.select}
       onClose={tabs.close}
       onNewTab={tabs.openDraftTab}

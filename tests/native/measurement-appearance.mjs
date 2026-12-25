@@ -46,7 +46,7 @@ const PAGE_PROBES = {
     '*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; }',
   flat: '*, *::before, *::after { will-change: auto !important; transform: none !important; }',
   opaque: 'html, body { background-color: var(--background) !important; }',
-  'content-opaque': '.surface-panel[data-translucent] { background-color: var(--panel) !important; }',
+  'content-opaque': '.surface-frame[data-translucent] { background-color: var(--panel) !important; }',
   nomask: '*, *::before, *::after { mask-image: none !important; -webkit-mask-image: none !important; }',
   reduced: '',
   nobreathe: '.text-breathe { animation: none !important; }',
