@@ -2,8 +2,14 @@
 // live Claude Code probe.
 import type { CompactionNoticeView } from './compaction-notice-view'
 
+/** The time the running notices' fixtures show: 12 seconds after they started. */
+export const compactionNow = Date.UTC(2026, 11, 25, 13, 0, 12)
+const startedAtMs = compactionNow - 12_000
+
 export const compactionNotices = {
   running: { state: 'running', trigger: 'manual' },
+  awayRunning: { state: 'running', trigger: 'beforeCacheExpires', startedAtMs },
+  returnRunning: { state: 'running', trigger: 'onReturn', startedAtMs },
   completedWithTokens: { state: 'completed', trigger: 'manual', tokens: { before: '29,516', after: '9,196' } },
   completedWithoutTokens: { state: 'completed', trigger: 'manual' },
   beforeCacheExpires: {

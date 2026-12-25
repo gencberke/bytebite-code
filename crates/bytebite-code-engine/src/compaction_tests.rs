@@ -1,6 +1,5 @@
-//! Compaction on a real store (GEN-73, idle-compaction spec CP1, CP2, CP3 and
-//! CP5): the compaction Turn and its notice, the queue, steer, Stop, limit
-//! and failure rules, When you return and silence in the shell. The peer
+//! Compaction on a real store (GEN-73, idle-compaction spec CP1 to CP5): the compaction Turn and its notice, the queue, steer, Stop, limit
+//! and failure rules, While you're away, When you return and silence in the shell. The peer
 //! reports its context; a stale Session is one whose latest Turn settled long
 //! enough ago, moved back in live state instead of waiting.
 use super::*;
@@ -38,6 +37,8 @@ enum Step {
 struct Script {
     /// The context each ordinary Turn reports.
     context: AtomicU32,
+    /// The prompt cache lifetime each ordinary Turn reports; zero reports none.
+    cache_minutes: AtomicU32,
     steps: Mutex<VecDeque<Step>>,
     release: Notify,
     texts: Mutex<Vec<String>>,
@@ -116,6 +117,7 @@ impl Provider for Peer {
                                     context: Some(TurnContextUsage {
                                         used_tokens: 22_619,
                                         max_tokens: Some(1_000_000),
+                                        prompt_cache_minutes: None,
                                     }),
                                 });
                                 let _ = events.send(ProviderEvent::Compacted {
@@ -131,6 +133,13 @@ impl Provider for Peer {
                             context: Some(TurnContextUsage {
                                 used_tokens: script.context.load(Ordering::SeqCst),
                                 max_tokens: Some(1_000_000),
+                                prompt_cache_minutes: match script
+                                    .cache_minutes
+                                    .load(Ordering::SeqCst)
+                                {
+                                    0 => None,
+                                    minutes => Some(minutes),
+                                },
                             }),
                         });
                         let _ = events.send(ProviderEvent::TextCompleted {
@@ -157,10 +166,16 @@ struct Fixture {
 impl Fixture {
     /// A Session whose first Turn reported `context` tokens.
     async fn new(context: u32) -> Self {
+        Self::with_cache(context, 0).await
+    }
+
+    /// As `new`, whose Turns also report this prompt cache lifetime.
+    async fn with_cache(context: u32, cache_minutes: u32) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let workspace = tempfile::tempdir().unwrap();
         let peer = Peer::default();
         peer.0.context.store(context, Ordering::SeqCst);
+        peer.0.cache_minutes.store(cache_minutes, Ordering::SeqCst);
         let engine = Engine::open(
             workspace.path().into(),
             Arc::new(peer.clone()),
@@ -191,6 +206,23 @@ impl Fixture {
         let session = state.sessions.get_mut(&self.session).unwrap();
         let turn = session.detail.turns.last_mut().unwrap();
         turn.settled_at_ms = turn.settled_at_ms.map(|settled| settled - ms);
+    }
+
+    /// The user has been away this many minutes: the Session's compaction
+    /// wake follows the moved settle time, as it would have waited for it.
+    fn away_for(&self, minutes: f64) {
+        self.idle_for(minutes * 60_000.0);
+        self.engine.sync_compaction_wakes(
+            &mut self.engine.0.state.lock().unwrap(),
+            [self.session.as_str()],
+        );
+    }
+
+    fn compaction_armed(&self) -> bool {
+        let state = self.engine.0.state.lock().unwrap();
+        state
+            .live(&self.session)
+            .is_some_and(|live| live.compaction_wake.is_some())
     }
 
     fn send(&self, id: &str, text: &str) -> CommandReceipt {
@@ -716,4 +748,172 @@ async fn an_automatic_compaction_is_silent_unless_it_fails() {
         f.summary().unread,
         "a failed compaction shows like any failed Turn"
     );
+}
+
+// CP4: a Session left idle compacts by itself before its prompt cache expires,
+// silently, so the message sent on return starts at once.
+#[tokio::test]
+async fn an_idle_session_compacts_while_the_user_is_away() {
+    let f = Fixture::new(CONTEXT).await;
+    assert!(f.compaction_armed(), "a completed Turn arms the wake");
+    let before = f.listed();
+    f.away_for(24.0);
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(f.latest().position, 0, "not due yet");
+    f.away_for(2.0);
+    let compaction = f.turn_settled(1).await;
+    assert_eq!(
+        compaction.compaction,
+        Some(CompactionTrigger::BeforeCacheExpires)
+    );
+    assert_eq!(compaction.status, TurnStatus::Completed);
+    let notice = f.notice(&compaction.id);
+    assert_eq!(
+        (notice.state, notice.tokens_before, notice.tokens_after),
+        (CompactionState::Completed, Some(CONTEXT), Some(AFTER))
+    );
+    let after = f.listed();
+    assert_eq!(after.last_activity_at_ms, before.last_activity_at_ms);
+    assert_eq!(after.latest_turn_preview, before.latest_turn_preview);
+    assert!(!f.compaction_armed(), "one idle spell compacts once");
+
+    f.idle_for(STALE);
+    assert!(f.send("return", "Where were we?").accepted);
+    assert_eq!(f.turn_settled(2).await.compaction, None);
+    assert_eq!(
+        f.peer.texts(),
+        ["Remember the word ALPHA.", "/compact", "Where were we?"]
+    );
+}
+
+// CP4: a reported lifetime decides the moment; a five-minute one leaves no
+// time to tell away from reading.
+#[tokio::test]
+async fn a_reported_cache_lifetime_sets_when_the_session_compacts() {
+    let f = Fixture::with_cache(CONTEXT, 60).await;
+    f.away_for(54.0);
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(f.latest().position, 0, "the hour is not nearly over");
+    f.away_for(2.0);
+    assert_eq!(
+        f.turn_settled(1).await.compaction,
+        Some(CompactionTrigger::BeforeCacheExpires)
+    );
+
+    let f = Fixture::with_cache(CONTEXT, 5).await;
+    assert!(!f.compaction_armed());
+}
+
+// CP4: nothing compacts after the cache expired (the computer slept), below
+// the floor or with another mode, and a mode chosen later arms or drops it.
+#[tokio::test]
+async fn the_wake_follows_the_cache_the_floor_and_the_setting() {
+    let f = Fixture::new(CONTEXT).await;
+    f.away_for(31.0);
+    assert!(!f.compaction_armed(), "the cache already expired");
+
+    let f = Fixture::new(150_000).await;
+    assert!(!f.compaction_armed(), "below the floor");
+
+    let f = Fixture::new(CONTEXT).await;
+    for (mode, armed) in [
+        ("onReturn", false),
+        ("beforeCacheExpires", true),
+        ("off", false),
+    ] {
+        f.save_setting(mode);
+        assert_eq!(f.compaction_armed(), armed, "{mode}");
+    }
+}
+
+// CP4: a held queue keeps a due compaction from starting, a message drops the
+// wake it raced, and only the wake's own ticket starts one.
+#[tokio::test]
+async fn a_due_compaction_yields_to_a_held_queue_a_message_and_other_commands() {
+    let f = Fixture::new(CONTEXT).await;
+    assert!(
+        f.engine
+            .dispatch(Command::PauseQueue {
+                command_id: "hold".into(),
+                session_id: f.session.clone(),
+            })
+            .accepted
+    );
+    assert!(f.queue("held", "Held.").accepted);
+    f.away_for(26.0);
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(f.latest().position, 0, "the held message keeps its place");
+
+    let f = Fixture::new(CONTEXT).await;
+    let first = f.latest();
+    let ticket = {
+        let state = f.engine.0.state.lock().unwrap();
+        let wake = state.live(&f.session).unwrap().compaction_wake.as_ref();
+        wake.unwrap().ticket.clone()
+    };
+    f.idle_for(26.0 * 60_000.0);
+    let compact = |id: &str, ticket: Option<String>| {
+        f.engine.dispatch_prepared(
+            Command::CompactIdleSession {
+                command_id: id.into(),
+                session_id: f.session.clone(),
+                turn_id: first.id.clone(),
+            },
+            None,
+            None,
+            ticket,
+        )
+    };
+    assert!(!compact("client", None).accepted, "no ticket");
+    assert!(f.send("raced", "I am back.").accepted);
+    assert!(!compact("late", Some(ticket)).accepted, "the message won");
+    assert_eq!(f.turn_settled(1).await.compaction, None);
+    assert_eq!(f.peer.texts(), ["Remember the word ALPHA.", "I am back."]);
+}
+
+// CP4: an unsent fork without a native boundary needs its source's latest
+// Turn, so the source waits; a message still being admitted goes first.
+#[tokio::test]
+async fn a_due_compaction_yields_to_an_unsent_fork_and_a_message_in_admission() {
+    let f = Fixture::new(CONTEXT).await;
+    {
+        let mut state = f.engine.0.state.lock().unwrap();
+        let source = &state.sessions[&f.session].summary;
+        let mut fork = source.clone();
+        fork.id = "fork".into();
+        fork.provider_conversation_reference = None;
+        fork.fork = Some(Box::new(bytebite_code_contracts::SessionFork {
+            source_id: source.id.clone(),
+            source_reference: "conversation".into(),
+            turn_id: "turn".into(),
+            position: 0,
+            boundary: None,
+        }));
+        f.engine.transition(
+            &mut state,
+            vec![EntityUpdate::SessionChanged { session: fork }],
+            None,
+            true,
+        );
+    }
+    f.away_for(26.0);
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(f.latest().position, 0, "the fork can still start");
+
+    let f = Fixture::new(CONTEXT).await;
+    let (cancel, _) = watch::channel(false);
+    let (_, finished) = watch::channel(false);
+    f.engine.0.state.lock().unwrap().admissions.insert(
+        "send".into(),
+        Admission {
+            session_id: Some(f.session.clone()),
+            cancel,
+            finished,
+            queued: None,
+        },
+    );
+    f.away_for(26.0);
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(f.latest().position, 0, "the message goes first");
+    f.engine.0.state.lock().unwrap().admissions.clear();
 }

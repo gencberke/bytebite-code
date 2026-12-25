@@ -276,7 +276,7 @@ function PageNavigation({
     ...withSidebar,
     autoContinue: true,
     keepRunning: true,
-    idleCompaction: 'onReturn',
+    idleCompaction: 'beforeCacheExpires',
     autoResumeLimited: false,
     save: failed ? { status: 'error', error: 'Settings write test failure' } : { status: 'saved' }
   }

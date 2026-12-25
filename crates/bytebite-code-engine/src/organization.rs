@@ -88,6 +88,8 @@ impl Drop for DeletingSession {
             state.deleting_sessions.remove(&self.id);
             // A deletion that failed keeps the Session's arm.
             self.engine.sync_limit_wakes(&mut state, [self.id.as_str()]);
+            self.engine
+                .sync_compaction_wakes(&mut state, [self.id.as_str()]);
             if state.sessions.contains_key(&self.id) && !state.runtime_blocks(&self.id) {
                 self.engine.schedule_queue(&mut state, self.id.clone());
             }

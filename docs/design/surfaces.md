@@ -312,18 +312,15 @@ action and staged pill and B for the carried line. Fixtures:
 
 Inside a running Turn, a provider's “Context compacted” notice is a quiet
 divider with inward chevrons. It folds with the work, as do settled questions.
-Standalone compaction Turns keep their own notices.
-
-A standalone compaction shows as variant A, the owner's choice, built and waiting for
-the owner's look on [GEN-73](https://linear.app/gencberke/issue/GEN-73)
-([spec](../specs/idle-compaction.md)). Every state is one faint line without
-an icon, with the still clock while an automatic compaction runs (a manual one's
-Turn line already says so) and the tokens when reported; a failure is the
-toned notice with Details. An automatic compaction is its notice alone,
-without a Turn line. Stop stays in the composer
-(`session-timeline/compaction-notice`). Settings → Sessions
-has "Compact idle sessions", a select row with When you return and Never;
-Before the cache expires is offered once built (`settings/compaction-setting`).
+Standalone compaction Turns use the same divider in every state but failed
+([spec](../specs/idle-compaction.md#what-is-visible), awaiting the owner's look
+on [GEN-73](https://linear.app/gencberke/issue/GEN-73)). It shows the elapsed
+time while an automatic compaction runs (a manual one's Turn line already does)
+and the tokens when reported; a failure is the toned notice with Details. An
+automatic compaction is its notice alone, without a Turn line. Stop stays in
+the composer (`session-timeline/compaction-notice`). Settings → Sessions has
+"Compact idle sessions", a select row with While you're away, When you return
+and Never (`settings/compaction-setting`).
 
 The side panel starts closed and remembers each Session's visibility, ordered tabs and active tab across restarts. A single header holds the scrollable tab strip, New tab, tab actions and Close side panel. The tab strip and Changes follow A and New tab follows B (GEN-310). Both sidebars share the window transparency. New tab keeps search at the top and centers the tools as one group in the remaining height, however many are available. Changes shows available line counts, Files the workspace name and Subagents their status. Recent paths only appear in search results. Search filters recent files, visible changes and files in loaded folder pages. ⌘⇧D opens or activates Changes, or hides the panel when Changes is already active. Files lists the workspace in pages, and a file opened from the tree or Changes has its own read-only tab. The viewer uses the editor surface and starts unwrapped. A conversation file link opens its file here by default, or in the preferred editor ([workspace files](../specs/workspace-files.md#implementation-slices-and-checks), slice 4). The approved comparison is `side-panel/panel-tabs` at `7c427ac`; the Open page's roomier tiles and the viewer's syntax colors (2026-11-25, owner request) await the owner's look.
 

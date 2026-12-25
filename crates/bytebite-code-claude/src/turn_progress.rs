@@ -71,7 +71,22 @@ fn reported_window(result: &Value, model: &str) -> Option<u32> {
     count(&entry["contextWindow"]).filter(|limit| *limit > 0)
 }
 
+/// How long Claude keeps the prompt cache this request wrote. A request served
+/// wholly from cache writes nothing and names no lifetime.
+fn prompt_cache_minutes(usage: &Value) -> Option<u32> {
+    let written = |key: &str| usage["cache_creation"][key].as_u64().unwrap_or(0) > 0;
+    if written("ephemeral_1h_input_tokens") {
+        Some(60)
+    } else if written("ephemeral_5m_input_tokens") {
+        Some(5)
+    } else {
+        None
+    }
+}
+
 pub struct Usage {
+    /// The lifetime the Turn's requests last named.
+    cache_minutes: Option<u32>,
     context: Option<TurnContextUsage>,
     model: Option<String>,
     requested: String,
@@ -82,6 +97,7 @@ impl Usage {
     /// `requested` is the Turn's selected model, including any context variant.
     pub fn new(windows: ContextWindows, requested: &str) -> Self {
         Self {
+            cache_minutes: None,
             context: None,
             model: None,
             requested: requested.into(),
@@ -96,6 +112,7 @@ impl Usage {
         }
         let counts = counts(&message["usage"])?;
         counts.input_tokens?;
+        self.cache_minutes = prompt_cache_minutes(&message["usage"]).or(self.cache_minutes);
         // Assistant messages can be repeated by block. This is a replacement report.
         self.context = counts
             .input_tokens
@@ -104,6 +121,7 @@ impl Usage {
             .map(|used_tokens| TurnContextUsage {
                 used_tokens,
                 max_tokens: self.windows.get(&self.requested),
+                prompt_cache_minutes: self.cache_minutes,
             });
         self.model = Some(model.into());
         Some(ProviderEvent::UsageUpdated {
@@ -334,6 +352,24 @@ mod tests {
     use super::*;
     use bytebite_code_provider::turn_usage::summed;
     use serde_json::json;
+
+    #[test]
+    fn a_reply_names_how_long_its_prompt_cache_lives() {
+        let mut usage = Usage::new(ContextWindows::default(), "opus");
+        let mut minutes = |creation: Value| {
+            let mut message = reply("claude-opus-5-5");
+            message["usage"]["cache_creation"] = creation;
+            context(usage.assistant(&message))
+                .unwrap()
+                .prompt_cache_minutes
+        };
+        let written = |hour: u32, five: u32| json!({"ephemeral_1h_input_tokens":hour,"ephemeral_5m_input_tokens":five});
+        assert_eq!(minutes(Value::Null), None);
+        assert_eq!(minutes(written(0, 40)), Some(5));
+        assert_eq!(minutes(written(40, 0)), Some(60));
+        // A request served wholly from cache refreshes it for as long as before.
+        assert_eq!(minutes(written(0, 0)), Some(60));
+    }
 
     #[test]
     fn text_blocks_confirm_task_creation_and_completion_only_on_success() {

@@ -1,7 +1,6 @@
 // Settings → Sessions's "Compact idle sessions" (GEN-73, docs/specs/idle-compaction.md, "What is
 // visible") in the Sessions group between "Resume after usage limits" and "Messages sent while the
-// agent works", its neighbours as the Sessions page shows them, for placement only. "Before the cache
-// expires" is not offered until it is built (slice 5).
+// agent works", its neighbours as the Sessions page shows them, for placement only.
 import { useState, type ReactNode } from 'react'
 import { Switch } from '@/components/ui/switch'
 import { modKeyLabel } from '@/lib/platform-keys'
@@ -64,8 +63,11 @@ function Sessions({ mode }: { mode: Mode }) {
   )
 }
 
-/** The default, When you return. */
-export const compactIdleSessions = defineFixture({ width: 960, render: () => <Sessions mode="onReturn" /> })
+/** The default, While you're away. */
+export const compactIdleSessions = defineFixture({ width: 960, render: () => <Sessions mode="beforeCacheExpires" /> })
+
+/** When you return: only before the next message to a stale session. */
+export const compactIdleSessionsOnReturn = defineFixture({ width: 960, render: () => <Sessions mode="onReturn" /> })
 
 /** Never: only the user's own /compact compacts. */
 export const compactIdleSessionsNever = defineFixture({ width: 960, render: () => <Sessions mode="off" /> })

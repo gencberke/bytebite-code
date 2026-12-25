@@ -73,24 +73,23 @@ test('a compaction Item shows its notice in every state', async () => {
         )
       )
     const state = () => container.querySelector('[data-slot="compaction-notice"]')?.getAttribute('data-state')
-    const mark = () => !!container.querySelector('[data-slot="pending-icon"]')
 
     await show(notice({ trigger: 'onReturn', state: 'running' }))
     assert.equal(state(), 'running')
-    assert.match(container.textContent!, /Compacting context…/)
-    const automaticMark = mark()
-    // A manual compaction's Turn line already says it works, so its line has no mark.
+    assert.match(container.textContent!, /^Compacting context before sending · \d/, 'it says why the message waits')
+    await show(notice({ trigger: 'beforeCacheExpires', state: 'running' }))
+    assert.match(container.textContent!, /^Compacting context · \d/)
+    // A manual compaction's Turn line already shows the time, so its divider has none.
     await show(notice({ trigger: 'manual', state: 'running' }))
     assert.equal(state(), 'running')
-    assert.equal(mark(), false)
-    assert.equal(automaticMark, true, 'an automatic one has no Turn line and keeps its mark')
+    assert.equal(container.textContent, 'Compacting context')
 
-    await show(
-      notice({ trigger: 'manual', state: 'completed', tokensBefore: 29516, tokensAfter: 9196 })
-    )
+    await show(notice({ trigger: 'manual', state: 'completed', tokensBefore: 29516, tokensAfter: 9196 }))
     assert.match(container.textContent!, /Context compacted · 29,516 → 9,196 tokens/)
     await show(notice({ trigger: 'onReturn', state: 'completed', tokensBefore: 245031 }))
     assert.equal(container.textContent, 'Context compacted before sending', 'tokens show only when both are known')
+    await show(notice({ trigger: 'beforeCacheExpires', state: 'completed' }))
+    assert.equal(container.textContent, 'Context compacted while you were away')
     // A restart stops a running compaction with its Turn.
     await show(notice({ trigger: 'manual', state: 'stopped' }))
     assert.equal(container.textContent, 'Context compaction stopped')
@@ -152,9 +151,8 @@ test('an automatic compaction leaves the Session row as the Turn before it left 
   assert.equal(sessionRow(session({ latestTurnStatus: 'working', latestTurnCompaction: 'manual' })).state, 'working')
 })
 
-// GEN-73: Settings → General's "Compact idle sessions" saves the chosen mode. "Before the cache
-// expires" is not built (slice 5), so it is not offered, and a saved one shows as what it does.
-test('Compact idle sessions offers what is built and shows a saved mode as it behaves', async () => {
+// GEN-73: Settings → General's "Compact idle sessions" saves the chosen mode.
+test('Compact idle sessions offers every mode and shows the saved one', async () => {
   await withDom(async (React, root, container) => {
     const { ApplicationSettings } = await import('../src/components/settings/application-settings')
     const { applicationSettingsView } = await import('../src/screens/settings-mapping')
@@ -176,20 +174,19 @@ test('Compact idle sessions offers what is built and shows a saved mode as it be
           />
         )
       )
-    await render('onReturn')
+    await render('beforeCacheExpires')
     const select = () => container.querySelector<HTMLSelectElement>('select[aria-label="Compact idle sessions"]')!
-    assert.equal(select().value, 'onReturn')
+    assert.equal(select().value, 'beforeCacheExpires')
     assert.deepEqual(
       [...select().options].map((option) => option.textContent),
-      ['When you return', 'Never']
+      ["While you're away", 'When you return', 'Never']
     )
-    assert.match(container.textContent!, /OpenCode sessions are not compacted\./)
     await React.act(async () => {
       select().value = 'off'
       select().dispatchEvent(new window.Event('change', { bubbles: true }))
     })
     assert.deepEqual(chosen, ['off'])
-    await render('beforeCacheExpires')
-    assert.equal(select().value, 'onReturn', 'a saved Before the cache expires compacts when you return')
+    await render('onReturn')
+    assert.equal(select().value, 'onReturn')
   })
 })

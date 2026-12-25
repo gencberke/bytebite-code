@@ -1,11 +1,12 @@
 // A compaction in the conversation (GEN-73, docs/specs/idle-compaction.md, "What is visible"):
-// variant A, the one the owner chose.
-import { useState } from 'react'
+// one quiet divider in every state but failed.
+import { useState, type ReactNode } from 'react'
 import { ChevronDownUpIcon } from '@/components/ui/icons'
-import { PendingIcon } from '@/components/ui/pending-icon'
-import { PlainNotice, TonedNotice } from './notice-row'
+import { usePresentationTime } from '@/lib/presentation-clock'
+import { TonedNotice } from './notice-row'
 import type { CompactionNoticeView } from './compaction-notice-view'
 import { compactionFailedTitle, compactionLine } from './compaction-notice-wording'
+import { turnDurationLabel } from './turn-wording'
 
 /** Failed takes the toned notice with the provider's reason and its output behind Details. */
 function FailedNotice({ view }: { view: CompactionNoticeView }) {
@@ -16,48 +17,58 @@ function FailedNotice({ view }: { view: CompactionNoticeView }) {
   )
 }
 
+/** Where the provider's context was replaced: the conversation goes on below the line. */
+function CompactionDivider({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex min-h-control-sm items-center gap-2 px-1 text-xs text-chat-foreground-faint">
+      <span className="h-px min-w-4 flex-1 bg-border" />
+      <ChevronDownUpIcon className="size-3.5 shrink-0" />
+      <span className="min-w-0 text-center tabular-nums">{children}</span>
+      <span className="h-px min-w-4 flex-1 bg-border" />
+    </div>
+  )
+}
+
+/** How long a running compaction has taken; hidden from the status region, which would read every second. */
+function Elapsed({ since }: { since: number }) {
+  const now = usePresentationTime('tick', true)
+  return <span aria-hidden="true"> · {turnDurationLabel(Math.max(0, Math.floor((now - since) / 1000)))}</span>
+}
+
 type NoticeProps = {
   view: CompactionNoticeView
   /**
-   * A running manual compaction already shows "Working for …" on its Turn line, its one working
-   * sign, so the line drops its wait mark; an automatic one has no Turn line and keeps it.
+   * A running manual compaction already shows "Working for …" on its Turn line, so the divider
+   * drops its own time; an automatic one has no Turn line and keeps it.
    */
   turnLineShown?: boolean
 }
 
-/** The wait mark while running and nothing once settled; the real "Context compacted" line has no icon. */
-function noticeIcon(view: CompactionNoticeView, turnLineShown: boolean) {
-  return view.state === 'running' && !turnLineShown ? <PendingIcon /> : undefined
-}
-
 /**
- * One faint line in every state but failed, the wait mark while running unless the Turn line
- * already says so. Stop stays where every running Turn has it, in the
- * composer's send slot. A line that was running when it appeared stays a status region, so its
- * settling is announced; a settled line of the history read back is not one, so reading history
- * announces nothing.
+ * Stop stays where every running Turn has it, in the composer's send slot. A divider that was
+ * running when it appeared stays a status region, so its settling is announced; a settled one of
+ * the history read back is not one, so reading history announces nothing.
  */
 export function CompactionNotice({ view, turnLineShown = false }: NoticeProps) {
   const [live] = useState(view.state === 'running')
   if (view.state === 'failed') return <FailedNotice view={view} />
   return (
     <div data-slot="compaction-notice" data-state={view.state} role={live ? 'status' : undefined}>
-      <PlainNotice icon={noticeIcon(view, turnLineShown)}>{compactionLine(view)}</PlainNotice>
+      <CompactionDivider>
+        {compactionLine(view)}
+        {view.state === 'running' && !turnLineShown && view.startedAtMs !== undefined ? (
+          <Elapsed since={view.startedAtMs} />
+        ) : null}
+      </CompactionDivider>
     </div>
   )
 }
 
-/** A boundary in the provider's work, distinct from a standalone compaction Turn. */
+/** The provider's own compaction inside a working Turn. */
 export function InlineCompaction() {
   return (
-    <div
-      data-slot="inline-compaction"
-      className="flex min-h-control-sm items-center gap-2 px-1 text-xs text-chat-foreground-faint"
-    >
-      <span className="h-px flex-1 bg-border" />
-      <ChevronDownUpIcon className="size-3.5 shrink-0" />
-      Context compacted
-      <span className="h-px flex-1 bg-border" />
+    <div data-slot="inline-compaction">
+      <CompactionDivider>Context compacted</CompactionDivider>
     </div>
   )
 }

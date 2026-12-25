@@ -183,11 +183,10 @@ or enforce that restriction on arbitrary values.
 
 - `general.idleCompaction` ([GEN-73](https://linear.app/gencberke/issue/GEN-73)):
   when the app compacts an idle Session over 200,000 tokens
-  ([compaction](idle-compaction.md)): `"onReturn"` (When you return),
-  `"beforeCacheExpires"` (Before the cache expires) or `"off"` (Never). A
-  missing or unrecognized value reads as `"onReturn"`, the default. The engine
-  reads it at each Send; until Before the cache expires is built it behaves as
-  When you return. Settings → Sessions autosaves it as "Compact idle sessions"
+  ([compaction](idle-compaction.md)): `"beforeCacheExpires"` (While you're
+  away), `"onReturn"` (When you return) or `"off"` (Never). A missing or
+  unrecognized value reads as `"beforeCacheExpires"`, the default. The engine
+  reads it at each Send and as a Turn completes. Settings → Sessions autosaves it as "Compact idle sessions"
   like the other session settings. No secrets.
 
 - `general.keepRunning` ([GEN-76](https://linear.app/gencberke/issue/GEN-76)):

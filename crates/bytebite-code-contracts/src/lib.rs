@@ -1487,6 +1487,13 @@ pub enum Command {
         session_id: String,
         turn_id: String,
     },
+    /// GEN-73: the app compacts an idle Session before its prompt cache
+    /// expires. Only the Session's own wake starts it; any other is refused.
+    CompactIdleSession {
+        command_id: String,
+        session_id: String,
+        turn_id: String,
+    },
     /// GEN-72: Resume at reset when enabled, Cancel otherwise.
     SetLimitAutoResume {
         command_id: String,
@@ -1591,6 +1598,7 @@ impl Command {
             | Self::ContinueInterruptedTurn { command_id, .. }
             | Self::CancelRestartContinuation { command_id, .. }
             | Self::ResumeLimitedTurn { command_id, .. }
+            | Self::CompactIdleSession { command_id, .. }
             | Self::SetLimitAutoResume { command_id, .. }
             | Self::SubmitAttachedMessage { command_id, .. }
             | Self::CreateFork { command_id, .. }
@@ -1620,6 +1628,7 @@ impl Command {
             | Self::ContinueInterruptedTurn { session_id, .. }
             | Self::CancelRestartContinuation { session_id, .. }
             | Self::ResumeLimitedTurn { session_id, .. }
+            | Self::CompactIdleSession { session_id, .. }
             | Self::SetLimitAutoResume { session_id, .. }
             | Self::StopBackgroundTask { session_id, .. }
             | Self::StopAllBackgroundTasks { session_id, .. }

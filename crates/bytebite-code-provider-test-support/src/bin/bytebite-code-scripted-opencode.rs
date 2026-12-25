@@ -36,7 +36,9 @@
 //! which starts a child of its own between Turns; both work until the
 //! process ends; a reopened conversation answers like `text`),
 //! `subagent-failed` (a launch that fails and a child that fails),
-//! `large-listings` (models over 64 KiB), `large-version` (a version over
+//! `compact` and `compact-failed` (a compaction marked as OpenCode 2.6.7's
+//! source does, completed or failed), `compact-unmarked` (its end is never
+//! marked), `large-listings` (models over 64 KiB), `large-version` (a version over
 //! 64 KiB), `exit-without-result`, `malformed` or `prompt-error`. In `steer`
 //! a command runs until a `_session/steering` arrives: text starting
 //! `refuse` is answered `promptRequired`, text starting `ignore` is never
@@ -852,6 +854,22 @@ impl Peer {
                               "cost":{"amount":0,"currency":"USD"}}),
                 );
                 notify(text("agent_message_chunk", "Done."));
+                self.end(id, "end_turn");
+            }
+            "compact" | "compact-failed" | "compact-unmarked" => {
+                let marker = |mut marker: Value| {
+                    marker["messageId"] = json!("msg_compaction");
+                    marker["reason"] = json!("manual");
+                    notify(json!({"sessionUpdate":"session_info_update",
+                                  "_meta":{"opencode/compaction":marker}}));
+                };
+                marker(json!({"status":"started"}));
+                match self.scenario.as_str() {
+                    "compact" => marker(json!({"status":"completed"})),
+                    "compact-failed" => marker(json!({"status":"failed",
+                        "error":{"type":"provider","message":"The model is overloaded."}})),
+                    _ => {}
+                }
                 self.end(id, "end_turn");
             }
             "approval" => self.approval(id),

@@ -413,6 +413,7 @@ impl ProviderRuntime for Connection {
                 context: Some(bytebite_code_contracts::TurnContextUsage {
                     used_tokens: 245_000,
                     max_tokens: Some(1_000_000),
+                    prompt_cache_minutes: None,
                 }),
             });
         }

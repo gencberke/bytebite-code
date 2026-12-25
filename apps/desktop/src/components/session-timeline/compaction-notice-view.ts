@@ -6,6 +6,8 @@ export type CompactionNoticeView = {
   state: 'running' | 'completed' | 'stopped' | 'failed'
   /** `manual`: the user's `/compact`; the others are the app's automatic triggers. */
   trigger: 'manual' | 'onReturn' | 'beforeCacheExpires'
+  /** When it started, for the time a running one shows. */
+  startedAtMs?: number
   /** The context before and after, formatted ("29,516"), when the provider reported them. */
   tokens?: { before: string; after: string }
   /** The provider's failure reason, and its raw output for Details. */

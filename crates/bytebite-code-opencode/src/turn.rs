@@ -99,7 +99,7 @@ pub(crate) async fn run_turn(
         }
     };
     attached.children.turn_started();
-    if !attached.steers {
+    if !attached.steers || request.compaction {
         let _ = events.send(ProviderEvent::SteeringUnavailable);
     }
     let _ = events.send(ProviderEvent::ModelResolved {
@@ -128,8 +128,9 @@ pub(crate) async fn run_turn(
         question_tools: HashSet::new(),
         last_tasks: None,
         produced: false,
+        compaction: request.compaction.then_some(Compaction::Unconfirmed),
         stopping: false,
-        steers: attached.steers,
+        steers: attached.steers && !request.compaction,
         steering_ready: false,
         pending_steer: None,
     };
@@ -165,10 +166,20 @@ pub(crate) fn stop_children(
     TurnEnd::closing(Outcome::Interrupted)
 }
 
+const COMPACTION_FAILED: &str = "OpenCode did not compact the conversation.";
+
 /// An answered request waiting for the agent to act on its call or settle.
 struct Submitted {
     tool_call_id: Option<String>,
     child: Option<String>,
+}
+
+/// What OpenCode reported of a compaction Turn's compaction (GEN-73).
+#[derive(Clone)]
+enum Compaction {
+    Unconfirmed,
+    Completed,
+    Failed(String),
 }
 
 /// The state of one running prompt.
@@ -202,6 +213,8 @@ struct Turn<'a> {
     last_tasks: Option<TurnTasks>,
     /// Whether the agent replied or worked at all.
     produced: bool,
+    /// Present on a compaction Turn.
+    compaction: Option<Compaction>,
     /// Whether Stop was sent. OpenCode still reports the calls it ends after
     /// the cancel, before its result (observed).
     stopping: bool,
@@ -649,6 +662,7 @@ impl Turn<'_> {
                     context: Some(TurnContextUsage {
                         used_tokens: tokens(used),
                         max_tokens: Some(tokens(size)),
+                        prompt_cache_minutes: None,
                     }),
                 });
             }
@@ -656,9 +670,50 @@ impl Turn<'_> {
             SessionUpdate::AvailableCommands(_) => {
                 crate::command_catalog::report(params, self.session, self.events);
             }
-            SessionUpdate::Other(_) => {}
+            SessionUpdate::Other(_) => self.compaction_marker(&params["update"]),
         }
         Ok(())
+    }
+
+    /// OpenCode marks each compaction on `session_info_update` for a client
+    /// without ACP's own compaction updates (read from 2.4.2 to 2.6.7).
+    fn compaction_marker(&mut self, update: &Value) {
+        let Some(compaction) = &mut self.compaction else {
+            return;
+        };
+        let marker = &update["_meta"]["opencode/compaction"];
+        match marker["status"].as_str() {
+            Some("completed") => *compaction = Compaction::Completed,
+            Some("failed") => {
+                let reason = marker["error"]["message"].as_str().map_or("", str::trim);
+                *compaction = Compaction::Failed(match reason {
+                    "" => COMPACTION_FAILED.into(),
+                    reason => reason.into(),
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// A compaction Turn's end, from what OpenCode marked.
+    fn compaction_end(&self, compaction: Compaction, reason: &str) -> TurnEnd {
+        let message = match compaction {
+            Compaction::Completed => {
+                let _ = self.events.send(ProviderEvent::Compacted {
+                    tokens_before: None,
+                    tokens_after: None,
+                });
+                return Outcome::Completed.into();
+            }
+            Compaction::Failed(message) => message,
+            Compaction::Unconfirmed => COMPACTION_FAILED.into(),
+        };
+        Outcome::Failed {
+            message,
+            detail: Some(format!("stopReason: {reason}")),
+            limit: None,
+        }
+        .into()
     }
 
     /// The conversation's own work shows the prompt running, so OpenCode
@@ -913,6 +968,9 @@ impl Turn<'_> {
             });
         }
         self.streams.finish(self.events);
+        if let Some(compaction) = self.compaction.clone() {
+            return Ok(self.compaction_end(compaction, reason));
+        }
         let notice = match reason {
             "end_turn" if self.produced => None,
             "end_turn" => Some("OpenCode completed without a reply.".to_owned()),

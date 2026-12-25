@@ -308,7 +308,8 @@ impl State {
             | Command::SteerQueuedMessage { .. }
             | Command::ResumeQueue { .. }
             | Command::ContinueInterruptedTurn { .. }
-            | Command::ResumeLimitedTurn { .. } => Some(ARCHIVED_SEND.into()),
+            | Command::ResumeLimitedTurn { .. }
+            | Command::CompactIdleSession { .. } => Some(ARCHIVED_SEND.into()),
             _ => Some(ARCHIVED_CHANGE.into()),
         }
     }

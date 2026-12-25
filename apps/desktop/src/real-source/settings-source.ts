@@ -36,7 +36,7 @@ const keys = [
   'editor',
   'general.defaultRuntimeMode',
   'general.followUpBehavior',
-  // Read by the engine at each Send (`IDLE_COMPACTION_SETTING_KEY`).
+  // Read by the engine as it arms its idle wakes and at each Send (`IDLE_COMPACTION_SETTING_KEY`).
   'general.idleCompaction',
   'general.fileLinkTarget'
 ] as const
@@ -57,7 +57,7 @@ const defaults: Values = {
   editor: 'system',
   defaultPermission: null,
   followUpBehavior: 'queue',
-  idleCompaction: 'onReturn',
+  idleCompaction: 'beforeCacheExpires',
   fileLinkTarget: 'side-panel',
   detail: { reasoning: 'folded', toolCalls: 'folded', commandOutput: 'folded' }
 }
@@ -95,9 +95,9 @@ const permissionFromSetting = (value: unknown): PermissionLevel | null =>
 /** Steer only when saved as such; anything else, or no value, queues as before the setting existed. */
 const followUpFromSetting = (value: unknown): FollowUpBehavior => (value === 'steer' ? 'steer' : 'queue')
 
-/** As the engine reads it: anything unknown, or no value, is When you return. */
+/** As the engine reads it: anything unknown, or no value, is While you're away. */
 const idleCompactionFromSetting = (value: unknown): IdleCompaction =>
-  value === 'beforeCacheExpires' || value === 'off' ? value : 'onReturn'
+  value === 'onReturn' || value === 'off' ? value : 'beforeCacheExpires'
 
 function withSetting(values: SettingsState['draft'], key: Key, value: unknown): SettingsState['draft'] {
   switch (key) {
@@ -176,7 +176,7 @@ function settingValue(key: Key, values: SettingsState['draft']) {
     case 'general.followUpBehavior':
       return values.followUpBehavior ?? 'queue'
     case 'general.idleCompaction':
-      return values.idleCompaction ?? 'onReturn'
+      return values.idleCompaction ?? 'beforeCacheExpires'
     case 'general.fileLinkTarget':
       return values.fileLinkTarget ?? 'side-panel'
   }
@@ -297,7 +297,7 @@ export class RealSettings implements SettingsSource {
       defaultPermission:
         patch.defaultPermission === undefined ? (previous.defaultPermission ?? null) : patch.defaultPermission,
       followUpBehavior: patch.followUpBehavior ?? previous.followUpBehavior ?? 'queue',
-      idleCompaction: patch.idleCompaction ?? previous.idleCompaction ?? 'onReturn',
+      idleCompaction: patch.idleCompaction ?? previous.idleCompaction ?? 'beforeCacheExpires',
       fileLinkTarget: patch.fileLinkTarget ?? previous.fileLinkTarget ?? 'side-panel',
       detail: { ...previous.detail, ...patch.detail }
     }

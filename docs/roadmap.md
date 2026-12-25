@@ -140,7 +140,7 @@ to the highest remaining risk within the owner's goal.
   The owner accepts the visible changes and decides whether to enter M3
   with any remaining limitations.
 - **Keep separate.** Fork, a delegated child's own worktree, sender
-  presentation and pre-expiry compaction were outside the
+  presentation and pre-expiry compaction (built 2026-12-25) were outside the
   [December 9 release](archive/m2-delivery-2026-12-09.md). Review their
   priority separately. Testing existing message delivery and compaction
   remains in scope. New M3 capabilities and unselected redesigns stay out
@@ -211,8 +211,7 @@ Code and Antigravity, and the owner chose the interface
 ([D-72](decisions.md#d-72-agents-reach-the-app-through-one-local-endpoint-for-every-provider)).
 The Activity view, Session archive and window close preceded this order.
 The [December 9 release](archive/m2-delivery-2026-12-09.md) delivered M2
-with gaps. Fork was deferred on December 8 by the owner. Pre-expiry
-compaction depends on evidence of Claude cache lifetime. The
+with gaps. Fork was deferred on December 8 by the owner. The
 [spec index](specs/README.md) distinguishes draft choices from accepted
 behavior. Use [status](status.md) for the installed baseline.
 

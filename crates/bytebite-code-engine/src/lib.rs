@@ -69,6 +69,7 @@ mod session_preview;
 mod session_search;
 mod session_state;
 mod session_title;
+mod session_wake;
 mod session_worktrees;
 mod shared_runtime;
 mod steering;
@@ -603,6 +604,8 @@ impl Inner {
 }
 #[derive(Clone)]
 struct Admission {
+    /// The Session this work is for, once it exists.
+    session_id: Option<String>,
     cancel: watch::Sender<bool>,
     finished: watch::Receiver<bool>,
     queued: Option<(String, String)>,
@@ -1747,8 +1750,9 @@ impl Engine {
                 _ => None,
             })
             .collect();
-        // A committed Session change may arm or clear a usage-limit wake (GEN-72).
-        let limit_sessions: Vec<String> = changes
+        // A committed Session change may arm or clear its usage-limit wake
+        // (GEN-72) or its compaction wake (GEN-73).
+        let wake_sessions: Vec<String> = changes
             .iter()
             .filter_map(|change| match change {
                 EntityUpdate::SessionChanged { session } => Some(session.id.clone()),
@@ -1890,7 +1894,8 @@ impl Engine {
                     for (session_id, was_waiting) in queue_waiting_before {
                         self.publish_queue_waiting_change(state, session_id, was_waiting);
                     }
-                    self.sync_limit_wakes(state, limit_sessions.iter().map(String::as_str));
+                    self.sync_limit_wakes(state, wake_sessions.iter().map(String::as_str));
+                    self.sync_compaction_wakes(state, wake_sessions.iter().map(String::as_str));
                     return true;
                 }
                 Err(history_store::CommitError::Write(error)) => {
@@ -1944,7 +1949,8 @@ impl Engine {
         for (session_id, was_waiting) in queue_waiting_before {
             self.publish_queue_waiting_change(state, session_id, was_waiting);
         }
-        self.sync_limit_wakes(state, limit_sessions.iter().map(String::as_str));
+        self.sync_limit_wakes(state, wake_sessions.iter().map(String::as_str));
+        self.sync_compaction_wakes(state, wake_sessions.iter().map(String::as_str));
         true
     }
     fn begin_admission(
@@ -2050,6 +2056,7 @@ impl Engine {
         state.admissions.insert(
             id.clone(),
             Admission {
+                session_id: session_id.map(str::to_owned),
                 cancel,
                 finished: completion,
                 queued,
@@ -2311,6 +2318,7 @@ impl Engine {
             Command::SendMessage { session_id, .. }
             | Command::ContinueInterruptedTurn { session_id, .. }
             | Command::ResumeLimitedTurn { session_id, .. }
+            | Command::CompactIdleSession { session_id, .. }
             | Command::SetLimitAutoResume { session_id, .. }
             | Command::QueueMessage { session_id, .. }
             | Command::ResumeQueue { session_id, .. }
@@ -2337,6 +2345,7 @@ impl Engine {
         // A request to archive once the tasks end that this command dropped.
         let mut archive_wait_cancelled = false;
         let was_auto_continue = state.auto_continue();
+        let was_idle_compaction = state.idle_compaction();
         let were_update_checks_enabled = state.update_checks_enabled();
         let prepared_attachments = if state.closing {
             Err("Application is shutting down".into())
@@ -2895,6 +2904,20 @@ impl Engine {
                         &mut changes,
                         (&session_id, &turn_id),
                         restart_ticket.as_deref(),
+                    );
+                }
+                Command::CompactIdleSession {
+                    session_id,
+                    turn_id,
+                    ..
+                } => {
+                    effect = self.compact_idle_session(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        (&session_id, &turn_id),
+                        restart_ticket.as_deref(),
+                        prepared.is_some(),
                     );
                 }
                 Command::SetLimitAutoResume {
@@ -3578,6 +3601,7 @@ impl Engine {
                 Command::SendMessage { .. } => AdmissionPath::FollowUp,
                 Command::ContinueInterruptedTurn { .. } => AdmissionPath::RestartContinuation,
                 Command::ResumeLimitedTurn { .. } => AdmissionPath::LimitContinuation,
+                Command::CompactIdleSession { .. } => AdmissionPath::IdleCompaction,
                 _ => AdmissionPath::FirstMessage,
             };
             let obstacle = (path != AdmissionPath::FirstMessage
@@ -3678,7 +3702,8 @@ impl Engine {
                 receipt.session_id = match operation.as_ref() {
                     Command::SendMessage { session_id, .. }
                     | Command::ContinueInterruptedTurn { session_id, .. }
-                    | Command::ResumeLimitedTurn { session_id, .. } => Some(session_id.clone()),
+                    | Command::ResumeLimitedTurn { session_id, .. }
+                    | Command::CompactIdleSession { session_id, .. } => Some(session_id.clone()),
                     _ => None,
                 };
                 receipt.error = Some(error);
@@ -3774,6 +3799,9 @@ impl Engine {
                 state.search.opened(id);
             }
             state.selected_session = selected;
+        }
+        if state.idle_compaction() != was_idle_compaction {
+            self.sync_all_compaction_wakes(&mut state);
         }
         if state.auto_continue() != was_auto_continue {
             self.restart_setting_changed(&mut state);

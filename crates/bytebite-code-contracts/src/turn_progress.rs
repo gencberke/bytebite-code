@@ -114,6 +114,11 @@ impl TurnUsage {
 pub struct TurnContextUsage {
     pub used_tokens: u32,
     pub max_tokens: Option<u32>,
+    /// How long the provider keeps this context in its prompt cache after the
+    /// Turn's last request, when it reports that (Claude Code).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub prompt_cache_minutes: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]

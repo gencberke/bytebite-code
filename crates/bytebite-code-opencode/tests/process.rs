@@ -27,9 +27,11 @@ type Events = mpsc::UnboundedReceiver<ProviderEvent>;
 type Task = tokio::task::JoinHandle<Result<(), String>>;
 
 #[test]
-fn compact_is_reserved_without_enabling_automatic_compaction() {
+fn only_a_bare_compact_is_a_compaction_and_every_compact_is_the_users() {
     let provider = OpenCodeProvider::new(PathBuf::from("unused"));
-    assert!(!provider.is_compaction("/compact", true));
+    assert!(provider.is_compaction(" /compact ", true));
+    assert!(!provider.is_compaction("/compact", false));
+    assert!(!provider.is_compaction("/compact focus on errors", true));
     for text in ["/compact", " /compact ", "/compact focus on errors"] {
         assert!(provider.is_user_compaction_command(text, true));
     }
@@ -457,6 +459,46 @@ async fn lines_split_across_writes_and_sharing_a_write_read_whole() {
     assert_eq!(result, Ok(()));
     assert!(matches!(outcome(&events), Some(Outcome::Completed)));
     assert_eq!(replies(&events), ["Hello, world."]);
+}
+
+/// GEN-73: OpenCode's own marker settles a compaction, never the prompt's
+/// end alone.
+#[tokio::test]
+async fn a_compaction_ends_as_opencode_marks_it() {
+    for (scenario, failure) in [
+        ("compact", None),
+        ("compact-failed", Some("The model is overloaded.")),
+        (
+            "compact-unmarked",
+            Some("OpenCode did not compact the conversation."),
+        ),
+    ] {
+        let fixture = Fixture::new(scenario);
+        let (launch, mut request) = fixture.turn_input(None, None, None);
+        request.text = "/compact".into();
+        request.compaction = true;
+        let (_controls, control_receiver) = mpsc::unbounded_channel();
+        let (sender, events) = mpsc::unbounded_channel();
+        let provider = fixture.provider.clone();
+        let task = tokio::spawn(async move {
+            run_single_turn(provider.as_ref(), launch, request, control_receiver, sender)
+                .await
+                .1
+        });
+        let (events, result) = finish(events, task).await;
+        assert_eq!(result, Ok(()), "{scenario}");
+        let compacted = events
+            .iter()
+            .any(|event| matches!(event, ProviderEvent::Compacted { .. }));
+        assert_eq!(compacted, failure.is_none(), "{scenario}");
+        let failed = events.iter().find_map(|event| match event {
+            ProviderEvent::Terminal {
+                outcome: Outcome::Failed { message, .. },
+            } => Some(message.as_str()),
+            _ => None,
+        });
+        assert_eq!(failed, failure, "{scenario}");
+    }
 }
 
 #[tokio::test]

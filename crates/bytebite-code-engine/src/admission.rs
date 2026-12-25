@@ -19,6 +19,9 @@ pub(super) enum AdmissionPath {
     /// Continuing a Turn stopped by a usage limit (GEN-72); refused like a
     /// restart continuation.
     LimitContinuation,
+    /// The app's own compaction of an idle Session (GEN-73); a refusal skips
+    /// this idle spell.
+    IdleCompaction,
     /// An agent's `start_session` (GEN-300), or the Turn an agent's
     /// `send_message` starts (GEN-301): refused like a first message, but
     /// with explicit settings, so the user's draft never fences it.

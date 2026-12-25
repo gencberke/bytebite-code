@@ -86,7 +86,7 @@ export const HistoryMessage = memo(function HistoryMessage({
     return (
       <div data-item-id={item.id}>
         <CompactionNotice
-          view={compactionNoticeView(item.compaction)}
+          view={compactionNoticeView(item.compaction, item.createdAtMs)}
           turnLineShown={item.compaction.trigger === 'manual'}
         />
       </div>

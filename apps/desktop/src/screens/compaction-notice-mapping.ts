@@ -4,11 +4,12 @@ import type { CompactionNoticeView } from '@/components/session-timeline/compact
 const count = new Intl.NumberFormat('en-US')
 
 /** A compaction Item as its notice shows it; tokens only when the provider reported both. */
-export function compactionNoticeView(compaction: Compaction): CompactionNoticeView {
+export function compactionNoticeView(compaction: Compaction, startedAtMs: number): CompactionNoticeView {
   const { tokensBefore, tokensAfter } = compaction
   return {
     state: compaction.state,
     trigger: compaction.trigger,
+    ...(compaction.state === 'running' ? { startedAtMs } : {}),
     ...(tokensBefore != null && tokensAfter != null
       ? { tokens: { before: count.format(tokensBefore), after: count.format(tokensAfter) } }
       : {}),

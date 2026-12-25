@@ -1615,7 +1615,7 @@ Owner, 2026-12-06, while planning M2 with the agent. The
    uncommitted changes would be lost instead of refusing.
 4. **Keep awake starts Off.**
 5. **Idle compaction is tried on Codex, Claude Code and Antigravity**, not on
-   Claude Code alone.
+   Claude Code alone. ([D-97](#d-97-idle-sessions-compact-while-the-user-is-away) adds OpenCode.)
 6. **The slash menu offers the provider's own commands, not only Skills.** The
    list comes from the running provider so it stays current. The app adds no
    commands of its own for now, which moves R8 out of M2, and there is no Plan
@@ -1771,7 +1771,7 @@ narrower mode the Request stays the user's.
 
 ## D-78: No Compact or Keep choice on the composer
 
-Status: accepted
+Status: accepted; its notice variant and default trigger are superseded by [D-97](#d-97-idle-sessions-compact-while-the-user-is-away)
 
 Owner, 2026-12-08 ([GEN-73](https://linear.app/gencberke/issue/GEN-73)): the
 composer offers no Compact/Keep choice before a Send. T3 Code shows one beside
@@ -2099,3 +2099,20 @@ and the applicable independent checks. Only outstanding owner choices go
 to [review](workflows/tracking.md#issues-with-visible-ui). Beta can precede
 final acceptance. Stable review covers only the named candidate and listed
 decisions. Existing safety, independent review and test rules still apply.
+
+## D-97: Idle Sessions compact while the user is away
+
+Status: accepted
+
+Owner, 2026-12-25, [GEN-73](https://linear.app/gencberke/issue/GEN-73):
+compacting when the user returns still makes them wait, so an idle Session
+must compact while they are away, before its prompt cache expires. The
+compaction notice also needed a better look.
+
+The owner chose all four providers: Claude Code, Codex, Antigravity and
+OpenCode. The lead's choices: this is the default; the [moments](specs/idle-compaction.md#prompt-cache-lifetimes)
+follow each provider's reported or measured cache lifetime. When you return
+stays as a choice and as the fallback after a missed moment. The cost is one
+compaction for an idle Session over 200,000 tokens even if the user never
+returns to it. The notice takes the divider already used inside a Turn; its
+visual acceptance is separate.

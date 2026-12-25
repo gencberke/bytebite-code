@@ -156,18 +156,20 @@ export async function compactionStates(app, { shot, frame }) {
   app.result.observations = observed
   const { browser } = app
 
-  // Settings → Sessions: the row, its default and both offered choices, saved through the engine.
+  // Settings → Sessions: the row, its default and every choice, saved through the engine.
   const select = await generalSettings(app)
   observed.settingDefault = await select.getValue()
   observed.settingOptions = await browser.execute(() =>
     [...document.querySelector('select[aria-label="Compact idle sessions"]').options].map((option) => option.text)
   )
-  assert.equal(observed.settingDefault, 'onReturn', 'When you return by default')
-  assert.deepEqual(observed.settingOptions, ['When you return', 'Never'])
-  await shot(app, 'compaction-setting-return')
+  assert.equal(observed.settingDefault, 'beforeCacheExpires', "While you're away by default")
+  assert.deepEqual(observed.settingOptions, ["While you're away", 'When you return', 'Never'])
+  await shot(app, 'compaction-setting-away')
   await chooseSetting(app, 'off')
   await shot(app, 'compaction-setting-never')
   await chooseSetting(app, 'onReturn')
+  await shot(app, 'compaction-setting-return')
+  await chooseSetting(app, 'beforeCacheExpires')
   await browser.$('button[aria-label="Close settings"]').click()
 
   await app.setup()
@@ -185,7 +187,7 @@ export async function compactionStates(app, { shot, frame }) {
     'the menu put /compact in the box'
   )
   await browser.$('button[aria-label="Send"]').click()
-  observed.manualRunning = await noticeIn(app, 1, 'running', /^Compacting context…$/)
+  observed.manualRunning = await noticeIn(app, 1, 'running', /^Compacting context$/)
   await until(async () => (await lastTurnStatus(app)) === 'working', 'the manual compaction Turn works')
   await shot(app, 'compaction-manual-running')
   await app.gate('release-compaction')
@@ -202,7 +204,7 @@ export async function compactionStates(app, { shot, frame }) {
   observed.firstStale = await relaunchStale(app, id, frame)
   const first = 'What was the first word?'
   await submit(app, first)
-  observed.returnRunning = await noticeIn(app, 2, 'running', /^Compacting context…$/)
+  observed.returnRunning = await noticeIn(app, 2, 'running', /^Compacting context before sending · \d/)
   await queueTray(app).waitForDisplayed({ timeout: 15000 })
   observed.queueRow = await queueTray(app).getText()
   assert.match(observed.queueRow, new RegExp(first), 'the message waits in the queue tray')
@@ -226,16 +228,16 @@ export async function compactionStates(app, { shot, frame }) {
   await rm(join(app.control, 'release-compaction'))
 }
 
-const approved = ['Design (variant A)', 'Test app']
 const pending = ['Pending fixture', 'Test app']
 const compactionPairs = [
-  ['compaction-setting-return', 'sessionsGroup', 'settings/compaction-setting', 'compactIdleSessions', pending],
+  ['compaction-setting-away', 'sessionsGroup', 'settings/compaction-setting', 'compactIdleSessions', pending],
+  ['compaction-setting-return', 'sessionsGroup', 'settings/compaction-setting', 'compactIdleSessionsOnReturn', pending],
   ['compaction-setting-never', 'sessionsGroup', 'settings/compaction-setting', 'compactIdleSessionsNever', pending],
-  ['compaction-manual-running', 'timeline', 'session-timeline/compaction-notice', 'noticeA', approved, 'root'],
-  ['compaction-manual-completed', 'timeline', 'session-timeline/compaction-notice', 'noticeA', approved, 'root'],
-  ['compaction-return-running', 'timeline', 'session-timeline/compaction-notice', 'noticeA', approved, 'root'],
+  ['compaction-manual-running', 'timeline', 'session-timeline/compaction-notice', 'noticeA', pending, 'root'],
+  ['compaction-manual-completed', 'timeline', 'session-timeline/compaction-notice', 'noticeA', pending, 'root'],
+  ['compaction-return-running', 'timeline', 'session-timeline/compaction-notice', 'noticeA', pending, 'root'],
   ['compaction-return-running', 'attachmentQueue', 'composer/composer', 'workingQueueWithoutSteer', pending],
-  ['compaction-return-completed', 'timeline', 'session-timeline/compaction-notice', 'noticeA', approved, 'root']
+  ['compaction-return-completed', 'timeline', 'session-timeline/compaction-notice', 'noticeA', pending, 'root']
 ]
 export const compactionComparison = {
   fixtures: [...new Map(compactionPairs.map(([, , file, state]) => [`${file}:${state}`, [file, state]])).values()],

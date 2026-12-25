@@ -12,6 +12,8 @@ pub(super) enum FollowUp<'a> {
     UserMessage,
     /// An agent's message starting its own Turn.
     AgentMessage,
+    /// The app's compaction of an idle Session before its prompt cache expires.
+    IdleCompaction,
     /// The continuation of a limited Turn, which starts ahead of held messages.
     LimitContinuation {
         retry: Option<&'a bytebite_code_contracts::QueuedMessage>,
@@ -270,13 +272,17 @@ impl Engine {
         // provider prompt may include the result text, the opening must not.
         let retry = match kind {
             FollowUp::LimitContinuation { retry } => retry,
-            FollowUp::UserMessage | FollowUp::AgentMessage => None,
+            FollowUp::UserMessage | FollowUp::AgentMessage | FollowUp::IdleCompaction => None,
+        };
+        let compaction = match kind {
+            FollowUp::IdleCompaction => Some(CompactionTrigger::BeforeCacheExpires),
+            _ => compact_first.then_some(CompactionTrigger::OnReturn),
         };
         let started = self.start_turn(
             state,
             NewTurn {
                 child_request: retry.and_then(|entry| entry.child_request.clone()),
-                compaction: compact_first.then_some(CompactionTrigger::OnReturn),
+                compaction,
                 context_before: super::compaction::latest_context(session),
                 delegated_task_ids: retry.and_then(|entry| entry.delegated_task_ids.clone()),
                 background_task_id: None,
@@ -304,8 +310,9 @@ impl Engine {
                 sender_session_id: retry.and_then(|entry| entry.sender_session_id.clone()),
             },
         );
-        if let Some(entry) = waiting {
-            let (turn_id, effect) = self.compact_before_message(changes, session, started, entry);
+        if compaction.is_some() {
+            let (turn_id, effect) =
+                self.start_automatic_compaction(changes, session, started, waiting);
             receipt.accepted = true;
             receipt.session_id = Some(session_id);
             receipt.turn_id = Some(turn_id);

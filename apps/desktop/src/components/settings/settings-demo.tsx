@@ -37,7 +37,7 @@ export function SettingsDemo({
     sidebar: { sidebarView: 'projects' },
     keepRunning: true,
     autoResumeLimited: false,
-    idleCompaction: 'onReturn',
+    idleCompaction: 'beforeCacheExpires',
     defaultPermission: 'provider'
   })
   const [days, setDays] = useState<number | null>(null)

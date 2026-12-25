@@ -337,8 +337,11 @@ impl Provider for OpenCodeProvider {
         })
     }
 
-    // ACP accepts the slash command, but does not confirm that it compacted.
-    // Keep is_compaction false so idle compaction stays disabled.
+    /// Exactly `/compact`, OpenCode's own command (GEN-73).
+    fn is_compaction(&self, text: &str, only_text: bool) -> bool {
+        only_text && text.trim() == "/compact"
+    }
+
     fn is_user_compaction_command(&self, text: &str, _only_text: bool) -> bool {
         text.split_whitespace().next() == Some("/compact")
     }

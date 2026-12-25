@@ -633,6 +633,7 @@ impl Turn<'_> {
                     context: Some(TurnContextUsage {
                         used_tokens: tokens(used),
                         max_tokens: Some(tokens(size)),
+                        prompt_cache_minutes: None,
                     }),
                 });
             }

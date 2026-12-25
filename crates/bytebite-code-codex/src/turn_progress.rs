@@ -176,6 +176,7 @@ impl Usage {
             context: count(&value["last"]["totalTokens"]).map(|used_tokens| TurnContextUsage {
                 used_tokens,
                 max_tokens: count(&value["modelContextWindow"]).filter(|limit| *limit > 0),
+                prompt_cache_minutes: None,
             }),
         }
     }

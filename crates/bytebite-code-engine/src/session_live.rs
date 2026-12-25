@@ -15,7 +15,9 @@ pub(super) struct SessionLive {
     pub(super) title_job: Option<JoinHandle<()>>,
     pub(super) restart_offer: Option<Offer>,
     /// The automatic claim of this Session's limit arm (GEN-72).
-    pub(super) limit_wake: Option<super::limit_recovery::Wake>,
+    pub(super) limit_wake: Option<super::session_wake::Wake>,
+    /// The compaction due before this Session's prompt cache expires (GEN-73).
+    pub(super) compaction_wake: Option<super::session_wake::Wake>,
     /// The provider's own subagents this runtime reported, by the adapter's child reference.
     pub(super) subagents: HashMap<String, super::subagents::LiveChild>,
     /// Orders the index's changes to `subagents`, to forget the oldest settled children first.
@@ -49,6 +51,7 @@ impl SessionLive {
             && self.title_job.is_none()
             && self.restart_offer.is_none()
             && self.limit_wake.is_none()
+            && self.compaction_wake.is_none()
             && self.subagents.is_empty()
     }
 
@@ -67,6 +70,7 @@ impl SessionLive {
         }
         self.restart_offer = None;
         self.limit_wake = None;
+        self.compaction_wake = None;
         title_job
     }
 }

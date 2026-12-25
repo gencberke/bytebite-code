@@ -5,14 +5,13 @@
 //! summary after every committed change. A claim is one follow-up that is
 //! admitted only while the limited Turn is still the latest, so a wake, a
 //! click and a restart start at most one continuation.
-use super::{Effect, Engine, State, admission::Obstacle, continuation::FollowUp, now};
+use super::{
+    Effect, Engine, State, admission::Obstacle, continuation::FollowUp, now, session_wake::Wake,
+};
 use bytebite_code_contracts::{
     AUTO_RESUME_LIMITED_SETTING_KEY, Command, CommandReceipt, EntityUpdate, LimitContinuation,
     SessionLimit, TurnLimit, TurnStatus,
 };
-use std::sync::Arc;
-use std::time::Duration;
-use tokio::task::JoinHandle;
 
 /// The continuation's message, as T3 Code words it.
 pub(super) const PROMPT: &str = "Continue where you left off.";
@@ -22,23 +21,6 @@ pub(super) const HOLD_REASON: &str = "Usage limit reached";
 const NOT_DUE: &str = "Automatic resume is not due yet.";
 /// A reset further past than this is never newly armed.
 const MAX_OVERDUE_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
-/// The monotonic clock stops while the computer sleeps, so a wake reads the
-/// wall clock at least this often.
-const WAKE_POLL: Duration = Duration::from_secs(30);
-
-/// A pending automatic claim for one arm.
-pub(super) struct Wake {
-    ticket: String,
-    at: f64,
-    task: JoinHandle<()>,
-}
-
-impl Drop for Wake {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
-
 /// The reset to arm for a limited Turn, if any: later than the Turn's
 /// settlement, so a stale reset cannot loop, and not long past now.
 pub(super) fn armable(settled_at_ms: f64, resets_at_ms: Option<f64>, at_ms: f64) -> Option<f64> {
@@ -121,7 +103,7 @@ impl Engine {
             }
             match at {
                 Some(at) => {
-                    let wake = self.wake_at(session_id, at);
+                    let wake = self.limit_wake(session_id, at);
                     state.live_mut(session_id).limit_wake = Some(wake);
                 }
                 None => {
@@ -141,48 +123,30 @@ impl Engine {
         self.sync_limit_wakes(state, ids.iter().map(String::as_str));
     }
 
-    fn wake_at(&self, session_id: &str, at: f64) -> Wake {
-        let ticket = super::id();
-        let token = ticket.clone();
+    fn limit_wake(&self, session_id: &str, at: f64) -> Wake {
         let session = session_id.to_owned();
-        let engine = Arc::downgrade(&self.0);
-        let task = tokio::spawn(async move {
-            loop {
-                let left = at - now();
-                if left <= 0.0 {
-                    break;
-                }
-                tokio::time::sleep(WAKE_POLL.min(Duration::from_millis(left.ceil() as u64))).await;
+        self.wake_at(at, move |engine, ticket| {
+            let turn_id = engine.0.lock_state().ok().and_then(|state| {
+                state
+                    .sessions
+                    .get(&session)
+                    .and_then(|session| session.summary.limit.as_ref())
+                    .map(|limit| limit.turn_id.clone())
+            });
+            if let Some(turn_id) = turn_id {
+                // Admission and provider I/O happen on the ordinary dispatch path.
+                engine.dispatch_prepared(
+                    Command::ResumeLimitedTurn {
+                        command_id: ticket.clone(),
+                        session_id: session,
+                        turn_id,
+                    },
+                    None,
+                    None,
+                    Some(ticket),
+                );
             }
-            let _ = tokio::task::spawn_blocking(move || {
-                let Some(inner) = engine.upgrade() else {
-                    return;
-                };
-                let engine = Self(inner);
-                let turn_id = engine.0.lock_state().ok().and_then(|state| {
-                    state
-                        .sessions
-                        .get(&session)
-                        .and_then(|session| session.summary.limit.as_ref())
-                        .map(|limit| limit.turn_id.clone())
-                });
-                if let Some(turn_id) = turn_id {
-                    // Admission and provider I/O happen on the ordinary dispatch path.
-                    engine.dispatch_prepared(
-                        Command::ResumeLimitedTurn {
-                            command_id: token.clone(),
-                            session_id: session,
-                            turn_id,
-                        },
-                        None,
-                        None,
-                        Some(token),
-                    );
-                }
-            })
-            .await;
-        });
-        Wake { ticket, at, task }
+        })
     }
 
     /// Resume at reset, or Cancel.

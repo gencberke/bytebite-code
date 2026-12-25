@@ -462,7 +462,12 @@ export type TurnUsageScope = "mainAgent";
 
 export type TurnUsage = { counts: TokenCounts, source: TurnUsageSource, coverage: TurnUsageCoverage, scope: TurnUsageScope, };
 
-export type TurnContextUsage = { usedTokens: number, maxTokens: number | null, };
+export type TurnContextUsage = { usedTokens: number, maxTokens: number | null,
+/**
+ * How long the provider keeps this context in its prompt cache after the
+ * Turn's last request, when it reports that (Claude Code).
+ */
+promptCacheMinutes?: number, };
 
 export type TurnProgress = { tasks: TurnTasks | null, usage: TurnUsage | null, context: TurnContextUsage | null, };
 
@@ -488,7 +493,7 @@ failure?: string,
  */
 failureDetail?: string, };
 
-export type IdleCompaction = "onReturn" | "beforeCacheExpires" | "off";
+export type IdleCompaction = "beforeCacheExpires" | "onReturn" | "off";
 
 export type TurnChangesKind = "added" | "deleted" | "edited";
 
@@ -620,7 +625,7 @@ stoppingTurnId?: string, commandId: string, sessionId: string, text: string, mod
 /**
  * The message's Skills after the edit; none keeps them.
  */
-skills?: Array<SkillSelection>, } | { "kind": "pauseQueue", commandId: string, sessionId: string, } | { "kind": "resumeQueue", commandId: string, sessionId: string, } | { "kind": "continueInterruptedTurn", commandId: string, sessionId: string, turnId: string, } | { "kind": "cancelRestartContinuation", commandId: string, sessionId: string, turnId: string, } | { "kind": "resumeLimitedTurn", commandId: string, sessionId: string, turnId: string, } | { "kind": "setLimitAutoResume", commandId: string, sessionId: string, turnId: string, enabled: boolean, } | { "kind": "submitAttachedMessage", commandId: string, target: AttachedMessageTarget, text: string, attachmentIds: Array<string>, skills?: Array<SkillSelection>, } | { "kind": "createFork", commandId: string, sessionId: string,
+skills?: Array<SkillSelection>, } | { "kind": "pauseQueue", commandId: string, sessionId: string, } | { "kind": "resumeQueue", commandId: string, sessionId: string, } | { "kind": "continueInterruptedTurn", commandId: string, sessionId: string, turnId: string, } | { "kind": "cancelRestartContinuation", commandId: string, sessionId: string, turnId: string, } | { "kind": "resumeLimitedTurn", commandId: string, sessionId: string, turnId: string, } | { "kind": "compactIdleSession", commandId: string, sessionId: string, turnId: string, } | { "kind": "setLimitAutoResume", commandId: string, sessionId: string, turnId: string, enabled: boolean, } | { "kind": "submitAttachedMessage", commandId: string, target: AttachedMessageTarget, text: string, attachmentIds: Array<string>, skills?: Array<SkillSelection>, } | { "kind": "createFork", commandId: string, sessionId: string,
 /**
  * Omitted for the latest available point in a Session menu.
  */

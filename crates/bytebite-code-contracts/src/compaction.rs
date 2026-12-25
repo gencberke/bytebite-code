@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 /// When an idle Session compacts automatically. No value, or one that does
-/// not decode, means When you return.
+/// not decode, means While you're away.
 pub const IDLE_COMPACTION_SETTING_KEY: &str = "general.idleCompaction";
 
 /// Below this much reported context nothing compacts automatically (T3 Code).
@@ -19,7 +19,7 @@ pub enum CompactionTrigger {
     Manual,
     /// The app, before the user's message to a stale Session.
     OnReturn,
-    /// The app, shortly before Claude's prompt cache expires.
+    /// The app, shortly before an idle Session's prompt cache expires.
     BeforeCacheExpires,
 }
 
@@ -79,23 +79,23 @@ impl Compaction {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum IdleCompaction {
-    /// Before the next message to a stale Session.
+    /// While you're away: shortly before the idle Session's prompt cache
+    /// expires. A Session that missed it compacts as `OnReturn` does.
     #[default]
-    OnReturn,
-    /// Shortly before Claude's prompt cache expires. Until that trigger is
-    /// built it behaves as `onReturn` on every provider.
     BeforeCacheExpires,
+    /// Only before the next message to a stale Session.
+    OnReturn,
     /// Only the user's own `/compact`.
     Off,
 }
 
 impl IdleCompaction {
-    /// The saved setting's value; anything else is `onReturn`.
+    /// The saved setting's value; anything else is `beforeCacheExpires`.
     pub fn from_setting(value: Option<&serde_json::Value>) -> Self {
         match value.and_then(serde_json::Value::as_str) {
-            Some("beforeCacheExpires") => Self::BeforeCacheExpires,
+            Some("onReturn") => Self::OnReturn,
             Some("off") => Self::Off,
-            _ => Self::OnReturn,
+            _ => Self::BeforeCacheExpires,
         }
     }
 }
@@ -106,19 +106,22 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn an_unknown_or_missing_mode_reads_as_when_you_return() {
-        assert_eq!(IdleCompaction::from_setting(None), IdleCompaction::OnReturn);
+    fn an_unknown_or_missing_mode_reads_as_while_you_are_away() {
+        assert_eq!(
+            IdleCompaction::from_setting(None),
+            IdleCompaction::BeforeCacheExpires
+        );
         assert_eq!(
             IdleCompaction::from_setting(Some(&json!(true))),
-            IdleCompaction::OnReturn
+            IdleCompaction::BeforeCacheExpires
         );
         assert_eq!(
             IdleCompaction::from_setting(Some(&json!("off"))),
             IdleCompaction::Off
         );
         assert_eq!(
-            IdleCompaction::from_setting(Some(&json!("beforeCacheExpires"))),
-            IdleCompaction::BeforeCacheExpires
+            IdleCompaction::from_setting(Some(&json!("onReturn"))),
+            IdleCompaction::OnReturn
         );
     }
 }
