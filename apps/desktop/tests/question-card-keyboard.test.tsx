@@ -168,6 +168,23 @@ test('Submit on the last question first goes to a required question still unansw
       assert.equal(current(), 'Area')
       await click(button('Submit'))
       assert.deepEqual(submitted, [[['red'], ['sidebar']]], 'all required answers are sent once')
+
+      // A card arriving in the other pane of a split leaves the user's place alone.
+      const field = document.body.appendChild(document.createElement('textarea'))
+      const arrive = (active: boolean) =>
+        React.act(async () =>
+          root.render(
+            <div key={String(active)} data-pane-active={active}>
+              <QuestionCard questions={[colorQuestion, required]} onSubmit={() => {}} />
+            </div>
+          )
+        )
+      field.focus()
+      await arrive(false)
+      assert.equal(document.activeElement, field)
+      await arrive(true)
+      assert.equal(document.activeElement, container.querySelector('section'))
+      field.remove()
     } finally {
       await React.act(async () => root.unmount())
       container.remove()

@@ -177,10 +177,10 @@ const SidebarSessionItem = memo(
 /** Recents' key among the groups' shown counts and folds; Project ids key the rest. */
 const recentsShelf = null
 
-/** The key of the group that lists a Session, or undefined when no such Session is listed. */
-function groupOf(sessions: SessionSummary[], id: string | undefined) {
-  const session = sessions.find((session) => session.id === id)
-  return session && (session.projectId ?? recentsShelf)
+/** The foldable group that lists a Session in Projects view; undefined without the Session and for a pinned one. */
+function groupOf(sessions: SessionSummary[], id: string | undefined): string | null | undefined {
+  const session = id === undefined ? undefined : sessions.find((entry) => entry.id === id)
+  return session && !session.pinned ? (session.projectId ?? recentsShelf) : undefined
 }
 
 /**
@@ -366,15 +366,13 @@ export function SessionSidebar({
         >
           {groups.map(({ project, view, previous, next }) => {
             const expanded = !collapsed.has(project.id)
-            const move = (neighbor?: Project) => {
-              if (neighbor)
-                void onCommand({
-                  kind: 'moveProject',
-                  commandId: commandId(),
-                  projectId: project.id,
-                  position: neighbor.position
-                })
-            }
+            const move = (neighbor: Project) =>
+              void onCommand({
+                kind: 'moveProject',
+                commandId: commandId(),
+                projectId: project.id,
+                position: neighbor.position
+              })
             return (
               <ProjectGroup
                 key={project.id}
@@ -400,8 +398,8 @@ export function SessionSidebar({
                       pinned: !project.pinned
                     })
                   },
-                  onMoveUp: () => move(previous),
-                  onMoveDown: () => move(next),
+                  onMoveUp: previous && (() => move(previous)),
+                  onMoveDown: next && (() => move(next)),
                   onRemove: () => setRemoving(project)
                 }}
               >

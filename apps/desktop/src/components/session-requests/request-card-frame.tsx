@@ -19,7 +19,8 @@ type RequestCardFrameProps = {
 /**
  * The shared shell of every Request card: one look for every provider, never restyled
  * (STYLEGUIDE, Components). It takes focus when it appears so Esc cancels right away;
- * focus lands on the card, not on an option, so Enter cannot approve by accident.
+ * focus lands on the card, not on an option, so Enter cannot approve by accident. A card in the
+ * inactive pane of a split never takes focus, which would also move the user to that pane.
  */
 export function RequestCardFrame({
   label,
@@ -34,18 +35,20 @@ export function RequestCardFrame({
 }: RequestCardFrameProps) {
   const ref = useRef<HTMLElement>(null)
   const titleId = useId()
+  const takeFocus = () => {
+    const card = ref.current
+    if (card && !card.closest('[data-pane-active="false"]')) card.focus({ preventScroll: true })
+  }
 
   useEffect(() => {
-    if (!document.activeElement?.closest('[data-slot="session-find"], [data-slot="dialog-content"]'))
-      ref.current?.focus({ preventScroll: true })
+    if (!document.activeElement?.closest('[data-slot="session-find"], [data-slot="dialog-content"]')) takeFocus()
   }, [])
 
   // The chosen option is disabled while the answer is sent; keep focus on the card, not the page.
   useEffect(() => {
     const active = document.activeElement
     const lost = !ref.current?.contains(active) || (active instanceof HTMLButtonElement && active.disabled)
-    if (busy && lost && !active?.closest('[data-slot="session-find"], [data-slot="dialog-content"]'))
-      ref.current?.focus({ preventScroll: true })
+    if (busy && lost && !active?.closest('[data-slot="session-find"], [data-slot="dialog-content"]')) takeFocus()
   }, [busy])
 
   // Other content can disable or remove the focused control; the card then takes focus back,
@@ -56,7 +59,7 @@ export function RequestCardFrame({
       !active ||
       active === document.body ||
       (ref.current?.contains(active) && active instanceof HTMLButtonElement && active.disabled)
-    if (lost) ref.current?.focus({ preventScroll: true })
+    if (lost) takeFocus()
   }, [view])
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {

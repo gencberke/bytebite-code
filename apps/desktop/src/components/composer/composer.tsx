@@ -204,9 +204,11 @@ export function Composer({
   const [heldReason, setHeldReason] = useState<string>()
   if (heldReason !== undefined && heldReason !== primaryReason && heldReason !== alternateReason)
     setHeldReason(undefined)
-  // The first Escape arms Stop for this Turn; time, another key, leaving the box or the Turn's end disarm it.
-  const [armedStop, setArmedStop] = useState<{ target?: string }>()
-  if (armedStop && (turn !== 'working' || editing || armedStop.target !== stopTarget)) setArmedStop(undefined)
+  // The first Escape arms Stop for this Turn; time, another key, any change to the draft, leaving the box or
+  // the Turn's end disarm it.
+  const [armedStop, setArmedStop] = useState<{ target?: string; draft: string }>()
+  if (armedStop && (turn !== 'working' || editing || armedStop.target !== stopTarget || armedStop.draft !== draft))
+    setArmedStop(undefined)
   useEffect(() => {
     if (!armedStop) return
     const timer = setTimeout(() => setArmedStop(undefined), stopConfirmMs)
@@ -358,6 +360,8 @@ export function Composer({
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return
+    // Escape that already closed a tooltip or a quote button does not also count toward Stop.
+    if (event.key === 'Escape' && event.defaultPrevented) return
     const leave = tabMovesFocus.current
     tabMovesFocus.current = false
     if (armedStop && event.key !== 'Escape') setArmedStop(undefined)
@@ -466,7 +470,7 @@ export function Composer({
       event.preventDefault()
       // Holding the key repeats it; only a second press confirms.
       if (event.repeat) return
-      setArmedStop(armedStop ? undefined : { target: stopTarget })
+      setArmedStop(armedStop ? undefined : { target: stopTarget, draft })
       if (armedStop) onStop()
     }
   }

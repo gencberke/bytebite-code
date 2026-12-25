@@ -61,6 +61,8 @@ export function ReplyQuote({ save }: { save(entry: QuoteView): boolean }) {
     }
     const keys = (event: KeyboardEvent) => {
       if (event.key === 'Escape' || (button.current && event.key.startsWith('Arrow') && !event.shiftKey)) clear()
+      // Escape that dismisses the shown button does nothing else, such as arming Stop in the message box.
+      if (event.key === 'Escape' && button.current) event.preventDefault()
       if (
         event.key === 'Tab' &&
         !event.shiftKey &&

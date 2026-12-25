@@ -116,8 +116,9 @@ export function ProjectGroup({
     pinned: boolean
     onRename: () => void
     onPin: () => void
-    onMoveUp: () => void
-    onMoveDown: () => void
+    /** Absent at that end of the list. */
+    onMoveUp?: () => void
+    onMoveDown?: () => void
     onRemove: () => void
   }
 }) {
@@ -198,11 +199,11 @@ export function ProjectGroup({
                 {actions.pinned ? <UnpinIcon /> : <PinIcon />}
                 {actions.pinned ? 'Unpin' : 'Pin'}
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={actions.onMoveUp}>
+              <DropdownMenuItem disabled={!actions.onMoveUp} onSelect={actions.onMoveUp}>
                 <ArrowUpIcon />
                 Move up
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={actions.onMoveDown}>
+              <DropdownMenuItem disabled={!actions.onMoveDown} onSelect={actions.onMoveDown}>
                 <ArrowDownIcon />
                 Move down
               </DropdownMenuItem>

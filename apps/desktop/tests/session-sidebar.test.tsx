@@ -156,6 +156,8 @@ test('a read Done mark fades on the clock without preparing menus, and a selecte
       await tick(30_000)
       assert.doesNotMatch(openRow.textContent!, /Done/)
       assert.deepEqual(menus, [], 'clock ticks do not prepare Session menus')
+      await show('top')
+      assert.deepEqual(rowIds(folded()), [], 'a pinned Session shows under Pinned, so its Project stays folded')
       await show('b')
       assert.deepEqual(rowIds(folded()), ['a', 'b'])
       // Recents folds from its heading the same way and opens for a selected Session without a Project.

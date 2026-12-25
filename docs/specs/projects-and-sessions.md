@@ -158,7 +158,9 @@ and is not stored.
 
 A Project group or Recents is collapsed or expanded by clicking its header. The device remembers the
 collapsed ones, so they stay collapsed after relaunch and when a hidden sidebar shows again. Selecting
-or renaming a Session in a collapsed one expands it.
+or renaming a Session in Projects view expands the collapsed group that lists it
+([GEN-373](https://linear.app/gencberke/issue/GEN-373)). A pinned Session shows under Pinned, so it
+opens no group.
 Ordering, membership and Project colors are derived when the list data changes.
 Elapsed-time labels refresh independently, and folded groups defer their Session rows.
 Draft edits reuse the current list of Session identities. The tab strip resolves
@@ -288,8 +290,9 @@ Text drops in the draft stay native, while dropped files use attachment intake.
 Indentation, command and file completion use the editor's undo history where
 available. Completing an unchanged token still places the caret after its space.
 Two Escape presses within two seconds stop the working Turn; a held key counts
-once. Another key, leaving the message box, another Turn or Session, or the
-Turn's end starts over. Closing a menu, Find or a queue edit does not count.
+once. Another key, any change to the draft, leaving the message box, another Turn or Session, or the
+Turn's end starts over. Closing a menu, a tooltip, the quote button, Find or a queue edit does not
+count.
 The Stop button acts at once (GEN-378).
 After Stop settles as interrupted, **Edit stopped message** restores the
 complete opening text and [copies of its files](message-attachments.md#ownership)
