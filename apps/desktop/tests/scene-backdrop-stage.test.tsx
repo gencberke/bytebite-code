@@ -43,6 +43,7 @@ async function withStage(t: TestContext, run: (stage: Stage) => Promise<void>) {
     pretendToBeVisual: true
   })
   const window = dom.window
+  Object.defineProperty(window.navigator, 'platform', { value: 'MacIntel' })
   window.matchMedia = ((query: string) => ({
     matches: false,
     media: query,
@@ -81,6 +82,7 @@ async function withStage(t: TestContext, run: (stage: Stage) => Promise<void>) {
     get(_, name) {
       if (typeof name !== 'string') return undefined
       if (/^[A-Z0-9_]+$/.test(name)) return 1
+      if (name === 'isContextLost') return () => false
       if (name === 'getExtension') return () => ({ loseContext() {} })
       if (name === 'getAttachedShaders') return () => []
       if (name === 'drawArrays') return () => draws++
@@ -133,6 +135,8 @@ async function withStage(t: TestContext, run: (stage: Stage) => Promise<void>) {
     requestAnimationFrame: window.requestAnimationFrame.bind(window),
     cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
     WebGL2RenderingContext: class {},
+    OffscreenCanvas: undefined,
+    ImageBitmapRenderingContext: undefined,
     ResizeObserver: class {
       constructor(callback: (entries: { target: Element }[]) => void) {
         observed = callback
@@ -265,6 +269,60 @@ test('the two sides of a conversation keep one scene and recover together after 
     assert.equal(scene.container.querySelector('[data-slot="scene-fallback"]'), null)
     assert.deepEqual(frames, [300, 400], 'the restored frame uses the new size')
     assert.equal(right.style.left, '1200px')
+    await scene.unmount()
+  })
+})
+
+test('a shared conversation buffer presents both edges again after losing its context', async (t) => {
+  await withStage(t, async (stage) => {
+    const { act } = await import('react')
+    const { window } = stage
+    const canvas = window.HTMLCanvasElement.prototype
+    const original = canvas.getContext
+    const frames: HTMLCanvasElement[] = []
+    let source: EventTarget
+    class BufferCanvas extends window.EventTarget {
+      constructor() {
+        super()
+        source = this
+      }
+      getContext() {
+        return original.call(document.createElement('canvas'), 'webgl2')
+      }
+      transferToImageBitmap() {
+        return {}
+      }
+    }
+    class Display {
+      constructor(readonly canvas: HTMLCanvasElement) {}
+      transferFromImageBitmap() {
+        frames.push(this.canvas)
+      }
+    }
+    canvas.getContext = function (this: HTMLCanvasElement, kind: string) {
+      return kind === 'bitmaprenderer' ? new Display(this) : original.call(this, kind)
+    } as typeof canvas.getContext
+    Object.assign(globalThis, { OffscreenCanvas: BufferCanvas, ImageBitmapRenderingContext: Display })
+    const quiet = { current: document.createElement('div') }
+    const scene = await mount({ quiet, sides: true })
+    await stage.resize(1200, 600)
+    const [left, right] = scene.container.querySelectorAll('canvas')
+    assert.ok(left && right)
+    assert.deepEqual(frames, [left, right])
+    assert.equal(stage.work().uploads, 1, 'both edges use one glyph sheet')
+    await act(async () => {
+      source.dispatchEvent(new window.Event('webglcontextlost', { cancelable: true }))
+    })
+    await stage.resize(1600, 600)
+    assert.equal(frames.length, 2)
+    assert.ok(scene.container.querySelector('[data-slot="scene-fallback"]'))
+    await act(async () => {
+      source.dispatchEvent(new window.Event('webglcontextrestored'))
+    })
+    assert.deepEqual(frames, [left, right, left, right])
+    assert.equal(left.width + right.width, 800)
+    assert.equal(right.style.left, '1200px')
+    assert.equal(scene.container.querySelector('[data-slot="scene-fallback"]'), null)
     await scene.unmount()
   })
 })

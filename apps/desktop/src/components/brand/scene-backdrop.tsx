@@ -2,9 +2,10 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { cn } from '@/lib/class-names'
 import { motionReduced } from '@/lib/motion-preference'
+import { isMacPlatform } from '@/lib/platform-keys'
 import { figureBuffer, placeFigures } from './scene-cast'
 import type { Scene } from './scene-definition'
-import { createSceneRenderer, type SceneLook } from './scene-renderer'
+import { createSceneRenderer, sceneEdges, type SceneLook } from './scene-renderer'
 import { sceneOf, type SceneId } from './scenes'
 
 /** What one drawn frame cost, for the prototype's readout. */
@@ -128,17 +129,18 @@ function startScene(
   listener: () => ((frame: SceneFrame) => void) | undefined,
   changed: (state: SceneState) => void
 ): SceneStage | undefined {
-  // A shader that fails to build is unavailable too; the canvas, and its context, go with the scene.
+  const edges = right && isMacPlatform ? sceneEdges(canvas, right) : undefined
+  // A shader that fails to build is unavailable too.
   const setUp = (target: HTMLCanvasElement) => {
     try {
-      return createSceneRenderer(target, scene)
+      return createSceneRenderer(target, scene, edges)
     } catch {
       return undefined
     }
   }
   // One clock and one cast for both edges. A lost context pauses the whole scene.
-  const primary = { target: canvas, renderer: setUp(canvas) }
-  const surfaces = right ? [primary, { target: right, renderer: setUp(right) }] : [primary]
+  const primary = { target: canvas, source: edges?.buffer ?? canvas, renderer: setUp(canvas) }
+  const surfaces = right && !edges ? [primary, { target: right, source: right, renderer: setUp(right) }] : [primary]
   const release = () => {
     for (const surface of surfaces) {
       surface.renderer?.dispose()
@@ -266,10 +268,12 @@ function startScene(
       for (const { target, renderer } of surfaces) {
         const x = target === right ? width - edge : 0
         renderer?.resize(width, height, font, FONT_SIZE * scale, { x, width: edge })
+      }
+      for (const target of right ? [canvas, right] : [canvas]) {
         // The canvas may be larger than its strip; one pixel stays one device pixel.
         target.style.width = `${target.width / scale}px`
         target.style.height = `${target.height / scale}px`
-        if (target === right) target.style.left = `${x / scale}px`
+        if (target === right) target.style.left = `${(width - edge) / scale}px`
       }
       grid = primary.renderer.grid()
       calmed = ''
@@ -363,13 +367,13 @@ function startScene(
   const lost = (event: Event) => {
     event.preventDefault()
     halt()
-    for (const surface of surfaces) if (surface.target === event.target) surface.renderer = undefined
+    for (const surface of surfaces) if (surface.source === event.target) surface.renderer = undefined
     showingLost = true
     changed('lost')
   }
   const restored = (event: Event) => {
     for (const surface of surfaces) {
-      if (surface.target !== event.target) continue
+      if (surface.source !== event.target) continue
       surface.renderer = setUp(surface.target)
       if (!surface.renderer) return changed('unavailable')
     }
@@ -380,9 +384,9 @@ function startScene(
     safely(fit)
     sync()
   }
-  for (const { target } of surfaces) {
-    target.addEventListener('webglcontextlost', lost)
-    target.addEventListener('webglcontextrestored', restored)
+  for (const { source } of surfaces) {
+    source.addEventListener('webglcontextlost', lost)
+    source.addEventListener('webglcontextrestored', restored)
   }
   // A move to a display of another density changes the pixels but not the CSS box.
   let resolution = window.matchMedia(`(resolution: ${scale}dppx)`)
@@ -436,9 +440,9 @@ function startScene(
       resolution.removeEventListener('change', resolutionChanged)
       listen(false)
       themed.disconnect()
-      for (const { target } of surfaces) {
-        target.removeEventListener('webglcontextlost', lost)
-        target.removeEventListener('webglcontextrestored', restored)
+      for (const { source } of surfaces) {
+        source.removeEventListener('webglcontextlost', lost)
+        source.removeEventListener('webglcontextrestored', restored)
       }
       release()
     }

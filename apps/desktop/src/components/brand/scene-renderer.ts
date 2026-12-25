@@ -5,8 +5,8 @@
 // denser toward the middle; on its outline it takes a stroke, `/ \ | _ -`, that follows the
 // outline's direction, so a small or far figure still reads as a drawn shape. The second pass
 // covers the visible strip of the grid. Each pixel finds its cell, reads that one value and copies
-// its pixel of the character from a sheet. Only the time and figures change from frame to frame;
-// everything else is set when the size, the theme or the look changes.
+// its pixel of the character from a sheet. Only the time and figures change from frame to frame, and
+// each strip takes its own horizontal offset into that grid.
 import type { Scene } from './scene-definition'
 import { sceneFieldShaders } from './scene-fields'
 import { drawShapes, EXTENT, ORIGIN_N, ORIGIN_S, PLAIN_TONE, REACH, SIZE, type ShapeSheet } from './scene-shapes'
@@ -293,18 +293,50 @@ function sheetOf(scene: Scene) {
   return sheet
 }
 
+const contextOptions: WebGLContextAttributes = {
+  alpha: true,
+  antialias: false,
+  depth: false,
+  stencil: false,
+  premultipliedAlpha: true
+}
+
+type SceneEdges = {
+  buffer: OffscreenCanvas
+  gl: WebGL2RenderingContext
+  left: ImageBitmapRenderingContext
+  right: ImageBitmapRenderingContext
+}
+
+/** In WKWebView, presenting bitmaps avoids keeping two WebGL layers under the scrolling text.
+ * Check offscreen WebGL before committing either visible canvas to a context type. */
+export function sceneEdges(left: HTMLCanvasElement, right: HTMLCanvasElement): SceneEdges | undefined {
+  if (typeof OffscreenCanvas === 'undefined' || typeof ImageBitmapRenderingContext === 'undefined') return
+  let gl: WebGL2RenderingContext | null = null
+  try {
+    const buffer = new OffscreenCanvas(1, 1)
+    if (typeof buffer.transferToImageBitmap !== 'function') return
+    gl = buffer.getContext('webgl2', contextOptions)
+    if (!gl) return
+    const leftView = left.getContext('bitmaprenderer')
+    const rightView = right.getContext('bitmaprenderer')
+    if (leftView && rightView) return { buffer, gl, left: leftView, right: rightView }
+  } catch {
+    // Older WebKit versions can expose OffscreenCanvas without offscreen WebGL.
+  }
+  gl?.getExtension('WEBGL_lose_context')?.loseContext()
+}
+
 /** Sets the scene up on the canvas, or returns nothing where WebGL 2 is unavailable. */
-export function createSceneRenderer(canvas: HTMLCanvasElement, scene: Scene): SceneRenderer | undefined {
-  const gl = canvas.getContext('webgl2', {
-    alpha: true,
-    antialias: false,
-    depth: false,
-    stencil: false,
-    premultipliedAlpha: true
-  })
+export function createSceneRenderer(
+  canvas: HTMLCanvasElement,
+  scene: Scene,
+  edges?: SceneEdges
+): SceneRenderer | undefined {
+  const gl: WebGL2RenderingContext | null = edges?.gl ?? canvas.getContext('webgl2', contextOptions)
   if (!gl) return undefined
   try {
-    return setUpScene(canvas, gl, scene, sheetOf(scene))
+    return setUpScene(edges?.buffer ?? canvas, gl, scene, sheetOf(scene), edges)
   } catch (error) {
     // Whatever was made before the failure goes with the context, which the scene gives up.
     gl.getExtension('WEBGL_lose_context')?.loseContext()
@@ -313,10 +345,11 @@ export function createSceneRenderer(canvas: HTMLCanvasElement, scene: Scene): Sc
 }
 
 function setUpScene(
-  canvas: HTMLCanvasElement,
+  canvas: HTMLCanvasElement | OffscreenCanvas,
   gl: WebGL2RenderingContext,
   definition: Scene,
-  sheet: ShapeSheet
+  sheet: ShapeSheet,
+  edges?: SceneEdges
 ): SceneRenderer {
   const scene = compile(gl, sceneShader(definition, sheet.deepest))
   const characters = compile(gl, CHARACTERS)
@@ -342,7 +375,7 @@ function setUpScene(
   let cols = 0
   let rows = 0
   let cell = { width: 1, height: 1 }
-  let view = { x: 0, width: 1, height: 1 }
+  let view = { x: 0, width: 1, height: 1, right: 0 }
   // The font used for the current glyph texture and whether it had loaded.
   let drawnFace = ''
   let calm: SceneCalm | undefined
@@ -375,7 +408,14 @@ function setUpScene(
       const bufferHeight = bufferSize(height, canvas.height, !rows)
       if (canvas.width !== bufferWidth) canvas.width = bufferWidth
       if (canvas.height !== bufferHeight) canvas.height = bufferHeight
-      view = { x: strip?.x ?? 0, width: strip?.width ?? width, height }
+      const span = strip?.width ?? width
+      view = { x: strip?.x ?? 0, width: span, height, right: width - span }
+      if (edges) {
+        for (const { canvas: output } of [edges.left, edges.right]) {
+          if (output.width !== bufferWidth) output.width = bufferWidth
+          if (output.height !== bufferHeight) output.height = bufferHeight
+        }
+      }
       const nextCols = Math.ceil(width / cell.width)
       const nextRows = Math.ceil(height / cell.height)
       if (nextCols !== cols || nextRows !== rows) {
@@ -392,7 +432,6 @@ function setUpScene(
       placeCalm()
       gl.useProgram(characters)
       gl.uniform4f(charactersAt.uCell, cell.width, cell.height, 1 / cell.width, 1 / cell.height)
-      gl.uniform3f(charactersAt.uFlip, bufferHeight, rows, view.x)
     },
     setLook(look) {
       gl.useProgram(characters)
@@ -408,7 +447,7 @@ function setUpScene(
       gl.bindFramebuffer(gl.FRAMEBUFFER, target)
       // Keep the original cell coordinates even when the strip starts partway through a glyph.
       const first = Math.floor(view.x / cell.width)
-      const end = Math.ceil((view.x + view.width) / cell.width)
+      const end = edges ? cols : Math.ceil((view.x + view.width) / cell.width)
       gl.viewport(first, 0, end - first, rows)
       gl.useProgram(scene)
       gl.uniform1f(sceneAt.uTime, time)
@@ -419,7 +458,15 @@ function setUpScene(
       // The view is the buffer's top left corner; WebGL counts rows from the bottom.
       gl.viewport(0, canvas.height - view.height, view.width, view.height)
       gl.useProgram(characters)
+      gl.uniform3f(charactersAt.uFlip, canvas.height, rows, view.x)
       gl.drawArrays(gl.TRIANGLES, 0, 3)
+      if (edges && !gl.isContextLost()) {
+        // A transfer replaces only the drawing buffer. The cell texture serves both strips.
+        edges.left.transferFromImageBitmap(edges.buffer.transferToImageBitmap())
+        gl.uniform3f(charactersAt.uFlip, canvas.height, rows, view.right)
+        gl.drawArrays(gl.TRIANGLES, 0, 3)
+        edges.right.transferFromImageBitmap(edges.buffer.transferToImageBitmap())
+      }
     },
     grid: () => ({ cols, rows, aspect: aspect() }),
     dispose() {
