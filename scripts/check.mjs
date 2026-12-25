@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { NATIVE_STEP, overallStatus, stepStatus, summaryLine } from './check-outcome.mjs'
 import { fileChecks, selectSteps } from './check-selection.mjs'
+import { fixtureImpact } from './fixture-impact.mjs'
 import { MANUAL_FLOWS } from './manual-flows.mjs'
 import { changedPaths, sourceChanged, sourceIdentity } from './source-identity.mjs'
 import { runTool, toolEnvironment } from './toolchain.mjs'
@@ -43,6 +44,7 @@ const changes = quick && !process.argv.includes('--all') ? changedPaths() : null
 const names = available.map(([name]) => name)
 const selection = changes ? selectSteps(names, changes.paths) : { run: names, skipped: [] }
 const selected = available.filter(([name]) => selection.run.includes(name))
+let previewReview
 if (changes) {
   if (!changes.paths.length) {
     console.log('No changed paths. No checks run.')
@@ -50,6 +52,22 @@ if (changes) {
   }
   console.log(`Selecting checks for ${changes.paths.length} ${changes.staged ? 'staged' : 'working tree'} paths`)
   selected.push(...fileChecks(changes.paths, changes.staged))
+  try {
+    previewReview = fixtureImpact(changes.paths)
+    if (previewReview?.removed.length)
+      console.warn('Removed previews (check callers): ' + previewReview.removed.join(', '))
+    if (previewReview?.ids.length) {
+      const ids = previewReview.ids
+      console.log(
+        `Review ${ids.length} affected preview(s): ${ids.length > 4 ? 'pnpm fixtures:affected' : ids.join(', ')}`
+      )
+    } else if (changes.paths.some((path) => path.startsWith('apps/desktop/src/screens/'))) {
+      console.log('Check the running app. No matching gallery previews for these screen changes.')
+    }
+  } catch (error) {
+    previewReview = { error: error.message }
+    console.warn('Preview impact unknown: ' + error.message)
+  }
 }
 if (process.argv.includes('--dry-run')) {
   for (const [name, command, args] of selected) console.log(`${name}: ${command} ${args.join(' ')}`)
@@ -75,6 +93,7 @@ const record = (finished) => {
     steps: results,
     // Record the selection separately from the identity of the working tree used to run it.
     changes,
+    previewReview,
     skipped: selection.skipped,
     notRun: selected.slice(results.length).map(([name]) => name),
     manualFlows: MANUAL_FLOWS,

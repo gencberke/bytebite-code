@@ -44,6 +44,15 @@ export function changedPaths() {
   }
 }
 
+/** Compare the current preview sources (including untracked files) with a commit. */
+export function pathsSince(base) {
+  const revision = git('rev-parse', '--verify', '--end-of-options', base + '^{commit}').trim()
+  return [
+    ...git('diff', '--name-only', '--no-renames', '-z', revision, '--').split('\0').filter(Boolean),
+    ...git('ls-files', '--others', '--exclude-standard', '-z').split('\0').filter(Boolean)
+  ]
+}
+
 export function sourceChanged(before, after) {
   return before.commit !== after.commit || before.uncommittedSha256 !== after.uncommittedSha256
 }

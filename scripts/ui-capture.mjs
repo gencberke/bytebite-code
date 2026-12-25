@@ -2,6 +2,8 @@
 // so a UI change can be judged from before/after pictures instead of from its diff
 // (docs/design/STYLEGUIDE.md, "Verifying UI work").
 //
+//   pnpm fixtures:affected --base HEAD~1
+//   node scripts/ui-capture.mjs --affected --base HEAD~1 --out artifacts/ui-capture/after
 //   node scripts/ui-capture.mjs --out artifacts/ui-capture/before
 //   node scripts/ui-capture.mjs --out artifacts/ui-capture/after --only session-list
 //   node scripts/ui-capture.mjs --out artifacts/ui-capture/themes --palettes neutral,warm,cool
@@ -10,9 +12,11 @@
 // Chrome is not the native webview: these pictures compare a design with itself across a
 // change. They are not parity evidence for the connected app (docs/workflows/ui-parity.md).
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { fixtureImpact, galleryIds } from './fixture-impact.mjs'
+import { changedPaths, pathsSince } from './source-identity.mjs'
 
 const option = (name, fallback) => {
   const index = process.argv.indexOf(`--${name}`)
@@ -35,18 +39,23 @@ const chromePath = option('chrome', '/Applications/Google Chrome.app/Contents/Ma
 const WINDOW = { width: 1280, height: 850 }
 const MARGIN = 12
 
+const affected = process.argv.includes('--affected')
+const base = option('base')
+if (process.argv.includes('--base') && (!affected || !base || base.startsWith('--')))
+  throw new Error('Use --affected --base <commit>.')
+if (process.argv.includes('--only') && (!only || only.startsWith('--'))) throw new Error('Use --only <path>.')
+const impact = affected ? fixtureImpact(base ? pathsSince(base) : changedPaths().paths) : null
+if (impact?.removed.length) console.warn('Removed previews (check callers): ' + impact.removed.join(', '))
+const fixtureIds = (affected ? (impact?.ids ?? []) : galleryIds()).filter(
+  (id) => !only || `fixtures/${id}`.includes(only)
+)
+if (process.argv.includes('--list')) {
+  if (!fixtureIds.length) console.log('No matching previews. Check screen changes in the running app.')
+  else console.log(fixtureIds.join('\n'))
+  process.exit(0)
+}
+if (!fixtureIds.length) throw new Error('No matching previews. No screenshots captured.')
 if (!existsSync(chromePath)) throw new Error(`Chrome not found at ${chromePath}. Pass --chrome <path>.`)
-
-const source = resolve('apps/desktop/src')
-const walk = (directory) =>
-  readdirSync(directory, { withFileTypes: true }).flatMap((entry) =>
-    entry.isDirectory() ? walk(join(directory, entry.name)) : [join(directory, entry.name)]
-  )
-const fixtureIds = walk(source)
-  .filter((file) => file.endsWith('.fixture.tsx'))
-  .map((file) => relative(source, file).replace(/\.fixture\.tsx$/, ''))
-  .sort()
-  .filter((id) => !only || `fixtures/${id}`.includes(only))
 
 /** A minimal Chrome DevTools Protocol client over the browser's WebSocket. */
 function connect(url) {
@@ -188,6 +197,7 @@ try {
       states = await evaluate(
         `[...document.querySelectorAll('main[data-fixture-state] > div > section > h2')].map((heading) => heading.textContent)`
       )
+      if (!states.length) throw new Error('No rendered states in ' + id)
     })
     for (const state of states) {
       for (const variant of variants) {

@@ -24,7 +24,8 @@ and [style-guide](../design/STYLEGUIDE.md) sections, starting from the guide's
    color themes when color changes, and full/reduced motion for animations. Run
    `pnpm check:ui` (fix a finding, or justify it with `ui-check-ignore` on the
    line), `pnpm --dir apps/desktop check` and other
-   [impact-selected checks](../testing.md). `node scripts/ui-capture.mjs` gives
+   [impact-selected checks](../testing.md). [List affected previews](ui-tooling.md#affected-previews).
+   `node scripts/ui-capture.mjs --affected` gives
    before/after pictures of the design against itself; they are not parity evidence.
 4. Preview new designs in isolation before integration. Label temporary
    prototypes with purpose and scope. Show the owner the [pictures](ui-parity.md#review-screenshots)

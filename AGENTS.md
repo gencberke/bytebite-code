@@ -92,7 +92,7 @@ specific question. Keep acceptance tied to the tested revision.
 
 | Task | Entry point |
 | --- | --- |
-| Small UI correction | [Style principles](docs/design/STYLEGUIDE.md#principles) and [visual comparison](docs/workflows/ui-parity.md). Find the affected component and state. |
+| Small UI correction | [Style principles](docs/design/STYLEGUIDE.md#principles) and [visual comparison](docs/workflows/ui-parity.md). Find the affected component and state. For a list of affected previews use `pnpm fixtures:affected`. |
 | Design a feature or change an interaction | [Product design](docs/workflows/ui-review.md#product-design) and the [journey](docs/workflows/journey.md). Use the affected [spec](docs/specs/README.md) and [surface](docs/design/surfaces.md). |
 | Change application code or an agent's tools | [Implementation](docs/workflows/implementation.md) or [agent context](docs/workflows/agent-context.md) |
 | Change structure, dependencies, tooling or platform behavior | [Architecture](docs/architecture.md#invariants-to-preserve) and relevant [platform guidance](docs/workflows/platform-maintenance.md) |

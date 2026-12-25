@@ -28,7 +28,8 @@ export function selectSteps(names, paths) {
 const toolingTests = new Map([
   ['.codex/config.toml', ['agent-guard']],
   ['.claude/settings.json', ['agent-guard']],
-  ['scripts/check.mjs', ['check-selection', 'check-outcome']],
+  ['scripts/check.mjs', ['check-selection', 'check-outcome', 'fixture-impact']],
+  ['scripts/ui-capture.mjs', ['fixture-impact']],
   ['scripts/source-identity.mjs', ['check-selection']],
   ['scripts/toolchain.mjs', ['check-outcome']],
   ['scripts/engine-integration.mjs', ['engine-test-selection']],

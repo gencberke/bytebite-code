@@ -5,6 +5,29 @@ pins approved references. The gallery also includes proposals. See the
 [style guide](../design/STYLEGUIDE.md#verifying-ui-work) for capture commands
 and [UI parity](ui-parity.md) for the real app comparison.
 
+## Affected previews
+
+`pnpm check --quick --dry-run` and the actual quick check flag previews
+for review. Run `pnpm fixtures:affected` to list them without opening
+anything. The selection uses staged paths first, otherwise all local edits.
+It reads files on disk. Keep staged and working copies aligned. For a PR or
+release use `pnpm fixtures:affected --base <commit>` to compare the current
+tree, including untracked files, with that revision.
+
+The [selector](../../scripts/fixture-impact.mjs) follows local runtime imports,
+re-exports and literal lazy imports from the current gallery. It lists removed
+fixtures separately and treats shared styles as affecting the whole gallery.
+Check the callers of a removed or renamed state. Computed paths, content
+changes in real data, screen mapping and native layout can escape this list.
+No match establishes visual parity. Use the [real app comparison](ui-parity.md)
+even when the gallery has no matching state.
+
+For pictures, start the [Vite server](../README.md#development-commands),
+then run `node scripts/ui-capture.mjs --affected --out artifacts/ui-capture/after`.
+Use the same `--base` if comparing revisions and `--only <path>` to narrow a
+shared change. Preview the selection with `--list`. An empty capture fails.
+Use separate output folders for each revision. Keep approved targets pinned.
+
 ## Interactive previews
 
 Run `pnpm --dir apps/desktop cosmos` from the repository root. Cosmos discovers
