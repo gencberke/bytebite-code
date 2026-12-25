@@ -163,8 +163,9 @@ measurement resolves or proven overlap invalidates a result. On repeat
 delivery, reconcile by Turn identity without duplicating rows or moving the
 reader's anchor.
 
-For a measured nonzero result, render the GEN-250 quiet button in the
-existing Turn changes slot, below the reply. Use the literal workspace-relative
+For a measured nonzero result, render one button in the existing
+Turn changes slot, below the reply: a box across the reply's column with a
+chevron at its end (owner, 2026-12-25, replacing GEN-250's quiet line). Use the literal workspace-relative
 path for one file or the formatted number and “files” for multiple files.
 The verb is “Created” for all added paths, “Deleted” for all deleted paths,
 and “Edited” otherwise. Show positive sides as colored, grouped `+42` and

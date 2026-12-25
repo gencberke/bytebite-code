@@ -1,4 +1,4 @@
-import { PencilIcon } from '@/components/ui/icons'
+import { ChevronRightMdIcon, PencilIcon } from '@/components/ui/icons'
 import { RowButton } from '@/components/ui/row-button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
@@ -26,8 +26,8 @@ export function ChangeCountLabels({ additions, deletions }: { additions: number;
 }
 
 /**
- * "Edited 3 files +41 −7" under the reply, in the tool rows' language: the edit glyph, the muted
- * verb and count, the diff counts. It opens Changes rather than folding, so it has no chevron.
+ * "Edited 3 files +41 −7" as a box across the reply's column (owner, 2026-12-25): the Turn's
+ * result, set apart from the tool rows above it. The chevron says it opens Changes.
  * The counts were saved with the Turn, but Changes shows the workspace as it is now, so the
  * tooltip and the accessible name say that. A Turn without changes has no line.
  */
@@ -51,19 +51,15 @@ export function TurnChangesLine({
     <Tooltip open={tooltipOpen}>
       <TooltipTrigger asChild>
         <RowButton
-          variant="quiet"
           data-slot="turn-changes-line"
           onClick={onOpen}
           aria-label={`${spoken.join(', ')}. ${turnChangesDestination}`}
-          className="min-h-control-sm w-auto max-w-full self-start gap-2 px-1 text-sm text-chat-foreground-faint hover:text-chat-foreground"
+          className="surface-inset rounded-lg px-3 py-3 text-row text-chat-foreground"
         >
-          <span className="flex min-w-0 items-center gap-1">
-            <span className="flex size-4 shrink-0 items-center justify-center">
-              <PencilIcon aria-hidden="true" className="size-3.5" />
-            </span>
-            <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">{label}</span>
-          </span>
+          <PencilIcon aria-hidden="true" className="size-4 shrink-0 text-chat-foreground-faint" />
+          <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">{label}</span>
           {(additions > 0 || deletions > 0) && <ChangeCountLabels additions={additions} deletions={deletions} />}
+          <ChevronRightMdIcon aria-hidden="true" className="ml-auto size-4 shrink-0 text-chat-foreground-faint" />
         </RowButton>
       </TooltipTrigger>
       <TooltipContent side="bottom" align="start">
