@@ -365,7 +365,14 @@ export async function queueDuringStop(app) {
   await app.send(first)
   await app.partial()
   const id = (await app.identity()).session
-  await app.browser.$('button[aria-label="Stop the agent"]').click()
+  // GEN-378: one Escape only says how to stop; the second one stops this Turn.
+  await message(app).click()
+  await app.browser.keys('Escape')
+  const hint = app.browser.$('[data-slot="composer-reason"]')
+  await until(async () => (await hint.getText()) === 'Press Esc again to stop', 'first Escape asks for another')
+  assert.equal(await app.state(), 'working')
+  await app.capture('escape-armed')
+  await app.browser.keys('Escape')
   await lastTurn(app, 1, 'stopping')
   assert.equal(stored(app, id).queue.entries.length, 0)
   await message(app).setValue(next)
