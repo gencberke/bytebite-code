@@ -288,6 +288,7 @@ export const TESTS_OF_ONE_PLATFORM = [
   {
     reason: 'symlink-redirection tests use Unix symlinks, and the verbatim Windows CWD test runs only on Windows',
     files: [
+      'apps/desktop/src-tauri/src/custom_scenes.rs',
       'crates/bytebite-code-codex/tests/external_sessions.rs',
       'crates/bytebite-code-engine/src/external_sessions/discovery/tests.rs',
       'crates/bytebite-code-engine/src/external_sessions/tests.rs',
