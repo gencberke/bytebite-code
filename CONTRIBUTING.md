@@ -11,7 +11,10 @@ Discuss large changes and new visual directions before implementation.
 
 Search existing issues for the same behavior. For a larger change, describe the user experience you want and the tradeoffs first. For a bug, include the smallest reproduction you can share. Keep secrets, private repositories, provider transcripts and raw logs out of public reports.
 
-Work on a branch in your fork or local clone. The [architecture guide](docs/architecture.md) explains which layer owns a change. For UI work, start with the [style guide](docs/design/STYLEGUIDE.md). Edit shared types in Rust and run `pnpm contracts` to regenerate the TypeScript definitions.
+Fetch the latest `main` from the original repository and branch from it
+(usually `upstream/main` for forks or `origin/main` for direct clones).
+
+The [architecture guide](docs/architecture.md) explains which layer owns a change. For UI work, start with the [style guide](docs/design/STYLEGUIDE.md). Edit shared types in Rust and run `pnpm contracts` to regenerate the TypeScript definitions.
 
 ### Working with a coding agent
 
@@ -39,6 +42,9 @@ any platform you could not exercise.
 The native case opens an app window and uses a scripted provider in a temporary workspace. Run one native case at a time. Live tests use your provider account and may incur charges. See the [testing guide](docs/testing.md) for focused checks.
 
 ## Open a pull request
+
+Before opening a PR, check for upstream changes. Sync and recheck affected
+behavior only if those changes affect your work.
 
 Open a PR against `main` using the [template](.github/pull_request_template.md).
 Normal merges require an approving review from someone other than the last
