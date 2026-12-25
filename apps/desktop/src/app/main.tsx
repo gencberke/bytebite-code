@@ -57,9 +57,24 @@ function WindowsFrame() {
   )
 }
 
-// The one startup read of the settings store: the first paint already uses the saved theme, and
-// side panels and the settings form start from the same read. The host applies the window's side.
-const root = createRoot(document.getElementById('root')!)
+const container = document.getElementById('root')!
+if (isWindowsPlatform) {
+  container.dataset.windowsFrame = ''
+  // Tauri listens on document for presses on the session strip. Leave its
+  // scrollbar to WebView2 while keeping empty space above it draggable.
+  container.addEventListener('mousedown', (event) => {
+    const strip = event.target
+    if (
+      strip instanceof HTMLElement &&
+      strip.matches('[data-tab-strip] > nav') &&
+      event.offsetY >= strip.clientHeight
+    ) {
+      event.stopPropagation()
+    }
+  })
+}
+
+const root = createRoot(container)
 function render(ready: boolean) {
   const app = ready && (
     <FirstRunGate controller={controller}>
@@ -82,4 +97,6 @@ function render(ready: boolean) {
 }
 
 if (isWindowsPlatform) render(false)
+// The one startup read of the settings store: the first paint already uses the saved theme, and
+// side panels and the settings form start from the same read. The host applies the window's side.
 void Promise.all([source.settingsStore.load(), source.pagePreviewReady]).then(() => render(true))

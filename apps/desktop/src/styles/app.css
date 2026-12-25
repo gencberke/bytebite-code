@@ -1,2 +1,20 @@
 @import './main.css';
 @source not '../../cosmos';
+
+/* A full WebView2 scrollbar makes the tab row overflow vertically too.
+   Keep the tabs centered and use the lower inset for a draggable thumb. */
+[data-windows-frame] [data-tab-strip] > nav,
+[data-windows-frame] [data-slot='panel-tabs'] > header > nav {
+  align-items: flex-start;
+  padding-block-start: calc((var(--spacing-bar) - var(--spacing-control-sm)) / 2);
+
+  &::-webkit-scrollbar {
+    height: var(--spacing);
+  }
+
+  &:hover::-webkit-scrollbar-thumb,
+  &:focus-within::-webkit-scrollbar-thumb {
+    background: var(--muted-foreground);
+    border-radius: var(--radius);
+  }
+}
