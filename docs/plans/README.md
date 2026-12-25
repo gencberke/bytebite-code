@@ -23,6 +23,7 @@ link for who is working, what is next and what waits for acceptance.
 | [ByteBite's ASCII identity](ascii-character-family.md) | The ocean scene, character family, decorated surfaces and icon ([GEN-271](https://linear.app/gencberke/issue/GEN-271)). |
 | [OpenCode provider adapter](opencode-adapter.md) | Code map, slices, probes and owner answers for the OpenCode adapter ([GEN-302](https://linear.app/gencberke/issue/GEN-302)). |
 | [Windows phase](windows-phase.md) | Experimental Windows 11 port, outstanding work and platform checks (D-86, [GEN-330](https://linear.app/gencberke/issue/GEN-330)). |
+| [Windows frame](windows-frame.md) | Host work and acceptance for the window buttons the app draws on Windows. |
 
 A plan may exist only on the implementing branch. Use the issue's checkout
 and check its source before treating a missing file as missing work. An

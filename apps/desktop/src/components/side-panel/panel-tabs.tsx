@@ -4,6 +4,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } 
 import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
 import { cn } from '@/lib/class-names'
+import { WindowControlsRoom } from '@/components/app-shell/window-controls'
 import { changedFilesSummary, newTabTitle } from './panel-tool-wording'
 import type { PanelTabView } from './panel-tabs-view'
 
@@ -146,6 +147,7 @@ export function PanelTabs({
         <IconButton size="sm" label="Close side panel" onClick={onClosePanel} className="text-muted-foreground">
           <XIcon />
         </IconButton>
+        <WindowControlsRoom />
       </header>
       {children}
     </div>

@@ -7,6 +7,7 @@ import { PanelResizeHandle } from './panel-resize-handle'
 import { panelLimit, useElementWidth } from './panel-sizing'
 import { useSidebarPeek } from './use-sidebar-peek'
 import { usePanelWidth } from './window-layout'
+import { useUnderWindowControls, WindowControlsArea, WindowControlsRoom } from './window-controls'
 import { WindowControlsInset } from './window-controls-inset'
 
 const SIDEBAR = { initial: 280, min: 220, max: 500 }
@@ -98,6 +99,9 @@ export function AppShell({
   const rightMax = panelLimit(RIGHT_PANEL, panelSpace - sidebarWidth - railWidth)
   const rightWidth = rightPanel ? Math.min(preferredRightWidth, rightMax) : 0
   const sidebarMax = panelLimit(SIDEBAR, panelSpace - rightWidth)
+  // On Windows the window's own buttons lie over whichever top row reaches the right edge.
+  const windowControls = useUnderWindowControls()
+  const frameBar = !!(tabs || titlebarActions || sidebarCollapsed)
 
   return (
     <div
@@ -183,7 +187,7 @@ export function AppShell({
         inert={!!cover}
         className={cn('surface-frame flex min-w-0 flex-1 flex-col text-foreground', cover && 'invisible')}
       >
-        {tabs || titlebarActions || sidebarCollapsed ? (
+        {frameBar ? (
           <div
             data-slot="frame-bar"
             data-tauri-drag-region
@@ -192,6 +196,9 @@ export function AppShell({
           >
             {(!cover && tabs) || <div data-tauri-drag-region className="flex-1 self-stretch" />}
             {titlebarActions}
+            <WindowControlsArea covered={windowControls && !rightPanel}>
+              <WindowControlsRoom />
+            </WindowControlsArea>
           </div>
         ) : null}
         <div
@@ -199,7 +206,9 @@ export function AppShell({
           data-has-panel-status-bar={(sidebarCollapsed && !!statusBar) || undefined}
           className="@container/panel relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
         >
-          <main className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</main>
+          <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <WindowControlsArea covered={windowControls && !rightPanel && !frameBar}>{children}</WindowControlsArea>
+          </main>
           {/* Keep the narrow panel's icon rail space while its controls live in the overlay. */}
           {(peek.open || cover) && sidebarCollapsed && statusBar ? (
             <div aria-hidden className="order-first hidden w-10 shrink-0 @max-[65rem]/panel:block" />
@@ -245,6 +254,7 @@ export function AppShell({
             className="flex h-bar shrink-0 select-none items-center gap-1 px-2"
           >
             {cover.tabs}
+            <WindowControlsRoom />
           </div>
           <div className="@container/panel relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
             <main className="flex min-h-0 min-w-0 flex-1 flex-col">{cover.page}</main>

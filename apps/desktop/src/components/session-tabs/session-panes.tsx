@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { PanelResizeHandle } from '@/components/app-shell/panel-resize-handle'
+import { useUnderWindowControls, WindowControlsArea, WindowControlsRoom } from '@/components/app-shell/window-controls'
 import { panelLimit, useElementWidth } from '@/components/app-shell/panel-sizing'
 import { ConversationCoveredContext } from '@/components/session-timeline/chat-page'
 import { IconButton } from '@/components/ui/icon-button'
@@ -26,6 +27,7 @@ export function SessionPanes({
   render: (key: string) => ReactNode
   onFocus: (key: string) => void
 }) {
+  const windowControls = useUnderWindowControls()
   const groups = paneRects(layout)
   const minWidth = Math.max(...groups.map((p) => (PANE_MIN.width * 100) / p.rect.width))
   const minHeight = Math.max(...groups.map((p) => (PANE_MIN.height * 100) / p.rect.height))
@@ -47,7 +49,9 @@ export function SessionPanes({
             style={{ left: rect.left + '%', top: rect.top + '%', width: rect.width + '%', height: rect.height + '%' }}
             className={cn('absolute flex min-w-0 flex-col', rect.left > 0 && 'border-l', rect.top > 0 && 'border-t')}
           >
-            {render(key)}
+            <WindowControlsArea covered={windowControls && rect.top === 0 && rect.left + rect.width === 100}>
+              {render(key)}
+            </WindowControlsArea>
           </section>
         ))}
       </div>
@@ -75,6 +79,7 @@ export function PaneFrame({ tabs, actions, panel, children, onClose }: PaneSlots
         <IconButton label="Close pane" onClick={onClose}>
           <XIcon />
         </IconButton>
+        <WindowControlsRoom />
       </div>
       <div ref={body} className="relative flex min-h-0 flex-1 overflow-hidden">
         <div
@@ -101,7 +106,7 @@ export function PaneFrame({ tabs, actions, panel, children, onClose }: PaneSlots
                 onWidthChange={setPreferred}
               />
             )}
-            {panel}
+            <WindowControlsArea covered={false}>{panel}</WindowControlsArea>
           </aside>
         )}
       </div>

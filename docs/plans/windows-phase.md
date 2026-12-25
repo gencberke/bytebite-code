@@ -329,7 +329,7 @@ actions only). Claude Code and Codex: checks, sign-in, models, a Turn with
 file work, approvals, Stop, restart and continue. Deterministic cases first,
 then live cases under the standing permission in
 [D-63](../decisions.md#d-63-live-runs-with-claude-haiku-55-and-gpt-6-luna-at-medium-need-no-further-permission).
-The window uses the system frame until decision 3 is made. External links
+The window uses the system frame until the [Windows frame](windows-frame.md) lands. External links
 (seam 12) come here because sign-in needs them.
 
 ### W4: workspace and Git
@@ -509,7 +509,7 @@ Recommendation first. None blocks this draft; decisions 1 and 2 block sizing.
 | --- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | 1   | When does the phase start, and may the probes run earlier?                                        | Run the probes when convenient: they change nothing in the repository. Start W0 on its own word.                      |
 | 2   | Does the first Windows release include workspace and Git capabilities?                            | No. Ship W3's build for the owner's use, then do W4. The phase is not done until W4 is delivered or deliberately cut. |
-| 3   | Window frame: the system title bar, or a frame the app draws                                      | The system title bar through W3; decide with pictures in W5 (P8).                                                     |
+| 3   | Window frame: the system title bar, or a frame the app draws                                      | Decided, owner 2026-12-25: the app draws it. See the [Windows frame](windows-frame.md).                               |
 | 4   | Translucency on Windows                                                                           | Unavailable in the first release; the setting says so.                                                                |
 | 5   | Windows versions                                                                                  | Windows 11 on x64. Windows 10 untested; ARM not built.                                                                |
 | 6   | Closing the last window                                                                           | As the spec already says: confirm or shut down. No tray icon.                                                         |

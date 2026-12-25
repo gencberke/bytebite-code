@@ -1,6 +1,7 @@
 import { useRef, type CSSProperties } from 'react'
 import { PanelResizeHandle } from '@/components/app-shell/panel-resize-handle'
 import { panelLimit, useElementWidth } from '@/components/app-shell/panel-sizing'
+import { WindowControlsRoom } from '@/components/app-shell/window-controls'
 import { usePanelWidth } from '@/components/app-shell/window-layout'
 import { ProjectIcon } from '@/components/session-list/project-icon'
 import { Button } from '@/components/ui/button'
@@ -82,6 +83,7 @@ function DashboardHeader({ view, actions, selected }: Props & { selected?: Dashb
       >
         <ArrowRotateCwIcon />
       </IconButton>
+      <WindowControlsRoom />
     </header>
   )
 }
