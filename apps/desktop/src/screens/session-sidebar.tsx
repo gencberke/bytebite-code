@@ -1,4 +1,5 @@
 import type { BackgroundActivity, BackgroundSessions } from '@/app-source/background-tasks-source'
+import { foldedGroups, rememberFoldedGroups } from '@/app/project-preferences'
 import { ComposeEditSquareIcon, GridIcon, PlusIcon } from '@/components/ui/icons'
 import { type ReactNode, memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { Command, Project, SessionSummary, WorkspaceCheckout } from '@/generated/contracts'
@@ -190,8 +191,9 @@ function groupOf(sessions: SessionSummary[], id: string | undefined) {
 }
 
 /**
- * Projects view or Activity view. Collapse and how many Sessions each group shows are deliberately
- * local view state, kept while Activity shows, so a round trip returns the Projects the user left.
+ * Projects view or Activity view. Folds are remembered on this device. How many Sessions each group
+ * shows is deliberately local view state. Both are kept while Activity shows, so a round trip returns
+ * the Projects the user left.
  */
 export function SessionSidebar({
   readPreview,
@@ -218,7 +220,8 @@ export function SessionSidebar({
   onActivityOrderChange,
   checkouts
 }: Props) {
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string | null>>(new Set())
+  const [collapsed, setCollapsed] = useState(foldedGroups)
+  useEffect(() => rememberFoldedGroups(collapsed), [collapsed])
   const [shelves, setShelves] = useState<ReadonlyMap<string | null, number>>(new Map())
   const [renamingProject, setRenamingProject] = useState<string>()
   const [removing, setRemoving] = useState<Project>()
@@ -243,7 +246,12 @@ export function SessionSidebar({
   useEffect(() => {
     shownView.current = view
   }, [view])
+  // The list mounts again whenever a hidden sidebar shows; the Session already selected then is not a
+  // new choice and leaves its group folded.
+  const opened = useRef({ selected, selectedGroup })
   useEffect(() => {
+    if (opened.current.selected === selected && opened.current.selectedGroup === selectedGroup) return
+    opened.current = { selected, selectedGroup }
     if (selectedGroup !== undefined && shownView.current !== 'activity') unfold(selectedGroup)
   }, [selected, selectedGroup])
   useEffect(() => {

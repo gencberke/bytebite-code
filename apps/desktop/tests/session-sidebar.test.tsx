@@ -98,7 +98,7 @@ test('a read Done mark fades on the clock without preparing menus, and a selecte
       session('open', 'Open', 110)
     ]
     const container = window.document.getElementById('root')!
-    const root = createRoot(container)
+    let root = createRoot(container)
     const menus: string[] = []
     const noOp = () => {}
     const show = (selected?: string) =>
@@ -171,6 +171,26 @@ test('a read Done mark fades on the clock without preparing menus, and a selecte
       await show('folder')
       assert.equal(heading.getAttribute('aria-expanded'), 'true')
       assert.deepEqual(rowIds(recents), ['folder'])
+      // Folds outlive the list: a relaunch, or a hidden sidebar shown again, keeps them, also for the
+      // group of the Session already selected.
+      const reopen = async (selected?: string) => {
+        await React.act(async () => root.unmount())
+        root = createRoot(container)
+        await show(selected)
+      }
+      await React.act(async () => heading.click())
+      await React.act(async () => folded().querySelector<HTMLButtonElement>('button[aria-expanded]')!.click())
+      await reopen()
+      assert.deepEqual(rowIds(), ['top', 'open'])
+      await reopen('b')
+      assert.deepEqual(rowIds(folded()), [])
+      await show('a')
+      assert.deepEqual(rowIds(folded()), ['a', 'b'], 'a new selection still opens its group')
+      await reopen()
+      assert.deepEqual(rowIds(), ['top', 'a', 'b', 'open'], 'an opened group stays open')
+      window.localStorage.setItem('bytebite.foldedGroups', '{')
+      await reopen()
+      assert.deepEqual(rowIds(), ['top', 'a', 'b', 'open', 'folder'], 'an unreadable value opens every group')
     } finally {
       await React.act(async () => root.unmount())
     }
