@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type WheelEventHandler } from 'react'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/class-names'
@@ -11,10 +11,41 @@ export type TurnNavigatorView = {
   jump(position: number, id?: string, progress?: number): void
 }
 
-const widths = ['scale-x-100', 'scale-x-75', 'scale-x-50', 'scale-x-35']
 const turnLabel = (position: number) => `Turn ${position + 1}`
 
-export function TurnNavigator({ view, current }: { view: TurnNavigatorView; current: number }) {
+/** Only the marks wait for a pause. Paging and the reading anchor follow every scroll. */
+export function useReadingTurn() {
+  const [reading, setReading] = useState<number>()
+  const pending = useRef<number | undefined>(undefined)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const commit = useCallback(() => {
+    clearTimeout(timer.current)
+    timer.current = undefined
+    setReading(pending.current)
+  }, [])
+  useEffect(() => () => clearTimeout(timer.current), [])
+  const track = useCallback(
+    (position: number | undefined, source: 'scroll' | 'layout' | 'jump') => {
+      pending.current = position
+      if (source === 'scroll') {
+        clearTimeout(timer.current)
+        timer.current = setTimeout(commit, 140)
+      } else if (source === 'jump' || !timer.current) commit()
+    },
+    [commit]
+  )
+  return { reading, track }
+}
+
+export function TurnNavigator({
+  view,
+  current,
+  onWheel
+}: {
+  view: TurnNavigatorView
+  current: number
+  onWheel?: WheelEventHandler<HTMLDivElement>
+}) {
   const [preview, setPreview] = useState<number>()
   const [remote, setRemote] = useState<TurnPreview>()
   const [error, setError] = useState<number>()
@@ -41,7 +72,8 @@ export function TurnNavigator({ view, current }: { view: TurnNavigatorView; curr
       role="group"
       aria-label="Conversation turns"
       data-slot="turn-navigator"
-      className="absolute left-2 top-1/2 z-10 flex -translate-y-1/2 flex-col"
+      onWheel={onWheel}
+      className="absolute turn-navigator-position top-1/2 z-10 flex -translate-y-1/2 flex-col"
     >
       {positions.map((index) => {
         const entry =
@@ -49,7 +81,6 @@ export function TurnNavigator({ view, current }: { view: TurnNavigatorView; curr
         const prompt = entry?.prompt ?? turnLabel(index)
         const reply = entry?.reply ?? (error === index ? 'Could not load this turn.' : 'Loading…')
         const active = current === index
-        const distance = Math.abs(index - (preview ?? current))
         return (
           <Tooltip
             key={index}
@@ -61,20 +92,17 @@ export function TurnNavigator({ view, current }: { view: TurnNavigatorView; curr
               <Button
                 variant="ghost"
                 size="2xs"
-                className="h-2.5 w-11 justify-start hover:bg-transparent"
+                className="group h-4 w-10 hover:bg-transparent"
                 aria-label={entry ? `${turnLabel(index)}: ${prompt}` : turnLabel(index)}
                 aria-current={active ? 'location' : undefined}
                 onClick={() => view.jump(index, entry?.id)}
               >
                 <span
                   className={cn(
-                    'h-0.5 w-7 origin-left rounded-full motion-safe:transition-transform',
-                    widths[distance] ?? 'scale-x-25',
-                    preview === index || (active && preview === undefined)
-                      ? 'bg-foreground'
-                      : active
-                        ? 'bg-foreground/50'
-                        : 'bg-foreground/25'
+                    'h-0.5 rounded-full',
+                    active
+                      ? 'w-4 bg-foreground'
+                      : 'w-3 bg-foreground/30 group-hover:bg-foreground/60 group-focus-visible:bg-foreground/60'
                   )}
                 />
               </Button>

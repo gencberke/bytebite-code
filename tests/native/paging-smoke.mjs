@@ -192,8 +192,38 @@ async function delayedPrepend(app, id, moveReader) {
       window.fetch = state.original
       delete window.__prependAcceptance
     })
-    await app.browser.setWindowSize(1280, 850)
   }
+
+  // A tab remembers its reading position. Check the same Item on return, then
+  // explicitly follow the end so the next cold-page check starts at the latest three.
+  const { expected } = app.result.delayedPrepend.at(-1)
+  await app.newSession()
+  await app.browser.$(`[data-session-row-id="${id}"] [role="button"]`).click()
+  await app.browser.$(`[data-item-id="${expected.id}"]`).waitForExist()
+  await bodyReadsFinished(app)
+  try {
+    app.result.delayedPrepend.at(-1).reopened = await stableReadingPoint(app, expected)
+  } catch (error) {
+    app.result.restoreTrace = await app.browser.execute(() => {
+      const scroll = document.querySelector('[data-slot="history-scroll"]')
+      return {
+        top: scroll.scrollTop,
+        maximum: scroll.scrollHeight - scroll.clientHeight,
+        trace: window.__BYTEBITE_CODE_SCROLL_TRACE__.slice(-16).map(({ anchor, ...event }) => ({
+          ...event,
+          item: anchor?.itemId,
+          offset: anchor?.offset
+        }))
+      }
+    })
+    throw error
+  }
+  await app.browser.$('button=Jump to latest').click()
+  await until(
+    async () => !(await app.browser.$('button=Jump to latest').isExisting()),
+    'following before leaving the tab'
+  )
+  await app.browser.setWindowSize(1280, 850)
 }
 
 /** The native app owns history and the adapter; only the external Codex process is scripted. */
@@ -211,6 +241,33 @@ export async function pagingSmoke(app) {
 
   const marks = '[data-slot="turn-navigator"] button'
   assert.equal((await app.browser.$$(marks)).length, prompts.length)
+  const measureMarks = async () => {
+    const { value } = await settledSample(app.browser, 'Turn marks beside the transcript', () => {
+      const rail = document.querySelector('[data-slot="turn-navigator"]')
+      const column = document.querySelector('[data-slot="history-scroll"] > div')
+      return {
+        gap: column.getBoundingClientRect().left - rail.getBoundingClientRect().right,
+        targets: [...rail.querySelectorAll('button')].map((button) => button.getBoundingClientRect().height),
+        widths: [...rail.querySelectorAll('button > span')].map((mark) => mark.getBoundingClientRect().width)
+      }
+    })
+    assert.ok(value.gap >= 0 && value.gap <= 24, `marks next to the text: ${value.gap}px`)
+    assert.ok(
+      value.targets.every((height) => height >= 14),
+      'separate, selectable Turn targets'
+    )
+    assert.equal(new Set(value.widths.slice(0, -1)).size, 1, 'equal inactive marks')
+    assert.ok(value.widths.at(-1) <= 20, 'compact current mark')
+    return value
+  }
+  const expanded = await measureMarks()
+  await app.browser.$('button[aria-label="Hide sidebar"]').click()
+  await app.browser.$('button[aria-label="Show sidebar"]').waitForDisplayed()
+  const collapsed = await measureMarks()
+  await app.appearance('turns-sidebar-hidden')
+  await app.browser.$('button[aria-label="Show sidebar"]').click()
+  await app.browser.$('button[aria-label="Hide sidebar"]').waitForDisplayed()
+  app.result.turnMarks = { expanded, collapsed }
   const first = app.browser.$(marks)
   await first.moveTo()
   await until(async () => {
@@ -221,6 +278,7 @@ export async function pagingSmoke(app) {
     return text.includes(prompts[0]) && text.includes('Codex peer finished.')
   }, 'preview the unloaded first Turn and its reply')
   assert.equal((await turns(app)).length, 3, 'preview leaves the history window alone')
+  assert.deepEqual((await measureMarks()).widths, expanded.widths, 'preview keeps every mark in place')
   await app.appearance('turn-preview')
   await first.click()
   await until(

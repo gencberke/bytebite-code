@@ -17,7 +17,7 @@ import { HistoryScrollbar, historyProgress, updateHistoryScrollbar } from './his
 import { useHistoryOpening } from './use-history-opening'
 import { motionReduced } from '@/lib/motion-preference'
 import { HistoryContent } from '@/components/session-timeline/history-content'
-import { TurnNavigator, type TurnNavigatorView } from './turn-navigator'
+import { TurnNavigator, useReadingTurn, type TurnNavigatorView } from './turn-navigator'
 import { JumpToLatest } from './jump-to-latest'
 import { HistoryEdge, type HistoryEdgeView } from './history-edge'
 import { HistoryLayout, historyEntryBounds, traceHistoryLayout } from './history-layout'
@@ -116,6 +116,7 @@ export function SessionView({ readingPositions, sessionId, timeline, dock, compo
   const content = useRef<HTMLDivElement>(null)
   const bottom = useRef<HTMLDivElement>(null)
   const initial = useRef(sessionId ? readingPositions?.get(sessionId) : undefined)
+  const restoredThrough = useRef<string | undefined>(undefined)
   const following = useRef(!initial.current)
   const previousTop = useRef(0)
   const previousGeometry = useRef({ height: 0, client: 0 })
@@ -135,7 +136,7 @@ export function SessionView({ readingPositions, sessionId, timeline, dock, compo
   // Several short Turns can share one clamped scroll position. Keep the chosen
   // mark until the reader moves or its Turn leaves the viewport.
   const chosen = useRef<string | undefined>(undefined)
-  const [reading, setReading] = useState<string>()
+  const { reading, track: trackTurn } = useReadingTurn()
   const navigator = history?.navigator
   // One Turn leaves nowhere to go, so its lone mark would only crowd the text.
   const marks = navigator && navigator.last > 0 ? navigator : undefined
@@ -213,7 +214,7 @@ export function SessionView({ readingPositions, sessionId, timeline, dock, compo
       if (insertion.current === saved) insertion.current = undefined
     }
   }, [])
-  const restoreAnchor = useCallback((measured?: { anchor: Anchor; drift?: number }) => {
+  const restoreAnchor = useCallback(() => {
     const element = scroller.current,
       saved = anchor.current
     if (!element || following.current) return
@@ -235,7 +236,7 @@ export function SessionView({ readingPositions, sessionId, timeline, dock, compo
       }
     }
     if (!saved) return
-    const delta = measured?.anchor === saved ? measured.drift : anchorDrift(element, saved)
+    const delta = anchorDrift(element, saved)
     if (delta === undefined) return
     if (!held && Math.abs(delta) <= 0.5) return
     const previous = element.scrollTop
@@ -245,6 +246,25 @@ export function SessionView({ readingPositions, sessionId, timeline, dock, compo
       previousTop.current = element.scrollTop
       automaticTop.current = element.scrollTop
     }
+    // A reopened tab can have too few Turns below its saved message to reach
+    // the saved offset. Extend only that edge, once per advancing page.
+    const history = latestHistory.current
+    if (
+      saved === initial.current &&
+      previous + delta > element.scrollTop + 1 &&
+      element.style.paddingBottom &&
+      history?.hasNewer &&
+      !history.loading &&
+      !history.newerLoading &&
+      !history.newerError &&
+      !jump.current
+    ) {
+      const last = history.navigator?.entries.at(-1)?.id
+      if (last && last !== restoredThrough.current) {
+        restoredThrough.current = last
+        history.onLoadNewer?.()
+      }
+    }
     if (held && held.entry.isConnected && !jump.current) {
       const box = historyEntryBounds(held.entry)
       const viewport = element.getBoundingClientRect()
@@ -252,7 +272,7 @@ export function SessionView({ readingPositions, sessionId, timeline, dock, compo
       else held.offset = box.top - viewport.top
     }
   }, [rememberAnchor])
-  const reportViewport = useCallback(() => {
+  const reportViewport = useCallback((moving = false) => {
     const onViewport = latestHistory.current?.onViewport
     const element = scroller.current
     if (!element || !onViewport || latestHistory.current?.task) return
@@ -294,8 +314,13 @@ export function SessionView({ readingPositions, sessionId, timeline, dock, compo
     visibleIds.reverse()
     const follows = following.current || !!jump.current
     if (follows || (chosen.current && !visibleIds.includes(chosen.current))) chosen.current = undefined
-    if (latestHistory.current?.navigator)
-      setReading(follows ? undefined : (chosen.current ?? readingId ?? visibleIds[0]))
+    if (nav && !jump.current) {
+      // A previously highlighted Turn may already have left the resident page.
+      // Keep its absolute position until the new reading line resolves.
+      const id = chosen.current ?? readingId ?? visibleIds[0]
+      const position = following.current ? nav.last : nav.entries.find((turn) => turn.id === id)?.position
+      if (position !== undefined) trackTurn(position, moving ? 'scroll' : chosen.current ? 'jump' : 'layout')
+    }
     const saved = !follows && !anchor.current?.inherited && anchor.current?.turnId === visibleIds[0] ? anchor.current : undefined
     const next: HistoryViewport = {
       visibleIds,
@@ -326,7 +351,7 @@ export function SessionView({ readingPositions, sessionId, timeline, dock, compo
       return
     lastViewport.current = next
     onViewport(next)
-  }, [sessionId, readingPositions])
+  }, [sessionId, readingPositions, trackTurn])
   const loadOlder = useCallback(() => {
     const history = latestHistory.current
     if (!history?.hasOlder || history.loading) return
@@ -343,7 +368,7 @@ export function SessionView({ readingPositions, sessionId, timeline, dock, compo
     if (!element || history?.task || !history?.onLoadInView || !history.hasOlder || history.loading || history.error)
       return
     if (element.scrollTop > EDGE_THRESHOLD) return
-    if (!following.current) rememberAnchor()
+    if (!following.current && (!initial.current || anchor.current !== initial.current)) rememberAnchor()
     history.onLoadInView()
   }, [rememberAnchor])
   const recordGeometryClamp = useCallback(({ top, maximum, height, client }: ReturnType<typeof scrollGeometry>) => {
@@ -357,10 +382,11 @@ export function SessionView({ readingPositions, sessionId, timeline, dock, compo
     return true
   }, [])
   const acceptScroll = useCallback(
-    (geometry: ReturnType<typeof scrollGeometry>) => {
+    (geometry: ReturnType<typeof scrollGeometry>, beforeEvent = false) => {
       if (recordGeometryClamp(geometry)) return
       const history = latestHistory.current
-      const { top, maximum } = geometry
+      const { maximum, height, client } = geometry
+      let top = geometry.top
       const upward = top < previousTop.current
       const downward = top > previousTop.current
       traceHistoryLayout('scroll', {
@@ -372,8 +398,28 @@ export function SessionView({ readingPositions, sessionId, timeline, dock, compo
       })
       // Anchor restoration already records its offset, independently of follow.
       if (!upward && !downward) return
-      chosen.current = undefined
       const held = insertion.current
+      const resized = previousGeometry.current.height !== height || previousGeometry.current.client !== client
+      if (!following.current && anchor.current && !held && (beforeEvent || resized)) {
+        // A page can land between native movement and its scroll event. The anchor's
+        // displacement in content coordinates excludes the reader's own movement.
+        const element = scroller.current!
+        const drift = anchorDrift(element, anchor.current)
+        const shift = drift === undefined ? 0 : drift + top - previousTop.current
+        // WebKit can clamp at an intermediate shorter layout while opening
+        // a tab or replacing a page. Input clears automaticTop before scrolling.
+        const restoring = anchor.current === initial.current && automaticTop.current === previousTop.current
+        if (upward && (shift < -0.5 || (restoring && resized))) {
+          previousTop.current = automaticTop.current = top
+          traceHistoryLayout('clamp', { top, maximum })
+          return
+        }
+        if (Math.abs(shift) > 0.5) {
+          element.scrollTop += shift
+          top = element.scrollTop
+        }
+      }
+      chosen.current = undefined
       if (held) {
         held.offset += previousTop.current - top
         if (downward || held.offset >= geometry.client) insertion.current = undefined
@@ -383,12 +429,12 @@ export function SessionView({ readingPositions, sessionId, timeline, dock, compo
       // the wheel does; an inspector's task navigation is not the reader's to cancel this way.
       if (history?.task && 'position' in history.task) history.navigator?.cancel()
       history?.cancelFind?.()
-      automaticTop.current = undefined
+      automaticTop.current = top === geometry.top ? undefined : top
       previousTop.current = top
       const distance = maximum - top
       // Moving up releases following immediately. Moving down can resume it only at the
       // conversation end; an in-view continuation still has pages for the reader to browse.
-      const atEnd = !upward && distance <= FOLLOW_THRESHOLD
+      const atEnd = !upward && distance <= 1
       if (!atEnd) following.current = false
       else if (!following.current && !history?.hasNewer) {
         const viewport = scroller.current!.getBoundingClientRect()
@@ -397,7 +443,7 @@ export function SessionView({ readingPositions, sessionId, timeline, dock, compo
       // The near-end zone stays quiet: Jump to latest appears once the reader is clearly away.
       setAwayFromEnd(distance > FOLLOW_THRESHOLD)
       if (!following.current) rememberAnchor()
-      reportViewport()
+      reportViewport(true)
       // Start the next bounded read before a moving reader hits the resident edge.
       // Passive layout still uses the strict top-edge rule.
       const ahead = Math.max(EDGE_THRESHOLD, Math.min(240, geometry.client * 0.4))
@@ -433,7 +479,7 @@ export function SessionView({ readingPositions, sessionId, timeline, dock, compo
     const follow = (smooth: boolean) => {
       following.current = true
       anchor.current = undefined
-      setReading(undefined)
+      trackTurn(undefined, 'jump')
       setAwayFromEnd(false)
       const element = scroller.current
       if (element) scrollToEnd(element, scrollGeometry(element), smooth)
@@ -450,7 +496,7 @@ export function SessionView({ readingPositions, sessionId, timeline, dock, compo
       if (installed) follow(false)
       else reportViewport()
     })
-  }, [scrollToEnd, reportViewport])
+  }, [scrollToEnd, reportViewport, trackTurn])
   // A send of the user's own returns the view to the latest Turn; a view already following
   // the loaded end shows the new Turn by following it.
   const handledRequest = useRef(latestRequest)
@@ -474,30 +520,11 @@ export function SessionView({ readingPositions, sessionId, timeline, dock, compo
     // and grow again before this callback. A still-pinned reader has no input
     // to accept in that case. Wheel, keys and pointer presses release the pin.
     const pinned = following.current && automaticTop.current === previousTop.current
-    const unprocessedUpward = !pinned && top < Math.min(previousTop.current, maximum)
-    // A replaced page can drop rows above a reader and add others below in one commit. WebKit may
-    // clamp at the short layout in between. The anchor then sits higher in the content, which the
-    // reader's own scroll never causes, so the anchor is restored instead of forgotten.
-    let measured: { anchor: Anchor; drift?: number } | undefined
-    if (!following.current && anchor.current && top < previousTop.current && automaticTop.current !== top) {
-      const drift = anchorDrift(element, anchor.current)
-      measured = { anchor: anchor.current, drift }
-      if (drift !== undefined && drift + top - previousTop.current < -0.5) {
-        traceHistoryLayout('clamp', { top, maximum })
-        previousTop.current = automaticTop.current = top
-      }
-    }
-    // WebKit may commit layout before delivering a native scroll event. Accept
-    // that movement first; a height-change clamp is geometry, not reader input.
-    if (
-      top !== previousTop.current &&
-      automaticTop.current !== top &&
-      (unchangedGeometry || unprocessedUpward || insertion.current)
-    )
-      acceptScroll(geometry)
+    if (top !== previousTop.current && automaticTop.current !== top && (!pinned || unchangedGeometry))
+      acceptScroll(geometry, true)
     const overflowed = previousGeometry.current.height - previousGeometry.current.client > 0.5
     if (following.current) scrollToEnd(element, geometry)
-    else if (overflowed && maximum <= 0.5 && !latestHistory.current?.loading) {
+    else if (overflowed && maximum <= 0.5 && !latestHistory.current?.loading && !latestHistory.current?.hasNewer) {
       // The whole conversation came to fit without the reader moving (the dock shrank, the window
       // grew): their view is at the latest edge again, so what arrives next is shown (T3 Code's
       // re-arm at the end). A reader reading older Turns has a read under way and stays.
@@ -505,7 +532,7 @@ export function SessionView({ readingPositions, sessionId, timeline, dock, compo
       anchor.current = undefined
       setAwayFromEnd(false)
     } else {
-      restoreAnchor(measured)
+      restoreAnchor()
       // Content growing below a reader who left from the near-end zone carries them away from it.
       setAwayFromEnd(maximum - element.scrollTop > FOLLOW_THRESHOLD)
     }
@@ -695,14 +722,9 @@ export function SessionView({ readingPositions, sessionId, timeline, dock, compo
     <HistoryLayout.Provider value={layout}>
       <div data-slot="session-view" className="@container relative flex min-h-0 flex-1 flex-col text-chat-foreground">
         {findBar}
-        {marks && (
-          <TurnNavigator
-            view={marks}
-            current={marks.entries.find((turn) => turn.id === reading)?.position ?? marks.last}
-          />
-        )}
+        {marks && <TurnNavigator view={marks} current={reading ?? marks.last} onWheel={onWheel} />}
         {navigator?.failed && (
-          <div role="alert" className="absolute left-14 top-1/2 z-10 surface-floating p-3 text-row">
+          <div role="alert" className="turn-navigator-position absolute ml-12 top-1/2 z-10 surface-floating p-3 text-row">
             Could not open this turn. Select it to retry.
           </div>
         )}
@@ -716,7 +738,7 @@ export function SessionView({ readingPositions, sessionId, timeline, dock, compo
           }}
           onKeyDown={onKeyDown}
           onWheel={onWheel}
-          className={`${marks ? '@max-[54rem]:pl-14' : ''} ${paged ? 'history-paged' : 'scrollbar-stable'}${awayFromEnd || !dockClearsFade ? ' transcript-fade' : ''} min-h-0 flex-1 overflow-y-auto px-3 pt-8 pb-8${history ? ' scroll-anchor-manual' : ''}`}
+          className={`${marks ? 'turn-gutter' : 'px-3'} ${paged ? 'history-paged' : 'scrollbar-stable'}${awayFromEnd || !dockClearsFade ? ' transcript-fade' : ''} min-h-0 flex-1 overflow-y-auto overscroll-y-none pt-8 pb-8${history ? ' scroll-anchor-manual' : ''}`}
         >
           <div ref={content} className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-6">
             {history ? <HistoryEdge view={{ ...history, onLoad: loadOlder }} /> : null}

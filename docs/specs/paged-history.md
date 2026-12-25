@@ -45,6 +45,10 @@ to nine consecutive Turns around the reading position. Every Turn has a mark,
 including provider-started work. Use the latest Turn's zero-based position to
 size the range. Preview only the requested Turn when it is outside the loaded
 window. A preview must leave the timeline and reading position untouched.
+While scrolling, keep the reading anchor and history window current. Update the
+highlight after a short pause, using the Turn at the upper quarter of the
+viewport or the latest Turn when following. An explicit selection takes effect
+as soon as its destination opens.
 
 Selecting a mark reads around its Turn ID if necessary, stops following and
 brings the opening message into view. A newer selection supersedes a pending
@@ -79,7 +83,7 @@ Jump to latest resumes following. No navigation action sends provider input.
 | Turn active, any history window | New output, Request or settlement | Controls remain current and approvals remain reachable. Follow the live end only while the user is already following it; otherwise preserve their place. |
 | Reader left the end | The whole conversation comes to fit the view without their moving (the dock's Request card closes, the window grows) | Their view is at the latest edge again and follows it, so new work, including a Turn the engine starts (a Request notice or a delegated task's result), is shown, as in T3 Code. A reader whose older-Turn read is pending stays where they are (GEN-69). |
 | Any history window | The user sends or steers a message | Return to the live end, reading the latest page when it is not loaded, and follow it, so the user's own message and its Turn are visible wherever the reader was (T3 Code, D-50; GEN-181). Only the user's own send or steer moves the view: a queued message starts no Turn yet and, as in T3 Code, keeps the reader's place, like other new work. |
-| Read pending | Switch Session, select draft or delete Session | Invalidate the old view generation and discard late results. Release its historical cache. Selection of a Session opens its latest page; cross-selection/relaunch scroll restoration is not added. |
+| Read pending | Switch Session, select draft or delete Session | Invalidate the old view generation and discard late results. Release its historical cache. Within the same window, return to the saved reading position of the [Session tab](projects-and-sessions.md#multi-session-navigation) when available. Otherwise open its latest page. Reading positions do not survive relaunch. |
 | Stream gap or renderer reconnect | Resync | Stop merging into the stale projection. Refresh control state and a bounded window around the current anchor; invalidate old body reads and replay only valid later events. If the anchor was removed, show the latest available window with an explanation. |
 | Application restarts | Launch | Read no completed bodies merely to discover recovery candidates. Old cursors expire. Preserve saved content, references and receipt idempotency; unfinished content stays unsaved. |
 
@@ -99,7 +103,9 @@ Jump to latest resumes following. No navigation action sends provider input.
    The position is approximate because unmounted Turns have no measured height.
 3. The older Turn is prepended in ordinary conversation order. Preserve the
    current visible message and its viewport offset; do not reset the conversation
-   or jump to the bottom. Continuing upward repeats the same interaction.
+   or jump to the bottom. If a page arrives during a scroll, preserve the
+   reader's movement as well as the offset. Moving back down resumes live
+   following at the actual end. Continuing upward repeats the same interaction.
    When scrolling up brings a nested page boundary or gap into view within a
    Turn, keep the first visible entry immediately below that insertion at its
    viewport offset, including while the loading row appears or disappears.

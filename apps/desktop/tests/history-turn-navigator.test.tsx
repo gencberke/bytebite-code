@@ -247,6 +247,88 @@ test('reader control of the Turn Navigator and paged scrollbar', async (t) => {
       assert.equal(await marks(0), 0)
       assert.equal(await marks(1), 2)
     })
+    // Give the three resident Turns real positions relative to the moving viewport.
+    // Layout can commit a height change before the browser delivers its scroll event.
+    let instance = 0
+    async function transcript() {
+      instance++
+      const render = () =>
+        React.act(async () =>
+          root.render(
+            <TooltipProvider>
+              <SessionView
+                key={instance}
+                composer={null}
+                history={{ ...paging!, onViewport() {}, onLoad() {}, onLoadNewer() {} }}
+                timeline={paging!.navigator!.entries.map(({ id }) => (
+                  <div key={id} data-turn-id={id} />
+                ))}
+              />
+            </TooltipProvider>
+          )
+        )
+      await render()
+      const element = container.querySelector<HTMLElement>('[data-slot="history-scroll"]')!
+      let above = 0
+      let below = 0
+      element.getBoundingClientRect = () => new window.DOMRect(0, 0, 300, 400)
+      Object.defineProperty(element, 'scrollHeight', { get: () => 2000 + above + below })
+      container.querySelectorAll<HTMLElement>('[data-turn-id]').forEach((row, index) => {
+        row.getBoundingClientRect = () => new window.DOMRect(0, above + index * 650 - element.scrollTop, 300, 650)
+      })
+      return {
+        element,
+        move: (top: number) =>
+          React.act(async () => {
+            element.scrollTop = top
+            element.dispatchEvent(new window.Event('scroll'))
+          }),
+        resize: (before: number, after: number) => {
+          above = before
+          below = after
+          return render()
+        }
+      }
+    }
+    await t.test('the mark waits out a burst and settles on the final reading position', async (t) => {
+      t.mock.timers.enable({ apis: ['setTimeout'] })
+      const { move, resize } = await transcript()
+      const current = () => container.querySelector('[aria-current="location"]')?.getAttribute('aria-label')
+      assert.match(current()!, /^Turn 10:/)
+      await move(910)
+      await React.act(async () => t.mock.timers.tick(80))
+      await move(320)
+      await resize(0, 100)
+      await React.act(async () => t.mock.timers.tick(80))
+      assert.match(current()!, /^Turn 10:/)
+      await React.act(async () => t.mock.timers.tick(150))
+      assert.match(current()!, /^Turn 8:/)
+    })
+    await t.test('the marks pass wheel input to the transcript without snapping to the end', async () => {
+      const { move, element, resize } = await transcript()
+      await move(1540)
+      const mark = container.querySelector('[data-slot="turn-navigator"] button')!
+      await React.act(async () => {
+        mark.dispatchEvent(wheel(30, 0))
+      })
+      await move(element.scrollTop)
+      await resize(0, 100)
+      assert.equal(element.scrollTop, 1570)
+    })
+    await t.test('a prepend and a pending upward scroll both count', async () => {
+      const { move, element, resize } = await transcript()
+      await move(900)
+      element.scrollTop -= 60
+      await resize(300, 0)
+      assert.equal(element.scrollTop, 1140)
+    })
+    await t.test('a reply growing below the reader cannot undo a pending downward scroll', async () => {
+      const { move, element, resize } = await transcript()
+      await move(900)
+      element.scrollTop += 60
+      await resize(0, 300)
+      assert.equal(element.scrollTop, 960)
+    })
   } finally {
     await React.act(async () => root.unmount())
     history.close()

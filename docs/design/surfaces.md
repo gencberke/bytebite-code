@@ -294,11 +294,12 @@ including any existing byte-loss notice. It keeps the bounded inner scroll and
 reserves space for the icon. The command-output success/failure/drop fixtures
 are part of the baseline the owner accepted on 2026-11-20; no body-part navigator is added.
 
-The Turn navigator sits halfway down the left edge of the conversation. Its
-marks are 10 px apart. The current Turn is bright. Hover or keyboard focus
-lengthens nearby marks and shows the question and reply beside the selected
-mark. Click or Enter goes to that Turn. The owner approved the compact
-[GEN-327](https://linear.app/gencberke/issue/GEN-327) design on 2026-12-15.
+The Turn navigator sits halfway down the left side of the message column,
+including when the sidebar is hidden. Each mark has a 40 × 16 px target.
+The current Turn is bright and 16 px wide. Other marks stay 12 px wide.
+Hover or keyboard focus previews the question and reply without moving the
+marks or dimming the current Turn. Click or Enter goes to that Turn.
+This refines the original [GEN-327](https://linear.app/gencberke/issue/GEN-327) design.
 
 The Session title lives in its sidebar row and its tab, its status in both. The conversation has no header of its own: the side panel and fork icons sit at the right end of the main frame's top row. A Session's actions are behind the "···" on its tab, shown on hover and focus, and its sidebar row's menus repeat them; Quit is ⌘Q and the app menu (D-55). Only supported actions appear. The user's message is a borderless bubble. A Turn is headed by one quiet left-aligned line without rules ("Worked for 22s · GPT-6.2 · 18k tokens", D-62); settled, it shows duration and, when supplied, model and token count, and its chevron folds the work. A Markdown table in a reply sits on the canvas with header and row rules and scrolls sideways when wider than the column; a folded tool run reads "Read 4 files, ran 2 commands"; a model switch is a one-line notice. The expired Request receipt says “No longer answerable”. The composer stays below a pending Request; planned queue/steer availability follows provider capabilities and the Request takes focus when it appears. See `components/session-timeline/` and `components/session-requests/` fixtures.
 

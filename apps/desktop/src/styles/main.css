@@ -1515,6 +1515,18 @@ body:has([data-dragging-tab]) [data-slot='tooltip-content']:has([data-slot='sess
   inset-inline-end: -2px;
 }
 
+/* Hold the marks beside the centered transcript. In a narrow pane the right
+   margin yields first, then the text wraps, leaving room for the hit targets. */
+@utility turn-gutter {
+  --gutter: calc(12 * var(--spacing));
+  padding-left: var(--gutter);
+  padding-right: clamp(3 * var(--spacing), 100% - var(--chat-content-max-width) - var(--gutter), var(--gutter));
+}
+
+@utility turn-navigator-position {
+  left: max(0px, (100% - var(--chat-content-max-width)) / 2 - 12 * var(--spacing));
+}
+
 /* The mounted history window has its own Turn-based position indicator. */
 @utility history-paged {
   scrollbar-width: none;
