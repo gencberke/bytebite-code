@@ -17,12 +17,15 @@ pub fn short_label(label: &str, cwd: Option<&Path>) -> Option<String> {
     if !(first.starts_with('/')
         || first.starts_with("./")
         || is_assignment(first)
+        || matches!(first, "export" | "source" | "eval" | "env")
         || windows_path(first)
         || command.split_whitespace().any(|word| {
-            word.strip_prefix('-').is_some_and(|flag| {
-                flag.starts_with(|ch: char| ch.is_ascii_alphanumeric() || ch == '-')
-            })
+            is_assignment(word)
+                || word.strip_prefix('-').is_some_and(|flag| {
+                    flag.starts_with(|ch: char| ch.is_ascii_alphanumeric() || ch == '-')
+                })
         })
+        || may_be_secret(command)
         || command.contains(['|', ';', '&', '\n'])
         || (command.len() > 64 && takes_subcommand(first)))
     {
@@ -132,6 +135,7 @@ fn steps(script: &str) -> Vec<&str> {
     let mut end = None;
     let mut quote = None;
     let mut depth = 0_usize;
+    let mut no_arith_close = false;
     let mut heredocs: Vec<&str> = Vec::new();
     let mut at = 0;
     while at < bytes.len() {
@@ -144,12 +148,17 @@ fn steps(script: &str) -> Vec<&str> {
                 }
             }
             (byte @ (b'\'' | b'"' | b'`'), None) => quote = Some(byte),
-            // `$((1 << 4))` shifts; it opens no here-document.
+            // `$((1 << 4))` shifts; it opens no here-document. A missing `))` is recorded
+            // once so repeated `((` stay linear.
             (b'$' | b'(', None)
-                if script[at..].trim_start_matches('$').starts_with("((")
-                    && let Some(close) = script[at..].find("))") =>
+                if !no_arith_close
+                    && (script[at..].starts_with("((") || script[at..].starts_with("$((")) =>
             {
-                at += close + 1;
+                if let Some(close) = script[at..].find("))") {
+                    at += close + 1;
+                } else {
+                    no_arith_close = true;
+                }
             }
             (b'$', None) if next == Some(b'(') => {
                 depth += 1;
@@ -205,6 +214,9 @@ fn steps(script: &str) -> Vec<&str> {
                 }
                 if byte == b'\n' {
                     for mark in heredocs.drain(..) {
+                        if at >= bytes.len() {
+                            break;
+                        }
                         at = heredoc_end(script, at, mark);
                     }
                 }
@@ -413,6 +425,7 @@ fn step_argument(program: &str, step: &str, cwd: Option<&Path>) -> Option<String
 fn may_be_secret(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     text.contains('=')
+        || (text.contains("://") && (text.contains('@') || text.contains('?')))
         || lower.contains("bearer ")
         || [
             "ghp_",
@@ -776,5 +789,24 @@ mod tests {
             let label = command_target(line, None);
             assert!(label.is_none_or(|label| !label.contains('\n')), "{line}");
         }
+    }
+
+    #[test]
+    fn repeated_unclosed_arithmetic_and_credential_urls_stay_fast_and_redacted() {
+        let unclosed = "$((".repeat(20_000);
+        let started = std::time::Instant::now();
+        let _ = command_target(&unclosed, None);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "unclosed arithmetic stayed linear"
+        );
+        assert_eq!(
+            command_target("rg https://admin:hunter2@host.com src", None).as_deref(),
+            Some("rg")
+        );
+        assert_eq!(
+            short_label("export GITHUB_TOKEN=ghp_1234567890abcdef", None).as_deref(),
+            Some("export")
+        );
     }
 }

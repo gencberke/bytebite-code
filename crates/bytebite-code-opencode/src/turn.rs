@@ -696,24 +696,35 @@ impl Turn<'_> {
     }
 
     /// A compaction Turn's end, from what OpenCode marked.
-    fn compaction_end(&self, compaction: Compaction, reason: &str) -> TurnEnd {
+    fn compaction_end(
+        &self,
+        compaction: Compaction,
+        reason: &str,
+        usage: Option<TurnUsage>,
+    ) -> TurnEnd {
         let message = match compaction {
             Compaction::Completed => {
                 let _ = self.events.send(ProviderEvent::Compacted {
                     tokens_before: None,
                     tokens_after: None,
                 });
-                return Outcome::Completed.into();
+                return TurnEnd {
+                    usage,
+                    ..Outcome::Completed.into()
+                };
             }
             Compaction::Failed(message) => message,
             Compaction::Unconfirmed => COMPACTION_FAILED.into(),
         };
-        Outcome::Failed {
-            message,
-            detail: Some(format!("stopReason: {reason}")),
-            limit: None,
+        TurnEnd {
+            usage,
+            ..Outcome::Failed {
+                message,
+                detail: Some(format!("stopReason: {reason}")),
+                limit: None,
+            }
+            .into()
         }
-        .into()
     }
 
     /// The conversation's own work shows the prompt running, so OpenCode
@@ -969,7 +980,7 @@ impl Turn<'_> {
         }
         self.streams.finish(self.events);
         if let Some(compaction) = self.compaction.clone() {
-            return Ok(self.compaction_end(compaction, reason));
+            return Ok(self.compaction_end(compaction, reason, prompt_usage(&result["usage"])));
         }
         let notice = match reason {
             "end_turn" if self.produced => None,

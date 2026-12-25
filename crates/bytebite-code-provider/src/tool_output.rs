@@ -58,6 +58,9 @@ pub fn json_text(value: &Value) -> String {
     if let Some(text) = value.as_str() {
         return text.into();
     }
+    if !has_binary(value) {
+        return value.to_string();
+    }
     let mut visible = value.clone();
     omit_binary(&mut visible);
     visible.to_string()
@@ -82,6 +85,24 @@ fn block_text(block: &Value) -> String {
         _ => None,
     }
     .unwrap_or_else(|| json_text(block))
+}
+
+fn has_binary(value: &Value) -> bool {
+    if let Some(entries) = value.as_array() {
+        entries.iter().any(has_binary)
+    } else if let Some(object) = value.as_object() {
+        let local = match object.get("type").and_then(Value::as_str) {
+            Some("image" | "audio" | "base64") => object.contains_key("data"),
+            Some("resource") => object
+                .get("resource")
+                .and_then(Value::as_object)
+                .is_some_and(|resource| resource.contains_key("blob")),
+            _ => false,
+        };
+        local || object.values().any(has_binary)
+    } else {
+        false
+    }
 }
 
 fn omit_binary(value: &mut Value) {

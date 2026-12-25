@@ -311,7 +311,8 @@ recheck and write. Reading the last two parts of a large output rose from 0.02 t
 
 ## macOS and Windows
 
-The design uses only SQLite and Rust code, with no platform branches. The numbers
+The design uses SQLite and Rust code, confining OS volume and free-space checks
+to one small platform seam (`history_space_volume.rs`). The numbers
 here come from one Mac. Windows differs in ways that need measuring:
 
 - `%TEMP%` can be on another drive, so the space check covers both.

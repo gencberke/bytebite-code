@@ -40,6 +40,7 @@ export const SEAMS = [
     files: ['crates/bytebite-code-runtime/src/provider_installation.rs']
   },
   { seam: 'Store ownership lock', files: ['crates/bytebite-code-engine/src/history_store.rs'] },
+  { seam: 'History storage volume', files: ['crates/bytebite-code-engine/src/history_space_volume.rs'] },
   {
     seam: 'Pinned workspace access',
     files: [

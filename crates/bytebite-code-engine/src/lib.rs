@@ -2928,7 +2928,7 @@ impl Engine {
                     ..
                 } => {
                     effect = self.compact_idle_session(
-                        &state,
+                        &mut state,
                         &mut receipt,
                         &mut changes,
                         (&session_id, &turn_id),

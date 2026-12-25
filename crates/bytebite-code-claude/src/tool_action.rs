@@ -96,7 +96,8 @@ pub(crate) fn with_exit(
         action.exit_code = output
             .lines()
             .next()
-            .and_then(|line| line.strip_prefix("Exit code "))
+            .and_then(|line| line.strip_prefix("Exit code"))
+            .and_then(|rest| rest.strip_prefix(':').or_else(|| rest.strip_prefix(' ')))
             .and_then(|code| code.trim().parse().ok());
     }
     action

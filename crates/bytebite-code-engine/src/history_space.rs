@@ -9,6 +9,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "history_space_volume.rs"]
+mod volume;
+#[cfg(test)]
+use volume::available_bytes;
+
 /// `PRAGMA auto_vacuum` for a store whose freed pages can be returned in steps.
 const INCREMENTAL: u32 = 2;
 /// Fewer free pages (4 MB) stay in the file for new history to reuse.
@@ -49,7 +54,7 @@ pub(super) fn track_existing(connection: &Connection, path: &Path) -> Result<(),
     let free = pragma(connection, "freelist_count").map_err(text)?;
     let used = u64::from(pages.saturating_sub(free))
         * u64::from(pragma(connection, "page_size").map_err(text)?);
-    if !has_room(path, &std::env::temp_dir(), used, available_bytes) {
+    if !has_room(path, &std::env::temp_dir(), used, volume::available_bytes) {
         return Ok(());
     }
     let rewritten = connection
@@ -68,7 +73,7 @@ fn has_room(
     available: impl Fn(&Path) -> Option<u64>,
 ) -> bool {
     let copy = used.saturating_add(used / 5);
-    let needed = if same_volume(store, temporary) {
+    let needed = if volume::same_volume(store, temporary) {
         copy.saturating_mul(2)
     } else {
         copy
@@ -77,59 +82,6 @@ fn has_room(
     [folder, temporary]
         .into_iter()
         .all(|folder| available(folder).is_some_and(|bytes| bytes >= needed))
-}
-
-#[cfg(unix)]
-fn same_volume(left: &Path, right: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    match (std::fs::metadata(left), std::fs::metadata(right)) {
-        (Ok(left), Ok(right)) => left.dev() == right.dev(),
-        _ => true,
-    }
-}
-
-/// Folders on different drives are on different volumes. Anything less clear
-/// counts as one volume, which asks for more room.
-#[cfg(not(unix))]
-fn same_volume(left: &Path, right: &Path) -> bool {
-    use std::path::{Component, Prefix};
-    let drive = |path: &Path| match path.components().next() {
-        Some(Component::Prefix(prefix)) => match prefix.kind() {
-            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
-                Some(letter.to_ascii_uppercase())
-            }
-            _ => None,
-        },
-        _ => None,
-    };
-    match (drive(left), drive(right)) {
-        (Some(left), Some(right)) => left == right,
-        _ => true,
-    }
-}
-
-#[cfg(unix)]
-fn available_bytes(folder: &Path) -> Option<u64> {
-    let volume = rustix::fs::statvfs(folder).ok()?;
-    volume.f_bavail.checked_mul(volume.f_frsize)
-}
-
-#[cfg(windows)]
-fn available_bytes(folder: &Path) -> Option<u64> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-    let folder: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
-    let mut available = 0;
-    // SAFETY: the path is NUL-terminated and `available` outlives the call.
-    let read = unsafe {
-        GetDiskFreeSpaceExW(
-            folder.as_ptr(),
-            &mut available,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        )
-    };
-    (read != 0).then_some(available)
 }
 
 fn log_bytes(store: &Path) -> u64 {

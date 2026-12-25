@@ -349,7 +349,7 @@ impl Engine {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn compact_idle_session(
         &self,
-        state: &State,
+        state: &mut State,
         receipt: &mut CommandReceipt,
         changes: &mut Vec<EntityUpdate>,
         target: (&str, &str),
@@ -358,10 +358,11 @@ impl Engine {
     ) -> Option<Effect> {
         let (session_id, turn_id) = target;
         let now_ms = now();
-        let current = state
+        let ticket_matched = state
             .live(session_id)
             .and_then(|live| live.compaction_wake.as_ref())
-            .is_some_and(|wake| Some(wake.ticket.as_str()) == ticket)
+            .is_some_and(|wake| Some(wake.ticket.as_str()) == ticket);
+        let current = ticket_matched
             && state
                 .compaction_wake_at(session_id, now_ms)
                 .is_some_and(|at| at <= now_ms);
@@ -389,6 +390,10 @@ impl Engine {
             .count()
             > usize::from(admitted);
         if !current || !eligible || others {
+            // Release a spent wake instead of retaining an otherwise empty SessionLive entry.
+            if ticket_matched {
+                state.update_live(session_id, |live| live.compaction_wake = None);
+            }
             receipt.error = Some(NOT_IDLE.into());
             return None;
         }

@@ -1493,6 +1493,7 @@ async fn hosted_tool_snapshots_show_each_call_and_its_own_result() {
         assert_eq!(shell.2.title, "  echo \"Running check\"\nexit 7\n");
         assert_eq!(shell.1, "", "no second command or service metadata");
     }
+    assert_eq!(results[5].2.action.as_ref().unwrap().exit_code, Some(7));
     assert_ne!(
         results[0].0, results[3].0,
         "a hosted id cannot alias a client tool id"

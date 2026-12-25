@@ -30,6 +30,7 @@ impl Call {
         } else {
             (self.name.clone(), self.input.clone())
         };
+        let action = crate::tool_action::with_exit(self.action.clone(), &output, status);
         ProviderEvent::ItemUpdated {
             completed: status != WorkStatus::Running,
             // Keep the service call id distinct from the client tool id.
@@ -41,7 +42,7 @@ impl Call {
                 status,
                 output,
                 output_dropped_bytes: 0,
-                action: self.action.clone(),
+                action,
                 changes: vec![],
             }),
         }

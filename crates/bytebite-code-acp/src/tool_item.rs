@@ -188,11 +188,18 @@ fn project(
                     .map(|url| ToolAction::new(ToolActionKind::Web, url, None)),
                 _ => None,
             };
-            let output = match content_text() {
-                text if !text.is_empty() => text,
-                // An MCP result keeps its content blocks inside the raw output.
-                _ if is_mcp_result(raw_output) => mcp_result(raw_output).unwrap_or_default(),
-                _ => readable(raw_output),
+            let output = if mcp_input.is_some() && is_mcp_result(raw_output) {
+                // Keep structuredContent when ACP display content omits or only summarizes it.
+                mcp_result(raw_output)
+                    .filter(|text| !text.is_empty())
+                    .unwrap_or_else(content_text)
+            } else {
+                match content_text() {
+                    text if !text.is_empty() => text,
+                    // An MCP result keeps its content blocks inside the raw output.
+                    _ if is_mcp_result(raw_output) => mcp_result(raw_output).unwrap_or_default(),
+                    _ => readable(raw_output),
+                }
             };
             let input = match mcp_input.unwrap_or(&tool["rawInput"]) {
                 Value::Null => String::new(),
