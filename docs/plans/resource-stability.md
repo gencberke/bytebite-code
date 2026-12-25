@@ -79,13 +79,12 @@ control. Keep the reproducer and revert the intervention independently.
 
 ### Presentation and animation
 
-- Measure a running scripted Turn with time labels visible, hidden for 60
-  seconds, then restored. Compare timer callbacks, CPU and wakeups with a
-  visible but unfocused window. If hidden ticks matter, pause only the
-  subscribed intervals in `lib/clock.ts`. Refresh both snapshots before
-  notifying subscribers once on return. Test midnight, repeated transitions,
-  last unsubscribe and late subscriptions. Audit the separate one-shot
-  timers in `lib/presentation-clock.tsx` independently.
+- In the macOS WebKit resources case, the live Turn label changed 30 times
+  during a minute hidden before `ff76639c` and zero times after. The two
+  presentation intervals now pause while hidden and refresh together on
+  return. Keep the visible but unfocused case ticking. Check process CPU and
+  wakeups separately on a release build. One-shot Dashboard and limit
+  deadlines in `lib/presentation-clock.tsx` remain independent.
 - Keep visibility, focus, viewport intersection and surface coverage distinct.
   Ocean already gates its frame loop. Resource sampling follows visibility
   and holders. Dashboard automatic work also depends on focus and coverage.
@@ -101,18 +100,26 @@ control. Keep the reproducer and revert the intervention independently.
 ### Memory across two panes
 
 `real-source/session-source.ts` constructs a separate `RealWorkspaceFiles`
-per view. Each allows 10 MiB of inactive previews, 32 MiB of chat image
-strings and 20,000 inactive directory entries. `app/history-cache-budget.ts`
-accounts for 16 MiB and 1,000 entries per budget. These are accounting units.
-Decoded images, GPU surfaces and process memory require separate measurements.
+per view. Since `4780df23`, panes share a 10 MiB limit for inactive file
+previews. Chat image strings (32 MiB) and inactive directory entries (20,000)
+remain per pane. `app/history-cache-budget.ts` accounts for 16 MiB and 1,000
+entries per budget. Decoded images, GPU surfaces and process memory require
+separate measurements.
+
+In a two-source Node 26.9.0 probe, the median incremental JS heap for 1,000
+untouched Sessions fell from 1,787,528 to 139,968 bytes over nine setups per
+revision. Twenty Markdown previews (524,288 characters each) retained 20
+then 10 MiB inactive across two panes, both in the same workspace and in
+separate ones. Recent revisits stayed at 20 total source reads. Evicted
+previews require a fresh read and retain their reading position.
 
 Compare one pane, two panes reading the same workspace and two independent
 workspaces. Cycle through 20 Sessions with text, Markdown and image previews,
 close the second pane and revisit the first. Log retained costs by owner,
 pending reads, misses, rereads and reopen latency alongside 30 and 60 second
 recovery. Check that closed owners release subscriptions and late results
-cannot repopulate them. Fix a lifetime leak first. If duplicate inactive
-payloads dominate, try a window budget for that cache alone. Evict only
+cannot repopulate them. Measure rereads under pressure before extending
+the window policy to another cache. Evict only
 reconstructible inactive data. Preserve workspace and revision boundaries,
 visible content, drafts, unfinished output, selection and scroll anchors.
 
@@ -126,7 +133,7 @@ in reverse order. Verify that a branch switch waits or reports busy safely.
 Measure Stop and Send acceptance separately in the scripted app under load.
 A slow read alone does not establish control latency.
 
-Prefer discarding obsolete queued requests at their source. Keep history
+File previews now discard superseded queued reads at their source. Keep history
 reservations, attachment cancellation, Changes deadlines and search ordering
 local. Never free a live worker's permit early. Require independent QA for
 changes touching control, including duplicate sends, lost requests and
@@ -157,7 +164,7 @@ sidebar recovery.
 ## Implementation review
 
 - **State:** not reviewed
-- **Last review:** No implementation yet. On 2026-12-25, Gemini Neon advisor
+- **Last review:** Plan review only. On 2026-12-25, Gemini Neon advisor
   (task `35f52c8d`) and Opus 5.6 critic (task `6c2a8aff`) examined the approach
   against the checkout at `c119e126`. Codex selected paired measurements
   before any shared scheduling or cache policy.
