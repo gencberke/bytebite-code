@@ -51,3 +51,35 @@ test('append batches replay across the initial snapshot and stop at the first ga
     disconnectTransport()
   }
 })
+
+test('workspace consumers follow membership and folder changes independently of title updates', async () => {
+  const engine = new ScriptedEngine()
+  connectTransport(engine)
+  const snapshots = []
+  const connection = connectEngine(
+    (snapshot, _, changed) => snapshots.push([snapshot.sessions[0]?.title, changed]),
+    () => {},
+    assert.fail,
+    assert.fail
+  )
+  try {
+    await settle()
+    for (const [title, workspace] of [
+      ['First', '/a'],
+      ['Renamed', '/a'],
+      ['Moved', '/b']
+    ])
+      engine.emit(partialWire({ kind: 'sessionChanged', session: { id: 's', workspace, title } }))
+    engine.emit(partialWire({ kind: 'sessionArchived', sessionId: 's' }))
+    assert.deepEqual(snapshots, [
+      [undefined, true],
+      ['First', true],
+      ['Renamed', false],
+      ['Moved', true],
+      [undefined, true]
+    ])
+  } finally {
+    connection.close()
+    disconnectTransport()
+  }
+})

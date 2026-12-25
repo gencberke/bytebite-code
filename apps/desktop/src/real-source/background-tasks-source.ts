@@ -1,3 +1,4 @@
+import { ConcurrencyLimit } from '../lib/concurrency-limit.ts'
 import type {
   BackgroundTask,
   BackgroundTaskOutput,
@@ -21,6 +22,7 @@ type SessionTasks = {
   headers: Map<string, VersionedTask>
   state: BackgroundTasksState
   reads: Map<string, Promise<void>>
+  queued?: boolean
 }
 type OutputWatch = {
   sessionId: string
@@ -31,8 +33,10 @@ type OutputWatch = {
   timer?: ReturnType<typeof setTimeout>
 }
 
+const rosterKey = JSON.stringify(null)
 const emptySession: BackgroundTasksState = { tasks: [], loading: false }
 const emptyOutput: BackgroundTaskOutputState = { tail: '', revision: '', droppedBytes: '0', loading: false }
+const rosterConcurrency = 4
 const refreshMs = 1000
 const errorMessage = (error: unknown) =>
   error instanceof Error
@@ -48,7 +52,10 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
   private outputs = new Map<string, OutputWatch>()
   private liveSessions = new Set<string>()
   private activeSessions = new Map<string, BackgroundActivity>()
-  private selected?: string
+  private readonly selected = new Map<symbol, string>()
+  // Reconnecting may reveal many live Sessions at once. Bound speculative header reads,
+  // leaving direct item and task requests independent of that backlog.
+  private rosterReads = new ConcurrencyLimit(rosterConcurrency)
   private epoch?: string
   private sequence = -1
   private closed = false
@@ -84,10 +91,14 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
   readOutput = (sessionId: string, taskId: string) =>
     this.outputs.get(outputKey(sessionId, taskId))?.state ?? emptyOutput
 
-  select = (sessionId?: string) => {
-    if (this.closed) return
-    this.selected = sessionId
-    if (sessionId) void this.load(sessionId)
+  watchSession = (sessionId: string) => {
+    if (this.closed) return () => {}
+    const pane = Symbol()
+    this.selected.set(pane, sessionId)
+    void this.load(sessionId)
+    return () => {
+      this.selected.delete(pane)
+    }
   }
 
   ensureForItem = (sessionId: string, itemId: string) => this.load(sessionId, { itemId })
@@ -102,11 +113,24 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
     return session
   }
 
+  // Queue only the speculative request. Opening a waiting Session claims its read immediately.
+  private queueRoster(sessionId: string) {
+    const session = this.session(sessionId)
+    if (session.queued || session.reads.has(rosterKey)) return
+    session.queued = true
+    void this.rosterReads.run(async () => {
+      if (!session.queued || this.sessions.get(sessionId) !== session) return
+      session.queued = false
+      if (this.liveSessions.has(sessionId)) await this.load(sessionId, undefined, false)
+    })
+  }
+
   private load(sessionId: string, lookup?: TaskLookup, notifyLoading = true): Promise<void> {
     const epoch = this.epoch
     if (!epoch) return Promise.resolve()
     const session = this.session(sessionId)
-    const key = JSON.stringify(lookup ?? null)
+    const key = lookup ? JSON.stringify(lookup) : rosterKey
+    if (!lookup) session.queued = false
     const existing = session.reads.get(key)
     if (existing) return existing
     const floor = this.sequence
@@ -190,9 +214,13 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
     this.epoch = value.epoch
     this.sequence = value.sequence
     // A snapshot only names live Sessions. Read their headers once, including off-screen Sessions.
-    for (const id of value.backgroundTaskSessions ?? []) this.setActive(id, true)
+    // Build the initial activity map once. Incremental events use copy-on-write after publication.
+    this.liveSessions = new Set(value.backgroundTaskSessions)
+    this.activeSessions = new Map()
+    for (const id of this.liveSessions) this.activeSessions.set(id, { hasAgent: true, hasCommand: false })
     this.publish()
-    if (this.selected) void this.load(this.selected)
+    for (const id of new Set(this.selected.values())) void this.load(id)
+    for (const id of this.liveSessions) this.queueRoster(id)
     for (const watch of this.outputs.values()) this.startWatching(watch)
   }
 
@@ -201,7 +229,7 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
     this.sequence = sequence
     if (update.kind === 'sessionRemoved' || update.kind === 'sessionArchived') {
       this.sessions.delete(update.sessionId)
-      if (this.selected === update.sessionId) this.selected = undefined
+      for (const [pane, id] of this.selected) if (id === update.sessionId) this.selected.delete(pane)
       for (const [key, watch] of this.outputs) {
         if (watch.sessionId !== update.sessionId) continue
         this.resetOutput(watch)
@@ -232,7 +260,7 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
     if (present) {
       const session = this.sessions.get(sessionId)
       if (session?.state.tasks.some((task) => task.state.kind !== 'ended')) this.updateTasks(sessionId, session)
-      else void this.load(sessionId, undefined, false)
+      else this.queueRoster(sessionId)
     }
     return true
   }
@@ -338,6 +366,8 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
     this.submit({ kind: 'stopAllBackgroundTasks', sessionId, commandId })
 
   resync() {
+    // A stalled read from the old connection cannot occupy slots in the new one.
+    this.rosterReads = new ConcurrencyLimit(rosterConcurrency)
     this.epoch = undefined
     this.sequence = -1
     this.activeSessions = new Map()
@@ -352,6 +382,6 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
     this.listeners.clear()
     this.resync()
     this.outputs.clear()
-    this.selected = undefined
+    this.selected.clear()
   }
 }

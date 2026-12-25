@@ -21,7 +21,7 @@ export function readUsageHistory(query: UsageHistoryQuery) {
 
 /** Global continuity and summary updates only; selected history has independent bounded reads. */
 export function connectEngine(
-  onSnapshot: (snapshot: Snapshot, change?: EngineEvent['update']) => void,
+  onSnapshot: (snapshot: Snapshot, change: EngineEvent['update'] | undefined, workspacesChanged: boolean) => void,
   onEvent: (event: EngineEvent) => void,
   onResync: () => void,
   onError: (message: string) => void
@@ -56,12 +56,15 @@ export function connectEngine(
       const update = event.update
       snapshot = { ...snapshot, sequence: event.sequence }
       let summaryChanged = true
+      // File trees, Changes and checkout watches follow membership and workspace identity only.
+      let workspacesChanged = false
       if (update.kind === 'projectChanged') {
         snapshot.projects = [...snapshot.projects.filter((project) => project.id !== update.project.id), update.project]
       } else if (update.kind === 'projectRemoved') {
         snapshot.projects = snapshot.projects.filter((project) => project.id !== update.projectId)
       } else if (update.kind === 'sessionRemoved' || update.kind === 'sessionArchived') {
         // An archived Session leaves the active lists as a removed one does; its history stays readable.
+        workspacesChanged = true
         snapshot.sessions = snapshot.sessions.filter((session) => session.id !== update.sessionId)
         if (snapshot.backgroundTaskSessions?.includes(update.sessionId))
           snapshot.backgroundTaskSessions = snapshot.backgroundTaskSessions.filter((id) => id !== update.sessionId)
@@ -78,10 +81,13 @@ export function connectEngine(
             ? [...sessions, update.sessionId]
             : sessions.filter((id) => id !== update.sessionId)
       } else if (update.kind === 'sessionChanged') {
-        const exists = snapshot.sessions.some((session) => session.id === update.session.id)
-        snapshot.sessions = exists
-          ? snapshot.sessions.map((session) => (session.id === update.session.id ? update.session : session))
-          : [update.session, ...snapshot.sessions]
+        const index = snapshot.sessions.findIndex((session) => session.id === update.session.id)
+        workspacesChanged = index < 0 || snapshot.sessions[index]!.workspace !== update.session.workspace
+        if (index < 0) snapshot.sessions = [update.session, ...snapshot.sessions]
+        else {
+          snapshot.sessions = snapshot.sessions.slice()
+          snapshot.sessions[index] = update.session
+        }
       } else if (update.kind === 'providerProfilesChanged') {
         const active = new Set(update.profiles.map((profile) => profile.providerInstance))
         const retired = new Set(
@@ -141,7 +147,7 @@ export function connectEngine(
         summaryChanged = false
       } else summaryChanged = false
       latest = snapshot
-      if (summaryChanged) onSnapshot(snapshot, update)
+      if (summaryChanged) onSnapshot(snapshot, update, workspacesChanged)
       if (active()) onEvent(event)
     }
     const receive = (event: EngineEvent) => {
@@ -166,7 +172,7 @@ export function connectEngine(
       if (!active()) return
       snapshot = initial
       latest = initial
-      onSnapshot(initial)
+      onSnapshot(initial, undefined, true)
       for (const event of buffered) {
         if (!active()) return
         apply(event)

@@ -17,8 +17,8 @@ export type BackgroundSessions = ReadonlyMap<string, BackgroundActivity>
 export interface BackgroundTasksSource {
   subscribe(listener: () => void): () => void
   backgroundTaskSessions(): BackgroundSessions
-  /** Load the live tasks and the latest ended tasks for the selected Session. */
-  select(sessionId?: string): void
+  /** Keep the selected Session's roster current across reconnects while this pane shows it. */
+  watchSession(sessionId: string): () => void
   /** Includes historical headers loaded by either ensure method. */
   readSession(sessionId: string): BackgroundTasksState
   /** Load historical headers on demand. Concurrent calls for the same lookup share one read. */

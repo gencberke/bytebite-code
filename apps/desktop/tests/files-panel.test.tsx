@@ -13,7 +13,8 @@ import { FileMarkdownPreview } from '../src/components/files-panel/file-markdown
 import { FileViewer } from '../src/components/files-panel/file-viewer'
 import type { DirectoryRead } from '../src/app-source/workspace-files-source'
 import { workspaceFileView } from '../src/screens/file-viewer-mapping'
-import { workspaceTreeView } from '../src/screens/workspace-files-mapping'
+import { workspaceTreeReader, workspaceTreeView } from '../src/screens/workspace-files-mapping'
+import { RealWorkspaceFiles } from '../src/real-source/workspace-files-source'
 import type { FileRead } from '../src/app-source/workspace-files-source'
 import type { WorkspaceFileContent } from '../src/generated/contracts'
 
@@ -202,6 +203,68 @@ test('a failed refresh keeps the previous rows under its message and Retry', () 
   assert.match(html, /role="treeitem"[^>]*data-action="error"[^>]*>(?:(?!<\/div>).)*Showing its previous contents/)
   assert.match(html, /<button[^>]*>Retry<\/button>/)
   assert.doesNotMatch(html, /previous contents\. Retry/)
+})
+
+test('refreshing open folders builds the rows again only for the folder that changed', async () => {
+  const folders = Array.from({ length: 6 }, (_, index) => `folder${index}`)
+  const listing = new Map<string, string[]>(folders.map((folder) => [folder, [`${folder}/a.ts`]]))
+  let reads = 0
+  const source = new RealWorkspaceFiles(
+    async ({ sessionId, path }) => {
+      reads++
+      const names = path ? listing.get(path)! : folders
+      return {
+        ...page([]),
+        sessionId,
+        path,
+        // A new token and new objects on every read, as the engine's replies have.
+        revision: `r${reads}`,
+        entries: names.map((name) => ({
+          name,
+          path: name,
+          kind: path ? ('file' as const) : ('directory' as const),
+          ignored: 'notIgnored' as const
+        }))
+      }
+    },
+    async () => assert.fail('no file is read'),
+    { read: () => ({}), save() {}, subscribe: () => () => {} },
+    { read: () => 'source', save() {} }
+  )
+  const settle = async () => {
+    for (let i = 0; i < 10; i++) await new Promise(setImmediate)
+  }
+  source.snapshot({ epoch: 'e', sessions: [{ id: 's', workspace: '/work' }] })
+  source.setVisible({ kind: 'files', sessionId: 's' })
+  await settle()
+  for (const folder of folders) source.toggleFolder('s', folder)
+  await settle()
+
+  const read = workspaceTreeReader()
+  const views = new Set([read(source.tree('s'))])
+  let announced = 0
+  source.subscribe(() => {
+    announced++
+    const view = read(source.tree('s'))
+    assert.deepEqual(view, workspaceTreeView(source.tree('s')), 'the kept rows are the current rows')
+    views.add(view)
+  })
+  const before = reads
+  source.invalidateSession('s')
+  await settle()
+  assert.equal(reads - before, 7, 'the root and every open folder are read again')
+  assert.ok(announced >= 7)
+  assert.equal(views.size, 1, 'a refresh that finds no change keeps the same rows')
+
+  listing.set('folder3', ['folder3/a.ts', 'folder3/b.ts'])
+  source.invalidateSession('s')
+  await settle()
+  assert.equal(views.size, 2, 'one changed folder builds the rows once')
+
+  source.selectPath('s', 'folder3/b.ts')
+  source.toggleFolder('s', 'folder0')
+  assert.equal(views.size, 4, 'a selection and a fold each show at once')
+  source.close()
 })
 
 test('the end of a folder offers Load more, shows more loading, and retries a failed page', () => {

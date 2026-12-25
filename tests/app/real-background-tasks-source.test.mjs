@@ -49,7 +49,7 @@ function fixture() {
 
 test('roster shows unlinked jobs and delayed roster and historical reads preserve newer headers', async () => {
   const { source, change, headers, reply } = fixture()
-  source.select('a')
+  source.watchSession('a')
   assert.equal(source.readSession('a').loading, true)
   await setImmediate()
   assert.equal(headers[0].lookup, undefined)
@@ -90,7 +90,7 @@ test('roster shows unlinked jobs and delayed roster and historical reads preserv
 test('watched output polls at one second, refreshes on revisions and end, and ignores retired reads', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const { source, change, reply, tails } = fixture()
-  source.select('a')
+  source.watchSession('a')
   await setImmediate()
   reply(10, [task()])
   await setImmediate()
@@ -185,7 +185,7 @@ test('a fresh snapshot reloads a selected roster and close fences pending reads'
     { kind: 'stopBackgroundTask', sessionId: 'a', taskId: 'job', commandId: 'one' },
     { kind: 'stopAllBackgroundTasks', sessionId: 'a', commandId: 'all' }
   ])
-  source.select('a')
+  source.watchSession('a')
   await setImmediate()
   source.resync()
   snapshot('e2')
@@ -197,7 +197,7 @@ test('a fresh snapshot reloads a selected roster and close fences pending reads'
   reply(10, [task('current')], 'e2')
   await setImmediate()
   assert.equal(source.readSession('a').tasks[0].id, 'current')
-  source.select('a')
+  source.watchSession('a')
   await setImmediate()
   source.close()
   reply(11, [task('after close')], 'e2')
@@ -283,7 +283,7 @@ test('real Session connection publishes the live sidebar set and sends scoped ho
 test('Retry recovers a failed ended-task read while its output is watched', async (t) => {
   const { source, reply, tails } = fixture()
   t.after(() => source.close())
-  source.select('a')
+  source.watchSession('a')
   await setImmediate()
   reply(10, [task('job', { state: ended })])
   await setImmediate()
@@ -322,4 +322,94 @@ test('an unopened session drops speculative activity on failure and retires its 
   assert.equal(source.backgroundTaskSessions().has('a'), false)
   assert.deepEqual(source.readSession('a').tasks, [])
   source.close()
+})
+
+test('a reconnect bounds speculative reads, reloads each open Session once and ignores retired work', async () => {
+  const { source, headers } = fixture()
+  const live = Array.from({ length: 100 }, (_, index) => 'job-' + index)
+  source.resync()
+  const stop = source.watchSession('gone')
+  stop()
+  source.watchSession('reading')
+  source.watchSession('reading')
+  source.snapshot(partialWire({ epoch: 'e2', sequence: 20, backgroundTaskSessions: live }))
+  await setImmediate()
+  assert.deepEqual(
+    headers.map((h) => h.sessionId),
+    ['reading', ...live.slice(0, 4)]
+  )
+  assert.equal(source.backgroundTaskSessions().size, 100)
+  source.watchSession(live[5])
+  await setImmediate()
+  assert.equal(headers.at(-1).sessionId, live[5], 'selection bypasses waiting background work')
+  source.event({ sequence: 21, update: { kind: 'sessionArchived', sessionId: live[4] } })
+  source.event({
+    sequence: 22,
+    update: { kind: 'sessionControlChanged', sessionId: live[6], runtimePresent: true, hasBackgroundTasks: false }
+  })
+  headers[1].resolve({ epoch: 'e2', sequence: 20, sessionId: live[0], tasks: [task()] })
+  await setImmediate()
+  assert.equal(headers.at(-1).sessionId, live[7])
+  source.close()
+  for (const read of headers) read.resolve({ epoch: 'e2', sequence: 21, sessionId: read.sessionId, tasks: [] })
+  await setImmediate()
+  assert.equal(headers.length, 7, 'closing stops the remaining lookups')
+})
+
+test('a new pane reuses live task headers and shares one output watch with its window', async () => {
+  const { ScriptedEngine, openRealController } = await import('./scripted-engine-connection.ts')
+  const engine = new ScriptedEngine({ backgroundTaskSessions: ['live'] })
+  const calls = []
+  const window = await openRealController({
+    set channel(listener) {
+      engine.channel = listener
+    },
+    invoke(name, args) {
+      if (name === 'read_background_tasks') {
+        calls.push('headers')
+        return Promise.resolve({ epoch: engine.snapshot.epoch, sequence: 1, sessionId: 'live', tasks: [task()] })
+      }
+      if (name === 'read_background_task_output') {
+        calls.push('output')
+        return Promise.resolve({ revision: 'old', tail: 'running', droppedBytes: '0' })
+      }
+      return engine.invoke(name, args)
+    }
+  })
+  try {
+    await setImmediate()
+    const pane = window.source.createPane()
+    const connection = pane.connect({ snapshot() {}, event() {}, resync() {}, error: assert.fail })
+    const first = window.source.backgroundTasks
+    const second = pane.backgroundTasks
+    const a = first.watchOutput('live', 'job')
+    const b = second.watchOutput('live', 'job')
+    await setImmediate()
+    assert.deepEqual(calls, ['headers', 'output'])
+    assert.equal(second.readOutput('live', 'job').tail, 'running')
+    b()
+    connection.close()
+    assert.equal(first.readOutput('live', 'job').tail, 'running')
+    a()
+    assert.equal(first.readOutput('live', 'job').tail, '')
+  } finally {
+    window.close()
+  }
+})
+
+test('a new connection does not wait for blocked reads in the previous one', async () => {
+  const { source, headers } = fixture()
+  source.snapshot(partialWire({ epoch: 'old', sequence: 1, backgroundTaskSessions: ['a', 'b', 'c', 'd', 'e'] }))
+  await setImmediate()
+  source.resync()
+  source.snapshot(partialWire({ epoch: 'next', sequence: 1, backgroundTaskSessions: ['current'] }))
+  await setImmediate()
+  assert.deepEqual(
+    headers.map(({ sessionId }) => sessionId),
+    ['a', 'b', 'c', 'd', 'current']
+  )
+  source.close()
+  for (const read of headers) read.resolve({ epoch: 'old', sequence: 1, sessionId: read.sessionId, tasks: [] })
+  await setImmediate()
+  assert.equal(headers.length, 5)
 })

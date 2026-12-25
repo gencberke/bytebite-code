@@ -16,6 +16,27 @@ import {
 /** A row for a folder's listing: Load more, loading, or a failed read. */
 type Listing = { kind: NonNullable<FileTreeRowView['action']>['kind']; name: string; retry?: boolean }
 
+/**
+ * `workspaceTreeView` for one panel, building the rows again only when something they show has
+ * changed. The source changes its folders in place and announces every read, so a refresh of many
+ * open folders would otherwise build every row once for each of them.
+ */
+export function workspaceTreeReader(): typeof workspaceTreeView {
+  let shown: { reads: unknown[]; view: FileTreeState } | undefined
+  return (tree, changes) => {
+    const reads: unknown[] = [tree.selected, tree.unavailable, changes?.snapshot?.data, tree.folders.size]
+    for (const [path, { page, pending, error, retryMore }] of tree.folders) {
+      const more = !!page?.nextCursor
+      // Reading again shows on the rows only where there are none yet, or more to load.
+      reads.push(path, page?.entries, more, pending && (more || !page?.entries.length), error, retryMore)
+    }
+    reads.push(...tree.expanded)
+    if (shown?.reads.length !== reads.length || !shown.reads.every((value, index) => Object.is(value, reads[index])))
+      shown = { reads, view: workspaceTreeView(tree, changes) }
+    return shown.view
+  }
+}
+
 export function workspaceTreeView(
   { folders, expanded, selected, unavailable }: ReturnType<WorkspaceFilesSource['tree']>,
   changes?: WorkspaceChangesState

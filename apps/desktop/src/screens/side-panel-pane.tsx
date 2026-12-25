@@ -1,11 +1,13 @@
-import { useCallback, useMemo, useSyncExternalStore } from 'react'
+import { useCallback, useMemo, useSyncExternalStore, type ComponentProps } from 'react'
+import type { WorkspaceChangesState } from '@/app-source/workspace-changes-source'
+import type { WorkspaceFilesSource } from '@/app-source/workspace-files-source'
 import { useWorkspaceFiles } from '@/app-source/use-workspace-files'
 import { FileTree } from '@/components/files-panel/file-tree'
 import { FileViewer } from '@/components/files-panel/file-viewer'
 import { FilesActions, FileTabNotice } from '@/components/files-panel/files-actions'
 import { filesTitle, fileTabLimitNotice, unnamedWorkspace } from '@/components/files-panel/files-wording'
 import type { FileTreeRowView } from '@/components/files-panel/files-view'
-import { workspaceTreeView } from './workspace-files-mapping'
+import { workspaceTreeReader } from './workspace-files-mapping'
 import { workspaceFileView } from './file-viewer-mapping'
 import type { SessionController } from '@/app/session-controller'
 import { ChangesPanel, ChangesRefreshButton } from '@/components/changes-panel/changes-panel'
@@ -221,9 +223,10 @@ export function SidePanelPane({
           </SessionBackgroundTasks.Provider>
         )
       ) : showingChanges && workspaceChanges ? null : active?.kind === 'files' && source && tree ? (
-        <FileTree
+        <PanelFileTree
           key={selected}
-          state={workspaceTreeView(tree, current)}
+          tree={tree}
+          changes={current}
           initialScrollTop={tree.scrollTop}
           onScrollTop={(top) => source.rememberTreeScroll(selected, top)}
           onToggle={(row) => source.toggleFolder(selected, row.id)}
@@ -287,4 +290,17 @@ export function SidePanelPane({
       )}
     </PanelTabs>
   )
+}
+
+/** The last listing belongs to the open tree. Switching tabs or Sessions releases its rows. */
+function PanelFileTree({
+  tree,
+  changes,
+  ...props
+}: Omit<ComponentProps<typeof FileTree>, 'state'> & {
+  tree: ReturnType<WorkspaceFilesSource['tree']>
+  changes?: WorkspaceChangesState
+}) {
+  const readTree = useMemo(workspaceTreeReader, [])
+  return <FileTree {...props} state={readTree(tree, changes)} />
 }

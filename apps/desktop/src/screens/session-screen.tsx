@@ -657,7 +657,7 @@ function SessionContent({
   const backgroundTasks = controller.source.backgroundTasks
   useEffect(() => {
     setInspectorSession(undefined)
-    backgroundTasks?.select(selected)
+    if (selected) return backgroundTasks?.watchSession(selected)
   }, [backgroundTasks, selected])
   const showingChanges = sidePanel.open && sidePanel.activeTabId === 'changes'
   // Opening the panel loads its summary; entering Changes refreshes the current workspace.

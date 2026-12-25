@@ -13,6 +13,7 @@ import type {
   ListWorkspaceDirectoryRequest,
   SessionSummary,
   Snapshot,
+  WorkspaceDirectoryEntry,
   WorkspaceDirectoryPage
 } from '../generated/contracts'
 import { canOpenFileTab, closePanelTab } from '../components/side-panel/side-panels.ts'
@@ -51,6 +52,22 @@ const chatImageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/w
 const inactiveBudget = 10 * 1024 * 1024
 const inactiveDirectoryLimit = 20_000
 const ancestors = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '')
+
+/** The entries already shown when a new read lists the same ones, so a refresh that finds no change is seen as none. */
+function keepEntries(shown: WorkspaceDirectoryEntry[] | undefined, read: WorkspaceDirectoryEntry[]) {
+  const same =
+    shown?.length === read.length &&
+    shown.every((entry, index) => {
+      const next = read[index]!
+      return (
+        entry.path === next.path &&
+        entry.name === next.name &&
+        entry.kind === next.kind &&
+        entry.ignored === next.ignored
+      )
+    })
+  return same ? shown : read
+}
 
 export class RealWorkspaceFiles implements WorkspaceFilesSource {
   private sessions = new Map<string, SessionFiles>()
@@ -533,7 +550,7 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
           pages++
           if (!page.nextCursor) break
         }
-        folder.page = page
+        folder.page = page && { ...page, entries: keepEntries(folder.page?.entries, page.entries) }
         folder.pages = pages
         session.unavailable = false
         for (const entry of page?.entries ?? []) {

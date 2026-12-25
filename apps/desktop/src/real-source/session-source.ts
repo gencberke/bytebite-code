@@ -5,7 +5,7 @@ import {
   type SessionObserver,
   type SessionSource
 } from '@/app-source/session-source'
-import type { Command, CommandReceipt } from '@/generated/contracts'
+import type { Command, CommandReceipt, Snapshot } from '@/generated/contracts'
 import { connectEngine, dispatch, readUsageHistory } from './engine-connection'
 import { appUpdates } from './app-updates'
 import { RealProviders } from './provider-source'
@@ -120,6 +120,12 @@ export function createRealSessionSource(): RealSessionSource {
     }
   })
   const answers = createQuestionSubmissions()
+  // All panes observe one engine stream and share its task headers and output watches.
+  const backgroundTasks = new RealBackgroundTasks(
+    (sessionId, lookup) => invoke('read_background_tasks', { sessionId, ...lookup }),
+    (sessionId, taskId) => invoke('read_background_task_output', { sessionId, taskId }),
+    submit
+  )
   const changeReads = new WorkspaceChangeReads()
   const workControl = createRealWorkControlSource(submit)
   const settingsStore = new SettingsStore(
@@ -175,6 +181,7 @@ export function createRealSessionSource(): RealSessionSource {
     appUpdates: appUpdates(),
     appearance: settingsStore.appearance,
     attachments,
+    backgroundTasks,
     diagnostics,
     usageHistory,
     dashboard: {
@@ -221,7 +228,11 @@ export function createRealSessionSource(): RealSessionSource {
     submit,
     captureAttachedDraft
   }
-  const panes = new Set<SessionObserver & { close(): void }>()
+  type Pane = Omit<SessionObserver, 'snapshot'> & {
+    snapshot(value: Snapshot, workspacesChanged: boolean): void
+    close(): void
+  }
+  const panes = new Set<Pane>()
   let connection: ReturnType<typeof connectEngine> | undefined
   let failure: string | undefined
 
@@ -245,11 +256,6 @@ export function createRealSessionSource(): RealSessionSource {
       settingsStore.sidePanels,
       settingsStore.markdownMode
     )
-    const backgroundTasks = new RealBackgroundTasks(
-      (sessionId, lookup) => invoke('read_background_tasks', { sessionId, ...lookup }),
-      (sessionId, taskId) => invoke('read_background_task_output', { sessionId, taskId }),
-      submit
-    )
     let connected = false
     return {
       ...shared,
@@ -259,34 +265,32 @@ export function createRealSessionSource(): RealSessionSource {
       conversation,
       workspaceChanges,
       workspaceFiles,
-      backgroundTasks,
       createPane: () => createView(false),
       connect(observer): SessionConnection {
         if (closed) throw new Error('Session source is closed.')
         if (connected) throw new Error('Session view is already connected.')
         connected = true
         const unsubscribeFiles = workspaceFiles.start()
-        const pane: SessionObserver & { close(): void } = {
-          snapshot(snapshot) {
+        const pane: Pane = {
+          snapshot(snapshot, workspacesChanged) {
             conversation.snapshot(snapshot)
-            workspaceChanges.snapshot(snapshot)
-            workspaceFiles.snapshot(snapshot, root)
-            if (root) settingsStore.sidePanels.sessions(snapshot)
+            if (workspacesChanged) {
+              workspaceChanges.snapshot(snapshot)
+              workspaceFiles.snapshot(snapshot, root)
+              if (root) settingsStore.sidePanels.sessions(snapshot)
+            }
             observer.snapshot(snapshot)
-            backgroundTasks.snapshot(snapshot)
           },
           event(event) {
             conversation.event(event)
             observer.event(event)
             workspaceChanges.event(event)
             workspaceFiles.event(event)
-            backgroundTasks.event(event)
           },
           resync() {
             conversation.resync()
             workspaceChanges.resync()
             workspaceFiles.resync()
-            backgroundTasks.resync()
             observer.resync()
           },
           error: observer.error,
@@ -296,14 +300,13 @@ export function createRealSessionSource(): RealSessionSource {
             workspaceChanges.close()
             unsubscribeFiles()
             workspaceFiles.close()
-            backgroundTasks.close()
           }
         }
         panes.add(pane)
         if (root) start()
         else {
           const snapshot = connection?.snapshot()
-          if (snapshot) pane.snapshot(snapshot)
+          if (snapshot) pane.snapshot(snapshot, true)
           if (failure !== undefined) pane.error(failure)
         }
         return {
@@ -320,7 +323,7 @@ export function createRealSessionSource(): RealSessionSource {
   function start() {
     let synchronizeSettings = true
     connection = connectEngine(
-      (snapshot, change) => {
+      (snapshot, change, workspacesChanged) => {
         if (synchronizeSettings) {
           synchronizeSettings = false
           void settingsStore.synchronize(snapshot.sequence)
@@ -335,8 +338,9 @@ export function createRealSessionSource(): RealSessionSource {
         providers.update(snapshot)
         // Publish only after the observer has adopted the corresponding Session snapshot.
         const workChanged = workControl.update(snapshot, false, change)
-        for (const pane of panes) pane.snapshot(snapshot)
-        sessionCheckouts.snapshot(snapshot)
+        for (const pane of panes) pane.snapshot(snapshot, workspacesChanged)
+        backgroundTasks.snapshot(snapshot)
+        if (workspacesChanged) sessionCheckouts.snapshot(snapshot)
         if (workChanged) workControl.publish()
       },
       (event) => {
@@ -356,6 +360,7 @@ export function createRealSessionSource(): RealSessionSource {
         settingsStore.sidePanels.sessionEvent(event.update)
         for (const pane of panes) pane.event(event)
         sessionArchive.event(event)
+        backgroundTasks.event(event)
         sessionCheckouts.event(event)
         notifications.event(event)
         resourceUsage.event(event)
@@ -364,6 +369,7 @@ export function createRealSessionSource(): RealSessionSource {
         synchronizeSettings = true
         settingsStore.sidePanels.resync()
         sessionArchive.resync()
+        backgroundTasks.resync()
         sessionCheckouts.resync()
         notifications.resync()
         for (const pane of panes) pane.resync()
@@ -388,6 +394,7 @@ export function createRealSessionSource(): RealSessionSource {
     providers.close()
     workControl.close()
     sessionArchive.close()
+    backgroundTasks.close()
     sessionCheckouts.close()
     keepAwake.close()
     resourceUsage.close()
