@@ -12,6 +12,7 @@ import type {
   PreparedNativeSend
 } from '../app-source/attachment-source'
 import type { MessageAttachment, MessageAttachmentContent, MessageAttachmentInput } from '../generated/contracts'
+import { ConcurrencyLimit } from '../lib/concurrency-limit.ts'
 import { fileNameOf } from '../lib/path-names.ts'
 import { browserThumbnails, type AttachmentThumbnails } from './attachment-thumbnail.ts'
 
@@ -25,6 +26,7 @@ type IntakeRecord = {
   view: DraftAttachment
   prepared?: MessageAttachment
   task?: Promise<void>
+  body?: AbortController
   /** A ready image asks for its thumbnail once; a failed attempt keeps the icon. */
   thumbnailRequested?: boolean
 }
@@ -48,13 +50,17 @@ const errorText = (error: unknown) =>
 
 const savedInput = (itemId: string, attachmentId: string) => ({ kind: 'savedMessage' as const, itemId, attachmentId })
 
-async function inputFor(input: IntakeFile): Promise<MessageAttachmentInput> {
+async function inputFor(input: IntakeFile, signal?: AbortSignal): Promise<MessageAttachmentInput | undefined> {
   // Native picker/drop paths are one-use selection grants. Arbitrary paths are never read here.
   if (input.kind === 'selectedPath') return input
   if (input.kind === 'saved') return savedInput(input.itemId, input.attachment.id)
   const file = input.file
   if (file.size > fileLimit) throw new Error('Choose a file up to 50 MiB.')
   const bytes = new Uint8Array(await file.arrayBuffer())
+  if (signal?.aborted) return
+  // WebViews with native base64 support can skip the full binary string.
+  if ('toBase64' in bytes && typeof bytes.toBase64 === 'function')
+    return { kind: 'bytes', name: file.name, dataBase64: bytes.toBase64() }
   let binary = ''
   for (let offset = 0; offset < bytes.length; offset += 0x8000)
     binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000))
@@ -80,6 +86,9 @@ export class RealAttachments implements NativeAttachmentSource {
   private readonly saved = new Map<string, { url?: string }>()
   /** Thumbnails are made one at a time, so a large paste decodes one prepared image at once. */
   private thumbnailQueue = Promise.resolve()
+  // The host prepares one file at a time. Allow one more to encode while it works, across all
+  // drafts. Paths need their one-use grant immediately and never send a body from this window.
+  private readonly fileBodies = new ConcurrencyLimit(2)
 
   constructor(port: Port, commandId: () => string, thumbnails: AttachmentThumbnails = browserThumbnails) {
     this.port = port
@@ -148,11 +157,17 @@ export class RealAttachments implements NativeAttachmentSource {
     return { ids, reason: inputs.length > slots ? 'A message can contain up to 100 attachments.' : undefined }
   }
 
-  private async prepare(record: IntakeRecord, saved?: MessageAttachmentInput) {
+  private prepare(record: IntakeRecord, saved?: MessageAttachmentInput) {
+    if (saved || record.input.kind !== 'file') return this.prepareInput(record, saved)
+    record.body = new AbortController()
+    return this.fileBodies.run(() => this.prepareInput(record), record.body.signal)
+  }
+
+  private async prepareInput(record: IntakeRecord, saved?: MessageAttachmentInput) {
     const id = record.view.id
     try {
-      const input = saved ?? (await inputFor(record.input))
-      if (this.records.get(id) !== record || this.closed) return
+      const input = saved ?? (await inputFor(record.input, record.body?.signal))
+      if (!input || this.records.get(id) !== record || this.closed) return
       const prepared = await this.port.prepare(owner(record.target), input)
       if (this.records.get(id) !== record || this.closed) {
         await this.port.remove(owner(record.target), prepared.id)
@@ -216,6 +231,7 @@ export class RealAttachments implements NativeAttachmentSource {
 
   /** The tile is gone (removed, sent or closed), so its picture is released. */
   private release(record: IntakeRecord) {
+    record.body?.abort()
     if (record.view.thumbnailUrl) this.thumbnails.revoke(record.view.thumbnailUrl)
   }
 

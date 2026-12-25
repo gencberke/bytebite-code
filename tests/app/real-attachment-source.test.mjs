@@ -474,3 +474,46 @@ test('a sent message gives copies to its draft or to one Send, and a failed copy
   const prepared = await source.prepareSend(session, ids)
   assert.deepEqual(prepared.ready && prepared.attachmentIds, ['copy-photo', 'copy-sheet'])
 })
+
+test('a batch of pasted files bounds outstanding bodies and skips removed files before reading', async () => {
+  const reads = []
+  const pending = []
+  const { source } = fixture({
+    prepare: (owner, input) => new Promise((resolve, reject) => pending.push({ owner, input, resolve, reject }))
+  })
+  const files = Array.from({ length: 100 }, (_, index) => {
+    const file = new File([String(index)], index + '.txt')
+    const read = file.arrayBuffer.bind(file)
+    file.arrayBuffer = () => {
+      reads.push(index)
+      return read()
+    }
+    return file
+  })
+  const { ids } = source.files(session, 'paste', files)
+  await setImmediate()
+  assert.deepEqual(reads, [0, 1], 'at most two file bodies are admitted before a host reply')
+  let cancelled
+  void source.prepareSend(session, [ids[2]]).then((result) => {
+    cancelled = result
+  })
+  await source.remove(session, ids[2])
+  await setImmediate()
+  assert.equal(cancelled?.ready, false, 'removing a queued file promptly releases its captured Send')
+  const captured = source.prepareSend(session, [ids[0], ids[3]])
+  pending[1].reject(new Error('Unsupported input.'))
+  await setImmediate()
+  assert.deepEqual(reads, [0, 1, 3], 'failure frees a slot and a removed file is never read')
+  pending[2].resolve(metadata('third'))
+  pending[0].resolve(metadata('first'))
+  assert.deepEqual(await captured, {
+    ready: true,
+    attachmentIds: ['first', 'third'],
+    clientIds: [ids[0], ids[3]]
+  })
+  source.close()
+  const started = reads.length
+  for (const request of pending) request.resolve(metadata('late'))
+  await setImmediate()
+  assert.equal(reads.length, started, 'closing does not decode the remaining batch')
+})
