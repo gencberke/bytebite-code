@@ -274,7 +274,7 @@ export const OpenSessionTimeline = memo(function OpenSessionTimeline({
                 </SessionSubagentsProvider>
               </>
             ) : null}
-            {error ? <ActionErrorNotice error={error} /> : null}
+            {error ? <ActionErrorNotice error={error} onDismiss={controller.dismissError} /> : null}
           </SubagentNavigation.Provider>
         </LatestSteer.Provider>
       </SteerAttachments.Provider>

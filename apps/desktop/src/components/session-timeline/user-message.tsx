@@ -76,6 +76,7 @@ export function UserMessage({
             <Button
               variant="ghost"
               size="xs"
+              aria-expanded={unfolded}
               onClick={() => setUnfolded(!unfolded)}
               className="mt-1 -ml-2 text-chat-foreground-faint"
             >

@@ -54,7 +54,7 @@ export const UsageGlance = memo(function UsageGlance({
             </span>
           </span>
         ) : null}
-        <ChevronDownMdIcon className={cn('size-4', folded && 'rotate-180')} />
+        <ChevronDownMdIcon className={cn('size-4', !folded && 'rotate-180')} />
       </RowButton>
       {!folded && (
         <Popover>

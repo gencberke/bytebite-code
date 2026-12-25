@@ -243,7 +243,7 @@ export function ApplicationSettings({
       {title && onTitleModel ? (
         <SettingsGroup
           title="Session titles"
-          description="One model generates titles across all Sessions. It does not change the model used for your conversation."
+          description="One model generates titles across all sessions. It does not change the model used for your conversation."
         >
           <SettingsRow label="Title model">
             <NativeSelect

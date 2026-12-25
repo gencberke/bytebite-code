@@ -2,6 +2,7 @@ import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import { useDashboardRefresh } from '@/app/use-dashboard-refresh'
 import { dashboardExcerpt, dashboardFor, revision, type SummaryInput } from '@/app/dashboard'
 import type { SessionController } from '@/app/session-controller'
+import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
 import type { DashboardSource } from '@/app-source/dashboard-source'
 import type { ProviderState } from '@/app-source/provider-source'
 import { Dashboard } from '@/components/dashboard/dashboard'
@@ -26,6 +27,7 @@ export function DashboardScreen({
 }: Connection & { providers?: ProviderState; covered: boolean; onSelect: (id: string) => void }) {
   const flow = dashboardFor(controller, source)
   const state = useSyncExternalStore(flow.view.subscribe, flow.view.read)
+  const actionError = useSyncExternalStore(controller.subscribe, () => controller.actionError)
   const limits = providers?.usageLimits
   const instances = providers?.instances
   const usage = useCallback((time: number) => usageView(limits ?? [], instances ?? [], time), [limits, instances])
@@ -125,6 +127,7 @@ export function DashboardScreen({
   return (
     <Dashboard
       rememberLayout
+      notice={actionError ? <ActionErrorNotice error={actionError} onDismiss={controller.dismissError} /> : undefined}
       view={view}
       actions={{
         open,

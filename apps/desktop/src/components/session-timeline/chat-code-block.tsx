@@ -91,10 +91,14 @@ export function ChatCodeBlock({ code, language, enhance = false }: CodeBlockProp
         <CopyButton
           text={code}
           label="Copy code"
-          className="absolute top-1 right-1 opacity-0 group-focus-within/code:opacity-100 group-hover/code:opacity-100"
+          className="absolute top-1 right-1 can-hover:opacity-0 can-hover:group-focus-within/code:opacity-100 can-hover:group-hover/code:opacity-100"
         />
       )}
-      {preview && rich && <div hidden={sourceVisible} aria-hidden={sourceVisible}>{preview.body}</div>}
+      {preview && rich && (
+        <div hidden={sourceVisible} aria-hidden={sourceVisible}>
+          {preview.body}
+        </div>
+      )}
       {(!preview || !rich || sourceVisible) && (
         <pre className="overflow-x-auto px-3 py-2 font-mono text-chat-code text-chat-code-foreground">
           <code>{preview && !sourceVisible ? preview.body : code}</code>

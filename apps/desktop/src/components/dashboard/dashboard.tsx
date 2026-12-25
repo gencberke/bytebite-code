@@ -1,4 +1,4 @@
-import { useRef, type CSSProperties } from 'react'
+import { useRef, type CSSProperties, type ReactNode } from 'react'
 import { PanelResizeHandle } from '@/components/app-shell/panel-resize-handle'
 import { panelLimit, useElementWidth } from '@/components/app-shell/panel-sizing'
 import { WindowControlsRoom } from '@/components/app-shell/window-controls'
@@ -92,7 +92,16 @@ const panel = { min: 288, max: 640 }
 const chatMin = 416
 
 /** The conversation takes the height with its composer at the foot. One panel beside it holds the context. */
-export function Dashboard({ view, actions, rememberLayout = false }: Props & { rememberLayout?: boolean }) {
+export function Dashboard({
+  view,
+  actions,
+  notice,
+  rememberLayout = false
+}: Props & {
+  /** An action that failed while the Dashboard shows, such as a sidebar rename. */
+  notice?: ReactNode
+  rememberLayout?: boolean
+}) {
   const container = useRef<HTMLDivElement>(null)
   const available = useElementWidth(container)
   const overviewWidth = usePanelWidth('dashboard.overview', { ...panel, initial: 320 }, rememberLayout)
@@ -113,6 +122,7 @@ export function Dashboard({ view, actions, rememberLayout = false }: Props & { r
       className="@container relative flex min-h-0 min-w-0 flex-1 flex-col text-foreground @min-[65rem]/panel:[[data-slot=app-panel][data-has-panel-status-bar]_&]:mb-12 @min-[65rem]/panel:[[data-slot=app-panel]:has(>[data-slot=status-bar])_&]:mb-12"
     >
       <DashboardHeader view={view} actions={actions} selected={selected} />
+      {notice ? <div className="shrink-0 px-4 pb-3">{notice}</div> : null}
       <div className="flex min-h-0 flex-1 flex-col @3xl:flex-row">
         <aside
           aria-label={reading ? 'Reader' : 'Overview'}

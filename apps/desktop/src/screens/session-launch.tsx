@@ -181,7 +181,7 @@ export function LaunchPane({
                 : undefined
             }
           />
-          {error ? <ActionErrorNotice error={error} /> : null}
+          {error ? <ActionErrorNotice error={error} onDismiss={controller.dismissError} /> : null}
           {versionNotice}
         </>
       }

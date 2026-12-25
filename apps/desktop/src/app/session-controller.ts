@@ -980,6 +980,13 @@ export class SessionController {
       return this.state.error
     return error ?? this.state.error
   }
+  /** The user has read the error of the target in view: clears it with every error behind it. */
+  dismissError = () => {
+    const target = this.composerTarget()
+    this.composer.dismissError(target)
+    this.setActionError(target)
+    this.update({ error: undefined })
+  }
   /** Runs one action per key at a time, so a repeated click while it is pending sends nothing. */
   private once = async (key: string, run: () => Promise<unknown>) => {
     if (this.closed || this.pendingWork.has(key)) return

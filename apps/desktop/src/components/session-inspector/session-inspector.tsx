@@ -12,7 +12,8 @@ import {
 } from '@/components/ui/icons'
 import { SentImage } from '@/components/attachments/attachment-details'
 import type { AttachmentDetailView } from '@/components/attachments/attachment-view'
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
+import { ClipboardWriter } from '@/components/session-timeline/copy-button'
 import { ContextRingMark } from '@/components/composer/context-usage-ring'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { BackgroundTaskMark } from '@/components/session-timeline/background-task-row'
@@ -284,11 +285,7 @@ function Attachments({ load }: { load: LoadAttachments }) {
         ) : (
           page &&
           page.next < page.total && (
-            <RowButton
-              variant="menu"
-              disabled={offset === page.next}
-              onClick={() => setOffset(page.next)}
-            >
+            <RowButton variant="menu" disabled={offset === page.next} onClick={() => setOffset(page.next)}>
               Show more
             </RowButton>
           )
@@ -531,6 +528,7 @@ const stayOpen = (event: Event) => event.preventDefault()
 const subagentsRunningLabel = (n: number) => (n === 1 ? '1 subagent running' : `${n} subagents running`)
 
 function SessionExport({ command }: { command: string }) {
+  const writeText = useContext(ClipboardWriter)
   const [message, setMessage] = useState('')
   return (
     <Section label="Export session">
@@ -538,7 +536,7 @@ function SessionExport({ command }: { command: string }) {
         variant="menu"
         onClick={async () => {
           try {
-            await navigator.clipboard.writeText(command)
+            await writeText(command)
             setMessage('Resume command copied')
           } catch {
             setMessage('Copy failed. Select the command below.')

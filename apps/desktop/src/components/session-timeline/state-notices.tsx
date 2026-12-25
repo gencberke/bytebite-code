@@ -43,8 +43,19 @@ export function RuntimeRecoveryNotice({ error }: { error: string }) {
 }
 
 /** A command the engine refused or could not run, with its reason. */
-export function ActionErrorNotice({ error }: { error: string }) {
-  return <TonedNotice notice={{ tone: 'error', title: 'Could not complete the action', body: error }} />
+export function ActionErrorNotice({ error, onDismiss }: { error: string; onDismiss?: () => void }) {
+  return (
+    <TonedNotice
+      notice={{ tone: 'error', title: 'Could not complete the action', body: error }}
+      actions={
+        onDismiss ? (
+          <Button variant="ghost" size="sm" onClick={onDismiss}>
+            Dismiss
+          </Button>
+        ) : undefined
+      }
+    />
+  )
 }
 
 /**

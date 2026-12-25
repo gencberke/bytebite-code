@@ -171,6 +171,11 @@ test('the open Settings screen shows a refusal when it arrives', async () => {
       assert.equal(controller.actionError, 'Update checks could not be changed.', 'the refusal reached the controller')
       assert.match(container.textContent ?? '', /Could not complete the action/)
       assert.match(container.textContent ?? '', /Update checks could not be changed\./)
+      const dismiss = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Dismiss')
+      assert.ok(dismiss)
+      await click(dismiss)
+      assert.equal(controller.actionError, undefined)
+      assert.doesNotMatch(container.textContent ?? '', /Could not complete the action/)
     }
   )
 })
