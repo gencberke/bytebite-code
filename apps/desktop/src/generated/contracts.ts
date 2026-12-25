@@ -356,7 +356,15 @@ target: string,
 /**
  * The provider's own one-line description of the call, when it wrote one.
  */
-intent?: string, path?: string, };
+intent?: string, path?: string,
+/**
+ * A finished command's exit code, when the provider reported one.
+ */
+exitCode?: number,
+/**
+ * How long the call took, when the provider reported it.
+ */
+durationMs?: number, };
 
 export type ApprovalOptionKind = "allowOnce" | "deny";
 

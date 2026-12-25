@@ -284,7 +284,7 @@ impl Subagents {
                         .idle_tools
                         .remove(tool_id)
                         .unwrap_or_else(|| (String::new(), "Tool".into(), None));
-                    let output = text_of(&block["content"]);
+                    let output = bytebite_code_provider::tool_output::readable(&block["content"]);
                     events.push(tool_event(tool_id, text, (title, action), status, &output));
                 }
             }

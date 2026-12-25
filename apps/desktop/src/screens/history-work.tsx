@@ -11,6 +11,8 @@ import { useTimelineDetail } from '@/components/session-timeline/timeline-detail
 import { ToolRun } from '@/components/session-timeline/tool-run'
 import { ToolLine, ToolDetailContent } from '@/components/session-timeline/tool-line'
 import {
+  mcpCallTarget,
+  toolCallDuration,
   toolCallPath,
   toolCallTarget,
   toolCallVerb,
@@ -64,9 +66,15 @@ function callHeader(item: HistoryItem, active: boolean, title = item.work?.title
     kind,
     status: outcome,
     verb: toolCallVerb(kind, outcome),
-    target: toolCallTarget(action, title, fileCount),
+    target:
+      kind === 'mcp'
+        ? mcpCallTarget(toolCallTarget(action, title), item.text.complete ? item.text.preview : undefined)
+        : toolCallTarget(action, title, fileCount),
     intent: action?.intent,
-    path: toolCallPath(action, fileCount)
+    path: toolCallPath(action, fileCount),
+    // Only a command's own zero is news; a read or a listing that worked says enough.
+    exitCode: kind === 'command' || action?.exitCode ? action?.exitCode : undefined,
+    durationLabel: toolCallDuration(action?.durationMs)
   }
 }
 const FileChange = memo(function FileChange({

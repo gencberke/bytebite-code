@@ -1970,6 +1970,14 @@ pub struct ToolAction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub path: Option<String>,
+    /// A finished command's exit code, when the provider reported one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub exit_code: Option<i32>,
+    /// How long the call took, when the provider reported it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub duration_ms: Option<u32>,
 }
 
 impl ToolAction {
@@ -1982,6 +1990,8 @@ impl ToolAction {
             target: display_line(target),
             intent: intent.map(display_line).filter(|line| !line.is_empty()),
             path: None,
+            exit_code: None,
+            duration_ms: None,
         }
     }
 }

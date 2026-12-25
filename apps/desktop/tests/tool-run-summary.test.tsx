@@ -51,6 +51,11 @@ test('a folded run lists what it did with commas and no closing "and" (D-62)', (
   assert.equal(toolRunSummary([call('read', 'a.rs')], false), 'Read 1 file')
 })
 
+test('a run counts files rather than the calls that read them', () => {
+  const again = { ...call('read', 'README.md'), path: 'README.md' }
+  assert.equal(toolRunSummary([again, again, call('read', 'a.md, b.md')], false), 'Read 3 files')
+})
+
 test('settled runs describe search frequency and distinguish creation from editing', () => {
   const search = call('search', 'ToolKind in crates')
   const web = call('web', 'Rust documentation')

@@ -1,3 +1,5 @@
+use bytebite_code_contracts::{ToolAction, ToolActionKind};
+use bytebite_code_provider::tool_output::{json_text, readable};
 use serde_json::Value;
 
 use super::{ItemKind, ItemProjection, WorkItem, WorkStatus, cap_output};
@@ -23,7 +25,7 @@ pub(super) fn mcp(
     let input = native
         .get("arguments")
         .map(|arguments| {
-            let mut input = readable_json(arguments);
+            let mut input = json_text(arguments);
             let dropped = cap_output(&mut input);
             if dropped > 0 {
                 input.insert_str(0, &format!("[{dropped} earlier argument bytes omitted]\n"));
@@ -90,12 +92,22 @@ pub(super) fn web(
     let output = native
         .get("results")
         .filter(|results| results.is_array())
-        .map(readable_json);
-    (
-        ItemKind::WebSearch,
-        input,
-        Some(work(title, status, output, previous)),
-    )
+        .map(web_results);
+    let text = |key: &str| action[key].as_str().filter(|text| !text.trim().is_empty());
+    let action = match action["type"].as_str() {
+        Some("openPage") => text("url").map(|url| ToolAction::new(ToolActionKind::Read, url, None)),
+        Some("findInPage") => text("pattern").map(|pattern| {
+            let target = match text("url") {
+                Some(url) => format!("{pattern} in {url}"),
+                None => pattern.to_owned(),
+            };
+            ToolAction::new(ToolActionKind::Search, &target, None)
+        }),
+        _ => None,
+    };
+    let mut work = work(title, status, output, previous);
+    work.action = action.or_else(|| previous.and_then(|work| work.action.clone()));
+    (ItemKind::WebSearch, input, Some(work))
 }
 
 fn work(
@@ -123,67 +135,40 @@ fn work(
     }
 }
 
+/// Search results as a list to read: each title, its address and its excerpt.
+fn web_results(results: &Value) -> String {
+    let entries = results.as_array().map(Vec::as_slice).unwrap_or_default();
+    let lines: Option<Vec<String>> = entries
+        .iter()
+        .map(|entry| {
+            let lines: Vec<&str> = ["title", "url", "snippet"]
+                .into_iter()
+                .filter_map(|key| entry[key].as_str())
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .collect();
+            (!lines.is_empty()).then(|| lines.join("\n"))
+        })
+        .collect();
+    lines.map_or_else(|| json_text(results), |lines| lines.join("\n\n"))
+}
+
 fn mcp_output(native: &Value) -> Option<String> {
     let result = &native["result"];
+    // A server that structures its result repeats it as text for people to read.
+    let text = result["content"]
+        .as_array()
+        .filter(|blocks| !blocks.is_empty())
+        .map(|_| readable(&result["content"]));
     let output = if result["structuredContent"].is_null() {
-        result["content"].as_array().map(|blocks| {
-            blocks
-                .iter()
-                .map(|block| {
-                    if block["type"] == "text"
-                        && let Some(text) = block["text"].as_str()
-                    {
-                        return text.to_owned();
-                    }
-                    readable_json(block)
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
+        text.or_else(|| result["content"].is_array().then(String::new))
     } else {
-        Some(readable_json(&result["structuredContent"]))
+        text.or_else(|| Some(json_text(&result["structuredContent"])))
     };
     match (native["error"]["message"].as_str(), output) {
         (Some(error), Some(output)) if !output.is_empty() => Some(format!("{error}\n\n{output}")),
         (Some(error), _) => Some(error.into()),
         (None, output) => output,
-    }
-}
-
-fn readable_json(value: &Value) -> String {
-    if let Some(text) = value.as_str() {
-        return text.into();
-    }
-    let mut visible = value.clone();
-    omit_mcp_assets(&mut visible);
-    visible.to_string()
-}
-
-fn omit_mcp_assets(value: &mut Value) {
-    if let Some(entries) = value.as_array_mut() {
-        for entry in entries {
-            omit_mcp_assets(entry);
-        }
-    } else if let Some(object) = value.as_object_mut() {
-        match object.get("type").and_then(Value::as_str) {
-            Some("image" | "audio") => {
-                if let Some(data) = object.get_mut("data") {
-                    *data = Value::String("[Binary content omitted]".into());
-                }
-            }
-            Some("resource") => {
-                if let Some(blob) = object
-                    .get_mut("resource")
-                    .and_then(|resource| resource.get_mut("blob"))
-                {
-                    *blob = Value::String("[Binary content omitted]".into());
-                }
-            }
-            _ => {}
-        }
-        for entry in object.values_mut() {
-            omit_mcp_assets(entry);
-        }
     }
 }
 
@@ -234,7 +219,7 @@ mod tests {
         let native = json!({
             "query":"root query",
             "action":{"type":"findInPage","pattern":"needle","url":"https://example.invalid"},
-            "results":[{"title":"Manual"}]
+            "results":[{"title":"Manual","url":"https://example.invalid/a","snippet":"How to start"},{"title":"Notes"}]
         });
         let started = web(&native, None, false);
         assert_eq!(started.1, "needle\nhttps://example.invalid\nroot query");
@@ -244,7 +229,25 @@ mod tests {
         let work = fallback.2.unwrap();
         assert_eq!(work.status, WorkStatus::Succeeded);
         assert_eq!(work.title, "needle");
-        assert_eq!(work.output, r#"[{"title":"Manual"}]"#);
+        assert_eq!(
+            work.output,
+            "Manual\nhttps://example.invalid/a\nHow to start\n\nNotes"
+        );
+        let action = work.action.unwrap();
+        assert_eq!(action.kind, ToolActionKind::Search);
+        assert_eq!(action.target, "needle in https://example.invalid");
+    }
+
+    #[test]
+    fn a_structured_result_reads_as_the_text_its_server_wrote() {
+        let result = json!({"status":"completed","result":{
+            "structuredContent":{"count":2},
+            "content":[{"type":"text","text":"2 issues found"}]
+        }});
+        assert_eq!(mcp(&result, None, true).2.unwrap().output, "2 issues found");
+        let bare =
+            json!({"status":"completed","result":{"structuredContent":{"count":2},"content":[]}});
+        assert_eq!(mcp(&bare, None, true).2.unwrap().output, r#"{"count":2}"#);
     }
 
     #[test]

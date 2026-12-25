@@ -156,10 +156,11 @@ Install, which opens the maker's guide) and Remove. A line grows only for what
 needs the user: the install or update command with Copy, the sign-in page, or
 the reason a check or sign-in failed. While one is not installed, a line under
 the card says how to install it and that coming back checks again. Check again sits under the card, with a
-+ button for each removed agent, so removal needs no confirmation
-([GEN-352](https://linear.app/gencberke/issue/GEN-352), accepted 2026-12-22).
-One ready agent enables Continue, also while others are still checking; with
-none, the step offers Continue without an agent.
+
+- button for each removed agent, so removal needs no confirmation
+  ([GEN-352](https://linear.app/gencberke/issue/GEN-352), accepted 2026-12-22).
+  One ready agent enables Continue, also while others are still checking; with
+  none, the step offers Continue without an agent.
 
 Every choice saves at once and stays in Settings. Finishing records the first
 run in the settings store and opens the New session canvas; it never shows
@@ -196,6 +197,14 @@ Open a call to read its captured arguments above its output in the same well.
 A shell command keeps its literal command there. A call without details has
 no disclosure ([GEN-311](https://linear.app/gencberke/issue/GEN-311)).
 
+A command's label names up to three steps of a chain and counts the rest, such as
+“git status, rg exitCode, cargo test +2 more”. Setup steps like `cd` and `echo` are
+left out. An MCP call names its server, tool and most telling input. Exit code and
+duration appear when the provider reports them. A run counts a file once however
+often it was read. Output reads as a terminal leaves it: no color codes, and only
+the last state of a rewritten line. Compact JSON is indented. Copy output still
+gives the saved text as the provider sent it.
+
 Accepted by the owner on 2026-12-05 ([GEN-245](https://linear.app/gencberke/issue/GEN-245)):
 when an open Session's provider account is signed out, missing or failing its
 check, a warning above the composer says so in the provider version notice's
@@ -209,7 +218,6 @@ Selecting a background task in Session details loads its Turn when it is outside
 the current history window. The conversation holds that position and focuses
 the task disclosure. If the Turn is missing, the inspector reports it and
 preserves the current reading position.
-
 
 A provider's own subagent is one row in the parent's Turn where it was
 launched, as delivered under [GEN-68](https://linear.app/gencberke/issue/GEN-68)

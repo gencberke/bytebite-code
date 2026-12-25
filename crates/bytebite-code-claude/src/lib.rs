@@ -2233,20 +2233,11 @@ async fn read_turn_frames(
                                                 (true, false) => WorkStatus::Failed,
                                                 (false, _) => WorkStatus::Succeeded,
                                             };
-                                            let content = &block["content"];
-                                            // The ByteBite delegate receipt arrives as one MCP text block.
-                                            // Give history its complete text before it pages the body.
-                                            let delegate_text = match content.as_array().map(Vec::as_slice) {
-                                                Some([part]) if name == "mcp__bytebite-code__delegate"
-                                                    && status == WorkStatus::Succeeded
-                                                    && !denied
-                                                    && part["type"] == "text" => part["text"].as_str(),
-                                                _ => None,
-                                            };
-                                            let output = delegate_text
-                                                .or_else(|| content.as_str())
-                                                .map(str::to_owned)
-                                                .unwrap_or_else(|| content.to_string());
+                                            // A result can arrive as text blocks, such as an MCP
+                                            // server's. History keeps their text, not their JSON.
+                                            let output = bytebite_code_provider::tool_output::readable(
+                                                &block["content"],
+                                            );
                                             let _ = events.send(ProviderEvent::ItemUpdated {
                                                 completed: true,
                                                 reference: id.into(),
@@ -2255,15 +2246,20 @@ async fn read_turn_frames(
                                                 work: Some(WorkItem {
                                                     title: name.clone(),
                                                     status,
-                                                    output,
                                                     output_dropped_bytes: 0,
                                                     action: tool_action::completed_action(
                                                         name,
-                                                        action.clone(),
+                                                        tool_action::with_exit(
+                                                            name,
+                                                            action.clone(),
+                                                            &output,
+                                                            status,
+                                                        ),
                                                         structured.filter(|_| {
                                                             status == WorkStatus::Succeeded && !denied
                                                         }),
                                                     ),
+                                                    output,
                                                     changes: vec![],
                                                 }),
                                             });

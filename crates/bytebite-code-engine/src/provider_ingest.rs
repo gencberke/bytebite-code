@@ -884,6 +884,9 @@ impl Engine {
                 if matches!(turn.status, TurnStatus::Interrupted | TurnStatus::Failed) {
                     keep_shown_replies(session, turn_id, &mut changes);
                 }
+                if turn.status == TurnStatus::Interrupted && cessation_confirmed {
+                    interrupt_open_calls(session, turn_id, &mut changes);
+                }
                 let compaction = turn.compaction.is_some().then(|| {
                     super::compaction::settle(
                         &mut turn,
@@ -1103,6 +1106,40 @@ fn keep_shown_replies(session: &SessionState, turn_id: &str, changes: &mut Vec<E
                 },
             });
         }
+    }
+}
+/// A tool call still open when its Turn is confirmed stopped was cut off by that stop.
+/// Commands are left out: a provider can keep one running in the background.
+fn interrupt_open_calls(session: &SessionState, turn_id: &str, changes: &mut Vec<EntityUpdate>) {
+    for item in &session.detail.items {
+        if item.turn_id != turn_id
+            || item.completed
+            || item.child_item_id.is_some()
+            || !matches!(
+                item.kind,
+                ItemKind::Tool | ItemKind::McpToolCall | ItemKind::WebSearch
+            )
+        {
+            continue;
+        }
+        let Some(work) = item
+            .work
+            .as_ref()
+            .filter(|work| work.status == WorkStatus::Running)
+        else {
+            continue;
+        };
+        changes.push(EntityUpdate::ItemChanged {
+            session_id: session.summary.id.clone(),
+            item: Item {
+                completed: true,
+                work: Some(WorkItem {
+                    status: WorkStatus::Interrupted,
+                    ..work.clone()
+                }),
+                ..item.clone()
+            },
+        });
     }
 }
 fn existing_item<'a>(

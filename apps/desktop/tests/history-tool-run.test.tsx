@@ -439,6 +439,31 @@ test('history tool titles show the command target and named or counted file chan
   }
 })
 
+test('a call shows how its command ended, how long it took and which MCP tool ran', async () => {
+  const failed = item(1)
+  failed.work = {
+    ...failed.work!,
+    status: 'failed',
+    action: { kind: 'command', target: 'pnpm test', exitCode: 2, durationMs: 65_400 }
+  }
+  const lookup = {
+    ...item(2),
+    kind: 'mcpToolCall',
+    text: text('mcp:input', JSON.stringify({ limit: 5, query: 'open bugs' })),
+    work: { ...item(2).work!, title: text('mcp:title', 'linear.list_issues') }
+  } satisfies HistoryItem
+  const turn = await openTurn({ total: 3, settled: true, workItems: [failed, lookup] })
+  try {
+    await turn.expand()
+    const row = (item: HistoryItem) =>
+      turn.container.querySelector(`[data-item-id="${item.id}"] [data-slot="tool-line"]`)!.textContent
+    assert.match(row(failed), /Tried to run\s*pnpm test\s*exit 2\s*1m 5s/)
+    assert.match(row(lookup), /Used\s*linear · list issues · open bugs/)
+  } finally {
+    await turn.close()
+  }
+})
+
 test('saved tool inputs can be read on demand and a shell row keeps its command', async () => {
   const input = JSON.stringify({ query: 'find this detail '.repeat(40) })
   const tool = {
@@ -479,7 +504,9 @@ test('saved tool inputs can be read on demand and a shell row keeps its command'
     const lookup = row(tool).querySelector('button')
     assert.ok(lookup, 'captured input alone makes the call expandable')
     await turn.click(lookup)
-    assert.equal(row(tool).querySelector('pre[aria-label="Tool input"]')?.textContent, input)
+    const shown = row(tool).querySelector('pre[aria-label="Tool input"]')!.textContent
+    assert.match(shown, /^\{\n  "query": "find this detail/, 'the input is laid out for reading')
+    assert.deepEqual(JSON.parse(shown), JSON.parse(input), 'and keeps every value')
     assert.deepEqual(turn.textReads, [tool.text.textRef.id])
     await turn.click(row(shell).querySelector('button')!)
     assert.equal(row(shell).querySelector('pre')?.textContent, command)

@@ -1,6 +1,12 @@
 //! Compact labels for shell work. These never replace executable input or approval text.
 use std::path::Path;
 
+/// Longest label, in characters: one display line beside a verb.
+const LABEL_CHARS: usize = 96;
+/// Steps a label names before it counts the rest.
+const NAMED_STEPS: usize = 3;
+const ARGUMENT_CHARS: usize = 32;
+
 /// Providers can send an ordinary description instead of a command. Preserve short
 /// labels unless they look like shell syntax, long paths or command options.
 pub fn short_label(label: &str, cwd: Option<&Path>) -> Option<String> {
@@ -22,7 +28,7 @@ pub fn short_label(label: &str, cwd: Option<&Path>) -> Option<String> {
         return None;
     }
     let target = command_target(command, cwd)
-        .filter(|name| !name.is_empty() && name.chars().count() <= 64)
+        .filter(|name| !name.is_empty() && name.chars().count() <= LABEL_CHARS)
         .unwrap_or_else(|| "command".to_owned());
     (target != label).then_some(target)
 }
@@ -36,9 +42,248 @@ fn windows_path(word: &str) -> bool {
             && word.as_bytes().get(1..3) == Some(b":\\"))
 }
 
-// Shell syntax is only read for display. When the executable is computed or missing,
-// the timeline falls back to "command".
+/// What a command line does, step by step: "git status, rg exitCode, sed lib.rs +2 more".
+/// Shell syntax is only read for display. When no step names its program, the
+/// timeline falls back to "command".
 pub fn command_target(command: &str, cwd: Option<&Path>) -> Option<String> {
+    let unwrapped = shell_script(command);
+    let mut named: Vec<(String, Option<String>)> = Vec::new();
+    let mut quiet = None;
+    for step in steps(unwrapped.as_deref().unwrap_or(command)) {
+        let Some(program) = step_target(step, cwd) else {
+            continue;
+        };
+        // A step that only sets up or prints says nothing about the work, unless it is all there is.
+        if is_quiet(&program) {
+            quiet.get_or_insert(program);
+            continue;
+        }
+        let argument = step_argument(&program, step, cwd);
+        let step = (program, argument);
+        if !named.contains(&step) {
+            named.push(step);
+        }
+    }
+    if named.is_empty() {
+        return quiet;
+    }
+    let mut label = String::new();
+    let mut shown = 0;
+    for (index, (program, argument)) in named.iter().enumerate() {
+        let repeated = index > 0 && named[index - 1].0 == *program;
+        let part = match argument {
+            Some(argument) if repeated => argument.clone(),
+            Some(argument) => format!("{program} {argument}"),
+            None => program.clone(),
+        };
+        let fits = label.chars().count() + part.chars().count() + 12 <= LABEL_CHARS;
+        if index > 0 && (index == NAMED_STEPS || !fits) {
+            break;
+        }
+        if index > 0 {
+            label.push_str(", ");
+        }
+        label.push_str(&part);
+        shown += 1;
+    }
+    if shown < named.len() {
+        label.push_str(&format!(" +{} more", named.len() - shown));
+    }
+    Some(label)
+}
+
+/// The script a shell was started for, as in `/bin/zsh -lc '…'`.
+fn shell_script(command: &str) -> Option<String> {
+    let mut words = shlex::split(command.trim())?.into_iter();
+    let program = words.next()?;
+    let name = Path::new(&program).file_name()?.to_str()?;
+    (matches!(name, "sh" | "bash" | "zsh")
+        && matches!(words.next()?.as_str(), "-c" | "-lc" | "-cl"))
+    .then(|| words.next())
+    .flatten()
+}
+
+fn is_quiet(program: &str) -> bool {
+    matches!(
+        program,
+        "cd" | "echo" | "printf" | "true" | "set" | "export" | "pwd" | "mktemp" | "date" | "sleep"
+    )
+}
+
+/// The steps of a script in order. A pipeline is its first command: the rest filters
+/// it. Here-document bodies, comments and substitutions are not steps.
+fn steps(script: &str) -> Vec<&str> {
+    let bytes = script.as_bytes();
+    let mut found = Vec::new();
+    let mut start = 0;
+    let mut end = None;
+    let mut quote = None;
+    let mut depth = 0_usize;
+    let mut heredocs: Vec<&str> = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let next = bytes.get(at + 1).copied();
+        match (bytes[at], quote) {
+            (b'\\', None | Some(b'"')) => at += 1,
+            (byte, Some(open)) => {
+                if byte == open {
+                    quote = None;
+                }
+            }
+            (byte @ (b'\'' | b'"' | b'`'), None) => quote = Some(byte),
+            (b'$', None) if next == Some(b'(') => {
+                depth += 1;
+                at += 1;
+            }
+            (b'(', None) if depth > 0 => depth += 1,
+            (b')', None) if depth > 0 => depth -= 1,
+            (b'#', None) if at == start || bytes[at - 1].is_ascii_whitespace() => {
+                end.get_or_insert(at);
+                at = line_end(bytes, at);
+                continue;
+            }
+            (b'<', None) if next == Some(b'<') && bytes.get(at + 2) == Some(&b'<') => at += 2,
+            (b'<', None) if next == Some(b'<') => {
+                let word = script[at + 2..].trim_start_matches(['-', ' ']);
+                let word = word
+                    .split(|ch: char| ch.is_whitespace() || matches!(ch, ';' | '&' | '|' | ')'))
+                    .next()
+                    .unwrap_or("");
+                heredocs.push(word.trim_matches(['\'', '"', '\\']));
+                at += 1;
+            }
+            (b'|', None) if depth == 0 && next != Some(b'|') => {
+                end.get_or_insert(at);
+            }
+            (byte @ (b'&' | b'|' | b';' | b'\n'), None) if depth == 0 => {
+                // `2>&1` and `&>file` redirect.
+                if byte == b'&' && (next == Some(b'>') || at > 0 && bytes[at - 1] == b'>') {
+                    at += 1;
+                    continue;
+                }
+                found.push(&script[start..end.take().unwrap_or(at)]);
+                if matches!(byte, b'&' | b'|') && next == Some(byte) {
+                    at += 1;
+                }
+                if byte == b'\n' {
+                    for mark in heredocs.drain(..) {
+                        at = heredoc_end(script, at, mark);
+                    }
+                }
+                start = (at + 1).min(bytes.len());
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    found.push(&script[start..end.unwrap_or(bytes.len()).max(start)]);
+    found
+        .into_iter()
+        .map(command_word)
+        .filter(|step| !step.is_empty())
+        .collect()
+}
+
+fn line_end(bytes: &[u8], from: usize) -> usize {
+    bytes[from..]
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .map_or(bytes.len(), |line| from + line)
+}
+
+/// The newline that ends a here-document, given the one before its body.
+fn heredoc_end(script: &str, newline: usize, mark: &str) -> usize {
+    let bytes = script.as_bytes();
+    let mut line = newline + 1;
+    while line < bytes.len() {
+        let end = line_end(bytes, line);
+        if script[line..end].trim() == mark {
+            return end;
+        }
+        line = end + 1;
+    }
+    bytes.len()
+}
+
+/// A step without the shell words around its command. Loop headers name no command.
+fn command_word(step: &str) -> &str {
+    let mut step = step.trim().trim_start_matches(['(', '{']).trim_start();
+    while let Some(rest) = [
+        "do ", "then ", "else ", "elif ", "if ", "while ", "until ", "! ",
+    ]
+    .iter()
+    .find_map(|word| step.strip_prefix(word))
+    {
+        step = rest.trim_start();
+    }
+    let first = step.split_whitespace().next().unwrap_or("");
+    if matches!(
+        first,
+        "for" | "case" | "done" | "fi" | "esac" | "}" | ")" | "function" | "do" | "then" | "else"
+    ) {
+        return "";
+    }
+    // `NAME=$(command)` does what its command does.
+    if let Some((name, value)) = step.split_once("=$(")
+        && is_assignment(&format!("{name}="))
+        && let Some(inner) = value.strip_suffix(')')
+    {
+        return inner.split('|').next().unwrap_or(inner).trim();
+    }
+    step
+}
+
+/// The word that tells one use of a common program from another: the file it reads or
+/// the text it looks for.
+fn step_argument(program: &str, step: &str, cwd: Option<&Path>) -> Option<String> {
+    let words = shlex::split(step)?;
+    let position = words.iter().position(|word| {
+        Path::new(word).file_name().and_then(|name| name.to_str()) == Some(program)
+    })?;
+    let mut plain = Vec::new();
+    let mut words = words[position + 1..].iter().map(String::as_str);
+    let search = matches!(program, "rg" | "grep" | "egrep" | "ag");
+    while let Some(word) = words.next() {
+        if word.starts_with(['>', '<']) || word.starts_with("2>") || word.starts_with("1>") {
+            break;
+        }
+        if search && word == "-e" {
+            plain.extend(words.next());
+        } else if search && matches!(word, "-g" | "--glob" | "-t" | "-A" | "-B" | "-C" | "-m") {
+            words.next();
+        } else if !word.starts_with('-') || word == "-" {
+            plain.push(word);
+        }
+    }
+    let file = |path: &str| {
+        Path::new(path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_owned)
+    };
+    let argument = match program {
+        "rg" | "grep" | "egrep" | "ag" => plain.first().map(|text| (*text).to_owned()),
+        "cat" | "head" | "tail" | "nl" | "less" | "bat" | "wc" => {
+            plain.last().and_then(|path| file(path))
+        }
+        "sed" | "awk" | "jq" => plain.get(1..)?.last().and_then(|path| file(path)),
+        "ls" | "find" | "tree" | "mkdir" | "rm" | "touch" => {
+            plain.first().map(|path| relative(path, cwd))
+        }
+        _ => None,
+    }?;
+    let argument = argument.trim();
+    if argument.is_empty() || argument == "." || argument.contains(['$', '`', '\n']) {
+        return None;
+    }
+    Some(match argument.char_indices().nth(ARGUMENT_CHARS) {
+        Some((end, _)) => format!("{}…", &argument[..end]),
+        None => argument.to_owned(),
+    })
+}
+
+/// The program one step runs, with its subcommand or script.
+fn step_target(command: &str, cwd: Option<&Path>) -> Option<String> {
     let mut line = command.trim();
     let mut unwrapped;
     loop {
@@ -87,7 +332,13 @@ pub fn command_target(command: &str, cwd: Option<&Path>) -> Option<String> {
             line = rest;
             continue;
         }
-        let subcommand = args.next();
+        let mut subcommand = args.next();
+        while name == "git" && subcommand.is_some_and(|word| word.starts_with('-')) {
+            if matches!(subcommand, Some("-C" | "-c")) {
+                args.next();
+            }
+            subcommand = args.next();
+        }
         let shell = matches!(name, "sh" | "bash" | "zsh");
         if shell && matches!(subcommand, Some("-c" | "-lc" | "-cl")) {
             unwrapped = args.next()?.to_owned();
@@ -243,6 +494,68 @@ mod tests {
             ("/bin/zsh -lc 'unterminated", "command"),
         ] {
             assert_eq!(short_label(line, None).as_deref(), Some(target));
+        }
+    }
+
+    #[test]
+    fn a_chain_names_its_steps_instead_of_only_the_first() {
+        let cwd = Path::new("/work/app");
+        for (line, target) in [
+            (
+                "git status --short && rg -n \"exitCode\" crates | head -20; sed -n '1,80p' src/lib.rs",
+                "git status, rg exitCode, sed lib.rs",
+            ),
+            // Repeats of one program share its name, and the rest is counted.
+            (
+                "sed -n 1,5p a.rs; sed -n 1,5p b.rs; cargo test -p engine 2>&1 | tail -3; git diff; ls /work/app/docs",
+                "sed a.rs, b.rs, cargo test +2 more",
+            ),
+            // Setup and printing are not the work.
+            (
+                "cd /work/app && set -e\necho '== build'\npnpm build",
+                "pnpm build",
+            ),
+            ("echo start; echo done", "echo"),
+            ("git -C /elsewhere --no-pager log -3", "git log"),
+            // A here-document's body, a comment and a loop's header are not steps.
+            (
+                "python3 - <<'EOF'\nimport os; rm = 1\ncargo test\nEOF\ngit diff",
+                "python3, git diff",
+            ),
+            ("# first; look\nfor f in *.rs; do wc -l \"$f\"; done", "wc"),
+            (
+                "D=$(mktemp -d); N=$(git rev-parse HEAD | cut -c1-8); cargo build",
+                "git rev-parse, cargo build",
+            ),
+            (
+                "/bin/zsh -lc \"rg -g '*.rs' 'a | b' src && cat docs/a.md\"",
+                "rg a | b, cat a.md",
+            ),
+        ] {
+            assert_eq!(
+                command_target(line, Some(cwd)).as_deref(),
+                Some(target),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn odd_shell_text_never_panics_and_stays_one_line() {
+        for line in [
+            "",
+            "\\",
+            "'",
+            "a <<",
+            "a <<EOF",
+            "$(",
+            "\u{e7}\u{1f642} && \u{131}",
+            "& | ;",
+            "x=$(",
+            "# only",
+        ] {
+            let label = command_target(line, None);
+            assert!(label.is_none_or(|label| !label.contains('\n')), "{line}");
         }
     }
 }

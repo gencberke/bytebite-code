@@ -1,6 +1,6 @@
 // What a Claude tool call did, read from its tool name and input, so the timeline can say
 // "Read src/main.rs" instead of "Used Read". Unknown tools keep their name and no action.
-use bytebite_code_contracts::{ToolAction, ToolActionKind, path_spelling};
+use bytebite_code_contracts::{ToolAction, ToolActionKind, WorkStatus, path_spelling};
 use serde_json::Value;
 use std::path::Path;
 
@@ -81,6 +81,26 @@ pub(crate) fn describe(
             None => (name.into(), None),
         },
     }
+}
+
+/// Claude puts a failed command's exit code on the first line of its output.
+pub(crate) fn with_exit(
+    name: &str,
+    mut action: Option<ToolAction>,
+    output: &str,
+    status: WorkStatus,
+) -> Option<ToolAction> {
+    if name == "Bash"
+        && status == WorkStatus::Failed
+        && let Some(action) = &mut action
+    {
+        action.exit_code = output
+            .lines()
+            .next()
+            .and_then(|line| line.strip_prefix("Exit code "))
+            .and_then(|code| code.trim().parse().ok());
+    }
+    action
 }
 
 /// Write can overwrite a file. Only a matching successful result can confirm creation.

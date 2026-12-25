@@ -87,7 +87,16 @@ async fn external_tools(thread: &str, turn: &str, completed: bool) {
         "id":"web","type":"webSearch","query":"local documentation",
         "action":{"type":"search","queries":["local documentation","release notes"]}
     });
+    let mut chain = json!({
+        "id":"chain","type":"commandExecution","cwd":"/work","commandActions":[],
+        "command":"/bin/zsh -lc 'cd app && git status --short; pnpm test 2>&1 | tail -20'",
+        "status":if completed { "failed" } else { "inProgress" }
+    });
     if completed {
+        chain["exitCode"] = json!(2);
+        chain["durationMs"] = json!(65_400);
+        chain["aggregatedOutput"] =
+            json!("Fetching 10%\rFetching 60%\rFetching 100%\n\u{1b}[31mFAIL\u{1b}[0m one test\n");
         successful["result"] = json!({
             "content":[{"type":"text","text":"History reference found"}],
             "_meta":{"internal":"fixture protocol metadata"}
@@ -95,7 +104,7 @@ async fn external_tools(thread: &str, turn: &str, completed: bool) {
         failed["error"] = json!({"message":"Page not found"});
         web["results"] = json!([{"title":"Manual","url":"https://example.invalid/manual"}]);
     }
-    for item in [successful, failed, web] {
+    for item in [successful, failed, web, chain] {
         notify(method, json!({"threadId":thread,"turnId":turn,"item":item})).await;
     }
 }

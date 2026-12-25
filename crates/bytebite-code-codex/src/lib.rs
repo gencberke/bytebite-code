@@ -2047,7 +2047,13 @@ fn normalize_item(
                 }
                 previous_action = action.as_ref();
             }
-            let action = command_action::command_action(native, &title, previous_action, workspace);
+            let mut action =
+                command_action::command_action(native, &title, previous_action, workspace);
+            if let Some(action) = &mut action {
+                let whole = |key: &str| native[key].as_i64();
+                action.exit_code = whole("exitCode").and_then(|code| i32::try_from(code).ok());
+                action.duration_ms = whole("durationMs").and_then(|ms| u32::try_from(ms).ok());
+            }
             Some((
                 ItemKind::CommandExecution,
                 String::new(),
@@ -2082,7 +2088,7 @@ fn normalize_item(
             Some(WorkItem {
                 title: text("name"),
                 status: WorkStatus::Succeeded,
-                output: native["output"].to_string(),
+                output: bytebite_code_provider::tool_output::readable(&native["output"]),
                 output_dropped_bytes: 0,
                 action: None,
                 changes: vec![],

@@ -3,6 +3,7 @@ use crate::edit_patch;
 use bytebite_code_contracts::{
     FileChange, ItemKind, ToolAction, ToolActionKind, WorkItem, WorkStatus,
 };
+use bytebite_code_provider::tool_output::readable;
 use bytebite_code_runtime::FRAME_LIMIT;
 use serde_json::Value;
 use std::path::Path;
@@ -134,11 +135,13 @@ fn project(
             let action = (!command.is_empty()).then(|| {
                 let target =
                     bytebite_code_provider::command_title::short_label(&command, Some(workspace));
-                ToolAction::new(
+                let mut action = ToolAction::new(
                     ToolActionKind::Command,
                     target.as_deref().unwrap_or(&command),
                     None,
-                )
+                );
+                action.exit_code = exit_code.and_then(|code| i32::try_from(code).ok());
+                action
             });
             (
                 ItemKind::CommandExecution,
@@ -187,11 +190,9 @@ fn project(
             };
             let output = match content_text() {
                 text if !text.is_empty() => text,
-                _ => match raw_output {
-                    Value::Null => String::new(),
-                    Value::String(text) => text.clone(),
-                    other => other.to_string(),
-                },
+                // An MCP result keeps its content blocks inside the raw output.
+                _ if raw_output["content"].is_array() => readable(&raw_output["content"]),
+                _ => readable(raw_output),
             };
             let input = match mcp_input.unwrap_or(&tool["rawInput"]) {
                 Value::Null => String::new(),

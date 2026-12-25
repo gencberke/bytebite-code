@@ -17,37 +17,47 @@ export async function externalToolActivity(app, shot) {
   await app.setup()
   await app.send('Look up documentation with tools.')
   await until(
-    async () => (await browser.$$(`${run} [data-work-status="running"]`)).length === 3,
-    'three running tool calls'
+    async () => (await browser.$$(`${run} [data-work-status="running"]`)).length === 4,
+    'four running tool calls'
   )
   await openToolDetails(app)
   const active = await browser.$(run).getText()
   for (const input of [
-    'docs.lookup',
-    '{"section":"History"}',
-    'docs.read_page',
-    '{"path":"/missing"}',
-    'release notes'
+    'docs · lookup',
+    '"section": "History"',
+    'docs · read page · /missing',
+    '"path": "/missing"',
+    'release notes',
+    'git status, pnpm test'
   ])
     assert.ok(active.includes(input), `running tool shows ${input}`)
-  assert.equal(await browser.$$(`${run} [data-slot="tool-line"][aria-busy="true"]`).length, 3)
+  assert.equal(await browser.$$(`${run} [data-slot="tool-line"][aria-busy="true"]`).length, 4)
   await shot(app, 'external-tools-running')
   await app.gate('finish-external-tools')
   await app.terminal('completed', { expand: false })
   await openToolDetails(app)
   const finished = await browser.$(run).getText()
-  for (const result of ['History reference found', 'Page not found', 'https://example.invalid/manual'])
+  for (const result of [
+    'History reference found',
+    'Page not found',
+    'https://example.invalid/manual',
+    'exit 2',
+    '1m 5s'
+  ])
     assert.ok(finished.includes(result), `settled tool shows ${result}`)
   assert.doesNotMatch(finished, /protocol metadata|Codex activity:/)
+  assert.match(finished, /Fetching 100%\nFAIL one test/, 'the output reads as a terminal leaves it')
+  assert.doesNotMatch(finished, /Fetching 10%|\[31m/, 'without color codes or overwritten progress')
   assert.equal(await browser.$$(`${run} [data-work-status="succeeded"]`).length, 2)
-  assert.equal(await browser.$$(`${run} [data-work-status="failed"]`).length, 1)
+  assert.equal(await browser.$$(`${run} [data-work-status="failed"]`).length, 2)
   const saved = inspect(app).history.sessions[0].items.filter((item) => item.work)
   assert.deepEqual(
     saved.map(({ kind, work }) => [kind, work.status]),
     [
       ['mcpToolCall', 'succeeded'],
       ['mcpToolCall', 'failed'],
-      ['webSearch', 'succeeded']
+      ['webSearch', 'succeeded'],
+      ['commandExecution', 'failed']
     ]
   )
   await shot(app, 'external-tools-settled')

@@ -473,6 +473,51 @@ fn a_background_child_keeps_reporting_to_its_turn_after_the_next_turn_starts() {
 }
 
 #[test]
+fn a_confirmed_stop_interrupts_open_tool_calls_but_not_a_command() {
+    let (dir, engine, session, turn) = live_engine_fixture();
+    for (reference, item_kind) in [
+        ("tool", ItemKind::Tool),
+        ("command", ItemKind::CommandExecution),
+    ] {
+        engine.ingest(
+            &session,
+            &turn,
+            ProviderEvent::ItemUpdated {
+                completed: false,
+                reference: reference.into(),
+                item_kind,
+                text: String::new(),
+                work: Some(bytebite_code_contracts::WorkItem {
+                    title: reference.into(),
+                    status: bytebite_code_contracts::WorkStatus::Running,
+                    output: String::new(),
+                    output_dropped_bytes: 0,
+                    changes: vec![],
+                    action: None,
+                }),
+            },
+        );
+    }
+    engine.ingest(
+        &session,
+        &turn,
+        ProviderEvent::Terminal {
+            outcome: Outcome::Interrupted,
+        },
+    );
+    let items = saved_items(&dir, &turn);
+    let status = |kind: &str| {
+        let (header, completed) = items
+            .iter()
+            .find(|(header, _)| header["kind"] == kind)
+            .unwrap();
+        (header["work"]["status"].clone(), *completed)
+    };
+    assert_eq!(status("tool"), ("interrupted".into(), true));
+    assert_eq!(status("commandExecution"), ("running".into(), false));
+}
+
+#[test]
 fn a_turn_that_settles_without_word_of_its_foreground_children_leaves_them_unknown() {
     let (dir, engine, session, turn) = live_engine_fixture();
     engine.ingest(&session, &turn, observed("fg", "Foreground"));

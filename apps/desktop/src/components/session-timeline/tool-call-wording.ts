@@ -1,5 +1,6 @@
 // The words of tool runs: the verb before each call's target and the sentence over a run
 // ("Listed 1 folder, ran 1 command, read 1 file"). The fixtures' samples use the same forms.
+import { turnDurationLabel } from './turn-wording'
 import type { ToolCallKind, ToolCallView } from './timeline-view'
 
 type Status = ToolCallView['status']
@@ -49,6 +50,41 @@ export function toolCallTarget(
   return action?.target || (action?.kind === 'command' ? 'command' : title)
 }
 
+const spacedName = (name: string) =>
+  name
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .trim()
+
+/** Inputs that tell one call of a tool from the next, most telling first. */
+const tellingInputs = ['query', 'q', 'pattern', 'title', 'name', 'url', 'path', 'command', 'id']
+
+/** An MCP call as "linear · list issues · open bugs" instead of "linear.list_issues". */
+export function mcpCallTarget(name: string, input?: string) {
+  const parts = /^([\w-]+)\.([\w-]+)$/.exec(name)
+  const label = parts ? `${spacedName(parts[1]!.replace(/^claude_ai_/, ''))} · ${spacedName(parts[2]!)}` : name
+  let values: unknown
+  try {
+    values = input ? JSON.parse(input) : undefined
+  } catch {
+    return label
+  }
+  if (typeof values !== 'object' || values === null) return label
+  for (const key of tellingInputs) {
+    const value = (values as Record<string, unknown>)[key]
+    const line = typeof value === 'string' ? value.trim().split('\n', 1)[0] : undefined
+    if (line) return `${label} · ${line}`
+  }
+  return label
+}
+
+/** "12ms", "3.2s" or "1m 5s", from the time a provider reported. */
+export function toolCallDuration(ms: number | undefined) {
+  if (ms === undefined) return undefined
+  if (ms < 1000) return `${Math.round(ms)}ms`
+  return ms < 10_000 ? `${(Math.floor(ms / 100) / 10).toFixed(1)}s` : turnDurationLabel(Math.floor(ms / 1000))
+}
+
 const fileKinds: ReadonlySet<ToolCallKind> = new Set(['read', 'edit', 'create'])
 
 /** A file link needs a path supplied by the provider adapter. */
@@ -86,7 +122,7 @@ function sentence(parts: string[]) {
 }
 
 /** Finished work precedes active work, with each family ordered by its first appearance. */
-export function toolRunSummary(calls: Pick<ToolCallView, 'kind' | 'status' | 'target'>[], live: boolean) {
+export function toolRunSummary(calls: Pick<ToolCallView, 'kind' | 'status' | 'target' | 'path'>[], live: boolean) {
   const only = calls.length === 1 ? calls[0] : undefined
   if (only?.status === 'unknown') return `Outcome unconfirmed · ${only.target}`
   const unconfirmed = calls.filter((call) => call.status === 'unknown').length
@@ -95,11 +131,24 @@ export function toolRunSummary(calls: Pick<ToolCallView, 'kind' | 'status' | 'ta
   const allDeclined = calls.every((call) => call.status === 'declined')
   const finished = new Map<Family, number>()
   const active = new Map<Family, number>()
+  const finishedPaths = new Set<string>()
+  const activePaths = new Set<string>()
   for (const call of calls) {
     if (call.status === 'declined' && !allDeclined) continue
     const kind = call.kind === 'read' && /^https?:\/\//i.test(call.target) ? 'webPage' : family(call.kind)
     const tally = live && call.status === 'running' ? active : finished
-    tally.set(kind, (tally.get(kind) ?? 0) + 1)
+    let added = 1
+    if (call.path) {
+      // Reading one file three times is one file.
+      const seen = tally === active ? activePaths : finishedPaths
+      const key = `${kind}:${call.path}`
+      if (seen.has(key)) continue
+      seen.add(key)
+    } else if (kind === 'read') {
+      // One command can read several files; its target lists them.
+      added = call.target.split(', ').length
+    }
+    tally.set(kind, (tally.get(kind) ?? 0) + added)
   }
 
   const tense = allDeclined ? 'declined' : 'succeeded'

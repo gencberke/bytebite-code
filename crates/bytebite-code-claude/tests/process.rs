@@ -1546,7 +1546,7 @@ async fn a_reply_carried_only_by_the_result_is_shown_once() {
 
 #[tokio::test]
 async fn a_wrapped_bytebite_delegate_result_preserves_its_full_json() {
-    use serde_json::{Value, json};
+    use serde_json::Value;
 
     let f = Fixture::new("result-only");
     std::fs::write(f.root.join("delegate-result-block"), "").unwrap();
@@ -1577,17 +1577,11 @@ async fn a_wrapped_bytebite_delegate_result_preserves_its_full_json() {
     let receipt: Value = serde_json::from_str(&delegate.output).unwrap();
     assert_eq!(receipt["task_id"], "a1b2c3d4-0000-4000-8000-000000000001");
     assert_eq!(receipt["task"]["result"], "child report ".repeat(128));
-    let text_block = |text| json!({"type":"text","text":text});
-    assert_eq!(
-        results[1].output,
-        json!([text_block("unchanged")]).to_string()
-    );
-    assert_eq!(
-        results[2].output,
-        json!([text_block("first"), text_block("second")]).to_string()
-    );
+    // Other tools' text blocks are saved as their text, not as JSON around it.
+    assert_eq!(results[1].output, "unchanged");
+    assert_eq!(results[2].output, "first\nsecond");
     assert_eq!(results[3].status, WorkStatus::Failed);
-    assert_eq!(results[3].output, json!([text_block("denied")]).to_string());
+    assert_eq!(results[3].output, "denied");
 }
 
 #[tokio::test]

@@ -12,6 +12,7 @@ pub mod protocol;
 pub mod sign_in;
 pub mod skill_files;
 pub mod title;
+pub mod tool_output;
 pub mod turn_usage;
 pub mod usage_history;
 use async_trait::async_trait;

@@ -15,6 +15,7 @@ import { CopyButton } from './copy-button'
 import { DisclosureRow } from './disclosure-row'
 import { OpenFileContext } from './file-reference'
 import { FileTargetLink } from './file-target-link'
+import { readableJson, terminalText } from './readable-output'
 import { prepareOutputLayout, type OutputLayoutKey } from './repeated-output-layout'
 import { useFold, useTimelineDetail } from './timeline-detail'
 import type { ReactNode } from 'react'
@@ -205,7 +206,11 @@ export function ToolDetailContent({
   const prefix = outputDroppedBytes
     ? `[Output truncated: ${outputDroppedBytes === 4294967295 ? 'at least ' : ''}${outputDroppedBytes} bytes dropped]\n`
     : ''
-  const displayed = prefix + (output ?? '')
+  const literal = prefix + (output ?? '')
+  const displayed = useMemo(() => {
+    const text = terminalText(output ?? '')
+    return prefix + (settledOutput ? readableJson(text) : text)
+  }, [prefix, output, settledOutput])
   const previous = useRef<OutputSegment[] | null>(null)
   const segments = useMemo(() => outputSegments(displayed, previous.current), [displayed])
   const pre = useRef<HTMLPreElement>(null)
@@ -220,7 +225,7 @@ export function ToolDetailContent({
     if (!firstLayout || !settledOutput || !segments || !pre.current) return
     return prepareOutputLayout(pre.current, segments, layoutKey)
   }, [segments, settledOutput, showingOutput, layoutKey])
-  const request = input ?? command
+  const request = useMemo(() => (input === undefined ? command : readableJson(input)), [input, command])
   if (!request && !displayed && !status) return null
   // One well with the command or tool input above the output.
   return (
@@ -240,7 +245,7 @@ export function ToolDetailContent({
           <span className="flex-1" />
         )}
         {displayed ? (
-          <CopyButton text={displayed} label="Copy output" disabled={copyDisabled} className="m-1 shrink-0" />
+          <CopyButton text={literal} label="Copy output" disabled={copyDisabled} className="m-1 shrink-0" />
         ) : null}
       </div>
       {status ? (
