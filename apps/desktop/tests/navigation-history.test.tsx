@@ -387,6 +387,47 @@ test('closing the current tab keeps the tab and keyboard focus if its neighbor r
   }
 })
 
+test('a middle click closes its tab, but not from the tab menu or on the lone draft', async () => {
+  const screen = await mountScreen()
+  const { document, act, click, open, selected } = screen
+  const { MouseEvent } = document.defaultView!
+  const tab = (id: string) => document.querySelector<HTMLElement>(`[data-slot="session-tab"][data-tab-id="${id}"]`)
+  const tabs = () =>
+    Array.from(document.querySelectorAll<HTMLElement>('[data-slot="session-tab"]'), (tab) => tab.dataset.tabId)
+  const send = (target: Element | null | undefined, type: string, button: number) => {
+    assert.ok(target)
+    return act(() => void target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button })))
+  }
+  try {
+    await open('a')
+    await click(document.querySelector('button[aria-label="New session tab"]'))
+    await open('b')
+    assert.deepEqual(tabs(), ['a', 'b'])
+
+    await send(tab('a')?.querySelector('button[title]'), 'auxclick', 2)
+    assert.deepEqual(tabs(), ['a', 'b'], 'the right button closes nothing')
+    await send(tab('a')?.querySelector('button[aria-label^="Session actions: "]'), 'pointerdown', 0)
+    await send(document.querySelector('[role="menuitem"]'), 'auxclick', 1)
+    assert.deepEqual(tabs(), ['a', 'b'], 'the open menu is not the tab')
+
+    const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 1 })
+    await act(() => void tab('a')!.querySelector('button[title]')!.dispatchEvent(press))
+    assert.ok(press.defaultPrevented, 'the press does not start autoscroll, which would swallow the click')
+    await send(tab('a')?.querySelector('button[title]'), 'auxclick', 1)
+    assert.deepEqual(tabs(), ['b'])
+    assert.equal(selected(), 'b', 'closing another tab leaves the selection alone')
+
+    await send(tab('b')?.querySelector('button[title]'), 'auxclick', 1)
+    assert.equal(selected(), undefined)
+    const draft = tabs()
+    assert.equal(draft.length, 1, 'the last tab leaves the draft')
+    await send(tab(draft[0]!)?.querySelector('button[title]'), 'auxclick', 1)
+    assert.deepEqual(tabs(), draft)
+  } finally {
+    await screen.close()
+  }
+})
+
 test('a refused New session tab does not make the next sidebar Session open beside the current tab', async () => {
   const screen = await mountScreen()
   const { document, engine, click, open, selected } = screen
