@@ -178,7 +178,11 @@ fn an_older_store_is_rewritten_once_with_its_history_intact() {
     );
     assert_eq!(texts(&store.connection), saved);
     assert!(size(&path) < before / 2, "the freed pages are gone too");
-    assert_eq!(store.log_bytes(), 0, "the log does not keep a second copy");
+    assert_eq!(
+        log_bytes(&store.path),
+        0,
+        "the log does not keep a second copy"
+    );
     // The next launch has nothing to rewrite.
     let changes = pragma(&store.connection, "schema_version").unwrap();
     drop(store);
@@ -237,7 +241,7 @@ fn a_step_returns_the_pages_it_asks_for() {
 }
 
 #[test]
-fn a_long_log_ends_the_pass_and_a_later_one_finishes() {
+fn a_log_a_reader_holds_ends_the_pass_and_the_next_one_finishes() {
     let directory = tempfile::tempdir().unwrap();
     let engine = open_engine(directory.path());
     let mut state = engine.0.state.lock().unwrap();
@@ -249,7 +253,7 @@ fn a_long_log_ends_the_pass_and_a_later_one_finishes() {
         .unwrap();
     save_session(store, 1, "gone", 18);
     remove_session(store, 2, "gone");
-    assert!(store.log_bytes() > LOG_LIMIT);
+    assert!(log_bytes(&store.path) > LOG_LIMIT);
     let free = store.returnable_pages().unwrap();
     state.returning_space = true;
     drop(state);
@@ -259,7 +263,6 @@ fn a_long_log_ends_the_pass_and_a_later_one_finishes() {
     assert!(!state.returning_space);
     let store = state.store.as_ref().unwrap();
     assert_eq!(store.returnable_pages().unwrap(), free);
-    truncate_log(&store.connection).unwrap();
     engine.return_freed_space(&mut state);
     drop(state);
     wait_until_returned(&engine);
@@ -276,4 +279,31 @@ fn a_rewrite_needs_room_for_every_copy_it_makes() {
     assert!(room(2_400));
     assert!(!has_room(&store, temporary, 1_000, |_| None));
     assert!(available_bytes(directory.path()).is_some_and(|bytes| bytes > 0));
+}
+
+/// The files of an app that ended without closing its store, as Quit and a crash do.
+fn left_open(store: &HistoryStore) -> tempfile::TempDir {
+    let directory = tempfile::tempdir().unwrap();
+    for name in ["history.sqlite3", "history.sqlite3-wal"] {
+        let from = store.path.with_file_name(name);
+        std::fs::copy(from, directory.path().join(name)).unwrap();
+    }
+    directory
+}
+
+#[test]
+fn a_long_log_left_by_the_last_run_does_not_stop_the_return() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut store = HistoryStore::open(directory.path()).unwrap();
+    save_session(&mut store, 1, "kept", 1);
+    save_session(&mut store, 2, "gone", 18);
+    remove_session(&mut store, 3, "gone");
+    let left = left_open(&store);
+    let path = left.path().join("history.sqlite3");
+    let log = left.path().join("history.sqlite3-wal");
+    assert!(size(&log) > LOG_LIMIT);
+    let engine = open_engine(left.path());
+    wait_until_returned(&engine);
+    assert!(size(&path) < 4_000_000, "{} bytes", size(&path));
+    assert!(size(&log) <= LOG_LIMIT, "{} bytes", size(&log));
 }

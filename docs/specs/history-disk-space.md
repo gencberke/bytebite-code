@@ -68,7 +68,8 @@ neither file is clearly the history. `VACUUM` rewrites the same file.
   on each volume, or 2.4 times when they are the same one. Otherwise skip
   and check again at the next launch.
 - **After conversion.** Run a truncating checkpoint. Otherwise the WAL stays as
-  large as the store until the app closes.
+  large as the store: SQLite reuses it but never shortens it, and Quit does not
+  close the store. Opening and each worker step shorten a WAL over 16 MB first.
 - **After a deletion.** Once the deletion commits, start a background worker
   if more than 1,024 pages (4 MB) are free. It takes the engine lock, frees 16
   pages, releases the lock and rests three times as long as the step took, at
@@ -91,7 +92,7 @@ also returns an error. T3 Code's PR fixed the same mistake in its driver.
 | Disk full or an error during conversion | Keep the store as it was, record a [local error](local-error-log.md), open history normally |
 | Quit or crash during the worker | Each step is its own transaction. The rest continues at the next launch |
 | A step fails | Stop until the next deletion or launch. This is not a failed write: no transition was lost, so saving continues |
-| A diagnostic reader stays open | The file shrinks after the reader ends. Until then the WAL grows, so stop at 16 MB of WAL and continue after the next deletion or launch |
+| A diagnostic reader stays open | The file shrinks after the reader ends. Until then the WAL grows, so stop when the WAL cannot be brought under 16 MB, and continue after the next deletion or launch |
 
 **Downgrade.** The mode is a standard SQLite file setting and the schema stays
 17. An older app opens the store and reads and writes it. It does not run the
@@ -231,6 +232,7 @@ synthetic store has 353 MB, 140 Sessions and 29,400 Items.
 | Delete 56 of 140 Sessions | 347 to 212 MB, returned in about 16 s |
 | Commits before / while returning space | p50 0.50 / 0.50 ms, p95 0.68 / 1.73 ms, max 2.8 / 15 ms |
 | Kill during conversion, 9 times, and while deleting or returning, 4 times | Integrity check passes, no text changed, and the next launch finishes the conversion |
+| Killed after the conversion committed, with a 349 MB WAL left | The next launch shortens the WAL, and deleting Sessions shrinks the file |
 | Volume too small | Conversion skipped, history opens |
 | Volume fills during the conversion | Conversion fails, history opens unchanged. The next launch with room converts |
 

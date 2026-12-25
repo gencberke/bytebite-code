@@ -19,7 +19,8 @@ const STEP_PAGES: u32 = 16;
 const MIN_REST: Duration = Duration::from_millis(5);
 const MAX_REST: Duration = Duration::from_millis(250);
 /// A diagnostic reader keeps the write-ahead log from being reused. Past this
-/// size returning space would cost more disk than it gives back.
+/// size returning space would cost more disk than it gives back. SQLite reuses the
+/// log but never shortens it by itself, and Quit does not close the store.
 const LOG_LIMIT: u64 = 16 * 1024 * 1024;
 
 fn pragma(connection: &Connection, name: &str) -> rusqlite::Result<u32> {
@@ -37,6 +38,10 @@ pub(super) fn track_from_creation(connection: &Connection) -> rusqlite::Result<(
 /// disk space the store is left alone until the next launch.
 pub(super) fn track_existing(connection: &Connection, path: &Path) -> Result<(), String> {
     let text = |error: rusqlite::Error| error.to_string();
+    // A rewrite cut short leaves up to a whole copy of the store in the log.
+    if log_bytes(path) > LOG_LIMIT {
+        let _ = truncate_log(connection);
+    }
     if pragma(connection, "auto_vacuum").map_err(text)? == INCREMENTAL {
         return Ok(());
     }
@@ -127,6 +132,12 @@ fn available_bytes(folder: &Path) -> Option<u64> {
     (read != 0).then_some(available)
 }
 
+fn log_bytes(store: &Path) -> u64 {
+    let mut log = store.to_path_buf().into_os_string();
+    log.push("-wal");
+    std::fs::metadata(PathBuf::from(log)).map_or(0, |log| log.len())
+}
+
 /// Move the log into the store file, which only then shrinks. A reader can keep
 /// this from finishing; a later commit then does the rest.
 fn truncate_log(connection: &Connection) -> rusqlite::Result<()> {
@@ -154,10 +165,10 @@ impl HistoryStore {
         pragma(&self.connection, "freelist_count")
     }
 
-    fn log_bytes(&self) -> u64 {
-        let mut log = self.path.clone().into_os_string();
-        log.push("-wal");
-        std::fs::metadata(PathBuf::from(log)).map_or(0, |log| log.len())
+    /// Whether the log is short enough to add to, after shortening one that is not.
+    fn log_has_room(&self) -> bool {
+        log_bytes(&self.path) <= LOG_LIMIT
+            || (truncate_log(&self.connection).is_ok() && log_bytes(&self.path) <= LOG_LIMIT)
     }
 }
 
@@ -196,15 +207,18 @@ fn return_next(inner: &Weak<Inner>) -> Option<Duration> {
     let started = Instant::now();
     let usable = !state.closing && !Engine::storage_failed(&state);
     let left = match state.store.as_ref().filter(|_| usable) {
-        Some(store) if store.log_bytes() <= LOG_LIMIT => match store.return_step() {
+        Some(store) if store.log_has_room() => match store.return_step() {
             Ok(0) => {
                 let _ = truncate_log(&store.connection);
                 None
             }
             Ok(left) => Some(left),
-            Err(_) => {
-                // Nothing was lost: the pages stay free and saving continues.
-                engine.record_local_error(LocalError::StorageSpace);
+            // Nothing was lost: the pages stay free and saving continues. Another
+            // process holding the store is not worth reporting.
+            Err(error) => {
+                if error.sqlite_error_code() != Some(rusqlite::ErrorCode::DatabaseBusy) {
+                    engine.record_local_error(LocalError::StorageSpace);
+                }
                 None
             }
         },
