@@ -14,10 +14,13 @@ use bytebite_code_contracts::{
     UsagePeriod, UsageProviderHistory, UsageSource, UsageSourceState, UsageTokenTotals,
     UsageTotals,
 };
-use bytebite_code_provider::usage_history::{UsageHistorySource, UsageRecord, UsageTokens};
+use bytebite_code_provider::usage_history::{
+    TranscriptParser, UsageHistorySource, UsageRecord, UsageTokens,
+};
 use chrono::{Datelike, Duration as Days, LocalResult, NaiveDate, TimeZone};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::BufRead;
+use std::hash::{DefaultHasher, Hasher};
+use std::io::{BufRead, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -27,16 +30,23 @@ const HOUR_MS: i64 = 60 * 60 * 1000;
 /// margin covers clock and write-order skew between a record and its file.
 const MTIME_SLACK_MS: i64 = HOUR_MS;
 
-#[derive(Clone)]
 struct CachedTranscript {
     size: u64,
     modified: SystemTime,
     records: Arc<Vec<UsageRecord>>,
     malformed: u64,
+    resume: Option<ResumePoint>,
+}
+
+/// Where a transcript that only grew continues, with its parser's state there.
+struct ResumePoint {
+    parser: Box<dyn TranscriptParser>,
+    offset: u64,
+    guard: u64,
 }
 
 /// Parsed transcripts by path, reused while size and modification time are
-/// unchanged. Lives for the application run.
+/// unchanged and continued when the file only grew. Lives for the application run.
 #[derive(Clone, Default)]
 pub(super) struct TranscriptCache(Arc<Mutex<ScanCache>>);
 
@@ -315,13 +325,44 @@ fn list_transcripts(root: &Path) -> std::io::Result<(Vec<PathBuf>, u32)> {
     Ok((found, unreadable))
 }
 
-fn parse_transcript(
+/// Bytes before a resume point that must still be there to continue from it.
+const RESUME_GUARD_BYTES: u64 = 4096;
+
+/// A fingerprint of the bytes just before `offset`, or none when they do not end a line.
+fn resume_guard(file: &mut std::fs::File, offset: u64) -> Option<u64> {
+    let start = offset.saturating_sub(RESUME_GUARD_BYTES);
+    let mut bytes = vec![0; usize::try_from(offset - start).ok()?];
+    file.seek(SeekFrom::Start(start)).ok()?;
+    file.read_exact(&mut bytes).ok()?;
+    if bytes.last() != Some(&b'\n') {
+        return None;
+    }
+    let mut hasher = DefaultHasher::new();
+    hasher.write(&bytes);
+    Some(hasher.finish())
+}
+
+/// Reads a transcript, continuing after `previous` when the file only grew since.
+/// A rewritten or shortened file, or one that ended mid-line, is read from the start.
+fn read_transcript(
     path: &Path,
     source: &UsageHistorySource,
-) -> std::io::Result<(Vec<UsageRecord>, u64)> {
-    let mut reader = std::io::BufReader::with_capacity(64 * 1024, std::fs::File::open(path)?);
-    let mut parser = (source.parser)();
-    let mut records = Vec::new();
+    metadata: &std::fs::Metadata,
+    previous: Option<CachedTranscript>,
+) -> std::io::Result<CachedTranscript> {
+    let modified = metadata.modified()?;
+    let mut file = std::fs::File::open(path)?;
+    let (mut records, mut parser, mut offset) = previous
+        .filter(|cached| metadata.len() > cached.size)
+        .and_then(|cached| Some((cached.records, cached.resume?)))
+        .filter(|(_, resume)| resume_guard(&mut file, resume.offset) == Some(resume.guard))
+        .map_or_else(
+            || (Arc::default(), (source.parser)(), 0),
+            |(records, resume)| (records, resume.parser, resume.offset),
+        );
+    file.seek(SeekFrom::Start(offset))?;
+    let mut reader = std::io::BufReader::with_capacity(64 * 1024, file);
+    let found = Arc::make_mut(&mut records);
     let mut line = Vec::new();
     loop {
         let prefix = reader.fill_buf()?;
@@ -329,16 +370,30 @@ fn parse_transcript(
             break;
         }
         if parser.skip_line(prefix) {
-            reader.skip_until(b'\n')?;
+            offset += reader.skip_until(b'\n')? as u64;
             continue;
         }
         line.clear();
-        if reader.read_until(b'\n', &mut line)? == 0 {
+        let read = reader.read_until(b'\n', &mut line)?;
+        if read == 0 {
             break;
         }
-        parser.line(String::from_utf8_lossy(&line).trim_end(), &mut records);
+        offset += read as u64;
+        parser.line(String::from_utf8_lossy(&line).trim_end(), found);
     }
-    Ok((records, parser.malformed_records()))
+    let malformed = parser.malformed_records();
+    let guard = resume_guard(&mut reader.into_inner(), offset);
+    Ok(CachedTranscript {
+        size: metadata.len(),
+        modified,
+        records,
+        malformed,
+        resume: guard.map(|guard| ResumePoint {
+            parser,
+            offset,
+            guard,
+        }),
+    })
 }
 
 fn scan_directory(
@@ -391,25 +446,17 @@ fn scan_directory(
         let (records, file_malformed) = match cached {
             Some(entry) => (entry.records.clone(), entry.malformed),
             None => {
-                // Release cached report references so replaced transcripts drop.
+                // Release cached report references, so replaced records drop and grown ones extend in place.
                 cache.last.clear();
-                match parse_transcript(&path, source) {
-                    Ok((records, file_malformed)) => {
-                        let records = Arc::new(records);
-                        cache.files.insert(
-                            path.clone(),
-                            CachedTranscript {
-                                size: metadata.len(),
-                                modified,
-                                records: records.clone(),
-                                malformed: file_malformed,
-                            },
-                        );
-                        (records, file_malformed)
+                let previous = cache.files.remove(&path);
+                match read_transcript(&path, source, &metadata, previous) {
+                    Ok(transcript) => {
+                        let read = (transcript.records.clone(), transcript.malformed);
+                        cache.files.insert(path.clone(), transcript);
+                        read
                     }
                     // Not cached: an empty entry would hide the file until it changes.
                     Err(_) => {
-                        cache.files.remove(&path);
                         unreadable += 1;
                         continue;
                     }

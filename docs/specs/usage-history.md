@@ -250,9 +250,11 @@ Settings reads history when Cost or Tokens is first shown on a visit. Opening Li
   the window start are opened; a file not written since cannot hold a later
   record.
 - Parsed files are kept in memory for the application run, keyed by path and
-  reused while size and modification time are unchanged. A changed file is
-  parsed again from the start. Deleted files are forgotten; a file that fails to
-  read is not cached.
+  reused while size and modification time are unchanged. A file that only grew
+  continues after its last complete line with the parser's state there, as long
+  as the 4 KiB before that point are unchanged. A rewritten or shorter file, or
+  one that ended in the middle of a line, is parsed again from the start.
+  Deleted files are forgotten; a file that fails to read is not cached.
 - Lines are prefiltered by marker text before JSON parsing. One read runs at a
   time and reads share the cache. Reuse the last in-memory report only
   after rechecking the window, local buckets, sources, instance lists,
@@ -308,8 +310,9 @@ read the engine's own store fails the query so earlier totals stay visible.
 - T3 Code downloads LiteLLM's price list and caches it for a day; ByteBite Code uses
   the built-in table above and never fetches prices (owner brief for GEN-209).
 - T3 Code persists its scan cache with resume offsets and keeps the usage of
-  deleted transcripts for 92 days. ByteBite Code's cache lives in memory for the run,
-  re-parses a changed file from the start and forgets deleted files.
+  deleted transcripts for 92 days. ByteBite Code's cache and resume points live in
+  memory for the run, and deleted files are forgotten. T3 Code also compares the
+  file's device and inode; ByteBite Code compares only the bytes before the point.
 - T3 Code's file filter allows 36 hours of slack around a UTC day start because
   its window is given in days; ByteBite Code computes the exact local start and
   allows one hour.

@@ -399,6 +399,75 @@ fn an_unchanged_transcript_is_not_read_again() {
     assert!(cache.0.lock().unwrap().files.is_empty());
 }
 
+/// Carries the model from an earlier line, as Codex rollouts do, and counts the lines it reads.
+struct CarriedModel(String);
+static CARRIED_LINES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+impl TranscriptParser for CarriedModel {
+    fn line(&mut self, line: &str, records: &mut Vec<UsageRecord>) {
+        CARRIED_LINES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let Ok(mut value) = serde_json::from_str::<Value>(line) else {
+            return;
+        };
+        if value["t"].is_null() {
+            self.0 = value["m"].as_str().unwrap().to_owned();
+            return;
+        }
+        value["m"] = json!(self.0);
+        TestTranscript(0).line(&value.to_string(), records);
+    }
+}
+
+#[test]
+fn a_growing_transcript_reads_only_what_was_appended() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("a.jsonl");
+    let cache = TranscriptCache::default();
+    let now = DAY_START + HOUR_MS;
+    let request = |input| json!({"t": DAY_START, "s": "s", "i": input});
+    let append = |text: &str, modified_ms| {
+        use std::io::Write;
+        let mut file = std::fs::File::options().append(true).open(&path).unwrap();
+        file.write_all(text.as_bytes()).unwrap();
+        drop(file);
+        set_modified(&path, modified_ms);
+    };
+    // The report's input tokens by model, and how many lines the scan read.
+    let scan = || {
+        CARRIED_LINES.store(0, std::sync::atomic::Ordering::Relaxed);
+        let mut sources = vec![source("one", "Test", root.path(), false)];
+        sources[0].source.parser = || Box::new(CarriedModel(String::new()));
+        let models: Vec<_> = read_week(sources, &cache, now)
+            .models
+            .into_iter()
+            .map(|model| (model.model, model.tokens.input_tokens))
+            .collect();
+        let read = CARRIED_LINES.load(std::sync::atomic::Ordering::Relaxed);
+        (models, read)
+    };
+    let used = |model: &str, input: f64| vec![(model.to_owned(), input)];
+
+    write(&path, &[json!({"m": "first"}), request(1), request(2)], now);
+    assert_eq!(scan(), (used("first", 3.0), 3));
+    append(&format!("{}\n", request(4)), now + 1);
+    assert_eq!(scan(), (used("first", 7.0), 1));
+
+    // A line still being written is read again once it is complete.
+    let unfinished = request(8).to_string();
+    let (start, end) = unfinished.split_at(10);
+    append(start, now + 2);
+    assert_eq!(scan(), (used("first", 7.0), 1));
+    append(&format!("{end}\n"), now + 3);
+    assert_eq!(scan(), (used("first", 15.0), 5));
+
+    // A longer file with other contents is not a continuation.
+    let rewritten: Vec<_> = std::iter::once(json!({"m": "second"}))
+        .chain((0..9).map(|_| request(1)))
+        .collect();
+    write(&path, &rewritten, now + 4);
+    assert_eq!(scan(), (used("second", 9.0), 10));
+}
+
 #[test]
 fn files_last_written_before_the_period_are_not_read() {
     let root = tempfile::tempdir().unwrap();
