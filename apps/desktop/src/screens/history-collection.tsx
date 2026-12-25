@@ -273,7 +273,8 @@ export function HistoryCollection<T extends { id: string; position: number }>({
       if (layout?.navigating?.()) return
       // Passive layout cannot move an existing anchor. With no gaps, page
       // edges or releasable rows, a growing reply needs no sibling geometry.
-      if (passive && page.visibleAnchorId() && page.holdsCompletePage()) return
+      const complete = page.holdsCompletePage()
+      if (passive && page.visibleAnchorId() && complete) return
       const viewport = root.getBoundingClientRect()
       if (direction) readingUp.current = direction < 0
       if (direction < 0) following.current = false
@@ -283,6 +284,20 @@ export function HistoryCollection<T extends { id: string; position: number }>({
         element.getBoundingClientRect().top <= viewport.bottom + HISTORY_EDGE_REACH
       const scope = turnWide ? content.current?.closest('[data-turn-id]') : content.current
       const resident = scope?.querySelectorAll<HTMLElement>('[data-history-entry]') ?? []
+      // One complete page has no edge to fetch or range to retire. The conversation already
+      // owns following. Only the first visible marker matters for refreshing this collection.
+      if (complete && layout) {
+        for (const marker of resident) {
+          const id = marker.dataset.historyEntry
+          if (!id || !page.entry(id)) continue
+          const box = historyEntryBounds(marker)
+          if (box.bottom > viewport.top && box.top < viewport.bottom) {
+            page.setVisibleAnchor(id, passive)
+            break
+          }
+        }
+        return
+      }
       const visible: string[] = []
       // Rows within the read distance: a page read because it came within reach stays while it does.
       const reach: string[] = []
@@ -366,11 +381,12 @@ export function HistoryCollection<T extends { id: string; position: number }>({
       )
         readOnce({ kind: 'after', cursor: newer.afterCursor })
     }
-    const scroll = () => {
-      layout?.settle()
-      const automatic = layout?.automatic(root.scrollTop) ?? false
-      const direction = automatic ? 0 : root.scrollTop - previousTop
-      previousTop = root.scrollTop
+    const scroll = (event: Event) => {
+      layout?.settle(event)
+      const top = root.scrollTop
+      const automatic = layout?.automatic(top) ?? false
+      const direction = automatic ? 0 : top - previousTop
+      previousTop = top
       inspect(direction, automatic)
     }
     const wheel = (event: WheelEvent) => inspect(event.deltaY)

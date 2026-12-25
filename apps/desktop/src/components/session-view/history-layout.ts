@@ -25,7 +25,7 @@ export function historyEntryBounds(entry: Element): DOMRect {
 /** Nested content settles its layout before measuring residency or interpreting scroll. */
 export const HistoryLayout = createContext<
   | {
-      settle(): void
+      settle(scroll?: Event): void
       automatic(top: number): boolean
       /** Hold a visible row while its collection inserts earlier entries above it. */
       keepEntry(entry: HTMLElement, range: HTMLElement): (() => void) | undefined

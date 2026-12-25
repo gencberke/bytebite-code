@@ -509,7 +509,14 @@ export function SessionView({ readingPositions, sessionId, timeline, dock, compo
     if ((task && 'occurrence' in task) || !following.current || awayFromEnd || latestHistory.current?.hasNewer)
       jumpToLatest()
   }, [latestRequest, awayFromEnd, jumpToLatest])
-  const settleLayout = useCallback(() => {
+  // All nested collections receive the same scroll event. Settle the shared anchor once,
+  // before the first one reads it. Content and resize notifications always settle independently.
+  const settledScrolls = useRef(new WeakSet<Event>())
+  const settleLayout = useCallback((scroll?: Event) => {
+    if (scroll) {
+      if (settledScrolls.current.has(scroll)) return
+      settledScrolls.current.add(scroll)
+    }
     const element = scroller.current
     if (!element || latestHistory.current?.task) return
     const geometry = scrollGeometry(element)
