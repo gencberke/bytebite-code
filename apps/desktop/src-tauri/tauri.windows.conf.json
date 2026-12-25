@@ -1,6 +1,19 @@
 {
   "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "ByteBite Code",
+        "width": 1280,
+        "height": 850,
+        "minWidth": 800,
+        "minHeight": 600,
+        "decorations": false,
+        "shadow": true
+      }
+    ],
     "security": {
+      "capabilities": ["main", "windows-frame"],
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src http://page-preview.guard.localhost"
     }
   }
