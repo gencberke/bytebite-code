@@ -55,7 +55,8 @@ Tauri acceptance app and a scripted Codex peer. Display 1 was 1920 × 1080 at
 96 DPI and display 2 was 1440 × 1080 at 144 DPI. The results combine the
 frame and Snap builds. After the final focus fix, rechecked minimize, restore,
 dialog controls, Snap hover and close at both scales and captured the five
-states in both themes. The final tested source tree is `c6ef4744`.
+states in both themes. The initial frame checks cover `c6ef4744`. The narrow
+tab retest below covers `5a06edc4`.
 
 | Check | Expected | 100% | 150% |
 | --- | --- | --- | --- |
@@ -66,7 +67,8 @@ states in both themes. The final tested source tree is `c6ef4744`.
 | Win+arrows; pointer over Maximize | The window snaps; the Snap menu opens | Win+Left snapped. Hover opened Snap layouts. | Win+Left snapped. Hover opened Snap layouts. |
 | Alt+Space, Alt+F4, Win+Down | As in any Windows app | System menu opened, close requested, Down restored then minimized. | System menu opened, close requested, Down restored then minimized. |
 | Close with work running | The same confirmation on every path | Button, Alt+F4 and WM_CLOSE showed the same prompt. Cancel kept work running. Quit exited. | Same three paths and outcomes. Escape also kept work running. |
-| Dialog open; first run; Settings; side panel; split; Dashboard | All three buttons are visible, uncovered and work | Pass in all six states. Caption actions kept the dialog open. | All three worked in all six states. Scrollbars can obscure tab titles in narrow views. |
+| Dialog open; first run; Settings; side panel; split; Dashboard | All three buttons are visible, uncovered and work | Pass in all six states. Caption actions kept the dialog open. | All three worked in all six states. |
+| Narrow split and side panel with running work | Scroll tabs without covering them or moving the window | Pass at 893 × 614 and 833 × 614. Drag, Shift+wheel and Tab worked in both. | Pass at 1340 × 920 and 1250 × 920. Drag, Shift+wheel and Tab worked in both. |
 | Move between displays with different scales | Buttons and hit targets stay aligned | Returned from 150%. Maximize hit width 44 physical px, hover and click aligned. | Dragged from 100%. Maximize hit width 66 physical px, hover and click aligned. |
 | High contrast and keyboard | Buttons are visible and named, with a visible focus | Pass, named glyphs, visible focus ring, Tab, Enter and Space. | Pass, named glyphs, visible focus ring, Tab, Enter and Space. |
 
@@ -82,10 +84,17 @@ states in both themes. The final tested source tree is `c6ef4744`.
   simulated 1 px border. The built app reaches the client edge. Session content
   differs. The fixtures, shared layout and base and macOS window configs are
   unchanged.
-- Open for review on GEN-391. At 150% in a narrow split (about 894 CSS px)
-  or side panel, WebView2 scrollbars can obscure tab text. All three caption
-  buttons remain usable. The existing quit message also points to a Keep
-  sessions running setting unavailable on Windows.
+- Reproduced two-axis scrollbar overlap on `c8a42e1c` at both scales. At
+  150% the same views on `07fdec69` had no tab scrollbars. Retested the
+  Windows app at `5a06edc4` with the same client sizes and scripted session.
+  A 4 CSS px horizontal thumb fits below the tabs and appears on hover or
+  focus. Neither strip overflowed vertically. Dragging the thumb scrolled
+  the tabs. Dragging empty space in the split still moved the window.
+  Maximize, restore, minimize and close confirmation worked at both scales.
+- The shared layout still leaves 25 CSS px for the narrow right tab. Only
+  the icon fits at rest. Scrolling or moving focus reveals the other controls.
+  The existing quit message mentions Keep sessions running, unavailable on
+  Windows.
 - Restored both displays to 100%, fixed taskbars and high contrast off.
 
 ### Checks
@@ -110,7 +119,10 @@ decorations back on and leave `WindowControlsArea` out: the shell needs no other
 ## Implementation review
 
 - **State:** no blocking findings
-- **Last review:** Independent Codex reviewer `frame_qa`, 2026-12-25, through
+- **Last review:** Independent Codex reviewer `frame_qa`, 2026-12-25, reviewed
+  the Windows tab changes at `5a06edc4`. Retaining a draggable thumb resolved
+  the pointer access finding. No remaining findings.
+- **Frame review:** Independent Codex reviewer `frame_qa`, 2026-12-25, through
   `c6ef4744`. Reviewed frame control, close, minimize, dialog and Snap paths,
   including the final focus and permission changes. The native dialog finding
   was fixed and rechecked.
