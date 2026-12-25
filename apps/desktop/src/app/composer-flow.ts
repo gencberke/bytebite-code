@@ -569,7 +569,9 @@ export class ComposerFlow {
     const { target } = context
     if (this.closed || archivedTarget(context) || this.status(target).sending || this.editing(target)) return
     if (target.kind !== 'session' || target.id !== message.sessionId) return
-    if (this.readDraft(target) || this.draftAttachments.length) return
+    const pending = this.store.unconfirmed.get(attachmentTargetKey(target))
+    const hasRestored = pending ? [...pending.values()].some((entry) => this.store.restoredFiles.has(entry)) : false
+    if (this.readDraft(target) || this.draftAttachments.length || hasRestored) return
     this.setDraft(text)
     if (message.attachments?.length) this.native?.restoreSent(target.id, message.id, message.attachments)
   }

@@ -58,21 +58,20 @@ function WindowsFrame() {
 }
 
 const container = document.getElementById('root')!
-if (isWindowsPlatform) {
-  container.dataset.windowsFrame = ''
-  // Tauri listens on document for presses on the session strip. Leave its
-  // scrollbar to WebView2 while keeping empty space above it draggable.
-  container.addEventListener('mousedown', (event) => {
-    const strip = event.target
-    if (
-      strip instanceof HTMLElement &&
-      strip.matches('[data-tab-strip] > nav') &&
-      event.offsetY >= strip.clientHeight
-    ) {
-      event.stopPropagation()
-    }
-  })
-}
+if (isWindowsPlatform) container.dataset.windowsFrame = ''
+// Tauri listens on document for presses on drag regions. Leave native scrollbars
+// on scrollable drag headers (tab strips, Dashboard header) to the WebView.
+container.addEventListener('mousedown', (event) => {
+  const target = event.target
+  if (
+    target instanceof HTMLElement &&
+    target.hasAttribute('data-tauri-drag-region') &&
+    ((target.scrollWidth > target.clientWidth && event.offsetY >= target.clientHeight) ||
+      (target.scrollHeight > target.clientHeight && event.offsetX >= target.clientWidth))
+  ) {
+    event.stopPropagation()
+  }
+})
 
 const root = createRoot(container)
 function render(ready: boolean) {

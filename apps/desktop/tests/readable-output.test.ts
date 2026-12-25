@@ -9,6 +9,9 @@ test('output reads as a terminal leaves it', () => {
   assert.equal(terminalText('wait \u001b]0;half a title'), 'wait ')
   assert.equal(terminalText('\u001b]0;never closed\nerror: failed'), ']0;never closed\nerror: failed')
   assert.equal(terminalText('ab\b\bcd'), 'cd')
+  assert.equal(terminalText('a\n\bb'), 'a\nb')
+  assert.equal(terminalText('ok😀\b!'), 'ok!')
+  assert.equal(terminalText('line1\rline2\rline3', { collapseCarriageReturns: false }), 'line1\rline2\rline3')
 })
 
 test('Windows line endings and plain text stay exactly as they came', () => {

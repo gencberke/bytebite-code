@@ -42,7 +42,8 @@ export function foldedGroups(): ReadonlySet<string | null> {
 }
 
 export function rememberFoldedGroups(groups: ReadonlySet<string | null>) {
-  save(foldedKey, JSON.stringify([...groups]))
+  const serialized = JSON.stringify([...groups])
+  if (read(foldedKey) !== serialized) save(foldedKey, serialized)
 }
 
 export type ProjectModel = { instance: string; model: string }

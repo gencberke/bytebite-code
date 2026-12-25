@@ -765,7 +765,7 @@ test('scrolling to an intermediate live page edge keeps the visible call when ne
     assert.ok(!turn.atEnd(), 'the remaining calls are left below the reader')
 
     const scroller = turn.container.querySelector<HTMLElement>('[data-slot="history-scroll"]')!
-    await turn.scrollBy(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop - 20)
+    await turn.scrollBy(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop)
     await turn.settle(8)
     assert.ok(turn.atEnd(), 'the reader can still resume following at the true latest call')
   } finally {

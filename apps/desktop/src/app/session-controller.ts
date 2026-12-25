@@ -982,7 +982,20 @@ export class SessionController {
   }
   /** Clears what `actionError` shows. A composer error stays for the screen that shows it. */
   dismissActionError = () => {
-    this.setActionError(this.composerTarget())
+    const target = this.composerTarget()
+    const error = this.state.actionErrors[attachmentTargetKey(target)]
+    const { selected, control } = this.state
+    const tried = selected ? this.unconfirmedTries.get(selected) : undefined
+    const staleTry =
+      tried !== undefined &&
+      error === tried.error &&
+      control?.latestTurn != null &&
+      control.latestTurn.id !== tried.turnId
+    if (error !== undefined && !staleTry) {
+      this.setActionError(target)
+      return
+    }
+    if (staleTry) this.setActionError(target)
     this.update({ error: undefined })
   }
   /** Clears the one error the conversation shows for the target in view, whichever kind it is. */
@@ -1076,11 +1089,12 @@ export class SessionController {
     }
     if (message.text.complete) {
       restore(message.text.preview)
+      this.setActionError(sessionTarget(sessionId))
       return Promise.resolve()
     }
     return this.once(`bring-back:${sessionId}`, async () => {
       try {
-        const text = await readSentText(this.source.historyReader, this.historyReads, message)
+        const text = await readSentText(this.source.historyReader, this.historyReads, message, this.sentReads.signal)
         if (hasSentReviewComments(text)) throw new Error('A message with review comments cannot be edited again.')
         restore(text)
         this.setActionError(sessionTarget(sessionId))
@@ -1104,6 +1118,8 @@ export class SessionController {
     )
   }
 
+  /** Cancels in-flight sent-message text reads when this controller closes. */
+  private readonly sentReads = new AbortController()
   /** Each Session's try whose receipt was lost: trying that Turn again repeats the same command. */
   private readonly unconfirmedTries = new Map<string, { turnId: string; command: Command; error: string }>()
 
@@ -1129,7 +1145,7 @@ export class SessionController {
         const tried = this.unconfirmedTries.get(turn.sessionId)
         let command = tried?.turnId === turn.id ? tried.command : undefined
         if (!command) {
-          const text = await readSentText(this.source.historyReader, this.historyReads, message)
+          const text = await readSentText(this.source.historyReader, this.historyReads, message, this.sentReads.signal)
           if (files.length && native) copies = await native.copySent(turn.sessionId, message.id, files)
           // Another message may have been sent while a long one was read or its files were copied.
           // A Session left meanwhile still gets its message; the engine refuses one that no longer fits.
@@ -1158,13 +1174,15 @@ export class SessionController {
           void native?.discardCopies(turn.sessionId, command.attachmentIds)
         this.setActionError(target, receipt.accepted ? undefined : (receipt.error ?? 'Message was rejected'))
       } catch (error) {
-        if (this.closed) return
-        let shown = readFailure(error)
-        if (error instanceof UnconfirmedCommand) {
-          shown = `The message may not have been sent (${error.message}). Try again repeats the same message.`
+        if (!this.closed && error instanceof UnconfirmedCommand) {
+          const shown = `The message may not have been sent (${error.message}). Try again repeats the same message.`
           this.unconfirmedTries.set(turn.sessionId, { turnId: turn.id, command: error.command, error: shown })
+          this.setActionError(target, shown)
+          return
         }
-        this.setActionError(target, shown)
+        if (copies.length) void native?.discardCopies(turn.sessionId, copies)
+        if (this.closed) return
+        this.setActionError(target, readFailure(error))
       }
     })
   get attachmentTarget() {
@@ -1228,6 +1246,7 @@ export class SessionController {
   }
 
   private forgetSession(id: string) {
+    this.abandonTry(id)
     this.readingPositions.delete(id)
     const control = this.state.control
     if (control?.sessionId === id && control.latestTurn) this.timelineFolds.delete(`tasks:${control.latestTurn.id}`)
@@ -1966,8 +1985,14 @@ export class SessionController {
           if (enteredProject || lastModelChanged) {
             if (last) {
               const state = providers.read()
-              const ready =
-                state.selectedId === last.instance || (await providers.select(last.instance, this.commandId())).accepted
+              let ready = state.selectedId === last.instance
+              if (!ready) {
+                try {
+                  ready = (await providers.select(last.instance, this.commandId())).accepted
+                } catch {
+                  ready = false
+                }
+              }
               if (this.closed || generation !== this.configureGeneration) return
               if (ready) {
                 model = last.model
@@ -2017,19 +2042,32 @@ export class SessionController {
     const generation = this.selectionGeneration
     await pending
     if (generation !== this.selectionGeneration || this.state.selected !== undefined) return
-    if (project === undefined) {
+    const returning = project === undefined
+    if (returning) {
       if (this.composer.readDraft() || this.composer.readSkills().length || this.draftAttachments.length) return
       const last = lastProject()
       project = this.state.snapshot?.projects.find((p) => p.id === last)
-      if (
-        project &&
-        project.id === this.state.draftProjectId &&
-        !projectModel(project.id) &&
-        this.state.workspaceDraft.checked
-      ) {
+    }
+    if (
+      project &&
+      project.id === this.state.draftProjectId &&
+      this.state.workspaceDraft.checked &&
+      this.state.workspaceDraft.value === project.root &&
+      !this.state.snapshot?.draft?.error
+    ) {
+      const pinned = projectModel(project.id)
+      const draft = this.state.snapshot?.draft
+      if (pinned) {
+        if (draft?.providerInstance === pinned.instance && draft.selection?.model === pinned.model) return
+      } else {
         const owner = this.owner ?? this
         const last = owner.usableLastModel(project.id)
-        if (last?.instance === owner.draftModel?.instance && last?.model === owner.draftModel?.model) return
+        if (
+          (returning || owner.draftModel !== undefined) &&
+          last?.instance === owner.draftModel?.instance &&
+          last?.model === owner.draftModel?.model
+        )
+          return
       }
     }
     if (project) await this.chooseTarget(project.root, project.id)
@@ -2113,6 +2151,8 @@ export class SessionController {
     this.ownUsageWatchers.clear()
     // Teardown releases history and sources without publishing to listeners.
     this.closed = true
+    this.sentReads.abort()
+    for (const id of [...this.unconfirmedTries.keys()]) this.abandonTry(id)
     for (const { timer } of this.stopRequests.values()) clearTimeout(timer)
     this.stopRequests.clear()
     this.clearHistory()

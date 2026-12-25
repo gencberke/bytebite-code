@@ -230,6 +230,7 @@ export function AppShell({
           data-slot="side-panel"
           aria-label="Workspace"
           data-translucent={translucent || undefined}
+          data-covered={!!cover || undefined}
           inert={!!cover}
           style={{ width: rightWidth }}
           className={cn(

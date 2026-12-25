@@ -8,7 +8,7 @@ import { OpenFileContext } from '../src/components/session-timeline/file-referen
 import { ToolLine } from '../src/components/session-timeline/tool-line'
 import { ToolRun } from '../src/components/session-timeline/tool-run'
 import type { ToolAction } from '../src/generated/contracts'
-import { toolCallPath, toolRunSummary } from '../src/components/session-timeline/tool-call-wording'
+import { mcpCallTarget, toolCallPath, toolRunSummary } from '../src/components/session-timeline/tool-call-wording'
 import type { ToolCallView } from '../src/components/session-timeline/timeline-view'
 
 const call = (kind: ToolCallView['kind'], target: string, status: ToolCallView['status'] = 'succeeded') => ({
@@ -187,4 +187,19 @@ test('a tool line displays the basename and opens only an explicitly supplied fi
     }
     window.close()
   }
+})
+
+test('MCP labels keep secrets and embedded URL credentials out of folded rows', () => {
+  assert.equal(
+    mcpCallTarget('server.run', JSON.stringify({ command: 'curl -H "Authorization: Bearer sk-secret" https://api' })),
+    'server · run'
+  )
+  assert.equal(
+    mcpCallTarget('docs.fetch', JSON.stringify({ query: 'read https://user:pass@host.test/path?token=abc' })),
+    'docs · fetch · read https://host.test/path'
+  )
+  assert.equal(
+    mcpCallTarget('linear.list_issues', JSON.stringify({ query: 'open bugs\r\nsecond line' })),
+    'linear · list issues · open bugs'
+  )
 })

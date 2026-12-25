@@ -196,8 +196,9 @@ test('Usage wakes at reset across views and preserves pricing and provider color
       )
       const dots = document.querySelectorAll('span[aria-hidden="true"][class*="bg-chart-"]')
       assert.match(dots[0]!.parentElement!.textContent!, /Claude/)
-      const color = [...dots[0]!.classList].find((name) => name.startsWith('bg-chart-'))!
-      assert.ok(document.querySelector('[data-model="claude-opus-5-5"] .' + color))
+      const color = [...dots[0]!.classList].find((name) => name.includes('bg-chart-'))!
+      const modelBar = document.querySelector('[data-model="claude-opus-5-5"] [class*="bg-chart-"]')!
+      assert.ok(modelBar.classList.contains(color))
       const strokes = document.querySelectorAll('path[class*="stroke-chart-"]')
       assert.ok(strokes[1]!.classList.contains(color.replace('bg-', 'stroke-')))
     } finally {

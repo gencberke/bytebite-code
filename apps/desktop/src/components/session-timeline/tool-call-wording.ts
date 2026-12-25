@@ -58,6 +58,14 @@ const spacedName = (name: string) =>
 
 /** Inputs that tell one call of a tool from the next, most telling first. */
 const tellingInputs = ['query', 'q', 'pattern', 'title', 'name', 'url', 'path', 'command', 'id']
+const mcpTargetChars = 96
+const secretMarks = ['bearer ', 'ghp_', 'gho_', 'github_pat_', 'glpat-', 'sk-', 'xox', 'akia', 'eyj']
+
+function mayBeSecret(text: string) {
+  const lower = text.toLowerCase()
+  if (text.includes('=') || secretMarks.some((mark) => lower.includes(mark))) return true
+  return text.split(/[^A-Za-z0-9]+/).some((run) => run.length >= 20 && /\d/.test(run) && /[A-Za-z]/.test(run))
+}
 
 /** An MCP call as "linear · list issues · open bugs" instead of "linear.list_issues". */
 export function mcpCallTarget(name: string, input?: string) {
@@ -72,9 +80,13 @@ export function mcpCallTarget(name: string, input?: string) {
   if (typeof values !== 'object' || values === null) return label
   for (const key of tellingInputs) {
     const value = (values as Record<string, unknown>)[key]
-    const line = typeof value === 'string' ? value.trim().split('\n', 1)[0] : undefined
-    // An address can carry a token in its query or its user part.
-    if (line) return `${label} · ${line.replace(/^(\w+:\/\/)(?:[^/@]*@)?([^?#]*).*$/, '$1$2')}`
+    const line = typeof value === 'string' ? value.trim().split(/\r?\n/, 1)[0]?.trim() : undefined
+    if (!line) continue
+    // Strip URL credentials and query strings anywhere in the line, then drop secret-bearing values.
+    const cleaned = line.replace(/(\w+:\/\/)(?:[^\s/@]*@)?([^\s?#]*)(?:[?#]\S*)?/g, '$1$2')
+    if (mayBeSecret(cleaned)) continue
+    const shown = cleaned.length > mcpTargetChars ? `${cleaned.slice(0, mcpTargetChars - 1)}…` : cleaned
+    return `${label} · ${shown}`
   }
   return label
 }

@@ -214,7 +214,12 @@ export function SessionSidebar({
   checkouts
 }: Props) {
   const [collapsed, setCollapsed] = useState(foldedGroups)
-  useEffect(() => rememberFoldedGroups(collapsed), [collapsed])
+  const projectsById = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects])
+  useEffect(() => {
+    const persisted =
+      projectsById.size > 0 ? new Set([...collapsed].filter((key) => key === null || projectsById.has(key))) : collapsed
+    rememberFoldedGroups(persisted)
+  }, [collapsed, projectsById])
   const [shelves, setShelves] = useState<ReadonlyMap<string | null, number>>(new Map())
   const [renamingProject, setRenamingProject] = useState<string>()
   const [removing, setRemoving] = useState<Project>()
@@ -258,7 +263,6 @@ export function SessionSidebar({
     () => (activity ? activitySections(sessions, activityOrder, backgroundTaskSessions, todayStart) : []),
     [activity, sessions, activityOrder, backgroundTaskSessions, todayStart]
   )
-  const projectsById = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects])
   const renderSession = (session: SessionSummary, underProject = false, card?: SidebarSessionItemProps['card']) => (
     <SidebarSessionItem
       readPreview={readPreview}

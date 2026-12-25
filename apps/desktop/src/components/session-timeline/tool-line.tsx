@@ -208,9 +208,9 @@ export function ToolDetailContent({
     : ''
   const literal = prefix + (output ?? '')
   const displayed = useMemo(() => {
-    const text = terminalText(output ?? '')
+    const text = terminalText(output ?? '', { collapseCarriageReturns: command !== undefined })
     return prefix + (settledOutput ? readableJson(text) : text)
-  }, [prefix, output, settledOutput])
+  }, [prefix, output, settledOutput, command])
   const previous = useRef<OutputSegment[] | null>(null)
   const segments = useMemo(() => outputSegments(displayed, previous.current), [displayed])
   const pre = useRef<HTMLPreElement>(null)

@@ -20,18 +20,52 @@ function settledLine(line: string) {
   return states.length > 1 ? states.at(-1)! + ending : line
 }
 
+/** Resolve terminal backspaces without splitting clean runs into per-character arrays. */
+function applyBackspaces(text: string) {
+  const out: string[] = []
+  let start = 0
+  for (let i = 0; i < text.length;) {
+    const at = text.indexOf('\b', i)
+    if (at < 0) {
+      out.push(text.slice(start))
+      break
+    }
+    if (at > start) out.push(text.slice(start, at))
+    // Pop one Unicode code point from the current line without crossing a newline.
+    let end = out.length - 1
+    while (end >= 0 && !out[end]) {
+      out.pop()
+      end--
+    }
+    if (end >= 0) {
+      const segment = out[end]!
+      if (!segment.endsWith('\n')) {
+        const lastCodeUnit = segment.charCodeAt(segment.length - 1)
+        const trim =
+          lastCodeUnit >= 0xdc00 &&
+          lastCodeUnit <= 0xdfff &&
+          segment.length >= 2 &&
+          segment.charCodeAt(segment.length - 2) >= 0xd800 &&
+          segment.charCodeAt(segment.length - 2) <= 0xdbff
+            ? 2
+            : 1
+        if (segment.length === trim) out.pop()
+        else out[end] = segment.slice(0, -trim)
+      }
+    }
+    i = at + 1
+    start = i
+  }
+  return out.join('')
+}
+
 /** Output without color codes, cursor movement or the earlier states of a rewritten line. */
-export function terminalText(output: string) {
+export function terminalText(output: string, { collapseCarriageReturns = true } = {}) {
+  if (!/[\u001b\b\r]/.test(output)) return output
   let text = output
   if (text.includes('\u001b')) text = text.replace(escapes, '').replace(openEscape, '').replaceAll('\u001b', '')
-  if (text.includes('\b')) {
-    const kept: string[] = []
-    for (const char of text)
-      if (char !== '\b') kept.push(char)
-      else if (kept.length && kept.at(-1) !== '\n') kept.pop()
-    text = kept.join('')
-  }
-  if (!/\r(?!\n|$)/.test(text)) return text
+  if (text.includes('\b')) text = applyBackspaces(text)
+  if (!collapseCarriageReturns || !/\r(?!\n|$)/.test(text)) return text
   return text.split('\n').map(settledLine).join('\n')
 }
 

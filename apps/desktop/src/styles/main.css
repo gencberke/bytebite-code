@@ -1378,7 +1378,15 @@
   }
 
   /* A control label is not part of a passage. Inline file references opt back in. */
-  :where(button, [role='button'], [role='tab'], [role='option'], [role^='menuitem'], [draggable='true'], [data-slot='turn-line']) {
+  :where(
+    button,
+    [role='button'],
+    [role='tab'],
+    [role='option'],
+    [role^='menuitem'],
+    [draggable='true'],
+    [data-slot='turn-line']
+  ) {
     -webkit-user-select: none;
     user-select: none;
   }
@@ -1447,7 +1455,8 @@
 /* Pause background animations while a modal covers the window (dialogs, preview) or Settings the frame. */
 [data-slot='app-shell'][data-covered],
 [data-slot='app-shell'][data-covered] *,
-[data-slot='main-frame'][data-covered] * {
+[data-slot='main-frame'][data-covered] *,
+[data-slot='side-panel'][data-covered] * {
   animation-play-state: paused !important;
 }
 

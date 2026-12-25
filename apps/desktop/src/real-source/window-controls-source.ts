@@ -11,30 +11,45 @@ export function windowControlsSource() {
     let state: WindowState = { maximized: false, active: true }
     let revision = 0
     let stopped = false
+    let frame: number | undefined
     const read = async () => {
+      if (stopped) return
       const request = ++revision
       const maximized = await host.isMaximized()
       const active = document.hasFocus()
-      if (!stopped && request === revision) {
+      if (!stopped && request === revision && (maximized !== state.maximized || active !== state.active)) {
         state = { ...state, maximized, active }
         update(state)
       }
+    }
+    const scheduleRead = () => {
+      if (stopped || frame !== undefined) return
+      frame = requestAnimationFrame(() => {
+        frame = undefined
+        void read()
+      })
     }
     // WebView2 can regain focus after restore without a matching Tauri focus event.
     window.addEventListener('focus', read)
     window.addEventListener('blur', read)
     const listeners = [
-      host.onResized(read),
+      host.onResized(scheduleRead),
       listen<'hover' | 'pressed' | null>('maximize-state', ({ payload }) => {
         if (stopped) return
-        state = { ...state, maximizeState: payload ?? undefined }
+        const maximizeState = payload ?? undefined
+        if (maximizeState === state.maximizeState) return
+        state = { ...state, maximizeState }
         update(state)
       })
     ]
 
     // Anchor to the client right edge so native input follows interactive resizing.
-    // A dialog can move the controls to another portal, so look up the current button.
-    const observer = new ResizeObserver(() => {
+    // A dialog can move the controls to another portal, so re-observe the live button.
+    let observedButton: Element | null = null
+    let boundsFrame: number | undefined
+    const sendBounds = () => {
+      boundsFrame = undefined
+      if (stopped) return
       const rect = document.querySelector('[data-window-maximize]')?.getBoundingClientRect()
       if (!rect?.width) return
       // innerWidth rounds to whole CSS pixels on fractional display scales.
@@ -42,17 +57,36 @@ export function windowControlsSource() {
       const { left, right, top, bottom } = rect
       void invoke('set_maximize_target', {
         bounds: { left: left - edge, right: right - edge, top, bottom }
-      })
-    })
+      }).catch(() => undefined)
+    }
+    const scheduleBounds = () => {
+      if (stopped || boundsFrame !== undefined) return
+      boundsFrame = requestAnimationFrame(sendBounds)
+    }
+    const observer = new ResizeObserver(scheduleBounds)
     observer.observe(document.documentElement)
-    const button = document.querySelector('[data-window-maximize]')
-    if (button) observer.observe(button)
+    const syncButton = () => {
+      const next = document.querySelector('[data-window-maximize]')
+      if (next === observedButton) return
+      if (observedButton) observer.unobserve(observedButton)
+      observedButton = next
+      if (observedButton) observer.observe(observedButton)
+      scheduleBounds()
+    }
+    syncButton()
+    const mutations = new MutationObserver(syncButton)
+    mutations.observe(document.body, { childList: true })
     // Subscribe before the initial read so a restore during startup can't be missed.
-    void Promise.all(listeners).then(read)
+    void Promise.all(listeners).then(() => {
+      if (!stopped) void read()
+    })
     return () => {
       stopped = true
+      if (frame !== undefined) cancelAnimationFrame(frame)
+      if (boundsFrame !== undefined) cancelAnimationFrame(boundsFrame)
       window.removeEventListener('focus', read)
       window.removeEventListener('blur', read)
+      mutations.disconnect()
       observer.disconnect()
       for (const listener of listeners) void listener.then((stop) => stop())
     }

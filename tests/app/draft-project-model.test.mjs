@@ -91,6 +91,11 @@ test('a new draft starts with the model last used in its Project; a project defa
   })
   try {
     assert.deepEqual(await configured(() => f.controller.openDraft(ledger)), ['claude', 'claude-a'])
+    assert.equal(
+      await configured(() => f.controller.openDraft(ledger)),
+      undefined,
+      'reopening the same Project keeps its suggested model without reconfiguring'
+    )
     assert.deepEqual(await configured(() => f.controller.openDraft(billing)), ['default', 'codex-b'])
     saveProjectModel('ledger', { instance: 'default', model: 'codex-a' })
     assert.deepEqual(await configured(() => f.controller.openDraft(ledger)), ['default', 'codex-a'])

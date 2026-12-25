@@ -17,18 +17,25 @@ export function hasSentReviewComments(text: string) {
 export async function readSentText(
   reader: HistoryReader,
   reads: HistoryReadPool,
-  { sessionId, text }: HistoryItem
+  { sessionId, text }: HistoryItem,
+  signal?: AbortSignal
 ): Promise<string> {
   if (text.complete) return text.preview
+  const active = signal ?? new AbortController().signal
   let whole = ''
   let window: HistoryTextWindow = { kind: 'head' }
   for (;;) {
-    const release = await reads.wait(new AbortController().signal)
+    if (active.aborted) throw new Error('Cancelled')
+    const release = await reads.wait(active)
+    if (!release || active.aborted) {
+      release?.()
+      throw new Error('Cancelled')
+    }
     let chunk
     try {
       chunk = await reader.text(sessionId, text.textRef, window)
     } finally {
-      release?.()
+      release()
     }
     whole += chunk.text
     if (!chunk.hasLater) return whole
