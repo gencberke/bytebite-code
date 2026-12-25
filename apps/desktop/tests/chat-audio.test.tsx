@@ -30,6 +30,8 @@ test('linked recordings play one at a time, seek on release and can be retried',
   ])
     provide(name, Reflect.get(window, name))
   provide('IS_REACT_ACT_ENVIRONMENT', true)
+  provide('localStorage', window.localStorage)
+  window.localStorage.setItem('bytebite-code.audio-volume', '0.5')
   provide(
     'ResizeObserver',
     class {
@@ -115,6 +117,25 @@ test('linked recordings play one at a time, seek on release and can be retried',
     thumb().dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
   })
   assert.equal(first!.currentTime, 43)
+
+  // One volume for every player, kept for the next start; Unmute returns to it.
+  const volumes = () => [
+    first!.volume,
+    second!.volume,
+    Number(window.localStorage.getItem('bytebite-code.audio-volume'))
+  ]
+  assert.deepEqual(volumes(), [0.5, 0.5, 0.5])
+  await React.act(async () => {
+    const volume = cards()[1]!.querySelector<HTMLElement>('[role="slider"][aria-label="Volume"]')!
+    volume.focus()
+    volume.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+  })
+  assert.deepEqual(volumes(), [0.45, 0.45, 0.45])
+  await press('Mute')
+  assert.deepEqual(volumes(), [0, 0, 0])
+  await press('Unmute')
+  assert.deepEqual(volumes(), [0.45, 0.45, 0.45])
+  assert.ok(!cards()[0]!.querySelector('button:enabled[data-slot="chat-file-link"]'), 'the name takes no focus')
 
   await React.act(async () => second!.dispatchEvent(new window.Event('error')))
   assert.match(cards()[1]!.textContent!, /Could not play this file/)

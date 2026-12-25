@@ -1,14 +1,53 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { IconButton } from '@/components/ui/icon-button'
-import { PauseSmIcon, PlaySmIcon } from '@/components/ui/icons'
+import { PauseSmIcon, PlaySmIcon, SoundOffIcon, SoundOnIcon } from '@/components/ui/icons'
 import { Slider } from '@/components/ui/slider'
 import { fileNameOf } from '@/lib/path-names'
+import { OpenFileContext } from './file-reference'
 
 /** The address a workspace recording plays from. Absent: links stay links. */
 export const ChatAudioContext = createContext<((path: string) => string) | undefined>(undefined)
 
 /** One recording plays at a time, across every open conversation. */
 let playing: HTMLAudioElement | undefined
+
+const volumeKey = 'bytebite-code.audio-volume'
+
+/** Every player shares one volume from 0 to 1, kept for the next start. */
+let volume = savedVolume()
+/** What the speaker button returns to after muting. */
+let audible = volume || 1
+const listeners = new Set<() => void>()
+
+function savedVolume() {
+  try {
+    const saved = Number(localStorage.getItem(volumeKey) ?? 1)
+    return saved >= 0 && saved <= 1 ? saved : 1
+  } catch {
+    return 1
+  }
+}
+
+function changeVolume(next: number) {
+  volume = next
+  if (next) audible = next
+  for (const notify of listeners) notify()
+  try {
+    localStorage.setItem(volumeKey, String(next))
+  } catch {
+    // Without storage only the volume at the next start is lost.
+  }
+}
+
+function useVolume() {
+  return useSyncExternalStore(
+    (notify) => {
+      listeners.add(notify)
+      return () => listeners.delete(notify)
+    },
+    () => volume
+  )
+}
 
 function clock(seconds: number) {
   const whole = Math.floor(seconds)
@@ -37,6 +76,7 @@ function AudioPlayer({ src, name, children }: { src?: string; name: string; chil
   /** Where the thumb is held. The recording moves there once it is released. */
   const [held, setHeld] = useState<number>()
   const position = held ?? time
+  const level = useVolume()
 
   useEffect(() => {
     const element = audio.current
@@ -45,6 +85,10 @@ function AudioPlayer({ src, name, children }: { src?: string; name: string; chil
       if (playing === element) playing = undefined
     }
   }, [])
+
+  useEffect(() => {
+    audio.current!.volume = level
+  }, [level])
 
   function toggle() {
     const element = audio.current!
@@ -64,7 +108,7 @@ function AudioPlayer({ src, name, children }: { src?: string; name: string; chil
       role="group"
       aria-label={name}
       data-slot="chat-audio"
-      className="surface-inset my-3 flex h-control-lg items-center gap-2 pr-3 pl-1 text-xs text-chat-foreground-faint first:mt-0 last:mb-0"
+      className="relative surface-inset my-3 flex h-control-lg items-center gap-2 pr-4 pl-1 text-xs text-chat-foreground-faint first:mt-0 last:mb-0"
     >
       <audio
         ref={audio}
@@ -81,10 +125,18 @@ function AudioPlayer({ src, name, children }: { src?: string; name: string; chil
           setFailed(true)
         }}
       />
-      <IconButton size="sm" label={`${active ? 'Pause' : 'Play'} ${name}`} onClick={toggle}>
+      <IconButton
+        size="sm"
+        label={`${active ? 'Pause' : 'Play'} ${name}`}
+        tooltip={active ? 'Pause' : 'Play'}
+        onClick={toggle}
+      >
         {active ? <PauseSmIcon /> : <PlaySmIcon />}
       </IconButton>
-      <span className="max-w-1/2 shrink-0 truncate font-medium">{children}</span>
+      {/* The card shows no name. Find and screen readers still reach the author's words. */}
+      <span className="sr-only">
+        <OpenFileContext.Provider value={undefined}>{children}</OpenFileContext.Provider>
+      </span>
       <Slider
         className="min-w-0 flex-1"
         trackClassName="bg-accent"
@@ -92,7 +144,7 @@ function AudioPlayer({ src, name, children }: { src?: string; name: string; chil
         max={length ?? 1}
         step={length === undefined ? 1 : Math.min(1, length / 100)}
         value={[position]}
-        thumbProps={{ 'aria-label': `Position in ${name}`, 'aria-valuetext': clock(position) }}
+        thumbProps={{ className: 'size-3', 'aria-label': `Position in ${name}`, 'aria-valuetext': clock(position) }}
         onValueChange={([next]) => setHeld(next)}
         onValueCommit={([next]) => {
           setHeld(undefined)
@@ -108,6 +160,18 @@ function AudioPlayer({ src, name, children }: { src?: string; name: string; chil
             ? clock(position)
             : `${clock(position)} / ${clock(length)}`}
       </span>
+      <IconButton size="sm" label={level ? 'Mute' : 'Unmute'} onClick={() => changeVolume(level ? 0 : audible)}>
+        {level ? <SoundOnIcon /> : <SoundOffIcon />}
+      </IconButton>
+      <Slider
+        className="w-16 shrink-0"
+        trackClassName="bg-accent"
+        max={1}
+        step={0.05}
+        value={[level]}
+        thumbProps={{ className: 'size-3', 'aria-label': 'Volume', 'aria-valuetext': `${Math.round(level * 100)}%` }}
+        onValueChange={([next]) => next !== undefined && changeVolume(next)}
+      />
     </div>
   )
 }
