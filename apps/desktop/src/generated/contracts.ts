@@ -77,7 +77,11 @@ export type Translucency = "off" | "min" | "low" | "mediumLow" | "medium" | "hig
 
 export type MotionPreference = "system" | "full" | "reduced";
 
-export type NewSessionScene = "ocean" | "orbit" | "koiPond" | "meadow" | "migration" | { "custom": string };
+export type NewSessionScene = "none" | "ocean" | "orbit" | "koiPond" | "meadow" | "migration" | { "custom": string };
+
+export type SceneMovement = "still" | "slow" | "normal" | "lively";
+
+export type SceneStrength = "subtle" | "standard" | "bold";
 
 export type CustomSceneFile = { file: string, text: string,
 /**
@@ -89,7 +93,11 @@ export type CustomScenes = { folder: string, files: Array<CustomSceneFile>, };
 
 export type InterfaceFont = "system" | "geist";
 
-export type AppearancePreferences = { mode: AppearanceMode, colorTheme: ColorTheme, providerColors: boolean, contrast: Contrast, translucency: Translucency, motion: MotionPreference, newSessionScene: NewSessionScene, font: InterfaceFont,
+export type AppearancePreferences = { mode: AppearanceMode, colorTheme: ColorTheme, providerColors: boolean, contrast: Contrast, translucency: Translucency, motion: MotionPreference, newSessionScene: NewSessionScene, sceneMovement: SceneMovement, sceneStrength: SceneStrength,
+/**
+ * Whether the scene also plays, fainter, behind an open Session's conversation.
+ */
+sceneInSessions: boolean, font: InterfaceFont,
 /**
  * One of [`UI_FONT_SIZES`].
  */

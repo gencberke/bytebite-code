@@ -10,6 +10,9 @@ const saved = {
   translucency: 'medium',
   motion: 'reduced',
   newSessionScene: 'orbit',
+  sceneMovement: 'slow',
+  sceneStrength: 'bold',
+  sceneInSessions: true,
   font: 'geist',
   uiFontSize: 15,
   codeFontSize: 13
@@ -48,6 +51,9 @@ test('a saved value from another version keeps the fields it can read and defaul
         translucency: 'mica',
         motion: 'slow',
         newSessionScene: 'volcano',
+        sceneMovement: 'warp',
+        sceneStrength: 2,
+        sceneInSessions: 'yes',
         uiFontSize: 30,
         codeFontSize: '13',
         extra: true
@@ -63,6 +69,9 @@ test('a saved value from another version keeps the fields it can read and defaul
     translucency: 'off',
     motion: 'full',
     newSessionScene: 'ocean',
+    sceneMovement: 'normal',
+    sceneStrength: 'standard',
+    sceneInSessions: false,
     uiFontSize: 14,
     codeFontSize: 12
   })
@@ -72,6 +81,7 @@ test('a saved value from another version keeps the fields it can read and defaul
 test('a scene of the user’s own is read back by its file name', async () => {
   for (const [stored, shown] of [
     [{ custom: 'bay.json' }, { custom: 'bay.json' }],
+    ['none', 'none'],
     [{ custom: 5 }, 'ocean']
   ]) {
     const source = appearanceSource(

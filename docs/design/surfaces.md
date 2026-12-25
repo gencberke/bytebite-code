@@ -598,7 +598,7 @@ expand the implementation scope above.
   are not permission to introduce arbitrary palette values: the tinted themes keep
   Neutral's lightness steps and add one tint per mode, Midnight and Forest one
   accent for the focus ring and links. Appearance (System/
-  Light/Dark, color theme, contrast, Motion, New session scene, the Text group of D-59 and Transparency) is
+  Light/Dark, color theme, contrast, Motion, the Scene group of D-98, the Text group of D-59 and Transparency) is
   saved and applied by the real app. Below the scene choice, Create your own scene copies the
   prompt for an agent, opens the scenes folder and lists files the app cannot draw (D-98).
 - The UI system pass's bolder moves (GEN-63), approved in their fixtures on

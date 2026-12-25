@@ -24,6 +24,9 @@ export const defaultAppearance: AppearancePreferences = {
   translucency: 'off',
   motion: 'full',
   newSessionScene: 'ocean',
+  sceneMovement: 'normal',
+  sceneStrength: 'standard',
+  sceneInSessions: false,
   font: 'system',
   uiFontSize: 14,
   codeFontSize: 12
@@ -40,7 +43,10 @@ const choices = {
   contrast: ['standard', 'high'],
   translucency: ['off', 'min', 'low', 'mediumLow', 'medium', 'high', 'max'],
   motion: ['system', 'full', 'reduced'],
-  newSessionScene: ['ocean', 'orbit', 'koiPond', 'meadow', 'migration'],
+  newSessionScene: ['none', 'ocean', 'orbit', 'koiPond', 'meadow', 'migration'],
+  sceneMovement: ['still', 'slow', 'normal', 'lively'],
+  sceneStrength: ['subtle', 'standard', 'bold'],
+  sceneInSessions: [true, false],
   font: ['system', 'geist'],
   uiFontSize: uiFontSizes,
   codeFontSize: codeFontSizes
@@ -62,6 +68,9 @@ export function appearanceFromSetting(value: unknown): AppearancePreferences {
     'translucency',
     'motion',
     'newSessionScene',
+    'sceneMovement',
+    'sceneStrength',
+    'sceneInSessions',
     'font',
     'uiFontSize',
     'codeFontSize'

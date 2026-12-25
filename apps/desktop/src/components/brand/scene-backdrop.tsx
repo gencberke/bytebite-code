@@ -18,11 +18,28 @@ export type SceneFrame = {
   time: number
 }
 
+export type SceneMovement = 'still' | 'slow' | 'normal' | 'lively'
+export type SceneStrength = 'subtle' | 'standard' | 'bold'
+
+/** Seconds of scene time for each second it moves. */
+const PACE: Record<SceneMovement, number> = { still: 0, slow: 0.5, normal: 1, lively: 1.75 }
+
+/** The share of the standard ink the scene is drawn with. */
+const INK: Record<SceneStrength, number> = { subtle: 0.55, standard: 1, bold: 1.5 }
+
+/** What is left of the ink where text runs over the whole scene. */
+const FAINT = 0.4
+
 type SceneBackdropProps = {
   /** One of the app's scenes, or one read from the user's file. */
   scene?: SceneId | Scene
   /** Whether the scene moves. A still scene is drawn once and again only when it must be. */
   moving?: boolean
+  /** How fast it moves while it does; a still one never does. */
+  movement?: SceneMovement
+  strength?: SceneStrength
+  /** For a scene with text all over it, rather than beside it. */
+  faint?: boolean
   /**
    * Frames a second while moving. Characters change in steps, so a low rate reads as intended; 8
    * is the owner's choice from the release measurement (GEN-271, step 3).
@@ -83,6 +100,8 @@ export function lookOf(canvas: HTMLCanvasElement): SceneLook {
 
 type SceneSettings = {
   moving: boolean
+  pace: number
+  ink: number
   framesPerSecond: number
   always: boolean
   quiet: RefObject<HTMLElement | null> | undefined
@@ -187,10 +206,15 @@ function startScene(
   const ink = () => {
     if (!renderer) return false
     const style = getComputedStyle(canvas)
-    const key = `${style.color} ${style.getPropertyValue('--ocean-water')}`
+    const key = `${style.color} ${style.getPropertyValue('--ocean-water')} ${settings.ink}`
     if (key === inked) return false
     inked = key
-    renderer.setLook(lookOf(canvas))
+    const look = lookOf(canvas)
+    renderer.setLook({
+      ...look,
+      fieldStrength: look.fieldStrength * settings.ink,
+      inkStrength: look.inkStrength * settings.ink
+    })
     return true
   }
   // Sized in whole device pixels, so every character lands on the pixel grid and stays sharp. The
@@ -272,7 +296,7 @@ function startScene(
     timer = window.setTimeout(() => {
       request = requestAnimationFrame((now) => {
         // Scene time advances only while the scene moves, and never jumps after a pause.
-        if (last) time += Math.min((now - last) / 1000, 0.25)
+        if (last) time += Math.min((now - last) / 1000, 0.25) * settings.pace
         last = now
         safely(draw)
         if (shouldMove()) next()
@@ -363,6 +387,7 @@ function startScene(
         time = next.start
         redraw = true
       }
+      if (next.ink !== previous.ink) redraw = ink() || redraw
       // A new rate takes effect from the next frame.
       if (next.framesPerSecond !== previous.framesPerSecond) halt()
       if (redraw && frames > 0) safely(draw)
@@ -407,7 +432,10 @@ function keyOf(scene: Scene) {
 
 function SceneCanvas({
   scene,
-  moving = false,
+  moving: wanted = false,
+  movement = 'normal',
+  strength = 'standard',
+  faint = false,
   framesPerSecond = 8,
   always = false,
   quiet,
@@ -427,7 +455,10 @@ function SceneCanvas({
   const [state, setState] = useState<SceneState>(() =>
     typeof WebGL2RenderingContext !== 'undefined' && typeof ResizeObserver !== 'undefined' ? 'drawn' : 'unavailable'
   )
-  const settings: SceneSettings = { moving, framesPerSecond, always, quiet, start }
+  const moving = wanted && movement !== 'still'
+  const pace = PACE[movement]
+  const ink = INK[strength] * (faint ? FAINT : 1)
+  const settings: SceneSettings = { moving, pace, ink, framesPerSecond, always, quiet, start }
   const settingsRef = useRef(settings)
   settingsRef.current = settings
   const stageRef = useRef<SceneStage>(undefined)
@@ -460,7 +491,7 @@ function SceneCanvas({
 
   useEffect(() => {
     stageRef.current?.update(settingsRef.current)
-  }, [moving, framesPerSecond, always, quiet, start])
+  }, [moving, pace, ink, framesPerSecond, always, quiet, start])
 
   const onFallbackChangeRef = useRef(onFallbackChange)
   onFallbackChangeRef.current = onFallbackChange

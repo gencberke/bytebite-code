@@ -202,6 +202,40 @@ export async function appearanceSettings(app) {
   await browser.$('canvas[data-slot="scene-backdrop"]').waitForDisplayed()
   await browser.saveScreenshot(join(app.output, 'app-scene-own-missing.png'))
 
+  // The scene joins an open Session only when asked to, with its movement and strength, and None
+  // leaves both surfaces plain.
+  const scene = () => browser.$('canvas[data-slot="scene-backdrop"]')
+  const session = () => browser.$('[data-slot="session-view"]')
+  const openSession = async () => {
+    await browser.$('[role="button"][aria-label^="Keep working while I change"]').click()
+    await session().waitForDisplayed()
+  }
+  await openSession()
+  await scene().waitForExist({ reverse: true })
+  await openAppearance()
+  await chooseSetting(browser, 'New session scene', 'Orbit')
+  await chooseSetting(browser, 'Scene movement', 'Lively')
+  await chooseSetting(browser, 'Scene strength', 'Bold')
+  await browser.$('button[aria-label="Show in sessions"]').click()
+  await saved()
+  await browser.$('section[aria-label="Scene"]').scrollIntoView()
+  await browser.saveScreenshot(join(app.output, 'app-scene-settings.png'))
+  await closeSettings()
+  await session().waitForDisplayed()
+  await scene().waitForDisplayed()
+  await browser.saveScreenshot(join(app.output, 'app-scene-in-session.png'))
+  await openAppearance()
+  await chooseSetting(browser, 'New session scene', 'None')
+  await saved()
+  await browser.$('button[aria-label^="Scene movement, "]').waitForExist({ reverse: true })
+  await closeSettings()
+  await session().waitForDisplayed()
+  await scene().waitForExist({ reverse: true })
+  await browser.$('nav[aria-label="Sidebar"]').$('button*=New session').click()
+  await browser.$('[data-slot="new-session"]').waitForDisplayed()
+  assert.equal(await scene().isExisting(), false, 'New session without a scene has no canvas')
+  await browser.saveScreenshot(join(app.output, 'app-scene-none.png'))
+
   const origin = await browser.getUrl()
   for (const theme of ['light', 'dark']) {
     await browser.url(
@@ -218,6 +252,6 @@ export async function appearanceSettings(app) {
   await browser.url(origin)
   await browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
   app.result.assertions.push(
-    'Full is the default. System follows the webview media query, Full and Reduced override it on the one-shot working dot. The time and sidebar stay still, and Reduced persists across restart, as does the New session scene, each of which draws. A scene file in the data folder is offered, drawn after a restart and replaced by the ocean once removed; a wrong one is explained. Transparency is one choice that reaches the shell behind Settings and Settings itself, and its controls match in light and dark.'
+    'Full is the default. System follows the webview media query, Full and Reduced override it on the one-shot working dot. The time and sidebar stay still, and Reduced persists across restart, as does the New session scene, each of which draws. A scene file in the data folder is offered, drawn after a restart and replaced by the ocean once removed; a wrong one is explained. The scene plays behind an open Session only when chosen, and None leaves both plain. Transparency is one choice that reaches the shell behind Settings and Settings itself, and its controls match in light and dark.'
   )
 }

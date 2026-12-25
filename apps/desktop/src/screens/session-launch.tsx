@@ -18,9 +18,7 @@ import { providerTarget, versionNoticeOf, type VersionWarnings } from './provide
 import { ComposerWorkspaceMenu, workspaceChoiceView } from './composer-workspace-menu'
 import { ComposerPane } from './session-composer'
 import { waitingSessions } from './session-commands'
-import { useCustomScenes } from '@/app/use-custom-scenes'
-import { chosenScene } from './custom-scenes'
-import { useAppearance } from './use-appearance'
+import { useChosenScene } from './custom-scenes'
 import { orderedProjects, orderedSessions, projectViews, recentFolders } from './session-list-mapping'
 
 /** The New session draft: where it starts, with which provider, and its composer. */
@@ -73,13 +71,12 @@ export function LaunchPane({
       }
   const waiting = waitingSessions(controller)
   const external = controller.source.externalSessions
-  const scene = chosenScene(
-    useAppearance(controller.source.appearance)?.draft.newSessionScene,
-    useCustomScenes(controller.source.customScenes)
-  )
+  const { scene, movement, strength } = useChosenScene(controller.source)
   return (
     <NewSessionLaunch
       scene={scene}
+      sceneMovement={movement}
+      sceneStrength={strength}
       waiting={{ count: waiting.length, onOpen: () => void controller.select(waiting[0]?.id) }}
       actions={
         currentProject &&

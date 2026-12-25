@@ -805,6 +805,7 @@ function SessionContent({
                           savedMessageAttachments={inspection.savedMessageAttachments}
                           onInspect={inspection.inspect}
                           versionWarnings={versionWarnings}
+                          sceneMoving={active && !modalCovered}
                           composer={composer}
                         />
                       </ReplyCoveredContext.Provider>

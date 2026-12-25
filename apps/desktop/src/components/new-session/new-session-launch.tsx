@@ -2,7 +2,7 @@ import { ExclamationMarkCircleIcon } from '@/components/ui/icons'
 import { useRef, useState, type ReactNode, type RefObject } from 'react'
 import { HammerheadArt } from '@/components/brand/hammerhead-art'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
-import { SceneBackdrop } from '@/components/brand/scene-backdrop'
+import { SceneBackdrop, type SceneMovement, type SceneStrength } from '@/components/brand/scene-backdrop'
 import type { Scene } from '@/components/brand/scene-definition'
 import type { SceneId } from '@/components/brand/scenes'
 import { HeadlineLink } from './headline-link'
@@ -27,8 +27,10 @@ type NewSessionLaunchProps = {
    * Defaults to `scene`, moving under the Motion setting, or the glow and its dot grid where it cannot be drawn.
    */
   backdrop?: (quiet: RefObject<HTMLElement | null>) => ReactNode
-  /** The scene chosen in Appearance; the ocean without one. */
-  scene?: SceneId | Scene
+  /** The scene chosen in Appearance; the ocean without one. With `none` the canvas stays plain. */
+  scene?: SceneId | Scene | 'none'
+  sceneMovement?: SceneMovement
+  sceneStrength?: SceneStrength
   /**
    * Where the Session will work, as the Project picker's headline word (GEN-290), which the
    * composer then does not repeat. Without it the headline asks only "What should we work on?"
@@ -59,6 +61,8 @@ export function NewSessionLaunch({
   art,
   backdrop,
   scene,
+  sceneMovement,
+  sceneStrength,
   place,
   checkout,
   checkoutLead = 'on',
@@ -75,10 +79,12 @@ export function NewSessionLaunch({
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10">
         {backdrop ? (
           backdrop(quiet)
-        ) : (
+        ) : scene === 'none' ? null : (
           <SceneBackdrop
             scene={scene}
             moving={!covered}
+            movement={sceneMovement}
+            strength={sceneStrength}
             quiet={quiet}
             fallback={<div className="new-session-glow size-full" />}
             onFallbackChange={(showing) => setSceneDrawn(!showing)}
@@ -90,7 +96,9 @@ export function NewSessionLaunch({
           // The same footprint with or without the sketch, so the greeting and composer never move
           // when the scene gives way or comes back, and the scene's quiet zone stays where they are.
           <div className="flex h-40 shrink-0 items-end justify-center">
-            {sceneDrawn || backdrop ? null : <HammerheadArt size="hero" className="-mb-2 max-w-full overflow-hidden" />}
+            {sceneDrawn || backdrop || scene === 'none' ? null : (
+              <HammerheadArt size="hero" className="-mb-2 max-w-full overflow-hidden" />
+            )}
           </div>
         )}
         <div ref={quiet} className="flex flex-col gap-8">

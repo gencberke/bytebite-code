@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { JSDOM } from 'jsdom'
+import type { ComponentProps } from 'react'
+import type { SceneBackdrop as SceneBackdropType } from '../src/components/brand/scene-backdrop'
 
 // GEN-271, GEN-273: the scene behind New session. Rendered with the real component
 // over a stand-in WebGL 2 context: a still scene costs nothing for changes it does not show, and a
@@ -183,21 +185,21 @@ async function withStage(t: TestContext, run: (stage: Stage) => Promise<void>) {
   }
 }
 
-async function mount(props: { moving?: boolean } = {}) {
+type Shown = Pick<ComponentProps<typeof SceneBackdropType>, 'moving' | 'movement' | 'strength' | 'faint' | 'onFrame'>
+
+async function mount(props: Shown = {}) {
   const React = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { SceneBackdrop } = await import('../src/components/brand/scene-backdrop')
   const container = document.createElement('div')
   document.body.append(container)
   const root = createRoot(container)
-  const render = async (moving: boolean) => {
-    await React.act(async () =>
-      root.render(<SceneBackdrop moving={moving} fallback={<div data-slot="scene-fallback" />} />)
-    )
+  const render = async (shown: Shown) => {
+    await React.act(async () => root.render(<SceneBackdrop {...shown} fallback={<div data-slot="scene-fallback" />} />))
     // The stage starts after the effect.
     await React.act(() => setImmediate())
   }
-  await render(props.moving ?? false)
+  await render(props)
   return {
     container,
     render,
@@ -225,7 +227,7 @@ test('a still scene draws once and ignores root changes that do not touch its lo
     assert.ok(stage.styleReads() > reads, 'a theme change is read')
     assert.equal(stage.draws(), 2, 'the same colors draw nothing')
 
-    await scene.render(true)
+    await scene.render({ moving: true })
     assert.equal(stage.sightObservers(), 1, 'a moving scene watches whether it is on screen')
     await scene.unmount()
   })
@@ -342,6 +344,57 @@ test('New session moves its scene at 8 frames a second, and holds it still under
     const rested = stage.draws()
     await wait(300)
     assert.equal(stage.draws(), rested, 'a reduced-motion scene draws nothing more')
+    await React.act(async () => root.unmount())
+  })
+})
+
+test('the scene keeps its chosen pace, and a still one draws once', async (t) => {
+  await withStage(t, async (stage) => {
+    document.hasFocus = () => true
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+    const times: number[] = []
+    const scene = await mount({ moving: true, movement: 'still', onFrame: (frame) => times.push(frame.time) })
+    await stage.resize()
+    await wait(400)
+    assert.equal(times.length, 1, 'a still scene rests on its first frame')
+
+    /** Scene seconds each frame advances, once moving. */
+    const step = async (movement: 'slow' | 'lively') => {
+      times.length = 0
+      await scene.render({ moving: true, movement, onFrame: (frame) => times.push(frame.time) })
+      await wait(900)
+      assert.ok(times.length >= 4, `${movement} moves`)
+      return (times.at(-1)! - times[1]!) / (times.length - 2)
+    }
+    const slow = await step('slow')
+    const lively = await step('lively')
+    assert.ok(lively > slow * 2, `lively (${lively}) runs well ahead of slow (${slow})`)
+
+    // A change of strength redraws a resting scene once and leaves its moment alone.
+    await scene.render({ movement: 'still', onFrame: (frame) => times.push(frame.time) })
+    const rested = stage.draws()
+    const at = times.at(-1)
+    await scene.render({ movement: 'still', strength: 'bold', onFrame: (frame) => times.push(frame.time) })
+    assert.equal(stage.draws(), rested + 2)
+    assert.equal(times.at(-1), at)
+    await scene.unmount()
+  })
+})
+
+test('New session without a scene is plain: no canvas and no stand-in', async (t) => {
+  await withStage(t, async () => {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { NewSessionLaunch } = await import('../src/components/new-session/new-session-launch')
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    await React.act(async () =>
+      root.render(
+        <NewSessionLaunch scene="none" location={{ kind: 'folder', path: '/tmp/x' }} composer={<textarea />} />
+      )
+    )
+    assert.ok(container.querySelector('textarea'))
+    assert.equal(container.querySelector('canvas, .new-session-glow, .h-40 > *'), null)
     await React.act(async () => root.unmount())
   })
 })

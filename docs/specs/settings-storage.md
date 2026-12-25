@@ -46,9 +46,9 @@ or enforce that restriction on arbitrary values.
 
 - `appearance` ([GEN-47](https://linear.app/gencberke/issue/GEN-47)): the typed
   `AppearancePreferences` value in `bytebite-code-contracts` (mode, color theme, provider
-  colors, contrast, translucency, motion, New session scene, font and text sizes). Missing or unreadable
+  colors, contrast, translucency, motion, New session scene with its movement, strength and use in sessions, font and text sizes). Missing or unreadable
   fields use their defaults (System, Neutral, provider colors on, Standard contrast,
-  transparency off, Full motion, the ocean scene, system font, 14 px UI and 12 px code), so a value from another
+  transparency off, Full motion, the ocean scene at Normal movement and Standard strength and not in sessions, system font, 14 px UI and 12 px code), so a value from another
   version never blocks startup. A scene of the user's own is saved by its file name in the
   `scenes/` folder ([D-98](../decisions.md#d-98-new-session-offers-five-scenes)). The UI saves the choices with `saveSetting` and applies
   them to the page. The host reads the setting at

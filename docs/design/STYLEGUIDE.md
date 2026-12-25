@@ -14,7 +14,7 @@ The system exists so that the next screen already looks like the rest without an
 2. **Tone before line.** Layers separate by a step of tone (chrome, panel, raised, inset), so the eye reads depth without counting boxes. A line appears only where tone cannot do the job ([Surfaces](#surfaces)).
 3. **Few values, used everywhere.** Four type sizes and two weights; three radii (plus `full` for pills and `xs` for small marks); spacing on the 4px grid; five control heights, with the palette's search field the one exception. Hierarchy comes from the text color steps and position, not from new sizes. A value the system lacks becomes a token, never a one-off.
 4. **The role decides the value.** A control's height, a surface's radius and a row's padding follow from what it is (a toolbar control, a surface, a list row), so neighbours line up on their own.
-5. **Truthful and calm.** Feedback matches real state and real duration; motion is short, has a purpose and honors reduced motion; nothing moves for decoration except New session's scene (D-68, D-98).
+5. **Truthful and calm.** Feedback matches real state and real duration; motion is short, has a purpose and honors reduced motion; nothing moves for decoration except New session's scene, which a reader may also turn on behind conversations (D-68, D-98).
 6. **Checked, not remembered.** `pnpm check:ui` enforces the mechanical part, a reference shows affected states in light and dark, and the [parity workflow](../workflows/ui-parity.md) compares the real app with it.
 
 ## Identity
@@ -220,7 +220,7 @@ The washes are translucent, so one value reads the same on the canvas, a card, a
 - State changes use `transition-control`. One named property (`transition-colors`, `transition-opacity`) is fine; `transition-all` is not.
 - Menus, popovers and tooltips arrive with `floating-motion`, from the side they are anchored to. Dialogs use `dialog-motion` over `backdrop-motion`.
 - [GEN-316](https://linear.app/gencberke/issue/GEN-316) keeps the live Turn duration left-aligned and still, with no leading icon. The current tab's working dot scales down and back once over 420 ms (`work-arrival`). Its ring, sidebar marks and background tasks stay still. A waiting Request's label pulses once on arrival (`pulse-once`). Reduced motion disables both signals.
-- Keep progress feedback static after arrival. Do not rotate loaders, blink text or animate gradients. A moving gradient repainted every frame and cost a quarter of a core in the transparent window (GEN-193). Apart from New session's scene (D-68), nothing moves at rest.
+- Keep progress feedback static after arrival. Do not rotate loaders, blink text or animate gradients. A moving gradient repainted every frame and cost a quarter of a core in the transparent window (GEN-193). Apart from the scene (D-68, D-98), nothing moves at rest.
 - A row whose work is no longer running shows no running mark ([GEN-291](https://linear.app/gencberke/issue/GEN-291)). A call left running when its Turn settled says its outcome is unconfirmed. A command that outlives its Turn is a background task with the stationary ring.
 - A streaming reply is revealed at a steady pace, in steps, and its new text appears without a fade (D-61): an opacity transition on inline text cannot be composited, so WebKit repaints the text every frame. Reduced motion and a hidden window show the reply as it arrives.
 - Reduced motion is honored per element: the recipes do it themselves, anything else uses `motion-safe:` or `motion-reduce:`.

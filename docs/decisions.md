@@ -2150,6 +2150,15 @@ offers more scenes in the same drawing style, and later lets users add their own
    there. The host passes on at most 50 ordinary files of up to 256 KB each,
    from that folder alone, and the renderer checks them. The choice is saved by
    file name. The ocean stands in while the file is missing or wrong.
+5. **Choices (owner, 2026-12-26).** Appearance → Scene also offers None, which
+   leaves New session plain and starts no canvas; Scene movement (Still, Slow,
+   Normal, Lively), which changes the pace and not the 8 frames a second; and
+   Scene strength (Subtle, Standard, Bold). Reduced motion still wins.
+6. **In sessions, off by default (owner, 2026-12-26).** Show in sessions draws
+   the scene behind the conversation at 40% of its ink, since text runs over
+   all of it. It moves in the pane in use alone, rests while something covers
+   it, and carries on when another Session is selected. This extends D-68's one
+   decorative motion to conversations for readers who ask for it.
 
 Why data rather than plug-in code: a drawing needs no code, and code from a
 friend's agent inside the app would.

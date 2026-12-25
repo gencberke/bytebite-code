@@ -22,7 +22,7 @@ type SettingsPageProps = {
 }
 
 const defaultSections: Partial<Record<SettingsPageId, string[]>> = {
-  appearance: ['Theme', 'Text', 'Transparency']
+  appearance: ['Theme', 'Scene', 'Text', 'Transparency']
 }
 
 function sectionLabel(title: string) {

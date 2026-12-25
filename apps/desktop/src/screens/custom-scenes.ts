@@ -1,9 +1,12 @@
 import type { CustomScenesSource, CustomScenesState } from '@/app-source/custom-scenes-source'
+import type { SessionSource } from '@/app-source/session-source'
+import { useCustomScenes } from '@/app/use-custom-scenes'
 import { readSceneFile, type Scene } from '@/components/brand/scene-definition'
 import { scenePrompt } from '@/components/brand/scene-prompt'
 import type { SceneId } from '@/components/brand/scenes'
 import type { OwnScenesView } from '@/components/settings/settings-sections'
 import type { CustomSceneFile, NewSessionScene } from '@/generated/contracts'
+import { useAppearance } from './use-appearance'
 
 type Checked = { scene: Scene } | { error: string }
 
@@ -27,11 +30,23 @@ function check(file: CustomSceneFile): Checked {
 export function chosenScene(
   choice: NewSessionScene | undefined,
   state: CustomScenesState | undefined
-): SceneId | Scene | undefined {
+): SceneId | Scene | 'none' | undefined {
   if (typeof choice !== 'object') return choice
   const file = state?.files.find((candidate) => candidate.file === choice.custom)
   const result = file && check(file)
   return result && 'scene' in result ? result.scene : undefined
+}
+
+/** The scene as Appearance has it, for the surfaces that draw it. */
+export function useChosenScene({ appearance: source, customScenes }: SessionSource) {
+  const appearance = useAppearance(source)?.draft
+  const scene = chosenScene(appearance?.newSessionScene, useCustomScenes(customScenes))
+  return {
+    scene,
+    movement: appearance?.sceneMovement,
+    strength: appearance?.sceneStrength,
+    inSessions: appearance?.sceneInSessions ?? false
+  }
 }
 
 export function ownScenesView(source: CustomScenesSource, state: CustomScenesState): OwnScenesView {

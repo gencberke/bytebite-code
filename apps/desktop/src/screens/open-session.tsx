@@ -4,6 +4,8 @@ import type { ProviderState } from '@/app-source/provider-source'
 import type { SessionController } from '@/app/session-controller'
 import { SessionView, type TaskNavigation } from '@/components/session-view/session-view'
 import type { DraftState, HistoryItem } from '@/generated/contracts'
+import { SessionScene } from '@/components/session-view/session-scene'
+import { useChosenScene } from './custom-scenes'
 import type { ModelLabel } from './model-labels'
 import { OpenSessionDock } from './open-session-dock'
 import { OpenSessionTimeline } from './open-session-timeline'
@@ -31,6 +33,7 @@ export const OpenSession = memo(function OpenSession({
   savedMessageAttachments,
   onInspect,
   versionWarnings,
+  sceneMoving,
   composer
 }: {
   controller: SessionController
@@ -49,6 +52,8 @@ export const OpenSession = memo(function OpenSession({
   savedMessageAttachments: (message: HistoryItem, inheritedFrom?: string) => ReactNode
   onInspect: (target: AttachmentPreviewTarget) => void
   versionWarnings: VersionWarnings
+  /** Whether a scene behind the conversation may move: this pane is in use and nothing covers it. */
+  sceneMoving: boolean
   composer: ReactNode
 }) {
   const view = useSyncExternalStore(controller.selectedSession.subscribe, controller.selectedSession.read)
@@ -68,44 +73,50 @@ export const OpenSession = memo(function OpenSession({
     [conversation?.questions, selected]
   )
   const block = useMemo(() => shownBlock(view.block, !!control), [view.block, control])
+  const { inSessions, scene, movement, strength } = useChosenScene(controller.source)
   return (
     <SenderSessions.Provider value={controller}>
-      <SessionView
-        key={selected}
-        sessionId={selected}
-        readingPositions={controller.readingPositions}
-        history={paging}
-        findBar={search.bar && <SessionFind {...search.bar} />}
-        match={search.match}
-        latestRequest={view.latestRequest}
-        timeline={
-          <OpenSessionTimeline
-            controller={controller}
-            view={view}
-            notices={notices}
-            managed={managed}
-            modelLabel={modelLabel}
-            questions={questions}
-            block={block}
-            onOpenChanges={onOpenChanges}
-            onOpenSubagent={onOpenSubagent}
-            selectedSubagentId={selectedSubagentId}
-            savedMessageAttachments={savedMessageAttachments}
-          />
-        }
-        dock={
-          <OpenSessionDock
-            controller={controller}
-            view={view}
-            storageError={storageError}
-            modelLabel={modelLabel}
-            questions={questions}
-            versionNotice={versionNotice}
-            onInspect={onInspect}
-          />
-        }
-        composer={composer}
-      />
+      <SessionScene
+        view={inSessions && scene !== 'none' ? { scene, movement, strength } : undefined}
+        moving={sceneMoving}
+      >
+        <SessionView
+          key={selected}
+          sessionId={selected}
+          readingPositions={controller.readingPositions}
+          history={paging}
+          findBar={search.bar && <SessionFind {...search.bar} />}
+          match={search.match}
+          latestRequest={view.latestRequest}
+          timeline={
+            <OpenSessionTimeline
+              controller={controller}
+              view={view}
+              notices={notices}
+              managed={managed}
+              modelLabel={modelLabel}
+              questions={questions}
+              block={block}
+              onOpenChanges={onOpenChanges}
+              onOpenSubagent={onOpenSubagent}
+              selectedSubagentId={selectedSubagentId}
+              savedMessageAttachments={savedMessageAttachments}
+            />
+          }
+          dock={
+            <OpenSessionDock
+              controller={controller}
+              view={view}
+              storageError={storageError}
+              modelLabel={modelLabel}
+              questions={questions}
+              versionNotice={versionNotice}
+              onInspect={onInspect}
+            />
+          }
+          composer={composer}
+        />
+      </SessionScene>
     </SenderSessions.Provider>
   )
 })

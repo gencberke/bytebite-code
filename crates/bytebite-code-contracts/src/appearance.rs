@@ -74,10 +74,11 @@ pub enum InterfaceFont {
     Geist,
 }
 
-/// What moves behind New session (D-98): one of the app's scenes, or a file of the user's own.
+/// What moves behind New session (D-98): nothing, one of the app's scenes, or a file of the user's own.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum NewSessionScene {
+    None,
     #[default]
     Ocean,
     Orbit,
@@ -86,6 +87,27 @@ pub enum NewSessionScene {
     Migration,
     /// A file name in the scenes folder. The ocean stands in while the file is missing or wrong.
     Custom(String),
+}
+
+/// How fast the New session scene moves. Reduced motion holds it still whatever this says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SceneMovement {
+    Still,
+    Slow,
+    #[default]
+    Normal,
+    Lively,
+}
+
+/// How strongly the New session scene is inked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SceneStrength {
+    Subtle,
+    #[default]
+    Standard,
+    Bold,
 }
 
 /// One file in the user's scenes folder, as text the renderer checks.
@@ -125,6 +147,10 @@ pub struct AppearancePreferences {
     pub translucency: Translucency,
     pub motion: MotionPreference,
     pub new_session_scene: NewSessionScene,
+    pub scene_movement: SceneMovement,
+    pub scene_strength: SceneStrength,
+    /// Whether the scene also plays, fainter, behind an open Session's conversation.
+    pub scene_in_sessions: bool,
     pub font: InterfaceFont,
     /// One of [`UI_FONT_SIZES`].
     pub ui_font_size: u8,
@@ -142,6 +168,9 @@ impl Default for AppearancePreferences {
             translucency: Translucency::default(),
             motion: MotionPreference::default(),
             new_session_scene: NewSessionScene::default(),
+            scene_movement: SceneMovement::default(),
+            scene_strength: SceneStrength::default(),
+            scene_in_sessions: false,
             font: InterfaceFont::default(),
             ui_font_size: DEFAULT_UI_FONT_SIZE,
             code_font_size: DEFAULT_CODE_FONT_SIZE,
@@ -204,6 +233,15 @@ impl AppearancePreferences {
         if let Some(Ok(scene)) = field("newSessionScene").map(serde_json::from_value) {
             preferences.new_session_scene = scene;
         }
+        if let Some(Ok(movement)) = field("sceneMovement").map(serde_json::from_value) {
+            preferences.scene_movement = movement;
+        }
+        if let Some(Ok(strength)) = field("sceneStrength").map(serde_json::from_value) {
+            preferences.scene_strength = strength;
+        }
+        if let Some(Ok(shown)) = field("sceneInSessions").map(serde_json::from_value) {
+            preferences.scene_in_sessions = shown;
+        }
         if let Some(Ok(font)) = field("font").map(serde_json::from_value) {
             preferences.font = font;
         }
@@ -235,7 +273,7 @@ mod tests {
 
     #[test]
     fn unreadable_fields_keep_their_defaults_and_the_rest_is_used() {
-        let stored = json!({"mode": "dark", "colorTheme": "sepia", "contrast": "high", "providerColors": false, "translucency": "high", "motion": "reduced", "newSessionScene": "koiPond"});
+        let stored = json!({"mode": "dark", "colorTheme": "sepia", "contrast": "high", "providerColors": false, "translucency": "high", "motion": "reduced", "newSessionScene": "koiPond", "sceneMovement": "slow", "sceneStrength": "loud", "sceneInSessions": true});
         assert_eq!(
             AppearancePreferences::from_setting(&stored),
             AppearancePreferences {
@@ -245,6 +283,8 @@ mod tests {
                 translucency: Translucency::High,
                 motion: MotionPreference::Reduced,
                 new_session_scene: NewSessionScene::KoiPond,
+                scene_movement: SceneMovement::Slow,
+                scene_in_sessions: true,
                 ..AppearancePreferences::default()
             }
         );

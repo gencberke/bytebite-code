@@ -11,6 +11,9 @@ export function appearanceSettingsValue(value: AppearancePreferences): Appearanc
     translucency: value.translucency,
     motion: value.motion,
     scene: typeof value.newSessionScene === 'object' ? `file:${value.newSessionScene.custom}` : value.newSessionScene,
+    sceneMovement: value.sceneMovement,
+    sceneStrength: value.sceneStrength,
+    sceneInSessions: value.sceneInSessions,
     font: value.font,
     uiFontSize: value.uiFontSize,
     codeFontSize: value.codeFontSize
@@ -27,6 +30,9 @@ export function appearanceFromSettings(value: AppearanceSettingsValue): Appearan
     translucency: value.translucency,
     motion: value.motion,
     newSessionScene: isOwnScene(value.scene) ? { custom: value.scene.slice('file:'.length) } : value.scene,
+    sceneMovement: value.sceneMovement,
+    sceneStrength: value.sceneStrength,
+    sceneInSessions: value.sceneInSessions,
     font: value.font,
     uiFontSize: value.uiFontSize,
     codeFontSize: value.codeFontSize

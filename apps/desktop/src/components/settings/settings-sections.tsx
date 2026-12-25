@@ -1,4 +1,5 @@
 import type { SceneId } from '@/components/brand/scenes'
+import type { SceneMovement, SceneStrength } from '@/components/brand/scene-backdrop'
 import type { TimelineDetail } from '@/components/session-timeline/timeline-detail'
 import { ClipboardWriter } from '@/components/session-timeline/copy-button'
 import { Button } from '@/components/ui/button'
@@ -16,8 +17,8 @@ export type PaletteSetting = 'neutral' | 'warm' | 'cool' | 'midnight' | 'forest'
 export type ContrastSetting = 'standard' | 'high'
 export type FontSetting = 'system' | 'geist'
 export type TranslucencySetting = 'off' | 'min' | 'low' | 'mediumLow' | 'medium' | 'high' | 'max'
-/** One of the app's scenes, or `file:` and the name of a file of the user's own. */
-export type SceneSetting = SceneId | `file:${string}`
+/** No scene, one of the app's, or `file:` and the name of a file of the user's own. */
+export type SceneSetting = 'none' | SceneId | `file:${string}`
 export const isOwnScene = (scene: SceneSetting): scene is `file:${string}` => scene.startsWith('file:')
 
 /** The scenes in the user's folder, what is wrong with the files that have none, and how to add one. */
@@ -29,7 +30,8 @@ export type OwnScenesView = {
   onOpenFolder: () => Promise<void>
 }
 
-const appScenes: Record<SceneId, string> = {
+const appScenes: Record<'none' | SceneId, string> = {
+  none: 'None',
   ocean: 'Ocean',
   orbit: 'Orbit',
   koiPond: 'Koi pond',
@@ -45,6 +47,10 @@ export type AppearanceSettingsValue = {
   motion: MotionSetting
   /** What moves behind New session (D-98). */
   scene: SceneSetting
+  sceneMovement: SceneMovement
+  sceneStrength: SceneStrength
+  /** Whether the scene also plays behind an open Session's conversation. */
+  sceneInSessions: boolean
   /** One choice for the whole window: the desktop shows through every surface (D-59). */
   providerColors: boolean
   translucency: TranslucencySetting
@@ -191,6 +197,8 @@ export function AppearanceSettings({
           options={{ system: 'System', full: 'Full', reduced: 'Reduced' }}
           onChange={(motion) => onChange({ ...value, motion })}
         />
+      </SettingsGroup>
+      <SettingsGroup title="Scene">
         <ChoiceRow
           label="New session scene"
           description="The animated drawing behind the New session page."
@@ -198,6 +206,31 @@ export function AppearanceSettings({
           options={sceneOptions(value.scene, ownScenes)}
           onChange={(scene) => onChange({ ...value, scene })}
         />
+        {value.scene === 'none' ? null : (
+          <>
+            <ChoiceRow
+              label="Scene movement"
+              description="The scene also holds still when Motion is reduced."
+              value={value.sceneMovement}
+              options={{ still: 'Still', slow: 'Slow', normal: 'Normal', lively: 'Lively' }}
+              onChange={(sceneMovement) => onChange({ ...value, sceneMovement })}
+            />
+            <ChoiceRow
+              label="Scene strength"
+              description="How much the drawing stands out from the background."
+              value={value.sceneStrength}
+              options={{ subtle: 'Subtle', standard: 'Standard', bold: 'Bold' }}
+              onChange={(sceneStrength) => onChange({ ...value, sceneStrength })}
+            />
+            <SettingsRow label="Show in sessions" description="Also draw the scene, fainter, behind conversations.">
+              <Switch
+                aria-label="Show in sessions"
+                checked={value.sceneInSessions}
+                onCheckedChange={(sceneInSessions) => onChange({ ...value, sceneInSessions })}
+              />
+            </SettingsRow>
+          </>
+        )}
         {ownScenes ? <OwnScenes {...ownScenes} /> : null}
       </SettingsGroup>
       <SettingsGroup title="Text">
