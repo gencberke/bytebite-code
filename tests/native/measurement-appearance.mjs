@@ -195,8 +195,9 @@ async function restActivity(browser) {
  * Apply the requested transparency in an open window on the composer, then
  * return the requested and observed condition for the run's record.
  */
-export async function applyMeasuredAppearance(app) {
+export async function applyMeasuredAppearance(app, defaults = {}) {
   const wanted = requested()
+  for (const [key, value] of Object.entries(defaults)) wanted[key] ??= value
   const { browser } = app
   const choose = async (group, label) => {
     await chooseSetting(browser, group, label)

@@ -252,7 +252,7 @@ export const DOMAINS = [
         description: 'Live installed provider continuation across restarts (LT1-LT2)'
       }
     ],
-    measureCases: [],
+    measureCases: ['sidebar-40', 'sidebar-80'],
     enabled: true
   },
 

@@ -10,6 +10,7 @@ import { largeDiff } from './measurement-diff.mjs'
 import { sidePanelMarkdown } from './measurement-markdown-panel.mjs'
 import { memory } from './measurement-memory.mjs'
 import { navigation } from './measurement-navigation.mjs'
+import { sidebar } from './measurement-sidebar.mjs'
 import { scrollBack } from './measurement-scroll-back.mjs'
 import { shortReply } from './measurement-short-reply.mjs'
 import { send } from './measurement-send.mjs'
@@ -56,6 +57,13 @@ export const WORKLOADS = {
       'The same navigation on the 10x-history store (100 Turns per Session): a day of real work, not the tiny base store',
     stores: ['history10x'],
     parts: [/^navigation\.(alternate|visit)MedianMs$/]
+  },
+  sidebar: {
+    run: sidebar,
+    measures:
+      'Projects expansion and scrolling at 40%, or three Activity scroll and toggle rounds with recovery at 80%',
+    stores: ['sessions10x'],
+    parts: []
   },
   'scroll-back': {
     run: scrollBack,

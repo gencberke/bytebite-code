@@ -785,12 +785,31 @@ peer are the only data. Each workload opens its own windows, one at a time:
 | `short-reply` | Replays a tool-free UTF-8 Markdown answer at a fixed cadence. Records CPU time of the exact host and WebContent processes, renderer RSS, idle and settled samples, frame times and the input digest. Verifies the final Copy value and stored answer byte for byte. Set `BYTEBITE_CODE_MEASURE_REPLY` to the same local UTF-8 fixture (up to 64 KiB) for a paired comparison. The separate macOS sampler reads physical footprint, process energy where available, system thermal state and device-wide GPU utilization and battery discharge. |
 | `covered-reply` | The short reply replayed under Settings. Settlement waits through four dismissal frames so the return gap can be measured separately. The first uncovered frame must already contain the settled reply’s rendered text. Reports click-to-first-frame and the longest interval across dismissal alongside whole-stream timing. |
 | `stream-shape` | 256 KiB streamed into a 2,000-item Session as 4,096 small or 16 large fragments of the same text (scripted `measure-stream`). The longest frame comes from requestAnimationFrame deltas through the completed reply's final paragraph, its Copy control, and two subsequent frames. The working reply’s rendered character count is sampled every 250 ms so a stream that only appears at completion is visible in the record. Items in history, resident entries and drawn rows are counted apart. |
+| `sidebar` | macOS, 200 Sessions. At 40% measure Projects expansion, Projects scroll and Activity scroll. At 80% measure three rounds of Activity scroll and six hide/show pairs, then 30 seconds of recovery. |
 | `scroll-back` | Opens the 2,000-item Session at its end and scrolls 600 px per frame to its first Turn, then back to the end. Each leg ends once its edge holds for 1.5 s with nothing older loading, or after 90 s, recorded as not reached. Reports each leg's time and older-page reads, frame times, drawn rows, resident history and WebContent memory. |
 | `controls` | Three Sessions stream in three Projects. Two answers and a Stop are each timed from the click to durable acceptance and to acceptance on screen, with the provider's confirmation apart. |
 | `reconnect` | The host receiver pauses until the engine broadcast overflows, then resumes: time to reconnect and to the exact content, resync count, and an exact final text. |
 | `memory` | A 5 MiB output opened and closed five times: host and WebContent RSS before (after a 5 s settle), then sampled for 60 s after the last close. It records when each process returns within 10% of before; a missing return time means not within 60 s, and the last value over before is judged against the budget. Retained history bytes and DOM nodes are also kept. |
 | `numbered-output` | Opens a 5 MiB command log of unique numbered lines five times. Separates cold open, first reopen and median reopen. Measures RSS and physical footprint at baseline and after 60 seconds. Then measures click through layout for three opens at a narrower width, verifies native selection, End and exact Copy, and compares with natural layout across widths, sizes and a Settings font change. |
 | `large-diff` | The 10,003-row Work diff opens, scrolls and closes three times. It records cold open, slower reopen, longest scroll frame, peak mounted rows and WebContent RSS before, during and ten seconds after the last close. |
+
+Run `pnpm native:matrix --group sidebar --dry-run` to preview both cases,
+then omit `--dry-run` for two focused windows. Keep the window visible and
+focused. The cases request dark mode, Full Motion and 1280 × 850. Each
+scripted scroll spans 240 frame intervals. The report separates active CPU
+from peak footprint over the whole phase. The sampler checks the host and
+its WebContent, GPU and Networking processes every 500 ms. It can miss
+shorter peaks. Resize notifications are a proxy for size changes only.
+
+For a [paired comparison](plans/resource-stability.md#1-make-the-first-regression-reproducible),
+keep the two stage directories containing `identity.json` and run
+`pnpm native:matrix --case sidebar-40 --paired <stageA> <stageB>` or select
+`sidebar-80`. This opens 12 windows in sequence, first three A/A pairs,
+then A/B, B/A and A/B. See `pairs.json` under the printed output directory
+for stage hashes, order, raw run paths, noise and signed B minus A deltas.
+Higher and lower describe direction only. Confirm a gain separately.
+Regular `--compare <matrixA> <matrixB>` prints all comparable metrics and
+returns a nonzero status for gaps or incompatible cases.
 
 `idle-window`, `short-reply`, `covered-reply`, `stream-shape`, `navigation`, `navigation-long`, `scroll-back`, `side-panel-markdown`, `large-diff`, `memory` and selected UI parity scenarios use the fresh store’s transparency unless
 `BYTEBITE_CODE_MEASURE_TRANSLUCENCY` is `off`, `min` (10%), `low` (20%), `mediumLow` (30%), `medium` (40%), `high` (60%) or `max` (80%). Then the

@@ -38,7 +38,7 @@ if (options.summary) {
 const latest = resolve('artifacts/native-build/latest-stage.txt')
 let stage
 try {
-  const root = (await readFile(latest, 'utf8')).trim()
+  const root = process.env.BYTEBITE_CODE_MEASURE_STAGE || (await readFile(latest, 'utf8')).trim()
   stage = { root, ...(await readMeasureStage(root)) }
 } catch (error) {
   console.error(

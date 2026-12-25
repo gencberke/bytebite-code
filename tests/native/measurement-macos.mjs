@@ -42,6 +42,6 @@ export async function macCounters(workspace) {
     '-o',
     sampler
   ])
-  return async ({ host = 0, webContent = 0 } = {}) =>
-    JSON.parse((await run(sampler, [String(host), String(webContent)])).stdout)
+  return async ({ host = 0, webContent = 0, sidebar = false } = {}) =>
+    JSON.parse((await run(sampler, [String(host), String(webContent), ...(sidebar ? ['sidebar'] : [])])).stdout)
 }

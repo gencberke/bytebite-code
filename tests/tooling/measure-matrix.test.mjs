@@ -173,3 +173,134 @@ test('a comparison tells apart same-commit builds, names mixed builds by case an
   )
   assert.match(old[0], /WARNING: build stability unknown/)
 })
+
+test('comparison names partial coverage instead of silently dropping unmatched measurements', () => {
+  const sample = { id: 'sidebar', workload: 'sidebar', status: 'passed', metrics: { peak: 120, cpu: 25 } }
+  const baseline = { cases: [sample, { ...sample, id: 'missing' }] }
+  const candidate = {
+    cases: [
+      { ...sample, metrics: { peak: 90, tail: 5 } },
+      { ...sample, id: 'added' }
+    ]
+  }
+  const rows = compareMatrices(baseline, candidate)
+  assert.equal(rows.find((r) => r.metric === 'peak').delta, -30)
+  assert.deepEqual(
+    rows
+      .filter((r) => r.issue)
+      .map((r) => r.metric ?? r.caseId)
+      .sort(),
+    ['added', 'cpu', 'missing', 'tail']
+  )
+  for (const changed of [
+    { status: 'failed' },
+    { workload: 'navigation' },
+    { measured: { sourceChangedDuringBuild: true } },
+    { env: { theme: 'light' } }
+  ]) {
+    const invalid = compareMatrices({ cases: [sample] }, { cases: [{ ...sample, ...changed }] })
+    assert.ok(invalid.length && invalid.every((row) => row.issue))
+  }
+})
+
+test('alternating paired comparison calibrates noise and rejects incomplete evidence', async () => {
+  const { pairedMetrics, pairOrder } = await import('../../scripts/measure-matrix-pairs.mjs')
+  const cli = parseMatrixArguments(['--case', 'sidebar-40', '--paired', 'a', 'b'])
+  assert.deepEqual(cli.paired, ['a', 'b'])
+  assert.throws(() => parseMatrixArguments(['--paired', 'a', 'b', '--group', 'sidebar']))
+  assert.deepEqual(pairOrder, ['AA', 'AA', 'AA', 'AB', 'BA', 'AB'])
+  const runs = pairOrder
+    .join('')
+    .split('')
+    .map((side, i) => ({
+      side,
+      id: 'sidebar-40',
+      status: 'passed',
+      measured: { source: { commit: side }, sourceChangedDuringBuild: false },
+      conditions: { power: 'AC Power' },
+      metrics: {
+        peak: [50, 51, 50, 52, 49, 50, 50, 40, 43, 50, 48, 40][i],
+        noise: [10, 20, 10, 20, 10, 20, 10, 11, 11, 10, 10, 11][i],
+        mixed: [1, 1, 1, 1, 1, 1, 10, 20, 10, 20, 10, 20][i]
+      }
+    }))
+  const [peak, noise, mixed] = pairedMetrics(runs)
+  assert.deepEqual(peak.deltas, [-10, -7, -8])
+  assert.equal(peak.median, -8)
+  assert.equal(peak.result, 'lower')
+  assert.equal(noise.result, 'within noise')
+  assert.equal(mixed.result, 'inconclusive')
+  assert.throws(() => pairedMetrics(runs.slice(1)))
+  for (const patch of [
+    { status: 'failed' },
+    { metrics: {} },
+    { conditions: { power: 'Battery' } },
+    { measured: { source: { commit: 'other' }, sourceChangedDuringBuild: false } }
+  ]) {
+    assert.throws(() => pairedMetrics([{ ...runs[0], ...patch }, ...runs.slice(1)]))
+  }
+})
+
+test('sidebar growth uses separate cycle peaks and rejects missing process coverage', async () => {
+  const { sidebarMetrics } = await import('../native/measurement-sidebar.mjs')
+  const sample = (at, bytes) => ({
+    at,
+    ...Object.fromEntries(
+      ['host', 'webContent', 'webkitGpu', 'network'].map((role, index) => [
+        role,
+        {
+          pid: index + 1,
+          footprintBytes: bytes,
+          rssBytes: 10,
+          cpuMs: at / 2,
+          idleWakeups: 0
+        }
+      ])
+    )
+  })
+  const phases = [10, 20, 30].map((bytes, index) => ({
+    name: 'toggle' + (index + 1),
+    start: 0,
+    end: 1000,
+    samples: [sample(0, 1), sample(500, bytes), sample(1000, 1)]
+  }))
+  const scrolls = phases.map((phase, i) => ({ ...phase, name: 'scroll' + (3 - i) }))
+  const metrics = sidebarMetrics([...phases, ...scrolls])
+  assert.equal(metrics['toggle.growthBytes'], 80)
+  assert.equal(metrics['scroll.growthBytes'], -80)
+  delete phases[1].samples[1].webkitGpu
+  assert.throws(() => sidebarMetrics(phases), /webkitGpu/)
+})
+
+test('a metric present in only some runs cannot count as a comparable median', () => {
+  const entry = { id: 'partial', workload: 'idle-window', status: 'passed', metrics: { cpu: 10, energy: 5 } }
+  const rows = compareMatrices({ cases: [entry] }, { cases: [{ ...entry, incompleteMetrics: ['energy'] }] })
+  assert.ok(rows.find((row) => row.metric === 'energy').issue)
+  assert.equal(rows.find((row) => row.metric === 'cpu').delta, 0)
+})
+
+test('sidebar report preserves all toggle peaks, signed growth and recovery', () => {
+  const report = formatMatrixReport({
+    cases: [
+      {
+        id: 'sidebar-80',
+        workload: 'sidebar',
+        status: 'passed',
+        conditions: { profile: { power: 'Battery Power' } },
+        metrics: {
+          'toggle1.peakBytes': 4 * 1024 ** 2,
+          'toggle2.peakBytes': 8 * 1024 ** 2,
+          'toggle3.peakBytes': 3 * 1024 ** 2,
+          'scroll.growthBytes': 5 * 1024 ** 2,
+          'toggle.growthBytes': -1024 * 1024,
+          'recovery.tailBytes': 2 * 1024 ** 2
+        }
+      }
+    ],
+    source: { commit: 'abc', uncommittedFiles: 0 }
+  })
+  assert.match(report, /toggle1 .*4\.0 MiB/)
+  assert.match(report, /toggle2 .*8\.0 MiB/)
+  assert.match(report, /toggle3 .*3\.0 MiB/)
+  assert.match(report, /5\.0 MiB.*-1\.0 MiB.*2\.0 MiB/)
+})

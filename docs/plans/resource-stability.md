@@ -1,6 +1,6 @@
 # Resource stability under repeated use
 
-Status: draft
+Status: active
 
 [GEN-395](https://linear.app/gencberke/issue/GEN-395) follows the
 [macOS baseline](../platforms.md#macos-performance-baseline-2026-12-25).
@@ -9,8 +9,8 @@ and modules accumulate. A user should be able to repeat the same work without
 each round leaving more resources behind. Preserve Full Motion, transparency,
 resolution and [work and recovery guarantees](../architecture.md#invariants-to-preserve).
 
-The current assignment covers planning. The first implementation increment
-is the comparison and sidebar workload below. The measurement owner owns
+The first implementation increment covers the comparison and sidebar
+workload below. See the [measurement commands](../testing-native.md#measurement-runs). The measurement owner owns
 `scripts/measure-matrix*.mjs`, `tests/native/measurement-*.mjs` and tooling
 tests. The desktop owner owns presentation and data sources. The engine owner
 owns workspace admission. One integration lead owns the combined revision,

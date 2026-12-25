@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util'
+
 /**
  * Declarative performance & ablation matrix definitions and helpers.
  *
@@ -16,6 +18,22 @@
  * Each case maps directly onto `scripts/native-measure.mjs` + `BYTEBITE_CODE_MEASURE_*`.
  */
 export const MATRIX_CASES = [
+  ...['medium', 'max'].map((level) => ({
+    id: level === 'medium' ? 'sidebar-40' : 'sidebar-80',
+    group: 'sidebar',
+    tags: ['sidebar', 'translucency'],
+    workload: 'sidebar',
+    env: {
+      BYTEBITE_CODE_MEASURE_MODE: 'dark',
+      BYTEBITE_CODE_MEASURE_MOTION: 'full',
+      BYTEBITE_CODE_MEASURE_WINDOW_SIZE: '1280x850',
+      BYTEBITE_CODE_MEASURE_TRANSLUCENCY: level
+    },
+    description:
+      level === 'medium'
+        ? 'Expand Projects and scroll both views with 200 Sessions'
+        : 'Repeat Activity scrolling and six sidebar reversals three times, then measure recovery'
+  })),
   // ── Appearance & Window Material Ablations ────────────────────────────────
   {
     id: 'idle-off-full',
@@ -271,10 +289,11 @@ export const MATRIX_GROUPS = [...new Set(MATRIX_CASES.map((entry) => entry.group
 export const MATRIX_TAGS = [...new Set(MATRIX_CASES.flatMap((entry) => entry.tags))]
 
 export const MATRIX_USAGE = [
-  'Usage: pnpm native:matrix [--group <all|appearance|markdown|motion|translucency|core>] [--tag <tag>] [--case <id1,id2>]',
+  'Usage: pnpm native:matrix [--group <all|appearance|markdown|motion|translucency|core|sidebar>] [--tag <tag>] [--case <id1,id2>]',
   '                          [--runs <1-10>] [--idle-seconds <n>] [--bracket-seconds <n>] [--build]',
   '       pnpm native:matrix --list',
   '       pnpm native:matrix --dry-run [selection options]',
+  '       pnpm native:matrix --case <sidebar-40|sidebar-80> --paired <stageA> <stageB>',
   '       pnpm native:matrix --compare <runDirA> <runDirB>'
 ].join('\n')
 
@@ -290,9 +309,18 @@ export function parseMatrixArguments(argv, cases = MATRIX_CASES) {
   const flags = new Set()
   const values = {}
   let compare = null
+  let paired = null
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
+    if (arg === '--paired') {
+      const paths = argv.slice(i + 1, i + 3)
+      if (paired || paths.length !== 2 || paths.some((p) => !p || p.startsWith('-')))
+        throw new Error('--paired needs two stage directories')
+      paired = paths
+      i += 2
+      continue
+    }
     if (arg === '--compare') {
       if (compare) throw new Error('--compare was given more than once')
       const a = argv[i + 1]
@@ -319,6 +347,11 @@ export function parseMatrixArguments(argv, cases = MATRIX_CASES) {
     throw new Error(`Unknown argument '${arg}'`)
   }
 
+  if (
+    paired &&
+    (compare || [...flags].some((f) => f !== '--dry-run') || Object.keys(values).length !== 1 || !values['--case'])
+  )
+    throw new Error('--paired requires a single --case and no other execution options')
   if (compare && (flags.size > 0 || Object.keys(values).length > 0))
     throw new Error('--compare cannot be combined with execution or selection flags')
   if (flags.has('--list') && (flags.has('--build') || Object.keys(values).length > 0))
@@ -369,6 +402,8 @@ export function parseMatrixArguments(argv, cases = MATRIX_CASES) {
     }
   }
 
+  if (paired && (selected.length !== 1 || selected[0].workload !== 'sidebar'))
+    throw new Error('--paired requires one sidebar case')
   if (!selected.length) throw new Error('Selection matched zero enabled cases')
 
   return {
@@ -376,6 +411,7 @@ export function parseMatrixArguments(argv, cases = MATRIX_CASES) {
     dryRun: flags.has('--dry-run'),
     build: flags.has('--build'),
     compare,
+    paired,
     runs,
     idleSeconds,
     bracketSeconds,
@@ -518,6 +554,9 @@ export function formatMatrixReport(matrix) {
       )
   }
 
+  for (const c of matrix.cases) {
+    if (c.incompleteMetrics?.length) lines.push('', c.id + ' has partial samples for ' + c.incompleteMetrics.join(', '))
+  }
   const idleCases = matrix.cases.filter((c) => c.workload === 'idle-window')
   if (idleCases.length) {
     lines.push(
@@ -585,8 +624,44 @@ export function formatMatrixReport(matrix) {
     }
   }
 
+  const sidebarCases = matrix.cases.filter((c) => c.workload === 'sidebar')
+  if (sidebarCases.length) {
+    lines.push(
+      '',
+      '## Sidebar · 200 Sessions',
+      '',
+      '| Case | Phase | App peak | WebContent RSS peak | CPU % | Frame p95 (ms) | Idle wakeups/s |',
+      '| --- | --- | --- | --- | --- | --- | --- |'
+    )
+    for (const c of sidebarCases) {
+      const m = c.metrics ?? {}
+      if (c.status !== 'passed') {
+        lines.push(`| ${c.id} | FAILED | — | — | — | — | — |`)
+        continue
+      }
+      for (const key of Object.keys(m).filter((key) => key.endsWith('.peakBytes'))) {
+        const phase = key.split('.')[0]
+        lines.push(
+          `| ${c.id} | ${phase} | ${mib(m[key])} | ${mib(m[phase + '.webRssPeakBytes'])} | ${fmt(m[phase + '.cpuPercent'])} | ${fmt(m[phase + '.frameP95Ms'])} | ${fmt(m[phase + '.idleWakeupsPerSec'])} |`
+        )
+      }
+    }
+    for (const c of sidebarCases) {
+      const m = c.metrics ?? {}
+      if (c.status !== 'passed') lines.push('', c.id + ' failed. ' + c.error)
+      else {
+        lines.push('', c.id + ' · ' + c.conditions.profile.power)
+        if ('toggle.growthBytes' in m)
+          lines.push(
+            '',
+            `Third minus first peak during scrolling ${mib(m['scroll.growthBytes'])} and toggling ${mib(m['toggle.growthBytes'])}. Final five-second median after 30 seconds idle ${mib(m['recovery.tailBytes'])}.`
+          )
+      }
+    }
+  }
+
   const otherCases = matrix.cases.filter(
-    (c) => !['idle-window', 'side-panel-markdown', 'short-reply'].includes(c.workload)
+    (c) => !['idle-window', 'side-panel-markdown', 'short-reply', 'sidebar'].includes(c.workload)
   )
   if (otherCases.length) {
     lines.push('', '## Other Workloads', '', '| Case | Workload | Status | Key Metrics |', '| --- | --- | --- | --- |')
@@ -604,19 +679,67 @@ export function formatMatrixReport(matrix) {
 
 /** Compare matching case metrics between two completed `matrix.json` records. */
 export function compareMatrices(baseline, candidate) {
-  const baseById = new Map((baseline.cases ?? []).map((c) => [c.id, c]))
+  const byId = (matrix) => new Map((matrix.cases ?? []).map((c) => [c.id, c]))
+  const left = byId(baseline)
+  const right = byId(candidate)
   const rows = []
-  for (const next of candidate.cases ?? []) {
-    const prev = baseById.get(next.id)
-    if (!prev) continue
-    const keys = [...new Set([...Object.keys(prev.metrics ?? {}), ...Object.keys(next.metrics ?? {})])].sort()
-    for (const key of keys) {
-      const a = prev.metrics?.[key]
-      const b = next.metrics?.[key]
-      if (!Number.isFinite(a) || !Number.isFinite(b)) continue
-      const delta = b - a
-      const pct = a !== 0 ? (delta / Math.abs(a)) * 100 : null
-      rows.push({ caseId: next.id, metric: key, before: a, after: b, delta, pct })
+  const machine = ({ platform, arch, osRelease, model, cpu, cpus, memoryBytes, macos } = {}) => ({
+    platform,
+    arch,
+    osRelease,
+    model,
+    cpu,
+    cpus,
+    memoryBytes,
+    macos
+  })
+  const sameMachine = isDeepStrictEqual(machine(baseline.machine), machine(candidate.machine))
+  const ids = new Set([
+    ...left.keys(),
+    ...right.keys(),
+    ...(baseline.options?.cases ?? []),
+    ...(candidate.options?.cases ?? [])
+  ])
+  for (const caseId of ids) {
+    const a = left.get(caseId)
+    const b = right.get(caseId)
+    if (!a || !b) {
+      rows.push({ caseId, issue: 'Missing case in ' + (!a ? 'baseline' : 'candidate') })
+      continue
+    }
+    if ([a, b].some((c) => c.status !== 'passed' || c.measured?.sourceChangedDuringBuild)) {
+      rows.push({ caseId, issue: 'Failed case or unstable measured build' })
+      continue
+    }
+    if (
+      !sameMachine ||
+      a.workload !== b.workload ||
+      !isDeepStrictEqual(a.env, b.env) ||
+      !isDeepStrictEqual(a.conditions, b.conditions)
+    ) {
+      rows.push({ caseId, issue: 'Different machine, workload or conditions' })
+      continue
+    }
+    const partial = new Set([...(a.incompleteMetrics ?? []), ...(b.incompleteMetrics ?? [])])
+    const keys = new Set([...partial, ...Object.keys(a.metrics ?? {}), ...Object.keys(b.metrics ?? {})])
+    if (!keys.size) rows.push({ caseId, issue: 'No metrics' })
+    for (const metric of keys) {
+      if (partial.has(metric)) {
+        rows.push({ caseId, metric, issue: 'Incomplete run coverage' })
+        continue
+      }
+      const before = a.metrics?.[metric],
+        after = b.metrics?.[metric]
+      if (!Number.isFinite(before) || !Number.isFinite(after)) {
+        rows.push({
+          caseId,
+          metric,
+          issue: 'Missing metric in ' + (!Number.isFinite(before) ? 'baseline' : 'candidate')
+        })
+        continue
+      }
+      const delta = after - before
+      rows.push({ caseId, metric, before, after, delta, pct: before !== 0 ? (delta / Math.abs(before)) * 100 : null })
     }
   }
   return rows

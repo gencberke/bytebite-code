@@ -13,6 +13,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { arch, cpus, loadavg, release, totalmem } from 'node:os'
 import { join, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import {
   comparisonHeader,
   MATRIX_CASES,
@@ -24,6 +25,9 @@ import {
   formatMatrixReport,
   parseMatrixArguments
 } from './measure-matrix-lib.mjs'
+import { readMeasureStage } from './measurement-arguments.mjs'
+import { pairedMetrics, pairOrder } from './measure-matrix-pairs.mjs'
+import { stats } from './measurement-summary.mjs'
 import { sourceIdentity } from './source-identity.mjs'
 import { runTool, toolEnvironment } from './toolchain.mjs'
 
@@ -57,22 +61,27 @@ if (options.compare) {
   const rows = compareMatrices(baseline, candidate)
   if (!rows.length) {
     console.log('No shared numeric metrics found between the two matrix runs.')
-    process.exit(0)
+    process.exit(1)
   }
   console.log(`Comparing ${dirA} -> ${dirB}`)
   for (const line of comparisonHeader(baseline, candidate)) console.log(line)
   console.log('')
   for (const row of rows) {
+    if (row.issue) {
+      console.error(row.caseId, row.metric ?? '', row.issue)
+      continue
+    }
     const sign = row.delta >= 0 ? '+' : ''
     const pct = row.pct === null ? '' : ` (${sign}${row.pct.toFixed(1)}%)`
     console.log(
       `${row.caseId.padEnd(24)} ${row.metric.padEnd(46)} ${row.before.toFixed(2)} -> ${row.after.toFixed(2)}  ${sign}${row.delta.toFixed(2)}${pct}`
     )
   }
-  process.exit(0)
+  process.exit(rows.some((r) => r.issue) ? 1 : 0)
 }
 
 if (options.dryRun) {
+  if (options.paired) console.log('Independent launch pairs:', pairOrder.join(' '), options.paired)
   console.log(`Dry run (${options.selected.length} case(s), runs=${options.runs}, build=${options.build}):`)
   for (const entry of options.selected) {
     const env = {
@@ -154,13 +163,13 @@ const matrix = {
   cases: []
 }
 
-let anyFailed = false
-for (const entry of options.selected) {
+async function runCase(entry, stage) {
   console.log(`\n=== Matrix case: ${entry.id} (${entry.description}) ===`)
   const beforeDirs = await existingMeasureDirs()
   const caseEnv = {
     ...baseEnv,
     ...entry.env,
+    BYTEBITE_CODE_MEASURE_STAGE: stage,
     ...(options.idleSeconds && entry.workload === 'idle-window'
       ? { BYTEBITE_CODE_MEASURE_IDLE_SECONDS: String(options.idleSeconds) }
       : {}),
@@ -177,9 +186,11 @@ for (const entry of options.selected) {
   const durationMs = Date.now() - started
   const afterDirs = await existingMeasureDirs()
   const created = [...afterDirs].filter((name) => !beforeDirs.has(name)).sort()
-  const runDir = created.length ? join(measureRoot, created.at(-1)) : null
+  const runDir = created.length === 1 ? join(measureRoot, created.at(-1)) : null
 
-  let metrics = {}
+  const metrics = {}
+  const incompleteMetrics = []
+  let conditions
   // The build the workload actually ran, which can be older than this checkout.
   let measured = null
   let status = child.status === 0 ? 'passed' : 'failed'
@@ -189,34 +200,47 @@ for (const entry of options.selected) {
     try {
       const workloadRecord = JSON.parse(await readFile(join(runDir, `${entry.workload}.json`), 'utf8'))
       measured = workloadRecord.identity ?? null
-      const passedRuns = (workloadRecord.runs ?? []).filter((r) => r.status === 'passed')
-      if (!passedRuns.length) {
-        status = 'failed'
-        error = workloadRecord.runs?.[0]?.error ?? error ?? 'No passed runs'
-      } else {
-        // Compute median per metric across runs for this case.
-        const byKey = new Map()
-        for (const r of passedRuns) {
-          for (const [k, v] of Object.entries(r.metrics ?? {})) {
-            if (!Number.isFinite(v)) continue
-            if (!byKey.has(k)) byKey.set(k, [])
-            byKey.get(k).push(v)
-          }
-        }
-        for (const [k, list] of byKey) {
-          list.sort((a, b) => a - b)
-          const mid = Math.floor(list.length / 2)
-          metrics[k] = list.length % 2 ? list[mid] : (list[mid - 1] + list[mid]) / 2
-        }
+      const { runs } = workloadRecord
+      if (runs.length !== options.runs || runs.some((r) => r.status !== 'passed'))
+        throw new Error(runs.find((r) => r.error)?.error ?? 'Incomplete run series')
+      const meta = JSON.parse(await readFile(join(runDir, 'run.json'), 'utf8'))
+      conditions = { env: meta.conditions }
+      if (stage && (meta.stage !== stage || measured.stage !== stage)) throw new Error('Measured an unexpected stage')
+      if (entry.workload === 'sidebar') {
+        conditions.generator = meta.storeGenerator.sha256
+        const profiles = runs.map(({ raw }) => ({
+          power: raw.powerSource,
+          appearance: raw.appearance.requested,
+          displays: raw.phases.map(({ state }) => [state.width, state.height, state.dpr]),
+          store: workloadRecord.stores.sessions10x.spec
+        }))
+        if (profiles.some((p) => JSON.stringify(p) !== JSON.stringify(profiles[0])))
+          throw new Error('Sidebar conditions changed')
+        conditions.profile = profiles[0]
       }
+      for (const key of new Set(runs.flatMap((r) => Object.keys(r.metrics)))) {
+        const values = stats(runs.map((r) => r.metrics[key]))
+        if (values.n !== runs.length) {
+          if (entry.workload === 'sidebar') throw new Error('Missing sidebar metric ' + key)
+          incompleteMetrics.push(key)
+        }
+        if (values.n) metrics[key] = values.median
+      }
+      if (entry.workload === 'sidebar' && measured?.sourceChangedDuringBuild !== false)
+        throw new Error('Missing or unstable sidebar identity')
+      if (!Object.keys(metrics).length) throw new Error('No numeric measurements')
     } catch (readError) {
       status = 'failed'
       error = readError.message
     }
   }
-  if (status !== 'passed') anyFailed = true
-
-  matrix.cases.push({
+  if (!runDir) {
+    status = 'failed'
+    error = 'No unique measurement directory'
+  }
+  return {
+    conditions,
+    incompleteMetrics,
     id: entry.id,
     group: entry.group,
     tags: entry.tags,
@@ -229,8 +253,42 @@ for (const entry of options.selected) {
     measureRunDir: runDir,
     measured,
     metrics
-  })
+  }
+}
 
+if (options.paired) {
+  const stages = options.paired.map((dir) => resolve(dir))
+  const pins = await Promise.all(stages.map(async (dir) => (await readMeasureStage(dir)).identity))
+  if (pins.some((p) => p.sourceChangedDuringBuild !== false || !p.source?.commit))
+    throw new Error('Unstable or missing stage source')
+  const series = { ...matrix, stages, pins, order: pairOrder, runs: [] }
+  const save = () => writeFile(join(outDir, 'pairs.json'), JSON.stringify(series, null, 2))
+  console.log('Pair evidence:', outDir)
+  for (const side of pairOrder.join('')) {
+    const i = side === 'A' ? 0 : 1
+    const pinned = (await readMeasureStage(stages[i])).identity
+    if (JSON.stringify(pinned) !== JSON.stringify(pins[i])) throw new Error('Pinned stage changed')
+    const result = await runCase(options.selected[0], stages[i])
+    series.runs.push({ ...result, side })
+    await save()
+    if (result.status !== 'passed') throw new Error(result.error)
+    if (JSON.stringify(result.measured.source) !== JSON.stringify(pins[i].source))
+      throw new Error('Measured source differs from the pinned stage')
+    if (!isDeepStrictEqual(result.conditions, series.runs[0].conditions)) throw new Error('Pair conditions changed')
+  }
+  series.metrics = pairedMetrics(series.runs)
+  await save()
+  console.table(
+    series.metrics.map(({ metric, min, median, max, noise, result }) => ({ metric, min, median, max, noise, result }))
+  )
+  process.exit(0)
+}
+
+let anyFailed = false
+for (const entry of options.selected) {
+  const result = await runCase(entry)
+  if (result.status !== 'passed') anyFailed = true
+  matrix.cases.push(result)
   // Flush after each case so partial results survive interrupts.
   await writeFile(join(outDir, 'matrix.json'), JSON.stringify(matrix, null, 2))
 }

@@ -81,6 +81,7 @@ static NSDictionary *samplePid(pid_t pid) {
     if (pid <= 0 || proc_pid_rusage(pid, RUSAGE_INFO_V6, (rusage_info_t *)&usage) != 0) return nil;
     NSMutableDictionary *process = [@{
         @"pid": @(pid),
+        @"rssBytes": @(usage.ri_resident_size),
         @"footprintBytes": @(usage.ri_phys_footprint),
         @"cpuMs": @(ticksToMs(usage.ri_user_time + usage.ri_system_time)),
         @"idleWakeups": @(usage.ri_pkg_idle_wkups)
@@ -124,9 +125,39 @@ static pid_t findProcessNamed(const char *exactName) {
     return found;
 }
 
+// WebKit helpers are launched by launchd. Restrict the sidebar sample to
+// the measured host's resource coalition and reject ambiguous ownership.
+// PROC_PIDCOALITIONINFO (20) is unavailable in some SDK headers. An
+// unsupported response size leaves coverage missing rather than guessing.
+static uint64_t resourceCoalition(pid_t pid) {
+    uint64_t ids[5] = {0};
+    return proc_pidinfo(pid, 20, 0, ids, sizeof(ids)) == sizeof(ids) ? ids[0] : 0;
+}
+
+static void sidebarProcesses(NSMutableDictionary *result, pid_t host, pid_t web) {
+    uint64_t owner = resourceCoalition(host);
+    if (!owner || owner != resourceCoalition(web)) return;
+    pid_t pids[8192];
+    int count = proc_listallpids(pids, sizeof(pids));
+    if (count <= 0 || count >= 8192) return;
+    for (int i = 0; i < count; i++) {
+        char name[128] = {0};
+        if (pids[i] <= 0 || !proc_name(pids[i], name, sizeof(name))) continue;
+        NSString *role = nil;
+        if (!strcmp(name, "com.apple.WebKit.GPU")) role = @"webkitGpu";
+        if (!strcmp(name, "com.apple.WebKit.Networking")) role = @"network";
+        if (!role || resourceCoalition(pids[i]) != owner) continue;
+        if (result[role]) {
+            result[@"ambiguous"] = @YES;
+            return;
+        }
+        result[role] = samplePid(pids[i]);
+    }
+}
+
 int main(int argc, const char **argv) {
     @autoreleasepool {
-        if (argc != 3) return 2;
+        if (argc != 3 && argc != 4) return 2;
         pid_t hostPid = atoi(argv[1]);
         pid_t webContentPid = atoi(argv[2]);
         NSMutableDictionary *result = [NSMutableDictionary dictionary];
@@ -136,10 +167,14 @@ int main(int argc, const char **argv) {
         NSDictionary *webContent = samplePid(webContentPid);
         if (webContent) result[@"webContent"] = webContent;
 
-        // Discover WebKit's GPU child under the measured host process when running.
-        pid_t gpuPid = findChildContaining(hostPid, "GPU");
-        NSDictionary *webkitGpu = samplePid(gpuPid);
-        if (webkitGpu) result[@"webkitGpu"] = webkitGpu;
+        if (argc == 4) {
+            sidebarProcesses(result, hostPid, webContentPid);
+        } else {
+            // Discover WebKit's GPU child under the measured host process when running.
+            pid_t gpuPid = findChildContaining(hostPid, "GPU");
+            NSDictionary *webkitGpu = samplePid(gpuPid);
+            if (webkitGpu) result[@"webkitGpu"] = webkitGpu;
+        }
 
         // Sample WindowServer when the OS permits rusage access for its PID.
         pid_t wsPid = findProcessNamed("WindowServer");
