@@ -326,6 +326,12 @@ async function openTurn(script: Script) {
     resident: () => items.entries().map((row) => row.position),
     atEnd: () => scrollTop === Math.max(0, contentHeight() - VIEW),
     folded: () => !!container.querySelector('[data-slot="tool-run"] > span > button[aria-expanded="false"]'),
+    async update(row: HistoryItem) {
+      await React.act(async () => {
+        script.workItems![row.position - 1] = row
+        history.event(1001 + total, { kind: 'itemChanged', sessionId: 'session', item: row })
+      })
+    },
     async grow(count: number) {
       await React.act(async () => {
         for (let index = 0; index < count; index++) {
@@ -585,7 +591,8 @@ test('Thinking and tool activity fold together up to a reply and keep live work 
     assert.equal(turn.headers().length, 2)
     assert.match(turn.headers()[0]!.textContent, /Ran 2 commands/)
     assert.match(turn.container.textContent, /Checking results.*failed.*Thinking/)
-    assert.equal(turn.container.querySelectorAll('[data-slot="reasoning-row"]').length, 1)
+    assert.match(turn.headers()[1]!.textContent!, /Thinking/)
+    assert.equal(turn.container.querySelectorAll('[data-slot="reasoning-row"]').length, 0)
     await turn.expand()
     const group = turn.container.querySelector('[data-slot="tool-run"]')!
     assert.match(group.textContent!, /Thinking.*history part 0001.*Thinking.*history part 0003/)
@@ -597,41 +604,45 @@ test('Thinking and tool activity fold together up to a reply and keep live work 
   }
 })
 
-test('the first command after Thinking opens independently from the thought', async () => {
+test('the first command after Thinking names its target in the folded group', async () => {
   const running = item(2)
   running.work!.status = 'running'
   running.completed = false
   const thought: HistoryItem = { ...item(1), kind: 'reasoning', text: text('thought', 'Read status.'), work: null }
   const turn = await openTurn({ total: 3, workItems: [thought, running] })
   try {
-    assert.equal(turn.headers()[0]?.textContent, 'Thinking')
-    const command = turn.container.querySelector<HTMLButtonElement>('[data-work-status="running"] button')
-    assert.ok(command)
-    await turn.click(command)
-    assert.match(turn.container.textContent, /history part 0001/)
-    assert.doesNotMatch(turn.container.textContent, /Read status/)
+    assert.match(turn.headers()[0]!.textContent!, /Running a command.*history part 0001/)
+    assert.equal(turn.container.querySelector('[data-slot="tool-line"]'), null)
     await turn.expand()
-    assert.equal(command.getAttribute('aria-expanded'), 'true')
+    assert.ok(turn.container.querySelector('[data-work-status="running"] button'))
+    assert.doesNotMatch(turn.container.textContent, /Read status/)
   } finally {
     await turn.close()
   }
 })
 
-test('the running command stays visible below the earlier activity when that history opens', async () => {
+test('a running command joins the same header and keeps its open details when it finishes', async () => {
   const running = item(3)
   running.work!.status = 'running'
   running.completed = false
-  const turn = await openTurn({ total: 4, workItems: [item(1), item(2), running] })
+  const workItems = [item(1), item(2), running]
+  const turn = await openTurn({ total: 3, workItems })
   try {
-    const current = () => turn.container.querySelector<HTMLButtonElement>('[data-work-status="running"] button')!
-    assert.match(current().textContent, /Running.*history part 0002/)
-    await turn.click(current())
-    const detail = current()
-    assert.equal(detail.getAttribute('aria-expanded'), 'true')
+    const header = turn.headers()[0]!
+    const scroller = turn.container.querySelector<HTMLElement>('[data-slot="history-scroll"]')!
+    const height = scroller.scrollHeight
+    await turn.grow(1)
+    await turn.settle(4)
+    assert.equal(turn.headers()[0], header)
+    assert.match(header.textContent!, /Ran 2 commands.*history part 0002/)
+    assert.equal(scroller.scrollHeight, height)
     await turn.expand()
-    assert.equal(current(), detail)
-    assert.equal(current().getAttribute('aria-expanded'), 'true')
-    assert.match(turn.container.textContent, /history part 0000.*history part 0001.*Running.*history part 0002/)
+    const command = turn.container.querySelector<HTMLButtonElement>('[data-work-status="running"] button')!
+    await turn.click(command)
+    await turn.update(item(3))
+    assert.equal(turn.container.querySelector('[data-item-id="item-3"] button'), command)
+    assert.equal(command.getAttribute('aria-expanded'), 'true')
+    assert.equal(header.textContent, 'Ran 3 commands')
   } finally {
     await turn.close()
   }

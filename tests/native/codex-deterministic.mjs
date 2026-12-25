@@ -230,18 +230,22 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     const run = '[data-slot="tool-run"]'
     const thoughts = '[data-slot="reasoning-row"]'
     const liveSelector = `${run} [data-work-status="running"] [data-slot="tool-line"]`
-    await browser.$(liveSelector).waitForDisplayed()
-    assert.match(await browser.$(liveSelector).getText(), /Running\s*scripts\/check\.mjs/)
-    assert.equal(await browser.$(`${run} > span > button`).getText(), 'Thinking')
+    const header = `${run} > span > button`
+    await until(
+      async () => (await browser.$(header).getText()).includes('scripts/check.mjs'),
+      'first command in header'
+    )
+    const height = await browser.$(run).getSize('height')
+    assert.equal(await browser.$(liveSelector).isExisting(), false)
     await app.gate('finish-first')
-    await until(async () => (await browser.$(run).getText()).includes('git status'), 'second command running')
-    const live = browser.$(liveSelector)
-    assert.match(await live.getText(), /Running\s*git status/)
+    await until(async () => (await browser.$(header).getText()).includes('git status'), 'second command in header')
+    assert.equal(await browser.$(run).getSize('height'), height)
+    assert.equal(await browser.$(liveSelector).isExisting(), false)
     assert.equal(await browser.$('[data-slot="turn-line"] svg').isExisting(), false)
     await app.appearance('current-tool')
     const toggle = browser.$(`${run} > span > button`)
     await toggle.click()
-    assert.ok(await live.isDisplayed())
+    assert.match(await browser.$(liveSelector).getText(), /Running\s*git status/)
     assert.match(await browser.$(run).getText(), /scripts\/check.mjs[\s\S]*Running\s*git status/)
     await toggle.click()
     await app.gate('finish-command')
@@ -249,18 +253,19 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       async () => (await browser.$('[data-slot="turn-work"]').getText()).includes('Ran 2 commands'),
       'two commands in one disclosure'
     )
-    await until(async () => (await browser.$(thoughts).getText()) === 'Thinking', 'latest thought')
+    await until(async () => (await browser.$(header).getText()).includes('Thinking'), 'latest thought in header')
+    assert.equal(await browser.$(run).getSize('height'), height)
     assert.equal((await browser.$$(run)).length, 1)
-    assert.equal((await browser.$$(thoughts)).length, 1)
+    assert.equal((await browser.$$(thoughts)).length, 0)
     assert.equal(await browser.$(`${run} > span > button`).getAttribute('aria-expanded'), 'false')
     await app.appearance('compact')
     await browser.$(`${run} > span > button`).click()
-    await until(async () => (await browser.$$(`${run} ${thoughts}`)).length === 3, 'earlier thoughts expanded')
+    await until(async () => (await browser.$$(`${run} ${thoughts}`)).length === 4, 'all thoughts expanded')
     await app.appearance('expanded')
     await app.gate('finish-activity')
     await app.terminal('completed')
     const command = app.browser.$('[data-slot="tool-run"]').$('[data-slot="tool-line"]').$('button')
-    assert.match(await command.getText(), /^Ran\s*scripts\/check\.mjs$/)
+    assert.match(await command.getText(), /^Ran\s*scripts\/check\.mjs\s*exit 0$/)
     assert.doesNotMatch(await command.getText(), /--quick/)
     await command.click()
     await until(

@@ -225,7 +225,7 @@ test('a running command steps while its Turn works and leaves no running mark on
     const turn = turnElement(claudeTurn.id)
     const run = turn.querySelector<HTMLElement>('[data-slot="tool-run"]')!
     assert.match(run.textContent!, /Running a command/)
-    assert.match(run.textContent!, /Run the everyday quick check/)
+    assert.match(run.textContent!, /pnpm check --quick · Run the everyday quick check/)
     // The Turn's "Working for" line is its one working sign (GEN-282): the run's sentence stays still.
     const summary = run.querySelector<HTMLElement>('[data-slot="tool-run-summary"]')!
     assert.ok(summary.classList.contains('text-chat-foreground'))

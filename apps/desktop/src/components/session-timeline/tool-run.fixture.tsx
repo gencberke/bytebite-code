@@ -291,21 +291,21 @@ function CompactActivity({ expanded, running = false }: { expanded: boolean; run
         <div className="flex flex-col gap-1">
           <ToolRun
             run={{ calls, live: running, summary: toolRunSummary(calls, running) }}
-            currentCall={running ? <ToolLine call={calls[1]!} /> : undefined}
+            thinking={!running}
             defaultExpanded={expanded}
-            renderCalls={(open, separateId) =>
+            renderCalls={(open) =>
               open && (
                 <>
                   {thought('Compare the results.')}
                   {thought('Check the output.')}
                   <ToolLine call={calls[0]!} />
                   {thought('Review the command.')}
-                  {!separateId && <ToolLine call={calls[1]!} />}
+                  <ToolLine call={calls[1]!} />
+                  {!running && thought('Check the files.')}
                 </>
               )
             }
           />
-          {!running && thought('Check the files.')}
         </div>
       </div>
     </ChatFrame>

@@ -510,10 +510,7 @@ function WorkRows({
   const taskItems = useBackgroundTaskItems(history.scope.sessionId, owner.turnId, false)
   const liveTasks = useBackgroundTaskItems(history.scope.sessionId, owner.turnId, true)
   const detail = useTimelineDetail()
-  // Keep the current thought separately readable until the provider finishes it. Earlier
-  // thoughts belong to the same disclosure as the calls they explain, in arrival order.
-  const partOfRun = (item: HistoryItem) =>
-    item.kind === 'reasoning' ? !active || item.completed : groupedTool(item) && !taskItems.has(item.id)
+  const partOfRun = (item: HistoryItem) => item.kind === 'reasoning' || (groupedTool(item) && !taskItems.has(item.id))
   const previous = useRef<Array<{ key: string; first: number; last: number }>>([])
   const gaps = new Set(
     historyGaps(page)
@@ -657,8 +654,7 @@ function WorkRows({
     const hasThoughts = calls.length < group.items.length
     const live = calls.some((call) => call.status === 'running')
     const last = group.items.at(-1)!
-    const separateLast =
-      live && last.work?.status === 'running' && (hasThoughts || calls.some((call) => call.status !== 'running'))
+    const thinking = active && last.kind === 'reasoning' && !last.completed
     const renderItem = (item: HistoryItem, expanded: boolean) => {
       if (item.kind === 'reasoning')
         return expanded ? (
@@ -687,10 +683,8 @@ function WorkRows({
           (calls.length > 0 && detail.toolCalls === 'open') || (hasThoughts && detail.reasoning === 'open')
         }
         run={{ calls, summary: toolRunSummary(calls, live), live }}
-        currentCall={separateLast ? renderItem(last, true) : undefined}
-        renderCalls={(expanded, separateId) =>
-          group.items.map((item) => (item.id === separateId ? null : renderItem(item, expanded)))
-        }
+        thinking={thinking}
+        renderCalls={(expanded) => group.items.map((item) => renderItem(item, expanded))}
       />
     )
   })

@@ -5,7 +5,6 @@ import { DisclosureRow } from './disclosure-row'
 import { useFold, useTimelineDetail } from './timeline-detail'
 import type { ToolCallKind, ToolRunView } from './timeline-view'
 import { reasoningLabel } from './turn-wording'
-import { toolRunSummary } from './tool-call-wording'
 import { ToolLine, toolKindIcon } from './tool-line'
 
 const callsClass = 'ml-3 flex flex-col border-l border-chat-code-border pl-3'
@@ -28,32 +27,27 @@ export function ToolRun({
   run,
   defaultExpanded,
   renderCalls,
-  currentCall,
+  thinking,
   historyEntryId
 }: {
   run: ToolRunView
   defaultExpanded?: boolean
   /** Renders the calls itself, given whether the run is open; the run keeps the indented column. */
-  renderCalls?: (expanded: boolean, separateId?: string) => ReactNode
-  /** A trailing running tool to keep below the disclosure when earlier work exists. */
-  currentCall?: ReactNode
+  renderCalls?: (expanded: boolean) => ReactNode
+  thinking?: boolean
   /** A paging marker belongs to the header, never the whole expanded run. */
   historyEntryId?: string
 }) {
   const level = useTimelineDetail().toolCalls
   const [expanded, setExpanded] = useFold(defaultExpanded ?? level === 'open')
-  // Keep a trailing live call mounted across toggles. A parallel command followed by a
-  // finished call stays in chronological order, with its target on the folded header.
-  const last = run.calls.at(-1)
-  const separate =
-    run.live &&
-    last?.status === 'running' &&
-    (renderCalls ? currentCall : run.calls.some((call) => call.status !== 'running'))
-      ? last
-      : undefined
-  const calls = separate ? run.calls.slice(0, -1) : run.calls
+  const { calls } = run
   const running = run.live && calls.findLast((call) => call.status === 'running')
-  const summary = !calls.length ? reasoningLabel : separate ? toolRunSummary(calls, !!running) : run.summary
+  const summary = calls.length ? run.summary : reasoningLabel
+  const activity = running
+    ? [running.target, running.intent !== running.target && running.intent].filter(Boolean).join(' · ')
+    : thinking && calls.length
+      ? reasoningLabel
+      : undefined
   const failed = calls.filter((call) => call.status === 'failed').length
   const interrupted = calls.filter((call) => call.status === 'interrupted').length
   const declined = calls.filter((call) => call.status === 'declined').length
@@ -69,12 +63,17 @@ export function ToolRun({
           onToggle={() => setExpanded(!expanded)}
           icon={<Icon aria-hidden="true" className="size-3.5" />}
           trailing={
-            running ? (
-              <span className="min-w-0 max-w-md truncate text-xs">{running.intent ?? running.target}</span>
+            activity ? (
+              <span className="min-w-0 max-w-md truncate text-xs" title={activity}>
+                {activity}
+              </span>
             ) : undefined
           }
         >
-          <span data-slot="tool-run-summary" className={cn('truncate', running && 'text-chat-foreground')}>
+          <span
+            data-slot="tool-run-summary"
+            className={cn('truncate', (running || thinking) && 'text-chat-foreground')}
+          >
             {summary}
           </span>
           {failed > 0 && <span className="shrink-0 text-xs">· {failed} failed</span>}
@@ -85,7 +84,7 @@ export function ToolRun({
       </span>
       {renderCalls ? (
         // Rendered folded too: a screen keeps per-call state subscriptions alive under the fold.
-        <div className={expanded ? callsClass : undefined}>{renderCalls(expanded, separate?.id)}</div>
+        <div className={expanded ? callsClass : undefined}>{renderCalls(expanded)}</div>
       ) : (
         expanded && (
           <div className={callsClass}>
@@ -95,7 +94,6 @@ export function ToolRun({
           </div>
         )
       )}
-      {separate ? (currentCall ?? <ToolLine key={separate.id} call={separate} />) : null}
     </div>
   )
 }

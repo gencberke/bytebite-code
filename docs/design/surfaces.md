@@ -194,9 +194,10 @@ thoughts and ordinary tool calls into a single summary between messages.
 Opening it reveals the original order. Preserve detail preferences and show
 failures, interruptions and declines on the folded group. Keep requests,
 plans, file changes, background tasks and subagents separate.
-A streaming thought or the trailing running call after completed calls stays
-visible below the group. If a later parallel call finishes, keep the running
-target or intent on the header and preserve chronological order inside.
+Keep live activity in the group from arrival through completion. On the same
+header line show the latest running target and any distinct provider intent,
+or “Thinking” for a streaming thought after tools. Keep parallel calls in
+chronological order inside and update open rows in place.
 Open a call to read its captured arguments above its output in the same well.
 A shell command keeps its literal command there. A call without details has
 no disclosure ([GEN-311](https://linear.app/gencberke/issue/GEN-311)).
