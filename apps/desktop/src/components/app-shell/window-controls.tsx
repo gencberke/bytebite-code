@@ -85,6 +85,9 @@ export function WindowControlsArea({ covered, children }: { covered: boolean; ch
 
 export const useUnderWindowControls = () => useContext(UnderWindowControls)
 
+/** The width of `WindowControlsRoom` (w-32), for a layout that must know whether its row can spare it. */
+export const WINDOW_CONTROLS_ROOM = 128
+
 /** The end of a top row: room for the window controls when they lie over it, and nothing otherwise. */
 export function WindowControlsRoom() {
   return useUnderWindowControls() ? (
