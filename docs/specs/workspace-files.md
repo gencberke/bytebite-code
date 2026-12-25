@@ -301,7 +301,15 @@ Use a small bounded number of concurrent reads (at most four for the visible
 panel), a five-second deadline per read, and bounded in-memory caching.
 Release inactive bodies and expired directory results before trying another
 read under pressure. Inactive text and image previews share a 10 MiB
-accounting budget across the window, at two bytes per text or base64 character.
+accounting budget across the window. Count stored binary image bytes directly
+and text or fallback base64 strings at two bytes per character. A mounted
+preview and its zoom dialog share an object URL for binary data. Release the
+URL on replacement or unmount, even while the cached bytes remain available.
+On refresh, a retained image can supply the SHA-256 of the original file.
+The engine reopens the confined path and checks the bounded file bytes and
+entry as usual. A match skips decoding and transferring another image body.
+Only reuse the verified preview for that same Session, binding, path and digest.
+Eviction, changed bytes and missing files still require the ordinary read path.
 Each pane keeps its visible body and its own tabs, reading positions and
 workspace binding. Reopen an evicted body with a fresh read.
 Use one pending refresh per target. The client must

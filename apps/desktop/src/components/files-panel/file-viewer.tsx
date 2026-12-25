@@ -250,6 +250,15 @@ function ViewerMessage({ children }: { children: ReactNode }) {
 
 function FilePicture({ name, image }: { name: string; image: Extract<FileViewerView['state'], { kind: 'image' }> }) {
   const [open, setOpen] = useState(false)
+  const blob = 'blob' in image ? image.blob : undefined
+  const [objectUrl, setObjectUrl] = useState<string>()
+  useLayoutEffect(() => {
+    if (!blob) return
+    const url = URL.createObjectURL(blob)
+    setObjectUrl(url)
+    return () => URL.revokeObjectURL(url)
+  }, [blob])
+  const src = 'url' in image ? image.url : objectUrl
   const trigger = useRef<HTMLButtonElement>(null)
   return (
     <figure className="flex flex-col items-center gap-2 p-4">
@@ -261,12 +270,12 @@ function FilePicture({ name, image }: { name: string; image: Extract<FileViewerV
         className="max-w-full cursor-zoom-in rounded-md focus-ring"
         onClick={() => setOpen(true)}
       >
-        <img src={image.url} alt={name} className="max-h-96 max-w-full rounded-md object-contain" />
+        <img src={src} alt={name} className="max-h-96 max-w-full rounded-md object-contain" />
       </button>
       <figcaption className="text-xs text-muted-foreground tabular-nums">{image.detail}</figcaption>
-      {open && (
+      {open && src && (
         <ImageDialog onClose={() => setOpen(false)} returnFocus={() => trigger.current?.focus()}>
-          <ZoomableImage src={image.url} alt={name} detail={image.detail} />
+          <ZoomableImage src={src} alt={name} detail={image.detail} />
         </ImageDialog>
       )}
     </figure>

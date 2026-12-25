@@ -67,6 +67,10 @@ pub enum WorkspaceIgnoreState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadWorkspaceFileRequest {
+    /// SHA-256 of the original image whose verified preview the caller still holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub known_image_sha256: Option<String>,
     pub session_id: String,
     pub path: String,
     pub line: Option<u32>,
@@ -114,7 +118,11 @@ pub enum WorkspaceFileContent {
         beyond_scan_limit: bool,
         limit_reason: WorkspaceTextLimit,
     },
+    ImageUnchanged {
+        source_sha256: String,
+    },
     Image {
+        source_sha256: String,
         mime_type: String,
         data_base64: String,
         width: u32,

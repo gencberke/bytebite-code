@@ -167,7 +167,13 @@ fn first_piece(
     let head = &signature[..head];
     let preview = if let Some(image) = image_preview::format(path, head) {
         (
-            image_preview::read(image, file, size, deadline)?,
+            image_preview::read(
+                image,
+                file,
+                size,
+                request.known_image_sha256.as_deref(),
+                deadline,
+            )?,
             VecDeque::new(),
         )
     } else if head.starts_with(b"\xff\xfe") || head.starts_with(b"\xfe\xff") {
@@ -414,6 +420,7 @@ fn a_changed_utf8_boundary_restarts_the_read() {
         path: "text".into(),
     };
     let mut request = ReadWorkspaceFileRequest {
+        known_image_sha256: None,
         session_id: identity.session.clone(),
         path: identity.path.clone(),
         line: None,

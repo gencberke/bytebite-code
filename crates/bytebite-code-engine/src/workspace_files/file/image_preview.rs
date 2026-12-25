@@ -4,6 +4,7 @@ use image::{
     AnimationDecoder, DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits,
     codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder},
 };
+use sha2::{Digest, Sha256};
 use std::io::{Cursor, Write};
 
 use WorkspaceImageFailure as Failure;
@@ -46,6 +47,7 @@ pub(super) fn read(
     format: Format,
     file: &mut File,
     size: u64,
+    known_image_sha256: Option<&str>,
     deadline: Instant,
 ) -> Result<Content, Content> {
     let Format::Raster(format) = format else {
@@ -60,13 +62,25 @@ pub(super) fn read(
     }
     file.rewind().map_err(|_| Content::IoError)?;
     let bytes = read_known(file, size as usize, deadline)?;
-    let content = verify(format, bytes, deadline)
+    // Hash the bounded source, including every frame. Matching bytes need no
+    // second decode or base64 transfer. The caller still verifies the open entry.
+    let source_sha256 = format!("{:x}", Sha256::digest(&bytes));
+    check_deadline(deadline)?;
+    if known_image_sha256 == Some(source_sha256.as_str()) {
+        return Ok(Content::ImageUnchanged { source_sha256 });
+    }
+    let content = verify(format, bytes, source_sha256, deadline)
         .unwrap_or_else(|reason| Content::UnsupportedImage { reason });
     check_deadline(deadline)?;
     Ok(content)
 }
 
-fn verify(format: ImageFormat, bytes: Vec<u8>, deadline: Instant) -> Result<Content, Failure> {
+fn verify(
+    format: ImageFormat,
+    bytes: Vec<u8>,
+    source_sha256: String,
+    deadline: Instant,
+) -> Result<Content, Failure> {
     let mut reader = ImageReader::with_format(Cursor::new(&bytes), format);
     let limits = limits_for_decode();
     reader.limits(limits.clone());
@@ -160,6 +174,7 @@ fn verify(format: ImageFormat, bytes: Vec<u8>, deadline: Instant) -> Result<Cont
         (mime_type, bytes)
     };
     Ok(Content::Image {
+        source_sha256,
         mime_type: mime_type.into(),
         data_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
         width,

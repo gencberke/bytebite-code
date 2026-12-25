@@ -1,6 +1,30 @@
+import type { WorkspaceFilePreview } from '../app-source/workspace-files-source'
 import type { ReadWorkspaceFileRequest, WorkspaceFileRead } from '../generated/contracts'
 
 export type FileQuery = (request: ReadWorkspaceFileRequest) => Promise<WorkspaceFileRead>
+
+// Convert once after the caller confirms this read is still current.
+// Older WebViews render the original data URL without a JS byte loop.
+export function previewResult(result: WorkspaceFileRead, previous?: WorkspaceFilePreview): WorkspaceFilePreview {
+  const image = result.content
+  if (image.kind === 'imageUnchanged') {
+    if (
+      previous?.content.kind !== 'image' ||
+      previous.content.sourceSha256 !== image.sourceSha256 ||
+      previous.sessionId !== result.sessionId ||
+      previous.path !== result.path ||
+      !previous.workspaceBinding ||
+      previous.workspaceBinding !== result.workspaceBinding
+    )
+      throw new Error('No matching verified image for this workspace file.')
+    return { ...result, content: previous.content }
+  }
+  if (image.kind !== 'image' || !('fromBase64' in Uint8Array) || typeof Uint8Array.fromBase64 !== 'function')
+    return result
+  const { dataBase64, ...metadata } = image
+  const blob = new Blob([Uint8Array.fromBase64(dataBase64)], { type: image.mimeType })
+  return { ...result, content: { ...metadata, blob } }
+}
 
 export async function readFile(query: FileQuery, request: ReadWorkspaceFileRequest): Promise<WorkspaceFileRead> {
   const { line, endLine } = request

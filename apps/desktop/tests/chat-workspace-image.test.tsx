@@ -30,7 +30,15 @@ test('a mounted workspace image retries once per invalidation while its file is 
         revision: 'r',
         sizeBytes: 1,
         content: readable
-          ? { kind: 'image', mimeType: 'image/png', dataBase64: 'YQ==', width: 1, height: 1, animated: false }
+          ? {
+              kind: 'image',
+              mimeType: 'image/png',
+              sourceSha256: 'digest',
+              dataBase64: 'YQ==',
+              width: 1,
+              height: 1,
+              animated: false
+            }
           : { kind: 'missing' }
       }
     },

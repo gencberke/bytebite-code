@@ -67,10 +67,15 @@ function fileState(
       if (!label || !size) return { kind: 'message', message: imageFailures.decodeFailed }
       return {
         kind: 'image',
-        url: `data:${content.mimeType};base64,${content.dataBase64}`,
+        ...('blob' in content
+          ? { blob: content.blob }
+          : { url: `data:${content.mimeType};base64,${content.dataBase64}` }),
         detail: imageDetail(label, content.width, content.height, size, content.animated)
       }
     }
+    case 'imageUnchanged':
+      // A conditional response without a matching local body cannot be displayed.
+      return { kind: 'message', message: fileMessages.ioError, retry: true }
     case 'binary':
       return size ? { kind: 'binary', detail: size } : { kind: 'message', message: fileMessages.ioError }
     case 'missing':

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { resolveObjectURL } from 'node:buffer'
 import test from 'node:test'
 import React from 'react'
 import { JSDOM } from 'jsdom'
@@ -106,6 +107,7 @@ test('a verified image uses its local data and carries the still-frame notice', 
   const html = markup({
     kind: 'image',
     mimeType: 'image/png',
+    sourceSha256: 'digest',
     dataBase64: 'aGVsbG8=',
     width: 1280,
     height: 720,
@@ -338,7 +340,7 @@ test('a folder error describes a row whose path contains spaces', () => {
   }
 })
 
-test('refresh keeps composer focus after a tree blur with no related target', async () => {
+function mountFilesPanel() {
   const { window } = new JSDOM('<!doctype html><div id="root"></div><input aria-label="Composer">')
   const globals = { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true }
   const previous = Object.keys(globals).map(
@@ -349,6 +351,46 @@ test('refresh keeps composer focus after a tree blur with no related target', as
   }
   const container = document.querySelector('#root')!
   const root = createRoot(container)
+  const close = async () => {
+    await React.act(async () => root.unmount())
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+    window.close()
+  }
+  return { window, root, container, close }
+}
+
+test('a preview URL remains usable until its bytes change or the viewer closes', async () => {
+  const { root, container, close } = mountFilesPanel()
+  const show = async (blob: Blob) => {
+    await React.act(async () =>
+      root.render(
+        <TooltipProvider>
+          <FileViewer view={{ path, wrap: false, editor: 'Cursor', state: { kind: 'image', blob, detail: 'PNG' } }} />
+        </TooltipProvider>
+      )
+    )
+    return container.querySelector('img')!.src
+  }
+  let last = ''
+  try {
+    const first = new Blob(['first'], { type: 'image/png' })
+    const url = await show(first)
+    assert.equal(await resolveObjectURL(url)?.text(), 'first')
+    assert.equal(await show(first), url)
+    last = await show(new Blob(['second'], { type: 'image/png' }))
+    assert.equal(resolveObjectURL(url), undefined)
+    assert.equal(await resolveObjectURL(last)?.text(), 'second')
+  } finally {
+    await close()
+  }
+  assert.equal(resolveObjectURL(last), undefined)
+})
+
+test('refresh keeps composer focus after a tree blur with no related target', async () => {
+  const { window, root, container, close } = mountFilesPanel()
   const render = (names: string[]) =>
     React.act(async () =>
       root.render(
@@ -378,12 +420,7 @@ test('refresh keeps composer focus after a tree blur with no related target', as
     assert.equal(document.activeElement, composer)
     assert.equal(container.querySelector('[tabindex="0"]')?.getAttribute('title'), 'surviving.ts')
   } finally {
-    await React.act(async () => root.unmount())
-    for (const [name, descriptor] of previous) {
-      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
-      else Reflect.deleteProperty(globalThis, name)
-    }
-    window.close()
+    await close()
   }
 })
 

@@ -254,6 +254,13 @@ async function exerciseWorkspaceFiles(app, capture) {
   )
   assert.match(await image.$('figcaption').getText(), /1 × 1/)
   await capture('workspace-files-image')
+  await image.$('button[aria-label="Open image: sample.png"]').click()
+  await until(
+    () => browser.execute(() => document.querySelector('[role="dialog"] img[alt="sample.png"]')?.naturalWidth === 1),
+    'the zoom dialog decodes the same PNG'
+  )
+  await browser.keys('Escape')
+  await browser.$('[role="dialog"] img[alt="sample.png"]').waitForExist({ reverse: true })
 
   await openTreePath(browser, 'binary.bin')
   const binary = await displayedFile(browser, 'binary.bin')

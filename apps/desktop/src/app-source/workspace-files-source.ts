@@ -12,8 +12,15 @@ export type DirectoryRead = {
   retryMore?: boolean
 }
 export type ReadingAnchor = { line: number; offset: number; left: number }
+type FileImage = Extract<WorkspaceFileRead['content'], { kind: 'image' }>
+type BinaryImage = Omit<FileImage, 'dataBase64'> & { blob: Blob }
+
+export type WorkspaceFilePreview = Omit<WorkspaceFileRead, 'content'> & {
+  content: WorkspaceFileRead['content'] | BinaryImage
+}
+
 export type FileRead = {
-  result?: WorkspaceFileRead
+  result?: WorkspaceFilePreview
   pending: boolean
   /** A Git deletion: the tab shows the deleted state. */
   deleted?: boolean

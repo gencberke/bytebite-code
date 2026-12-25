@@ -66,7 +66,7 @@ export type FileViewerState =
     }
   /** `editor`: the file opens in the editor instead, offered beside the message. */
   | { kind: 'message'; message: string; retry?: boolean; editor?: boolean }
-  | { kind: 'image'; url: string; detail: string }
+  | ({ kind: 'image'; detail: string } & ({ url: string } | { blob: Blob }))
   | { kind: 'loading' }
   | { kind: 'deleted' }
   | { kind: 'binary'; detail: string }

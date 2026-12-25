@@ -945,7 +945,7 @@ test('a fast tab switch lets the visible preview pass obsolete queued reads and 
   close()
 })
 
-test('an oversized image leaves smaller inactive previews usable across panes and late reads stay closed', async () => {
+test('binary previews share the window budget, skip bodies that no longer fit and ignore late reads after close', async () => {
   const { ScriptedEngine, openRealController, sessionSummary } = await import('./scripted-engine-connection.ts')
   const engine = new ScriptedEngine({ sessions: [sessionSummary('left'), sessionSummary('right')] })
   const reads = []
@@ -958,7 +958,13 @@ test('an oversized image leaves smaller inactive previews usable across panes an
     const response = result(
       request,
       request.path.endsWith('.png')
-        ? { kind: 'image', mimeType: 'image/png', width: 1200, height: 800, dataBase64: 'A'.repeat(6 * 1024 * 1024) }
+        ? {
+            kind: 'image',
+            mimeType: 'image/png',
+            width: 1200,
+            height: 800,
+            dataBase64: 'A'.repeat((request.path === 'recent.png' ? 8 : 6) * 1024 * 1024)
+          }
         : piece('still cached')
     )
     if (request.path === 'late.png')
@@ -983,9 +989,17 @@ test('an oversized image leaves smaller inactive previews usable across panes an
     await open(right, 'right', 'large.png')
     assert.equal(right.file('right', 'large.png').result.content.kind, 'image')
     right.setVisible()
-    assert.equal(right.file('right', 'large.png').result, undefined)
-    await open(left, 'left', 'notes.md')
+    // A 4.5 MiB PNG fits alongside the note, even though its base64 string cost 12 MiB.
+    await open(right, 'right', 'large.png')
     assert.deepEqual(reads, ['notes.md', 'large.png'])
+    await open(right, 'right', 'recent.png')
+    right.setVisible()
+    // Two PNGs total 10.5 MiB. The newer 6 MiB body and the small note still fit.
+    await open(left, 'left', 'notes.md')
+    await open(right, 'right', 'recent.png')
+    assert.deepEqual(reads, ['notes.md', 'large.png', 'recent.png'])
+    await open(right, 'right', 'large.png')
+    assert.deepEqual(reads, ['notes.md', 'large.png', 'recent.png', 'large.png'])
     await open(right, 'right', 'late.png')
     connection.close()
     finishRead()
@@ -995,5 +1009,43 @@ test('an oversized image leaves smaller inactive previews usable across panes an
     assert.ok(content.kind === 'textComplete' && content.text === 'still cached')
   } finally {
     window.close()
+  }
+})
+
+test('reopening an image revalidates its bytes and rejects an unmatched response', async () => {
+  const requests = []
+  const { source, open, close } = harness(dir, async (request) => {
+    requests.push(request.knownImageSha256)
+    const sourceSha256 = requests.length < 3 ? 'first' : 'second'
+    return result(
+      request,
+      requests.length === 1 || requests.length === 3
+        ? { kind: 'image', mimeType: 'image/png', dataBase64: 'YQ==', width: requests.length, height: 1, sourceSha256 }
+        : { kind: 'imageUnchanged', sourceSha256: requests.length === 4 ? 'wrong' : sourceSha256 }
+    )
+  })
+  try {
+    const path = 'preview.png'
+    open({ path })
+    await tick()
+    const read = () => source.file('s', path)
+    const first = read().result.content
+    source.setVisible()
+    source.invalidateSession('s')
+    open({ path })
+    await tick()
+    assert.equal(read().result.content, first)
+    source.invalidateSession('s')
+    await tick()
+    const changed = read().result.content
+    assert.equal(changed.kind, 'image')
+    assert.equal(changed.width, 3)
+    source.invalidateSession('s')
+    await tick()
+    assert.equal(read().result, undefined)
+    assert.equal(read().failed, true)
+    assert.deepEqual(requests, [undefined, 'first', 'first', 'second'])
+  } finally {
+    close()
   }
 })

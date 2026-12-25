@@ -95,6 +95,7 @@ impl Session {
     ) -> WorkspaceFileRead {
         self.engine
             .read_workspace_file(ReadWorkspaceFileRequest {
+                known_image_sha256: None,
                 session_id: self.id.clone(),
                 path: path.into(),
                 line,
@@ -664,6 +665,50 @@ async fn limited_windows_report_exact_coverage_and_scan_exhaustion() {
 }
 
 #[tokio::test]
+async fn image_refresh_compares_bytes_and_rechecks_changed_or_missing_files() {
+    let (_temp, root, control) = sandbox();
+    let session = Session::new(&root, &control, false);
+    let path = root.join("test.png");
+    let mut png = Cursor::new(Vec::new());
+    DynamicImage::new_rgb8(3, 2)
+        .write_to(&mut png, ImageFormat::Png)
+        .unwrap();
+    let mut bytes = png.into_inner();
+    fs::write(&path, &bytes).unwrap();
+    let Content::Image { source_sha256, .. } = session.content("test.png").await else {
+        panic!("initial preview was not verified");
+    };
+    let request = ReadWorkspaceFileRequest {
+        session_id: session.id.clone(),
+        path: "test.png".into(),
+        line: None,
+        end_line: None,
+        cursor: None,
+        known_image_sha256: Some(source_sha256.clone()),
+    };
+    let cached = session.engine.read_workspace_file(request.clone()).await;
+    assert_eq!(cached.content, Content::ImageUnchanged { source_sha256 });
+    bytes[0] = 0;
+    fs::write(&path, &bytes).unwrap();
+    assert!(matches!(
+        session
+            .engine
+            .read_workspace_file(request.clone())
+            .await
+            .content,
+        Content::UnsupportedImage {
+            reason: ImageFailure::DecodeFailed
+        }
+    ));
+    fs::remove_file(path).unwrap();
+    assert_eq!(
+        session.engine.read_workspace_file(request).await.content,
+        Content::Missing
+    );
+    session.engine.shutdown().await;
+}
+
+#[tokio::test]
 async fn image_decoders_verify_formats_and_never_return_unsupported_bytes() {
     let (_temp, root, control) = sandbox();
     let session = Session::new(&root, &control, false);
@@ -678,7 +723,7 @@ async fn image_decoders_verify_formats_and_never_return_unsupported_bytes() {
         image.write_to(&mut bytes, format).unwrap();
         fs::write(root.join(name), bytes.into_inner()).unwrap();
         assert!(
-            matches!(session.content(name).await, Content::Image { width: 3, height: 2, animated: false, mime_type, data_base64 }
+            matches!(session.content(name).await, Content::Image { width: 3, height: 2, animated: false, mime_type, data_base64, .. }
             if mime_type == format.to_mime_type() && !data_base64.is_empty()),
             "{format:?}"
         );

@@ -28,7 +28,9 @@ export class WorkspacePreviewBudget {
       if (!content) continue
       const bytes =
         content.kind === 'image'
-          ? content.dataBase64.length * 2
+          ? 'blob' in content
+            ? content.blob.size
+            : content.dataBase64.length * 2
           : content.kind === 'textComplete' || content.kind === 'textWindow'
             ? content.text.length * 2
             : 0

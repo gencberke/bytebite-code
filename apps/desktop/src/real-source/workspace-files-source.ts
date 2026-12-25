@@ -18,7 +18,7 @@ import type {
 import { canOpenFileTab, closePanelTab } from '../components/side-panel/side-panels.ts'
 import { WorkspacePreviewBudget, type BudgetedPreview } from './workspace-preview-budget.ts'
 import { foldersOverlap } from './workspace-folders.ts'
-import { readFile, type FileQuery } from './workspace-file-read.ts'
+import { previewResult, readFile, type FileQuery } from './workspace-file-read.ts'
 
 type Folder = DirectoryRead & { stale?: boolean; pages: number; used: number }
 type Preview = BudgetedPreview & {
@@ -655,12 +655,19 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
             this.check(id, session, response)
             return response
           },
-          { sessionId: id, path, line: target.line ?? null, endLine: target.endLine ?? null, cursor: null }
+          {
+            sessionId: id,
+            path,
+            line: target.line ?? null,
+            endLine: target.endLine ?? null,
+            cursor: null,
+            ...(file.result?.content.kind === 'image' ? { knownImageSha256: file.result.content.sourceSha256 } : {})
+          }
         )
         if (!current()) return
-        file.result = result
+        file.result = previewResult(result, file.result)
         file.positionedReveal = target.line === undefined ? undefined : (target.reveal ?? 0)
-        const kind = result.content.kind
+        const kind = file.result.content.kind
         const missing = kind === 'missing'
         file.deleted = missing && !!(target.deleted || file.deleted)
         file.absent = missing && !file.deleted && !!(file.loaded || file.absent)
