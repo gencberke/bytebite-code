@@ -1,0 +1,249 @@
+# History disk space
+
+Status: draft
+
+Proposal for [GEN-388](https://linear.app/gencberke/issue/GEN-388). It extends
+[durable history](durable-history.md) and leaves the
+[paged history contract](paged-history-contract.md) unchanged. The two parts
+can be approved separately. Nothing here is implemented.
+
+Sources: the engine at `c367f67e` (`history_store.rs`, `history_index.rs`,
+`history_read.rs`, `history_canonical.rs`), T3 Code
+[#54684](https://github.com/pingdotgg/t3code/pull/54684) and the
+[synthetic measurements](#measurements) below.
+
+## Purpose
+
+A user who works daily and deletes old Sessions should get that disk space
+back, and saved command output should not take more space than it needs.
+History stays exact, and the running Turn does not wait for housekeeping.
+
+One observed store grew from 60 MB to 402 MB in nine days. Text bodies are about
+255 MB of it: 103 MB command output, 90 MB tool output, the rest messages and
+diffs. The other 147 MB (headers, keys, indexes, previews, free pages) has
+not been broken down. Reads and commits are already fast, so the goal is disk
+space, not speed.
+
+Neither part limits growth by itself. Only deleting Sessions does, by hand or
+through [archive retention](session-archive.md#commands-and-events), which is off by default.
+
+| | Part 1: return freed space | Part 2: compress old output |
+| --- | --- | --- |
+| User gets | Deleting Sessions shrinks the file | Same history in less space |
+| Estimate for the 402 MB store | Whatever is free now, then every later deletion | About 100 MB once, and about a quarter less growth |
+| Schema version | Stays 17 | Becomes 18 |
+| Older app can open the store | Yes | No, unless it already ships the reader |
+| Depends on the other | No | Needs Part 1 to shrink the file. Alone it only makes room for new history |
+
+## Part 1: return freed space
+
+### Choice
+
+SQLite keeps deleted pages in the file and reuses them. Returning them needs
+`auto_vacuum=INCREMENTAL`, which an existing store only gains through one full
+`VACUUM`. Today `auto_vacuum` is 0, where `incremental_vacuum` does nothing.
+
+| Option | Result | Cost |
+| --- | --- | --- |
+| Do nothing | New history reuses the space. The file never shrinks | None |
+| `VACUUM` once | Shrinks once. Later deletions have the same problem | About 8.5 ms per MB, with the store locked. Extra disk up to 2.1 times the file |
+| **Incremental (recommended)** | Every later deletion shrinks the file in small steps | The same `VACUUM` once for an existing store, none for a new one. Then about 1 ms per step |
+
+Writing a new file with `VACUUM INTO` and swapping it in is rejected. The
+owner lock belongs to the open file, and a swap would add a moment where
+neither file is clearly the history. `VACUUM` rewrites the same file.
+
+### Behavior
+
+- **New store.** Set the mode before creating the first table.
+- **Existing store.** Convert once while opening, after migrations and WAL
+  setup and before any reader, search index or Turn exists. Live conversion is
+  not allowed: `VACUUM` holds the store throughout and SQLite may renumber
+  rowids, which message search and usage paging hold while running.
+- **Space check.** `VACUUM` puts a copy in the system temporary folder and
+  another in the WAL. Require 1.2 times the used size (file minus free pages)
+  on each volume, or 2.4 times when they are the same one. Otherwise skip
+  and check again at the next launch.
+- **After conversion.** Run a truncating checkpoint. Otherwise the WAL stays as
+  large as the store until the app closes.
+- **After a deletion.** Once the deletion commits, start a background worker
+  if more than 1,024 pages (4 MB) are free. It takes the engine lock, frees 16
+  pages, releases the lock and waits 5 ms, until no page is free. It
+  finishes with a truncating checkpoint, since the file only shrinks then.
+- **At launch.** Start the same worker if free pages remain from last time.
+
+The worker must read `PRAGMA incremental_vacuum(N)` to its last row. In
+rusqlite 0.41.1 `execute_batch` frees one page whatever `N` is, and `execute`
+also returns an error. T3 Code's PR fixed the same mistake in its driver.
+
+### Interruption and failure
+
+| Event | Result |
+| --- | --- |
+| App killed during conversion | SQLite keeps the old store or finishes the new one. The next launch retries if needed |
+| Disk full or an error during conversion | Keep the store as it was, record a [local error](local-error-log.md), open history normally |
+| Quit or crash during the worker | Each step is its own transaction. The rest continues at the next launch |
+| A step fails | Stop until the next deletion or launch. This is not a failed write: no transition was lost, so saving continues |
+| A diagnostic reader stays open | The file shrinks after the reader ends. Until then the WAL grows, so stop at 16 MB of WAL and retry later |
+
+**Downgrade.** The mode is a standard SQLite file setting and the schema stays
+17. An older app opens the store and reads and writes it. It does not run the
+worker, so freed pages wait for reuse or the next upgrade. This follows from
+the file format and has not been tried with a published app.
+
+**Running Turn.** The conversion finishes before any Turn can start. The worker
+shares the engine lock with streaming, so a step is the longest added wait.
+Steps of 16 pages took 1.1 ms at the median and 2.4 ms at p95. The rare
+40 to 60 ms steps were probably automatic WAL checkpoints, which are not
+unique to this work.
+
+**First launch.** By extrapolation, converting 400 MB takes about 3.5 seconds
+on the test Mac and needs about 850 MB free. The engine opens during app
+setup, so this is a slower launch, once. After a crash it also delays cleanup
+of leftover provider processes by the same time.
+
+## Part 2: compress old output
+
+### Behavior
+
+- **What.** Only the `output` text of a completed command or tool Item, once
+  its Turn has been settled for 24 hours. Messages, reasoning, titles, paths and
+  diffs stay as they are.
+- **How.** Bodies are already saved in parts of at most 64 KiB. Compress each
+  part alone with fast zlib and store it as a BLOB in the same `content`
+  column, where plain parts are TEXT. The value's type tells them apart. Keep a
+  part plain if it is under 1 KiB or would shrink by less than 10%.
+- **Codec.** `flate2` with its Rust backend is already in the lockfile, behaves
+  the same on both platforms and checks an Adler-32 sum on read.
+- **When.** A background worker handles 16 parts per transaction with the same
+  pauses as Part 1. It compresses, decompresses and compares each part before
+  replacing it. New output is still saved plain, so commits do not change.
+- **Progress.** Schema 18 adds a `packed` flag to `paging_texts` and a partial
+  index over unpacked output. Rewriting a body clears its flag.
+
+### What stays the same
+
+- **Exact text and Copy.** Reads return the original bytes. Byte length,
+  preview, text id and revision describe the uncompressed text and do not change,
+  so open views, cursors and cached bodies remain valid.
+- **Paging.** `start_byte` still counts uncompressed bytes. A window touches at
+  most three parts, as today, and unpacks only those.
+- **Search.** Session search and find read message text, not output, so they
+  never meet a compressed part.
+- **Agent tools.** The SQL that reads `content` directly in `agent_calls.rs` and
+  `delegated_tasks.rs` selects message text only. This is why messages are
+  excluded.
+
+Three readers need one shared decoder: `read_text`, the canonical `text` reader
+and `text_matches`. It refuses output above 64 KiB, a wrong length, a failed
+checksum or invalid UTF-8 with today's storage error for that body. The rest of
+the Session stays readable.
+
+### Interruption and failure
+
+| Event | Result |
+| --- | --- |
+| App killed during the schema step | One transaction. The store stays at 17 or is complete at 18 |
+| App killed while compressing | Finished batches stay compressed, the rest plain. Both are valid indefinitely |
+| Disk full or a failed batch | Roll the batch back, stop until the next launch. Text is untouched |
+| A part does not compare equal | Leave it plain and record a local error |
+| Session deleted meanwhile | The worker rereads its rows under the lock and skips missing ones |
+
+**Downgrade.** This is the real cost. An app that knows only schema 17
+refuses the store with its "newer schema" error and changes nothing, so the
+user must return to the newer version. To soften this, ship in two releases.
+The first can read compressed parts and accepts schema 18, but still writes 17.
+The second starts compressing. Going back one release then works; going
+back further does not.
+
+**Backup.** Compression replaces the only copy of a body. The compare step
+guards against a codec error, but not a decoder bug in a later release. Do not
+make an automatic copy, which would need the disk space this work is meant to
+save. Release notes should say how to copy the closed store before upgrading.
+
+**Running Turn.** Reading, compressing and writing 16 parts took 2.4 ms at the
+median and 4.5 ms at p95, without the compare step. Compress outside the engine lock and hold it only to
+recheck and write. Reading the last two parts of a large output rose from 0.02 to 0.32 ms.
+
+## Invariants
+
+- No saved text, id, order, receipt or revision changes in either part.
+- Housekeeping never starts provider work, blocks a command for longer than one
+  step or marks storage as failed.
+- A store is always readable by the version that last wrote it, whatever moment
+  the process stopped.
+- Free disk space is checked before a conversion, never assumed.
+
+## macOS and Windows
+
+The design uses only SQLite and Rust code, with no platform branches. The numbers
+here come from one Mac. Windows differs in ways that need measuring:
+
+- `%TEMP%` can be on another drive, so the space check covers both.
+- Virus scanners and slower flushes can stretch the conversion and each step.
+- File truncation can fail while another process has the file open. That is
+  a retry, not an error shown to the user.
+
+## Measurements
+
+Synthetic stores only, 2026-12-25, M2 MacBook Air with 16 GB. SQLite 3.54.1 through
+rusqlite 0.41.1, WAL with FULL sync, 4 KiB pages. A scratch program wrote the
+Item and text tables of schema 17 with this repository's diffs, logs and
+search output. It did not run the engine. Each case ran once, so treat small
+differences as noise. Killing the process does not prove safety on power loss.
+
+| Case | Result |
+| --- | --- |
+| Convert 80 / 160 MB, nothing deleted | 0.72 / 1.36 s, 161 / 343 MB extra disk at peak |
+| Convert after deleting 8 of 20 Sessions, 80 MB | 0.39 s, 93 MB extra, file 80.0 to 46.5 MB |
+| Return 31 MB in steps of 4 / 16 / 64 / 256 pages | 5.9 / 3.8 / 2.1 / 1.3 s in total, step p95 0.9 / 2.4 / 7.0 / 64 ms |
+| Commits during steps of 16 | p50 1.0 ms, p95 2.2 ms (35 commits) |
+| Ordinary commits, mode off / incremental | p50 0.12 / 0.12 ms, p99 4.6 / 4.9 ms, file 0.1% larger |
+| Reader held open during the steps | File unchanged and WAL 25 MB, then shrinks once the reader ends |
+| Volume with 30 MB free, 80 MB store | Conversion fails with "disk is full", store intact. Incremental steps succeed |
+| Kill during conversion, 10 times | Integrity check passes and text is identical every time |
+| Compress 51.4 MB of output | 19.2 MB. File 80.1 to 49.7 MB after returning pages |
+| Kill during compression, 10 times | Mixed plain and compressed parts, text identical every time |
+| 64 KiB part | Compress 0.28 ms, decompress 0.20 ms at the median |
+
+The synthetic text compressed 2.7 times. Real bodies were measured at about 2.1
+times (237 to 114 MB), so the 100 MB estimate uses the real ratio.
+
+## Acceptance
+
+Tests use synthetic stores and must fail without the change.
+
+| Part | Required before release |
+| --- | --- |
+| 1 | Deleting Sessions shrinks the file on disk through the real engine, and a step frees the number of pages it asked for |
+| 1 | Conversion killed, out of space on either volume, and blocked by a reader: history opens unchanged each time |
+| 1 | Search, usage paging and find return the same results before and after conversion |
+| 1 | The last published app opens, reads and writes a converted store |
+| 2 | Every output reads back byte for byte through paging and Copy, including multi-byte text across a part edge |
+| 2 | Corrupt, truncated and oversized compressed parts fail only their own body |
+| 2 | An Item rewritten after compression, a deletion during a batch, and a fork of a compressed Session |
+| 2 | Upgrade from 17, a failed upgrade, and refusal by an older app without changing the file |
+| Both | A scripted Turn streams during the work. Added wait stays under 5 ms at p95 against the same run without it |
+| Both | The above on macOS arm64 and Windows x64, with conversion time for a 400 MB synthetic store on each |
+
+**Independent QA** is required for each part, because both rewrite the only
+copy of a user's history. The evaluator must not have written the change. They
+kill the assembled app at points of their choice, fill the disk, downgrade
+and compare exported text before and after. Follow the release rule for a
+[store migration](../workflows/release.md#verify-each-package). No live
+provider quota is needed.
+
+If converting 400 MB takes more than 10 seconds on either platform, stop and
+bring back a launch message design before release.
+
+## Open questions
+
+**Recommendation:** build Part 1 now. It fixes what users can see, keeps
+older versions working and is needed for Part 2 to shrink anything. Hold Part 2
+until Part 1 has shipped and the 147 MB outside text bodies is explained, since
+that may hold a larger or simpler saving.
+
+1. Should Part 1 be built, including one slower launch to convert an existing
+   history (about 3.5 seconds for 400 MB)? Recommended: yes.
+2. Should Part 2 follow later, accepting that versions more than one release
+   back can no longer open the history? Recommended: decide after Part 1 ships.

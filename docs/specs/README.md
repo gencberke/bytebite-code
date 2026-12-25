@@ -60,6 +60,7 @@ For example, Dashboard has decided layouts and Session fork defers Bring back.
 - [Durable history](durable-history.md)
 - [Paged history](paged-history.md)
 - [Paged history contract](paged-history-contract.md)
+- [History disk space](history-disk-space.md)
 - [Session search and find](session-search.md)
 - [Import external Sessions](external-sessions.md)
 - [Settings storage](settings-storage.md)
