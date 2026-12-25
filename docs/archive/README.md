@@ -13,6 +13,8 @@ a dated annotation or successor link, not silent rewriting of an observation.
 
 [Session delegation build notes](delegation-build-notes.md) preserve the source pins and delivery sequence.
 
+[Earlier visual references](design-pins-2026-12-13.md) preserve the original design revisions and comparisons.
+
 ## Plans retired on 2026-12-25
 
 Earlier issue links to `docs/plans/<name>.md` resolve here by the same

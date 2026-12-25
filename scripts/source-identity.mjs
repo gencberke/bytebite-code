@@ -44,6 +44,10 @@ export function changedPaths() {
   }
 }
 
+export function committedFile(base, path) {
+  return git('show', '--end-of-options', base + ':' + path)
+}
+
 /** Compare the current preview sources (including untracked files) with a commit. */
 export function pathsSince(base) {
   const revision = git('rev-parse', '--verify', '--end-of-options', base + '^{commit}').trim()

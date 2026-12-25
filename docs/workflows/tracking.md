@@ -57,28 +57,21 @@ the user can do when this is finished), **Done when** (observable results),
 - **Open:** what remains or is unverified, and any owner question
 ```
 
-Everything else is a comment: taking the issue, pausing, a handoff, a review,
-the evidence of a result. Comments are the history; do not copy them into the
-description. Sign each comment with the model, harness and conversation id
-(`$CLAUDE_CODE_SESSION_ID`, `$CODEX_THREAD_ID`), because every agent writes
-through the owner's account. Write "id unavailable" rather than inventing one.
-Older issues keep a `## Trail` list in the description; leave it and add no more.
+Use comments for handoffs and evidence. Sign with model, harness and
+conversation id (`$CLAUDE_CODE_SESSION_ID` or `$CODEX_THREAD_ID`) because
+agents share the owner's account. Write "id unavailable" if missing.
+Leave existing `## Trail` sections intact.
 
 ## Working an issue
 
 1. **Start.** Read the description, latest handoff and relevant links.
    Use older comments to resolve gaps. Move it to In Progress and comment that you took it.
-2. **Stop.** Whenever you stop without finishing, comment what is done, the
-   exact next step and whether uncommitted work is in the tree, and move the
-   issue to Todo. After a commit that changes what the owner can try, update
-   the status block. No update per tool call and no daily report.
-3. **Finish.** Commit under the [Git rules](../working-agreement.md#git). Replace
-   the status block: what the user can now do, what to try, what remains. Put
-   the evidence in a comment: the commit, the check result file, the pictures,
-   and the repo documents you updated
-   ([which one owns what](documentation.md#which-document-to-update)). For a specific outstanding owner decision, give the
-   question and assign In Review to the owner. Otherwise close on evidence
-   once acceptance is met. Missing engineering proof stays with the agent.
+2. **Stop.** Record progress, dirty files and the exact next action. Return
+   paused work to Todo. Refresh **Now** when what the owner can try changes.
+3. **Finish.** [Commit](../working-agreement.md#git) and replace **Now**.
+   Comment with commit, checks, relevant pictures and [updated docs](documentation.md#which-document-to-update).
+   Assign In Review only for a specific owner decision. Close completed work
+   on evidence. Missing proof stays with the agent.
 4. **Leftovers.** Required acceptance stays on the issue until met. Anything
    beyond it follows [where work belongs](#where-work-belongs).
 

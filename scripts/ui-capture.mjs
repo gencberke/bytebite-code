@@ -44,7 +44,7 @@ const base = option('base')
 if (process.argv.includes('--base') && (!affected || !base || base.startsWith('--')))
   throw new Error('Use --affected --base <commit>.')
 if (process.argv.includes('--only') && (!only || only.startsWith('--'))) throw new Error('Use --only <path>.')
-const impact = affected ? fixtureImpact(base ? pathsSince(base) : changedPaths().paths) : null
+const impact = affected ? fixtureImpact(base ? pathsSince(base) : changedPaths().paths, base) : null
 if (impact?.removed.length) console.warn('Removed previews (check callers): ' + impact.removed.join(', '))
 const fixtureIds = (affected ? (impact?.ids ?? []) : galleryIds()).filter(
   (id) => !only || `fixtures/${id}`.includes(only)

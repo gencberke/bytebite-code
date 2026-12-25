@@ -38,11 +38,14 @@ alongside the approved target. Match framing. Name any provisional states
 or missing captures. Share comparable pictures in the issue result, PR or
 session as appropriate. Use synthetic data and remove private identifiers.
 
-For a newly approved visual reference, save a sanitized image in
-`docs/images/` and link it from the [checkpoint](../design/ui-implementation-checkpoint.md)
-with the revision, state, viewport, theme and fixture export if applicable.
-Keep transient captures out of Git. An ignored local folder alone cannot
-serve as a durable reference.
+Pin each approved state in the [checkpoint](../design/ui-implementation-checkpoint.md)
+with its revision, viewport, theme and reproducible fixture export when available.
+For a new visual direction or a state that cannot be reproduced, keep a compact,
+sanitized representative image in `docs/images/`. Add variants only for material
+differences. Keep comparison batches and high-resolution captures in the
+review record. An ignored local folder alone cannot serve as a durable reference.
+If an older reference is unavailable, recover the pinned revision or record
+the gap. Never present a new capture as historical approval.
 
 ## Independent design reviewer protocol
 

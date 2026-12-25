@@ -2,6 +2,7 @@
 import { existsSync, globSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { posix } from 'node:path'
+import { committedFile } from './source-identity.mjs'
 
 const desktop = createRequire(new URL('../apps/desktop/package.json', import.meta.url))
 const root = 'apps/desktop/src/'
@@ -31,14 +32,15 @@ function imports(path, source) {
 
 // Work back from changed modules to every importing preview. A shared demo,
 // barrel export or import cycle must not hide a second consumer.
-export function fixtureImpact(changed) {
+export function fixtureImpact(changed, base = 'HEAD') {
+  const shared = changed.some((path) => sharedInput(path, base))
   if (
+    !shared &&
     !changed.some(
       (file) =>
         file.startsWith('apps/desktop/src-tauri/icons/') ||
         file.startsWith(root) ||
-        file === 'apps/desktop/package.json' ||
-        file === 'apps/desktop/fixtures.html'
+        file === 'apps/desktop/package.json'
     )
   )
     return null
@@ -67,8 +69,32 @@ export function fixtureImpact(changed) {
   }
   const affected = new Set(changed)
   for (const path of affected) for (const consumer of consumers.get(path) ?? []) affected.add(consumer)
-  const shared =
-    affected.has(root + 'fixtures/main.tsx') ||
-    changed.some((file) => file.endsWith('.css') || file === 'apps/desktop/fixtures.html')
-  return { ids: previews.filter((file) => shared || affected.has(file)).map(id), removed }
+  const entireGallery = shared || affected.has(root + 'fixtures/main.tsx')
+  return { ids: previews.filter((file) => entireGallery || affected.has(file)).map(id), removed }
+}
+
+// A version-only bump reaches consumers of the manifest directly. A dependency
+// or build configuration change can affect components with no local import path.
+function sharedInput(path, base) {
+  if (path === 'apps/desktop/package.json' || path === 'package.json') {
+    try {
+      const before = JSON.parse(committedFile(base, path))
+      const after = JSON.parse(readFileSync(path, 'utf8'))
+      if (path === 'apps/desktop/package.json') {
+        delete before.version
+        delete after.version
+      }
+      delete before.scripts
+      delete after.scripts
+      return JSON.stringify(before) !== JSON.stringify(after)
+    } catch {
+      return true
+    }
+  }
+  return (
+    ['pnpm-lock.yaml', 'pnpm-workspace.yaml', 'apps/desktop/fixtures.html', 'apps/desktop/vite.config.ts'].includes(
+      path
+    ) ||
+    (path.startsWith(root) && path.endsWith('.css'))
+  )
 }

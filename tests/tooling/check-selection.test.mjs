@@ -71,3 +71,15 @@ test('the commit plan ignores unrelated work and broad checks still require expl
   assert.doesNotMatch(all, /test:native/)
   assert.match(plan(), /test:native/)
 })
+
+test('entry paths and changes to revision comparison select their checks', () => {
+  for (const file of [
+    '.claude/agents/design-reviewer.md',
+    '.github/pull_request_template.md',
+    '.github/ISSUE_TEMPLATE/feature.yml'
+  ]) {
+    assert.deepEqual(selectSteps(['documentation', ...suites], [file]).run, ['documentation'])
+  }
+  const steps = fileChecks(['scripts/source-identity.mjs'], true)
+  assert.ok(steps.some(([, , args]) => args.includes('tests/tooling/fixture-impact.test.mjs')))
+})

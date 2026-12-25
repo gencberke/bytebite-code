@@ -16,17 +16,21 @@ tree, including untracked files, with that revision.
 
 The [selector](../../scripts/fixture-impact.mjs) follows local runtime imports,
 re-exports and literal lazy imports from the current gallery. It lists removed
-fixtures separately and treats shared styles as affecting the whole gallery.
+fixtures separately. Shared styles, Vite configuration, package dependency
+changes and workspace lock changes affect the whole gallery. A desktop version
+bump alone reaches the direct manifest consumers.
 Check the callers of a removed or renamed state. Computed paths, content
 changes in real data, screen mapping and native layout can escape this list.
-No match establishes visual parity. Use the [real app comparison](ui-parity.md)
+Always verify visual parity separately. Use the [real app comparison](ui-parity.md)
 even when the gallery has no matching state.
 
 For pictures, start the [Vite server](../README.md#development-commands),
 then run `node scripts/ui-capture.mjs --affected --out artifacts/ui-capture/after`.
 Use the same `--base` if comparing revisions and `--only <path>` to narrow a
 shared change. Preview the selection with `--list`. An empty capture fails.
-Use separate output folders for each revision. Keep approved targets pinned.
+Chrome defaults to the macOS application path. On Windows pass
+`--chrome "C:\Program Files\Google\Chrome\Application\chrome.exe"` or the
+installed executable's path. Use separate output folders for each revision. Keep approved targets pinned.
 
 ## Interactive previews
 
@@ -71,8 +75,8 @@ inputs](https://reactcosmos.org/docs/fixtures/fixture-inputs) documentation.
 `pnpm --dir apps/desktop check:cosmos` typechecks Cosmos separately and runs the
 selected SDK checks. `pnpm --dir apps/desktop test:ui-patterns` runs only the
 SDK tests. The desktop component suite also runs those tests as part of
-`pnpm check` and `pnpm check --quick --all`. Cosmos typechecking is a separate
-command. The SDK tests exercise the actual ApplicationSettings switch and its
+`pnpm check` and `pnpm check --quick --all`. The desktop typecheck already includes Cosmos.
+Quick checks select it for edits to Cosmos previews or their Vite config. The SDK tests exercise the actual ApplicationSettings switch and its
 local callback using a simulated DOM, and the dialog Close tooltip's focus
 rule. Add a specific pattern check only when
 the component and test state fit.

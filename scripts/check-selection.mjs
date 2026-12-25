@@ -5,7 +5,8 @@ import { posix } from 'node:path'
 import { formatPaths } from './format-paths.mjs'
 
 const applies = {
-  documentation: /^(docs\/|[^/]+\.md$|scripts\/documentation-check\.mjs$)/,
+  documentation:
+    /^(docs\/|\.claude\/.*\.md$|\.github\/(ISSUE_TEMPLATE\/|pull_request_template\.md$)|[^/]+\.md$|scripts\/documentation-check\.mjs$)/,
   'rust-boundaries': /(^|\/)Cargo\.toml$|^scripts\/rust-boundaries\.mjs$/,
   'rust-format': /\.rs$|(^|\/)\.?rustfmt\.toml$/,
   'ui-typecheck':
@@ -30,7 +31,7 @@ const toolingTests = new Map([
   ['.claude/settings.json', ['agent-guard']],
   ['scripts/check.mjs', ['check-selection', 'check-outcome', 'fixture-impact']],
   ['scripts/ui-capture.mjs', ['fixture-impact']],
-  ['scripts/source-identity.mjs', ['check-selection']],
+  ['scripts/source-identity.mjs', ['check-selection', 'fixture-impact']],
   ['scripts/toolchain.mjs', ['check-outcome']],
   ['scripts/engine-integration.mjs', ['engine-test-selection']],
   ['scripts/process-staging.mjs', ['native-arguments']],

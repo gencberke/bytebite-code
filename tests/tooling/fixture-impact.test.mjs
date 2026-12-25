@@ -26,6 +26,7 @@ function gallery(t) {
   edit('a.fixture.tsx', "import { Row } from '@/group'; export const state = <Row />")
   edit('b.fixture.tsx', "export const state = () => import('./row')")
   edit('unrelated.fixture.tsx', "import type { Row } from './row'; export const other = 2")
+  edit('../package.json', JSON.stringify({ version: '1.0.0', dependencies: { react: '19' } }))
   git('add', '.')
   git(
     '-c',
@@ -69,4 +70,16 @@ test('a capture with no matches stops before looking for Chrome', (t) => {
   const result = spawnSync(process.execPath, [capture, '--affected', '--chrome', 'absent'], { cwd, encoding: 'utf8' })
   assert.notEqual(result.status, 0)
   assert.match(result.stderr, /No matching previews/)
+})
+
+test('desktop dependencies and the workspace lock cover the gallery while version bumps stay narrow', (t) => {
+  const { edit, list } = gallery(t)
+  const all = 'a\nb\nunrelated'
+  edit('../package.json', JSON.stringify({ version: '1.0.1', dependencies: { react: '19' } }))
+  assert.match(list(), /No matching previews/)
+  edit('../package.json', JSON.stringify({ version: '1.0.1', dependencies: { react: '20' } }))
+  assert.equal(list().replaceAll('\r', ''), all)
+  edit('../package.json', JSON.stringify({ version: '1.0.0', dependencies: { react: '19' } }))
+  edit('../../../pnpm-lock.yaml', 'changed')
+  assert.equal(list().replaceAll('\r', ''), all)
 })

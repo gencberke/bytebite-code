@@ -18,7 +18,7 @@ file, not every document in a category.
 | --- | --- |
 | What needs attention today? | [Reading the board](workflows/tracking.md#reading-the-board) |
 | Who evaluates the complete experience? | [Roles](working-agreement.md#roles-and-delegation) → [whole-app audit](workflows/ui-review.md#whole-app-audit) → [subscription usage](testing.md#subscription-usage) |
-| What shipped and what is in scope now? | [Installed baseline](status.md) → [stabilization before M3](roadmap.md#stabilization-before-m3) |
+| What shipped and what is in scope now? | [Published builds](https://github.com/gencberke/bytebite-code/releases) → [current capabilities](status.md) → [scope](roadmap.md#later-milestone-work-in-linear) |
 | Which development session owns a change? | [Lead and workers](working-agreement.md#the-lead-session) → [handoff](working-agreement.md#feature-ownership-and-handoffs) → [current issue](workflows/tracking.md#resuming-work) |
 | How does a message reach a provider or another Session? | [Communication paths](architecture.md#communication-paths) → [Session tools and delivery](specs/session-delegation.md) |
 | Where do I discuss an existing design or verify a fix? | [Design checkpoint](design/ui-implementation-checkpoint.md) → [comparison](workflows/ui-parity.md) → [owner acceptance](workflows/tracking.md#issues-with-visible-ui) |
@@ -78,7 +78,7 @@ Run from the repository root. Test selection and commands live in testing.
 | `pnpm check:ui` | Reject class names that break the mechanical rules of the [style guide](design/STYLEGUIDE.md#verifying-ui-work). |
 | `node scripts/ui-capture.mjs --out <folder>` | Needs a desktop Vite server already running at `--origin` (default `http://127.0.0.1:5179`, which no package script serves): start `pnpm --dir apps/desktop exec vite --host 127.0.0.1 --port 5179 --strictPort`, or point `--origin` at another running server. Capture every fixture state, light and dark, for before/after pictures of a UI change; `--palettes neutral,warm,cool` adds the color themes. |
 | `pnpm --dir apps/desktop cosmos` | Open opt-in interactive component previews; see [UI tooling](workflows/ui-tooling.md). |
-| `pnpm --dir apps/desktop check:cosmos` | Typecheck previews and run selected SDK pattern checks. Run separately from the aggregate for Cosmos typechecking. |
+| `pnpm --dir apps/desktop check:cosmos` | Focus on Cosmos types and selected SDK pattern checks. Both are included in aggregate checks. |
 | `pnpm --dir apps/desktop test:ui-patterns` | Run only the selected UI SDK pattern checks, also covered by the rendered-component suite. |
 | `pnpm contracts` / `pnpm contracts:check` | Generate Rust-derived UI types / reject stale output. |
 

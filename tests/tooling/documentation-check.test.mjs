@@ -10,13 +10,24 @@ const checker = fileURLToPath(new URL('../../scripts/documentation-check.mjs', i
 const spec = '# Example\n\nStatus: agreed\n\n## Purpose\n\nSave the draft.\n\n## Acceptance\n\nReopen the saved draft.'
 const entry = '- [Example](example.md)'
 
-function check(t, body, index = entry, readme = '[Contribute](CONTRIBUTING.md)') {
+function publicFiles(root, contents = {}) {
+  mkdirSync(path.join(root, '.github/ISSUE_TEMPLATE'), { recursive: true })
+  for (const name of [
+    'SECURITY.md',
+    '.github/pull_request_template.md',
+    ...['bug', 'feature', 'feedback'].map((name) => '.github/ISSUE_TEMPLATE/' + name + '.yml')
+  ])
+    writeFileSync(path.join(root, name), contents[name] ?? 'Example')
+}
+
+function check(t, body, index = entry, readme = '[Contribute](CONTRIBUTING.md)', publicContent) {
   const root = mkdtempSync(path.join(tmpdir(), 'bytebite-code-docs-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const write = (file, text) => writeFileSync(path.join(root, file), text)
   mkdirSync(path.join(root, 'docs/specs'), { recursive: true })
   mkdirSync(path.join(root, 'docs/archive'))
   write('AGENTS.md', '[Index](docs/specs/README.md) [Example](docs/specs/example.md) [Archive](docs/archive/README.md)')
+  publicFiles(root, publicContent)
   write('CLAUDE.md', '@AGENTS.md')
   write('README.md', readme)
   write('CONTRIBUTING.md', '[Specs](docs/specs)')
@@ -63,6 +74,7 @@ test('the entry instructions have a word budget', (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'bytebite-code-docs-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   mkdirSync(path.join(root, 'docs/archive'), { recursive: true })
+  publicFiles(root)
   writeFileSync(path.join(root, 'CLAUDE.md'), '@AGENTS.md')
   writeFileSync(path.join(root, 'README.md'), '# Example')
   writeFileSync(path.join(root, 'CONTRIBUTING.md'), '[Start](README.md)')
@@ -85,4 +97,16 @@ test('the public README can link to source folders and must ship both preview im
   assert.match(run.stderr, /missing target dark.png/)
   assert.match(run.stderr, /missing target light.png/)
   assert.doesNotMatch(run.stderr, /missing target docs/)
+})
+
+test('security guidance and GitHub templates check their own navigation', (t) => {
+  const run = check(t, spec, entry, undefined, {
+    'SECURITY.md': '[contact](missing.md)',
+    '.github/pull_request_template.md': '[guide](../README.md#missing)',
+    '.github/ISSUE_TEMPLATE/bug.yml':
+      'value: See [steps](https://github.com/gencberke/bytebite-code/blob/main/missing.md)'
+  })
+  assert.equal(run.status, 1)
+  for (const file of ['SECURITY.md', 'pull_request_template.md', 'bug.yml'])
+    assert.ok(run.stderr.includes(file), run.stderr)
 })

@@ -13,22 +13,21 @@ and background work. Provider-native subagents and delegated child Sessions can
 both appear in a parent chat. See the [communication map](architecture.md#communication-paths)
 and [domain specs](specs/README.md) for provider differences.
 
-- M1 installed acceptance closed on November 29 ([GEN-29](https://linear.app/gencberke/issue/GEN-29)).
-  The [M2 delivery record](archive/m2-delivery-2026-12-09.md) covers the signed
-  0.2.16 tag at `ca9de4cd`, schema 12 → 16 and the same-version reinstall at
-  `c4ff0122` with grouped subagents. Version alone cannot identify that build.
-- The [stabilization review](archive/m2-stabilization.md#implementation-review)
-  and [OpenCode plan](plans/opencode-adapter.md) distinguish shipped behavior,
-  scripted checks and live evidence. For the next milestone see
-  [M3](https://linear.app/gencberke/document/m3-visibility-and-polish-798983430b30).
+Use [What’s New](../apps/desktop/releases/0.3.1.md) for the Dashboard and
+split-pane release, [platform evidence](platforms.md) for tested revisions and
+[the board](workflows/tracking.md#reading-the-board) for pending decisions.
+For earlier releases see [M1](https://linear.app/gencberke/issue/GEN-29),
+[M2 delivery](archive/m2-delivery-2026-12-09.md) and
+[stabilization](archive/m2-stabilization.md#implementation-review).
+See [M3](https://linear.app/gencberke/document/m3-visibility-and-polish-798983430b30)
+for milestone scope.
 
 ## Before resuming
 
-The Windows port is integrated into main. See the [platform table](platforms.md)
-for checks tied to specific builds. Publication and download checks do not
-exercise the installed updater. Stable 0.2.26 opens schema 16, which migrates
-to 17 with WAL on 0.3.0. Beta 0.3.0-beta.1 already uses schema 17. Track both
-in-place upgrades, relaunch and retained history on
+For upgrades, compare the [installed build and store](workflows/release.md#verify-each-package)
+on each target. A verified download alone cannot establish history retention
+or successful relaunch. The earlier transition from schema 16 to 17 with WAL
+and the Beta path already on schema 17 are tracked in
 [GEN-338](https://linear.app/gencberke/issue/GEN-338).
 
 Use the [development app with its own store](README.md#development-commands)

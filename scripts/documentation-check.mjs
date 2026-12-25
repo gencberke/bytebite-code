@@ -36,7 +36,17 @@ function owned(file) {
 
 const docs = walk(path.join(root, 'docs')).filter(owned)
 const sources = [...docs, ...walk(path.join(root, '.claude')).filter(owned)]
-for (const name of ['AGENTS.md', 'CLAUDE.md', 'README.md', 'CONTRIBUTING.md']) {
+for (const name of [
+  'AGENTS.md',
+  'CLAUDE.md',
+  'README.md',
+  'CONTRIBUTING.md',
+  'SECURITY.md',
+  '.github/pull_request_template.md',
+  '.github/ISSUE_TEMPLATE/bug.yml',
+  '.github/ISSUE_TEMPLATE/feature.yml',
+  '.github/ISSUE_TEMPLATE/feedback.yml'
+]) {
   const file = path.join(root, name)
   if (existsSync(file)) sources.push(file)
   else issue(file, 1, 'required navigation file is missing')
@@ -149,9 +159,15 @@ for (const file of sources) {
     const definition = line.match(/^\s{0,3}\[[^\]]+\]:\s*(?:<([^>]+)>|(\S+))/)
     if (definition) links.push(definition)
     for (const link of links) {
+      // GitHub forms must link to public files using their repository URLs.
       const target = link[1] ?? link[2]
-      if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(target)) continue
-      const [rawPath, rawAnchor] = target.split('#', 2)
+      const publicRoot = 'https://github.com/gencberke/bytebite-code/blob/main/'
+      const local =
+        name.startsWith('.github/') && target.startsWith(publicRoot)
+          ? path.relative(path.dirname(file), root) + '/' + target.slice(publicRoot.length)
+          : target
+      if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(local)) continue
+      const [rawPath, rawAnchor] = local.split('#', 2)
       let pathname
       let anchor
       try {

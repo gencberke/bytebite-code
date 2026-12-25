@@ -43,7 +43,7 @@ before recommending a solution.
   when it matches the approved design. Passing parts, fixtures or old evidence
   do not close it. Say plainly which of these is true: fixed in source,
   verified in the app, visually matched, accepted by the owner.
-- Approved composites are the visual contract. Never edit a fixture to claim
+- Use the [approved reference](docs/workflows/ui-parity.md#review-screenshots) for each state. Never edit a fixture to claim
   parity, fake a capability or rewrite a spec to bless a bug. Screens map and
   compose; they add no markup, layout or copy. Use the tokens in
   `apps/desktop/src/styles/main.css` and the `components/ui/` primitives.

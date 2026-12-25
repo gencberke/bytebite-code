@@ -198,23 +198,16 @@ or its `tests/tooling/` equivalent. Pair engine `--test` with `--suite` to narro
 
 ## Evidence and completion
 
-Actual native-app acceptance is the primary proof of real product flows. The
-following boundary applies to the real app. Exercise the real
-Tauri app and webview through visible controls, IPC, engine and provider-process
-boundary; assert visible outcomes. Keep internal components and boundaries real.
-Only the external provider may be scripted for deterministic ordering and failure
-control. Do not mock `invoke`, replace the engine with a UI store, inject domain
-events, or substitute backend calls for the UI action. Read-only diagnostics may
-support, but not replace, visible assertions. Fixture inspection proves appearance,
-not integration; headless real-process tests can protect ordering and failures that
-UI actions cannot reliably schedule. Static checks do not prove runtime behavior.
+Exercise the real Tauri app through visible controls, WebView, IPC, engine
+and provider process. Assert the visible outcome. Only the external provider
+may be scripted for ordering and failure control. Never replace `invoke`, the
+engine or user actions with injected events, a UI store or backend calls.
+Diagnostics support visible assertions. Headless process tests can exercise
+races that the UI cannot schedule.
 
-The mock world, its browser entry and its native cases are retired (D-56,
-removed under GEN-173); their useful cases moved to the real source. Retain narrow test doubles and source ports
-where needed. Record historical mock behavior, real behavior, visual
-comparison and owner acceptance as separate evidence classes. Fixture inspection
-and historical mock comparisons do not establish protocol, persistence or process
-correctness; mock acceptance is not a gate for real integration.
+Keep fixture appearance, native behavior and owner acceptance distinct.
+The mock world retired under D-56. Its historical evidence cannot establish
+current integration, storage or provider behavior.
 
 Use narrow tests for a named protocol risk, difficult invariant or reproduced
 regression, and ensure a regression test fails without its fix. Avoid source-text
