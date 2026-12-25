@@ -11,6 +11,30 @@ Published assets and updater signatures do not establish an installed
 upgrade on either platform. Linux is not built or checked. For a new candidate
 use [per-target package and installation checks](workflows/release.md#verify-each-package).
 
+## macOS performance baseline, 2026-12-25
+
+[GEN-394](https://linear.app/gencberke/issue/GEN-394) compared 52 scenarios on
+an M2 Mac with 16 GB RAM, AC power, a 1280 × 850 window at 2× and Full Motion.
+Release measurement builds used scripted providers and 200 Sessions.
+The baseline was `0b01fbaf`, compared with `c99a9a2f` for 50 scenarios and
+`3836048f` for two search scenarios.
+
+- **Activity at 40% transparency.** During scrolling, average app CPU fell
+  from 110.8% to 37.5% and peak physical footprint from 593 to 399 MiB.
+- **Sidebar at 80% transparency.** Repeat three rounds of scrolling and six
+  hide/show pairs per round. Peak footprint during toggles rose from 725 to
+  905 to 1,113 MiB before the changes and held at 625, 623 and 627 MiB after.
+  After 30 seconds idle, the final five-second median fell from 799 to 401 MiB.
+- **Cold search.** The first matching title became clickable 10.4× sooner
+  (3,570 → 342 ms). Complete results still took about 3.6 seconds.
+- **New Session.** Resizing the ocean canvas required 20 dimension writes,
+  down from 448. Average CPU during resize fell from 52.7% to 49.4%.
+
+For future comparisons, check both successive peaks and recovery. Projects
+expansion showed a higher median peak across three runs (423 → 442 MiB).
+The local report and replay scripts are in `artifacts/perf-394/GEN-394.zip`
+alongside `GEN-394.html` and `comparison.csv`.
+
 ## Capability by platform
 
 On December 23 a macOS arm64 acceptance build of `14e36278` with the usage
