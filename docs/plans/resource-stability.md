@@ -79,6 +79,11 @@ control. Keep the reproducer and revert the intervention independently.
 
 ### Presentation and animation
 
+- Since `a59e9ff1`, Session action menus mount on demand. In one Activity
+  section with 200 Sessions, a keydown reached 201 document listeners
+  before and one after in JSDOM. The sidebar test checks that typing
+  outside Activity incurs the same number of pointer registrations at
+  one and 40 rows. Measure scrolling and physical footprint separately.
 - In the macOS WebKit resources case, the live Turn label changed 30 times
   during a minute hidden before `ff76639c` and zero times after. The two
   presentation intervals now pause while hidden and refresh together on
@@ -112,6 +117,12 @@ revision. Twenty Markdown previews (524,288 characters each) retained 20
 then 10 MiB inactive across two panes, both in the same workspace and in
 separate ones. Recent revisits stayed at 20 total source reads. Evicted
 previews require a fresh read and retain their reading position.
+
+Since `e0b03c4e`, only retained bodies spend the preview budget. With 20
+mixed text, Markdown and simulated image previews, hiding a 12 MiB
+accounted image left 15 smaller bodies within 10 MiB. Revisiting four
+recent files cost four extra source reads before and zero after. This
+probe excludes decoding and focus-triggered revalidation.
 
 Compare one pane, two panes reading the same workspace and two independent
 workspaces. Cycle through 20 Sessions with text, Markdown and image previews,
