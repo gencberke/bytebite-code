@@ -1,6 +1,11 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { PanelResizeHandle } from '@/components/app-shell/panel-resize-handle'
-import { useUnderWindowControls, WindowControlsArea, WindowControlsRoom } from '@/components/app-shell/window-controls'
+import {
+  useUnderWindowControls,
+  WINDOW_CONTROLS_ROOM,
+  WindowControlsArea,
+  WindowControlsRoom
+} from '@/components/app-shell/window-controls'
 import { panelLimit, useElementWidth } from '@/components/app-shell/panel-sizing'
 import { ConversationCoveredContext } from '@/components/session-timeline/chat-page'
 import { IconButton } from '@/components/ui/icon-button'
@@ -27,33 +32,43 @@ export function SessionPanes({
   render: (key: string) => ReactNode
   onFocus: (key: string) => void
 }) {
-  const windowControls = useUnderWindowControls()
+  const frame = useRef<HTMLDivElement>(null)
+  const width = useElementWidth(frame)
+  const underWindowControls = useUnderWindowControls()
   const groups = paneRects(layout)
   const minWidth = Math.max(...groups.map((p) => (PANE_MIN.width * 100) / p.rect.width))
   const minHeight = Math.max(...groups.map((p) => (PANE_MIN.height * 100) / p.rect.height))
+  // Panes too narrow for the window's buttons start below them. Otherwise the row would scroll
+  // under the buttons, and a click on Close pane could close the window.
+  const corner = groups.find(({ rect }) => rect.top === 0 && rect.left + rect.width === 100)
+  const paneWidth = ((width ?? Infinity) * (corner?.rect.width ?? 100)) / 100
+  const below = underWindowControls && paneWidth < PANE_MIN.width + WINDOW_CONTROLS_ROOM
   return (
-    <div data-slot="session-panes" className="flex min-h-0 flex-1 overflow-auto">
-      <div data-slot="pane-layout" className="relative flex-1" style={{ minWidth, minHeight }}>
-        {groups.map(({ key, rect }) => (
-          <section
-            key={key}
-            data-session-pane={key}
-            data-pane-active={key === focused}
-            aria-label={`Session pane ${groups.findIndex((p) => p.key === key) + 1}`}
-            onFocusCapture={(e) => {
-              if (!(e.target as Element).closest('[data-tab-strip]')) onFocus(key)
-            }}
-            onPointerDownCapture={(e) => {
-              if (e.button === 0 && !(e.target as Element).closest('[data-tab-strip]')) onFocus(key)
-            }}
-            style={{ left: rect.left + '%', top: rect.top + '%', width: rect.width + '%', height: rect.height + '%' }}
-            className={cn('absolute flex min-w-0 flex-col', rect.left > 0 && 'border-l', rect.top > 0 && 'border-t')}
-          >
-            <WindowControlsArea covered={windowControls && rect.top === 0 && rect.left + rect.width === 100}>
-              {render(key)}
-            </WindowControlsArea>
-          </section>
-        ))}
+    <div ref={frame} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {below && <div data-tauri-drag-region className="h-bar shrink-0" />}
+      <div data-slot="session-panes" className="flex min-h-0 flex-1 overflow-auto">
+        <div data-slot="pane-layout" className="relative flex-1" style={{ minWidth, minHeight }}>
+          {groups.map(({ key, rect }) => (
+            <section
+              key={key}
+              data-session-pane={key}
+              data-pane-active={key === focused}
+              aria-label={`Session pane ${groups.findIndex((p) => p.key === key) + 1}`}
+              onFocusCapture={(e) => {
+                if (!(e.target as Element).closest('[data-tab-strip]')) onFocus(key)
+              }}
+              onPointerDownCapture={(e) => {
+                if (e.button === 0 && !(e.target as Element).closest('[data-tab-strip]')) onFocus(key)
+              }}
+              style={{ left: rect.left + '%', top: rect.top + '%', width: rect.width + '%', height: rect.height + '%' }}
+              className={cn('absolute flex min-w-0 flex-col', rect.left > 0 && 'border-l', rect.top > 0 && 'border-t')}
+            >
+              <WindowControlsArea covered={underWindowControls && !below && key === corner?.key}>
+                {render(key)}
+              </WindowControlsArea>
+            </section>
+          ))}
+        </div>
       </div>
     </div>
   )

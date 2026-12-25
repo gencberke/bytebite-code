@@ -66,6 +66,16 @@ export const split = defineFixture({
   )
 })
 
+/** Panes too narrow for the buttons start below them, here in the narrowest window. */
+export const splitNarrow = defineFixture({
+  width: 800,
+  render: () => (
+    <WindowsFrame>
+      <SessionScreen sidebar={sidebar} center={<SplitWorkspaceDemo />} />
+    </WindowsFrame>
+  )
+})
+
 /** The narrowest window (800 px) with the sidebar hidden, in the background. */
 export const narrowInactive = defineFixture({
   width: 800,

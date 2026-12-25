@@ -11,7 +11,7 @@ remains open.
 ## Design
 
 Target: `app-shell/window-controls` in the fixture gallery, in light and dark:
-`conversation`, `sidePanel`, `settings`, `split`, `narrowInactive` and `buttons`.
+`conversation`, `sidePanel`, `settings`, `split`, `splitNarrow`, `narrowInactive` and `buttons`.
 Do not change it to match the app. Bring a conflict back with pictures.
 
 - `WindowControls` draws Minimize, Maximize or Restore, and Close, 44 px wide and
@@ -20,6 +20,9 @@ Do not change it to match the app. Bring a conflict back with pictures.
 - `WindowControlsArea covered` tells the shell that the buttons are there. The one
   top row that reaches the right corner then makes room: the main frame, the side
   panel, the Settings tab, the top right pane of a split, or the Dashboard.
+- When the top right pane of a split has less than 448 px, its minimum and the
+  buttons, both panes start one row lower. Narrow panes scroll sideways, and their
+  Close would otherwise lie under the window's buttons.
 - macOS passes nothing and stays as it is.
 
 ## Host work
@@ -91,9 +94,11 @@ tab retest below covers `5a06edc4`.
   focus. Neither strip overflowed vertically. Dragging the thumb scrolled
   the tabs. Dragging empty space in the split still moved the window.
   Maximize, restore, minimize and close confirmation worked at both scales.
-- The shared layout still leaves 25 CSS px for the narrow right tab. Only
-  the icon fits at rest. Scrolling or moving focus reveals the other controls.
-  The existing quit message mentions Keep sessions running, unavailable on
+- At `5a06edc4` a narrow split left 25 CSS px for the right tab, and the window's
+  buttons covered the right pane's Close: at 800 px a click there closed the
+  window. The panes now start below the buttons. Checked in the fixtures on macOS
+  at 800, 893, 1100, 1170, 1180 and 1280 px, also scrolled to the end.
+- The existing quit message mentions Keep sessions running, unavailable on
   Windows.
 - Restored both displays to 100%, fixed taskbars and high contrast off.
 
@@ -109,6 +114,7 @@ color after WebView2 regained focus.
 
 **Not run**
 
+- The narrow split after that fix in the built Windows app, at both scales
 - macOS build and app, full native suite and full `pnpm check`
 - Screen reader, selecting a Snap flyout tile and the extra nested native
   preview check at 150%
@@ -126,7 +132,7 @@ decorations back on and leave `WindowControlsArea` out: the shell needs no other
   `c6ef4744`. Reviewed frame control, close, minimize, dialog and Snap paths,
   including the final focus and permission changes. The native dialog finding
   was fixed and rechecked.
-- **Open findings:** none
+- **Open findings:** none in the host work. The narrow split fix awaits a Windows retest
 
 ## Review
 
