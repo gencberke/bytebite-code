@@ -61,7 +61,7 @@ function GroupControlsFixture({ initiallyExpanded = true }: { initiallyExpanded?
 export const projectGroupControls = defineFixture({ render: () => <GroupControlsFixture /> })
 export const projectGroupFolded = defineFixture({ render: () => <GroupControlsFixture initiallyExpanded={false} /> })
 
-/** Recents folds from its heading like a Project (GitHub #5, pending owner review). */
+/** Recents folds from its heading like a Project (GitHub #5, owner 2026-12-25). */
 function RecentsFixture({ initiallyExpanded = true }: { initiallyExpanded?: boolean }) {
   const [expanded, setExpanded] = useState(initiallyExpanded)
   return (

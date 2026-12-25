@@ -1249,8 +1249,8 @@ contrast, and one translucent-sidebar switch.
    face (SF Pro) replaces Geist as the default; Geist stays a choice. The
    interface size is 14px, so sidebar rows and the conversation share one size;
    prose runs at line height 1.5. Dark-mode reading text sits close to white.
-   Appearance offers the face, an interface size (13–16px; 10–16px proposed
-   2026-12-25, pending owner review) and a code size
+   Appearance offers the face, an interface size (10–16px; amended from 13–16px,
+   owner 2026-12-25) and a code size
    (12–14px); every text size derives from them. This replaces D-53's fixed
    four sizes with a base-relative scale.
 2. **Composer** ([GEN-198](https://linear.app/gencberke/issue/GEN-198)). The
@@ -1479,8 +1479,8 @@ ablation measurements on Apple M2 (`artifacts/measure-matrix/2026-11-25T13-07-58
    (`--translucent-sidebar`, `--translucent-conversation`, `--translucent-composer`),
    keeping the conversation panel more opaque than the chrome for contrast and
    keeping the native window backing intact when stepping between levels.
-   *Proposed amendment, 2026-12-25, pending owner review: offer `20%` (`low`)
-   again, and add `30%` (`mediumLow`).* The first one went in the same change that corrected the conversation's
+   *Amended, owner 2026-12-25: offer `20%` (`low`) again, and add `30%`
+   (`mediumLow`).* The first one went in the same change that corrected the conversation's
    layer (`857020dd`). Until then the conversation let about 2% of the desktop
    through at 20%; it now lets 12% through. A saved `low` keeps its meaning.
    30% sits between that and 40% for a busy desktop, and lets 18% through.

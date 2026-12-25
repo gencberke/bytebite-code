@@ -95,7 +95,7 @@ export async function appearanceSettings(app) {
   assert.equal(
     await backingHistory(),
     translucentHistory + 'true\n',
-    'stepping between 40/60/80% and changing motion keeps the live translucent window backing'
+    'stepping between 20/40/60/80% and changing motion keeps the live translucent window backing'
   )
   await closeSettings()
 
