@@ -28,7 +28,10 @@ const PACE: Record<SceneMovement, number> = { still: 0, slow: 0.5, normal: 1, li
 const INK: Record<SceneStrength, number> = { subtle: 0.55, standard: 1, bold: 1.5 }
 
 /** What is left of the ink where text runs over the whole scene. */
-const FAINT = 0.4
+const FAINT = 0.55
+
+/** What is left of that behind the text column itself; it returns gradually to either side. */
+const HUSH = 0.35
 
 type SceneBackdropProps = {
   /** One of the app's scenes, or one read from the user's file. */
@@ -38,7 +41,7 @@ type SceneBackdropProps = {
   /** How fast it moves while it does; a still one never does. */
   movement?: SceneMovement
   strength?: SceneStrength
-  /** For a scene with text all over it, rather than beside it. */
+  /** For a scene with text over it: fainter, and `quiet` hushes it there instead of clearing it. */
   faint?: boolean
   /**
    * Frames a second while moving. Characters change in steps, so a low rate reads as intended; 8
@@ -102,6 +105,7 @@ type SceneSettings = {
   moving: boolean
   pace: number
   ink: number
+  hush: number
   framesPerSecond: number
   always: boolean
   quiet: RefObject<HTMLElement | null> | undefined
@@ -194,7 +198,8 @@ function startScene(
       x: (around.left + around.width / 2 - box.left) / box.width,
       y: (around.top + around.height / 2 - box.top) / box.height,
       width: (around.width / 2 + QUIET_MARGIN) * scale,
-      height: (around.height / 2 + QUIET_MARGIN) * scale
+      height: (around.height / 2 + QUIET_MARGIN) * scale,
+      hush: settings.hush
     }
     const key = calm ? `${calm.x.toFixed(4)} ${calm.y.toFixed(4)} ${calm.width} ${calm.height}` : 'none'
     if (key === calmed) return false
@@ -458,7 +463,8 @@ function SceneCanvas({
   const moving = wanted && movement !== 'still'
   const pace = PACE[movement]
   const ink = INK[strength] * (faint ? FAINT : 1)
-  const settings: SceneSettings = { moving, pace, ink, framesPerSecond, always, quiet, start }
+  const hush = faint ? HUSH : 0
+  const settings: SceneSettings = { moving, pace, ink, hush, framesPerSecond, always, quiet, start }
   const settingsRef = useRef(settings)
   settingsRef.current = settings
   const stageRef = useRef<SceneStage>(undefined)

@@ -111,6 +111,7 @@ Pieces are painted in order. All outlines of a file together may have ${MOST.out
 - "wiggle": 0 to 0.3, how far the tail swings
 - "flap": 0 to 0.8, how far wings fold at each beat
 - "beat": 0 to 3 tail or wing beats a second
+- "soft": true to draw it by its shading alone, without an outline, for clouds, planets and smoke
 - "course": where it goes, with "period" (10 to 600 seconds for one round) and "offset" (0 to 1, where in the round it starts), and one "kind":
   - "loop": "center": [x, y], "radius": [x, y], optional "reverse": true
   - "pass": crosses the scene at height "y", with optional "direction": 1 or -1, "drift": 0 to 0.2, "slope": -45 to 45 degrees, "spin": degrees each crossing
@@ -124,6 +125,7 @@ x and y are shares of the scene: 0, 0 is the top left and 1, 1 the bottom right.
 - Use one main figure (length 0.3 to 0.4, ink 1), two or three middle ones (0.15 to 0.3, ink 0.5 to 0.8) and a few small, faint ones.
 - A character is about 0.01 of the scene's height, so details smaller than 0.03 of a figure disappear. Prefer bold, simple silhouettes that can be recognized by their outline.
 - Give every large shape tones: a light base, then dark stripes, patches, eyes or seams. Without them it reads as a gray blob.
+- Draw from nature or real machines, with true proportions. Avoid cartoon faces, mascots and thick limbs.
 - Move slowly. Loops of 60 to 100 seconds feel calm.
 
 ## Example

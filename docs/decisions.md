@@ -2142,6 +2142,9 @@ offers more scenes in the same drawing style, and later lets users add their own
    wrong in one. A new kind of field is app code.
 3. **Tones.** A shape may shade parts of itself, such as stripes, a visor or
    a planet's bands, because shading by depth alone made new figures read as blobs.
+   A soft figure has no outline. The owner found the first drawings childish
+   (2026-12-26), so the scenes show nature and real machines in true
+   proportions: no mascots, faces or toys.
 4. **Scenes of the user's own.** Appearance copies a prompt that carries the
    whole format and an example, for any coding agent. The agent writes a JSON
    file into `scenes/` in the application's data folder. The app reads the
@@ -2155,10 +2158,11 @@ offers more scenes in the same drawing style, and later lets users add their own
    Normal, Lively), which changes the pace and not the 8 frames a second; and
    Scene strength (Subtle, Standard, Bold). Reduced motion still wins.
 6. **In sessions, off by default (owner, 2026-12-26).** Show in sessions draws
-   the scene behind the conversation at 40% of its ink, since text runs over
-   all of it. It moves in the pane in use alone, rests while something covers
-   it, and carries on when another Session is selected. This extends D-68's one
-   decorative motion to conversations for readers who ask for it.
+   the scene behind the conversation at 55% of its ink, and at about a fifth
+   behind the text column, returning gradually to its sides. It moves in the
+   pane in use alone, rests while something covers it, and carries on when
+   another Session is selected. This extends D-68's one decorative motion to
+   conversations for readers who ask for it.
 
 Why data rather than plug-in code: a drawing needs no code, and code from a
 friend's agent inside the app would.

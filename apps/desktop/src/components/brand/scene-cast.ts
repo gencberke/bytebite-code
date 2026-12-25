@@ -19,7 +19,7 @@ const RADIANS = Math.PI / 180
 /**
  * Writes where every figure is `time` seconds into the scene, for a scene `aspect` times as wide
  * as tall, into `out`: x, y, the heading's cosine and sine; length, shape, ink and bend; the tail's
- * swing, where in its beat it is, in radians, and how wide its wings are open. Nothing is
+ * swing, where in its beat it is, in radians, how wide its wings are open and whether it is soft. Nothing is
  * allocated, so a moving scene makes no garbage.
  */
 export function placeFigures(cast: SceneFigure[], time: number, aspect: number, out: Float32Array): Float32Array {
@@ -73,6 +73,7 @@ export function placeFigures(cast: SceneFigure[], time: number, aspect: number, 
     out[at + 8] = figure.wiggle
     out[at + 9] = beat
     out[at + 10] = 1 - figure.flap * (0.5 + 0.5 * Math.sin(beat))
+    out[at + 11] = figure.soft ? 1 : 0
   }
   return out
 }

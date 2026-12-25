@@ -38,6 +38,8 @@ export type SceneFigure = {
   flap: number
   /** Tail or wing beats a second. */
   beat: number
+  /** Drawn by its shading alone, without an outline, as a cloud or a lit sphere is. */
+  soft: boolean
   /** Seconds for one round of the course, and where in it the figure starts, in rounds. */
   period: number
   offset: number
@@ -233,6 +235,7 @@ export function readScene(raw: unknown): Scene {
         wiggle: number(figure.wiggle, `${at}.wiggle`, 0, 0.3, 0),
         flap: number(figure.flap, `${at}.flap`, 0, 0.8, 0),
         beat: number(figure.beat, `${at}.beat`, 0, 3, 0),
+        soft: figure.soft === true,
         period: number(course.period, `${at}.course.period`, 10, 600),
         offset: number(course.offset, `${at}.course.offset`, 0, 1, 0),
         course: readCourse(course, `${at}.course`)
