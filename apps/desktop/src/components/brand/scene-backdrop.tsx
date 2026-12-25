@@ -27,12 +27,6 @@ const PACE: Record<SceneMovement, number> = { still: 0, slow: 0.5, normal: 1, li
 /** The share of the standard ink the scene is drawn with. */
 const INK: Record<SceneStrength, number> = { subtle: 0.55, standard: 1, bold: 1.5 }
 
-/** What is left of the ink where text runs over the whole scene. */
-const FAINT = 0.55
-
-/** What is left of that behind the text column itself; it returns gradually to either side. */
-const HUSH = 0.35
-
 type SceneBackdropProps = {
   /** One of the app's scenes, or one read from the user's file. */
   scene?: SceneId | Scene
@@ -41,8 +35,6 @@ type SceneBackdropProps = {
   /** How fast it moves while it does; a still one never does. */
   movement?: SceneMovement
   strength?: SceneStrength
-  /** For a scene with text over it: fainter, and `quiet` hushes it there instead of clearing it. */
-  faint?: boolean
   /**
    * Frames a second while moving. Characters change in steps, so a low rate reads as intended; 8
    * is the owner's choice from the release measurement (GEN-271, step 3).
@@ -105,7 +97,6 @@ type SceneSettings = {
   moving: boolean
   pace: number
   ink: number
-  hush: number
   framesPerSecond: number
   always: boolean
   quiet: RefObject<HTMLElement | null> | undefined
@@ -168,6 +159,8 @@ function startScene(
   let request = 0
   let onScreen = true
   let showingLost = false
+  // Whether the quiet zone leaves no room for the scene, as in a narrow conversation.
+  let crowded = false
   // What the last draw used, so a repeated resize, quiet box or theme mutation draws nothing.
   let fitted = ''
   let calmed = ''
@@ -194,12 +187,21 @@ function startScene(
     const box = view.getBoundingClientRect()
     const around = element?.getBoundingClientRect()
     if (box.width < 1 || box.height < 1) return false
+    const filled =
+      around !== undefined &&
+      around.left - QUIET_MARGIN <= box.left &&
+      around.right + QUIET_MARGIN >= box.right &&
+      around.top - QUIET_MARGIN <= box.top &&
+      around.bottom + QUIET_MARGIN >= box.bottom
+    if (filled !== crowded) {
+      crowded = filled
+      sync()
+    }
     const calm = around && {
       x: (around.left + around.width / 2 - box.left) / box.width,
       y: (around.top + around.height / 2 - box.top) / box.height,
       width: (around.width / 2 + QUIET_MARGIN) * scale,
-      height: (around.height / 2 + QUIET_MARGIN) * scale,
-      hush: settings.hush
+      height: (around.height / 2 + QUIET_MARGIN) * scale
     }
     const key = calm ? `${calm.x.toFixed(4)} ${calm.y.toFixed(4)} ${calm.width} ${calm.height}` : 'none'
     if (key === calmed) return false
@@ -286,6 +288,7 @@ function startScene(
   const shouldMove = () =>
     renderer !== undefined &&
     settings.moving &&
+    !crowded &&
     !document.hidden &&
     onScreen &&
     (settings.always || (!motionReduced() && document.hasFocus()))
@@ -440,7 +443,6 @@ function SceneCanvas({
   moving: wanted = false,
   movement = 'normal',
   strength = 'standard',
-  faint = false,
   framesPerSecond = 8,
   always = false,
   quiet,
@@ -462,9 +464,8 @@ function SceneCanvas({
   )
   const moving = wanted && movement !== 'still'
   const pace = PACE[movement]
-  const ink = INK[strength] * (faint ? FAINT : 1)
-  const hush = faint ? HUSH : 0
-  const settings: SceneSettings = { moving, pace, ink, hush, framesPerSecond, always, quiet, start }
+  const ink = INK[strength]
+  const settings: SceneSettings = { moving, pace, ink, framesPerSecond, always, quiet, start }
   const settingsRef = useRef(settings)
   settingsRef.current = settings
   const stageRef = useRef<SceneStage>(undefined)

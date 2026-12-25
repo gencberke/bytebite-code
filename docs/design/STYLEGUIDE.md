@@ -14,7 +14,7 @@ The system exists so that the next screen already looks like the rest without an
 2. **Tone before line.** Layers separate by a step of tone (chrome, panel, raised, inset), so the eye reads depth without counting boxes. A line appears only where tone cannot do the job ([Surfaces](#surfaces)).
 3. **Few values, used everywhere.** Four type sizes and two weights; three radii (plus `full` for pills and `xs` for small marks); spacing on the 4px grid; five control heights, with the palette's search field the one exception. Hierarchy comes from the text color steps and position, not from new sizes. A value the system lacks becomes a token, never a one-off.
 4. **The role decides the value.** A control's height, a surface's radius and a row's padding follow from what it is (a toolbar control, a surface, a list row), so neighbours line up on their own.
-5. **Truthful and calm.** Feedback matches real state and real duration; motion is short, has a purpose and honors reduced motion; nothing moves for decoration except New session's scene, which a reader may also turn on behind conversations (D-68, D-98).
+5. **Truthful and calm.** Feedback matches real state and real duration; motion is short, has a purpose and honors reduced motion; nothing moves for decoration except New session's scene, which a reader may also turn on beside conversations (D-68, D-98).
 6. **Checked, not remembered.** `pnpm check:ui` enforces the mechanical part, a reference shows affected states in light and dark, and the [parity workflow](../workflows/ui-parity.md) compares the real app with it.
 
 ## Identity

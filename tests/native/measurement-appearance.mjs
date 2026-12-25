@@ -13,7 +13,9 @@
  * `BYTEBITE_CODE_MEASURE_WINDOW_OPAQUE=true` makes it mark the window opaque while it keeps
  * its material, which separates the window's opacity flag from what it draws.
  * `BYTEBITE_CODE_MEASURE_MODE=light|dark` chooses the app's Theme through the same
- * Settings page, so a run can compare the window in both. `BYTEBITE_CODE_MEASURE_PAGE`
+ * Settings page, so a run can compare the window in both. `BYTEBITE_CODE_MEASURE_SCENE`
+ * (D-98) turns the scene off everywhere (`none`), or shows Orbit beside conversations
+ * too, moving (`sessions`) or at rest (`sessions-still`). `BYTEBITE_CODE_MEASURE_PAGE`
  * and `BYTEBITE_CODE_MEASURE_WINDOW_SIZE` change the page or the window's size and
  * place afterwards.
  */
@@ -25,6 +27,7 @@ import { until } from './codex-app.mjs'
 
 const LABELS = { off: 'Off', min: '10%', low: '20%', mediumLow: '30%', medium: '40%', high: '60%', max: '80%' }
 const MODES = { light: 'Light', dark: 'Dark' }
+const SCENES = ['none', 'sessions', 'sessions-still']
 const MOTIONS = { full: 'Full', reduced: 'Reduced', system: 'System' }
 
 /**
@@ -83,6 +86,9 @@ function requested() {
   const motion = process.env.BYTEBITE_CODE_MEASURE_MOTION
   if (motion !== undefined && !Object.hasOwn(MOTIONS, motion))
     throw new Error(`BYTEBITE_CODE_MEASURE_MOTION must be full, reduced or system, not '${motion}'`)
+  const scene = process.env.BYTEBITE_CODE_MEASURE_SCENE
+  if (scene !== undefined && !SCENES.includes(scene))
+    throw new Error(`BYTEBITE_CODE_MEASURE_SCENE must be one of ${SCENES.join(', ')}, not '${scene}'`)
   const page = process.env.BYTEBITE_CODE_MEASURE_PAGE
   if (page !== undefined && !Object.hasOwn(PAGE_PROBES, page))
     throw new Error(`BYTEBITE_CODE_MEASURE_PAGE must be one of ${Object.keys(PAGE_PROBES).join(', ')}, not '${page}'`)
@@ -93,6 +99,7 @@ function requested() {
     translucency: translucency ?? null,
     mode: mode ?? null,
     motion: motion ?? null,
+    scene: scene ?? null,
     windowSize: size ?? null,
     backdrop: process.env.BYTEBITE_CODE_MEASURE_BACKDROP ?? null,
     windowMaterial: process.env.BYTEBITE_CODE_MEASURE_WINDOW_MATERIAL ?? null,
@@ -206,13 +213,25 @@ export async function applyMeasuredAppearance(app, defaults = {}) {
       `${group} ${label} saved`
     )
   }
-  if (wanted.translucency || wanted.mode || wanted.motion) {
+  if (wanted.translucency || wanted.mode || wanted.motion || wanted.scene) {
     await browser.$('button[aria-label="Settings"]').click()
     await browser.$('[data-slot="settings-page"]').waitForDisplayed()
     await browser.$('aside[aria-label="Settings pages"]').$('button=Appearance').click()
     if (wanted.mode) await choose('Theme', MODES[wanted.mode])
     if (wanted.motion) await choose('Motion', MOTIONS[wanted.motion])
     if (wanted.translucency) await choose('Transparency', LABELS[wanted.translucency])
+    if (wanted.scene === 'none') await choose('New session scene', 'None')
+    else if (wanted.scene) {
+      await choose('New session scene', 'Orbit')
+      await choose('Scene movement', wanted.scene === 'sessions' ? 'Normal' : 'Still')
+      const shown = browser.$('button[aria-label="Show in sessions"]')
+      if ((await shown.getAttribute('aria-checked')) !== 'true') await shown.click()
+      await until(
+        async () =>
+          (await browser.$('[data-slot="settings-save-status"]').getAttribute('data-save-status')) === 'saved',
+        'Show in sessions saved'
+      )
+    }
     await browser.$('button[aria-label="Close settings"]').click()
     await browser.$('button[aria-label="Close settings"]').waitForExist({ reverse: true })
   }

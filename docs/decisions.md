@@ -2157,12 +2157,13 @@ offers more scenes in the same drawing style, and later lets users add their own
    leaves New session plain and starts no canvas; Scene movement (Still, Slow,
    Normal, Lively), which changes the pace and not the 8 frames a second; and
    Scene strength (Subtle, Standard, Bold). Reduced motion still wins.
-6. **In sessions, off by default (owner, 2026-12-26).** Show in sessions draws
-   the scene behind the conversation at 55% of its ink, and at about a fifth
-   behind the text column, returning gradually to its sides. It moves in the
-   pane in use alone, rests while something covers it, and carries on when
-   another Session is selected. This extends D-68's one decorative motion to
-   conversations for readers who ask for it.
+6. **In sessions, off by default (owner, 2026-12-26).** Show in sessions plays
+   the scene in the empty room beside a conversation at its usual strength. It
+   fades out toward the text column and nothing is drawn behind the text. It
+   moves in the pane in use alone, rests while something covers it or the pane
+   leaves it no room, and carries on when another Session is selected. This
+   extends D-68's one decorative motion to conversations for readers who ask
+   for it.
 
 Why data rather than plug-in code: a drawing needs no code, and code from a
 friend's agent inside the app would.

@@ -95,7 +95,7 @@ export type InterfaceFont = "system" | "geist";
 
 export type AppearancePreferences = { mode: AppearanceMode, colorTheme: ColorTheme, providerColors: boolean, contrast: Contrast, translucency: Translucency, motion: MotionPreference, newSessionScene: NewSessionScene, sceneMovement: SceneMovement, sceneStrength: SceneStrength,
 /**
- * Whether the scene also plays, fainter, behind an open Session's conversation.
+ * Whether the scene also plays, beside an open Session's conversation.
  */
 sceneInSessions: boolean, font: InterfaceFont,
 /**

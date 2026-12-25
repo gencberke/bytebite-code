@@ -13,7 +13,7 @@ import { turns } from './turn-navigator-samples'
 /** A conversation with the scene behind it, as Appearance → Show in sessions gives. */
 function Behind({ scene, strength }: { scene: SceneId; strength?: SceneStrength }) {
   return (
-    <div className="relative flex h-170 w-280 flex-col bg-chat-canvas">
+    <div className="relative flex h-170 w-full flex-col bg-chat-canvas">
       <SessionScene view={{ scene, strength }} moving={false}>
         <SessionView
           timeline={turns.map((turn, index) => (

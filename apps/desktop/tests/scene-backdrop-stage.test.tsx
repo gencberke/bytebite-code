@@ -52,6 +52,8 @@ async function withStage(t: TestContext, run: (stage: Stage) => Promise<void>) {
   let box = { width: 420, height: 300 }
   window.HTMLElement.prototype.getBoundingClientRect = function () {
     const { width, height } = box
+    // Text in front of the scene covers its middle, not all of it.
+    if (!this.querySelector('canvas')) return new window.DOMRect(width / 4, height / 4, width / 2, height / 2)
     return { left: 0, top: 0, width, height, right: width, bottom: height, x: 0, y: 0 } as DOMRect
   }
   const work: ResizeWork = { widths: 0, heights: 0, sheets: 0, uploads: 0, grids: 0 }
@@ -185,7 +187,7 @@ async function withStage(t: TestContext, run: (stage: Stage) => Promise<void>) {
   }
 }
 
-type Shown = Pick<ComponentProps<typeof SceneBackdropType>, 'moving' | 'movement' | 'strength' | 'faint' | 'onFrame'>
+type Shown = Pick<ComponentProps<typeof SceneBackdropType>, 'moving' | 'movement' | 'strength' | 'quiet' | 'onFrame'>
 
 async function mount(props: Shown = {}) {
   const React = await import('react')
@@ -396,5 +398,25 @@ test('New session without a scene is plain: no canvas and no stand-in', async (t
     assert.ok(container.querySelector('textarea'))
     assert.equal(container.querySelector('canvas, .new-session-glow, .h-40 > *'), null)
     await React.act(async () => root.unmount())
+  })
+})
+
+test('a scene whose text leaves it no room rests until there is some', async (t) => {
+  await withStage(t, async (stage) => {
+    document.hasFocus = () => true
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+    const column = document.createElement('div')
+    column.getBoundingClientRect = () => new stage.window.DOMRect(20, -600, 736, 1800)
+    const scene = await mount({ moving: true, quiet: { current: column } })
+    await stage.resize(776, 600)
+    const first = stage.draws()
+    await wait(400)
+    assert.equal(stage.draws(), first, 'a narrow conversation draws no frames nobody can see')
+
+    await stage.resize(1600, 600)
+    const widened = stage.draws()
+    await wait(400)
+    assert.ok(stage.draws() > widened, 'room beside the text sets it moving')
+    await scene.unmount()
   })
 })

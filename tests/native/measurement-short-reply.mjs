@@ -208,6 +208,7 @@ export async function shortReply({ service, binary, root, fixtures, index }, set
     } else {
       raw.frames = { recorded: false, startedAt: streamStartedAt, stoppedAt: Date.now(), longestFrameMs: null }
     }
+    raw.sceneCanvas = await browser.execute(() => !!document.querySelector('canvas[data-slot="scene-backdrop"]'))
     raw.motion = await browser.execute(() => document.documentElement.dataset.motion ?? null)
     raw.settled = await measureRendererPhase(app, sampleCounters, () => sleep(2500))
     // Exercise the actual Copy handler without modifying the user's system clipboard.

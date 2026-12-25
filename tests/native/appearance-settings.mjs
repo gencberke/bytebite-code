@@ -224,6 +224,19 @@ export async function appearanceSettings(app) {
   await session().waitForDisplayed()
   await scene().waitForDisplayed()
   await browser.saveScreenshot(join(app.output, 'app-scene-in-session.png'))
+  const { width, height } = await browser.getWindowSize()
+  await browser.setWindowSize(1700, 950)
+  await until(
+    () =>
+      browser.execute(() => {
+        const canvas = document.querySelector('canvas[data-slot="scene-backdrop"]')
+        const view = canvas.parentElement.getBoundingClientRect()
+        return view.width > 1300 && canvas.getBoundingClientRect().width >= view.width
+      }),
+    'the scene fills the widened conversation'
+  )
+  await browser.saveScreenshot(join(app.output, 'app-scene-in-wide-session.png'))
+  await browser.setWindowSize(width, height)
   await openAppearance()
   await chooseSetting(browser, 'New session scene', 'None')
   await saved()
@@ -252,6 +265,6 @@ export async function appearanceSettings(app) {
   await browser.url(origin)
   await browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
   app.result.assertions.push(
-    'Full is the default. System follows the webview media query, Full and Reduced override it on the one-shot working dot. The time and sidebar stay still, and Reduced persists across restart, as does the New session scene, each of which draws. A scene file in the data folder is offered, drawn after a restart and replaced by the ocean once removed; a wrong one is explained. The scene plays behind an open Session only when chosen, and None leaves both plain. Transparency is one choice that reaches the shell behind Settings and Settings itself, and its controls match in light and dark.'
+    'Full is the default. System follows the webview media query, Full and Reduced override it on the one-shot working dot. The time and sidebar stay still, and Reduced persists across restart, as does the New session scene, each of which draws. A scene file in the data folder is offered, drawn after a restart and replaced by the ocean once removed; a wrong one is explained. The scene plays beside an open conversation only when chosen, and None leaves both plain. Transparency is one choice that reaches the shell behind Settings and Settings itself, and its controls match in light and dark.'
   )
 }

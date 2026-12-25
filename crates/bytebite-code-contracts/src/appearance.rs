@@ -149,7 +149,7 @@ pub struct AppearancePreferences {
     pub new_session_scene: NewSessionScene,
     pub scene_movement: SceneMovement,
     pub scene_strength: SceneStrength,
-    /// Whether the scene also plays, fainter, behind an open Session's conversation.
+    /// Whether the scene also plays, beside an open Session's conversation.
     pub scene_in_sessions: bool,
     pub font: InterfaceFont,
     /// One of [`UI_FONT_SIZES`].

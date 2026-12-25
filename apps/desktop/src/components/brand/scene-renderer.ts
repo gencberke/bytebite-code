@@ -52,7 +52,6 @@ uniform vec2 uGrid;
 uniform float uCellAspect;
 uniform float uTime;
 uniform vec4 uCalm;
-uniform float uHush;
 uniform sampler2D uShapes;
 // Three for each figure: x, y and its heading's cosine and sine; length, shape, ink and bend;
 // the tail's swing, where in its beat it is and how wide its wings are open.
@@ -81,29 +80,25 @@ void main() {
   vec2 p = vec2(gl_FragCoord.x * uCellAspect, uGrid.y - gl_FragCoord.y) / uGrid.y;
   vec2 cellSize = vec2(uCellAspect, 1.0) / uGrid.y;
   // 0 inside the quiet zone, 1 outside it. The zone is a superellipse, nearly a rounded
-  // rectangle, the shape of the column in front, and gives way gradually. No figure is inked inside
-  // it and the field keeps only a trace; a hushed scene instead keeps that share of its ink there.
+  // rectangle, the shape of the column in front, and gives way gradually. Nothing is drawn inside it.
   float quiet = 1.0;
   if (uCalm.z > 0.0) {
     vec2 q = (p - uCalm.xy) / uCalm.zw;
     q *= q;
-    quiet = smoothstep(0.9, 1.45, sqrt(sqrt(dot(q, q))));
-  }
-  float hush = 1.0;
-  if (uHush > 0.0) {
-    hush = mix(uHush, 1.0, quiet);
-    quiet = 1.0;
+    quiet = smoothstep(0.9, 1.35, sqrt(sqrt(dot(q, q))));
+    if (quiet <= 0.0) {
+      cell = vec4(0.0);
+      return;
+    }
   }
 
   float mark = -1.0;
   float ink = 1.0;
   vec2 at = floor(vec2(gl_FragCoord.x, uGrid.y - gl_FragCoord.y));
-  float density = field(p, at, uGrid.x * uCellAspect / uGrid.y, mark, ink) * mix(0.06, 1.0, quiet);
+  float density = field(p, at, uGrid.x * uCellAspect / uGrid.y, mark, ink);
+  ink *= quiet;
   float glyph = floor(clamp(density, 0.0, 1.0) * ${float(RAMP.length - 1)} + 0.5);
-  if (mark >= 0.0) {
-    glyph = mark;
-    ink *= mix(0.12, 1.0, quiet);
-  }
+  if (mark >= 0.0) glyph = mark;
   float figure = 0.0;
   for (int i = 0; i < COUNT; i++) {
     vec4 place = uFigures[i * 3];
@@ -161,7 +156,7 @@ void main() {
       ink = mix(0.5, 1.0, shape.z) * quiet;
     }
   }
-  cell = vec4(glyph / 255.0, ink * hush, figure, 1.0);
+  cell = vec4(glyph / 255.0, ink, figure, 1.0);
 }`
 
 const CHARACTERS = `#version 300 es
@@ -270,9 +265,9 @@ export type SceneLook = {
 /**
  * Where the scene keeps quiet, under the text and controls in front of it: a superellipse, nearly a
  * rounded rectangle, whose middle is in shares of the canvas and whose half-width and half-height
- * are in device pixels. With a `hush` the scene plays on there at that share of its ink.
+ * are in device pixels.
  */
-export type SceneCalm = { x: number; y: number; width: number; height: number; hush?: number }
+export type SceneCalm = { x: number; y: number; width: number; height: number }
 
 export type SceneRenderer = {
   /**
@@ -325,7 +320,7 @@ function setUpScene(
 ): SceneRenderer {
   const scene = compile(gl, sceneShader(definition, sheet.deepest))
   const characters = compile(gl, CHARACTERS)
-  const sceneAt = uniforms(gl, scene, ['uGrid', 'uCellAspect', 'uTime', 'uCalm', 'uHush', 'uShapes', 'uFigures'])
+  const sceneAt = uniforms(gl, scene, ['uGrid', 'uCellAspect', 'uTime', 'uCalm', 'uShapes', 'uFigures'])
   const charactersAt = uniforms(gl, characters, ['uScene', 'uGlyphs', 'uCell', 'uFlip', 'uInk', 'uField', 'uStrength'])
 
   // Unit 0 holds the shapes, unit 1 the scene, unit 2 the glyphs; nothing rebinds them.
@@ -356,7 +351,6 @@ function setUpScene(
 
   const placeCalm = () => {
     gl.useProgram(scene)
-    gl.uniform1f(sceneAt.uHush, calm?.hush ?? 0)
     if (!calm || !rows) return gl.uniform4f(sceneAt.uCalm, 0, 0, 0, 0)
     // The ellipse in scene heights, the scene's own unit.
     const height = rows * cell.height

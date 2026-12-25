@@ -49,7 +49,7 @@ export type AppearanceSettingsValue = {
   scene: SceneSetting
   sceneMovement: SceneMovement
   sceneStrength: SceneStrength
-  /** Whether the scene also plays behind an open Session's conversation. */
+  /** Whether the scene also plays beside an open Session's conversation. */
   sceneInSessions: boolean
   /** One choice for the whole window: the desktop shows through every surface (D-59). */
   providerColors: boolean
@@ -222,7 +222,7 @@ export function AppearanceSettings({
               options={{ subtle: 'Subtle', standard: 'Standard', bold: 'Bold' }}
               onChange={(sceneStrength) => onChange({ ...value, sceneStrength })}
             />
-            <SettingsRow label="Show in sessions" description="Also draw the scene, fainter, behind conversations.">
+            <SettingsRow label="Show in sessions" description="Also play the scene beside conversations, clear of the text.">
               <Switch
                 aria-label="Show in sessions"
                 checked={value.sceneInSessions}
