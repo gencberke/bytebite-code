@@ -11,7 +11,7 @@ import {
   TrashIcon,
   UnpinIcon
 } from '@/components/ui/icons'
-import type { ReactNode } from 'react'
+import { type ReactNode, useRef, useState } from 'react'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -133,15 +133,62 @@ export function SessionMenuButton({
   )
 }
 
-type SessionContextMenuProps = {
-  title: string
-  /** The session row or card. */
+type SessionContextMenuProps = { title: string } & (
+  { view: SessionMenuView; actions: SessionMenuActions } | { view?: never; actions: SessionIdActions }
+)
+
+/** A contiguous group needs only one context menu. Resolve the target by ID, even if it reorders. */
+export function SessionGroupMenu({
+  children,
+  resolve
+}: {
   children: ReactNode
-} & ({ view: SessionMenuView; actions: SessionMenuActions } | { view?: never; actions: SessionIdActions })
+  resolve: (id: string) => SessionContextMenuProps | undefined
+}) {
+  const target = useRef<string | undefined>(undefined)
+  const [selection, setSelection] = useState<{ id: string; open: boolean }>()
+  const menu = selection && resolve(selection.id)
+  // A removed Session cannot reopen its old menu if it later returns to this group.
+  if (selection && !menu) setSelection(undefined)
+  const remember = (element: EventTarget) => {
+    target.current =
+      element instanceof Element
+        ? element.closest<HTMLElement>('[data-session-row-id]')?.dataset.sessionRowId
+        : undefined
+  }
+  return (
+    <ContextMenu
+      open={!!selection?.open && !!menu}
+      onOpenChange={(open) => {
+        // Keep the target through the closing animation. A new press may already be on another row.
+        if (open && target.current) setSelection({ id: target.current, open: true })
+        else if (selection) setSelection({ ...selection, open: false })
+      }}
+    >
+      <ContextMenuTrigger
+        asChild
+        onContextMenu={(event) => remember(event.target)}
+        onPointerDown={(event) => {
+          // Radix opens on long press for touch and pen, without a contextmenu event.
+          if (event.pointerType !== 'mouse') remember(event.target)
+        }}
+      >
+        <div className="contents">{children}</div>
+      </ContextMenuTrigger>
+      {menu && (
+        <ContextMenuContent
+          className="min-w-52"
+          onCloseAutoFocus={() => setSelection((current) => (current?.open ? current : undefined))}
+        >
+          <SessionContextMenuItems {...menu} />
+        </ContextMenuContent>
+      )}
+    </ContextMenu>
+  )
+}
 
 /** Right-click on a session row or card. The same actions as its "···" menu. */
-export function SessionContextMenu({ title, view, actions, children }: SessionContextMenuProps) {
-  const items = view ? sessionMenuEntries(view, actions) : idEntries(actions)
+export function SessionContextMenu({ children, ...menu }: SessionContextMenuProps & { children: ReactNode }) {
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
@@ -149,18 +196,28 @@ export function SessionContextMenu({ title, view, actions, children }: SessionCo
         <div className="contents">{children}</div>
       </ContextMenuTrigger>
       <ContextMenuContent className="min-w-52">
-        <p className="menu-label truncate">{title}</p>
-        <ContextMenuSeparator />
-        {items.map((entry) => (
-          <MenuEntry key={entry.label} entry={entry} separator={<ContextMenuSeparator />}>
-            <ContextMenuItem variant={entry.destructive ? 'destructive' : 'default'} onSelect={entry.onSelect}>
-              <entry.icon />
-              {entry.label}
-            </ContextMenuItem>
-          </MenuEntry>
-        ))}
+        <SessionContextMenuItems {...menu} />
       </ContextMenuContent>
     </ContextMenu>
+  )
+}
+
+/** Leave the entries behind the portal so closed rows never build their menu trees. */
+function SessionContextMenuItems({ title, view, actions }: SessionContextMenuProps) {
+  const items = view ? sessionMenuEntries(view, actions) : idEntries(actions)
+  return (
+    <>
+      <p className="menu-label truncate">{title}</p>
+      <ContextMenuSeparator />
+      {items.map((entry) => (
+        <MenuEntry key={entry.label} entry={entry} separator={<ContextMenuSeparator />}>
+          <ContextMenuItem variant={entry.destructive ? 'destructive' : 'default'} onSelect={entry.onSelect}>
+            <entry.icon />
+            {entry.label}
+          </ContextMenuItem>
+        </MenuEntry>
+      ))}
+    </>
   )
 }
 

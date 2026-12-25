@@ -1,4 +1,13 @@
-import { useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import {
+  Activity,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref
+} from 'react'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
 import { IconButton } from '@/components/ui/icon-button'
 import { SidebarFloatingLeftIcon } from '@/components/ui/icons'
@@ -97,12 +106,27 @@ export function AppShell({
   const [preferredRightWidth, setRightWidth] = usePanelWidth('workspace', RIGHT_PANEL, rememberLayout)
   const peek = useSidebarPeek(sidebarCollapsed && !covered, defaultSidebarPeek)
 
+  // A quick reversal can reuse the list and its scroll position. Activity disconnects its
+  // effects immediately. A sustained collapse drops the rows, as does opening the peek.
+  const [keepSidebar, setKeepSidebar] = useState(!sidebarCollapsed)
+  useEffect(() => {
+    if (!sidebarCollapsed || peek.open) {
+      setKeepSidebar(!sidebarCollapsed)
+      return
+    }
+    if (!keepSidebar) return
+    const release = setTimeout(() => setKeepSidebar(false), 750)
+    return () => clearTimeout(release)
+  }, [sidebarCollapsed, peek.open, keepSidebar])
+
   // Keep requested widths across viewport and visibility changes. Use the same
   // available space for the rendered widths and the ranges of the separators.
   const panelSpace = (bodyWidth ?? Infinity) - CONVERSATION_MIN
-  const sidebarWidth = sidebarCollapsed
-    ? 0
-    : Math.min(preferredSidebarWidth, panelLimit(SIDEBAR, panelSpace - (rightPanel ? RIGHT_PANEL.min : 0)))
+  const expandedWidth = Math.min(
+    preferredSidebarWidth,
+    panelLimit(SIDEBAR, panelSpace - (rightPanel ? RIGHT_PANEL.min : 0))
+  )
+  const sidebarWidth = sidebarCollapsed ? 0 : expandedWidth
   const railWidth = sidebarCollapsed && statusBar ? STATUS_RAIL : 0
   const rightMax = panelLimit(RIGHT_PANEL, panelSpace - sidebarWidth - railWidth)
   const rightWidth = rightPanel ? Math.min(preferredRightWidth, rightMax) : 0
@@ -168,25 +192,31 @@ export function AppShell({
             {statusBar}
           </div>
         </aside>
-      ) : sidebarCollapsed ? null : (
-        <aside
-          aria-label="Sessions"
-          data-translucent={translucent || undefined}
-          style={{ width: sidebarWidth }}
-          className="relative flex shrink-0 select-none flex-col pt-bar [&_input]:select-text"
-        >
-          <div className="flex min-h-0 flex-1 flex-col">{sidebar}</div>
-          {statusBar}
-          <PanelResizeHandle
-            edge="right"
-            label="Resize sidebar"
-            width={sidebarWidth}
-            min={SIDEBAR.min}
-            max={sidebarMax}
-            onWidthChange={setSidebarWidth}
-          />
-        </aside>
-      )}
+      ) : !sidebarCollapsed || keepSidebar ? (
+        <Activity mode={sidebarCollapsed ? 'hidden' : 'visible'}>
+          <aside
+            aria-label={sidebarCollapsed ? undefined : 'Sessions'}
+            data-translucent={translucent || undefined}
+            style={{ width: expandedWidth }}
+            className="relative flex shrink-0 select-none flex-col pt-bar [&_input]:select-text"
+          >
+            <div className="flex min-h-0 flex-1 flex-col">{sidebar}</div>
+            {!sidebarCollapsed && (
+              <>
+                {statusBar}
+                <PanelResizeHandle
+                  edge="right"
+                  label="Resize sidebar"
+                  width={sidebarWidth}
+                  min={SIDEBAR.min}
+                  max={sidebarMax}
+                  onWidthChange={setSidebarWidth}
+                />
+              </>
+            )}
+          </aside>
+        </Activity>
+      ) : null}
 
       <div
         data-slot="main-frame"

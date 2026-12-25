@@ -10,7 +10,7 @@ import { SidebarSearchButton } from '@/components/app-shell/sidebar-search-butto
 import { SidebarViewToggle } from '@/components/app-shell/sidebar-view-toggle'
 import { MoreSessions, ProjectGroup, SessionSection } from '@/components/session-list/session-list-groups'
 import { RemoveProjectDialog } from '@/components/session-list/remove-project-dialog'
-import { SessionContextMenu, SessionMenuButton, type SessionMenuActions } from '@/components/session-list/session-menu'
+import { SessionGroupMenu, SessionMenuButton, type SessionMenuActions } from '@/components/session-list/session-menu'
 import { SessionCard } from '@/components/session-list/session-card'
 import { SessionFocusKeeper } from '@/components/session-list/session-focus-keeper'
 import { SessionRow } from '@/components/session-list/session-row'
@@ -118,47 +118,45 @@ const SidebarSessionItem = memo(
     // Agents can keep a Session working after its Turn; a Turn being stopped says so.
     const agentsWork = row.state === 'working' && turnStatus !== 'stopping'
     return (
-      <SessionContextMenu title={session.title} view={view} actions={actions}>
-        <div
-          data-session-row-id={session.id}
-          data-session-state={
-            session.pendingRequests || session.childRequests || agentsWork || row.state === 'background'
-              ? row.state
-              : turnStatus
-          }
-          data-unread={session.unread}
-        >
-          {card ? (
-            <SessionCard
-              preview={preview}
-              session={{
-                ...row,
-                project: card.project && { id: card.project.id, name: card.project.name },
-                branch: worktreeView(card.checkout)
-              }}
-              current={current}
-              onSelect={() => onSelect(session.id)}
-              renaming={renaming}
-              onRenameCancel={onRenameDone}
-              onRenameCommit={rename}
-              onArchive={renaming ? undefined : actions.onArchive}
-              actions={menu}
-            />
-          ) : (
-            <SessionRow
-              preview={preview}
-              session={row}
-              current={current}
-              underProject={underProject}
-              onSelect={() => onSelect(session.id)}
-              renaming={renaming}
-              onRenameCancel={onRenameDone}
-              onRenameCommit={rename}
-              actions={menu}
-            />
-          )}
-        </div>
-      </SessionContextMenu>
+      <div
+        data-session-row-id={session.id}
+        data-session-state={
+          session.pendingRequests || session.childRequests || agentsWork || row.state === 'background'
+            ? row.state
+            : turnStatus
+        }
+        data-unread={session.unread}
+      >
+        {card ? (
+          <SessionCard
+            preview={preview}
+            session={{
+              ...row,
+              project: card.project && { id: card.project.id, name: card.project.name },
+              branch: worktreeView(card.checkout)
+            }}
+            current={current}
+            onSelect={() => onSelect(session.id)}
+            renaming={renaming}
+            onRenameCancel={onRenameDone}
+            onRenameCommit={rename}
+            onArchive={renaming ? undefined : actions.onArchive}
+            actions={menu}
+          />
+        ) : (
+          <SessionRow
+            preview={preview}
+            session={row}
+            current={current}
+            underProject={underProject}
+            onSelect={() => onSelect(session.id)}
+            renaming={renaming}
+            onRenameCancel={onRenameDone}
+            onRenameCommit={rename}
+            actions={menu}
+          />
+        )}
+      </div>
     )
   },
   (previous, next) =>
@@ -255,9 +253,10 @@ export function SessionSidebar({
   useEffect(() => {
     if (renamingGroup !== undefined && shownView.current !== 'activity') unfold(renamingGroup)
   }, [renaming, renamingGroup])
-  const groups = useMemo(() => sidebarProjects(projects), [projects])
-  const { pinned, folders, byProject } = useMemo(() => sidebarSessions(sessions), [sessions])
   const activity = view === 'activity'
+  // Activity has its own ordering. Skip the creation-time sort and shelves while it is showing.
+  const groups = useMemo(() => (activity ? [] : sidebarProjects(projects)), [activity, projects])
+  const shelvesByProject = useMemo(() => (activity ? undefined : sidebarSessions(sessions)), [activity, sessions])
   const todayStart = useTodayStart()
   const sections = useMemo(
     () => (activity ? activitySections(sessions, activityOrder, backgroundTaskSessions, todayStart) : []),
@@ -281,6 +280,17 @@ export function SessionSidebar({
       sessionActions={sessionActions}
     />
   )
+  const renderGroup = (members: SessionSummary[], render: (session: SessionSummary) => ReactNode) =>
+    members.length ? (
+      <SessionGroupMenu
+        resolve={(id) => {
+          const session = members.find((member) => member.id === id)
+          return session && { title: session.title, view: session, actions: sessionActions(session) }
+        }}
+      >
+        {members.map(render)}
+      </SessionGroupMenu>
+    ) : null
   // A group lists its newest Sessions; the selected, the renamed and any waiting Session stay listed.
   const keep = (session: SessionSummary) =>
     session.id === selected || session.id === renaming || keepsListed(session, backgroundTaskSessions?.get(session.id))
@@ -290,7 +300,7 @@ export function SessionSidebar({
     const { listed, more, nextShown, canShowLess } = shelvedSessions(members, shown, keep)
     return (
       <>
-        {listed.map((session) => renderSession(session, underProject))}
+        {renderGroup(listed, (session) => renderSession(session, underProject))}
         {more || canShowLess ? (
           <MoreSessions
             more={more}
@@ -342,7 +352,7 @@ export function SessionSidebar({
         <SessionFocusKeeper>
           {sections.map((section) => (
             <SessionSection key={section.id} label={section.label} count={section.count}>
-              {section.sessions.map((session) =>
+              {renderGroup(section.sessions, (session) =>
                 renderSession(session, false, {
                   project: session.projectId ? projectsById.get(session.projectId) : undefined,
                   checkout: worktreeOf(checkouts, session.workspace)
@@ -352,12 +362,12 @@ export function SessionSidebar({
           ))}
         </SessionFocusKeeper>
       ) : null}
-      {!activity && pinned.length ? (
-        <SessionSection label={sidebarLabels.pinned} count={pinned.length}>
-          {pinned.map((session) => renderSession(session))}
+      {shelvesByProject?.pinned.length ? (
+        <SessionSection label={sidebarLabels.pinned} count={shelvesByProject.pinned.length}>
+          {renderGroup(shelvesByProject.pinned, (session) => renderSession(session))}
         </SessionSection>
       ) : null}
-      {!activity && groups.length ? (
+      {shelvesByProject && groups.length ? (
         <SessionSection
           label={sidebarLabels.projects}
           action={
@@ -407,13 +417,13 @@ export function SessionSidebar({
                   onRemove: () => setRemoving(project)
                 }}
               >
-                {expanded ? renderShelf(project.id, byProject.get(project.id) ?? [], true) : null}
+                {expanded ? renderShelf(project.id, shelvesByProject.byProject.get(project.id) ?? [], true) : null}
               </ProjectGroup>
             )
           })}
         </SessionSection>
       ) : null}
-      {!activity ? (
+      {shelvesByProject ? (
         <SessionSection
           label={sidebarLabels.recents}
           expanded={!collapsed.has(recentsShelf)}
@@ -424,7 +434,7 @@ export function SessionSidebar({
             </IconButton>
           }
         >
-          {collapsed.has(recentsShelf) ? null : renderShelf(recentsShelf, folders)}
+          {collapsed.has(recentsShelf) ? null : renderShelf(recentsShelf, shelvesByProject.folders)}
         </SessionSection>
       ) : null}
       <RemoveProjectDialog

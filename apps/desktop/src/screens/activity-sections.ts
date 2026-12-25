@@ -3,7 +3,7 @@ import type { ActivityOrder } from '@/app-source/sidebar-preferences-source'
 import type { SessionState } from '@/components/session-list/session-list-view'
 import { activityDateLabel, activityLabels } from '@/components/session-list/session-list-wording'
 import type { SessionSummary } from '@/generated/contracts'
-import { sessionRow } from './session-list-mapping'
+import { sessionState } from './session-list-mapping'
 
 /** One section of the Activity view: its heading, an optional count, and its Sessions in order. */
 export type ActivitySection = {
@@ -62,7 +62,7 @@ export function activitySections(
   const working: SessionSummary[] = []
   const rest: SessionSummary[] = []
   for (const session of sessions) {
-    const { state } = sessionRow(session, backgroundTaskSessions?.get(session.id))
+    const state = sessionState(session, backgroundTaskSessions?.get(session.id))
     // A failed Turn is news until read, as its mark is (GEN-290); a waiting Request lasts until answered.
     const rank = state === 'failed' && !session.unread ? undefined : needsYouRank[state]
     if (workingStates.has(state)) working.push(session)

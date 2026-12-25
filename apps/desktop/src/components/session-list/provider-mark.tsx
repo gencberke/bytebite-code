@@ -9,11 +9,11 @@ import type { ProviderMarkId, ProviderView } from './session-list-view'
 // The model makers' marks, not the harnesses' (orca-screens.md, answer 20), with colors set
 // by Appearance. OpenCode, which runs many makers' models,
 // shows its own mark (owner, 2026-12-06). Every provider gets the same size and treatment (D-9).
-const shape: Record<ProviderMarkId, string> = {
-  antigravity: antigravityMark,
-  claude: claudeMark,
-  codex: openaiMark,
-  opencode: opencodeMark
+const shape: Record<ProviderMarkId, ReturnType<typeof maskStyle>> = {
+  antigravity: maskStyle(antigravityMark),
+  claude: maskStyle(claudeMark),
+  codex: maskStyle(openaiMark),
+  opencode: maskStyle(opencodeMark)
 }
 
 export function ProviderMark({
@@ -43,7 +43,7 @@ export function ProviderMark({
               : 'bg-foreground',
           iconClassName
         )}
-        style={maskStyle(shape[provider.mark])}
+        style={shape[provider.mark]}
       />
       <span className="sr-only">{provider.name}</span>
     </span>

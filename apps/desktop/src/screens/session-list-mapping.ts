@@ -22,7 +22,7 @@ export function shellTurnStatus(session: Pick<SessionSummary, 'latestTurnStatus'
  * user, a Turn at work, a limit or unread failure, a held queue whose messages wait for Resume (after Stop or a restart, D-51),
  * provider or delegated agents still running (Working too, though the Turn ended), a finished Turn.
  */
-function sessionState(session: SessionSummary, backgroundActivity?: BackgroundActivity): SessionState {
+export function sessionState(session: SessionSummary, backgroundActivity?: BackgroundActivity): SessionState {
   if (session.pendingRequests > 0)
     return session.pendingRequests > session.pendingQuestions ? 'needs-approval' : 'needs-answer'
   // A delegated child's Request is shown and answered in its parent, which waits on it (GEN-69).

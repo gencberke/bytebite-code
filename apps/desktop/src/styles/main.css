@@ -1060,6 +1060,13 @@
   color: var(--muted-foreground);
 }
 
+/* Keep the masked labels and provider mark in each Session's own stacking context.
+   Layout containment reduces WebKit's scrolling cost without clipping focus rings
+   or guessing a card's height at the user's text size. */
+[data-session-row-id] {
+  contain: layout;
+}
+
 /*
  * A selectable row on the sidebar surface: quiet until hovered, a soft fill while current.
  * The element sets data-current="true" on the persistent current row.

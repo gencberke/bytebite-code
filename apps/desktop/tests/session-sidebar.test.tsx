@@ -371,3 +371,51 @@ test('peeking borrows the status bar, preserves the draft and keeps a dragging r
     }
   })
 })
+
+test('a quick sidebar reversal keeps the scroll position without keeping its watches active', async () => {
+  await inDom(async (window) => {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const { AppShell } = await import('../src/components/app-shell/app-shell')
+    const container = window.document.getElementById('root')!
+    const root = createRoot(container)
+    let watching = 0
+    function List() {
+      React.useEffect(() => {
+        watching++
+        return () => {
+          watching--
+        }
+      }, [])
+      return <div data-list="" />
+    }
+    const render = (collapsed: boolean) =>
+      React.act(async () =>
+        root.render(
+          <TooltipProvider>
+            <AppShell sidebarCollapsed={collapsed} onSidebarCollapsedChange={() => {}} sidebar={<List />}>
+              <textarea />
+            </AppShell>
+          </TooltipProvider>
+        )
+      )
+    try {
+      await render(false)
+      const list = () => container.querySelector<HTMLElement>('[data-list]')
+      list()!.scrollTop = 960
+      await render(true)
+      assert.equal(watching, 0)
+      assert.equal(container.querySelector('[aria-label="Resize sidebar"]'), null)
+      await render(false)
+      assert.equal(list()?.scrollTop, 960)
+      assert.equal(watching, 1)
+      await render(true)
+      await React.act(() => new Promise<void>((resolve) => setTimeout(resolve, 850)))
+      assert.equal(list(), null, 'a sidebar left closed releases the list')
+      assert.equal(watching, 0)
+    } finally {
+      await React.act(() => root.unmount())
+    }
+  })
+})
