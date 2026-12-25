@@ -17,8 +17,8 @@ mod frame;
 pub use frame::{FrameStore, save_frame, show_restored};
 
 /// Minimizing the HWND alone leaves WebView2 drawing and reporting a
-/// visible document. Hide the controller on a zero-sized client area and
-/// show it again on restoration. Ordinary resizes keep the current state.
+/// visible document. An undecorated window can retain a nonzero client
+/// area while iconic, so follow the actual minimize and restore state.
 #[cfg(windows)]
 pub(crate) fn follow_minimize(window: &WebviewWindow) {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,7 +26,9 @@ pub(crate) fn follow_minimize(window: &WebviewWindow) {
     let minimized = AtomicBool::new(false);
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::Resized(size) = event {
-            let hidden = size.width == 0 || size.height == 0;
+            let hidden = view
+                .is_minimized()
+                .unwrap_or(size.width == 0 || size.height == 0);
             if minimized.swap(hidden, Ordering::Relaxed) != hidden {
                 let _ = view.with_webview(move |platform| {
                     // SAFETY: Tauri runs the callback on the controller's UI

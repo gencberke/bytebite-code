@@ -1,6 +1,9 @@
 import { isWindowsPlatform } from '@/lib/desktop-platform'
 import { ClipboardWriter } from '@/components/session-timeline/copy-button'
-import { StrictMode } from 'react'
+import { WindowControls, WindowControlsArea, type WindowControlsView } from '@/components/app-shell/window-controls'
+import { WindowControlsPortal } from '@/components/app-shell/window-controls-portal'
+import { windowControlsSource } from '@/real-source/window-controls-source'
+import { StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { invoke } from '@tauri-apps/api/core'
 import './fonts'
@@ -38,21 +41,45 @@ import.meta.hot?.dispose(() => {
   windowClose.close()
 })
 
+function WindowsFrame() {
+  const [source] = useState(windowControlsSource)
+  const [view, setView] = useState<WindowControlsView>({ maximized: false, active: true })
+  useEffect(() => source.follow(setView), [source])
+  return (
+    <WindowControlsPortal>
+      <WindowControls
+        view={view}
+        onMinimize={source.minimize}
+        onToggleMaximize={source.toggleMaximize}
+        onClose={source.close}
+      />
+    </WindowControlsPortal>
+  )
+}
+
 // The one startup read of the settings store: the first paint already uses the saved theme, and
 // side panels and the settings form start from the same read. The host applies the window's side.
-void Promise.all([source.settingsStore.load(), source.pagePreviewReady]).then(() =>
-  createRoot(document.getElementById('root')!).render(
+const root = createRoot(document.getElementById('root')!)
+function render(ready: boolean) {
+  const app = ready && (
+    <FirstRunGate controller={controller}>
+      <ClipboardWriter.Provider value={writeText}>
+        <SessionScreen controller={controller} />
+      </ClipboardWriter.Provider>
+    </FirstRunGate>
+  )
+  root.render(
     <StrictMode>
       <TooltipProvider>
         <PresentationClock.Provider value={clock}>
-          <FirstRunGate controller={controller}>
-            <ClipboardWriter.Provider value={writeText}>
-              <SessionScreen controller={controller} />
-            </ClipboardWriter.Provider>
-          </FirstRunGate>
+          {isWindowsPlatform ? <WindowControlsArea covered>{app}</WindowControlsArea> : app}
           <WindowCloseConfirmation source={windowClose} />
+          {isWindowsPlatform && <WindowsFrame />}
         </PresentationClock.Provider>
       </TooltipProvider>
     </StrictMode>
   )
-)
+}
+
+if (isWindowsPlatform) render(false)
+void Promise.all([source.settingsStore.load(), source.pagePreviewReady]).then(() => render(true))
