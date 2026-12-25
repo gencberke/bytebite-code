@@ -114,19 +114,69 @@ export function SessionMenuButton({
   /** Fixtures only. */
   defaultOpen?: boolean
 }) {
+  // A mounted Radix menu watches every keypress in the document, even when
+  // closed. Keep just its accessible button until the user asks for actions.
+  const [active, setActive] = useState(!!defaultOpen)
+  const keyboard = useRef(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const button = {
+    label: `Session actions: ${title}`,
+    tooltip: 'Session actions',
+    size: 'xs' as const,
+    className: 'text-sidebar-secondary-foreground',
+    children: <DotsHorizontalIcon />
+  }
+  if (!active)
+    return (
+      <IconButton
+        {...button}
+        aria-haspopup="menu"
+        aria-expanded={false}
+        onPointerDown={(event) => {
+          if (event.button !== 0 || event.ctrlKey) return
+          event.preventDefault()
+          setActive(true)
+        }}
+        onKeyDown={(event) => {
+          if (!['Enter', ' ', 'ArrowDown'].includes(event.key)) return
+          event.preventDefault()
+          keyboard.current = true
+          setActive(true)
+        }}
+      />
+    )
+
   return (
-    <DropdownMenu modal={false} defaultOpen={defaultOpen}>
+    <DropdownMenu modal={false} defaultOpen>
       <DropdownMenuTrigger asChild>
         <IconButton
-          size="xs"
-          label={`Session actions: ${title}`}
-          tooltip="Session actions"
-          className="text-sidebar-secondary-foreground"
-        >
-          <DotsHorizontalIcon />
-        </IconButton>
+          {...button}
+          ref={trigger}
+          onBlur={(event) => {
+            if (event.currentTarget.getAttribute('aria-expanded') === 'false') setActive(false)
+          }}
+        />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-52">
+      <DropdownMenuContent
+        align="end"
+        className="min-w-52"
+        onFocus={(event) => {
+          // The first key preceded the menu's own keyboard tracking.
+          if (keyboard.current && event.target === event.currentTarget) {
+            keyboard.current = false
+            event.currentTarget.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true })
+          }
+        }}
+        onCloseAutoFocus={() => {
+          // Let the primitive restore focus first. Keep its trigger until blur
+          // if focus returned, otherwise release it with the closing portal.
+          queueMicrotask(() => {
+            const button = trigger.current
+            if (button && button.getAttribute('aria-expanded') === 'false' && document.activeElement !== button)
+              setActive(false)
+          })
+        }}
+      >
         <SessionDropdownMenuItems view={view} actions={actions} />
       </DropdownMenuContent>
     </DropdownMenu>

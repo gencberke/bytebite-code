@@ -419,3 +419,50 @@ test('a quick sidebar reversal keeps the scroll position without keeping its wat
     }
   })
 })
+
+test('typing outside Activity does not schedule more pointer listeners as the list grows', async (t) => {
+  await inDom(async (window) => {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const { SessionSidebar } = await import('../src/screens/session-sidebar')
+    const { document } = window
+    const root = createRoot(document.getElementById('root')!)
+    const sessions = Array.from({ length: 40 }, (_, i) => session(String(i), null, i))
+    const noOp = () => {}
+    const registrations = t.mock.method(document, 'addEventListener')
+    const typingCost = async (count: number) => {
+      await React.act(async () =>
+        root.render(
+          <TooltipProvider>
+            <textarea />
+            <SessionSidebar
+              view="activity"
+              projects={[]}
+              sessions={sessions.slice(0, count)}
+              onRenameDone={noOp}
+              onNew={noOp}
+              onSelect={noOp}
+              onCommand={async () => true}
+              commandId={() => 'test'}
+              sessionActions={() => ({ onRename: noOp, onTogglePin: noOp, onToggleUnread: noOp, onDelete: noOp })}
+            />
+          </TooltipProvider>
+        )
+      )
+      assert.equal(document.querySelectorAll('[data-session-row-id]').length, count)
+      const field = document.querySelector('textarea')!
+      field.focus()
+      registrations.mock.resetCalls()
+      field.dispatchEvent(new window.KeyboardEvent('keydown', { bubbles: true, key: 'a' }))
+      return registrations.mock.calls.filter(({ arguments: [type] }) => type.startsWith('pointer')).length
+    }
+    try {
+      const single = await typingCost(1)
+      assert.equal(await typingCost(40), single)
+    } finally {
+      registrations.mock.restore()
+      await React.act(async () => root.unmount())
+    }
+  })
+})

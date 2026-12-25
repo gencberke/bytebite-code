@@ -714,6 +714,8 @@ test('Escape cancels a tab drag before other keyboard handlers can act', async (
   try {
     await screen.act(() => void screen.app.controller.select('current'))
     const tab = document.querySelector('[data-tab-handle="current"]')!
+    // JSDOM has no hit testing. The drag stays over its original tab until Escape.
+    document.elementFromPoint = () => tab
     const pointer = (type: string, clientX: number) =>
       tab.dispatchEvent(
         Object.assign(new window.MouseEvent(type, { bubbles: true, buttons: 1, clientX }), {
@@ -789,6 +791,42 @@ test('Undo restores the Session just archived, opens it again if it was open, an
     assert.equal(app.controller.selectedSession.read().error, undefined)
     assert.match(app.controller.read().actionErrors[JSON.stringify(['session', 'other'])]!, /Storage is read-only/)
     assert.equal(screen.buttons('Undo').length, 0)
+  } finally {
+    await screen.close()
+  }
+})
+
+test('Session actions accept the first key, restore focus on Escape and follow the next row on pointer press', async () => {
+  const screen = await mountScreen((engine) => {
+    engine.addSession('first', { summary: { title: 'First', pinned: true } })
+    engine.addSession('second', { summary: { title: 'Second' } })
+    engine.handlers.set('read_settings', () => ({ sequence: engine.snapshot.sequence, settings: [] }))
+  })
+  try {
+    const trigger = (id: string) =>
+      screen.document.querySelector<HTMLButtonElement>(`[data-session-row-id="${id}"] button[aria-haspopup="menu"]`)!
+    const dismiss = async () => {
+      await screen.keydown(screen.menuItem('Rename')!, 'Escape')
+      assert.equal(screen.menuItem('Rename'), undefined)
+    }
+    for (const key of ['ArrowDown', 'Enter', ' ']) {
+      await screen.act(() => trigger('first').focus())
+      await screen.keydown(trigger('first'), key)
+      assert.ok(screen.menuItem('Unpin'))
+      assert.equal(screen.document.activeElement, screen.menuItem('Rename'))
+      await dismiss()
+      assert.equal(screen.document.activeElement, trigger('first'))
+      await screen.act(() => trigger('second').focus())
+    }
+    await screen.openMenuButton('second')
+    assert.ok(screen.menuItem('Pin'))
+    await screen.act(() => trigger('first').focus())
+    assert.equal(screen.menuItem('Rename'), undefined)
+    assert.equal(screen.document.activeElement, trigger('first'))
+    await screen.openMenuButton('first')
+    assert.ok(screen.menuItem('Unpin'))
+    await dismiss()
+    assert.equal(screen.document.activeElement, trigger('first'))
   } finally {
     await screen.close()
   }
