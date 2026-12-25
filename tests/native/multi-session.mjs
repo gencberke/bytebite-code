@@ -23,7 +23,7 @@ async function createSession(app, prompt, count) {
 
 // WebDriver omits pointerdown in the embedded app. Use DOM pointer events at measured
 // coordinates, pausing between move and release so the live target can be inspected.
-async function drag(app, from, to, x, y, preview, cancel = false) {
+export async function drag(app, from, to, x, y, preview, cancel = false) {
   const { browser } = app
   const point = await browser.execute(
     (from, to, x, y) => {

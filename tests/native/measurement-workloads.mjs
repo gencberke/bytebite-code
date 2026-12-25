@@ -6,6 +6,7 @@
  */
 import { controls } from './measurement-controls.mjs'
 import { idleWindow } from './measurement-idle-window.mjs'
+import { imagePanes } from './measurement-image-panes.mjs'
 import { largeDiff } from './measurement-diff.mjs'
 import { sidePanelMarkdown } from './measurement-markdown-panel.mjs'
 import { memory } from './measurement-memory.mjs'
@@ -62,6 +63,12 @@ export const WORKLOADS = {
     run: sidebar,
     measures:
       'Projects expansion and scrolling at 40%, or three Activity scroll and toggle rounds with recovery at 80%',
+    stores: ['sessions10x'],
+    parts: []
+  },
+  'sidebar-scroll': {
+    run: (options) => sidebar(options, { scrollOnly: true }),
+    measures: 'Activity scroll at 80% with equal rest windows in place of the sidebar hide/show cycles',
     stores: ['sessions10x'],
     parts: []
   },
@@ -135,6 +142,12 @@ export const WORKLOADS = {
     measures: 'Open, scroll and close the 10,003-row Work diff three times, then observe WebContent RSS for 10 seconds',
     stores: [],
     parts: [/^diff\.(coldOpenToShownMs|reopenToShownMs|longestScrollFrameMs)$/]
+  },
+  'image-panes': {
+    run: imagePanes,
+    measures: 'Open, hide and reopen two decoded PNG previews in split Session panes, then observe recovery',
+    stores: [],
+    parts: []
   },
   'side-panel-markdown': {
     run: sidePanelMarkdown,

@@ -20,6 +20,8 @@ export class MeasuredApp extends CodexApp {
         this.launchAt = Date.now()
         const browser = await service.startWdioSession(...args)
         this.sessionAt = Date.now()
+        // Keep the handle for measure() cleanup even if the launch probe fails.
+        this.browser = browser
         if (this.onSession) this.firstLook = await this.onSession(browser)
         return browser
       }

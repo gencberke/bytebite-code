@@ -8,7 +8,14 @@
  */
 import { until } from './codex-app.mjs'
 
-const IPC_COMMANDS = ['dispatch', 'connect', 'read_session_history', 'read_turn_items', 'read_history_text']
+const IPC_COMMANDS = [
+  'dispatch',
+  'connect',
+  'read_session_history',
+  'read_turn_items',
+  'read_history_text',
+  'read_workspace_file'
+]
 
 /** Install the click, command and read probe once per page. */
 export async function installProbe(browser) {
