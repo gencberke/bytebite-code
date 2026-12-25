@@ -77,6 +77,27 @@ own baseline, primary metric, countermeasure and reversible commit. Stop an
 experiment if the change is within noise, increases rereads or delays user
 control. Keep the reproducer and revert the intervention independently.
 
+### Sidebar controls, 2026-12-26
+
+Use `pnpm native:measure --workload sidebar-scroll` on macOS and compare
+with `BYTEBITE_CODE_MEASURE_TRANSLUCENCY=max pnpm native:measure --workload sidebar`.
+Both runs on `d119916d` used 200 Sessions, dark mode, Full Motion, 80%
+transparency and 1280 × 850 at 2×. Each nine-second interval after a
+scroll either rested or contained six hide/show pairs.
+
+| Activity | Scroll peaks in MiB | Total peak in MiB | 30 s tail in MiB |
+| --- | --- | ---: | ---: |
+| Scroll and rest | 331 / 324 / 324 | 357 | 252 |
+| Scroll and toggle | 336 / 460 / 494 | 637 | 412 |
+
+Each scroll had a 17 ms p95 frame interval. WebContent at the total peaks
+was 275 and 549 MiB. A third run with
+`BYTEBITE_CODE_MEASURE_SCENE=none` peaked at 554 MiB and settled at 213 MiB.
+Toggle peaks still climbed from 438 to 492 to 554 MiB. The six toggle pairs took 550–629 ms per round and
+delivered 12 size changes each. Isolate the cost of resizing the main
+surface before changing the Session list. One run per case on battery
+cannot establish a leak, a trackpad result or a calibrated speedup.
+
 ### Presentation and animation
 
 - Since `a59e9ff1`, Session action menus mount on demand. In one Activity
@@ -123,6 +144,29 @@ mixed text, Markdown and simulated image previews, hiding a 12 MiB
 accounted image left 15 smaller bodies within 10 MiB. Revisiting four
 recent files cost four extra source reads before and zero after. This
 probe excludes decoding and focus-triggered revalidation.
+
+Since `c633b954`, the macOS `image-panes` workload opens two decoded PNGs in split Sessions
+in one workspace, hides both panels and reopens them twice. Read
+`raw.reads[].bytes` for IPC response sizes. All three launches below used
+the same appearance and the same six revalidation requests.
+
+| Release experiment | Full bodies | Reopen reply bytes | Reopen pair in ms | 30 / 60 s tail in MiB |
+| --- | ---: | ---: | --- | --- |
+| Original | 6 | 14,687,962 | 97 / 105 | 291 / 287 |
+| Binary cache alone | 6 | 14,687,962 | 78 / 126 | 326 / 326 |
+| Binary cache and conditional refresh (`70d8cc8c`) | 2 | 1,254 | 70 / 79 | 307 / 307 |
+
+The engine still opens and reads the original bytes. Matching verified
+images skip a second decode in the engine and a second body transfer.
+The renderer can still decode the image when remounted. The timings
+include automation. The final 60-second tail was 20 MiB above the
+original in this sample. No process memory reduction is established.
+
+In a separate 20-Session source probe with the same 10 MiB budget, the
+4.5 MiB image survived alongside 12 other bodies instead of leaving 15
+smaller bodies alone. Ten alternations with a small image cost zero extra
+source reads instead of ten in all three workspace layouts. Those tab
+switches do not exercise the panel's mandatory reopen checks.
 
 Compare one pane, two panes reading the same workspace and two independent
 workspaces. Cycle through 20 Sessions with text, Markdown and image previews,
