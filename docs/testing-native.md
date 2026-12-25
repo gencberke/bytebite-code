@@ -793,7 +793,7 @@ peer are the only data. Each workload opens its own windows, one at a time:
 | `large-diff` | The 10,003-row Work diff opens, scrolls and closes three times. It records cold open, slower reopen, longest scroll frame, peak mounted rows and WebContent RSS before, during and ten seconds after the last close. |
 
 `idle-window`, `short-reply`, `covered-reply`, `stream-shape`, `navigation`, `navigation-long`, `scroll-back`, `side-panel-markdown`, `large-diff`, `memory` and selected UI parity scenarios use the fresh store’s transparency unless
-`BYTEBITE_CODE_MEASURE_TRANSLUCENCY` is `off`, `medium` (40%), `high` (60%) or `max` (80%). Then the
+`BYTEBITE_CODE_MEASURE_TRANSLUCENCY` is `off`, `low` (20%), `mediumLow` (30%), `medium` (40%), `high` (60%) or `max` (80%). Then the
 window chooses it in the real Settings page before sampling. The run asserts the
 page root, the shell and the native window opacity and records the result as
 `raw.appearance`; `run.json` lists the variables under `conditions`. Four

@@ -37,7 +37,7 @@ const choices = {
   colorTheme: ['neutral', 'warm', 'cool', 'midnight', 'forest', 'graphite'],
   providerColors: [true, false],
   contrast: ['standard', 'high'],
-  translucency: ['off', 'low', 'medium', 'high', 'max'],
+  translucency: ['off', 'low', 'mediumLow', 'medium', 'high', 'max'],
   motion: ['system', 'full', 'reduced'],
   font: ['system', 'geist'],
   uiFontSize: uiFontSizes,
