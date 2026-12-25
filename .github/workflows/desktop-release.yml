@@ -7,7 +7,7 @@ on:
         type: string
         required: false
       cold:
-        description: Rebuild Rust dependencies without reading or saving a cache
+        description: Rebuild Rust dependencies for both checks and packaging without cache
         type: boolean
         default: false
       focused:
@@ -83,6 +83,8 @@ jobs:
       contents: read
     env:
       CARGO_BUILD_JOBS: default
+      CACHE_DIR: target/debug
+      CACHE_PROFILE: dev
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
       NODE_OPTIONS: --max-old-space-size=4096
@@ -98,6 +100,37 @@ jobs:
           package-manager-cache: false
       - run: npm install --global pnpm@12.18.0
       - run: pnpm install --frozen-lockfile
+      - &rust-key
+        name: Identify locked Rust dependencies
+        if: ${{ !inputs.cold }}
+        id: dependencies
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${ImageVersion:-}"
+          echo "image=$ImageVersion" >> "$GITHUB_OUTPUT"
+          node scripts/release-cache.mjs >> "$GITHUB_OUTPUT"
+      - &restore-rust
+        name: Restore compiled dependencies for this target
+        if: steps.dependencies.outcome == 'success'
+        id: rust
+        timeout-minutes: 3
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: desktop-deps-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.CACHE_PROFILE }}-${{ env.CACHE_PROFILE == 'dev' && inputs.focused && 'focused' || 'all' }}-${{ steps.dependencies.outputs.image }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'crates/*/Cargo.toml', 'apps/desktop/src-tauri/Cargo.toml', 'vendor/wry/**') }}-${{ steps.dependencies.outputs.digest }}
+          path: |
+            ${{ env.CACHE_DIR }}/deps
+            ${{ env.CACHE_DIR }}/build
+            ${{ env.CACHE_DIR }}/.fingerprint
+      - &ensure-clean
+        name: Discard any partial restore before building
+        if: steps.rust.outcome != 'success' || steps.rust.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -d "$CACHE_DIR" ]]; then mv "$CACHE_DIR" "$RUNNER_TEMP/incomplete-release"; fi
       - run: pnpm check --quick --all --dry-run
         if: ${{ !inputs.focused }}
       - name: Keep preinstalled Git LFS filters out of disposable test repositories
@@ -140,6 +173,37 @@ jobs:
         run: cargo test --locked -p bytebite-code-desktop -- --test-threads=1 app_updates::tests page_preview::tests
       - run: git diff --exit-code
 
+      # Remove all workspace and path-patched crates before saving. Cache
+      # maintenance failures must never fail a release or save after a failed clean.
+      - &prune-rust
+        name: Exclude local crates from the dependency cache
+        if: steps.rust.outcome == 'success' && steps.rust.outputs.cache-hit != 'true' && steps.rust.outputs.cache-primary-key != ''
+        id: prune
+        timeout-minutes: 1
+        continue-on-error: true
+        env:
+          LOCAL_CRATES: ${{ steps.dependencies.outputs.local }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -ra crates <<< "$LOCAL_CRATES"
+          test "${#crates[@]}" -gt 0
+          args=()
+          for crate in "${crates[@]}"; do args+=(-p "$crate"); done
+          cargo clean --locked --offline --profile "$CACHE_PROFILE" "${args[@]}"
+      - &save-rust
+        name: Save compiled dependencies for the next candidate
+        timeout-minutes: 3
+        if: steps.prune.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.rust.outputs.cache-primary-key }}
+          path: |
+            ${{ env.CACHE_DIR }}/deps
+            ${{ env.CACHE_DIR }}/build
+            ${{ env.CACHE_DIR }}/.fingerprint
+
   package:
     needs: draft
     if: github.event.repository.visibility == 'public'
@@ -165,6 +229,8 @@ jobs:
     env:
       # Hosted packaging uses the runner's capacity instead of the local limit.
       CARGO_BUILD_JOBS: default
+      CACHE_DIR: target/release
+      CACHE_PROFILE: release
       CHANNEL: ${{ needs.draft.outputs.channel }}
       TAG: ${{ needs.draft.outputs.tag }}
       TRIPLE: ${{ matrix.triple }}
@@ -182,32 +248,9 @@ jobs:
           npm install --global pnpm@12.18.0
           pnpm install --frozen-lockfile
           rustc -vV | grep -F "host: $TRIPLE"
-      - name: Identify locked Rust dependencies
-        if: ${{ !inputs.cold }}
-        id: dependencies
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          test -n "${ImageVersion:-}"
-          echo "image=$ImageVersion" >> "$GITHUB_OUTPUT"
-          node scripts/release-cache.mjs >> "$GITHUB_OUTPUT"
-      - name: Restore compiled dependencies for this target
-        if: steps.dependencies.outcome == 'success'
-        id: rust
-        timeout-minutes: 3
-        continue-on-error: true
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          key: desktop-deps-v1-${{ matrix.triple }}-${{ steps.dependencies.outputs.image }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ steps.dependencies.outputs.digest }}
-          path: |
-            target/release/deps
-            target/release/build
-            target/release/.fingerprint
-      - name: Discard any partial restore before building
-        if: steps.rust.outcome != 'success' || steps.rust.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          if [[ -d target/release ]]; then mv target/release "$RUNNER_TEMP/incomplete-release"; fi
+      - *rust-key
+      - *restore-rust
+      - *ensure-clean
       - name: Build and sign the updater package
         env:
           SIGNING_KEY: ${{ secrets[matrix.key] }}
@@ -261,33 +304,8 @@ jobs:
           test "${#files[@]}" = 3
           gh release upload "$TAG" "${files[@]}"
 
-      # Remove all workspace and path-patched crates before saving. Cache
-      # maintenance failures must never fail a release or save after a failed clean.
-      - name: Exclude local crates from the dependency cache
-        if: steps.rust.outcome == 'success' && steps.rust.outputs.cache-hit != 'true' && steps.rust.outputs.cache-primary-key != ''
-        id: prune
-        timeout-minutes: 1
-        continue-on-error: true
-        env:
-          LOCAL_CRATES: ${{ steps.dependencies.outputs.local }}
-        run: |
-          set -euo pipefail
-          read -ra crates <<< "$LOCAL_CRATES"
-          test "${#crates[@]}" -gt 0
-          args=()
-          for crate in "${crates[@]}"; do args+=(-p "$crate"); done
-          cargo clean --locked --offline --release "${args[@]}"
-      - name: Save compiled dependencies for the next candidate
-        timeout-minutes: 3
-        if: steps.prune.outcome == 'success'
-        continue-on-error: true
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          key: ${{ steps.rust.outputs.cache-primary-key }}
-          path: |
-            target/release/deps
-            target/release/build
-            target/release/.fingerprint
+      - *prune-rust
+      - *save-rust
 
   verify:
     needs: [draft, package]

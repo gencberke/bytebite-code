@@ -133,9 +133,10 @@ The [workflow](../../.github/workflows/desktop-release.yml) requires public
 hosted runners and uploads directly to the draft without Actions artifact
 storage. Keep the public-only guard and standard runners.
 
-Package jobs reuse compiled Rust dependencies across version bumps on the
-same target, hosted image and toolchain. The [dependency key](../../scripts/release-cache.mjs)
-tracks the resolved graph. After upload, exclude local and patched crates
+Checks and packaging keep separate caches of compiled Rust dependencies
+across version bumps. Each requires the same OS, architecture, hosted image,
+toolchain, build profile, dependency inputs and local Wry patch. The [dependency key](../../scripts/release-cache.mjs)
+tracks the resolved graph. After checks or upload, exclude local and patched crates
 before saving Cargo dependencies. No release bundle, installer or signing
 key belongs in the cache. A miss builds from scratch. A cache hit never
 skips package creation, launch checks or download verification. If results
