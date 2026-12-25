@@ -1,4 +1,5 @@
 //! Compact labels for shell work. These never replace executable input or approval text.
+use std::collections::HashSet;
 use std::path::Path;
 
 /// Longest label, in characters: one display line beside a verb.
@@ -48,6 +49,7 @@ fn windows_path(word: &str) -> bool {
 pub fn command_target(command: &str, cwd: Option<&Path>) -> Option<String> {
     let unwrapped = shell_script(command);
     let mut named: Vec<(String, Option<String>)> = Vec::new();
+    let mut seen = HashSet::new();
     let mut quiet = None;
     for step in steps(unwrapped.as_deref().unwrap_or(command)) {
         let Some(program) = step_target(step, cwd) else {
@@ -60,7 +62,7 @@ pub fn command_target(command: &str, cwd: Option<&Path>) -> Option<String> {
         }
         let argument = step_argument(&program, step, cwd);
         let step = (program, argument);
-        if !named.contains(&step) {
+        if seen.insert(step.clone()) {
             named.push(step);
         }
     }
@@ -106,7 +108,18 @@ fn shell_script(command: &str) -> Option<String> {
 fn is_quiet(program: &str) -> bool {
     matches!(
         program,
-        "cd" | "echo" | "printf" | "true" | "set" | "export" | "pwd" | "mktemp" | "date" | "sleep"
+        "[" | "[["
+            | "test"
+            | "cd"
+            | "echo"
+            | "printf"
+            | "true"
+            | "set"
+            | "export"
+            | "pwd"
+            | "mktemp"
+            | "date"
+            | "sleep"
     )
 }
 
@@ -131,6 +144,13 @@ fn steps(script: &str) -> Vec<&str> {
                 }
             }
             (byte @ (b'\'' | b'"' | b'`'), None) => quote = Some(byte),
+            // `$((1 << 4))` shifts; it opens no here-document.
+            (b'$' | b'(', None)
+                if script[at..].trim_start_matches('$').starts_with("((")
+                    && let Some(close) = script[at..].find("))") =>
+            {
+                at += close + 1;
+            }
             (b'$', None) if next == Some(b'(') => {
                 depth += 1;
                 at += 1;
@@ -145,15 +165,33 @@ fn steps(script: &str) -> Vec<&str> {
             (b'<', None) if next == Some(b'<') && bytes.get(at + 2) == Some(&b'<') => at += 2,
             (b'<', None) if next == Some(b'<') => {
                 let word = script[at + 2..].trim_start_matches(['-', ' ']);
-                let word = word
-                    .split(|ch: char| ch.is_whitespace() || matches!(ch, ';' | '&' | '|' | ')'))
-                    .next()
-                    .unwrap_or("");
-                heredocs.push(word.trim_matches(['\'', '"', '\\']));
+                let quoted = word.chars().next().filter(|ch| matches!(ch, '\'' | '"'));
+                heredocs.push(match quoted {
+                    Some(quote) => word[1..].split(quote).next().unwrap_or(""),
+                    None => word
+                        .split(|ch: char| ch.is_whitespace() || matches!(ch, ';' | '&' | '|' | ')'))
+                        .next()
+                        .unwrap_or("")
+                        .trim_matches('\\'),
+                });
+                if let Some(quote) = quoted {
+                    // Step over the quoted word, which may hold spaces.
+                    let open = script.len() - word.len();
+                    at = script[open + 1..]
+                        .find(quote)
+                        .map_or(open, |close| open + 1 + close);
+                    at += 1;
+                    continue;
+                }
                 at += 1;
             }
             (b'|', None) if depth == 0 && next != Some(b'|') => {
-                end.get_or_insert(at);
+                let stop = *end.get_or_insert(at);
+                if stage_acts(&script[at + 1..]) {
+                    found.push(&script[start..stop]);
+                    start = at + 1;
+                    end = None;
+                }
             }
             (byte @ (b'&' | b'|' | b';' | b'\n'), None) if depth == 0 => {
                 // `2>&1` and `&>file` redirect.
@@ -233,53 +271,190 @@ fn command_word(step: &str) -> &str {
     step
 }
 
+/// How to read a program's words: its options without a value, those with one, and
+/// which plain word names what it works on.
+struct Words {
+    flags: &'static str,
+    valued: &'static [&'static str],
+    names: Names,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Names {
+    Pattern,
+    FirstPath,
+    LastFile,
+    /// The last file after a script.
+    FileAfterScript,
+    Command,
+}
+
+fn words_of(program: &str) -> Option<Words> {
+    let (flags, valued, names): (_, &'static [&'static str], _) = match program {
+        "rg" => (
+            "nilwvcoFPSNsHILUuzaqp",
+            &["-g", "--glob", "-t", "--type", "-T", "-A", "-B", "-C", "-m"],
+            Names::Pattern,
+        ),
+        "grep" | "egrep" => (
+            "nrRilwvcoEFPshHaIqLzU",
+            &[
+                "-A",
+                "-B",
+                "-C",
+                "-m",
+                "--include",
+                "--exclude",
+                "--exclude-dir",
+            ],
+            Names::Pattern,
+        ),
+        "cat" => ("nbestuvAET", &[], Names::LastFile),
+        "head" | "tail" => ("qvfFr", &["-n", "-c"], Names::LastFile),
+        "nl" => ("ba", &["-w", "-s"], Names::LastFile),
+        "wc" => ("lwcmL", &[], Names::LastFile),
+        "sed" => ("nErsi", &[], Names::FileAfterScript),
+        "jq" => ("rcesSMCaj", &[], Names::FileAfterScript),
+        "ls" => ("laAhtrR1FGdSps", &[], Names::FirstPath),
+        "tree" => ("adfC", &["-L", "-I"], Names::FirstPath),
+        "find" => ("LHP", &[], Names::FirstPath),
+        "mkdir" => ("pv", &["-m"], Names::FirstPath),
+        "rm" => ("rfvdiRI", &[], Names::FirstPath),
+        "touch" => ("acm", &["-t", "-d", "-r"], Names::FirstPath),
+        "xargs" => ("0rt", &["-n", "-I", "-P", "-L"], Names::Command),
+        _ => return None,
+    };
+    Some(Words {
+        flags,
+        valued,
+        names,
+    })
+}
+
 /// The word that tells one use of a common program from another: the file it reads or
-/// the text it looks for.
+/// the text it looks for. An option it does not know may take the next word, so the
+/// argument is left out rather than guessed.
 fn step_argument(program: &str, step: &str, cwd: Option<&Path>) -> Option<String> {
+    let known = words_of(program)?;
     let words = shlex::split(step)?;
     let position = words.iter().position(|word| {
         Path::new(word).file_name().and_then(|name| name.to_str()) == Some(program)
     })?;
-    let mut plain = Vec::new();
+    let mut plain: Vec<&str> = Vec::new();
     let mut words = words[position + 1..].iter().map(String::as_str);
-    let search = matches!(program, "rg" | "grep" | "egrep" | "ag");
     while let Some(word) = words.next() {
-        if word.starts_with(['>', '<']) || word.starts_with("2>") || word.starts_with("1>") {
+        if word
+            .trim_start_matches(|ch: char| ch.is_ascii_digit())
+            .starts_with(['>', '<'])
+        {
             break;
         }
-        if search && word == "-e" {
-            plain.extend(words.next());
-        } else if search && matches!(word, "-g" | "--glob" | "-t" | "-A" | "-B" | "-C" | "-m") {
-            words.next();
-        } else if !word.starts_with('-') || word == "-" {
-            plain.push(word);
+        let option = word.strip_prefix('-').filter(|rest| !rest.is_empty());
+        match option {
+            None if word.is_empty() => {}
+            None => {
+                plain.push(word);
+                if matches!(
+                    known.names,
+                    Names::Pattern | Names::FirstPath | Names::Command
+                ) {
+                    break;
+                }
+            }
+            Some(_) if known.names == Names::Pattern && word == "-e" => {
+                plain.extend(words.next());
+                break;
+            }
+            Some(_) if known.valued.contains(&word) => {
+                words.next();
+            }
+            Some(rest) => {
+                let understood = rest.chars().all(|ch| known.flags.contains(ch))
+                    || rest.starts_with('-') && rest.contains('=')
+                    || rest.chars().all(|ch| ch.is_ascii_digit())
+                    || known
+                        .valued
+                        .iter()
+                        .any(|name| name.len() == 2 && word.starts_with(name));
+                if !understood {
+                    return None;
+                }
+            }
         }
     }
-    let file = |path: &str| {
+    let file = |path: &&str| {
         Path::new(path)
             .file_name()
             .and_then(|name| name.to_str())
             .map(str::to_owned)
     };
-    let argument = match program {
-        "rg" | "grep" | "egrep" | "ag" => plain.first().map(|text| (*text).to_owned()),
-        "cat" | "head" | "tail" | "nl" | "less" | "bat" | "wc" => {
-            plain.last().and_then(|path| file(path))
-        }
-        "sed" | "awk" | "jq" => plain.get(1..)?.last().and_then(|path| file(path)),
-        "ls" | "find" | "tree" | "mkdir" | "rm" | "touch" => {
-            plain.first().map(|path| relative(path, cwd))
-        }
-        _ => None,
+    let argument = match known.names {
+        Names::Pattern | Names::Command => plain.first().map(|text| (*text).to_owned()),
+        Names::FirstPath => plain.first().map(|path| relative(path, cwd)),
+        Names::LastFile => plain.last().and_then(file),
+        Names::FileAfterScript => plain.get(1..)?.last().and_then(file),
     }?;
     let argument = argument.trim();
-    if argument.is_empty() || argument == "." || argument.contains(['$', '`', '\n']) {
+    if argument.is_empty()
+        || argument == "."
+        || argument.contains(['$', '`', '\n'])
+        || may_be_secret(argument)
+    {
         return None;
     }
     Some(match argument.char_indices().nth(ARGUMENT_CHARS) {
         Some((end, _)) => format!("{}…", &argument[..end]),
         None => argument.to_owned(),
     })
+}
+
+/// Labels show in folded rows and lists, so a searched password or token stays in the
+/// full command only.
+fn may_be_secret(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    text.contains('=')
+        || lower.contains("bearer ")
+        || [
+            "ghp_",
+            "gho_",
+            "github_pat_",
+            "glpat-",
+            "sk-",
+            "xox",
+            "akia",
+            "eyj",
+        ]
+        .iter()
+        .any(|mark| lower.contains(mark))
+        || text
+            .split(|ch: char| !ch.is_ascii_alphanumeric())
+            .any(|run| {
+                run.len() >= 20
+                    && run.contains(|ch: char| ch.is_ascii_digit())
+                    && run.contains(|ch: char| ch.is_ascii_alphabetic())
+            })
+}
+
+/// A later stage of a pipeline that acts on something rather than filtering text.
+fn stage_acts(rest: &str) -> bool {
+    matches!(
+        rest.split_whitespace().next().unwrap_or(""),
+        "xargs"
+            | "kubectl"
+            | "ssh"
+            | "sh"
+            | "bash"
+            | "zsh"
+            | "tee"
+            | "sudo"
+            | "psql"
+            | "sqlite3"
+            | "docker"
+            | "patch"
+            | "git"
+            | "gh"
+            | "pbcopy"
+    )
 }
 
 /// The program one step runs, with its subcommand or script.
@@ -534,6 +709,50 @@ mod tests {
         ] {
             assert_eq!(
                 command_target(line, Some(cwd)).as_deref(),
+                Some(target),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_label_never_guesses_an_argument_or_shows_a_secret() {
+        for (line, target) in [
+            ("rg -n --type rust foo src", "rg foo"),
+            ("grep -rn --include '*.rs' foo src", "grep foo"),
+            ("rg --colors x foo", "rg"),
+            ("grep -f patterns.txt file.txt", "grep"),
+            ("mkdir -m 755 build", "mkdir build"),
+            ("ls -I node_modules src", "ls"),
+            ("grep password=hunter2 .env", "grep"),
+            ("rg -e ghp_abcdef src", "rg"),
+            ("rg 9f8e7d6c5b4a39281706abcd logs", "rg"),
+            ("jq -n --arg token hunter2", "jq"),
+        ] {
+            assert_eq!(
+                command_target(line, None).as_deref(),
+                Some(target),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn steps_that_do_the_work_are_not_hidden() {
+        for (line, target) in [
+            (
+                "echo $((1 << 4))\ncargo test\ngit push",
+                "cargo test, git push",
+            ),
+            ("cat <<\"E O\"\nrm x\nE O\ngit push", "cat, git push"),
+            (
+                "cat list.txt | sort | xargs -0 rm -rf",
+                "cat list.txt, xargs rm",
+            ),
+            ("[ -f x ] && rm x", "rm x"),
+        ] {
+            assert_eq!(
+                command_target(line, None).as_deref(),
                 Some(target),
                 "{line}"
             );

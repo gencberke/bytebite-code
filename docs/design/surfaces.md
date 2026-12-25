@@ -155,12 +155,11 @@ the words Settings uses, the one action it needs (Sign in, Cancel, Try again, or
 Install, which opens the maker's guide) and Remove. A line grows only for what
 needs the user: the install or update command with Copy, the sign-in page, or
 the reason a check or sign-in failed. While one is not installed, a line under
-the card says how to install it and that coming back checks again. Check again sits under the card, with a
-
-- button for each removed agent, so removal needs no confirmation
-  ([GEN-352](https://linear.app/gencberke/issue/GEN-352), accepted 2026-12-22).
-  One ready agent enables Continue, also while others are still checking; with
-  none, the step offers Continue without an agent.
+the card says how to install it and that coming back checks again. Check again sits under the card,
+with a + button for each removed agent, so removal needs no confirmation
+([GEN-352](https://linear.app/gencberke/issue/GEN-352), accepted 2026-12-22).
+One ready agent enables Continue, also while others are still checking; with
+none, the step offers Continue without an agent.
 
 Every choice saves at once and stays in Settings. Finishing records the first
 run in the settings store and opens the New session canvas; it never shows

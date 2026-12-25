@@ -15,6 +15,44 @@ pub fn readable(result: &Value) -> String {
     }
 }
 
+/// An MCP result. Its text alone is enough only when it repeats the structured result,
+/// as servers are asked to do; otherwise both are kept.
+pub fn mcp_result(result: &Value) -> Option<String> {
+    let blocks = result["content"].as_array();
+    let text = blocks
+        .filter(|blocks| !blocks.is_empty())
+        .map(|_| readable(&result["content"]));
+    let structured = &result["structuredContent"];
+    if structured.is_null() {
+        return text.or_else(|| blocks.map(|_| String::new()));
+    }
+    let structured_text = json_text(structured);
+    Some(match text {
+        Some(text)
+            if serde_json::from_str::<Value>(&text).is_ok_and(|same| same == *structured) =>
+        {
+            text
+        }
+        Some(text) if text != structured_text => format!("{text}\n\n{structured_text}"),
+        _ => structured_text,
+    })
+}
+
+/// Whether a value is an MCP result and nothing more, so reading it loses no field.
+pub fn is_mcp_result(value: &Value) -> bool {
+    value["content"]
+        .as_array()
+        .is_some_and(|blocks| blocks.iter().all(is_block))
+        && value.as_object().is_some_and(|fields| {
+            fields.keys().all(|key| {
+                matches!(
+                    key.as_str(),
+                    "content" | "structuredContent" | "isError" | "_meta"
+                )
+            })
+        })
+}
+
 /// A value as JSON, or as itself when it is text, with binary data left out.
 pub fn json_text(value: &Value) -> String {
     if let Some(text) = value.as_str() {
@@ -90,6 +128,26 @@ mod tests {
         assert_eq!(readable(&result), "first\nsecond\n[Image]\nWebSearch");
         assert_eq!(readable(&json!("plain")), "plain");
         assert_eq!(readable(&Value::Null), "");
+    }
+
+    #[test]
+    fn an_mcp_result_keeps_structured_data_its_text_does_not_repeat() {
+        let result = |text: &str| json!({"structuredContent":{"count":2},"content":[{"type":"text","text":text}]});
+        assert_eq!(
+            mcp_result(&result(r#"{ "count": 2 }"#)).unwrap(),
+            r#"{ "count": 2 }"#
+        );
+        assert_eq!(
+            mcp_result(&result("2 issues")).unwrap(),
+            "2 issues\n\n{\"count\":2}"
+        );
+        assert!(is_mcp_result(&result("x")));
+        assert!(!is_mcp_result(
+            &json!({"path":"a","content":["l1"],"total":5})
+        ));
+        assert!(!is_mcp_result(
+            &json!({"content":[{"type":"text","text":"a"}],"total":5})
+        ));
     }
 
     #[test]

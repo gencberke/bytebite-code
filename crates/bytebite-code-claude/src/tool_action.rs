@@ -85,14 +85,13 @@ pub(crate) fn describe(
 
 /// Claude puts a failed command's exit code on the first line of its output.
 pub(crate) fn with_exit(
-    name: &str,
     mut action: Option<ToolAction>,
     output: &str,
     status: WorkStatus,
 ) -> Option<ToolAction> {
-    if name == "Bash"
-        && status == WorkStatus::Failed
+    if status == WorkStatus::Failed
         && let Some(action) = &mut action
+        && action.kind == ToolActionKind::Command
     {
         action.exit_code = output
             .lines()
@@ -126,6 +125,17 @@ mod tests {
     fn run(name: &str, input: Value) -> (String, Option<(ToolActionKind, String, Option<String>)>) {
         let (title, action) = describe(name, &input, Path::new("/work/app"));
         (title, action.map(|a| (a.kind, a.target, a.intent)))
+    }
+
+    #[test]
+    fn a_failed_command_carries_the_exit_code_claude_wrote_first() {
+        let input = serde_json::json!({"command":"cargo test","description":"Run tests"});
+        let (_, action) = describe("Bash", &input, std::path::Path::new("/work"));
+        let code =
+            |output: &str, status| with_exit(action.clone(), output, status).unwrap().exit_code;
+        assert_eq!(code("Exit code 101\nerror", WorkStatus::Failed), Some(101));
+        assert_eq!(code("Exit code 101\nerror", WorkStatus::Succeeded), None);
+        assert_eq!(code("Command timed out", WorkStatus::Failed), None);
     }
 
     #[test]

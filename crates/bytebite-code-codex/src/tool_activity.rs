@@ -1,5 +1,5 @@
 use bytebite_code_contracts::{ToolAction, ToolActionKind};
-use bytebite_code_provider::tool_output::{json_text, readable};
+use bytebite_code_provider::tool_output::{json_text, mcp_result};
 use serde_json::Value;
 
 use super::{ItemKind, ItemProjection, WorkItem, WorkStatus, cap_output};
@@ -154,17 +154,7 @@ fn web_results(results: &Value) -> String {
 }
 
 fn mcp_output(native: &Value) -> Option<String> {
-    let result = &native["result"];
-    // A server that structures its result repeats it as text for people to read.
-    let text = result["content"]
-        .as_array()
-        .filter(|blocks| !blocks.is_empty())
-        .map(|_| readable(&result["content"]));
-    let output = if result["structuredContent"].is_null() {
-        text.or_else(|| result["content"].is_array().then(String::new))
-    } else {
-        text.or_else(|| Some(json_text(&result["structuredContent"])))
-    };
+    let output = mcp_result(&native["result"]);
     match (native["error"]["message"].as_str(), output) {
         (Some(error), Some(output)) if !output.is_empty() => Some(format!("{error}\n\n{output}")),
         (Some(error), _) => Some(error.into()),
@@ -236,18 +226,6 @@ mod tests {
         let action = work.action.unwrap();
         assert_eq!(action.kind, ToolActionKind::Search);
         assert_eq!(action.target, "needle in https://example.invalid");
-    }
-
-    #[test]
-    fn a_structured_result_reads_as_the_text_its_server_wrote() {
-        let result = json!({"status":"completed","result":{
-            "structuredContent":{"count":2},
-            "content":[{"type":"text","text":"2 issues found"}]
-        }});
-        assert_eq!(mcp(&result, None, true).2.unwrap().output, "2 issues found");
-        let bare =
-            json!({"status":"completed","result":{"structuredContent":{"count":2},"content":[]}});
-        assert_eq!(mcp(&bare, None, true).2.unwrap().output, r#"{"count":2}"#);
     }
 
     #[test]

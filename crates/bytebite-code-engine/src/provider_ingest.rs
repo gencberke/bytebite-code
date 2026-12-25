@@ -1109,7 +1109,8 @@ fn keep_shown_replies(session: &SessionState, turn_id: &str, changes: &mut Vec<E
     }
 }
 /// A tool call still open when its Turn is confirmed stopped was cut off by that stop.
-/// Commands are left out: a provider can keep one running in the background.
+/// `CommandExecution` is left out: Codex can keep such a command running in the background.
+/// Claude's Bash is a Tool, and one it moves to the background returns its result first.
 fn interrupt_open_calls(session: &SessionState, turn_id: &str, changes: &mut Vec<EntityUpdate>) {
     for item in &session.detail.items {
         if item.turn_id != turn_id

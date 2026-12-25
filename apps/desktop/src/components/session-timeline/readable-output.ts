@@ -3,12 +3,13 @@
 
 /** Longest JSON laid out for reading; a larger body stays as it came. */
 const JSON_LIMIT = 256 * 1024
+/** Deeper nesting is mostly indentation. */
+const JSON_DEPTH = 32
 
 const escapes =
-  /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[PX^_][^\u001b]*\u001b\\|[ -/]*[0-OQ-WYZ\\`-~])/g
+  /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b\n]*(?:\u0007|\u001b\\)|[PX^_][^\u001b\n]*\u001b\\|[ -/]*[0-OQ-WYZ\\`-~])/g
 /** A sequence whose end has not streamed in yet. */
-const openEscape = /\u001b(?:\[[0-?]*[ -/]*|\][^\u0007\u001b]*|[PX^_][^\u001b]*)?$/
-const overstrike = /[^\n\b][\b]/g
+const openEscape = /\u001b(?:\[[0-?]*[ -/]*|\][^\u0007\u001b\n]*|[PX^_][^\u001b\n]*)?$/
 
 /** The line a terminal leaves after its carriage returns, such as a progress bar's last state. */
 function settledLine(line: string) {
@@ -22,11 +23,13 @@ function settledLine(line: string) {
 /** Output without color codes, cursor movement or the earlier states of a rewritten line. */
 export function terminalText(output: string) {
   let text = output
-  if (text.includes('\u001b')) text = text.replace(escapes, '').replace(openEscape, '')
-  while (text.includes('\b')) {
-    const next = text.replace(overstrike, '')
-    if (next === text) break
-    text = next
+  if (text.includes('\u001b')) text = text.replace(escapes, '').replace(openEscape, '').replaceAll('\u001b', '')
+  if (text.includes('\b')) {
+    const kept: string[] = []
+    for (const char of text)
+      if (char !== '\b') kept.push(char)
+      else if (kept.length && kept.at(-1) !== '\n') kept.pop()
+    text = kept.join('')
   }
   if (!/\r(?!\n|$)/.test(text)) return text
   return text.split('\n').map(settledLine).join('\n')
@@ -47,7 +50,7 @@ export function readableJson(text: string) {
   const line = () => '\n' + '  '.repeat(depth)
   for (const [token] of source.matchAll(/"(?:[^"\\]|\\.)*"|[{[]\s*[}\]]|[{}[\],:]|[^\s"{}[\],:]+/g)) {
     if (token === '{' || token === '[') {
-      depth++
+      if (++depth > JSON_DEPTH) return text
       result += token + line()
     } else if (token === '}' || token === ']') {
       depth--

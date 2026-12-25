@@ -2250,7 +2250,6 @@ async fn read_turn_frames(
                                                     action: tool_action::completed_action(
                                                         name,
                                                         tool_action::with_exit(
-                                                            name,
                                                             action.clone(),
                                                             &output,
                                                             status,

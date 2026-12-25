@@ -7,6 +7,7 @@ test('output reads as a terminal leaves it', () => {
   assert.equal(terminalText('10%\r50%\r100%\ndone'), '100%\ndone')
   assert.equal(terminalText('\u001b]0;title\u0007ready\u001b[3'), 'ready')
   assert.equal(terminalText('wait \u001b]0;half a title'), 'wait ')
+  assert.equal(terminalText('\u001b]0;never closed\nerror: failed'), ']0;never closed\nerror: failed')
   assert.equal(terminalText('ab\b\bcd'), 'cd')
 })
 
@@ -19,5 +20,6 @@ test('compact JSON is laid out without changing a value', () => {
   const shown = readableJson(source)
   assert.ok(shown.startsWith('{\n  "id": 12345678901234567890,\n  "rows": [\n    {\n      "a": "x,{y}: \\"z\\""'))
   assert.deepEqual(JSON.parse(shown), JSON.parse(source))
-  for (const text of ['[not json]', '{"cut": ', 'text', '{\n"a": 1\n}']) assert.equal(readableJson(text), text)
+  const deep = '['.repeat(20_000) + '1' + ']'.repeat(20_000)
+  for (const text of [deep, '[not json]', '{"cut": ', 'text', '{\n"a": 1\n}']) assert.equal(readableJson(text), text)
 })

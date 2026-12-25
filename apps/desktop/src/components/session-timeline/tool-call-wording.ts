@@ -73,7 +73,8 @@ export function mcpCallTarget(name: string, input?: string) {
   for (const key of tellingInputs) {
     const value = (values as Record<string, unknown>)[key]
     const line = typeof value === 'string' ? value.trim().split('\n', 1)[0] : undefined
-    if (line) return `${label} · ${line}`
+    // An address can carry a token in its query or its user part.
+    if (line) return `${label} · ${line.replace(/^(\w+:\/\/)(?:[^/@]*@)?([^?#]*).*$/, '$1$2')}`
   }
   return label
 }

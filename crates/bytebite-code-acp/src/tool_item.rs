@@ -3,7 +3,7 @@ use crate::edit_patch;
 use bytebite_code_contracts::{
     FileChange, ItemKind, ToolAction, ToolActionKind, WorkItem, WorkStatus,
 };
-use bytebite_code_provider::tool_output::readable;
+use bytebite_code_provider::tool_output::{is_mcp_result, mcp_result, readable};
 use bytebite_code_runtime::FRAME_LIMIT;
 use serde_json::Value;
 use std::path::Path;
@@ -191,7 +191,7 @@ fn project(
             let output = match content_text() {
                 text if !text.is_empty() => text,
                 // An MCP result keeps its content blocks inside the raw output.
-                _ if raw_output["content"].is_array() => readable(&raw_output["content"]),
+                _ if is_mcp_result(raw_output) => mcp_result(raw_output).unwrap_or_default(),
                 _ => readable(raw_output),
             };
             let input = match mcp_input.unwrap_or(&tool["rawInput"]) {
