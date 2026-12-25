@@ -12,7 +12,7 @@ import { RealProviders } from './provider-source'
 import { createQuestionSubmissions, createRealConversationSource } from './conversation-source'
 import { createRealWorkControlSource } from './work-control-source'
 import { realHistoryReader } from './history-reader'
-import { invoke } from '@tauri-apps/api/core'
+import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { AttachmentDragEvent } from '@/app-source/attachment-source'
 import type { BranchSource } from '@/app-source/branch-source'
@@ -276,6 +276,7 @@ export function createRealSessionSource(): RealSessionSource {
       get openPagePreview() {
         return openPagePreview
       },
+      audioUrl: (session, path) => `${convertFileSrc('', 'workspace-audio')}?${new URLSearchParams({ session, path })}`,
       conversation,
       workspaceChanges,
       workspaceFiles,

@@ -1166,6 +1166,7 @@ async fn check_introductions(enabled: bool) {
     assert!(told[0].contains("data-expr") && !told[1].contains("data-expr"));
     assert_eq!(told[0].contains("workspace .html"), enabled);
     assert!(!told[1].contains(".html"));
+    assert!(told[0].contains(".mp3") && !told[1].contains(".mp3"));
     assert!(visible[1].contains("`send_message`") && visible[1].contains("session_id \"parent\""));
     let launched: Vec<String> = fixture
         .script

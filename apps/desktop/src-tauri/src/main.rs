@@ -66,6 +66,7 @@ mod window_appearance;
 mod window_close;
 #[cfg(windows)]
 mod window_snap;
+mod workspace_audio;
 
 #[derive(Default)]
 struct RendererConnection(Mutex<Option<tauri::async_runtime::JoinHandle<()>>>);
@@ -701,7 +702,7 @@ fn main() {
     } else {
         builder
     };
-    let builder = page_preview::register(builder)
+    let builder = workspace_audio::register(page_preview::register(builder))
         .manage(page_preview::PagePreviews::default())
         .manage(app_updates::AppUpdates::default())
         .plugin(tauri_plugin_dialog::init())

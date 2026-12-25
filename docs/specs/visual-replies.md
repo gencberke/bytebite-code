@@ -58,6 +58,21 @@ with **Retry**.
 The agent is told once, in its introduction, to link a self-contained page
 alone in a paragraph and to say when the chat cannot show something.
 
+### Linked audio
+
+A paragraph in a settled reply that contains only a link to a workspace `.mp3`,
+`.wav` or `.m4a` file shows a player: Play or Pause, the link, a position slider
+and the time. The link still opens the file. Links inside a sentence or a list,
+and files outside the workspace, are unchanged or fail on the card.
+
+Nothing is read before the first Play, so the length appears then. The host
+sends at most 1 MiB per request through the confined workspace reader, and
+seeking asks only for the part it needs. Starting one recording pauses the
+other. Playback stops when its reply leaves the window's history or the reader
+opens another Session. A file that cannot be read or decoded is named on the
+card, and Play tries again. There is no waveform, since drawing one decodes the
+whole file.
+
 ## Invariants and failures
 
 A linked page runs in a frame with an opaque origin and its own content policy.
@@ -144,3 +159,8 @@ listeners. On Windows a peer can start while its packets remain blocked.
 Check the DNS control and the unavailable path using the
 [native guide](../testing-native.md#windows-linked-pages). Repeat after
 Tauri, Wry or webview upgrades.
+
+For linked audio run `pnpm test:native --ui-parity --case linked-audio`. It
+checks that nothing is read before Play, that a long recording seeks without
+reading everything between, and that a missing file is named. The recording is
+silent.

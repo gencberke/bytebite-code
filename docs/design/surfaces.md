@@ -174,7 +174,8 @@ tries again (`onboarding/onboarding:basicsSaveFailed`,
 the code inset with its source and copy controls. A diagram opens on click.
 A visual has local inputs and a larger view. A [linked page](../specs/visual-replies.md#linked-pages)
 runs on the same inset at a fixed height, and **Expand** fills the window with it
-(`linkedPage`, provisional for [GEN-363](https://linear.app/gencberke/issue/GEN-363)). Tables stay on the canvas with
+(`linkedPage`, provisional for [GEN-363](https://linear.app/gencberke/issue/GEN-363)). [Linked audio](../specs/visual-replies.md#linked-audio)
+plays from one control-height row on the same inset (`linkedAudio`, pending owner review). Tables stay on the canvas with
 Expand visible. Reveal Markdown and CSV on hover or keyboard focus. Keep
 them visible on touch devices and in the expanded table. Ask in chat appears over selected answer text. Its popover is a small composer: two quiet lines of the passage, a field that grows with the comment and a round add button. The card is the field, so it draws no inner box. The passage stays marked in the reply
 (`quote-editor.fixture.tsx`, provisional for [GEN-365](https://linear.app/gencberke/issue/GEN-365)).

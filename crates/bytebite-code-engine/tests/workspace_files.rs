@@ -160,6 +160,30 @@ fn git(root: &Path, args: &[&str]) {
 }
 
 #[tokio::test]
+async fn a_range_read_is_bounded_and_confined() {
+    let (_temp, root, control) = sandbox();
+    let session = Session::new(&root, &control, false);
+    fs::write(root.join("take.wav"), b"0123456789").unwrap();
+    fs::write(control.join("secret.wav"), "outside").unwrap();
+    folder_link(&control, &root.join("escape"));
+    let read = |path: &str, start, limit| {
+        session
+            .engine
+            .read_workspace_file_range(session.id.clone(), path.into(), start, limit)
+    };
+    assert_eq!(read("take.wav", 0, 4).await, Ok((b"0123".to_vec(), 10)));
+    assert_eq!(read("take.wav", 8, 4).await, Ok((b"89".to_vec(), 10)));
+    assert_eq!(read("take.wav", 10, 4).await, Ok((vec![], 10)));
+    assert_eq!(read("take.wav", 99, 4).await, Ok((vec![], 10)));
+    assert_eq!(
+        read("../control/secret.wav", 0, 4).await,
+        Err(Content::OutsideWorkspace)
+    );
+    assert!(read("escape/secret.wav", 0, 4).await.is_err());
+    assert_eq!(read("gone.wav", 0, 4).await, Err(Content::Missing));
+}
+
+#[tokio::test]
 async fn non_git_managed_reads_and_hostile_paths_are_confined() {
     let (_temp, root, control) = sandbox();
     let session = Session::new(&root, &control, true);
