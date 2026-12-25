@@ -27,9 +27,10 @@ Do not change it to match the app. Bring a conflict back with pictures.
 
 ## Host work
 
-1. **Frame.** Turn the system decorations off on Windows only. Check how
-   `tauri.windows.conf.json` merges: a `windows` array there may replace the
-   shared one, so keep the size, minimum size and label. Keep the window's
+1. **Frame.** Turn the system decorations off on Windows only. The `windows`
+   array in `tauri.windows.conf.json` replaces the shared one, so repeat its
+   size, minimum size, label and `transparent`; without the last, no
+   Transparency level shows anything (0.3.2-beta.2). Keep the window's
    shadow and rounded corners.
 2. **Source.** Add a platform source beside `real-source/window-close-source.ts`
    that reads and follows maximized and focus state and sends minimize, toggle
