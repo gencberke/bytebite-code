@@ -106,7 +106,7 @@ impl State {
             coalitions.insert(coalition);
         }
         let mut sessions: HashMap<&str, Vec<u64>> = HashMap::new();
-        let mut shared: HashMap<&str, Vec<u64>> = HashMap::new();
+        let mut shared: HashMap<&str, (Vec<u64>, Vec<ResourceRowSession>)> = HashMap::new();
         for (coalition, owner) in self.resource_usage.jobs.values() {
             coalitions.insert(*coalition);
             match owner {
@@ -114,7 +114,7 @@ impl State {
                     sessions.entry(id).or_default().push(*coalition)
                 }
                 JobOwner::SharedRuntime(instance) => {
-                    shared.entry(instance).or_default().push(*coalition)
+                    shared.entry(instance).or_default().0.push(*coalition)
                 }
                 _ => {}
             }
@@ -123,36 +123,36 @@ impl State {
             session_id: id.to_owned(),
             title: self.sessions[id].summary.title.clone(),
         };
-        // Sessions in the sidebar's order, then each shared runtime naming its Sessions.
-        let mut rows: Vec<RowPlan> = self
-            .order
-            .iter()
-            .filter_map(|id| {
-                let coalitions = sessions.remove(id.as_str())?;
-                let summary = &self.sessions[id].summary;
-                Some(RowPlan {
-                    provider_instance: summary.provider_instance.clone(),
-                    provider: summary.provider.clone(),
+        // One pass under the engine lock, regardless of the number of shared runtimes.
+        // Both individual rows and the Sessions attached to each runtime keep sidebar order.
+        let mut rows = Vec::with_capacity(sessions.len() + shared.len());
+        for id in &self.order {
+            if sessions.is_empty() && shared.is_empty() {
+                break;
+            }
+            let Some(session) = self.sessions.get(id) else {
+                continue;
+            };
+            if let Some(coalitions) = sessions.remove(id.as_str()) {
+                rows.push(RowPlan {
+                    provider_instance: session.summary.provider_instance.clone(),
+                    provider: session.summary.provider.clone(),
                     shared: false,
                     sessions: vec![title(id)],
                     coalitions,
-                })
-            })
-            .collect();
+                });
+            }
+            if !shared.is_empty()
+                && let Some(runtime) = self.runtime(id)
+                && runtime.attachment.is_some()
+                && let Some((_, attached)) = shared.get_mut(runtime.provider_instance.as_str())
+            {
+                attached.push(title(id));
+            }
+        }
         let mut instances: Vec<_> = shared.into_iter().collect();
-        instances.sort();
-        for (instance, coalitions) in instances {
-            let attached: Vec<_> = self
-                .order
-                .iter()
-                .filter(|id| {
-                    self.sessions.contains_key(id.as_str())
-                        && self.runtime(id).is_some_and(|runtime| {
-                            runtime.provider_instance == instance && runtime.attachment.is_some()
-                        })
-                })
-                .map(|id| title(id))
-                .collect();
+        instances.sort_unstable_by_key(|(instance, _)| *instance);
+        for (instance, (coalitions, attached)) in instances {
             let provider = attached
                 .first()
                 .map(|session| self.sessions[&session.session_id].summary.provider.clone())
