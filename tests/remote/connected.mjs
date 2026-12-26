@@ -123,7 +123,7 @@ async function login(label, { mobile = false, register = false } = {}) {
     await publish(join(root, 'temporary-recovery.json'), { recovery })
     await click(p, 'I saved it')
   }
-  await p.locator('.bb-header').waitFor()
+  await p.getByRole('heading', { name: /^(Choose a computer|No computers yet)$/ }).waitFor()
   if (mobile && !register) step('Connecting the phone')
   return p
 }
@@ -139,18 +139,15 @@ async function approve(label, digits, rights) {
 
 async function connect(p, label, readOnly = false) {
   await click(p, 'Choose a computer')
-  await p.getByRole('button', { name: new RegExp(host.ready.label) }).click()
-  if (readOnly)
-    for (const name of [/Start sessions/, /Answer questions/]) await p.getByRole('checkbox', { name }).click()
-  else {
-    await p.getByText('Files and terminal', { exact: true }).click()
-    for (const name of [/Review and import/, /Browse and download/, /Upload and replace/, /Run an interactive/])
-      await p.getByRole('checkbox', { name }).click()
-  }
+  await click(p, 'More for ' + host.ready.label)
+  await p.getByRole('menuitem', { name: 'Choose access…' }).click()
+  const changed = readOnly
+    ? [/Start new sessions/, /Answer questions/]
+    : [/Review and import/, /Browse and download/, /Upload and replace/, /Use a terminal/]
+  for (const name of changed) await p.getByRole('checkbox', { name }).click()
   await click(p, 'Ask for access')
-  const digits = (await p.getByLabel('Comparison digits').innerText()).replace(/\s/g, '')
+  const digits = (await p.locator('[data-slot="comparison-digits"]').innerText()).replace(/\s/g, '')
   await approve(label, digits, readOnly ? ['read'] : scopes)
-  await click(p, 'Open computer')
   await rows(p).first().waitFor()
   assert.ok((await rows(p).first().getAttribute('aria-label')) === host.ready.title)
   if (!readOnly) {
@@ -204,7 +201,7 @@ async function desktop(p) {
   await approve(label, (await client.call('digits')).digits, rights)
   await client.call('openComputer', { computer: host.ready.label })
   step('Leaving a phone draft open while another device updates the source session')
-  await click(p, 'Show sidebar')
+  await click(p, 'Back to sessions')
   await click(p, 'New session')
   await composer(p).fill(firstMessage)
   await p.locator('[data-slot="headline-project"]').filter({ hasText: 'remote-workbench' }).waitFor()
@@ -216,7 +213,7 @@ async function desktop(p) {
   assert.equal(await composer(p).inputValue(), firstMessage)
   // Change the source once more while the phone is elsewhere. Reopening
   // the draft must read its original source again before enabling Send.
-  await click(p, 'Show sidebar')
+  await click(p, 'Back to sessions')
   await rows(p).first().click()
   await p.locator('[data-turn-status="completed"]').first().waitFor()
   step('Checking desktop send and phone synchronization')
@@ -348,7 +345,8 @@ async function newSession(p, resumeDraft = false) {
       ? 'Opening a saved phone draft after the source changed'
       : 'Starting a new session in the host project from the phone'
   )
-  await click(p, 'Show sidebar')
+  await click(p, 'Back to sessions')
+  if (!resumeDraft) await click(p, 'Activity view')
   await click(p, resumeDraft ? 'New session' : 'New session in remote-workbench')
   const text = resumeDraft ? firstMessage : 'Summarize the existing fixture in a new session.'
   if (resumeDraft) assert.equal(await composer(p).inputValue(), text)

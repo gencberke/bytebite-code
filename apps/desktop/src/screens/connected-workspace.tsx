@@ -10,11 +10,13 @@ export function ConnectedWorkspace({
   peer,
   initialSessionId,
   mobileAccount,
+  mobileTabs,
   saveDownload
 }: {
   peer: RemotePeer
   initialSessionId?: string
   mobileAccount?: ReactNode
+  mobileTabs?: ReactNode
   saveDownload?: (name: string, blob: Blob) => Promise<void>
 }) {
   const current = useRemoteWorkspace(peer)
@@ -26,6 +28,7 @@ export function ConnectedWorkspace({
         controller={current.controller}
         initialSessionId={initialSessionId}
         mobileAccount={mobileAccount}
+        mobileTabs={mobileTabs}
       />
     </RemoteSessionContext.Provider>
   )

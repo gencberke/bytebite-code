@@ -1,11 +1,17 @@
 import { Button } from '@/components/ui/button'
 import { DesktopIcon } from '@/components/ui/icons'
-import { ChevronDown, CircleUserRound, LoaderCircle, RefreshCw, Unplug, X } from 'lucide-react'
+import { LoaderCircle, RefreshCw, Unplug, X } from 'lucide-react'
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Directory } from './connection/directory'
 import { usePeer } from './connection/transport'
 import type { RemoteDirectorySnapshot, RemoteDirectoryBinding } from './contracts'
-import { Account, Environments, Modal } from './panels'
+import { Devices, emptyAccount } from './devices'
+import { Settings } from './settings'
+import { useFormViewport } from './account/form-viewport'
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { MobilePage, MobileTabs, type MobileTab } from '@/components/app-shell/mobile-tabs'
+import { useMobileBack, useNarrowWeb } from '@/components/app-shell/mobile-navigation'
+import type { Permission } from '@/components/remote/remote-view'
 import { parseNotice, type Notice } from './notifications'
 import { ConnectComputer } from './pairing/connect-computer'
 import { EnvironmentContext, ComputerPicker, type EnvironmentMenu } from '@/components/remote/environment'
@@ -22,46 +28,10 @@ const statusText = {
   retrying: 'Reconnecting',
   incompatible: 'Update required'
 } as const
-type ConnectionStatus = keyof typeof statusText
-type Panel = 'computers' | 'account' | 'connect'
-type Open = (panel: Panel) => void
 type Props = {
   directory: Directory
   initialNotice: Notice | null
   signOut: () => Promise<void>
-}
-
-function Header({ open, label, status }: { open: Open; label?: string; status?: ConnectionStatus }) {
-  return (
-    <header className="bb-header">
-      <div className="bb-brand">
-        <img width="26" height="26" src="/icon.png" alt="ByteBite Code" />
-        <strong>ByteBite Code</strong>
-      </div>
-      <Button variant="ghost" className="bb-switch" aria-label="Choose computer" onClick={() => open('computers')}>
-        <DesktopIcon size={16} />
-        <bdi>{label ?? 'Computers'}</bdi>
-        <ChevronDown size={14} />
-      </Button>
-      {status && (
-        <span className="bb-status" data-status={status} aria-live="polite">
-          <i />
-          {statusText[status]}
-        </span>
-      )}
-      <span className="bb-grow" />
-      <Button
-        variant="ghost"
-        size="icon"
-        className="bb-icon"
-        onClick={() => open('account')}
-        aria-label="Account and devices"
-        title="Account and devices"
-      >
-        <CircleUserRound size={19} />
-      </Button>
-    </header>
-  )
 }
 
 export function Center({ children }: { children: ReactNode }) {
@@ -75,6 +45,7 @@ export function Center({ children }: { children: ReactNode }) {
 function Connected({
   directory,
   menu,
+  tabs,
   grant,
   label,
   notification,
@@ -82,6 +53,7 @@ function Connected({
 }: {
   directory: Directory
   menu: EnvironmentMenu
+  tabs: ReactNode
   grant: RemoteDirectoryBinding
   label: string
   notification: Notice | null
@@ -141,7 +113,16 @@ function Connected({
               </Center>
             }
           >
-            <ConnectedWorkspace peer={peer} initialSessionId={target} mobileAccount={<ComputerPicker menu={menu} />} />
+            <ConnectedWorkspace
+              peer={peer}
+              initialSessionId={target}
+              mobileAccount={
+                <div className="px-2 pb-2">
+                  <ComputerPicker menu={menu} />
+                </div>
+              }
+              mobileTabs={tabs}
+            />
           </Suspense>
         </EnvironmentContext.Provider>
       )}
@@ -149,11 +130,21 @@ function Connected({
   )
 }
 
-function Environment({ directory, snapshot, initialNotice, signOut }: Props & { snapshot: RemoteDirectorySnapshot }) {
+type Asking = { hostId: string; rights: Permission[] }
+
+function Environment({
+  directory,
+  snapshot,
+  stale,
+  initialNotice,
+  signOut
+}: Props & { snapshot: RemoteDirectorySnapshot; stale: boolean }) {
   const deviceId = directory.device.id
   const key = 'bytebite.remote.environment.' + snapshot.accountId + '.' + deviceId
-  const [panel, show] = useState<Panel>()
-  const [target, setTarget] = useState<string>()
+  const narrow = useNarrowWeb()
+  // A wide window shows its Sessions all the time. The other places open over them.
+  const [tab, setTab] = useState<MobileTab>('sessions')
+  const [asking, ask] = useState<Asking>()
   const [notification, notify] = useState(initialNotice?.clientId === deviceId ? initialNotice : null)
   const clearNotification = useCallback(() => notify(null), [])
   const [chosen, choose] = useState<string | undefined>(() => {
@@ -164,30 +155,34 @@ function Environment({ directory, snapshot, initialNotice, signOut }: Props & { 
       return undefined
     }
   })
-  const grant = snapshot.bindings.find((b) => b.hostId === chosen && b.clientId === deviceId)
-  const current = snapshot.devices.find((d) => d.endpointId === grant?.hostId && d.role === 'host' && !d.suspended)
-  const computers = snapshot.bindings.filter((b) => b.clientId === deviceId)
-  const hosts = snapshot.devices.filter((d) => d.role === 'host' && !d.suspended)
-  const connecting = hosts.find((d) => d.endpointId === target)
+  const computers = snapshot.bindings.flatMap((binding) => {
+    const device = snapshot.devices.find((d) => d.endpointId === binding.hostId && d.role === 'host' && !d.suspended)
+    return binding.clientId === deviceId && device ? [{ binding, device }] : []
+  })
+  const current = computers.find(({ device }) => device.endpointId === chosen)
+  const connecting = snapshot.devices.find((d) => d.role === 'host' && d.endpointId === asking?.hostId && !d.suspended)
   const close = () => {
-    show(undefined)
-    setTarget(undefined)
+    ask(undefined)
+    setTab('sessions')
   }
-  const connect = (id: string) => {
-    setTarget(id)
-    show('connect')
-  }
-  function select(id: string) {
-    if (!snapshot.bindings.some((b) => b.hostId === id && b.clientId === deviceId)) return
-    try {
-      localStorage.setItem(key, id)
-    } catch {
-      /* In-memory selection still works. */
-    }
-    notify(null)
-    choose(id)
-    close()
-  }
+  const select = useCallback(
+    (id: string) => {
+      try {
+        localStorage.setItem(key, id)
+      } catch {
+        /* In-memory selection still works. */
+      }
+      notify(null)
+      choose(id)
+      ask(undefined)
+      setTab('sessions')
+    },
+    [key]
+  )
+  const layers = []
+  if (tab !== 'sessions') layers.push(() => setTab('sessions'))
+  if (asking) layers.push(() => ask(undefined))
+  useMobileBack(narrow ? 'list' : undefined, layers)
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return
     function click(event: MessageEvent) {
@@ -196,105 +191,174 @@ function Environment({ directory, snapshot, initialNotice, signOut }: Props & { 
       if (data?.clientId === deviceId) {
         notify(data)
         choose(data.hostId)
+        setTab('sessions')
+        ask(undefined)
         directory.retry()
       }
     }
     navigator.serviceWorker.addEventListener('message', click)
     return () => navigator.serviceWorker.removeEventListener('message', click)
   }, [deviceId, directory])
+
+  const tabs = <MobileTabs current={tab} onSelect={setTab} />
+  const devices = (
+    <Devices
+      directory={directory}
+      snapshot={snapshot}
+      stale={stale}
+      open={select}
+      connect={(hostId, rights) => ask({ hostId, rights })}
+    />
+  )
+  const settings = <Settings directory={directory} snapshot={snapshot} signOut={signOut} />
+  const request = connecting && asking && (
+    <ConnectComputer
+      key={asking.hostId}
+      host={connecting}
+      rights={asking.rights}
+      deviceId={deviceId}
+      snapshot={snapshot}
+      request={directory.request}
+      onConnected={select}
+      onClose={() => ask(undefined)}
+    />
+  )
+  const sessions = current ? (
+    <Connected
+      key={current.binding.requestId}
+      directory={directory}
+      grant={current.binding}
+      label={current.device.label}
+      tabs={tabs}
+      menu={{
+        name: current.device.label,
+        kind: current.device.kind,
+        busy: false,
+        computers: computers.map(({ binding, device }) => ({
+          id: device.endpointId,
+          name: device.label,
+          kind: device.kind,
+          online: binding.active,
+          selected: device === current.device
+        })),
+        onShow: () => directory.retry(),
+        onSelect: select,
+        onManage: () => setTab('devices')
+      }}
+      notification={notification}
+      clear={clearNotification}
+    />
+  ) : (
+    <NoComputer
+      narrow={narrow}
+      tabs={tabs}
+      ended={!!chosen}
+      any={snapshot.devices.some((d) => d.role === 'host' && !d.suspended)}
+      choose={() => setTab('devices')}
+    />
+  )
+  if (!narrow)
+    return (
+      <>
+        {sessions}
+        {(tab !== 'sessions' || request) && (
+          <Modal name={request ? 'Connect to a computer' : 'Devices and settings'} close={close}>
+            {request || (
+              <>
+                {devices}
+                {settings}
+              </>
+            )}
+          </Modal>
+        )}
+      </>
+    )
+  const shown = request ? 'request' : tab
   return (
     <>
-      {current && grant ? (
-        <Connected
-          key={grant.requestId}
-          directory={directory}
-          grant={grant}
-          label={current.label}
-          menu={{
-            name: current.label,
-            kind: current.kind,
-            busy: false,
-            computers: computers.flatMap((binding) => {
-              const d = snapshot.devices.find(
-                (d) => d.endpointId === binding.hostId && d.role === 'host' && !d.suspended
-              )
-              return d
-                ? [
-                    {
-                      id: d.endpointId,
-                      name: d.label,
-                      kind: d.kind,
-                      online: binding.active,
-                      selected: d.endpointId === current.endpointId
-                    }
-                  ]
-                : []
-            }),
-            onShow: () => directory.retry(),
-            onSelect: select,
-            onManage: () => show('account')
-          }}
-          notification={notification}
-          clear={clearNotification}
-        />
-      ) : (
-        <>
-          <Header open={show} />
-          <Center>
-            <div className="bb-empty-icon">
-              <DesktopIcon size={28} />
-            </div>
-            <h1>{chosen ? 'Access unavailable' : hosts.length ? 'Choose a computer' : 'No computers yet'}</h1>
-            <p className="bb-muted">
-              {chosen
-                ? 'This device no longer has access to the selected computer. Connect again or choose another one.'
-                : hosts.length
-                  ? 'Choose where to open your sessions.'
-                  : 'On your computer, open Settings → Remote access in ByteBite Code, sign in with this account and allow connections. It appears here by itself.'}
-            </p>
-            {hosts.length > 0 && (
-              <Button className="bb-button primary" onClick={() => show('computers')}>
-                <DesktopIcon size={16} />
-                Choose a computer
-              </Button>
-            )}
-          </Center>
-        </>
+      {/* The list keeps its place while another tab shows. */}
+      <div hidden={shown !== 'sessions'}>{sessions}</div>
+      {shown === 'devices' && (
+        <MobilePage title="Devices" tabs={tabs}>
+          {devices}
+        </MobilePage>
       )}
-      {panel && (
-        <Modal
-          key={panel}
-          name={
-            panel === 'connect' ? 'Connect to a computer' : panel === 'account' ? 'Account and devices' : 'Computers'
-          }
-          close={close}
-        >
-          {panel === 'connect' ? (
-            connecting && (
-              <ConnectComputer
-                host={connecting}
-                deviceId={deviceId}
-                snapshot={snapshot}
-                request={directory.request}
-                onConnected={select}
-                onClose={close}
-              />
-            )
-          ) : panel === 'account' ? (
-            <Account directory={directory} snapshot={snapshot} close={close} signOut={signOut} />
-          ) : (
-            <Environments
-              snapshot={snapshot}
-              deviceId={deviceId}
-              selected={chosen}
-              select={select}
-              connect={connect}
-              close={close}
-            />
-          )}
-        </Modal>
+      {shown === 'settings' && (
+        <MobilePage title="Settings" tabs={tabs}>
+          {settings}
+        </MobilePage>
+      )}
+      {request && (
+        <MobilePage title="Connect to a computer" titleHidden onBack={() => ask(undefined)}>
+          {request}
+        </MobilePage>
       )}
     </>
+  )
+}
+
+/** No Session list yet: there is no computer to read one from. */
+function NoComputer({
+  narrow,
+  tabs,
+  ended,
+  any,
+  choose
+}: {
+  narrow: boolean
+  tabs: ReactNode
+  ended: boolean
+  any: boolean
+  choose: () => void
+}) {
+  const content = (
+    <section className="bb-center">
+      <div className="bb-empty-icon">
+        <DesktopIcon size={28} />
+      </div>
+      <h2>{ended ? 'Access unavailable' : any ? 'Choose a computer' : 'No computers yet'}</h2>
+      <p className="bb-muted">
+        {ended
+          ? 'This device no longer has access to the selected computer. Connect again or choose another one.'
+          : any
+            ? 'Connect to one of your computers to see its sessions.'
+            : emptyAccount}
+      </p>
+      {(any || !narrow) && (
+        <Button variant={any ? 'default' : 'outline'} onClick={choose}>
+          {any ? 'Choose a computer' : 'Devices and settings'}
+        </Button>
+      )}
+    </section>
+  )
+  return narrow ? (
+    <MobilePage title="Sessions" tabs={tabs}>
+      {content}
+    </MobilePage>
+  ) : (
+    <main className="bb-scroll">{content}</main>
+  )
+}
+
+function Modal({ name, close, children }: { name: string; close: () => void; children: ReactNode }) {
+  const viewport = useFormViewport()
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) close()
+      }}
+    >
+      <DialogContent
+        aria-describedby={undefined}
+        className="bb-dialog flex flex-col gap-6 overflow-y-auto overscroll-contain text-row"
+        style={viewport}
+        onInteractOutside={(event) => event.preventDefault()}
+      >
+        <DialogTitle>{name}</DialogTitle>
+        {children}
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -350,7 +414,7 @@ export function Remote(props: Props) {
           </Button>
         </div>
       )}
-      <Environment {...props} snapshot={snapshot} />
+      <Environment {...props} snapshot={snapshot} stale={status === 'offline'} />
     </>
   )
 }

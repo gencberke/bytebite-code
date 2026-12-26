@@ -110,12 +110,14 @@ export function SessionScreen({
   controller: root,
   retainedWorkspace,
   initialSessionId,
-  mobileAccount
+  mobileAccount,
+  mobileTabs
 }: {
   controller: SessionController
   retainedWorkspace?: SessionWorkspace
   initialSessionId?: string
   mobileAccount?: ReactNode
+  mobileTabs?: ReactNode
 }) {
   const navigation = useMobileNavigation()
   const mobile = !!navigation.page
@@ -160,7 +162,7 @@ export function SessionScreen({
   const setCollapsed = (value: boolean) => {
     if (!mobile) setDesktopCollapsed(value)
     else if (value) navigation.openSession?.()
-    else if (navigation.page !== 'list') navigation.showSidebar()
+    else navigation.showList()
   }
   const [dismissedVersionWarnings, setDismissedVersionWarnings] = useState<ReadonlySet<string>>(() => new Set())
   const [settingsPage, setSettingsPage] = useState<SettingsPageId>('general')
@@ -494,6 +496,7 @@ export function SessionScreen({
         shellRef={shellRef}
         rememberLayout={!navigation.web}
         mobilePage={navigation.page}
+        mobileTabs={mobileTabs}
         onClosePanel={() => activeTools.current?.close()}
         className="h-dvh"
         translucent={supportsWindowTransparency && appearance ? appearance.translucency !== 'off' : false}
@@ -785,8 +788,7 @@ function SessionContent({
   const layers = []
   if (mobile && navigation.page !== 'list') {
     layers.push(navigation.showList)
-    if (navigation.page === 'sidebar' && navigation.openSession) layers.push(navigation.openSession)
-    else if (sidePanel.open && selected && panelContent) layers.push(sidePanel.close)
+    if (sidePanel.open && selected && panelContent) layers.push(sidePanel.close)
     if (inspectorOpen) layers.push(() => setInspectorSession(undefined))
   }
   if (closeSettings) layers.push(closeSettings)

@@ -86,7 +86,7 @@ export function ApprovalCard({ request, submittingOptionId, defaultDetailsOpen =
           </div>
         )}
       </div>
-      <div className="flex flex-wrap gap-2 px-4 pt-3 pb-4">
+      <div data-slot="request-options" className="flex flex-wrap gap-2 px-4 pt-3 pb-4">
         {request.options.map((option, index) => {
           const sending = option.id === submittingOptionId
           return (

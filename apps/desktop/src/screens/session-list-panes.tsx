@@ -169,7 +169,7 @@ export function TabsPane({
   settings?: SettingsTab
   sessionActions: (row: SessionSummary) => SessionMenuActions
 }) {
-  const { sessions, readAtMs } = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
+  const { sessions, projects, readAtMs } = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
   const source = controller.source.backgroundTasks
   const backgroundTaskSessions = useSyncExternalStore(source?.subscribe ?? subscribeToNothing, () =>
     source?.backgroundTaskSessions()
@@ -179,7 +179,15 @@ export function TabsPane({
     return summary?.archive ? summary : undefined
   })
   const { tabs: views, rows } = sessionTabs(tabs.ids, sessions, archived, { backgroundTaskSessions, readAtMs })
-  if (mobile) return <MobileSessionTitle tab={views.find((tab) => tab.id === tabs.current)} />
+  if (mobile) {
+    const projectId = rows.get(tabs.current)?.projectId
+    return (
+      <MobileSessionTitle
+        tab={views.find((tab) => tab.id === tabs.current)}
+        project={projects.find((project) => project.id === projectId)?.name}
+      />
+    )
+  }
   return (
     <SessionTabStrip
       tabs={settings ? [...views, { id: settingsTab, title: settingsTabTitle, settings: true }] : views}

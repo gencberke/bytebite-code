@@ -6,9 +6,11 @@ import {
 /** These choices are personal to this device and pairing, not a remote settings command. */
 export function remoteSidebarPreferences(scope: string): SidebarPreferencesSource {
   const key = 'bytebite.remote.sidebar.' + scope
-  let value = sidebarPreferencesFromSetting(null)
+  // What needs the reader comes first on another device.
+  const initial = { view: 'activity' }
+  let value = sidebarPreferencesFromSetting(initial)
   try {
-    value = sidebarPreferencesFromSetting(JSON.parse(localStorage.getItem(key) ?? 'null'))
+    value = sidebarPreferencesFromSetting(JSON.parse(localStorage.getItem(key) ?? 'null') ?? initial)
   } catch {
     /* Private browsing may block storage. */
   }

@@ -339,39 +339,49 @@ export function SessionSidebar({
             onActivityGroupingChange={onActivityGroupingChange}
           />
           <SidebarSearchButton onOpen={onSearch} />
-          {mobileAccount}
+          {mobile && canOperate && (
+            <IconButton
+              label={sidebarLabels.newSession}
+              className="text-sidebar-secondary-foreground"
+              onClick={() => onNew()}
+            >
+              <PlusIcon />
+            </IconButton>
+          )}
         </>
       }
+      title={mobile ? sidebarLabels.sessions : undefined}
+      filter={mobileAccount}
       nav={
-        <>
-          {/* On desktop the launch page also holds the environment picker. */}
-          {(!mobile || canOperate) && (
+        mobile ? undefined : (
+          <>
+            {/* The launch page also holds the environment picker. */}
             <SidebarNavButton
               icon={ComposeEditSquareIcon}
               label={sidebarLabels.newSession}
-              shortcut={mobile ? undefined : 'new-session'}
+              shortcut="new-session"
               current={!selected && !dashboard && !extensions}
               onSelect={() => onNew()}
             />
-          )}
-          {onDashboard && (
-            <SidebarNavButton
-              icon={GridIcon}
-              label={sidebarLabels.dashboard}
-              shortcut="dashboard"
-              current={dashboard && !extensions}
-              onSelect={onDashboard}
-            />
-          )}
-          {onExtensions && (
-            <SidebarNavButton
-              icon={PluginIcon}
-              label={sidebarLabels.extensions}
-              current={extensions}
-              onSelect={onExtensions}
-            />
-          )}
-        </>
+            {onDashboard && (
+              <SidebarNavButton
+                icon={GridIcon}
+                label={sidebarLabels.dashboard}
+                shortcut="dashboard"
+                current={dashboard && !extensions}
+                onSelect={onDashboard}
+              />
+            )}
+            {onExtensions && (
+              <SidebarNavButton
+                icon={PluginIcon}
+                label={sidebarLabels.extensions}
+                current={extensions}
+                onSelect={onExtensions}
+              />
+            )}
+          </>
+        )
       }
     >
       {activity ? (

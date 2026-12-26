@@ -8,9 +8,37 @@
     overscroll-behavior: contain;
   }
 
+  /* The page reaches behind the notch and the home indicator. Its content does not. */
+  #root[data-remote-web] [data-slot='app-shell'] > :is(aside, [data-slot='main-frame'], [data-slot='frame-cover']),
+  #root[data-remote-web] [data-slot='mobile-page'] {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  }
+
+  #root[data-remote-web] [data-slot='mobile-tabs'],
+  #root[data-remote-web] [data-slot='main-frame'],
+  #root[data-remote-web] [data-slot='side-panel'],
+  #root[data-remote-web] [data-slot='mobile-page']:not(:has([data-slot='mobile-tabs'])) {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
   #root[data-remote-web] [data-session-row-id] .sidebar-row {
     min-height: var(--spacing-bar);
     justify-content: center;
+  }
+
+  /* A finger needs more than a pointer does. */
+  #root[data-remote-web] [data-slot='frame-bar'] {
+    height: 3rem;
+  }
+
+  #root[data-remote-web] [data-slot='request-options'] > [data-slot='button'] {
+    flex: 1 1 auto;
+    min-height: var(--spacing-control-lg);
+  }
+
+  #root[data-remote-web] [data-slot='mobile-page'] [data-slot='button'] {
+    min-height: var(--spacing-control-lg);
+    min-width: var(--spacing-control-lg);
   }
 
   #root[data-remote-web] [data-slot='main-frame'][inert] {

@@ -171,6 +171,9 @@ test('a phone opens a read-only notification and starts in the chosen remote pro
     await React.act(async () => {
       await settle()
     })
+    // The list opens by activity. This flow starts from the Project groups.
+    const byActivity = document.querySelector<HTMLElement>('button[aria-label="Activity view"][aria-pressed="true"]')
+    if (byActivity) await React.act(async () => byActivity.click())
   }
   try {
     window.localStorage.setItem('bytebite.lastProject', 'local-only')
@@ -231,13 +234,13 @@ test('a phone opens a read-only notification and starts in the chosen remote pro
 
     const openNew = async (label?: string) => {
       if (document.querySelector('[data-mobile-page="session"]')) {
-        const sidebar = document.querySelector<HTMLButtonElement>('button[aria-label="Show sidebar"]')
+        const sidebar = document.querySelector<HTMLButtonElement>('button[aria-label="Back to sessions"]')
         assert.ok(sidebar)
         await React.act(async () => sidebar.click())
       }
       const button = label
         ? document.querySelector<HTMLButtonElement>('button[aria-label="' + label + '"]')
-        : Array.from(document.querySelectorAll('button')).find((node) => node.textContent?.trim() === 'New session')
+        : document.querySelector<HTMLButtonElement>('button[aria-label="New session"]')
       assert.ok(button)
       await React.act(async () => {
         button.click()

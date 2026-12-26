@@ -3,27 +3,7 @@ import { useRemoteDevices } from '@/app/use-remote-devices'
 import type { RemoteDevices, RemoteSource, RemoteState } from '@/app-source/remote-source'
 import type { ConnectionRequest, DeviceView, Permission, RemoteView } from '@/components/remote/remote-view'
 import type { RemoteDirectoryDevice } from '@/generated/contracts'
-
-const minute = 60_000
-function lastSeen(at: number, now: number) {
-  const minutes = Math.floor((now - at) / minute)
-  if (minutes < 2) return 'Offline · Last seen just now'
-  if (minutes < 60) return `Offline · Last seen ${minutes} minutes ago`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `Offline · Last seen ${hours === 1 ? 'an hour' : `${hours} hours`} ago`
-  const days = Math.floor(hours / 24)
-  return `Offline · Last seen ${days === 1 ? 'yesterday' : `${days} days ago`}`
-}
-
-/** One entry per device: a computer has one key to accept connections and one to open others. */
-function grouped(devices: RemoteDirectoryDevice[]) {
-  const groups = new Map<string, RemoteDirectoryDevice[]>()
-  for (const device of devices) {
-    const id = device.deviceId ?? device.endpointId
-    groups.set(id, [...(groups.get(id) ?? []), device])
-  }
-  return groups
-}
+import { otherDevices } from './device-list'
 
 /** Incoming requests. The digits and the asking key go back unchanged with the decision. */
 export function connectionRequests(source: RemoteSource, state: RemoteState): ConnectionRequest[] {
@@ -72,7 +52,6 @@ export function remoteView(
   const devices = (directory?.devices ?? host.status?.devices ?? []).map((device) =>
     current ? device : { ...device, online: false }
   )
-  const groups = grouped(devices)
   const mine = (device: RemoteDirectoryDevice) => device.endpointId === clientId || device.endpointId === hostId
   const own = devices.find(mine)
   const name = own?.label ?? status?.label ?? host.status?.label ?? status?.suggestedLabel ?? 'This computer'
@@ -87,13 +66,8 @@ export function remoteView(
   }
   const setup = clientId ? state.setup : undefined
 
-  const others: DeviceView[] = [...groups.values()]
-    .filter((keys) => !keys.some(mine))
-    .map((keys) => {
-      const target = keys.find((key) => key.role === 'host' && !key.suspended)
-      const first = target ?? keys[0]!
-      const online = keys.some((key) => key.online && !key.suspended)
-      const signedOut = keys.every((key) => key.suspended)
+  const others: DeviceView[] = otherDevices(devices, [clientId, hostId], now).map(
+    ({ id, name, kind, keys, first, target, online, signedOut, presence }) => {
       const binding = directory?.bindings.find(
         (item) => item.clientId === clientId && item.hostId === target?.endpointId
       )
@@ -101,26 +75,21 @@ export function remoteView(
       const grant = host.status?.grants.find((item) => keys.some((key) => key.endpointId === item.clientId))
       const accepts = !!target?.online
       return {
-        id: first.deviceId ?? first.endpointId,
-        name: first.label,
-        kind: first.kind,
+        id,
+        name,
+        kind,
         online,
         signedOut,
-        status: signedOut
-          ? 'Signed out'
-          : !current
+        status:
+          !signedOut && !current
             ? 'Status unknown'
-            : !online
-              ? lastSeen(Math.max(...keys.map((key) => key.lastSeenMs)), now)
+            : presence !== 'Online'
+              ? presence
               : state.declined && state.declined === target?.endpointId
                 ? 'Online · Declined or expired'
-                : target && !accepts
-                  ? 'Online · Connections are off on that computer'
-                  : target && !binding && !pending
-                    ? 'Online · Not connected yet'
-                    : !target && (first.kind === 'desktop' || first.kind === 'laptop')
-                      ? 'Online · Connections are off on that computer'
-                      : 'Online',
+                : target && !binding && !pending
+                  ? 'Online · Not connected yet'
+                  : 'Online',
         open:
           binding?.active && accepts
             ? () => void client.run({ kind: 'connect', hostId: binding.hostId, grantId: binding.requestId })
@@ -146,8 +115,8 @@ export function remoteView(
           void client.run({ kind: 'forget', endpointId: first.endpointId })
         }
       }
-    })
-    .sort((a, b) => Number(!!a.signedOut) - Number(!!b.signedOut) || Number(b.online) - Number(a.online))
+    }
+  )
 
   const stage = signedIn ? (setup ?? 'ready') : status && host.status ? 'signIn' : 'loading'
   // Signed in without an answer from the directory: the list below is old or missing.

@@ -1,16 +1,18 @@
 import { Button } from '@/components/ui/button'
-import { XIcon } from '@/components/ui/icons'
-import { deviceIcon } from '@/components/remote/remote-view'
-import { useState } from 'react'
+import { ComparisonDigits } from '@/components/remote/comparison-digits'
+import { PermissionChoice, permissionSummary } from '@/components/remote/permission-choice'
+import { deviceIcon, permissions, type Permission } from '@/components/remote/remote-view'
+import { countdown } from '@/components/remote/use-seconds-left'
+import { useEffect, useRef, useState } from 'react'
 import { useSubmission } from '../account/forms'
 import type { DirectoryRequest } from '../connection/directory'
-import type { RemoteDirectoryDevice, RemoteDirectorySnapshot, RemotePairRequest, RemoteScope } from '../contracts'
-import { compare, Comparison } from './comparison'
-import { Permissions } from './permissions'
-import './pairing.css'
+import type { RemoteDirectoryDevice, RemoteDirectorySnapshot, RemotePairRequest } from '../contracts'
+import { allowed, compare } from './request'
 
+/** Asks for access at once, then shows the number the computer has to show too. */
 export function ConnectComputer({
   host,
+  rights,
   snapshot,
   deviceId,
   request,
@@ -18,68 +20,171 @@ export function ConnectComputer({
   onClose
 }: {
   host: RemoteDirectoryDevice
+  rights: Permission[]
   snapshot: RemoteDirectorySnapshot
   deviceId: string
   request: DirectoryRequest
   onConnected: (hostId: string) => void
   onClose: () => void
 }) {
-  const granted = snapshot.bindings.find((b) => b.hostId === host.endpointId && b.clientId === deviceId)
-  const [scopes, setScopes] = useState<RemoteScope[]>(
-    // Changing access starts from what this device already has.
-    () => granted?.scopes ?? ['read', 'operate', 'respond']
-  )
+  const [scopes, setScopes] = useState(rights)
   const [pending, setPending] = useState<RemotePairRequest>()
+  const [choosing, setChoosing] = useState(false)
   const submit = useSubmission()
+  const { run } = submit
   const Icon = deviceIcon(host.kind)
-  async function ask() {
-    const result = await request({ kind: 'request', hostId: host.endpointId, scopes })
-    const pair = result.kind === 'pending' ? await compare(result.request, deviceId, scopes, host.endpointId) : null
-    if (!pair) throw new Error('The request came back changed. Deny it on the computer, then try again.')
-    setPending(pair)
+  const ask = () => {
+    setChoosing(false)
+    setPending(undefined)
+    void run(async () => {
+      const result = await request({ kind: 'request', hostId: host.endpointId, scopes })
+      const pair = result.kind === 'pending' ? await compare(result.request, deviceId, scopes, host.endpointId) : null
+      if (!pair) throw new Error('The request came back changed. Deny it on the computer, then try again.')
+      setPending(pair)
+    })
   }
+  const asked = useRef(false)
+  useEffect(() => {
+    if (asked.current) return
+    asked.current = true
+    ask()
+  })
   return (
-    <section className="bbp-panel">
-      <header>
-        <Icon size={19} />
-        <h2>
-          {pending ? 'Approve on ' : 'Connect to '}
-          <bdi>{host.label}</bdi>
+    <section className="flex min-h-0 flex-1 flex-col gap-6 px-2">
+      <div className="flex flex-1 flex-col items-center gap-3 text-center">
+        <span className="surface-inset flex p-3">
+          <Icon className="size-6" />
+        </span>
+        <h2 className="text-title">
+          Approve on <bdi>{host.label}</bdi>
         </h2>
-        <Button type="button" variant="ghost" size="icon" aria-label="Close" onClick={onClose}>
-          <XIcon size={18} />
-        </Button>
-      </header>
-      {pending ? (
-        <Comparison pair={pending} snapshot={snapshot} reset={() => setPending(undefined)} onPaired={onConnected} />
-      ) : (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault()
-            void submit.run(ask)
-          }}
-        >
-          <div className="bbp-body">
-            <p className="bb-muted">You approve this once, on the computer itself. Have it in front of you.</p>
-            <fieldset className="bbp-fields" disabled={submit.busy}>
-              <Permissions scopes={scopes} setScopes={setScopes} />
-            </fieldset>
-            {!host.online && (
-              <p className="bbp-warning" role="status">
-                This computer is offline. Open ByteBite Code there first.
-              </p>
-            )}
-            {submit.error && (
-              <p className="bb-error" role="alert">
-                {submit.error}
-              </p>
-            )}
+        {choosing ? (
+          <div className="surface-inset w-full px-4 py-3 text-left">
+            <PermissionChoice offered={Object.keys(permissions) as Permission[]} chosen={scopes} onChange={setScopes} />
           </div>
-          <Button size="lg" disabled={!host.online || submit.busy} type="submit">
-            {submit.busy ? 'Asking…' : 'Ask for access'}
+        ) : pending ? (
+          <Waiting
+            key={pending.requestId}
+            pair={pending}
+            snapshot={snapshot}
+            onApproved={() => onConnected(pending.hostId)}
+          />
+        ) : submit.error ? (
+          <p role="alert" className="text-row text-destructive">
+            {submit.error}
+          </p>
+        ) : (
+          <p role="status" className="text-row text-muted-foreground">
+            Asking for access…
+          </p>
+        )}
+        {!choosing && (
+          <div className="surface-inset flex w-full items-center gap-3 px-4 py-3 text-left">
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="text-row">{permissionSummary(scopes)}</span>
+              <span className="text-xs text-muted-foreground">
+                {scopes.includes('terminal') ? 'A terminal can run any command there.' : 'What this device asks for'}
+              </span>
+            </div>
+            <Button size="sm" variant="outline" disabled={submit.busy} onClick={() => setChoosing(true)}>
+              Change
+            </Button>
+          </div>
+        )}
+      </div>
+      <div className="flex shrink-0 flex-col gap-2 pb-2">
+        {(choosing || submit.error) && (
+          <Button size="lg" disabled={submit.busy} onClick={ask}>
+            {choosing ? 'Ask for access' : 'Try again'}
           </Button>
-        </form>
-      )}
+        )}
+        <Button size="lg" variant="outline" onClick={onClose}>
+          Cancel
+        </Button>
+      </div>
     </section>
+  )
+}
+
+/** Follows one request until the computer decides it or it runs out. */
+function Waiting({
+  pair,
+  snapshot,
+  onApproved
+}: {
+  pair: RemotePairRequest
+  snapshot: RemoteDirectorySnapshot
+  onApproved: () => void
+}) {
+  const [now, tick] = useState(Date.now)
+  const [initial] = useState(snapshot)
+  const [received, setReceived] = useState(Date.now)
+  const [observed, setObserved] = useState(false)
+  const [firstUpdate, setFirstUpdate] = useState<RemoteDirectorySnapshot>()
+  const host = snapshot.devices.find((d) => d.endpointId === pair.hostId && d.role === 'host')
+  const pending = snapshot.pending.find((p) => p.requestId === pair.requestId)
+  const binding = snapshot.bindings.find((b) => b.requestId === pair.requestId)
+  useEffect(() => {
+    const timer = window.setInterval(() => tick(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  useEffect(() => {
+    if (pending) setObserved(true)
+    if (snapshot !== initial) {
+      setFirstUpdate((previous) => previous ?? snapshot)
+      setReceived(Date.now())
+    }
+  }, [snapshot, initial, pending])
+
+  const stale = now >= snapshot.leaseUntilMs || now - received > 15000 || !navigator.onLine
+  const seconds = Math.max(0, Math.ceil((pair.expiresAtMs - now) / 1000))
+  const mismatch =
+    !!(binding && pending) ||
+    [pending, binding].some(
+      (item) =>
+        item && (item.clientId !== pair.clientId || item.hostId !== pair.hostId || !allowed(item.scopes, pair.scopes))
+    ) ||
+    (pending &&
+      (pending.digits !== pair.digits ||
+        pending.expiresAtMs !== pair.expiresAtMs ||
+        pending.scopes.length !== pair.scopes.length))
+  // A sync started before redemption may finish later. Absence is conclusive
+  // only after observing this request or two sequential directory snapshots.
+  const gone = !stale && !pending && (observed || (firstUpdate && snapshot !== firstUpdate))
+  let issue = ''
+  if (mismatch) issue = 'The request changed. Deny the request on your computer.'
+  else if (host?.suspended) issue = 'This computer was signed out.'
+  else if (!binding && !seconds) issue = 'The request expired. Cancel and connect again when you are at the computer.'
+  else if (!binding && gone) issue = 'The request was denied or withdrawn. Check the computer before trying again.'
+  const ready = !!binding?.active && !stale && !!host?.online && !issue
+  useEffect(() => {
+    if (ready) onApproved()
+  }, [ready, onApproved])
+  if (issue)
+    return (
+      <p role="alert" className="text-row text-destructive">
+        {issue}
+      </p>
+    )
+  if (binding)
+    return (
+      <p role="status" className="text-row">
+        {stale ? 'Approved. Waiting for the server to answer.' : 'Approved. Waiting for the computer to come online.'}
+      </p>
+    )
+  return (
+    <>
+      <p className="text-row text-muted-foreground">
+        Check that <bdi>{host?.label ?? 'the computer'}</bdi> shows the same number, then approve there. If it differs,
+        deny it.
+      </p>
+      <ComparisonDigits digits={pair.digits} className="surface-inset w-full" />
+      <p className="text-xs text-muted-foreground tabular-nums">
+        <span role="status">
+          {stale ? 'Waiting for the server' : host && !host.online ? 'Computer offline' : 'Waiting for approval'}
+        </span>{' '}
+        · {countdown(seconds)}
+      </p>
+    </>
   )
 }

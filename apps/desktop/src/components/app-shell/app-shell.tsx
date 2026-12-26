@@ -8,11 +8,11 @@ import {
   type ReactNode,
   type Ref
 } from 'react'
-import type { MobilePage } from './mobile-navigation'
+import type { MobileView } from './mobile-navigation'
 import { Button } from '@/components/ui/button'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
 import { IconButton } from '@/components/ui/icon-button'
-import { SidebarFloatingLeftIcon } from '@/components/ui/icons'
+import { ChevronLeftMdIcon, SidebarFloatingLeftIcon } from '@/components/ui/icons'
 import { cn } from '@/lib/class-names'
 import { selectReadingText } from '@/lib/text-selection'
 import { PanelResizeHandle } from './panel-resize-handle'
@@ -48,7 +48,9 @@ type AppShellProps = {
   rightPanel?: ReactNode
   /** The sidebar's foot. Moves inside the main frame when the sidebar is hidden. */
   statusBar?: ReactNode
-  mobilePage?: MobilePage
+  mobilePage?: MobileView
+  /** The phone's main tabs, under the Session list. */
+  mobileTabs?: ReactNode
   onClosePanel?: () => void
   rememberLayout?: boolean
   sidebarCollapsed: boolean
@@ -86,6 +88,7 @@ export function AppShell({
   rightPanel,
   statusBar,
   mobilePage,
+  mobileTabs,
   onClosePanel,
   rememberLayout = false,
   sidebarCollapsed,
@@ -112,7 +115,7 @@ export function AppShell({
   const [preferredRightWidth, setRightWidth] = usePanelWidth('workspace', RIGHT_PANEL, rememberLayout)
   const mobile = !!mobilePage
   const showPanel = !!rightPanel && (!mobile || mobilePage === 'session')
-  const drawer = mobilePage === 'sidebar' || (mobile && showPanel)
+  const drawer = mobile && showPanel
   const peek = useSidebarPeek(!mobile && sidebarCollapsed && !covered, defaultSidebarPeek)
 
   // A quick reversal can reuse the list and its scroll position. Activity disconnects its
@@ -161,9 +164,9 @@ export function AppShell({
       {drawer && !cover && (
         <Button
           variant="ghost"
-          aria-label={showPanel ? 'Hide side panel' : 'Hide sidebar'}
+          aria-label="Hide side panel"
           className="absolute inset-0 z-50 h-full w-full touch-none rounded-none bg-scrim hover:bg-scrim motion-safe:active:scale-100"
-          onClick={showPanel ? onClosePanel : () => onSidebarCollapsedChange(true)}
+          onClick={onClosePanel}
         />
       )}
       {!mobile && (
@@ -221,14 +224,13 @@ export function AppShell({
             style={{ width: mobile ? undefined : expandedWidth }}
             className={cn(
               'flex shrink-0 select-none flex-col [&_input]:select-text',
-              mobile ? 'absolute inset-y-0 left-0 z-50 bg-sidebar' : 'relative pt-bar',
-              mobilePage === 'list' ? 'w-full' : mobile && 'w-9/10 shadow-floating'
+              mobile ? 'absolute inset-0 z-50 bg-sidebar' : 'relative pt-bar'
             )}
           >
             <div className="flex min-h-0 flex-1 flex-col">{sidebar}</div>
             {!sidebarCollapsed && (
               <>
-                {statusBar}
+                {mobile ? mobileTabs : statusBar}
                 {!mobile && (
                   <PanelResizeHandle
                     edge="right"
@@ -263,7 +265,11 @@ export function AppShell({
             style={!mobile && sidebarCollapsed ? { paddingLeft: controlsWidth } : undefined}
             className="flex h-bar shrink-0 select-none items-center gap-1 px-2"
           >
-            {mobile && <SidebarToggle peeking={false} collapsed onToggle={() => onSidebarCollapsedChange(false)} />}
+            {mobile && (
+              <IconButton label="Back to sessions" onClick={() => onSidebarCollapsedChange(false)}>
+                <ChevronLeftMdIcon />
+              </IconButton>
+            )}
             {(!cover && tabs) || <div data-tauri-drag-region className="flex-1 self-stretch" />}
             {titlebarActions}
             <WindowControlsArea covered={windowControls && !rightPanel}>

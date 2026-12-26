@@ -1,6 +1,7 @@
 // The sidebar's own words: its section and action labels, and how long ago a row was active.
 
 export const sidebarLabels = {
+  sessions: 'Sessions',
   newSession: 'New session',
   dashboard: 'Dashboard',
   extensions: 'Extensions',

@@ -70,3 +70,8 @@
   text-decoration: underline;
   text-underline-offset: 0.25rem;
 }
+
+/* Beside the account's rows in Settings. */
+.bba-google {
+  padding: 0.75rem 1rem;
+}

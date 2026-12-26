@@ -10,25 +10,32 @@ function watchWidth(listener: () => void) {
 const ignore = () => () => undefined
 const wide = () => false
 
-export type MobilePage = 'list' | 'session' | 'sidebar'
+export type MobileView = 'list' | 'session'
+
+const onWeb = () => typeof document !== 'undefined' && !!document.querySelector('#root[data-remote-web]')
+
+/** The web client on a phone's width. The desktop window never is. */
+export function useNarrowWeb() {
+  const web = onWeb()
+  return useSyncExternalStore(web ? watchWidth : ignore, web ? narrow : wide, wide)
+}
 
 export function useMobileNavigation() {
-  const web = typeof document !== 'undefined' && !!document.querySelector('#root[data-remote-web]')
-  const mobile = useSyncExternalStore(web ? watchWidth : ignore, web ? narrow : wide, wide)
-  const [page, setPage] = useState<MobilePage>('list')
+  const web = onWeb()
+  const mobile = useNarrowWeb()
+  const [page, setPage] = useState<MobileView>('list')
   const openSession = useCallback(() => setPage('session'), [])
   return {
     web,
     page: mobile ? page : undefined,
     openSession: mobile ? openSession : undefined,
-    showSidebar: () => setPage('sidebar'),
     showList: () => setPage('list')
   }
 }
 
 // Reflect only the number of visible layers in browser history. Never put
 // Session ids, queries or the contents of a draft in a URL or history entry.
-export function useMobileBack(page: MobilePage | undefined, layers: (() => void)[]) {
+export function useMobileBack(page: MobileView | undefined, layers: (() => void)[]) {
   const current = useRef(layers)
   useLayoutEffect(() => {
     current.current = layers

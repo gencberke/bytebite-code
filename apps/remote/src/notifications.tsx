@@ -1,6 +1,4 @@
-import { Button } from '@/components/ui/button'
-import { BellIcon } from '@/components/ui/icons'
-import { BellOff } from 'lucide-react'
+import { SettingsGroup, SwitchRow } from '@/components/settings/settings-rows'
 import { useEffect, useState } from 'react'
 import type { DirectoryRequest } from './connection/directory'
 import { useSubmission } from './account/forms'
@@ -92,28 +90,30 @@ export function Notifications({ request }: { request: DirectoryRequest }) {
     }
   }
   return (
-    <section className="bb-section">
-      <h3>Notifications</h3>
-      <p className="bb-muted">
-        {install
-          ? 'In Safari, choose Share, then Add to Home Screen. Open ByteBite from that icon and sign in to enable alerts.'
-          : !supportsPush()
-            ? 'This browser cannot receive background alerts. Requests still appear in your sessions.'
-            : available === false
-              ? 'Background alerts are unavailable on this server.'
-              : 'Get a private alert for requests, completions, failures and limits. Session details stay off the lock screen.'}
-      </p>
-      {(available || active) && (
-        <Button type="button" disabled={submit.busy} variant="outline" onClick={() => void submit.run(toggle)}>
-          {active ? <BellOff size={16} /> : <BellIcon size={16} />}
-          {active ? 'Turn off notifications' : 'Enable notifications'}
-        </Button>
-      )}
-      {submit.error && (
-        <p role="alert" className="bb-error">
-          {submit.error}
-        </p>
-      )}
-    </section>
+    <SettingsGroup title="Notifications">
+      <SwitchRow
+        label="Alerts on this device"
+        description={
+          submit.error ? (
+            <span role="alert" className="text-destructive">
+              {submit.error}
+            </span>
+          ) : install ? (
+            'In Safari, choose Share, then Add to Home Screen. Open ByteBite from that icon and sign in to turn on alerts.'
+          ) : !supportsPush() ? (
+            'This browser cannot receive background alerts. Requests still appear in your sessions.'
+          ) : available === false ? (
+            'Background alerts are unavailable on this server.'
+          ) : (
+            'When a session needs you, finishes, fails or reaches a limit. Session details stay off the lock screen.'
+          )
+        }
+        checked={active}
+        dimmed={false}
+        disabled={submit.busy || !(available || active)}
+        busy={submit.busy}
+        onChange={() => void submit.run(toggle)}
+      />
+    </SettingsGroup>
   )
 }
