@@ -1,18 +1,29 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { CellCanvas } from '../src/components/brand/cell-canvas'
 import { figureBuffer, placeFigures } from '../src/components/brand/scene-cast'
 import { readScene } from '../src/components/brand/scene-definition'
+import { isPainted, pictureOf } from '../src/components/brand/scene-picture'
 import { drawShapes } from '../src/components/brand/scene-shapes'
 import { sceneOf, type SceneId } from '../src/components/brand/scenes'
+import { frightOf, GREAT_SECONDS } from '../src/components/brand/worm-road/great-ship'
 
-// The scenes behind New session are data files: every one the app offers can be drawn, and a wrong
-// file is refused with the place that is wrong.
+// The scenes behind New session are data files, or painted by the app: every one it offers can be
+// drawn, and a wrong file is refused with the place that is wrong.
 
-const offered: Record<SceneId, true> = { ocean: true, orbit: true, koiPond: true, meadow: true, migration: true }
+const offered: Record<SceneId, true> = {
+  ocean: true,
+  orbit: true,
+  koiPond: true,
+  meadow: true,
+  migration: true,
+  wormRoad: true
+}
 
 for (const id of Object.keys(offered) as SceneId[]) {
+  const scene = sceneOf(id)
+  if (isPainted(scene)) continue
   test(`${id} draws every shape and shows a figure at each of its moments`, () => {
-    const scene = sceneOf(id)
     const { deepest } = drawShapes(scene.shapes)
     assert.ok(
       deepest.every((depth) => depth > 0),
@@ -30,6 +41,61 @@ for (const id of Object.keys(offered) as SceneId[]) {
     }
   })
 }
+
+test('Worm Road paints its whole round in any window, with life along both edges at its moments', () => {
+  const scene = sceneOf('wormRoad')
+  const pictureAt = pictureOf(scene)
+  // One picture follows a window that changes size, down to one too small for the scene.
+  for (const [cols, rows] of [
+    [334, 107],
+    [467, 142],
+    [120, 60],
+    [12, 8]
+  ] as const)
+    for (let time = 0; time < 480; time += 4) {
+      const cells = pictureAt(time, { cols, rows, aspect: 1.5 })
+      assert.ok(cells instanceof CellCanvas)
+      assert.deepEqual([cells.cols, cells.rows], [cols, rows])
+    }
+  // A conversation leaves room for about 60 columns at each side.
+  const [cols, rows, margin] = [467, 142, 60]
+  for (const moment of scene.moments) {
+    const cells = pictureAt(moment, { cols, rows, aspect: 1.5 })
+    assert.ok(cells instanceof CellCanvas)
+    const figuresBetween = (first: number, end: number) => {
+      let count = 0
+      for (let cell = 0; cell < cols * rows; cell++) {
+        const column = cell % cols
+        if (column >= first && column < end && cells.pixels[cell * 4 + 1]! > 0 && cells.pixels[cell * 4 + 2]! > 200)
+          count++
+      }
+      return count
+    }
+    assert.ok(figuresBetween(0, margin) > 100, `someone is at the left edge at ${moment} s`)
+    assert.ok(figuresBetween(cols - margin, cols) > 100, `someone is at the right edge at ${moment} s`)
+  }
+})
+
+test('under the great ship everyone clears the road, and walks all the way back to where they were', () => {
+  for (const cols of [60, 120, 256, 467, 640])
+    for (let id = 0; id < 40; id++) {
+      const home = -30 + ((id * 37) % (cols + 60))
+      const inView = (x: number) => x > -8 && x < cols + 8
+      let last = frightOf(0, home, id, cols)
+      assert.equal(last.mood, 'calm')
+      for (let time = 0.125; time <= GREAT_SECONDS + 1; time += 0.125) {
+        const now = frightOf(time, home, id, cols)
+        if (time > 38 && time < 60) assert.equal(now.mood, 'gone', `${id} of ${cols} is away at ${time} s`)
+        // Nobody jumps: a step is what they run in a frame, unless they are out of sight.
+        const seen = [last, now].some(({ x, mood }) => mood !== 'gone' && inView(x))
+        if (seen && last.mood !== 'gone' && now.mood !== 'gone')
+          assert.ok(Math.abs(now.x - last.x) < 5, `${id} of ${cols} jumps at ${time} s`)
+        if (seen && (last.mood === 'gone') !== (now.mood === 'gone')) assert.fail(`${id} of ${cols} pops at ${time} s`)
+        last = now
+      }
+      assert.deepEqual([last.mood, last.x], ['calm', home])
+    }
+})
 
 test('a wrong scene file is refused where it is wrong', () => {
   const figure = { shape: 'dot', length: 0.2, course: { kind: 'hover', at: [0.5, 0.5], period: 20 } }

@@ -36,7 +36,8 @@ const appScenes: Record<'none' | SceneId, string> = {
   orbit: 'Orbit',
   koiPond: 'Koi pond',
   meadow: 'Meadow',
-  migration: 'Migration'
+  migration: 'Migration',
+  wormRoad: 'Worm Road'
 }
 
 export type AppearanceSettingsValue = {

@@ -43,7 +43,7 @@ const choices = {
   contrast: ['standard', 'high'],
   translucency: ['off', 'min', 'low', 'mediumLow', 'medium', 'high', 'max'],
   motion: ['system', 'full', 'reduced'],
-  newSessionScene: ['none', 'ocean', 'orbit', 'koiPond', 'meadow', 'migration'],
+  newSessionScene: ['none', 'ocean', 'orbit', 'koiPond', 'meadow', 'migration', 'wormRoad'],
   sceneMovement: ['still', 'slow', 'normal', 'lively'],
   sceneStrength: ['subtle', 'standard', 'bold'],
   sceneInSessions: [true, false],

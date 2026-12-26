@@ -85,6 +85,7 @@ pub enum NewSessionScene {
     KoiPond,
     Meadow,
     Migration,
+    WormRoad,
     /// A file name in the scenes folder. The ocean stands in while the file is missing or wrong.
     Custom(String),
 }

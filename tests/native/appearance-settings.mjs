@@ -162,7 +162,7 @@ export async function appearanceSettings(app) {
     await browser.$('section[aria-label="Theme"]').saveScreenshot(join(app.output, `app-theme-${theme}.png`))
     await captureTransparency(`app-transparency-${theme}`)
   }
-  for (const scene of ['Orbit', 'Koi pond', 'Meadow', 'Migration', 'Ocean']) {
+  for (const scene of ['Orbit', 'Koi pond', 'Meadow', 'Migration', 'Worm Road', 'Ocean']) {
     await chooseSetting(browser, 'New session scene', scene)
     await saved()
     await closeSettings()

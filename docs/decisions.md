@@ -2186,3 +2186,23 @@ sessions stays off by default.
 
 Why data rather than plug-in code: a drawing needs no code, and code from a
 friend's agent inside the app would.
+
+**A sixth scene, Worm Road (requested and accepted by the owner, 2026-12-26; the great
+ship, added after that, awaits acceptance).** An original desert seen from the side at pixel-art scale. Wrapped herders
+ride striped worms that burrow, leap and plough along the surface. Now and then
+visitors land with a melon picker and are shooed off. Once a round the shadow of a vast
+ship covers the whole road and everyone runs; two small visitors step out, look around
+and leave, and everyone walks home. One round lasts about eight minutes with quiet
+stretches, and both edges have events of their own, so a conversation shows them too.
+At the owner's request it is playful, unlike the scenes in point 3.
+
+It is a painted scene: app code (`components/brand/worm-road/`) that fills the
+character cells itself, because a field and a cast of up to 24 figures cannot describe
+dozens of small people and events. The engine keeps D-68's quiet zone, frame rate, rest
+rules, color and fallback for it. Scenes of the user's own stay data files.
+
+It is painted on the CPU, so it costs more than a scene file. In the app's own window
+WebContent used 6.1% of one core behind New session against Orbit's 4.1%, and 7.8%
+beside a conversation against 4.3% (2026-12-26, development build, dark, 1280×850, ten
+seconds each). With the host that is 8 to 9% against Orbit's 6%, over D-68's 5% budget;
+measure both in a release build before shipping it.
