@@ -12,6 +12,7 @@ mod notices;
 mod peer;
 mod profile;
 mod resolution;
+mod usage;
 
 pub use client::RemoteClient;
 pub use directory::origin;

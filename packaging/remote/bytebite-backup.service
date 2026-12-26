@@ -1,0 +1,15 @@
+[Unit]
+Description=Verify and rotate encrypted ByteBite directory snapshots
+OnFailure=bytebite-alert@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I %h/.local/share/bytebite-gateway/ops/backup.py create
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+MemoryMax=512M
+MemorySwapMax=0
+CPUQuota=50%
+Nice=10
+TimeoutStartSec=180

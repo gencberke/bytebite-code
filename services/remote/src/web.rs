@@ -42,10 +42,34 @@ pub struct Options {
 struct App {
     directory: Directory,
     policy: HeaderValue,
-    passwords: Arc<Semaphore>,
+    passwords: Arc<PasswordQueue>,
     requests: Arc<Semaphore>,
     rooms: Arc<relay::Rooms>,
     unix: bool,
+}
+
+// Two Argon2 buffers fit the gateway's memory budget. Absorb a small sign-in
+// burst without parking blocking threads or consuming all HTTP request slots.
+struct PasswordQueue {
+    workers: Arc<Semaphore>,
+    waiting: Semaphore,
+}
+
+impl PasswordQueue {
+    fn new() -> Self {
+        Self {
+            workers: Arc::new(Semaphore::new(2)),
+            waiting: Semaphore::new(16),
+        }
+    }
+
+    async fn admit(&self) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        let _slot = self.waiting.try_acquire().ok()?;
+        tokio::time::timeout(Duration::from_secs(3), self.workers.clone().acquire_owned())
+            .await
+            .ok()?
+            .ok()
+    }
 }
 
 fn origin(input: &str, local: bool) -> anyhow::Result<String> {
@@ -356,7 +380,7 @@ async fn api(
             }
             | Call::GoogleUnlink { .. }
     ) {
-        let Ok(permit) = app.passwords.try_acquire_owned() else {
+        let Some(permit) = app.passwords.admit().await else {
             return Json(Reply::Error {
                 code: Error::RateLimited,
             });
@@ -402,7 +426,7 @@ fn router(
     let app = App {
         directory,
         policy,
-        passwords: Arc::new(Semaphore::new(2)),
+        passwords: Arc::new(PasswordQueue::new()),
         requests: Arc::new(Semaphore::new(128)),
         rooms,
         unix,
@@ -481,6 +505,7 @@ pub async fn serve(options: Options) -> anyhow::Result<()> {
     tokio::select! {
      result=server=>result,
      result=push::run(directory.clone())=>result,
+     _=usage::maintain(directory.clone())=>unreachable!(),
      result=rooms.prune()=>result,
      result=tokio::signal::ctrl_c()=>Ok(result?),
     }
@@ -489,6 +514,24 @@ pub async fn serve(options: Options) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_login_burst_waits_without_growing_the_worker_pool_or_queue() {
+        let passwords = PasswordQueue::new();
+        let first = passwords.admit().await.unwrap();
+        let second = passwords.admit().await.unwrap();
+        let mut burst: Vec<_> = (0..16).map(|_| Box::pin(passwords.admit())).collect();
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        for request in &mut burst {
+            assert!(request.as_mut().poll(&mut cx).is_pending());
+        }
+        assert!(passwords.admit().await.is_none());
+        drop(first);
+        for request in burst {
+            drop(request.await.unwrap());
+        }
+        drop(second);
+    }
     #[test]
     fn funnel_rewrites_only_a_trusted_unix_authority_and_keeps_origin_checks() {
         let origin = "https://bytebite.test";

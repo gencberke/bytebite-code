@@ -76,6 +76,11 @@ pub enum RemoteDirectoryCall {
         scopes: Vec<RemoteScope>,
     },
     Sync,
+    ReportUsage {
+        day: u32,
+        run: String,
+        totals: Vec<RemoteModelUsage>,
+    },
     Invite,
     Redeem {
         code: String,
@@ -125,6 +130,76 @@ pub enum RemoteDirectoryCall {
         event_id: String,
     },
     Logout,
+}
+
+/// Cumulative counts from one participating host run on one UTC day.
+/// Inputs already include cache reads and writes. Outputs include reasoning.
+#[derive(Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoteModelUsage {
+    pub model: String,
+    pub turns: u32,
+    #[ts(type = "number")]
+    pub input_tokens: u64,
+    #[ts(type = "number")]
+    pub output_tokens: u64,
+}
+
+impl RemoteModelUsage {
+    /// This is a disclosure allowlist. Never forward a custom deployment,
+    /// workspace alias, provider prefix or arbitrary model metadata.
+    pub fn public_model(name: &str) -> &'static str {
+        const MODELS: &[&str] = &[
+            "gpt-6.3-astra",
+            "gpt-6.2-astra",
+            "gpt-6.2-sol",
+            "gpt-6.1-sol",
+            "gpt-6.1-terra",
+            "gpt-6-astra",
+            "gpt-6-sol",
+            "gpt-6-luna",
+            "gpt-5.6-sol",
+            "gpt-5.6-terra",
+            "gpt-5.6-luna",
+            "gpt-5.5",
+            "gpt-5.4",
+            "gpt-5.4-mini",
+            "gpt-5.3-codex",
+            "gpt-5.2",
+            "gpt-5.1",
+            "gpt-5",
+            "gpt-5-mini",
+            "claude-fable-5-2",
+            "claude-mythos-5-2",
+            "claude-fable-5-1",
+            "claude-mythos-5-1",
+            "claude-fable-5",
+            "claude-opus-5-6",
+            "claude-opus-5-5",
+            "claude-opus-5",
+            "claude-opus-4-8",
+            "claude-opus-4-7",
+            "claude-opus-4-6",
+            "claude-opus-4-5",
+            "claude-sonnet-5-6",
+            "claude-sonnet-5-5",
+            "claude-sonnet-5",
+            "claude-sonnet-4-6",
+            "claude-sonnet-4-5",
+            "claude-haiku-5-5",
+            "claude-haiku-4-5",
+            "gemini-4-neon",
+            "gemini-4-hydrogen",
+            "gemini-4-carbon",
+            "gemini-4-argon",
+        ];
+        let id = name.rsplit('/').next().unwrap_or_default();
+        MODELS
+            .iter()
+            .copied()
+            .find(|model| *model == id)
+            .unwrap_or("other")
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
@@ -275,6 +350,7 @@ pub(crate) fn declarations(config: &ts_rs::Config) -> Vec<String> {
         RemoteRole::decl(config),
         RemoteDeviceKind::decl(config),
         RemoteProofPurpose::decl(config),
+        RemoteModelUsage::decl(config),
         RemoteDirectoryCall::decl(config),
         RemoteDirectoryDevice::decl(config),
         RemoteDirectoryBinding::decl(config),

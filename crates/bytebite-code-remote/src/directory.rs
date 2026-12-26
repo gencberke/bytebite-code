@@ -13,6 +13,7 @@ pub(super) const OFFLINE: &str = "Cannot reach the gateway. Check the address an
 pub(super) const DENIED: &str =
     "Access has expired or this device is suspended. Sign out and sign in again.";
 const OUTDATED: &str = "Update the ByteBite gateway, then try again.";
+const REQUEST_LIMIT: Duration = Duration::from_secs(10);
 const INVALID: &str = "The gateway did not return a valid response.";
 
 pub fn origin(input: &str) -> Result<String, String> {
@@ -50,6 +51,7 @@ fn gateway_url(input: &str) -> Result<Url, String> {
 #[derive(Clone)]
 pub(super) struct Directory {
     http: Client,
+    dns: super::resolution::GatewayDns,
     pub origin: String,
 }
 
@@ -94,11 +96,13 @@ impl Directory {
     pub fn new(input: &str) -> Result<Self, String> {
         let url = gateway_url(input)?;
         let host = url.host_str().ok_or(OFFLINE)?;
+        let dns = super::resolution::GatewayDns::new(host);
         Ok(Self {
+            dns: dns.clone(),
             origin: url.origin().ascii_serialization(),
             http: Client::builder()
-                .dns_resolver(super::resolution::GatewayDns(host.to_owned()))
-                .timeout(Duration::from_secs(10))
+                .dns_resolver(dns)
+                .timeout(REQUEST_LIMIT)
                 .connect_timeout(Duration::from_secs(5))
                 .redirect(Policy::none())
                 .build()
@@ -107,14 +111,32 @@ impl Directory {
     }
 
     pub async fn call(&self, token: Option<&str>, call: Call) -> Result<Reply, String> {
-        let mut request = self
-            .http
-            .post(format!("{}/api/v2", self.origin))
-            .json(&call);
-        if let Some(token) = token {
-            request = request.bearer_auth(token);
-        }
-        let mut response = request.send().await.map_err(|_| OFFLINE)?;
+        let request = || {
+            let mut request = self
+                .http
+                .post(format!("{}/api/v2", self.origin))
+                .json(&call);
+            if let Some(token) = token {
+                request = request.bearer_auth(token);
+            }
+            request
+        };
+        let started = tokio::time::Instant::now();
+        let mut response = match request().send().await {
+            // Only the connector can guarantee no HTTP request reached the
+            // gateway. Never retry a response timeout, denial or lost reply.
+            Err(error) if error.is_connect() && error.is_timeout() && self.dns.try_another() => {
+                let remaining = REQUEST_LIMIT
+                    .checked_sub(started.elapsed())
+                    .ok_or(OFFLINE)?;
+                request()
+                    .timeout(remaining)
+                    .send()
+                    .await
+                    .map_err(|_| OFFLINE)?
+            }
+            result => result.map_err(|_| OFFLINE)?,
+        };
         let success = response.status().is_success();
         if response.status() == reqwest::StatusCode::NOT_FOUND {
             return Err(OUTDATED.into());
@@ -271,6 +293,50 @@ mod tests {
         });
         assert!(reprove.unwrap().is_none());
         assert!(disconnected);
+    }
+
+    #[tokio::test]
+    async fn retry_only_a_stalled_connection_never_an_unanswered_http_request() {
+        use tokio::{io::AsyncReadExt, net::TcpListener, time::timeout};
+        for (scheme, expected) in [("https", 2), ("http", 1)] {
+            let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = server.local_addr().unwrap();
+            let mut directory = Directory::new("https://gateway.invalid").unwrap();
+            // A private listener deliberately never replies to ClientHello or POST.
+            directory.origin = format!("{scheme}://{addr}");
+            directory
+                .dns
+                .order(&mut [addr, "127.0.0.2:443".parse().unwrap()]);
+            directory.http = Client::builder()
+                .no_proxy()
+                .connect_timeout(Duration::from_millis(200))
+                .timeout(Duration::from_millis(600))
+                .build()
+                .unwrap();
+            let mut connections = Vec::new();
+            let request = directory.call(None, Call::GoogleStatus);
+            tokio::pin!(request);
+            timeout(Duration::from_secs(2), async {
+                loop {
+                    tokio::select! {
+                        result = &mut request => {
+                            assert!(result.is_err());
+                            break;
+                        }
+                        accepted = server.accept() => {
+                            connections.push(accepted.unwrap().0);
+                        }
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(connections.len(), expected, "{scheme}");
+            for mut stream in connections {
+                let first = stream.read_u8().await.unwrap();
+                assert_eq!(first, if scheme == "http" { b'P' } else { 0x16 });
+            }
+        }
     }
 
     #[test]

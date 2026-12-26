@@ -1,0 +1,7 @@
+[Unit]
+Description=Notify the desktop of a ByteBite maintenance failure
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/bin/notify-send --app-name=ByteBite --urgency=critical "Remote maintenance failed" "Check the user journal for %i."
+TimeoutStartSec=10

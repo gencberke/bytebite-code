@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the ByteBite directory and public ingress
+
+[Timer]
+OnStartupSec=90s
+OnUnitActiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

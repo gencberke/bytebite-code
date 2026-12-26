@@ -34,14 +34,13 @@ impl std::fmt::Debug for Gate {
 pub(super) fn admitted(db: &Connection, account: &str, endpoint: &str, time: u64) -> bool {
     // A client must have a live destination. The host still verifies the peer,
     // grant id and scopes locally before admitting any application operation.
-    db.query_row(
+    db.prepare_cached(
         "SELECT EXISTS(SELECT 1 FROM devices d JOIN leases l USING(endpoint)
    WHERE endpoint=?1 AND l.expires>?2 AND d.account=?3 AND d.signed_in=1 AND d.suspended=0 AND
    (d.host=1 OR EXISTS(SELECT 1 FROM bindings b JOIN leases h ON h.endpoint=b.host
      WHERE b.client=d.endpoint AND b.account=d.account AND h.expires>?2)))",
-        params![endpoint, time, account],
-        |r| r.get(0),
     )
+    .and_then(|mut statement| statement.query_row(params![endpoint, time, account], |r| r.get(0)))
     .unwrap_or(false)
 }
 

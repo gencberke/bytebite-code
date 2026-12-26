@@ -788,14 +788,22 @@ impl RemoteHost {
             )
         };
         let (mut events, mut local_chats) = subscribe();
+        let mut counters = super::usage::Counters::enabled(&live.host_id);
+        let (reports, latest) = watch::channel(None);
+        let publisher = super::usage::publish(live, latest);
+        tokio::pin!(publisher);
         let mut deliveries = tokio::task::JoinSet::new();
         loop {
             tokio::select! {
+                _=&mut publisher=>break,
                 Some(_)=deliveries.join_next()=>{},
                 event=events.recv()=>match event{
                     Ok(event)=>{
                         if local_chats.observe(&event.update) {continue;}
                         live.hub.notify(&event.update);
+                        if let Some(report) = counters.as_mut().and_then(|c| c.observe(&event.update)) {
+                            reports.send_replace(Some(report));
+                        }
                         if let Some(notice)=super::notices::identify(&event.update)
                             && let Ok(state)=self.state() && state.current(live)
                             && let Some(profile)=&state.profile {

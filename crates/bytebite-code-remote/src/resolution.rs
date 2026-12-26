@@ -6,6 +6,7 @@ use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use std::{
     io,
     net::{IpAddr, SocketAddr},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::time::{sleep, timeout};
@@ -14,12 +15,57 @@ const SYSTEM_HEAD_START: Duration = Duration::from_millis(400);
 const FAMILY_WAIT: Duration = Duration::from_millis(100);
 const QUERY_LIMIT: Duration = Duration::from_secs(2);
 
-pub(super) struct GatewayDns(pub String);
+#[derive(Clone)]
+pub(super) struct GatewayDns {
+    host: String,
+    route: Arc<Mutex<Route>>,
+}
+
+#[derive(Default)]
+struct Route {
+    first: Option<IpAddr>,
+    avoid_once: Option<IpAddr>,
+}
+
+impl GatewayDns {
+    pub fn new(host: &str) -> Self {
+        Self {
+            host: host.to_owned(),
+            route: Arc::default(),
+        }
+    }
+
+    // TCP may connect while TLS stalls on one ingress address. Ask the
+    // resolver for a fresh answer and move that candidate to the back once.
+    pub fn try_another(&self) -> bool {
+        let Ok(mut route) = self.route.lock() else {
+            return false;
+        };
+        // Concurrent cold calls may time out before either retry resolves.
+        // A second timeout must not clear an already requested rotation.
+        route.avoid_once = route.first;
+        route.avoid_once.is_some()
+    }
+
+    pub(super) fn order(&self, addresses: &mut [SocketAddr]) {
+        let Ok(mut route) = self.route.lock() else {
+            return;
+        };
+        if let Some(skip) = route.avoid_once.take() {
+            addresses.sort_by_key(|addr| addr.ip() == skip);
+        }
+        route.first = addresses
+            .first()
+            .map(SocketAddr::ip)
+            .filter(|first| addresses.iter().any(|addr| addr.ip() != *first));
+    }
+}
 
 impl Resolve for GatewayDns {
     fn resolve(&self, name: Name) -> Resolving {
         // A proxy hostname is outside the scope of the gateway retry.
-        let retry = name.as_str().eq_ignore_ascii_case(&self.0) && eligible(name.as_str());
+        let retry = name.as_str().eq_ignore_ascii_case(&self.host) && eligible(name.as_str());
+        let resolver = self.clone();
         Box::pin(async move {
             let host = name.as_str();
             let system = async {
@@ -28,7 +74,9 @@ impl Resolve for GatewayDns {
                     .collect::<Vec<_>>())
             };
             let addresses = if retry {
-                prefer_system(system, by_family(host)).await?
+                let mut addresses = prefer_system(system, by_family(host)).await?;
+                resolver.order(&mut addresses);
+                addresses
             } else {
                 system.await?
             };
@@ -125,6 +173,26 @@ mod tests {
 
     const V4: SocketAddr = SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 0);
     const V6: SocketAddr = SocketAddr::new(IpAddr::V6(std::net::Ipv6Addr::LOCALHOST), 0);
+
+    #[test]
+    fn a_stalled_candidate_moves_back_once_without_pinning_stale_dns() {
+        let resolver = GatewayDns::new("gateway.example.com");
+        let mut initial = [V6, V4];
+        resolver.order(&mut initial);
+        assert_eq!(initial, [V6, V4]);
+        assert!(resolver.try_another());
+        assert!(resolver.try_another());
+        resolver.order(&mut initial);
+        assert_eq!(initial, [V4, V6]);
+        let mut fresh = [V6, V4];
+        resolver.order(&mut fresh);
+        assert_eq!(fresh, [V6, V4]);
+        assert!(resolver.try_another());
+        let mut only = [V6];
+        resolver.order(&mut only);
+        assert_eq!(only, [V6]);
+        assert!(!resolver.try_another());
+    }
 
     #[tokio::test(start_paused = true)]
     async fn neither_stalled_family_blocks_the_other() {
