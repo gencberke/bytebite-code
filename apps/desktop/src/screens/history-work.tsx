@@ -4,7 +4,7 @@ import { historyGaps } from '@/app/history-window'
 import { useHistoryChild } from './use-history-child'
 import { HistoryEntry } from '@/components/session-timeline/history-content'
 import { WorkReplySlot } from '@/components/session-timeline/reply-placement'
-import type { HistoryItem, HistoryFileChange, TurnOverview } from '@/generated/contracts'
+import type { BackgroundTask, HistoryItem, HistoryFileChange, TurnOverview } from '@/generated/contracts'
 import type { SessionHistoryState } from '@/app/session-history-state'
 import type { DeferredFileChangeView, ToolCallView } from '@/components/session-timeline/timeline-view'
 import { useTimelineDetail } from '@/components/session-timeline/timeline-detail'
@@ -77,6 +77,25 @@ function callHeader(item: HistoryItem, active: boolean, title = item.work?.title
     durationLabel: toolCallDuration(action?.durationMs)
   }
 }
+/**
+ * A background command's call once it ended. The provider can report the call itself as done when
+ * the command starts, so the task says how it really ended.
+ */
+function endedTaskHeader(item: HistoryItem, active: boolean, task: BackgroundTask): ToolCallView {
+  const header = callHeader(item, active)
+  const { state } = task
+  if (state.kind !== 'ended') return header
+  const status =
+    state.reason === 'exited'
+      ? state.exitCode
+        ? 'failed'
+        : 'succeeded'
+      : state.reason === 'unknown'
+        ? 'unknown'
+        : 'interrupted'
+  return { ...header, status, verb: toolCallVerb(header.kind, status) }
+}
+
 const FileChange = memo(function FileChange({
   history,
   file,
@@ -361,24 +380,33 @@ const LiveTool = memo(function LiveTool({
   return <Tool history={history} item={row.value} sequence={row.sequence} active={active} />
 })
 
-function useBackgroundTaskItems(sessionId: string, turnId: string, live: boolean) {
+const sameTaskEnd = (left: BackgroundTask | undefined, right: BackgroundTask) =>
+  left?.id === right.id &&
+  (left.state.kind === 'ended'
+    ? right.state.kind === 'ended' &&
+      left.state.reason === right.state.reason &&
+      left.state.exitCode === right.state.exitCode
+    : right.state.kind !== 'ended')
+
+/** The Turn's background tasks by the Item that started them. Renews only when one arrives or ends. */
+function useBackgroundTaskItems(sessionId: string, turnId: string) {
   const source = useContext(SessionBackgroundTasks)?.source.backgroundTasks
   const read = useMemo(() => {
-    let previous = new Map<string, string>()
+    let previous = new Map<string, BackgroundTask>()
     let previousTasks: ReturnType<NonNullable<typeof source>['readSession']>['tasks'] | undefined
     return () => {
       const tasks = source?.readSession(sessionId).tasks
       if (tasks === previousTasks) return previous
       previousTasks = tasks
-      const next = new Map<string, string>()
+      const next = new Map<string, BackgroundTask>()
       for (const task of tasks ?? []) {
-        if (task.turnId === turnId && task.itemId && task.kind !== 'agent' && (!live || task.state.kind !== 'ended'))
-          next.set(task.itemId, task.id)
+        if (task.turnId === turnId && task.itemId && task.kind !== 'agent') next.set(task.itemId, task)
       }
-      if (next.size !== previous.size || [...next].some(([item, task]) => previous.get(item) !== task)) previous = next
+      if (next.size !== previous.size || [...next].some(([item, task]) => !sameTaskEnd(previous.get(item), task)))
+        previous = next
       return previous
     }
-  }, [source, sessionId, turnId, live])
+  }, [source, sessionId, turnId])
   return useSyncExternalStore(source?.subscribe ?? subscribeToNothing, read)
 }
 
@@ -395,12 +423,12 @@ export function KeptBackgroundTasks({
   turnId: string
   subagents: ReadonlySet<string>
 }) {
-  const items = useBackgroundTaskItems(sessionId, turnId, true)
+  const items = useBackgroundTaskItems(sessionId, turnId)
   return [...items]
-    .filter(([item]) => !subagents.has(item))
-    .map(([item, taskId]) => (
+    .filter(([item, task]) => task.state.kind !== 'ended' && !subagents.has(item))
+    .map(([item, task]) => (
       <HistoryEntry key={item} id={item}>
-        <SessionBackgroundTaskRow sessionId={sessionId} taskId={taskId} />
+        <SessionBackgroundTaskRow sessionId={sessionId} taskId={task.id} />
       </HistoryEntry>
     ))
 }
@@ -511,10 +539,14 @@ function WorkRows({
   active: boolean
 }) {
   const checkedItems = useRef(new WeakSet<HistoryItem>())
-  const taskItems = useBackgroundTaskItems(history.scope.sessionId, owner.turnId, false)
-  const liveTasks = useBackgroundTaskItems(history.scope.sessionId, owner.turnId, true)
+  const taskItems = useBackgroundTaskItems(history.scope.sessionId, owner.turnId)
+  const runningTask = (item: HistoryItem) => {
+    const task = taskItems.get(item.id)
+    return !!task && task.state.kind !== 'ended'
+  }
   const detail = useTimelineDetail()
-  const partOfRun = (item: HistoryItem) => item.kind === 'reasoning' || (groupedTool(item) && !taskItems.has(item.id))
+  // A background command stands on its own while it runs, then joins the calls around it.
+  const partOfRun = (item: HistoryItem) => item.kind === 'reasoning' || (groupedTool(item) && !runningTask(item))
   const previous = useRef<Array<{ key: string; first: number; last: number }>>([])
   const gaps = new Set(
     historyGaps(page)
@@ -636,10 +668,10 @@ function WorkRows({
       )
     if (first.kind === 'assistantMessage')
       return <LiveReply key={group.key} history={history} page={page} item={first} active={active} />
-    const taskId = taskItems.get(first.id)
-    if (taskId && first.work)
-      return !active && liveTasks.has(first.id) ? null : (
-        <BackgroundWorkItem key={group.key} history={history} page={page} item={first} taskId={taskId} />
+    const task = taskItems.get(first.id)
+    if (task && first.work && !group.tools)
+      return !active && runningTask(first) ? null : (
+        <BackgroundWorkItem key={group.key} history={history} page={page} item={first} taskId={task.id} />
       )
     if (!group.tools)
       return (
@@ -654,7 +686,11 @@ function WorkRows({
           )}
         </HistoryEntry>
       )
-    const calls = group.items.filter(groupedTool).map((item) => callHeader(item, active))
+    const header = (item: HistoryItem) => {
+      const ended = taskItems.get(item.id)
+      return ended ? endedTaskHeader(item, active, ended) : callHeader(item, active)
+    }
+    const calls = group.items.filter(groupedTool).map(header)
     const hasThoughts = calls.length < group.items.length
     const live = calls.some((call) => call.status === 'running')
     const last = group.items.at(-1)!
@@ -666,14 +702,16 @@ function WorkRows({
             <LiveItem history={history} page={page} item={item} active={active} />
           </HistoryEntry>
         ) : null
+      const ended = taskItems.get(item.id)
       return (
         <div
           key={item.id}
-          data-history-entry={expanded ? item.id : undefined}
+          data-history-entry={expanded && !ended ? item.id : undefined}
           data-item-id={item.id}
-          data-work-status={callHeader(item, active).status}
+          data-work-status={header(item).status}
         >
-          {expanded && (
+          {expanded && ended && <BackgroundWorkItem history={history} page={page} item={item} taskId={ended.id} />}
+          {expanded && !ended && (
             <LiveTool history={history} page={page} item={item} active={active} checkedItems={checkedItems.current} />
           )}
         </div>

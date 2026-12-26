@@ -487,7 +487,7 @@ test('a saved reply folds commands that ended with its Turn and keeps later resu
       kind: 'commandExecution',
       work: {
         title: textValue(task.id, task.label),
-        status: index === 0 ? 'failed' : 'succeeded',
+        status: 'succeeded',
         output: textValue(`${task.id}:output`, ''),
         outputDroppedBytes: 0,
         changeCount: 0
@@ -519,6 +519,14 @@ test('a saved reply folds commands that ended with its Turn and keeps later resu
     await settle()
   })
   const work = shown.querySelector('[data-slot="turn-work"]')!
+  // Ended commands share one run; the task's own end counts, not how the call was reported.
+  assert.equal(work.querySelectorAll('[data-slot="tool-run"]').length, 1)
+  assert.match(work.textContent!, /Ran 3 commands\s*· 1 failed/)
+  assert.equal(work.querySelector('[data-background-task-id]'), null)
+  await ui.act(async () => {
+    work.querySelector<HTMLButtonElement>('[data-slot="tool-run"] button')!.click()
+    await settle()
+  })
   assert.match(work.querySelector('[data-background-task-id="build"]')!.textContent!, /exit 1/)
   assert.match(work.querySelector('[data-background-task-id="lint"]')!.textContent!, /exit 0/)
 })

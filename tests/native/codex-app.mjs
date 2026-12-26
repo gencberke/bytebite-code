@@ -291,6 +291,8 @@ export class CodexApp {
     await check.click()
   }
   async expandWork() {
+    // A background command that ended keeps its own row inside the run.
+    const call = '[data-slot="tool-line"], [data-slot="background-task-row"]'
     for (const bar of await this.browser.$$('[data-slot="turn-line"][aria-expanded="false"]')) await bar.click()
     await waitForHistoryContent(this.browser)
     for (const run of await this.browser.$$('[data-slot="tool-run"]')) {
@@ -299,13 +301,11 @@ export class CodexApp {
       if ((await disclosure.getAttribute('aria-expanded')) === 'false') await disclosure.click()
       await until(async () => (await disclosure.getAttribute('aria-expanded')) === 'true', 'tool run expanded')
       await until(
-        async () =>
-          (await run.$('[data-slot="tool-line"]').isExisting()) ||
-          (await run.$('[data-slot="history-content"]').isExisting()),
+        async () => (await run.$(call).isExisting()) || (await run.$('[data-slot="history-content"]').isExisting()),
         'tool run content appears'
       )
       await waitForHistoryContent(this.browser)
-      assert.ok(await run.$('[data-slot="tool-line"]').isExisting(), 'expanded tool run shows its calls')
+      assert.ok(await run.$(call).isExisting(), 'expanded tool run shows its calls')
     }
   }
   async setup() {

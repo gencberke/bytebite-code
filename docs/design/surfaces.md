@@ -189,12 +189,14 @@ today's or when it follows a fork's inherited Turns, which have none (`session-t
 duration reads “1h 15m”.
 
 The live Turn starts with still, left-aligned text alone, such as “Working for
-12s”. Completion and failure can carry their outcome mark. Show provider
+12s”. Only a failed or limited Turn carries a mark. Show provider
 reasoning as “Thinking”, including the Session view setting. Fold consecutive
 thoughts and ordinary tool calls into a single summary between messages.
 Opening it reveals the original order. Preserve detail preferences and show
 failures, interruptions and declines on the folded group. Keep requests,
-plans, file changes, background tasks and subagents separate.
+plans, file changes and subagents separate. A background command stands on
+its own while it runs, then joins the group around it with the outcome it
+really had (owner, 2026-12-26).
 Keep live activity in the group from arrival through completion. On the same
 header line show the latest running target and any distinct provider intent,
 or “Thinking” for a streaming thought after tools. Keep parallel calls in
