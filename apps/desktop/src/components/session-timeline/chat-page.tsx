@@ -48,17 +48,39 @@ function useWithinAScreen() {
  * of view and released, with everything it was running, once further away. Expanding shows the
  * same running page over the window: the frame never moves in the document, which would reload it.
  */
-export function ChatPage({ path, children }: { path: string; children: ReactNode }) {
+export function ChatPage({
+  path,
+  children,
+  fill,
+  onEscape
+}: {
+  path: string
+  children: ReactNode
+  fill?: boolean
+  onEscape?: () => void
+}) {
   const scope = useContext(PageScopeContext)
   const id = scope ? JSON.stringify([scope, path]) : path
   return (
-    <PagePreview key={id} id={id} path={path}>
+    <PagePreview key={id} id={id} path={path} fill={fill} onEscape={onEscape}>
       {children}
     </PagePreview>
   )
 }
 
-function PagePreview({ id, path, children }: { id: string; path: string; children: ReactNode }) {
+function PagePreview({
+  id,
+  path,
+  children,
+  fill,
+  onEscape
+}: {
+  onEscape?: () => void
+  fill?: boolean
+  id: string
+  path: string
+  children: ReactNode
+}) {
   const openPage = useContext(OpenPageContext)
   const openFile = useContext(OpenFileContext)
   const covered = useContext(ConversationCoveredContext)
@@ -113,11 +135,14 @@ function PagePreview({ id, path, children }: { id: string; path: string; childre
       if (data === 'page-preview:expired') {
         if (dialog.current?.open) dialog.current.close()
         setPage({ kind: 'unavailable' })
-      } else if (data === 'page-preview:escape' && dialog.current?.open) dialog.current.close()
+      } else if (data === 'page-preview:escape') {
+        if (dialog.current?.open) dialog.current.close()
+        else onEscape?.()
+      }
     }
     window.addEventListener('message', receive)
     return () => window.removeEventListener('message', receive)
-  }, [url])
+  }, [url, onEscape])
 
   useLayoutEffect(() => {
     if (!expanded && shouldRestoreFocus.current) {
@@ -145,7 +170,11 @@ function PagePreview({ id, path, children }: { id: string; path: string; childre
     <div
       ref={slot}
       data-slot="chat-page"
-      className={cn('my-3 first:mt-0 last:mb-0', !held && !failure && 'h-120 max-h-[calc(100dvh-14rem)]')}
+      className={
+        fill
+          ? 'min-h-0 flex-1'
+          : cn('my-3 first:mt-0 last:mb-0', !held && !failure && 'h-120 max-h-[calc(100dvh-14rem)]')
+      }
     >
       <dialog
         ref={dialog}
@@ -159,44 +188,54 @@ function PagePreview({ id, path, children }: { id: string; path: string; childre
           'm-0 flex max-h-none max-w-none flex-col overflow-hidden p-0 text-chat-foreground',
           expanded
             ? 'fixed inset-4 size-auto rounded-xl bg-popover shadow-floating backdrop:bg-scrim'
-            : 'surface-inset static size-full'
+            : fill
+              ? 'static size-full border-0'
+              : 'surface-inset static size-full'
         )}
       >
-        <BlockHeader
-          icon={<GlobeIcon size={14} />}
-          actions={
-            <>
-              {openFile && !expanded && (
-                <IconButton
-                  size="xs"
-                  label={`Open source of ${name}`}
-                  tooltip="Open source"
-                  onClick={() => openFile.open({ path })}
-                >
-                  <CodeSquareSlashIcon />
-                </IconButton>
-              )}
-              {expanded ? (
-                <IconButton size="xs" label="Close" onClick={() => dialog.current?.close()}>
-                  <XIcon />
-                </IconButton>
-              ) : (
-                <Button ref={expandButton} variant="ghost" size="xs" aria-label={`${action} ${name}`} onClick={activate}>
-                  {action}
-                </Button>
-              )}
-            </>
-          }
-        >
-          <OpenFileContext.Provider value={expanded ? undefined : { destination: 'preview', open: activate }}>
-            {children}
-          </OpenFileContext.Provider>
-          <span role="status" className="ml-2 font-normal">
-            {held ? 'Stopped the app last time' : failure ? failures[failure] : ''}
-          </span>
-        </BlockHeader>
+        {(!fill || held || failure) && (
+          <BlockHeader
+            icon={<GlobeIcon size={14} />}
+            actions={
+              <>
+                {openFile && !expanded && (
+                  <IconButton
+                    size="xs"
+                    label={`Open source of ${name}`}
+                    tooltip="Open source"
+                    onClick={() => openFile.open({ path })}
+                  >
+                    <CodeSquareSlashIcon />
+                  </IconButton>
+                )}
+                {expanded ? (
+                  <IconButton size="xs" label="Close" onClick={() => dialog.current?.close()}>
+                    <XIcon />
+                  </IconButton>
+                ) : (
+                  <Button
+                    ref={expandButton}
+                    variant="ghost"
+                    size="xs"
+                    aria-label={`${action} ${name}`}
+                    onClick={activate}
+                  >
+                    {action}
+                  </Button>
+                )}
+              </>
+            }
+          >
+            <OpenFileContext.Provider value={expanded ? undefined : { destination: 'preview', open: activate }}>
+              {children}
+            </OpenFileContext.Provider>
+            <span role="status" className="ml-2 font-normal">
+              {held ? 'Stopped the app last time' : failure ? failures[failure] : ''}
+            </span>
+          </BlockHeader>
+        )}
         {!held && !failure && (
-          <div className="min-h-0 flex-1 px-1 pb-1">
+          <div className={cn('min-h-0 flex-1', !fill && 'px-1 pb-1')}>
             {url && (
               <iframe
                 title={name}
@@ -206,7 +245,7 @@ function PagePreview({ id, path, children }: { id: string; path: string; childre
                 referrerPolicy="no-referrer"
                 onLoad={() => setShown(true)}
                 // ui-check-ignore raw-color: a page without its own background expects a browser's white canvas
-                className={cn('size-full rounded-md bg-white', !shown && 'opacity-0')}
+                className={cn('size-full bg-white', !fill && 'rounded-md', !shown && 'opacity-0')}
               />
             )}
           </div>

@@ -226,6 +226,42 @@ is in [Reviewed defaults](#reviewed-defaults).
   as missing, since it may never have existed. Refresh or Retry can recover a file that
   reappears at the same path.
 
+### Local previews and focus (GEN-397)
+
+A file opens in its existing read-only tab. Expand file enlarges the same
+viewer over the window. Escape returns to the tab and its expand button.
+Images retain their zoom dialog. An HTML file starts as source and offers
+the isolated [page preview](visual-replies.md) on request. The Files tree
+uses compact rows, quiet type marks, capped indentation, visible extensions
+and a trailing Git column. Keyboard navigation and virtual scrolling stay
+available.
+
+- The engine returns a format, size and revision for documents and media.
+  Every panel range goes through the confined reader, checks the same
+  workspace, path and revision and reads at most 1 MiB. A changed file
+  requires a fresh preview. Switching tabs releases the player, workers and
+  canvases. Keep the current page, slide, sheet or playback time in memory
+  for the same revision. Nothing is sent to a provider.
+- Audio and video use the platform decoder. Unsupported codecs show a
+  playback error. Play pauses other workspace players. Expand and return
+  keep the same player and do not restart playback.
+- PDF uses local range reads up to a 256 MiB file size. Only the requested
+  page is drawn. DOCX, PPTX and XLSX use a bounded local copy up to 32 MiB,
+  with separate expansion and worksheet limits. Font and layout differences
+  are possible. Links and embedded playback are disabled.
+- CSV and TSV up to 1 MiB show at most 500 records and 4,000 cells.
+  The table toggle returns to source. Line links open in source mode.
+  Wider or malformed inputs can fall back to source. ZIP, JAR and EPUB
+  up to 16 MiB list up to 500 names without extracting members. Label
+  partial results. Static SVG up to 1 MiB renders to a bounded PNG with
+  external references disabled. Decline patterns, filters, masks, clip paths, markers,
+  embedded images and reusable subtrees. Unsupported files retain the
+  external action.
+
+Use the focused native UI parity cases `workspace-files` and `file-previews`
+and the engine suite `workspace_files`. Preview coverage and appearance
+across hosts require separate evidence.
+
 ### File links in the conversation
 
 Both Codex and Claude Code use the same conversation file reference parser and

@@ -387,9 +387,18 @@ impl Engine {
         path: String,
         start: u64,
         limit: usize,
+        revision: Option<String>,
     ) -> Result<(Vec<u8>, u64), WorkspaceFileContent> {
         self.confined_file_read(session_id, path, move |reads, root, identity, deadline| {
-            file::read_range(reads, root, identity, start, limit, deadline)
+            file::read_range(
+                reads,
+                root,
+                identity,
+                start,
+                limit.min(1024 * 1024),
+                revision.as_deref(),
+                deadline,
+            )
         })
         .await
     }
@@ -486,8 +495,10 @@ fn normalize(input: &str, root: &Path, absolute: bool) -> Result<String, Workspa
     Ok(parts.join("/"))
 }
 
-fn revision_token(revision: EntryRevision) -> String {
+fn revision_token(identity: &ReadIdentity, revision: EntryRevision) -> String {
     let mut hash = DefaultHasher::new();
+    identity.binding.hash(&mut hash);
+    identity.path.hash(&mut hash);
     revision.hash(&mut hash);
     format!("{:016x}", hash.finish())
 }

@@ -33,7 +33,9 @@ export class WorkspacePreviewBudget {
             : content.dataBase64.length * 2
           : content.kind === 'textComplete' || content.kind === 'textWindow'
             ? content.text.length * 2
-            : 0
+            : content.kind === 'table'
+              ? content.rows.reduce((sum, row) => sum + row.reduce((n, cell) => n + 32 + cell.length * 2, 32), 0)
+              : 0
       // An evicted image spends nothing. Older small previews can still fit.
       if (bytes <= remaining) remaining -= bytes
       else {

@@ -241,6 +241,10 @@ export function SidePanelPane({
         <FileViewer
           key={JSON.stringify([selected, active.path])}
           view={workspaceFileView(active, preview, editor, tree?.unavailable)}
+          sessionId={selected}
+          mediaUrl={controller.source.audioUrl}
+          readRange={controller.source.readDocumentRange}
+          openPage={controller.source.openPagePreview}
           position={{
             anchor: preview?.anchor,
             reveal:
@@ -254,6 +258,7 @@ export function SidePanelPane({
             remember: (anchor, reveal) => source.rememberFilePosition(selected, active.path, anchor, reveal)
           }}
           onWrapChange={(wrap) => source.setWrap(selected, active.path, wrap)}
+          onTableSourceChange={(show) => source.setTableSource(selected, active.path, show)}
           onModeChange={(mode) => source.setMode(selected, active.path, mode)}
           onRetry={() => source.refreshFile(selected, active.path)}
           onOpenInEditor={

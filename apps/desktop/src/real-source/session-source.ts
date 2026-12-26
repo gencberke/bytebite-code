@@ -276,7 +276,10 @@ export function createRealSessionSource(): RealSessionSource {
       get openPagePreview() {
         return openPagePreview
       },
-      audioUrl: (session, path) => `${convertFileSrc('', 'workspace-audio')}?${new URLSearchParams({ session, path })}`,
+      audioUrl: (session, path, revision) =>
+        `${convertFileSrc('', 'workspace-audio')}?${new URLSearchParams({ session, path, ...(revision ? { revision } : {}) })}`,
+      readDocumentRange: (sessionId, path, revision, start, limit) =>
+        invoke<ArrayBuffer>('read_document_range', { sessionId, path, revision, start, limit }),
       conversation,
       workspaceChanges,
       workspaceFiles,

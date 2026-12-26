@@ -1,4 +1,15 @@
-import { ChevronRightMdIcon, DotsHorizontalIcon, ExclamationMarkCircleIcon } from '@/components/ui/icons'
+import {
+  ChevronRightMdIcon,
+  DotsHorizontalIcon,
+  ExclamationMarkCircleIcon,
+  FileDocumentIcon,
+  ImageSquareIcon,
+  PlaySmIcon,
+  GridIcon,
+  ArchiveIcon,
+  CodeSquareSlashIcon,
+  SoundOnIcon
+} from '@/components/ui/icons'
 import {
   useId,
   useLayoutEffect,
@@ -280,9 +291,20 @@ function TreeRows({
   )
 }
 
-/** Indent: the Changes rows' own 12px, then 12px per level, on the 4px grid. */
+function fileGlyph(name: string) {
+  const extension = name.split('.').at(-1)?.toLowerCase() ?? ''
+  if (/^(png|jpe?g|gif|webp|svg|apng)$/.test(extension)) return ImageSquareIcon
+  if (/^(mp4|mov|m4v|webm|ogv)$/.test(extension)) return PlaySmIcon
+  if (/^(wav|mp3|m4a|ogg|opus|flac|aac)$/.test(extension)) return SoundOnIcon
+  if (/^(xlsx|csv|tsv)$/.test(extension)) return GridIcon
+  if (/^(zip|jar|epub)$/.test(extension)) return ArchiveIcon
+  if (/^(js|jsx|ts|tsx|py|rs|go|json|css|html|java|cpp|sh)$/.test(extension)) return CodeSquareSlashIcon
+  return FileDocumentIcon
+}
+
+/** Keep room for long names even when the folder tree is several levels deep. */
 const indent = (depth: number, extra = 0) =>
-  ({ paddingInlineStart: `calc(var(--spacing) * ${3 + (depth + extra) * 3})` }) as CSSProperties
+  ({ paddingInlineStart: `calc(var(--spacing) * ${3 + Math.min(depth + extra, 8) * 2})` }) as CSSProperties
 
 function TreeRow({
   row,
@@ -298,6 +320,8 @@ function TreeRow({
   onRetry?: () => void
 }) {
   const folder = row.kind === 'folder'
+  const Glyph = fileGlyph(row.name)
+  const suffix = !folder && !row.action && row.name.match(/^.+(\.[a-z0-9]{1,10})$/i)?.[1]
   const mark = row.change && row.change !== true ? marks[row.change] : undefined
   const errorId = useId()
   const action = row.action?.kind
@@ -316,19 +340,29 @@ function TreeRow({
       aria-busy={row.children === 'loading' || action === 'loading' || undefined}
       aria-describedby={row.children === 'error' ? errorId : undefined}
       tabIndex={focusable ? 0 : -1}
+      aria-label={
+        suffix
+          ? row.name +
+            (mark ? ', ' + mark.label : '') +
+            (row.unavailable ? ', ' + row.unavailable : '') +
+            (row.ignored ? ', ignored' : '')
+          : undefined
+      }
       title={row.name}
       onFocus={onFocus}
       // A failed read's message is not a control; Enter on it or its Retry reads again.
       onClick={action === 'error' ? undefined : onActivate}
       style={indent(row.depth)}
-      // The Changes row's shape: its height, inline padding, gap and text step, washed as a RowButton.
+      // Keep Git decorations in a fixed trailing column.
       className={cn(
-        'flex h-control-md cursor-default items-center gap-2 text-xs transition-control select-none focus-ring-inset',
+        'relative flex h-control-sm cursor-default items-center gap-1.5 text-xs transition-control select-none focus-ring-inset',
+        folder && 'font-medium',
         action === 'error'
           ? 'min-w-0'
           : 'shrink-0 pr-3 hover:bg-accent active:bg-accent-pressed data-[current=true]:bg-accent'
       )}
     >
+      {row.depth > 0 && <span aria-hidden className="absolute inset-y-0 -ml-1 w-px bg-border" />}
       <span aria-hidden="true" className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
         {row.children === 'loading' || action === 'loading' ? (
           <PendingIcon className="size-3.5" />
@@ -338,17 +372,20 @@ function TreeRow({
           <ChevronRightMdIcon
             className={cn('size-3.5 transition-transform motion-reduce:transition-none', row.expanded && 'rotate-90')}
           />
+        ) : !action ? (
+          <Glyph className="size-3.5" />
         ) : null}
       </span>
       <span
         className={cn(
-          'min-w-0 truncate',
+          'flex min-w-0',
           action !== 'error' && 'flex-1',
           action || row.ignored || row.unavailable ? 'text-muted-foreground' : 'text-foreground',
           row.change === 'deleted' && 'line-through'
         )}
       >
-        {row.name}
+        <span className="truncate">{suffix ? row.name.slice(0, -suffix.length) : row.name}</span>
+        {suffix && <span className="shrink-0">{suffix}</span>}
       </span>
       {mark ? (
         <span title={mark.label} className={cn('w-3 shrink-0 text-center font-mono font-medium', mark.tone)}>
@@ -375,7 +412,7 @@ function TreeRow({
   if (action === 'error') {
     // A failed read of the folder's listing: the folder error row, its message the row itself.
     return (
-      <div role="none" className="flex h-control-md shrink-0 items-center gap-2 pr-3">
+      <div role="none" className="flex h-control-sm shrink-0 items-center gap-2 pr-3">
         {item}
         {row.retry && onRetry ? <RetryButton onRetry={onRetry} /> : null}
       </div>
@@ -388,7 +425,7 @@ function TreeRow({
         <div
           role="none"
           style={indent(row.depth, 1)}
-          className="flex h-control-md shrink-0 items-center gap-2 pr-3 text-xs"
+          className="flex h-control-sm shrink-0 items-center gap-2 pr-3 text-xs"
         >
           <span aria-hidden="true" className="size-3.5 shrink-0" />
           <span id={errorId} className="min-w-0 truncate text-muted-foreground">

@@ -50,12 +50,7 @@ pub(super) fn read(
     known_image_sha256: Option<&str>,
     deadline: Instant,
 ) -> Result<Content, Content> {
-    let Format::Raster(format) = format else {
-        return Ok(Content::UnsupportedImage {
-            reason: Failure::Svg,
-        });
-    };
-    if size > ENCODED_LIMIT as u64 {
+    if size > ENCODED_LIMIT as u64 || (matches!(format, Format::Svg) && size > 1024 * 1024) {
         return Ok(Content::UnsupportedImage {
             reason: Failure::EncodedLimit,
         });
@@ -69,8 +64,11 @@ pub(super) fn read(
     if known_image_sha256 == Some(source_sha256.as_str()) {
         return Ok(Content::ImageUnchanged { source_sha256 });
     }
-    let content = verify(format, bytes, source_sha256, deadline)
-        .unwrap_or_else(|reason| Content::UnsupportedImage { reason });
+    let content = match format {
+        Format::Raster(format) => verify(format, bytes, source_sha256, deadline),
+        Format::Svg => render_svg(&bytes, source_sha256, deadline),
+    }
+    .unwrap_or_else(|reason| Content::UnsupportedImage { reason });
     check_deadline(deadline)?;
     Ok(content)
 }
@@ -211,4 +209,88 @@ impl Write for StillImage {
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
+}
+
+/// Rasterize static vectors without handing any markup or referenced files to the webview.
+fn render_svg(bytes: &[u8], source_sha256: String, deadline: Instant) -> Result<Content, Failure> {
+    use resvg::{tiny_skia, usvg};
+    static FONTS: std::sync::LazyLock<usvg::FontdbResolver> =
+        std::sync::LazyLock::new(usvg::FontdbResolver::system);
+    let xml = std::str::from_utf8(bytes).map_err(|_| Failure::Svg)?;
+    // Reject DTDs and bound the XML before expanding styles or references.
+    // Patterns and filters allocate their own intermediate surfaces. A cap
+    // on the final raster alone cannot bound those allocations.
+    let doc = usvg::roxmltree::Document::parse_with_options(
+        xml,
+        usvg::roxmltree::ParsingOptions {
+            nodes_limit: 8192,
+            ..Default::default()
+        },
+    )
+    .map_err(|_| Failure::Svg)?;
+    if doc.descendants().any(|node| {
+        matches!(
+            node.tag_name().name(),
+            "pattern" | "filter" | "use" | "image" | "mask" | "marker" | "clipPath"
+        )
+    }) {
+        return Err(Failure::Svg);
+    }
+    let resolvers = usvg::Resolvers {
+        font: &*FONTS,
+        image_href: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _, _| None),
+            resolve_string: Box::new(|_, _, _| None),
+        },
+    };
+    let options = usvg::Options {
+        max_depth: 64,
+        ..Default::default()
+    };
+    let tree = usvg::Tree::from_xmltree(&doc, &options, &resolvers).map_err(|_| Failure::Svg)?;
+    if tree.root().children().is_empty()
+        || !tree.filters().is_empty()
+        || !tree.patterns().is_empty()
+        || Instant::now() >= deadline
+    {
+        return Err(Failure::Svg);
+    }
+    let size = tree.size();
+    let scale = (2048. / size.width().max(size.height())).min(2.);
+    let width = (size.width() * scale).ceil() as u32;
+    let height = (size.height() * scale).ceil() as u32;
+    let mut pixels = tiny_skia::Pixmap::new(width, height).ok_or(Failure::PixelLimit)?;
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixels.as_mut(),
+    );
+    let mut still = StillImage {
+        bytes: Vec::new(),
+        deadline,
+        exceeded: false,
+    };
+    use image::ImageEncoder;
+    image::codecs::png::PngEncoder::new(&mut still)
+        .write_image(
+            &pixels.take_demultiplied(),
+            width,
+            height,
+            image::ExtendedColorType::Rgba8,
+        )
+        .map_err(|_| {
+            if still.exceeded {
+                Failure::EncodedLimit
+            } else {
+                Failure::DecodeFailed
+            }
+        })?;
+    Ok(Content::Image {
+        source_sha256,
+        mime_type: "image/png".into(),
+        width,
+        height,
+        animated: false,
+        data_base64: base64::engine::general_purpose::STANDARD.encode(still.bytes),
+    })
 }

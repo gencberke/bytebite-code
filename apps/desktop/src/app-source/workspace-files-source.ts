@@ -30,6 +30,9 @@ export type FileRead = {
   wrap: boolean
   mode: MarkdownMode
   anchor?: ReadingAnchor
+  /** Small, revision-bound reading state survives unmounting. No decoded content. */
+  location?: { revision: string; index: number; zoom: number }
+  tableSource?: boolean
   handledReveal?: number
   positionedReveal?: number
 }
@@ -63,6 +66,7 @@ export interface WorkspaceFilesSource {
   selectPath(sessionId: string, path: string): void
   rememberTreeScroll(sessionId: string, top: number): void
   setWrap(sessionId: string, path: string, wrap: boolean): void
+  setTableSource(sessionId: string, path: string, source: boolean): void
   setMode(sessionId: string, path: string, mode: MarkdownMode): void
   rememberFilePosition(sessionId: string, path: string, anchor: ReadingAnchor | undefined, reveal?: number): void
 }

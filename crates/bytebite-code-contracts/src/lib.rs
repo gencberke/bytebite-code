@@ -2349,6 +2349,7 @@ pub fn typescript() -> String {
         WorkspaceIgnoreState::decl(&config),
         ReadWorkspaceFileRequest::decl(&config),
         WorkspaceFileRead::decl(&config),
+        WorkspacePreviewFormat::decl(&config),
         WorkspaceFileContent::decl(&config),
         WorkspaceTextLimit::decl(&config),
         WorkspaceImageFailure::decl(&config),

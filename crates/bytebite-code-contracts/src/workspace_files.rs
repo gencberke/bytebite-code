@@ -67,6 +67,10 @@ pub enum WorkspaceIgnoreState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadWorkspaceFileRequest {
+    /// Request line-oriented text instead of a delimited grid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub table_source: Option<bool>,
     /// SHA-256 of the original image whose verified preview the caller still holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -129,6 +133,13 @@ pub enum WorkspaceFileContent {
         height: u32,
         animated: bool,
     },
+    Preview {
+        format: WorkspacePreviewFormat,
+    },
+    Table {
+        rows: Vec<Vec<String>>,
+        truncated: bool,
+    },
     Binary,
     UnsupportedEncoding,
     UnsupportedImage {
@@ -144,6 +155,17 @@ pub enum WorkspaceFileContent {
     StaleCursor,
     TimedOut,
     IoError,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkspacePreviewFormat {
+    Audio,
+    Video,
+    Pdf,
+    Docx,
+    Xlsx,
+    Pptx,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

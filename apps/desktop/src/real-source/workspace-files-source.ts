@@ -390,6 +390,12 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
       this.publish()
     }
   }
+  setTableSource = (id: string, path: string, source: boolean) => {
+    const file = this.file(id, path)
+    if (!file) return
+    file.tableSource = source
+    this.refreshFile(id, path)
+  }
   setMode = (id: string, path: string, mode: MarkdownMode) => {
     const file = this.file(id, path)
     if (file) {
@@ -636,6 +642,7 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
       target,
       wrap: before?.wrap ?? false,
       used: this.previews.touch(),
+      tableSource: positioned || (!before && target.line !== undefined) ? true : before?.tableSource,
       mode: positioned || (!before && target.line !== undefined) ? 'source' : (before?.mode ?? this.markdown.read()),
       pending: true,
       stale: false,
@@ -658,6 +665,7 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
           {
             sessionId: id,
             path,
+            ...(/\.[ct]sv$/i.test(path) ? { tableSource: !!file.tableSource } : {}),
             line: target.line ?? null,
             endLine: target.endLine ?? null,
             cursor: null,
@@ -665,6 +673,8 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
           }
         )
         if (!current()) return
+        if (result.revision && file.location?.revision !== result.revision)
+          file.location = { revision: result.revision, index: 0, zoom: 1 }
         file.result = previewResult(result, file.result)
         file.positionedReveal = target.line === undefined ? undefined : (target.reveal ?? 0)
         const kind = file.result.content.kind
@@ -676,6 +686,8 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
           'textWindow',
           'image',
           'binary',
+          'preview',
+          'table',
           'unsupportedEncoding',
           'unsupportedImage'
         ].includes(kind)

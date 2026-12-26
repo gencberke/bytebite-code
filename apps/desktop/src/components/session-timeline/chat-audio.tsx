@@ -9,7 +9,17 @@ import { OpenFileContext } from './file-reference'
 export const ChatAudioContext = createContext<((path: string) => string) | undefined>(undefined)
 
 /** One recording plays at a time, across every open conversation. */
-let playing: HTMLAudioElement | undefined
+let playing: HTMLMediaElement | undefined
+
+export function claimPlayback(element: HTMLMediaElement) {
+  if (playing !== element) playing?.pause()
+  playing = element
+}
+
+export function releasePlayback(element: HTMLMediaElement) {
+  element.pause()
+  if (playing === element) playing = undefined
+}
 
 const volumeKey = 'bytebite-code.audio-volume'
 
@@ -85,8 +95,7 @@ function AudioPlayer({ src, path, children }: { src?: string; path: string; chil
   useEffect(() => {
     const element = audio.current
     return () => {
-      element?.pause()
-      if (playing === element) playing = undefined
+      if (element) releasePlayback(element)
     }
   }, [])
 
@@ -102,8 +111,7 @@ function AudioPlayer({ src, path, children }: { src?: string; path: string; chil
       if (failed) setFailed(false)
       element.load()
     }
-    if (playing !== element) playing?.pause()
-    playing = element
+    claimPlayback(element)
     // A failure arrives as the element's error event; a pause before the start is not one.
     element.play().catch(() => {})
   }

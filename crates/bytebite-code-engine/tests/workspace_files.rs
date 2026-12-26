@@ -95,6 +95,7 @@ impl Session {
     ) -> WorkspaceFileRead {
         self.engine
             .read_workspace_file(ReadWorkspaceFileRequest {
+                table_source: None,
                 known_image_sha256: None,
                 session_id: self.id.clone(),
                 path: path.into(),
@@ -167,9 +168,13 @@ async fn a_range_read_is_bounded_and_confined() {
     fs::write(control.join("secret.wav"), "outside").unwrap();
     folder_link(&control, &root.join("escape"));
     let read = |path: &str, start, limit| {
-        session
-            .engine
-            .read_workspace_file_range(session.id.clone(), path.into(), start, limit)
+        session.engine.read_workspace_file_range(
+            session.id.clone(),
+            path.into(),
+            start,
+            limit,
+            None,
+        )
     };
     assert_eq!(read("take.wav", 0, 4).await, Ok((b"0123".to_vec(), 10)));
     assert_eq!(read("take.wav", 8, 4).await, Ok((b"89".to_vec(), 10)));
@@ -710,6 +715,7 @@ async fn image_refresh_compares_bytes_and_rechecks_changed_or_missing_files() {
         line: None,
         end_line: None,
         cursor: None,
+        table_source: None,
         known_image_sha256: Some(source_sha256.clone()),
     };
     let cached = session.engine.read_workspace_file(request.clone()).await;
@@ -1002,4 +1008,94 @@ async fn workspace_mentions_use_only_the_saved_target_and_never_follow_links() {
     assert!(nested.partial);
     assert!(!nested.files.iter().any(|file| file.starts_with("nested/")));
     session.engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn structured_previews_are_bounded_and_reject_mixed_revisions() {
+    use bytebite_code_contracts::WorkspacePreviewFormat as Format;
+    let (_temp, root, control) = sandbox();
+    let session = Session::new(&root, &control, false);
+    fs::write(root.join("clip.mp4"), vec![0; 2 * 1024 * 1024]).unwrap();
+    let clip = session.file("clip.mp4", None, None, None).await;
+    assert_eq!(
+        clip.content,
+        Content::Preview {
+            format: Format::Video
+        }
+    );
+    let piece = || {
+        session.engine.read_workspace_file_range(
+            session.id.clone(),
+            "clip.mp4".into(),
+            4,
+            usize::MAX,
+            clip.revision.clone(),
+        )
+    };
+    assert_eq!(piece().await.unwrap().0.len(), 1024 * 1024);
+    fs::write(root.join("clip.mp4"), "changed").unwrap();
+    assert_eq!(piece().await, Err(Content::StaleCursor));
+    fs::write(root.join("book.pdf"), "%PDF-1.6").unwrap();
+    assert_eq!(
+        session.content("book.pdf").await,
+        Content::Preview {
+            format: Format::Pdf
+        }
+    );
+    fs::write(root.join("values.csv"), "city,notes\nİzmir,\"a,b\"").unwrap();
+    assert!(
+        matches!(session.content("values.csv").await,Content::Table { rows, truncated:false } if rows[1] == ["İzmir","a,b"])
+    );
+    fs::write(root.join("points.tsv"), "x\ty\n".repeat(600)).unwrap();
+    assert!(
+        matches!(session.content("points.tsv").await,Content::Table { rows, truncated:true } if rows.len()==500)
+    );
+    fs::write(root.join("prices.csv"), "City;Price\nİzmir;1,50").unwrap();
+    assert!(
+        matches!(session.content("prices.csv").await,Content::Table {rows,..} if rows[1] == ["İzmir","1,50"])
+    );
+    assert!(matches!(
+        session
+            .file("prices.csv", Some(2), None, None)
+            .await
+            .content,
+        Content::TextComplete { .. }
+    ));
+    let outside = control.join("outside.png");
+    DynamicImage::new_rgb8(4, 4).save(&outside).unwrap();
+    fs::write(root.join("shape.svg"), format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect fill="red" width="8" height="8"/><image href="{}" width="8" height="8"/></svg>"##,outside.display())).unwrap();
+    assert!(matches!(
+        session.content("shape.svg").await,
+        Content::UnsupportedImage {
+            reason: ImageFailure::Svg
+        }
+    ));
+    for element in [
+        r##"<clipPath id="b"><rect width="2" height="2"/></clipPath><clipPath id="a"><rect width="4" height="4" clip-path="url(#b)"/></clipPath><rect width="8" height="8" clip-path="url(#a)"/>"##,
+        r#"<pattern width="30000" height="30000"/>"#,
+        r#"<rect width="8" height="8" style="filter:blur(5px)"/>"#,
+    ] {
+        fs::write(root.join("shape.svg"), format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/>{element}</svg>"#)).unwrap();
+        assert!(matches!(
+            session.content("shape.svg").await,
+            Content::UnsupportedImage {
+                reason: ImageFailure::Svg
+            }
+        ));
+    }
+    fs::write(root.join("shape.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect fill="red" width="8" height="8"/></svg>"#).unwrap();
+    let Content::Image { data_base64, .. } = session.content("shape.svg").await else {
+        panic!("expected a raster preview")
+    };
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data_base64)
+        .unwrap();
+    assert_eq!(
+        image::load_from_memory(&bytes)
+            .unwrap()
+            .to_rgb8()
+            .get_pixel(2, 2)
+            .0,
+        [255, 0, 0]
+    );
 }

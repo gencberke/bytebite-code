@@ -28,7 +28,7 @@ export const fileMessages = {
 }
 
 export const imageFailures = {
-  svg: 'SVG previews are unavailable.',
+  svg: 'This SVG uses unsupported features or has no visible content.',
   encodedLimit: 'This image is too large to preview.',
   pixelLimit: 'This image has too many pixels to preview.',
   decodeFailed: 'This image is corrupt or uses an unsupported format.'

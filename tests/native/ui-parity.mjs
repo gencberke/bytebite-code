@@ -43,6 +43,7 @@ import { applyMeasuredAppearance } from './measurement-appearance.mjs'
 import { macCounters } from './measurement-macos.mjs'
 import { visualReplies } from './visual-replies.mjs'
 import { htmlPage } from './html-page.mjs'
+import { filePreviews } from './file-previews.mjs'
 import { linkedAudio } from './linked-audio.mjs'
 import { chatScroll } from './chat-scroll.mjs'
 import { pagingSmoke } from './paging-smoke.mjs'
@@ -527,6 +528,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
   if (only === 'visual-replies')
     await scenario('visual-replies', 'measure-reply', (app) => visualReplies(app, shot, themes, settle))
   if (only === 'html-page') await scenario('html-page', 'measure-reply', (app) => htmlPage(app, shot))
+  if (only === 'file-previews') await scenario('file-previews', 'measure-reply', (app) => filePreviews(app, shot))
   if (only === 'linked-audio') await scenario('linked-audio', 'measure-reply', (app) => linkedAudio(app, shot))
   if (only === 'html-page-unavailable' && process.platform === 'win32')
     await scenario(

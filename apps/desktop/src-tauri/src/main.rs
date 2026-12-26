@@ -163,6 +163,31 @@ async fn read_workspace_file(
     Ok(engine.read_workspace_file(request).await)
 }
 
+/// Document bytes travel directly to the requesting viewer, never through JSON.
+#[tauri::command]
+async fn read_document_range(
+    engine: State<'_, Engine>,
+    session_id: String,
+    path: String,
+    revision: String,
+    start: u64,
+    limit: usize,
+) -> Result<tauri::ipc::Response, String> {
+    let ext = std::path::Path::new(&path)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if !matches!(ext.as_str(), "pdf" | "xlsx" | "docx" | "pptx") || limit > 1024 * 1024 {
+        return Err("Unsupported document request".into());
+    }
+    let (bytes, _) = engine
+        .read_workspace_file_range(session_id, path, start, limit, Some(revision))
+        .await
+        .map_err(|_| "Document changed or became unavailable".to_string())?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 #[tauri::command]
 async fn read_workspace_changes(
     engine: State<'_, Engine>,
@@ -815,6 +840,7 @@ fn main() {
             read_workspace_mentions,
             read_workspace_directory,
             read_workspace_file,
+            read_document_range,
             #[cfg(windows)]
             page_preview::page_preview_ready,
             page_preview::open_page_preview,

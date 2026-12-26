@@ -90,7 +90,14 @@ export interface SessionSource {
   /** Reads a linked HTML page for an isolated frame. Absent where the webview cannot isolate one. */
   openPagePreview?(sessionId: string, path: string): Promise<import('../generated/contracts').PagePreview>
   /** The address a linked workspace recording plays from. */
-  audioUrl?(sessionId: string, path: string): string
+  audioUrl?(sessionId: string, path: string, revision?: string): string
+  readDocumentRange?(
+    sessionId: string,
+    path: string,
+    revision: string,
+    start: number,
+    limit: number
+  ): Promise<ArrayBuffer>
   readonly workspaceChanges?: WorkspaceChangesSource
   readonly settings?: SettingsSource
   readonly appearance?: AppearanceSource

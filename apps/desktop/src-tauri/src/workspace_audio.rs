@@ -25,9 +25,17 @@ pub(crate) fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
                     .map(str::to_owned);
                 let response = match engine {
                     Some(engine) => {
+                        let revision =
+                            tauri::Url::parse(&request.uri().to_string())
+                                .ok()
+                                .and_then(|url| {
+                                    url.query_pairs()
+                                        .find(|(k, _)| k == "revision")
+                                        .map(|(_, v)| v.into_owned())
+                                });
                         respond(&request, async |session, path, start, limit| {
                             engine
-                                .read_workspace_file_range(session, path, start, limit)
+                                .read_workspace_file_range(session, path, start, limit, revision)
                                 .await
                         })
                         .await
@@ -140,6 +148,13 @@ fn target(address: &str) -> Option<(String, String, &'static str)> {
         "mp3" => "audio/mpeg",
         "wav" => "audio/wav",
         "m4a" => "audio/mp4",
+        "ogg" | "opus" => "audio/ogg",
+        "flac" => "audio/flac",
+        "aac" => "audio/aac",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "ogv" => "video/ogg",
         _ => return None,
     };
     Some((value("session")?, path, kind))
@@ -267,7 +282,11 @@ mod tests {
     }
 
     #[test]
-    fn an_address_names_only_audio() {
+    fn an_address_names_only_supported_media() {
+        assert_eq!(
+            target("workspace-audio://localhost/?session=s1&path=film.MP4&revision=1"),
+            Some(("s1".into(), "film.MP4".into(), "video/mp4"))
+        );
         assert_eq!(
             target("workspace-audio://localhost/?session=s1&path=out%2F%C3%A7+a%26b.MP3"),
             Some(("s1".into(), "out/ç a&b.MP3".into(), "audio/mpeg"))

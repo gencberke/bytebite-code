@@ -246,6 +246,18 @@ SOFTWARE.
 - Used through its public root and React APIs in `apps/desktop/src/components/session-timeline/file-change-diff.tsx` for file-card rendering and local row virtualization. ByteBite Code supplies token styling and a presentation-model adapter; no library fork/internal import or T3 package patch is shipped. The dependency retains its upstream license material.
 - The file viewer's `--syntax-*` colors in `apps/desktop/src/styles/main.css` adapt hues from the `pierre-light` and `pierre-dark` themes of `@pierre/theme@2.0.0` (Apache-2.0, Copyright 2025 Pierre Computer Company; a dependency of `@pierre/diffs`), darkened or lightened for contrast on ByteBite Code's editor surface. The scope mapping in `apps/desktop/src/components/files-panel/file-code-view.tsx` is ByteBite Code's own.
 
+## Local document previews
+
+[PDF.js](https://github.com/mozilla/pdf.js) is distributed under Apache-2.0.
+The selection styles in `pdf-selection.css` adapt the PDF.js text layer.
+[Silurus OOXML](https://github.com/yukiyokotani/office-open-xml-viewer)
+is distributed under MIT, copyright © 2026 Yuki Yokotani. The desktop
+assets include their licenses under `licenses/`, the OOXML third-party
+notices and the license files alongside the PDF fonts, maps and decoders.
+
+[resvg](https://github.com/linebender/resvg) is used under Apache-2.0
+and [rust-csv](https://github.com/BurntSushi/rust-csv) under the Unlicense.
+
 ## Visual replies
 
 Chat uses the public APIs of the following unmodified packages. The renderers load on demand.

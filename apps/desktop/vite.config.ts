@@ -1,3 +1,4 @@
+import { readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath, URL } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
@@ -40,8 +41,32 @@ function appPageOnlyForPackage(): Plugin {
   }
 }
 
+// PDF.js requests these by their original names only when a page needs them.
+function documentAssets(): Plugin {
+  return {
+    name: 'bytebite-code:document-assets',
+    apply: 'build',
+    buildStart() {
+      for (const dir of ['cmaps', 'iccs', 'standard_fonts', 'wasm']) {
+        const base = new URL(`./node_modules/pdfjs-dist/${dir}/`, import.meta.url)
+        for (const name of readdirSync(base)) {
+          if (name.startsWith('quickjs')) continue
+          this.emitFile({ type: 'asset', fileName: `pdfjs/${dir}/${name}`, source: readFileSync(new URL(name, base)) })
+        }
+      }
+      for (const path of ['pdfjs-dist/LICENSE', '@silurus/ooxml/LICENSE', '@silurus/ooxml/THIRD_PARTY_NOTICES.md']) {
+        this.emitFile({
+          type: 'asset',
+          fileName: `licenses/${path}`,
+          source: readFileSync(new URL(`./node_modules/${path}`, import.meta.url))
+        })
+      }
+    }
+  }
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), refreshStylesOnNewFiles(), appPageOnlyForPackage()],
+  plugins: [documentAssets(), react(), tailwindcss(), refreshStylesOnNewFiles(), appPageOnlyForPackage()],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) }
   },

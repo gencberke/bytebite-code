@@ -70,12 +70,24 @@ function fileState(
         ...('blob' in content
           ? { blob: content.blob }
           : { url: `data:${content.mimeType};base64,${content.dataBase64}` }),
-        detail: imageDetail(label, content.width, content.height, size, content.animated)
+        detail: imageDetail(
+          /\.svg$/i.test(target.path) ? 'SVG' : label,
+          content.width,
+          content.height,
+          size,
+          content.animated
+        )
       }
     }
     case 'imageUnchanged':
       // A conditional response without a matching local body cannot be displayed.
       return { kind: 'message', message: fileMessages.ioError, retry: true }
+    case 'preview':
+      return file.location && result.sizeBytes !== null
+        ? { kind: 'preview', format: content.format, size: result.sizeBytes, location: file.location }
+        : { kind: 'message', message: fileMessages.ioError, retry: true }
+    case 'table':
+      return content
     case 'binary':
       return size ? { kind: 'binary', detail: size } : { kind: 'message', message: fileMessages.ioError }
     case 'missing':
@@ -107,6 +119,14 @@ export function workspaceFileView(
     editor: editor === 'cursor' ? 'Cursor' : editor === 'vscode' ? 'VS Code' : 'default app',
     state: fileState(target, file, notices, unavailable),
     notices,
+    canToggleTable:
+      /\.[ct]sv$/i.test(target.path) &&
+      !!file?.result &&
+      !unavailable &&
+      (file.result.content.kind === 'table' ||
+        (!!file.tableSource &&
+          (file.result.sizeBytes ?? Infinity) <= 1024 * 1024 &&
+          (file.result.content.kind === 'textComplete' || file.result.content.kind === 'textWindow'))),
     canOpen: file?.result?.content.kind !== 'missing'
   }
 }

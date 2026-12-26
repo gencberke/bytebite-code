@@ -44,7 +44,7 @@ test('the file viewer labels boundaries and distinguishes missing from a confirm
     [{ kind: 'missing' }, /could not be found/, true],
     [{ kind: 'outsideWorkspace' }, /Outside this session/, false],
     [{ kind: 'unsupportedEncoding' }, /supported UTF-8/, false],
-    [{ kind: 'unsupportedImage', reason: 'svg' }, /SVG previews are unavailable/, false],
+    [{ kind: 'unsupportedImage', reason: 'svg' }, /This SVG uses unsupported features/, false],
     [{ kind: 'unsupportedImage', reason: 'encodedLimit' }, /too large/, false],
     [{ kind: 'unsupportedImage', reason: 'pixelLimit' }, /too many pixels/, false],
     [{ kind: 'unsupportedImage', reason: 'decodeFailed' }, /corrupt or uses an unsupported format/, false],

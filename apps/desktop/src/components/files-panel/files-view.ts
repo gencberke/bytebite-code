@@ -1,3 +1,19 @@
+export type ReadDocumentRange = (
+  sessionId: string,
+  path: string,
+  revision: string,
+  offset: number,
+  length: number
+) => Promise<ArrayBuffer>
+
+export type PreviewLocation = { revision: string; index: number; zoom: number }
+export type DocumentView = {
+  kind: 'preview'
+  format: 'pdf' | 'docx' | 'pptx' | 'xlsx' | 'audio' | 'video'
+  size: number
+  location: PreviewLocation
+}
+
 /** A file's uncommitted state, as the Changes tab marks it. */
 export type FileChangeMark = 'modified' | 'added' | 'deleted' | 'untracked'
 
@@ -48,6 +64,8 @@ export type EditorName = 'VS Code' | 'Cursor' | 'default app'
 export type FileLineView = { number: number; text: string; comment?: boolean }
 
 export type FileViewerState =
+  | DocumentView
+  | { kind: 'table'; rows: string[][]; truncated: boolean }
   | {
       kind: 'text'
       lines: FileLineView[]
@@ -75,6 +93,7 @@ export type FileViewerState =
 
 export type FileViewerView = {
   canOpen?: boolean
+  canToggleTable?: boolean
   /** From the workspace root, or absolute when outside it. */
   path: string
   state: FileViewerState

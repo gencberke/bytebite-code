@@ -5,6 +5,7 @@ use std::{
 };
 
 mod image_preview;
+mod structured_preview;
 mod text_window;
 
 use WorkspaceFileContent as Content;
@@ -81,7 +82,7 @@ pub(super) fn read(
             )
         });
     }
-    Ok((revision_token(stamp), size, content))
+    Ok((revision_token(identity, stamp), size, content))
 }
 
 /// Read a confined workspace text file in one pass within the complete-text
@@ -158,12 +159,16 @@ pub(super) fn read_range(
     identity: &ReadIdentity,
     start: u64,
     limit: usize,
+    revision: Option<&str>,
     deadline: Instant,
 ) -> Result<(Vec<u8>, u64), Content> {
     let workspace = reads.open(&identity.session, root).map_err(error_content)?;
     let path = Path::new(&identity.path);
     let mut entry = workspace.entry(path, false).map_err(error_content)?;
     let size = entry.size;
+    if revision.is_some_and(|expected| revision_token(identity, entry.revision) != expected) {
+        return Err(Content::StaleCursor);
+    }
     let length = size.saturating_sub(start).min(limit as u64) as usize;
     let bytes = if length == 0 {
         Vec::new()
@@ -206,6 +211,10 @@ fn first_piece(
             )?,
             VecDeque::new(),
         )
+    } else if let Some(content) =
+        structured_preview::inspect(file, path, head, size, request, deadline)?
+    {
+        (content, VecDeque::new())
     } else if head.starts_with(b"\xff\xfe") || head.starts_with(b"\xfe\xff") {
         (Content::UnsupportedEncoding, VecDeque::new())
     } else if binary_magic(head.strip_prefix(BOM).unwrap_or(head)) {
@@ -450,6 +459,7 @@ fn a_changed_utf8_boundary_restarts_the_read() {
         path: "text".into(),
     };
     let mut request = ReadWorkspaceFileRequest {
+        table_source: None,
         known_image_sha256: None,
         session_id: identity.session.clone(),
         path: identity.path.clone(),

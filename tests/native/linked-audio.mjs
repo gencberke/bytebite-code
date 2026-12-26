@@ -12,7 +12,7 @@ const reply = [
 ].join('\n')
 
 /** Silence, so the case makes no sound: 8-bit mono at 44.1 kHz. */
-function silentWav(seconds) {
+export function silentWav(seconds) {
   const rate = 44_100
   const samples = rate * seconds
   const wav = Buffer.alloc(44 + samples, 128)
