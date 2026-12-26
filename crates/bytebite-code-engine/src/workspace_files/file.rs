@@ -150,6 +150,32 @@ pub(super) fn read_complete(
     Ok(text)
 }
 
+/// Read at most `limit` bytes from `start`, so a player can seek in a long
+/// recording without the whole file in memory.
+pub(super) fn read_range(
+    reads: &WorkspaceReads,
+    root: &Path,
+    identity: &ReadIdentity,
+    start: u64,
+    limit: usize,
+    deadline: Instant,
+) -> Result<(Vec<u8>, u64), Content> {
+    let workspace = reads.open(&identity.session, root).map_err(error_content)?;
+    let path = Path::new(&identity.path);
+    let mut entry = workspace.entry(path, false).map_err(error_content)?;
+    let size = entry.size;
+    let length = size.saturating_sub(start).min(limit as u64) as usize;
+    entry
+        .file
+        .seek(SeekFrom::Start(start))
+        .map_err(|_| Content::IoError)?;
+    let bytes = read_known(&mut entry.file, length, deadline)?;
+    workspace
+        .verify_entry(path, false, &entry)
+        .map_err(error_content)?;
+    Ok((bytes, size))
+}
+
 type Preview = (Content, VecDeque<Piece>);
 
 fn first_piece(

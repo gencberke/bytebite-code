@@ -2,6 +2,7 @@ import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { AssistantMessage } from './assistant-message'
 import { useState, type ReactNode } from 'react'
+import { ChatAudioContext } from './chat-audio'
 import { OpenPageContext, type OpenedPage } from './chat-page'
 import { OpenFileContext, fileReferenceLabel, type FileReference } from './file-reference'
 import { answer, fileLinksAnswer, richAnswer, tableAnswers } from './timeline-samples'
@@ -151,6 +152,55 @@ export const linkedPage = defineFixture({
           />
         </ReplyFrame>
       </OpenPageContext.Provider>
+    </OpenFileContext.Provider>
+  )
+})
+
+/** Twelve seconds of a quiet tone: 8 kHz, 8-bit mono WAV. */
+function sampleTone() {
+  const rate = 8000
+  const samples = rate * 12
+  const wav = new DataView(new ArrayBuffer(44 + samples))
+  const text = (at: number, value: string) => [...value].forEach((c, i) => wav.setUint8(at + i, c.charCodeAt(0)))
+  text(0, 'RIFF')
+  wav.setUint32(4, 36 + samples, true)
+  text(8, 'WAVEfmt ')
+  wav.setUint32(16, 16, true)
+  wav.setUint16(20, 1, true)
+  wav.setUint16(22, 1, true)
+  wav.setUint32(24, rate, true)
+  wav.setUint32(28, rate, true)
+  wav.setUint16(32, 1, true)
+  wav.setUint16(34, 8, true)
+  text(36, 'data')
+  wav.setUint32(40, samples, true)
+  for (let i = 0; i < samples; i++) wav.setUint8(44 + i, 128 + 12 * Math.sin((i * 2 * Math.PI * 330) / rate))
+  return URL.createObjectURL(new Blob([wav.buffer], { type: 'audio/wav' }))
+}
+const sampleRecording = sampleTone()
+
+/** Proposed player for a recording the agent links. Its length is known once it plays. */
+export const linkedAudio = defineFixture({
+  render: () => (
+    <OpenFileContext.Provider value={{ destination: 'side-panel', open: () => {} }}>
+      <ChatAudioContext.Provider value={() => sampleRecording}>
+        <ReplyFrame>
+          <AssistantMessage
+            message={{
+              timeLabel: '',
+              text: [
+                'I exported both takes from the same script.',
+                '',
+                '[intro-take-1.mp3](artifacts/intro-take-1.mp3)',
+                '',
+                'The second take leaves a longer pause after the title.',
+                '',
+                '[intro-take-2-with-a-longer-pause-after-the-title.wav](artifacts/intro-take-2.wav)'
+              ].join('\n')
+            }}
+          />
+        </ReplyFrame>
+      </ChatAudioContext.Provider>
     </OpenFileContext.Provider>
   )
 })

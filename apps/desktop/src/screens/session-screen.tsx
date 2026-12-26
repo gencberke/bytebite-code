@@ -1,4 +1,5 @@
 import { ImageGalleryContext, useImageGallery } from '@/components/attachments/image-gallery'
+import { ChatAudioContext } from '@/components/session-timeline/chat-audio'
 import { OpenPageContext, PageScopeContext } from '@/components/session-timeline/chat-page'
 import { ChatImageContext } from '@/components/session-timeline/chat-workspace-image'
 import { OpenFileContext, type FileReference } from '@/components/session-timeline/file-reference'
@@ -629,6 +630,10 @@ function SessionContent({
     const read = controller.source.openPagePreview
     return savedSession && read ? (path: string) => read(savedSession, path) : undefined
   }, [savedSession, controller])
+  const audioUrl = useMemo(() => {
+    const address = controller.source.audioUrl
+    return savedSession && address ? (path: string) => address(savedSession, path) : undefined
+  }, [savedSession, controller])
   const panelToggle = useRef<HTMLButtonElement>(null)
   const sidePanel = useSidePanel(selected, {
     store: controller.source.sidePanels,
@@ -786,31 +791,33 @@ function SessionContent({
             ) : (
               <ImageGalleryContext.Provider value={gallery}>
                 <PageScopeContext.Provider value={selected ?? undefined}>
-                  <OpenPageContext.Provider value={openPage}>
-                    <ChatImageContext.Provider value={chatImages}>
-                      <ReplyCoveredContext.Provider value={settingsCovered}>
-                        <OpenSession
-                          find={find?.sessionId === selected ? find : undefined}
-                          taskRequest={inspectorOpen ? taskRequest : undefined}
-                          controller={controller}
-                          providers={providers}
-                          setup={setup}
-                          storageError={storageError}
-                          managed={managed}
-                          notices={notices}
-                          modelLabelFor={modelLabelFor}
-                          onOpenChanges={onOpenChanges}
-                          onOpenSubagent={selected ? sidePanel.showSubagent : undefined}
-                          selectedSubagentId={selectedSubagentId}
-                          savedMessageAttachments={inspection.savedMessageAttachments}
-                          onInspect={inspection.inspect}
-                          versionWarnings={versionWarnings}
-                          sceneMoving={active && !modalCovered}
-                          composer={composer}
-                        />
-                      </ReplyCoveredContext.Provider>
-                    </ChatImageContext.Provider>
-                  </OpenPageContext.Provider>
+                  <ChatAudioContext.Provider value={audioUrl}>
+                    <OpenPageContext.Provider value={openPage}>
+                      <ChatImageContext.Provider value={chatImages}>
+                        <ReplyCoveredContext.Provider value={settingsCovered}>
+                          <OpenSession
+                            find={find?.sessionId === selected ? find : undefined}
+                            taskRequest={inspectorOpen ? taskRequest : undefined}
+                            controller={controller}
+                            providers={providers}
+                            setup={setup}
+                            storageError={storageError}
+                            managed={managed}
+                            notices={notices}
+                            modelLabelFor={modelLabelFor}
+                            onOpenChanges={onOpenChanges}
+                            onOpenSubagent={selected ? sidePanel.showSubagent : undefined}
+                            selectedSubagentId={selectedSubagentId}
+                            savedMessageAttachments={inspection.savedMessageAttachments}
+                            onInspect={inspection.inspect}
+                            versionWarnings={versionWarnings}
+                            sceneMoving={active && !modalCovered}
+                            composer={composer}
+                          />
+                        </ReplyCoveredContext.Provider>
+                      </ChatImageContext.Provider>
+                    </OpenPageContext.Provider>
+                  </ChatAudioContext.Provider>
                 </PageScopeContext.Provider>
               </ImageGalleryContext.Provider>
             )

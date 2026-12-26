@@ -862,6 +862,16 @@
   transition-timing-function: var(--motion-ease);
 }
 
+/* A control that opens sideways in its row, such as the audio volume. */
+@utility transition-reveal {
+  transition-property: width, opacity;
+  transition-duration: var(--motion-base);
+  transition-timing-function: var(--motion-ease-out);
+  @variant motion-reduce {
+    transition-property: none;
+  }
+}
+
 /* The title of an empty surface and the app's name at the top of the sidebar. Nothing else is this large. */
 @utility text-title {
   font-size: calc(var(--ui-font-size) + 6px);

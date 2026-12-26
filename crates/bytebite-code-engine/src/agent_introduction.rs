@@ -21,6 +21,7 @@ const IMAGES: &str = "![alt](path.png)";
 const FORMAT: &str = " Prefer text/tables. Use mermaid/math or one interactive `visual` fence only if clearer, never as decoration or repetition. \
     `visual` HTML: p, strong, details/summary, section data-tab, label with input type=range name/min/max/value, output or meter data-expr (names, + - * /, min, max). No JS, CSS or URLs in the fence.";
 const PAGES: &str = " For a live page, link one standalone workspace .html alone in a paragraph (no network, ≤1 MiB, ≤20k lines).";
+const AUDIO: &str = " For a player, link one workspace .mp3, .wav or .m4a alone in a paragraph.";
 const HONEST: &str = " Mention display limits and embed a screenshot if available.";
 const DETAILS: &str = "Skip simple requests. Keep at most one step active. Update on changes and before replying. Leave blocked steps open. \
     Use task_name, title or description, never just a provider name.";
@@ -46,7 +47,7 @@ pub(super) fn introduction(state: &State, session_id: &str) -> String {
         ("", String::new())
     } else {
         let pages = if state.page_previews { PAGES } else { "" };
-        (FORMAT, format!("{pages}{HONEST}"))
+        (FORMAT, format!("{pages}{AUDIO}{HONEST}"))
     };
     format!("{PROGRESS} {NAMING} {role} {IMAGES}\n{DETAILS} {context}{format}{pages}")
 }

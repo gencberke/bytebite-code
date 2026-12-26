@@ -375,6 +375,38 @@ impl Engine {
         session_id: String,
         path: String,
     ) -> Result<String, WorkspaceFileContent> {
+        self.confined_file_read(session_id, path, file::read_complete)
+            .await
+    }
+
+    /// Read at most `limit` bytes of a confined workspace file from `start`,
+    /// with the file's whole size. Empty when `start` is at or past its end.
+    pub async fn read_workspace_file_range(
+        &self,
+        session_id: String,
+        path: String,
+        start: u64,
+        limit: usize,
+    ) -> Result<(Vec<u8>, u64), WorkspaceFileContent> {
+        self.confined_file_read(session_id, path, move |reads, root, identity, deadline| {
+            file::read_range(reads, root, identity, start, limit, deadline)
+        })
+        .await
+    }
+
+    async fn confined_file_read<T: Send + 'static>(
+        &self,
+        session_id: String,
+        path: String,
+        work: impl FnOnce(
+            &WorkspaceReads,
+            &Path,
+            &ReadIdentity,
+            Instant,
+        ) -> Result<T, WorkspaceFileContent>
+        + Send
+        + 'static,
+    ) -> Result<T, WorkspaceFileContent> {
         use WorkspaceFileContent as Content;
         let stop = tokio::time::Instant::now() + DEADLINE;
         let Some(binding) = self.workspace_read_binding(&session_id) else {
@@ -396,17 +428,14 @@ impl Engine {
                 session_id.clone(),
                 read_root,
                 stop,
-                move |engine, deadline| {
-                    file::read_complete(&engine.0.workspace_reads, &root, &identity, deadline)
-                },
+                move |engine, deadline| work(&engine.0.workspace_reads, &root, &identity, deadline),
             )
             .await;
         if self.workspace_read_binding(&session_id).as_ref() != Some(&binding) {
             return Err(Content::WorkspaceUnavailable);
         }
         match read {
-            Ok(Ok(text)) => Ok(text),
-            Ok(Err(content)) => Err(content),
+            Ok(read) => read,
             Err(ReadFailure::TimedOut) => Err(Content::TimedOut),
             Err(ReadFailure::Failed) => Err(Content::IoError),
             Err(ReadFailure::Unavailable) => Err(Content::WorkspaceUnavailable),

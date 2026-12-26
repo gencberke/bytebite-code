@@ -17,6 +17,7 @@ import remarkGfm from 'remark-gfm'
 import { cn } from '@/lib/class-names'
 import { prepareCoveredMarkdown, type CoveredMarkdown } from './covered-markdown'
 import { CanvasTable, CanvasTableCell, CanvasTableHeaderCell } from './canvas-table'
+import { ChatAudio, ChatAudioContext } from './chat-audio'
 import { ChatCodeBlock } from './chat-code-block'
 import { ChatPage, OpenPageContext } from './chat-page'
 import { ChatImageContext, ChatWorkspaceImage } from './chat-workspace-image'
@@ -49,8 +50,8 @@ const heading = 'mt-4 mb-2 font-semibold text-chat-foreground-strong first:mt-0'
 
 type MarkdownElement = NonNullable<ExtraProps['node']>
 
-/** The HTML file a paragraph links and nothing else, with or without emphasis around the link. */
-function linkedPage(paragraph: MarkdownElement | undefined): string | undefined {
+/** The workspace file a paragraph links and nothing else, with or without emphasis around the link. */
+function linkedFile(paragraph: MarkdownElement | undefined): string | undefined {
   let element = paragraph
   while (element) {
     const children: MarkdownElement['children'] = element.children.filter(
@@ -61,7 +62,7 @@ function linkedPage(paragraph: MarkdownElement | undefined): string | undefined 
     if (child.tagName === 'a') {
       const { href } = child.properties
       const reference = parseFileHref(typeof href === 'string' ? href : undefined)
-      return reference && reference.line === undefined && /\.html?$/i.test(reference.path) ? reference.path : undefined
+      return reference && reference.line === undefined ? reference.path : undefined
     }
     if (child.tagName !== 'strong' && child.tagName !== 'em') return undefined
     element = child
@@ -71,8 +72,10 @@ function linkedPage(paragraph: MarkdownElement | undefined): string | undefined 
 function MarkdownParagraph({ node, ...props }: ComponentProps<'p'> & ExtraProps) {
   const enhance = useContext(RichReply)
   const canOpenPage = !!useContext(OpenPageContext)
-  const page = enhance && canOpenPage ? linkedPage(node) : undefined
-  if (page) return <ChatPage path={page}>{props.children}</ChatPage>
+  const canPlay = !!useContext(ChatAudioContext)
+  const file = enhance && (canOpenPage || canPlay) ? linkedFile(node) : undefined
+  if (file && canOpenPage && /\.html?$/i.test(file)) return <ChatPage path={file}>{props.children}</ChatPage>
+  if (file && canPlay && /\.(mp3|wav|m4a)$/i.test(file)) return <ChatAudio path={file}>{props.children}</ChatAudio>
   return <p className="my-4 first:mt-0 last:mb-0" {...props} />
 }
 
