@@ -167,7 +167,9 @@ const Tool = memo(function Tool({
       {!needsTitle || title.text !== undefined ? (
         <ToolLine
           call={header}
-          hasContent={!!input || work.output.byteLength !== '0' || work.changeCount > 0}
+          hasContent={
+            work.outputDeletedAtMs !== undefined || !!input || work.output.byteLength !== '0' || work.changeCount > 0
+          }
           renderDetails={() => (
             <>
               <Output history={history} item={item} sequence={sequence} failed={header.status === 'failed'} />
@@ -192,7 +194,8 @@ function Output({
   failed: boolean
 }) {
   const work = item.work!
-  const output = useHistoryText(history, work.output, sequence, true, {
+  const deleted = work.outputDeletedAtMs !== undefined
+  const output = useHistoryText(history, work.output, sequence, !deleted, {
     completed: item.completed,
     deferAppend: true,
     live: !item.completed,
@@ -225,13 +228,14 @@ function Output({
         if (input.error) input.retry()
       }}
     >
-      {output.text !== undefined || input.text !== undefined ? (
+      {deleted || output.text !== undefined || input.text !== undefined ? (
         <ToolDetailContent
           command={command ? input.text : undefined}
           input={command ? undefined : input.text}
-          output={output.text}
+          outputDeleted={deleted}
+          output={deleted ? undefined : output.text}
           failed={failed}
-          outputDroppedBytes={current ? droppedBytes : accepted.current}
+          outputDroppedBytes={deleted ? 0 : current ? droppedBytes : accepted.current}
           copyDisabled={!current}
           settledOutput={item.completed && current}
           layoutKey={layoutKey}

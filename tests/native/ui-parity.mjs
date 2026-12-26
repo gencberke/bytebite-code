@@ -51,7 +51,7 @@ import { workspaceFiles } from './workspace-files.mjs'
 import { turnChanges } from './turn-changes.mjs'
 import { backgroundTasksUi, pagedBackgroundTask } from './background-tasks-ui.mjs'
 import { branchSwitching } from './branch-switching.mjs'
-import { largeContent, retainedLargeOutput } from './large-content.mjs'
+import { largeContent, retainedLargeOutput, outputRetention } from './large-content.mjs'
 import { historyReadRetry } from './history-read-retry.mjs'
 import { concurrentSessionControls, prepareConcurrentSessionControls } from './concurrent-session-controls.mjs'
 import {
@@ -543,6 +543,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
   await scenario('workspace-changes', 'ordinary', workspaceChanges)
   await scenario('large-content', 'large-content', largeContent)
   await scenario('large-output', 'large-output', retainedLargeOutput)
+  if (only === 'output-retention') await scenario('output-retention', 'large-output', outputRetention)
   await scenario('history-read-retry', 'ordinary', historyReadRetry)
   await scenario('history-diff-revisions', 'paged-history', (app) => withHistoryResources(app, historyDiffRevisions))
   await scenario('history-resync', 'paged-history', (app) => withHistoryResources(app, historyResync))

@@ -1,3 +1,4 @@
+import { OutputRetentionRow, type OutputRetentionProps } from './output-retention-row'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { archivePeriods } from '@/lib/archive-periods'
 import { Button } from '@/components/ui/button'
@@ -27,8 +28,10 @@ function chosenDays(choice: string) {
 export function AutomaticArchiveGroup({
   view,
   onDaysChange,
-  onDeleteDaysChange
+  onDeleteDaysChange,
+  output
 }: {
+  output?: OutputRetentionProps
   view: AutomaticArchiveView
   onDaysChange: (days: number | null) => void
   onDeleteDaysChange: (days: number | null) => void
@@ -49,6 +52,7 @@ export function AutomaticArchiveGroup({
         value={periodChoice(view.deleteDays)}
         onChange={(choice) => onDeleteDaysChange(chosenDays(choice))}
       />
+      {output && <OutputRetentionRow {...output} />}
       {view.days !== null && view.deleteDays !== null && (
         <SettingsNote>
           After {view.days} {view.days === 1 ? 'day' : 'days'} of inactivity, a session moves to Archived. Unless

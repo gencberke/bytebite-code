@@ -7,7 +7,7 @@ import {
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
 import { ChevronDownMdIcon } from '@/components/ui/icons'
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { cn } from '@/lib/class-names'
 import type { ChoiceView } from './settings-view'
@@ -116,11 +116,15 @@ export function ChoiceRow<T extends string>({
   label,
   description,
   options,
+  triggerRef,
+  disabled,
   value,
   onChange
 }: {
   label: string
   description?: string
+  disabled?: boolean
+  triggerRef?: Ref<HTMLButtonElement>
   options: Record<T, string>
   value: T | null
   onChange: (value: T) => void
@@ -131,7 +135,14 @@ export function ChoiceRow<T extends string>({
     <SettingsRow label={label} description={description}>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="sm" className="ml-auto font-normal" aria-label={`${label}, ${current}`}>
+          <Button
+            ref={triggerRef}
+            disabled={disabled}
+            variant="ghost"
+            size="sm"
+            className="ml-auto font-normal"
+            aria-label={`${label}, ${current}`}
+          >
             {current}
             <ChevronDownMdIcon className="text-muted-foreground" />
           </Button>

@@ -831,3 +831,49 @@ test('Session actions accept the first key, restore focus on Escape and follow t
     await screen.close()
   }
 })
+
+test('old output needs a size preview and consent before enabling or shortening, and Off clears it', async () => {
+  const key = 'general.deleteOutputAfterDays'
+  const previews: unknown[] = []
+  const screen = await mountScreen((engine) => {
+    engine.handlers.set('read_settings', () => ({ sequence: engine.snapshot.sequence, settings: [{ key, value: 20 }] }))
+    engine.handlers.set('preview_output_deletion', ({ days }) => {
+      previews.push(days)
+      return { byteLength: days === 7 ? '0' : '120000000' }
+    })
+  })
+  const { engine, document } = screen
+  const label = 'Delete old command and tool output'
+  const choose = async (current: string, next: string) => {
+    await screen.keydown(screen.button(`${label}, ${current}`), 'Enter')
+    const options = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+    assert.deepEqual(
+      options.map((o) => o.textContent),
+      ['Off', '7 days', '14 days', '30 days', '90 days']
+    )
+    await screen.act(() => options.find((o) => o.textContent === next)!.click())
+  }
+  try {
+    await screen.openSettings()
+    await choose('Off', '30 days')
+    assert.match(document.body.textContent ?? '', /120 MB/)
+    await screen.act(() => screen.button('Cancel').click())
+    assert.ok(!engine.dispatched.some((c) => c.kind === 'saveSetting' && c.setting.key === key))
+    await choose('Off', '30 days')
+    await screen.act(() => screen.button('Delete output').click())
+    await choose('30 days', '90 days')
+    await choose('90 days', '7 days')
+    assert.match(document.body.textContent ?? '', /No output will be deleted now/)
+    await screen.act(() => screen.button('Enable deletion').click())
+    await choose('7 days', 'Off')
+    assert.deepEqual(previews, [30, 30, 7])
+    assert.ok(engine.dispatched.some((c) => c.kind === 'clearSetting' && c.key === key))
+    const stop = engine.fail('preview_output_deletion', new Error('No history'))
+    await choose('Off', '14 days')
+    assert.match(document.body.textContent ?? '', /Could not calculate/)
+    assert.ok(screen.button(`${label}, Off`))
+    stop()
+  } finally {
+    await screen.close()
+  }
+})

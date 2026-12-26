@@ -294,6 +294,7 @@ impl Engine {
         // Startup recovery has settled and continuations are armed, so the
         // sweep sees the Sessions that still have work.
         self.sweep_inactive(state);
+        self.schedule_output_cleanup(state);
         let pending: Vec<_> = state
             .provider_checks
             .values()

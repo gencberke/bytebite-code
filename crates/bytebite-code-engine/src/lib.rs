@@ -296,6 +296,7 @@ struct State {
     provider_check_attempted: HashSet<String>,
     /// The inactivity sweep's wait for the next due Session (GEN-45).
     archive_sweep: Option<session_archive::SweepTimer>,
+    output_worker: Option<history_output_retention::Worker>,
     /// Moves the archive clock forward so tests can age Sessions.
     #[cfg(test)]
     archive_clock_offset_ms: f64,
@@ -1068,6 +1069,7 @@ impl Engine {
             reported_requests: Default::default(),
             open_task_waits: Default::default(),
             archive_sweep: None,
+            output_worker: None,
             #[cfg(test)]
             archive_clock_offset_ms: 0.0,
         };
@@ -2388,6 +2390,7 @@ impl Engine {
             .and_then(attachments::LoadAttachments::summaries);
         let was_inactivity_archive = state.inactivity_archive_days();
         let was_retention = state.archive_retention_days();
+        let was_output = state.output_days();
         match prepared_attachments {
             Err(error) => receipt.error = Some(error),
             // Checked again after any provider check, so a Send that raced an
@@ -2580,6 +2583,10 @@ impl Engine {
                         session_archive::validate_archive_setting(&setting)
                     {
                         receipt.error = Some(error);
+                    } else if setting.key == history_output_retention::KEY
+                        && history_output_retention::period(&setting.value).is_none()
+                    {
+                        receipt.error = Some("Choose 7, 14, 30 or 90 days".into());
                     } else if setting.key == TITLE_MODEL_SETTING_KEY
                         && state.settings.get(&setting.key) != Some(&setting)
                         && let Err(error) = session_title::validate_title_setting(&state, &setting)
@@ -3843,6 +3850,9 @@ impl Engine {
         {
             self.queue_owed_deliveries(&mut state, session_id);
         }
+        if state.output_days() != was_output {
+            self.schedule_output_cleanup(&mut state);
+        }
         if state.inactivity_archive_days() != was_inactivity_archive
             || state.archive_retention_days() != was_retention
             || (receipt.accepted && matches!(operation.as_ref(), Command::RestoreSession { .. }))
@@ -4078,6 +4088,7 @@ impl Engine {
             let dashboard_finished = state.dashboard.take().map(|job| job.finished);
             self.0.agent_credentials.close();
             state.archive_sweep = None;
+            state.output_worker = None;
             state.turn_changes.cancel_all();
             // A `git worktree add` in flight is asked to stop (GEN-74), and
             // awaited below so Git does not write after the app is gone.

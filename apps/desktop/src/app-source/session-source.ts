@@ -98,6 +98,8 @@ export interface SessionSource {
   readonly sessionArchive?: SessionArchiveSource
   readonly inactivityArchive?: InactivityArchiveSource
   readonly archiveRetention?: InactivityArchiveSource
+  readonly outputRetention?: InactivityArchiveSource
+  readonly previewOutputDeletion?: (days: number) => Promise<import('../generated/contracts').OutputDeletionPreview>
   readonly notifications?: NotificationSettingsSource
   readonly firstRun?: FirstRunSource
   readonly diagnostics?: DiagnosticsSource

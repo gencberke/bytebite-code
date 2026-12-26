@@ -189,7 +189,15 @@ fn removal_rechecks_activity_and_rolls_back_the_entire_batch() {
         .execute_batch("DROP TRIGGER refuse_header")
         .unwrap();
 
-    let changes = state.delete_output_batch(&id, &ids).unwrap();
+    let mut changes = Vec::new();
+    let mut expected = expected;
+    for batch in ids.chunks(BATCH) {
+        let items = state.delete_output_batch(&id, batch).unwrap();
+        state.sequence += items.len() as u32;
+        changes.extend(items);
+    }
+    let store = state.store.as_ref().unwrap();
+    let history = || serde_json::to_string(&store.load_history().unwrap()).unwrap();
     assert_eq!(
         changes.iter().map(|item| &item.id).collect::<Vec<_>>(),
         ids[..4].iter().collect::<Vec<_>>()
@@ -204,7 +212,11 @@ fn removal_rechecks_activity_and_rolls_back_the_entire_batch() {
         changes[2].work.as_ref().unwrap().delegated_task_id.as_ref(),
         Some(&task)
     );
-    let saved = tool();
+    let saved = store
+        .stored_item(&id, "turn-4", "item-127", ItemKind::Tool, true)
+        .unwrap()
+        .work
+        .unwrap();
     assert_eq!(Some(&saved), changes[1].work.as_ref());
     assert_eq!(saved.output.text_ref.id, original.output.text_ref.id);
     assert_ne!(
@@ -219,7 +231,7 @@ fn removal_rechecks_activity_and_rolls_back_the_entire_batch() {
         HistoryReadErrorCode::StaleContent
     );
     assert!(state.delete_output_batch(&id, &ids).unwrap().is_empty());
-    let mut expected = expected;
+    expected.sequence = state.sequence;
     for item in &mut expected.sessions[0].items {
         if ids[..4].contains(&item.id) {
             item.work.as_mut().unwrap().output.clear();
@@ -228,4 +240,94 @@ fn removal_rechecks_activity_and_rolls_back_the_entire_batch() {
     assert_eq!(history(), serde_json::to_string(&expected).unwrap());
     drop(state);
     assert_eq!(engine.preview_output_deletion(7).unwrap().byte_length, "0");
+}
+
+#[tokio::test]
+async fn startup_and_setting_changes_publish_and_reclaim_old_output() {
+    use bytebite_code_contracts::{Command, Setting};
+    let directory = tempfile::tempdir().unwrap();
+    let mut store = HistoryStore::open(directory.path()).unwrap();
+    let (id, _, _) = populated(&mut store);
+    let updates = (126..318)
+        .map(|n| {
+            let mut call = item(&id, "turn-4", n, ItemKind::CommandExecution, String::new());
+            call.work = Some(WorkItem {
+                title: "inspect".into(),
+                status: WorkStatus::Succeeded,
+                output: "x".repeat(48 * 1024),
+                output_dropped_bytes: 0,
+                changes: vec![],
+                action: None,
+            });
+            EntityUpdate::ItemChanged {
+                session_id: id.clone(),
+                item: call,
+            }
+        })
+        .collect::<Vec<_>>();
+    store.commit(2, &updates, None).unwrap();
+    let path = store.path.clone();
+    drop(store);
+    let size = || std::fs::metadata(&path).unwrap().len();
+    let before = size();
+    let engine = Engine::open(
+        directory.path().into(),
+        Arc::new(bytebite_code_provider_test_support::ProcessProvider::new(
+            PathBuf::from("/missing-unused"),
+        )),
+        directory.path().into(),
+    );
+    let save = |days: u32| {
+        engine.dispatch(Command::SaveSetting {
+            command_id: crate::id(),
+            setting: Setting {
+                key: KEY.into(),
+                value: days.into(),
+            },
+        })
+    };
+    assert!(!save(3).accepted);
+    assert!(save(7).accepted);
+    let remaining = || {
+        engine
+            .preview_output_deletion(7)
+            .unwrap()
+            .byte_length
+            .parse::<usize>()
+            .unwrap()
+    };
+    assert_eq!(remaining(), 192 * 48 * 1024);
+    let mut events = engine.subscribe().events;
+    engine.start_provider_checks();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let EngineUpdate::ItemChanged { item, .. } = events.recv().await.unwrap().update {
+                assert!(item.work.unwrap().output_deleted_at_ms.is_some());
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(
+        engine
+            .dispatch(Command::ClearSetting {
+                command_id: crate::id(),
+                key: KEY.into()
+            })
+            .accepted
+    );
+    let paused = remaining();
+    assert!(paused > 0 && paused < 192 * 48 * 1024);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(paused, remaining());
+    assert!(save(30).accepted);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while remaining() != 0 || engine.0.lock_state().unwrap().returning_space {
+        assert!(Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(size() < before / 2);
+    eprintln!("Old output cleanup: {before} to {} bytes", size());
+    engine.shutdown().await;
 }

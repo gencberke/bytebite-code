@@ -142,7 +142,10 @@ Turn overviews is not evidence that any of its work collections is fully loaded.
 `HistoryItem` contains the existing app ids, Session/Turn ids, immutable position,
 kind, completion, timestamp and `text: HistoryTextValue`; optional work contains
 `title: HistoryTextValue`, status, `output: HistoryTextValue`, the existing
-`outputDroppedBytes`/saturation meaning, and `changeCount`. A successful
+`outputDroppedBytes`/saturation meaning, and `changeCount`. After [opt-in output cleanup](history-disk-space.md#delete-old-output),
+the optional `outputDeletedAtMs` marks a deliberately empty output with the same
+text id and a new revision. An `itemChanged` event replaces the old projection.
+Hide the dropped-byte notice and output actions in this state. A successful
 ByteBite delegation may add `delegatedTaskId` to that work header. This
 optional id is derived before paging the result and links the call to a
 resident child in the same work. A work header contains no inline file-change

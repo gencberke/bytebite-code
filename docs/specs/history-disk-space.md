@@ -1,12 +1,13 @@
 # History disk space
 
-Status: draft
+Status: agreed
 
-Proposal for [GEN-388](https://linear.app/gencberke/issue/GEN-388). It extends
-[durable history](durable-history.md) and leaves the
-[paged history contract](paged-history-contract.md) unchanged. The two parts
-can be approved separately. The owner approved Part 1 on 2026-12-25. Its code
-is `history_space.rs`. Part 2 has a proposed design and is open.
+[GEN-388](https://linear.app/gencberke/issue/GEN-388) extends
+[durable history](durable-history.md) and the
+[paged history contract](paged-history-contract.md). The owner approved
+Part 1 on 2026-12-25 (shipped in `0.3.2-beta.2`, `history_space.rs`) and
+Part 2 on 2026-12-26 (opt-in deletion, off by default,
+`history_output_retention.rs`). Compression remains an unselected alternative.
 
 Sources: the engine at `c367f67e` (`history_store.rs`, `history_index.rs`,
 `history_read.rs`, `history_canonical.rs`), T3 Code
@@ -18,7 +19,7 @@ later storage changes listed under [Part 2](#what-t3-code-chose), and the
 
 A user who works daily and deletes old Sessions should get that disk space
 back, and saved command output should not take more space than it needs.
-History stays exact, and the running Turn does not wait for housekeeping.
+Retained text stays exact. Maintenance yields between small transactions.
 
 One observed store grew from 60 MB to 402 MB in nine days. Text bodies are about
 255 MB of it: 103 MB command output, 90 MB tool output, the rest messages and
@@ -27,16 +28,10 @@ work headers with their previews), 37 MB of text rows (19 MB of it previews) and
 about 45 MB of indexes. No page is free, and no Session is archived. Reads and
 commits are already fast, so the goal is disk space, not speed.
 
-Neither part limits growth by itself. Only deleting Sessions does, by hand or
-through [archive retention](session-archive.md#commands-and-events), which is off by default.
-
-| | Part 1: return freed space | Compressing old output, one Part 2 option |
-| --- | --- | --- |
-| User gets | Deleting Sessions shrinks the file | Same history in less space |
-| Estimate for the 402 MB store | Whatever is free now, then every later deletion | About 100 MB once, and about a quarter less growth |
-| Schema version | Stays 17 | Becomes 18 |
-| Older app can open the store | Yes | No, unless it already ships the reader |
-| Depends on the other | No | Needs Part 1 to shrink the file. Alone it only makes room for new history |
+Part 1 returns free space. Part 2 limits the accumulation of large successful
+outputs in idle Sessions. Messages, diffs and protected output can still grow.
+Deleting whole Sessions by hand or through [archive retention](session-archive.md#commands-and-events)
+remains a separate choice. Both parts keep schema 17.
 
 ## Part 1: return freed space
 
@@ -112,8 +107,8 @@ of leftover provider processes by the same time.
 
 ## Part 2: limit growth
 
-Part 1 returns space only when Sessions are deleted. Something else has to stop a
-history from growing with daily use. This is open and needs the owner.
+The user can choose a retention period for output independently of archiving.
+Both archived and unarchived Sessions qualify under the same rules.
 
 ### What T3 Code chose
 
@@ -131,14 +126,12 @@ T3 Code met the same problem at a larger size and changed course in December 202
 
 | Option | Effect on the observed store | Cost |
 | --- | --- | --- |
-| **Delete old command and tool output, an opt-in setting (recommended)** | Bounds growth: only recent output stays. At the observed 17 MB of output a day, 30 days hold about 520 MB, 14 days about 240 MB | Deleted output cannot be shown again. Messages, diffs and titles stay. No new format |
+| **Delete old command and tool output, an opt-in setting (selected)** | Removes eligible old output. At the observed 17 MB of output a day, 30 days hold about 520 MB, 14 days about 240 MB | Deleted output cannot be shown again. Messages, diffs and titles stay. No new format |
 | Compress old output | About 100 MB once and a quarter less growth, still unbounded | Older versions cannot open the history. Design below |
 | Store at most 128 KB per output | About a fifth less output | Loses the middle of long output for everyone |
 | Existing [archive retention](session-archive.md#commands-and-events) | Bounds growth by deleting whole Sessions | Off by default, and it deletes the conversation too |
 
-### Proposed design: delete old output
-
-Proposed on 2026-12-25 and not built. The owner decides the questions at the end.
+### Delete old output
 
 #### What the observed store holds
 
@@ -156,15 +149,15 @@ twelfth of the bytes. Saved images are not a cause, at about 0.5 MB.
 
 #### Setting
 
-Settings, on the page that holds automatic archive and retention, because all three
-remove saved history after a time.
+Settings → Archive, alongside automatic archive and retention.
 
 - **Name:** Delete old command and tool output.
 - **Description:** Messages, file changes and what each command did stay. Deleted output
   cannot be restored.
 - **Values:** Off, 7, 14, 30 and 90 days. **Off by default.**
 - **Turning it on** first asks for confirmation. The dialog names the amount that will be deleted now,
-  such as "This deletes 120 MB of output older than 30 days." Shortening the period asks again.
+  using a read-only snapshot of eligible output bytes. This estimates content removed,
+  not the size of the file after reclamation. Shortening the period asks again.
 - **Turning it off** stops at once. It does not bring anything back.
 
 Key: `general.deleteOutputAfterDays`, absent when Off. An unknown value never enables deletion.
@@ -209,9 +202,11 @@ appear with it.
 - **Marker.** The saved work header gains an optional `outputDeletedAtMs`, and its output value
   becomes empty with a new revision, so open views and cached bodies refresh. Older apps ignore
   the field and show a call without output. The schema stays 17.
-- **Worker.** One owner in the engine, paced like Part 1: up to 16 Items per transaction,
-  then a rest of three times the step. It checks eligibility again inside the transaction,
-  so a Session that became active keeps its output.
+- **Worker.** One worker scans metadata outside the engine lock. Each transaction
+  handles up to two Items, below the design ceiling of 16 to keep concurrent commits
+  within budget. The worker rests like Part 1. It checks eligibility again inside the transaction,
+  so a Session that became active keeps its remaining output. The worker publishes
+  updated Item headers only after the transaction commits.
 - **When.** After startup recovery, when the setting changes, and hourly while it is on.
 - **Space.** Freed pages go to the Part 1 worker, which shrinks the file. Part 1 must ship first.
 - **Failure.** A failed batch rolls back, records a local error and waits for the next pass.
@@ -219,9 +214,8 @@ appear with it.
 
 #### Expected result
 
-At the observed 17 MB a day, 30 days settle near 520 MB of output, 14 days near 240 MB. These are
-upper estimates for a user who finishes Sessions, and a lower bound for one who keeps
-the same Sessions active for weeks.
+At the observed 17 MB a day, 30 days of new output occupy about 520 MB and
+14 days about 240 MB. Older protected output adds to these figures.
 
 #### Acceptance
 
@@ -302,7 +296,8 @@ recheck and write. Reading the last two parts of a large output rose from 0.02 t
 
 ## Invariants
 
-- No saved text, id, order, receipt or revision changes in either part.
+- Part 1 preserves every saved value. Part 2 only empties eligible output,
+  revises its descriptor and records the deletion time. IDs, ordering and receipts stay intact.
 - Housekeeping never starts provider work, blocks a command for longer than one
   step or marks storage as failed.
 - A store is always readable by the version that last wrote it, whatever moment
@@ -386,10 +381,7 @@ provider quota is needed.
 If converting 400 MB takes more than 10 seconds on either platform, stop and
 bring back a launch message design before release.
 
-## Open questions
+## Remaining platform measurements
 
-1. Should growth be limited by the [proposed setting](#proposed-design-delete-old-output)? Recommended: yes, Off by
-   default, with 30 days as the first value offered.
-2. Should failed calls keep their output? Recommended: yes.
-3. Windows: conversion time, step time and the space check on two drives are not
-   measured. They are due before the next Windows release.
+Windows conversion time, step time and the space check on two drives are
+due before the next Windows release. Check output cleanup on Windows too.

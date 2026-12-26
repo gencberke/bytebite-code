@@ -211,6 +211,8 @@ export function createRealSessionSource(): RealSessionSource {
     sidebarPreferences: settingsStore.sidebarPreferences,
     inactivityArchive: settingsStore.inactivityArchive,
     archiveRetention: settingsStore.archiveRetention,
+    outputRetention: settingsStore.outputRetention,
+    previewOutputDeletion: (days) => invoke('preview_output_deletion', { days }),
     notifications: notificationSettings,
     sessionArchive,
     historyReader: realHistoryReader,

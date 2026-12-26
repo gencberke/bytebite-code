@@ -118,7 +118,7 @@ impl HistoryStore {
     }
 
     /// Whether the log is short enough to add to, after shortening one that is not.
-    fn log_has_room(&self) -> bool {
+    pub(super) fn log_has_room(&self) -> bool {
         log_bytes(&self.path) <= LOG_LIMIT
             || (truncate_log(&self.connection).is_ok() && log_bytes(&self.path) <= LOG_LIMIT)
     }
@@ -180,7 +180,11 @@ fn return_next(inner: &Weak<Inner>) -> Option<Duration> {
         state.returning_space = false;
         return None;
     }
-    Some((started.elapsed() * 3).clamp(MIN_REST, MAX_REST))
+    Some(rest_after(started))
+}
+
+pub(super) fn rest_after(started: Instant) -> Duration {
+    (started.elapsed() * 3).clamp(MIN_REST, MAX_REST)
 }
 
 #[cfg(test)]

@@ -185,6 +185,7 @@ export function ToolDetailContent({
   input,
   output,
   failed,
+  outputDeleted = false,
   outputDroppedBytes = 0,
   copyDisabled = false,
   layoutKey,
@@ -196,6 +197,7 @@ export function ToolDetailContent({
   input?: string
   output?: string
   failed: boolean
+  outputDeleted?: boolean
   outputDroppedBytes?: number
   copyDisabled?: boolean
   layoutKey?: OutputLayoutKey
@@ -226,6 +228,7 @@ export function ToolDetailContent({
     return prepareOutputLayout(pre.current, segments, layoutKey)
   }, [segments, settledOutput, showingOutput, layoutKey])
   const request = useMemo(() => (input === undefined ? command : readableJson(input)), [input, command])
+  if (outputDeleted) status = { message: 'Output deleted to save space' }
   if (!request && !displayed && !status) return null
   // One well with the command or tool input above the output.
   return (

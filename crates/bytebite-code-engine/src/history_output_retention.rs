@@ -1,12 +1,33 @@
 //! Preview and bounded removal of old output (GEN-388).
 use super::{
-    Engine, State,
+    Engine, EngineUpdate, Inner, LocalError, State, history_space,
     session_archive::{DAY_MS, inactivity_anchor},
 };
 use bytebite_code_contracts::{HistoryItem, OutputDeletionPreview};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
+use std::{
+    sync::{Arc, Weak, mpsc},
+    thread,
+    time::{Duration, Instant},
+};
+
+pub(super) const KEY: &str = "general.deleteOutputAfterDays";
+// Keep the lock short even when a call spans many pages. Sixteen calls
+// delayed concurrent commits beyond the 5 ms p95 budget on the test Mac.
+const BATCH: usize = 2;
+
+pub(super) fn period(value: &serde_json::Value) -> Option<u32> {
+    u32::try_from(value.as_u64()?)
+        .ok()
+        .filter(|days| valid_period(*days))
+}
+
 impl State {
+    pub(super) fn output_days(&self) -> Option<u32> {
+        self.settings.get(KEY).and_then(|s| period(&s.value))
+    }
+
     fn output_is_idle(&self, id: &str, cutoff: f64) -> bool {
         self.sessions.get(id).is_some_and(|session| {
             let summary = &session.summary;
@@ -46,7 +67,6 @@ impl State {
     /// The worker supplies candidate IDs, never trusted eligibility. The engine
     /// lock protects Session activity through commit. Only committed projections
     /// may be published to readers.
-    #[cfg_attr(not(test), allow(dead_code))] // GEN-388: scheduled worker follows separately.
     fn delete_output_batch(
         &self,
         session: &str,
@@ -60,13 +80,7 @@ impl State {
             .connection
             .unchecked_transaction()
             .map_err(|e| e.to_string())?;
-        let Some(days) = self
-            .settings
-            .get("general.deleteOutputAfterDays")
-            .and_then(|setting| setting.value.as_u64())
-            .and_then(|days| u32::try_from(days).ok())
-            .filter(|days| valid_period(*days))
-        else {
+        let Some(days) = self.output_days() else {
             return Ok(vec![]);
         };
         let now = self.archive_now();
@@ -79,7 +93,7 @@ impl State {
             let mut lookup = tx
                 .prepare(&format!("SELECT i.turn_id,i.kind {ELIGIBLE} AND i.id=?2"))
                 .map_err(|e| e.to_string())?;
-            for id in candidates.iter().take(16) {
+            for id in candidates.iter().take(BATCH) {
                 let Some((turn, kind)) = lookup
                     .query_row(params![session, id], |r| {
                         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
@@ -119,6 +133,14 @@ impl State {
                 changed.push(read()?);
             }
         }
+        if !changed.is_empty() {
+            let sequence = self
+                .sequence
+                .checked_add(changed.len() as u32)
+                .ok_or("History sequence exhausted")?;
+            tx.execute("UPDATE metadata SET sequence=?1 WHERE id=1", [sequence])
+                .map_err(|e| e.to_string())?;
+        }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(changed)
     }
@@ -156,6 +178,163 @@ impl Engine {
             byte_length: bytes.to_string(),
         })
     }
+}
+
+// Dropping the sender wakes the hour wait or batch rest. The thread id also
+// fences a read already in flight when the period changes or the app quits.
+pub(super) struct Worker {
+    id: thread::ThreadId,
+    _wake: mpsc::Sender<()>,
+}
+
+impl Engine {
+    pub(super) fn schedule_output_cleanup(&self, state: &mut State) {
+        state.output_worker = None;
+        if !state.startup_checks_started
+            || state.runtime_recovery_error.is_some()
+            || state.closing
+            || state.output_days().is_none()
+            || Self::storage_failed(state)
+        {
+            return;
+        }
+        let inner = Arc::downgrade(&self.0);
+        let (wake, wait) = mpsc::channel();
+        match thread::Builder::new()
+            .name("history-output".into())
+            .spawn(move || {
+                loop {
+                    if run_pass(&inner, &wait).is_err()
+                        && let Some(inner) = inner.upgrade()
+                    {
+                        Engine(inner).record_local_error(LocalError::OutputCleanup);
+                    }
+                    if wait.recv_timeout(Duration::from_secs(3600))
+                        != Err(mpsc::RecvTimeoutError::Timeout)
+                    {
+                        break;
+                    }
+                }
+            }) {
+            Ok(handle) => {
+                state.output_worker = Some(Worker {
+                    id: handle.thread().id(),
+                    _wake: wake,
+                })
+            }
+            Err(_) => self.record_local_error(LocalError::OutputCleanup),
+        }
+    }
+}
+
+fn current(state: &State) -> bool {
+    !state.closing
+        && !Engine::storage_failed(state)
+        && state
+            .output_worker
+            .as_ref()
+            .is_some_and(|w| w.id == thread::current().id())
+}
+
+fn run_pass(inner: &Weak<Inner>, wait: &mpsc::Receiver<()>) -> Result<(), String> {
+    let (path, sessions) = {
+        let Some(engine) = inner.upgrade() else {
+            return Ok(());
+        };
+        let state = engine.lock_state()?;
+        if !current(&state) {
+            return Ok(());
+        }
+        let Some(days) = state.output_days() else {
+            return Ok(());
+        };
+        let cutoff = state.archive_now() - f64::from(days) * DAY_MS;
+        let ids = state
+            .sessions
+            .keys()
+            .filter(|id| state.output_is_idle(id, cutoff))
+            .cloned()
+            .collect::<Vec<_>>();
+        (
+            state
+                .store
+                .as_ref()
+                .ok_or("History is unavailable")?
+                .path
+                .clone(),
+            ids,
+        )
+    };
+    if sessions.is_empty() {
+        return Ok(());
+    }
+    // Scan outside the lock. Finish each read before writing so checkpoints
+    // can advance even while removing a large backlog.
+    let reader = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| e.to_string())?;
+    let mut query = reader
+        .prepare(&format!(
+            "SELECT i.id,i.position {ELIGIBLE}
+        AND i.position>?2 ORDER BY i.position LIMIT {BATCH}"
+        ))
+        .map_err(|e| e.to_string())?;
+    for session in sessions {
+        let mut position = -1_i64;
+        loop {
+            if wait
+                .try_recv()
+                .is_err_and(|e| e == mpsc::TryRecvError::Disconnected)
+            {
+                return Ok(());
+            }
+            let mut ids = Vec::new();
+            {
+                let mut rows = query
+                    .query(params![session, position])
+                    .map_err(|e| e.to_string())?;
+                while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+                    ids.push(row.get::<_, String>(0).map_err(|e| e.to_string())?);
+                    position = row.get(1).map_err(|e| e.to_string())?;
+                }
+            }
+            if ids.is_empty() {
+                break;
+            }
+            let rest = {
+                let Some(inner) = inner.upgrade() else {
+                    return Ok(());
+                };
+                let engine = Engine(inner);
+                let mut state = engine.0.lock_state()?;
+                if !current(&state) || !state.store.as_ref().is_some_and(|s| s.log_has_room()) {
+                    return Ok(());
+                }
+                let start = Instant::now();
+                let changes = state.delete_output_batch(&session, &ids)?;
+                if changes.is_empty() {
+                    break;
+                }
+                for item in changes {
+                    engine.publish_projection(
+                        &mut state,
+                        EngineUpdate::ItemChanged {
+                            session_id: session.clone(),
+                            item: Box::new(item),
+                        },
+                    );
+                }
+                engine.return_freed_space(&mut state);
+                history_space::rest_after(start)
+            };
+            if wait.recv_timeout(rest) != Err(mpsc::RecvTimeoutError::Timeout) {
+                return Ok(());
+            }
+            if ids.len() < BATCH {
+                break;
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

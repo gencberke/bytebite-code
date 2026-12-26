@@ -1,3 +1,5 @@
+import { chooseSetting } from './steps/settings-steps.mjs'
+import { DatabaseSync } from 'node:sqlite'
 import assert from 'node:assert/strict'
 import { readClipboard, readClipboardText, writeClipboard } from './os-clipboard.mjs'
 import { createHash } from 'node:crypto'
@@ -320,5 +322,108 @@ export async function retainedLargeOutput(app) {
   await exactCopy(app, restored.$('button[aria-label="Copy output"]'), expected, 'retained output after restart')
   app.result.assertions.push(
     'All retained UTF-8 output at the existing 8 MiB policy, explicit original-byte loss, exact OS clipboard and restart'
+  )
+}
+
+/** Only age the closed, private store. All retention choices go through Settings. */
+export async function outputRetention(app) {
+  await app.setup()
+  await writeFile(join(app.workspace, 'large-command-source.txt'), 'retention proof\n'.repeat(8000))
+  await app.send('Keep this message after output cleanup')
+  await app.partial()
+  await app.gate('continue')
+  await app.terminal('completed')
+  const { session } = await app.identity()
+  await app.close()
+  const path = join(app.dataDir, 'history.sqlite3')
+  const db = new DatabaseSync(path)
+  try {
+    db.prepare("UPDATE sessions SET payload=json_set(payload,'$.createdAtMs',1,'$.lastActivityAtMs',2) WHERE id=?").run(
+      session
+    )
+  } finally {
+    db.close()
+  }
+  app.scenario = 'ordinary'
+  await app.open()
+  await app.selectSession(session)
+  assert.ok((await (await openOutput(app)).getText()).includes('retention proof'))
+  await app.close()
+  const unknown = new DatabaseSync(path)
+  try {
+    unknown.exec("INSERT INTO settings VALUES ('general.deleteOutputAfterDays','20')")
+  } finally {
+    unknown.close()
+  }
+  await app.open()
+  await app.selectSession(session)
+  const line = await openOutput(app)
+  assert.ok((await line.getText()).includes('retention proof'))
+  const { browser } = app
+  // Move back to read the command instead of following the shrinking end.
+  await browser.execute(() => {
+    const history = document.querySelector('[data-slot="history-scroll"]')
+    history.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -500 }))
+    history.scrollTop = 0
+  })
+  const rowTop = async () =>
+    (
+      await settledSample(
+        browser,
+        'open command position',
+        () => document.querySelector('[data-slot="tool-line"]').getBoundingClientRect().top
+      )
+    ).value
+  const before = await rowTop()
+  await app.capture('reading-output')
+  const setting = (days) => browser.$(`button[aria-label="Delete old command and tool output, ${days}"]`)
+  await browser.$('button[aria-label="Settings"]').click()
+  await browser.$('aside[aria-label="Settings pages"]').$('button=Archive').click()
+  await setting('Off').waitForDisplayed()
+  await app.appearance('output-off')
+  await chooseSetting(browser, 'Delete old command and tool output', '30 days')
+  const dialog = () => browser.$('[role="dialog"]')
+  await dialog().waitForDisplayed()
+  assert.match(await dialog().getText(), /128 KB/)
+  await app.appearance('confirm-output')
+  await browser.keys('Escape')
+  await dialog().waitForExist({ reverse: true })
+  await until(
+    () =>
+      browser.execute(
+        () => document.activeElement?.getAttribute('aria-label') === 'Delete old command and tool output, Off'
+      ),
+    'Escape restores focus to the output period'
+  )
+  await chooseSetting(browser, 'Delete old command and tool output', '30 days')
+  await dialog().waitForDisplayed()
+  await dialog().$('button=Delete output').click()
+  await setting('30 days').waitForDisplayed()
+  await browser.$('button[aria-label="Close settings"]').click()
+  const row = browser.$('[data-slot="tool-line"]')
+  await until(
+    async () => (await row.getText()).includes('Output deleted to save space'),
+    'open row switches to the deletion notice'
+  )
+  assert.match(await row.getText(), /scripts\/read-fixture.sh/)
+  assert.doesNotMatch(await row.getText(), /retention proof|Output truncated|Retry/)
+  assert.equal(await row.$('button[aria-label="Copy output"]').isExisting(), false)
+  await app.appearance('deleted-output')
+  const after = await rowTop()
+  app.result.readingPosition = { before, after }
+  assert.ok(Math.abs(after - before) < 3, `open command moved from ${before} to ${after}`)
+  const follow = async (text) => {
+    await app.send(text)
+    await until(async () => (await browser.$$('[data-turn-status="completed"]')).length === 2, 'follow-up completed')
+  }
+  await browser.$('button[aria-label="Fork session"]').click()
+  await browser.$('[data-slot="fork-marker"][data-direction="from"]').waitForDisplayed()
+  await follow('Follow the cleaned fork')
+  await app.selectSession(session)
+  await follow('Resume the cleaned original')
+  const methods = (await app.records()).filter((r) => r.direction === 'out').map((r) => r.message.method)
+  assert.ok(methods.includes('thread/fork') && methods.includes('thread/resume'))
+  app.result.assertions.push(
+    'Unknown period kept the saved command. Confirmed deletion updated its open row. Both fork and resume completed.'
   )
 }

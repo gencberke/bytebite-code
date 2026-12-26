@@ -62,6 +62,8 @@ function SettingsAutomaticArchive({
   const retention = controller.source.archiveRetention
   const days = useSettingsPart(source)
   const deleteDays = useSettingsPart(retention)
+  const { outputRetention, previewOutputDeletion } = controller.source
+  const outputDays = useSettingsPart(outputRetention)
   if (days === undefined || deleteDays === undefined || !retention) return null
   const save = (period: InactivityArchiveSource, next: number | null) =>
     void controller.workAction(async () => {
@@ -73,6 +75,15 @@ function SettingsAutomaticArchive({
   return (
     <AutomaticArchiveGroup
       view={{ days, deleteDays }}
+      output={
+        outputRetention && previewOutputDeletion && outputDays !== undefined
+          ? {
+              days: outputDays,
+              preview: previewOutputDeletion,
+              save: (next) => outputRetention.choose(next)
+            }
+          : undefined
+      }
       onDaysChange={(next) => save(source, next)}
       onDeleteDaysChange={(next) => save(retention, next)}
     />
