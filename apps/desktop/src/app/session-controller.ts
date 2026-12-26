@@ -268,6 +268,7 @@ export class SessionController {
   readonly readingPositions: Map<string, ReadingPosition>
   /** A window can route a selection to an already open tab in another pane. */
   paneNavigation?: {
+    manageExtensions?(harness: string, folder: string, query: string, noMatch: boolean): void
     redirect(id?: string): SessionController | undefined
     focus(): Promise<boolean>
     begin(): () => boolean

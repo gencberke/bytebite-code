@@ -193,6 +193,17 @@ async fn models(
 
 #[async_trait]
 impl Provider for AntigravityProvider {
+    fn extension_sources(&self) -> &'static [bytebite_code_provider::extensions::ExtensionSource] {
+        use bytebite_code_provider::extensions::{
+            ExtensionSource, Format::SkillDirectory, Location::*,
+        };
+        &[
+            ExtensionSource(Project, ".agents/skills", SkillDirectory),
+            ExtensionSource(User, ".gemini/config/skills", SkillDirectory),
+            ExtensionSource(User, ".gemini/antigravity-cli/skills", SkillDirectory),
+        ]
+    }
+
     /// Antigravity ends a tool call after 3 minutes (verified), so a waiting
     /// call on the agent endpoint holds at most 170 seconds.
     fn agent_call_seconds(&self) -> u32 {

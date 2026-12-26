@@ -233,6 +233,46 @@ windowCounted: boolean,
  */
 error?: string, };
 
+export type ExtensionKind = "plugin" | "mcpServer" | "skill";
+
+export type SkillFile = { id: string, revision: string, };
+
+export type LocalExtension = { kind: ExtensionKind, name: string, version: string | null,
+/**
+ * A public directory match, never an arbitrary configured URL.
+ */
+service: string | null,
+/**
+ * Opaque path and identity of a discovered SKILL.md.
+ */
+skill: SkillFile | null,
+/**
+ * None when the source does not specify activation.
+ */
+enabled: boolean | null, };
+
+export type ExtensionFile = {
+/**
+ * Opaque identity of the file, independent of its readers.
+ */
+id: string, instances: Array<string>, projectId: string | null,
+/**
+ * Relative to the project or profile. Never contains file contents.
+ */
+source: string, revision: string, editable: boolean,
+/**
+ * Exact-file rules from this profile, indexed by opaque Skill identity.
+ */
+skillRules: { [key in string]: boolean }, entries: Array<LocalExtension>, };
+
+export type PluginComparison = { instance: string, projectId: string | null, name: string, cached: string, offered: string, newer: boolean, };
+
+export type ExtensionInventory = { files: Array<ExtensionFile>, comparisons: Array<PluginComparison>, partial: boolean, };
+
+export type ExtensionEdit = { "kind": "setEnabled", extension: ExtensionKind, name: string, enabled: boolean, } | { "kind": "projectPlugin", profile: string, profileRevision: string, name: string, enabled: boolean | null, } | { "kind": "skillRule", directory: string, name: string, revision: string, enabled: boolean | null, } | { "kind": "addServer", name: string, url: string, };
+
+export type ExtensionChange = { id: string, revision: string, edit: ExtensionEdit, };
+
 export type ProviderCommandKind = "command" | "skill";
 
 export type ProviderCommandSource = "builtIn" | "project" | "user" | "plugin" | "system" | "provider";

@@ -21,7 +21,11 @@ type Group = Pane & { controller: SessionController }
 export class SessionWorkspace {
   readonly view: ViewStore<Workspace>
   /** The Settings tab: the pane whose strip holds it, and whether it covers the frame. */
-  readonly settings = new ViewStore<{ pane?: string; shown: boolean }>({ shown: false })
+  readonly settings = new ViewStore<{
+    pane?: string
+    shown: boolean
+    extensions?: { harness?: string; folder?: string; query?: string; noMatch?: boolean }
+  }>({ shown: false })
   private readonly root: SessionController
   private controllers: Map<string, SessionController>
   private serial = 1
@@ -55,6 +59,14 @@ export class SessionWorkspace {
 
   private bind(controller: SessionController) {
     controller.paneNavigation = {
+      manageExtensions: (harness, folder, query, noMatch) => {
+        if (controller === this.active())
+          this.settings.publish({
+            pane: this.settings.read().pane,
+            shown: false,
+            extensions: { harness, folder, query, noMatch }
+          })
+      },
       redirect: (id) => {
         const owner = this.groups().find((p) => p.tabs.ids.includes(id ?? draftTab))?.controller
         if (owner && owner !== controller) return owner
@@ -230,8 +242,11 @@ export class SessionWorkspace {
   /** Opens Settings beside the focused pane's tabs, or shows its open tab. */
   openSettings = () => this.settings.publish({ pane: this.settingsPane() ?? this.view.read().focused, shown: true })
 
+  /** Extensions covers the window without adding a tab or selecting an empty draft. */
+  openExtensions = () => this.settings.publish({ pane: this.settings.read().pane, shown: false, extensions: {} })
+
   /** Returns to the Sessions and keeps the tab. Every navigation does. */
-  hideSettings = () => this.settings.publish({ ...this.settings.read(), shown: false })
+  hideSettings = () => this.settings.publish({ pane: this.settings.read().pane, shown: false })
 
   closeSettings = () => this.settings.publish({ shown: false })
 

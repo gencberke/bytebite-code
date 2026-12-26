@@ -9,7 +9,7 @@ update visibility and native configuration that can also affect the CLI
 (2026-12-26). The owner chose the standalone layout in `ce1ab270` with grouped
 types, clearer filters and larger stacked harness marks. See the
 [visual reference](../design/ui-implementation-checkpoint.md#extensions).
-The write rules and changes to the agreed slash behavior remain proposals. The [gallery](../../apps/desktop/src/components/extensions/extensions.fixture.tsx)
+The [gallery](../../apps/desktop/src/components/extensions/extensions.fixture.tsx)
 uses fixed examples. Fixture controls never change native settings.
 
 ## Purpose
@@ -19,7 +19,46 @@ profile, and review what an update will affect. Settings can hold preferences.
 Extensions is a destination like Dashboard. The Session tab strip stays
 out of this page. Its sidebar entry remains available from a conversation.
 
-## Behavior
+## Connected scope
+
+The desktop reads local declarations on entry and refresh. An icon identifies a
+reader of that file. A dimmed group means the file does not establish whether
+the harness enabled the resource. A slash search that missed in the harness
+but matched locally explains the difference. Installed includes configured
+entries and local Skill folders, even when a harness has not loaded them.
+
+| Source | Desktop behavior |
+| --- | --- |
+| Codex | Read profile and Project config, profile Skills and shared `.agents/skills`. Toggle an existing plugin or MCP declaration. Save a disabled HTTPS server with a unique native ID. |
+| Codex plugin | Set or remove one Project's activation preference for a plugin declared in a profile. All Codex profiles share the Project file. Enabling there is unavailable when multiple profiles could resolve it differently. |
+| Codex Skill | Save or remove a path rule for the exact file in the chosen profile. A Skill inside a Project has its own path. A global file has the same rule across Projects. |
+| Claude Code | Read enabled plugin settings, Project `.mcp.json` and local Skill directories. |
+| OpenCode | Read Project plugin and MCP declarations in plain JSON, and local Skill directories. JSONC syntax with comments is unsupported. |
+| Antigravity | Read shared Project and personal Skill directories. |
+
+The [Codex config reference](https://developers.openai.com/codex/config-reference)
+defines activation and exact-file rules. Native edits on macOS and Linux use
+a pinned folder, a fresh revision and owner-only replacement files. Staging
+stays under the app data folder on the same volume. Windows remains read-only.
+No harness is restarted. Already running Sessions may keep their current access.
+
+Discover has a local list of operator-documented MCP endpoints for
+[Figma](https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/),
+[Linear](https://linear.app/docs/mcp), [Vercel](https://vercel.com/docs/agent-resources/vercel-mcp),
+[Notion](https://developers.notion.com/guides/mcp/get-started-with-mcp),
+[Cloudflare](https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/)
+and [OpenAI Docs](https://developers.openai.com/learn/docs-mcp).
+Updates compares [local marketplace](https://developers.openai.com/plugins/build/plugins)
+entries under `plugins/` with matching Codex cache manifests for each
+profile. It compares semantic versions locally and leaves installation to
+the harness. It does not verify the publisher or inspect code or permissions.
+
+Plugin and Skill installation, remote update checks, policy and live Session
+reconciliation, worktree-specific edits and the wider assignment matrix below
+remain open. The [native case](../../tests/native/extensions.mjs) uses
+disposable homes, a scripted provider and real file writes.
+
+## Target behavior
 
 - Opening from a Session brings the actual folder, including its worktree,
   the profile and any search text to Installed. Leaving the page or
@@ -172,5 +211,5 @@ The owner replaced the Session tab proposal with a standalone destination
 on 2026-12-26. The gallery states include `discover`, `installed`,
 `configuration`, `install`, `narrow`, `updates`, `reviewUpdate` and
 `slashMenu`. They use example listings, capabilities and versions.
-Before enabling changes, establish which operations each installed harness
-can perform and verify independently at each scope.
+Verify additional native operations independently for each harness and scope
+before exposing their controls.

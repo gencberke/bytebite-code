@@ -172,6 +172,10 @@ test('the slash menu inserts commands as text, turns Skills into pills and offer
         setMenu({ items: [{ id: 'command:btw', kind: 'command', token: '/btw', label: 'btw' }, ...items] })
       )
       assert.match(highlighted() ?? '', /^\/context/, 'a row added above does not move the highlight')
+      await React.act(async () => setMenu({ items: [items[0]!] }))
+      await press('Enter')
+      assert.equal(sent, 0, 'a missing selection cannot send')
+      assert.equal(field().value, '/', 'a refresh cannot choose a different command')
       // A menu that stays open while its list changes owner (provider, folder or Session) asks
       // for the new list.
       await React.act(async () => setMenu({ items, target: 'claude:/other' }))
@@ -228,7 +232,7 @@ test('the slash menu inserts commands as text, turns Skills into pills and offer
       assert.ok(container.querySelector('[role="listbox"]'), 'a new slash reopens it')
 
       // A list that could not be read says so in one line, and Retry is an option the keys reach.
-      // Retry alone is not highlighted, so Enter still sends the draft.
+      // Retry needs an explicit highlight. Enter alone keeps the draft.
       await React.act(async () =>
         setMenu({ items: [], status: 'Codex could not list its commands.', onRetry: () => retried++ })
       )
@@ -240,12 +244,22 @@ test('the slash menu inserts commands as text, turns Skills into pills and offer
       assert.equal(field().getAttribute('aria-activedescendant'), null)
       await press('Enter')
       assert.equal(retried, 0)
-      assert.equal(sent, 1, 'Enter sends the draft')
+      assert.equal(sent, 0, 'Enter keeps the draft')
       await press('ArrowDown')
       assert.equal(field().getAttribute('aria-activedescendant'), container.querySelector('[role="option"]')!.id)
       await press('Enter')
       assert.equal(retried, 1)
       assert.equal(field().value, '/', 'Retry leaves the text')
+      await React.act(async () => setMenu({ items: [], status: 'Loading commands…' }))
+      await type('/tool')
+      await press('Enter')
+      assert.equal(sent, 0)
+      await React.act(async () => setMenu({ items }))
+      await press('Enter')
+      assert.equal(sent, 0, 'no match is not a send')
+      await press('Escape')
+      await press('Enter')
+      assert.equal(sent, 1, 'closing the menu restores sending')
     } finally {
       await React.act(async () => root.unmount())
     }

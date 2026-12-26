@@ -1,5 +1,6 @@
 // Static monochrome drawings for the sample collections. All ink follows the window theme.
 import { useId } from 'react'
+import openai from '@/assets/provider-marks/openai.svg'
 import github from '@/assets/extension-marks/github.svg'
 import vercel from '@/assets/extension-marks/vercel.svg'
 import cloudflare from '@/assets/extension-marks/cloudflare-color.svg'
@@ -27,6 +28,7 @@ import { cn } from '@/lib/class-names'
 import type { ExtensionIdentity } from './extension-library'
 
 const mono: Record<string, string> = {
+  'OpenAI Docs': openai,
   GitHub: github,
   Vercel: vercel,
   Docker: docker,
@@ -45,6 +47,7 @@ const color: Record<string, string> = {
   Figma: figma
 }
 export function ResourceIcon({ item, size = 'row' }: { item: ExtensionIdentity; size?: 'row' | 'tiny' | 'large' }) {
+  const name = item.artwork === undefined ? item.name : (item.artwork ?? '')
   const Icon =
     item.name === 'Playwright'
       ? GlobeIcon
@@ -72,12 +75,12 @@ export function ResourceIcon({ item, size = 'row' }: { item: ExtensionIdentity; 
             : 'surface-inset size-10'
       )}
     >
-      {color[item.name] ? (
-        <img alt="" src={color[item.name]} className={inner} />
-      ) : mono[item.name] ? (
+      {Object.hasOwn(color, name) ? (
+        <img alt="" src={color[name]} className={inner} />
+      ) : Object.hasOwn(mono, name) ? (
         <span
           className={cn('bg-current', inner)}
-          style={{ mask: 'url("' + mono[item.name] + '") no-repeat center / contain' }}
+          style={{ mask: 'url("' + mono[name] + '") no-repeat center / contain' }}
         />
       ) : (
         <Icon className={cn('text-secondary-foreground', inner)} />

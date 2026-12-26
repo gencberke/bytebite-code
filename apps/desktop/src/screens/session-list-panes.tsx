@@ -23,6 +23,8 @@ export function SidebarPane({
 }: {
   controller: SessionController
   dashboard?: boolean
+  extensions?: boolean
+  onExtensions?: () => void
   selected?: string
   renaming?: string
   onRenameDone: () => void
@@ -66,6 +68,8 @@ export function SidebarPane({
     <SessionSidebar
       readPreview={readPreview}
       dashboard={props.dashboard}
+      extensions={props.extensions}
+      onExtensions={props.onExtensions}
       onDashboard={controller.source.dashboard ? controller.openDashboard : undefined}
       archive={
         controller.source.sessionArchive && (

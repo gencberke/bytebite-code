@@ -11,7 +11,8 @@ function sourceLabel(entry: ProviderCommand) {
   return undefined
 }
 
-const itemId = (entry: Pick<ProviderCommand, 'kind' | 'name'>) => `${entry.kind}:${entry.name}`
+const itemId = (entry: ProviderCommand) =>
+  JSON.stringify([entry.kind, entry.name, entry.source, entry.plugin, entry.skillPath])
 
 /** A catalog's rows for the composer. Kept by identity while the catalog is unchanged. */
 export function slashItems(catalog: CommandCatalog | undefined): SlashItemView[] {
@@ -51,7 +52,7 @@ export function slashMenuView(
   items: SlashItemView[],
   catalog: CommandCatalog | undefined,
   provider: string,
-  actions: { onOpen: () => void; onRetry: () => void },
+  actions: { onOpen: () => void; onRetry: () => void; onManage?: (query: string, noMatch: boolean) => void },
   /** The provider instance and folder whose list the menu shows. */
   target: { instanceId: string; workspace: string },
   /** Why the instance cannot work now, when it cannot. */
@@ -63,6 +64,7 @@ export function slashMenuView(
     status: slashMenuStatus(catalog, provider, unavailable),
     onRetry: failed && !catalog.refreshing ? actions.onRetry : undefined,
     onOpen: actions.onOpen,
+    onManage: actions.onManage,
     target: JSON.stringify([target.instanceId, target.workspace])
   }
 }

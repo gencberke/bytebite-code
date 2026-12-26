@@ -5,6 +5,8 @@ import {
   FolderIcon,
   ToolsSkillsIcon
 } from '@/components/ui/icons'
+import { Button } from '@/components/ui/button'
+import { Kbd } from '@/components/ui/kbd'
 import { useEffect, useRef } from 'react'
 import { cn } from '@/lib/class-names'
 import type { FileMentionItem, SlashItemView } from './composer-view'
@@ -41,6 +43,8 @@ type ComposerMenuProps = {
   onActiveIndexChange: (index: number) => void
   onChoose: (item: MenuItem) => void
   onRetry?: () => void
+  onManage?: () => void
+  onReturn?: () => void
 }
 
 /**
@@ -56,7 +60,9 @@ export function ComposerMenu({
   activeIndex,
   onActiveIndexChange,
   onChoose,
-  onRetry
+  onRetry,
+  onManage,
+  onReturn
 }: ComposerMenuProps) {
   const list = useRef<HTMLDivElement>(null)
 
@@ -140,6 +146,33 @@ export function ComposerMenu({
       >
         {status}
       </p>
+      {onManage && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2 text-xs text-muted-foreground">
+          <span className="flex items-center gap-1.5">
+            {items.length > 0 && (
+              <>
+                <Kbd>↑</Kbd>
+                <Kbd>↓</Kbd> Move <Kbd>Enter</Kbd> Select
+              </>
+            )}
+            <Kbd>Esc</Kbd> Close
+          </span>
+          <Button
+            variant="ghost"
+            size="xs"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={onManage}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' || event.key === 'ArrowUp') {
+                event.preventDefault()
+                onReturn?.()
+              }
+            }}
+          >
+            Manage extensions
+          </Button>
+        </div>
+      )}
       {hinted?.hint ? (
         <p
           id={slashHintId(id)}

@@ -360,6 +360,23 @@ async fn skills_resolve_in_their_catalog_and_reach_the_provider_with_their_path(
         Some("Choose the model in the composer's model picker.")
     );
 
+    // Even a pathless selection must not silently switch from a user
+    // installation to a same-named project Skill when the catalog changes.
+    let mut changed_source = selection(&instance, &folder_name, "review");
+    changed_source.source = ProviderCommandSource::User;
+    let replaced = engine.dispatch(Command::SubmitAttachedMessage {
+        command_id: "replaced".into(),
+        target: AttachedMessageTarget::Draft {
+            expected_draft_revision: None,
+        },
+        text: String::new(),
+        attachment_ids: vec![],
+        skills: Some(vec![changed_source]),
+    });
+    assert_eq!(
+        replaced.error.as_deref(),
+        Some("review is no longer available in Codex.")
+    );
     // A Skill that is not listed is named in the refusal.
     let missing = engine.dispatch(Command::SubmitAttachedMessage {
         command_id: "missing".into(),

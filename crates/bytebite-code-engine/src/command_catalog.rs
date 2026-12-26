@@ -834,6 +834,7 @@ fn resolve_skills(
             catalog.entries.iter().find(|entry| {
                 entry.kind == bytebite_code_contracts::ProviderCommandKind::Skill
                     && entry.name == skill.name
+                    && entry.source == skill.source
                     && (skill.path.is_none() || entry.skill_path == skill.path)
             })
         });

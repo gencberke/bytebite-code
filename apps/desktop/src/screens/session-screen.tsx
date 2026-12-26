@@ -61,6 +61,9 @@ import { LaunchPane } from './session-launch'
 import { SessionDeletion } from './session-deletion'
 import { SidebarPane, TabsPane, type SettingsTab } from './session-list-panes'
 
+const { Deferred: ExtensionsScreen } = deferredScreen(() =>
+  import('./extensions-screen').then((module) => module.ExtensionsScreen)
+)
 const { Deferred: DashboardScreen } = deferredScreen(() =>
   import('./dashboard-screen').then((module) => module.DashboardScreen)
 )
@@ -136,8 +139,26 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
   }, [])
   // Settings covers the Session, so what acts on the open Session waits behind it.
   const settingsShown = settings.shown && !!controller.source.providers
+  const extensions = settings.extensions ? controller.source.extensions : undefined
+  const covered = settingsShown || !!extensions
+  const extensionBack = useRef<(() => boolean) | null>(null)
+  const closeExtensions = () => {
+    if (!extensionBack.current?.()) {
+      const { harness, folder } = settings.extensions ?? {}
+      workspace.hideSettings()
+      // A native edit can invalidate the catalog of the still-open slash menu.
+      // The engine reuses a fresh list and coalesces any read already in flight.
+      if (harness && folder)
+        void controller.source.providers?.readCommandCatalog?.(harness, folder, false).catch(() => undefined)
+      requestAnimationFrame(() =>
+        document
+          .querySelector<HTMLElement>('textarea[aria-label="Message"]:not([data-pane-active="false"] *)')
+          ?.focus({ preventScroll: true })
+      )
+    }
+  }
   const showFind =
-    search && selected && !settingsShown
+    search && selected && !covered
       ? () => {
           const field = document.querySelector<HTMLInputElement>(
             '[data-slot="session-find"]:not([data-pane-active="false"] *) input'
@@ -237,17 +258,17 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
       void openDraft()
     }
   })
-  const inspection = useAttachmentInspection(controller, settingsShown, selected)
+  const inspection = useAttachmentInspection(controller, covered, selected)
   const { gallery, dialog, closeGallery } = useImageGallery()
   useEffect(() => {
     closeGallery()
-  }, [savedSession, settingsShown, frame.dashboard, closeGallery])
+  }, [savedSession, covered, frame.dashboard, closeGallery])
   const archiveChoice = useSyncExternalStore(controller.archiveChoice.subscribe, controller.archiveChoice.read)
   // A dialog over the window keeps the window's shortcuts from acting behind it (sixth outside review).
   const shortcutsEnabled = !searchOpen && !shortcutsOpen && !inspection.target && !dialog && !archiveChoice && !deleting
   useShortcuts({ 'search-sessions': showSearch, 'find-in-session': showFind }, shortcutsEnabled)
   useEffect(() => {
-    if (!find || !shortcutsEnabled || settingsShown) return
+    if (!find || !shortcutsEnabled || covered) return
     // Escape closes Find before a focused composer can stop work or cancel a queue edit.
     const close = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
@@ -263,25 +284,27 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
     }
     window.addEventListener('keydown', close, true)
     return () => window.removeEventListener('keydown', close, true)
-  }, [find, shortcutsEnabled, settingsShown, closeFind])
+  }, [find, shortcutsEnabled, covered, closeFind])
   // Back from Settings is the Session it covers.
-  const goBack = settingsShown ? workspace.hideSettings : history.back
+  const goBack = extensions ? closeExtensions : settingsShown ? workspace.hideSettings : history.back
   useShortcuts({ 'navigate-back': goBack, 'navigate-forward': history.forward }, shortcutsEnabled)
   const toggleSidebar = () => setCollapsed((value) => !value)
   const toggleChanges =
-    selected && workspaceChanges && !settingsShown ? () => activeTools.current?.toggleTool('changes') : undefined
+    selected && workspaceChanges && !covered ? () => activeTools.current?.toggleTool('changes') : undefined
   useSessionShortcuts(controller, {
     selected,
     enabled: shortcutsEnabled,
     onOpenSettings: controller.source.providers ? () => openSettings(true) : undefined,
     onToggleSidebar: toggleSidebar,
     onToggleChanges: toggleChanges,
-    onNewTab: frame.dashboard ? () => void openDraft() : tabs.openDraftTab,
-    onCloseTab: settingsShown
-      ? closeSettings
-      : groups.length > 1 || tabs.ids.length > 1
-        ? () => tabs.close(tabs.current)
-        : undefined,
+    onNewTab: frame.dashboard || extensions ? () => void openDraft() : tabs.openDraftTab,
+    onCloseTab: extensions
+      ? closeExtensions
+      : settingsShown
+        ? closeSettings
+        : groups.length > 1 || tabs.ids.length > 1
+          ? () => tabs.close(tabs.current)
+          : undefined,
     onShowShortcuts: showShortcuts
   })
   const sessionActions = sessionMenuActions(controller, {
@@ -354,7 +377,7 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
   const shellRef = useSessionTabDrag(
     focused,
     layout,
-    modalCovered || settingsShown || frame.dashboard ? undefined : workspace.place
+    modalCovered || covered || frame.dashboard ? undefined : workspace.place
   )
   const settingsPane = workspace.settingsPane()
   const settingsGroup = groups.find(({ key }) => key === settingsPane)
@@ -363,8 +386,20 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
     onSelect: workspace.openSettings,
     onClose: () => (settingsShown ? closeSettings() : workspace.closeSettings())
   }
-  const cover =
-    settingsShown && settingsGroup
+  const cover = extensions
+    ? {
+        page: (
+          <ExtensionsScreen
+            controller={controller}
+            source={extensions}
+            providers={providers}
+            onBack={extensionBack}
+            opening={settings.extensions}
+            onClose={closeExtensions}
+          />
+        )
+      }
+    : settingsShown && settingsGroup
       ? {
           tabs: (
             <TabsPane
@@ -400,7 +435,7 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
         covered={modalCovered}
         navigation={
           <NavigationButtons
-            canGoBack={settingsShown || history.canGoBack}
+            canGoBack={covered || history.canGoBack}
             canGoForward={history.canGoForward}
             onBack={goBack}
             onForward={history.forward}
@@ -411,8 +446,10 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
         sidebar={
           <SidebarPane
             dashboard={frame.dashboard}
+            extensions={!!extensions}
+            onExtensions={controller.source.extensions && !storageError ? workspace.openExtensions : undefined}
             controller={controller}
-            selected={selected}
+            selected={extensions ? undefined : selected}
             renaming={renaming}
             onRenameDone={() => setRenaming(undefined)}
             onSearch={showSearch}
@@ -485,9 +522,7 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
                 find: showFind,
                 toggleChanges,
                 showFiles:
-                  selected && workspaceFiles && !settingsShown
-                    ? () => activeTools.current?.showTool('files')
-                    : undefined
+                  selected && workspaceFiles && !covered ? () => activeTools.current?.showTool('files') : undefined
               }}
               onClose={() => setSearchOpen(false)}
               onFind={(hit) =>
@@ -537,8 +572,8 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
         modelLabelFor={modelLabelFor}
         versionWarnings={versionWarnings}
         notices={notices}
-        modalCovered={modalCovered || settingsShown}
-        settingsCovered={settingsShown}
+        modalCovered={modalCovered || covered}
+        settingsCovered={covered}
         inspection={inspection}
         gallery={gallery}
         find={find}

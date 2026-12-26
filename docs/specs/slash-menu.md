@@ -3,6 +3,10 @@
 Status: agreed
 
 [GEN-75](https://linear.app/gencberke/issue/GEN-75) records the built defaults.
+[GEN-386](https://linear.app/gencberke/issue/GEN-386) adds the handoff to
+Extensions and protects a draft when a result disappears. A selected Skill
+must still have the same source category at dispatch, including for a
+selection without a path.
 
 Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `apps/web/src/components/chat/ComposerCommandMenu.tsx`, `apps/web/src/components/chat/useComposerMenuItems.ts`, `apps/web/src/components/chat/composerSlashCommandSearch.ts`, `apps/web/src/components/chat/ChatComposer.tsx` (menu selection), `apps/web/src/components/chat/useComposerSend.ts` (`/feedback`), `packages/client-runtime/src/providerSkills.ts`, `packages/client-runtime/src/state/threadFeedback.ts`, `apps/server/src/provider/CodexProvider.ts` (871-879), `apps/server/src/provider/ClaudeProvider.ts`, `apps/server/src/provider/AntigravityProvider.ts`, `apps/server/src/provider/ProviderRegistry.ts`, `apps/server/src/provider/Drivers/ClaudeSkills.ts`, `apps/server/src/provider/Drivers/ClaudeSkillDispatch.ts`, `apps/server/src/provider/Drivers/AntigravitySkills.ts`, `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts` (Skill text, compaction, `/goal`), `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts` (Skill message blocks), `packages/contracts/src/orchestrationV2.ts` (`parseGoalCommand`, compaction message), `packages/provider-core/src/server/snapshotProbe.ts`. Probes: [provider commands findings](../reference/m2-provider-commands-findings.md).
 
@@ -84,7 +88,8 @@ text.
 | Menu open, catalog `loading` with no earlier entries | Catalog becomes `ready` | Rows appear. A highlight on a row stays on that row. Codex's operation rows show from the start. |
 | Menu open | Arrow Up or Down | Move the highlight, wrapping at the ends. |
 | Menu open, a row highlighted | Enter, Tab or click | A command replaces the `/query` with `/name ` at the draft start and leaves the caret after the space for its arguments. A Skill removes the `/query` and adds a pill after the existing pills; a Skill already selected is not added twice. Focus stays in the text field. |
-| Menu open, no row | Enter | The composer does what Enter does without a menu. Retry alone starts without a highlight, so Enter sends and Arrow Down reaches Retry. |
+| Slash menu open, no highlighted row | Enter | Keep the draft and the menu open, including while loading or after a miss. Arrow Down reaches Retry. Escape dismisses the menu and restores normal sending. |
+| Slash menu open | Manage extensions | Open [Installed](extensions.md) for this harness and saved Project, keeping the query and draft. A folder without an exact Project match opens profile sources only. Back returns focus to the draft. |
 | Menu open | Escape | Close the menu for this `/query` without changing the text. Typing on keeps it closed; a new `/`, or a query that no longer extends the dismissed one, reopens it. |
 | Editing, the caret at the start | Backspace | Remove the last Skill pill. |
 | Draft with Skills | Remove a pill | The Skill leaves the selection; the text is unchanged and focus returns to the text field. |

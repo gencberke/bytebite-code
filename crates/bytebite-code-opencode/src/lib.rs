@@ -11,6 +11,7 @@
 mod catalog;
 mod command_catalog;
 mod compatibility;
+mod extensions;
 mod launch_rules;
 mod model_options;
 mod permission_mode;
@@ -189,6 +190,10 @@ async fn models(
 
 #[async_trait]
 impl Provider for OpenCodeProvider {
+    fn extension_sources(&self) -> &'static [bytebite_code_provider::extensions::ExtensionSource] {
+        extensions::SOURCES
+    }
+
     /// OpenCode held a 240-second tool call on the agent endpoint open
     /// (verified live), so a waiting call may hold that long.
     fn agent_call_seconds(&self) -> u32 {

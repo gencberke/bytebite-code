@@ -33,7 +33,7 @@ import { ResourceIcon } from './extension-artwork'
 
 export const kinds = ['Plugin', 'MCP server', 'Skill'] as const
 export type ExtensionKind = (typeof kinds)[number]
-export type ExtensionIdentity = { name: string; kind: ExtensionKind }
+export type ExtensionIdentity = { name: string; kind: ExtensionKind; artwork?: string | null }
 export type LibraryFilter = { project: string; harness: string; kind: string; query: string }
 export const allExtensions: LibraryFilter = { project: '', harness: '', kind: '', query: '' }
 export type LibraryOption = { id: string; name: string; provider?: ProviderView }
@@ -42,6 +42,8 @@ export type ExtensionRow = ExtensionIdentity & {
   description: string
   providers: ProviderView[]
   summary?: string
+  scope?: string
+  discovered?: boolean
   hint?: string
   open: () => void
   review?: () => void
@@ -191,7 +193,7 @@ export function LibraryFilters({
   )
 }
 
-function Harnesses({ providers }: ExtensionRow) {
+function Harnesses({ providers, discovered }: ExtensionRow) {
   return (
     <span aria-hidden="true" className="flex shrink-0 items-center -space-x-1.5 px-1">
       {providers.length ? (
@@ -199,7 +201,10 @@ function Harnesses({ providers }: ExtensionRow) {
           <span
             aria-hidden="true"
             key={index}
-            className="flex size-7 items-center justify-center rounded-full bg-accent ring-2 ring-panel"
+            className={cn(
+              'flex size-7 items-center justify-center rounded-full bg-accent ring-2 ring-panel',
+              discovered && 'opacity-50'
+            )}
           >
             {provider.mark ? (
               <ProviderMark provider={provider} iconClassName="size-5" />
@@ -235,7 +240,7 @@ export function InstalledList({ rows }: { rows: ExtensionRow[] }) {
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <RowButton
-                      aria-label={'Configure ' + row.name}
+                      aria-label={'Configure ' + row.name + (row.scope ? ' · ' + row.scope : '')}
                       variant="quiet"
                       className="-ml-2 min-h-18 flex-1 gap-3 px-2 py-3 after:absolute after:inset-0 hover:bg-accent @max-sm/panel:gap-2"
                       onClick={row.open}

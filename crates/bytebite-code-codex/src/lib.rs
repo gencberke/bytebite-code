@@ -4,6 +4,7 @@ mod attached_input;
 mod background_task;
 mod command_catalog;
 mod command_output_tail;
+mod extensions;
 mod mcp_approval;
 #[cfg(feature = "measure")]
 mod measurement;
@@ -373,6 +374,19 @@ async fn list_models(runtime: &mut Runtime, id_prefix: &str) -> Result<Vec<Model
 
 #[async_trait]
 impl Provider for CodexProvider {
+    fn extension_home(&self) -> Option<PathBuf> {
+        if self.home.is_none()
+            && std::env::var_os("CODEX_HOME")
+                .is_some_and(|dir| !dir.is_empty() && !std::path::Path::new(&dir).is_absolute())
+        {
+            return None;
+        }
+        self.configuration_directory(std::path::Path::new(""))
+    }
+    fn extension_sources(&self) -> &'static [bytebite_code_provider::extensions::ExtensionSource] {
+        extensions::SOURCES
+    }
+
     /// Inside the tool timeout the app sets on its server entry.
     fn agent_call_seconds(&self) -> u32 {
         turn_run::AGENT_TOOL_TIMEOUT_SECONDS - 20

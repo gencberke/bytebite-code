@@ -1,6 +1,6 @@
 import type { BackgroundActivity, BackgroundSessions } from '@/app-source/background-tasks-source'
 import { foldedGroups, rememberFoldedGroups } from '@/app/project-preferences'
-import { ComposeEditSquareIcon, GridIcon, PlusIcon } from '@/components/ui/icons'
+import { ComposeEditSquareIcon, GridIcon, PluginIcon, PlusIcon } from '@/components/ui/icons'
 import { type ReactNode, memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { Command, Project, SessionSummary, WorkspaceCheckout } from '@/generated/contracts'
 import type { ActivityOrder, SidebarView } from '@/app-source/sidebar-preferences-source'
@@ -41,6 +41,8 @@ type Props = {
   readAtMs?: Readonly<Record<string, number>>
   dashboard?: boolean
   onDashboard?: () => void
+  extensions?: boolean
+  onExtensions?: () => void
   selected?: string
   renaming?: string
   onRenameDone: () => void
@@ -191,6 +193,8 @@ export function SessionSidebar({
   archive,
   dashboard,
   onDashboard,
+  extensions,
+  onExtensions,
   projects,
   sessions,
   backgroundTaskSessions,
@@ -333,7 +337,7 @@ export function SessionSidebar({
             icon={ComposeEditSquareIcon}
             label={sidebarLabels.newSession}
             shortcut="new-session"
-            current={!selected && !dashboard}
+            current={!selected && !dashboard && !extensions}
             onSelect={() => onNew()}
           />
           {onDashboard && (
@@ -341,8 +345,16 @@ export function SessionSidebar({
               icon={GridIcon}
               label={sidebarLabels.dashboard}
               shortcut="dashboard"
-              current={dashboard}
+              current={dashboard && !extensions}
               onSelect={onDashboard}
+            />
+          )}
+          {onExtensions && (
+            <SidebarNavButton
+              icon={PluginIcon}
+              label={sidebarLabels.extensions}
+              current={extensions}
+              onSelect={onExtensions}
             />
           )}
         </>
