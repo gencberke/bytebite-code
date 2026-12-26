@@ -37,6 +37,7 @@ For example, Session fork defers Bring back and History disk space separates shi
 ### Providers and coordination
 
 - [Provider registry](provider-registry.md)
+- [Extensions](extensions.md)
 - [Passive provider checks](provider-checks.md)
 - [Provider runtime lifetime and background tasks](provider-runtime-lifetime.md)
 - [Codex](codex.md)
