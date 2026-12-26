@@ -57,6 +57,9 @@ function clock(seconds: number) {
   return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`
 }
 
+/** The bar stays plain until the pointer or the keyboard reaches the player. */
+const thumb = 'size-3 can-hover:opacity-0 can-hover:group-hover/audio:opacity-100 focus-visible:opacity-100'
+
 /** A linked recording, played in the reply. Nothing is read before the first Play. */
 export function ChatAudio({ path, children }: { path: string; children: ReactNode }) {
   const src = useContext(ChatAudioContext)?.(path)
@@ -108,7 +111,7 @@ function AudioPlayer({ src, name, children }: { src?: string; name: string; chil
       role="group"
       aria-label={name}
       data-slot="chat-audio"
-      className="relative surface-inset my-3 flex h-control-lg items-center gap-2 px-1 text-xs text-chat-foreground-faint first:mt-0 last:mb-0"
+      className="group/audio relative surface-inset my-3 flex h-control-lg w-80 max-w-full items-center gap-2 rounded-full px-1 text-xs text-chat-foreground first:mt-0 last:mb-0"
     >
       <audio
         ref={audio}
@@ -127,6 +130,7 @@ function AudioPlayer({ src, name, children }: { src?: string; name: string; chil
       />
       <IconButton
         size="sm"
+        className="rounded-full"
         label={`${active ? 'Pause' : 'Play'} ${name}`}
         tooltip={active ? 'Pause' : 'Play'}
         onClick={toggle}
@@ -137,14 +141,26 @@ function AudioPlayer({ src, name, children }: { src?: string; name: string; chil
       <span className="sr-only">
         <OpenFileContext.Provider value={undefined}>{children}</OpenFileContext.Provider>
       </span>
+      <span role={failed ? 'status' : undefined} className="shrink-0 tabular-nums">
+        {failed
+          ? 'Could not play this file'
+          : length === undefined
+            ? clock(position)
+            : `${clock(position)} / ${clock(length)}`}
+      </span>
       <Slider
         className="min-w-0 flex-1"
-        trackClassName="bg-accent"
+        // Dimmed until the length is known, so it starts from a stronger track.
+        trackClassName={length === undefined ? 'bg-accent-pressed' : 'bg-accent'}
         disabled={length === undefined}
         max={length ?? 1}
         step={length === undefined ? 1 : Math.min(1, length / 100)}
         value={[position]}
-        thumbProps={{ className: 'size-3', 'aria-label': `Position in ${name}`, 'aria-valuetext': clock(position) }}
+        thumbProps={{
+          className: length === undefined ? 'opacity-0' : thumb,
+          'aria-label': `Position in ${name}`,
+          'aria-valuetext': clock(position)
+        }}
         onValueChange={([next]) => setHeld(next)}
         onValueCommit={([next]) => {
           setHeld(undefined)
@@ -153,13 +169,6 @@ function AudioPlayer({ src, name, children }: { src?: string; name: string; chil
           audio.current!.currentTime = next
         }}
       />
-      <span role={failed ? 'status' : undefined} className="shrink-0 tabular-nums">
-        {failed
-          ? 'Could not play this file'
-          : length === undefined
-            ? clock(position)
-            : `${clock(position)} / ${clock(length)}`}
-      </span>
       {/* The slider opens away from the speaker, so the button stays under the pointer. */}
       <div className="group/volume flex shrink-0 items-center">
         <div className="w-20 overflow-hidden transition-reveal can-hover:w-0 can-hover:opacity-0 can-hover:group-hover/volume:w-20 can-hover:group-hover/volume:opacity-100 can-hover:group-has-[:focus-visible]/volume:w-20 can-hover:group-has-[:focus-visible]/volume:opacity-100">
@@ -177,7 +186,12 @@ function AudioPlayer({ src, name, children }: { src?: string; name: string; chil
             onValueChange={([next]) => next !== undefined && changeVolume(next)}
           />
         </div>
-        <IconButton size="sm" label={level ? 'Mute' : 'Unmute'} onClick={() => changeVolume(level ? 0 : audible)}>
+        <IconButton
+          size="sm"
+          className="rounded-full"
+          label={level ? 'Mute' : 'Unmute'}
+          onClick={() => changeVolume(level ? 0 : audible)}
+        >
           {level ? <SoundOnIcon /> : <SoundOffIcon />}
         </IconButton>
       </div>
