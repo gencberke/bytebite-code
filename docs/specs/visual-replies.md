@@ -73,8 +73,9 @@ sends at most 1 MiB per request through the confined workspace reader, and
 seeking asks only for the part it needs. Starting one recording pauses the
 other. Playback stops when its reply leaves the window's history or the reader
 opens another Session. A file that cannot be read or decoded is named on the
-card, and Play tries again. There is no waveform, since drawing one decodes the
-whole file.
+card, and Play tries again. Replacing a recording in place takes effect on
+retry or on replay after it finishes. There is no waveform, since drawing
+one decodes the whole file.
 
 ## Invariants and failures
 

@@ -1,7 +1,7 @@
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { AssistantMessage } from './assistant-message'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ChatAudioContext } from './chat-audio'
 import { OpenPageContext, type OpenedPage } from './chat-page'
 import { OpenFileContext, fileReferenceLabel, type FileReference } from './file-reference'
@@ -175,13 +175,19 @@ function sampleTone() {
   text(36, 'data')
   wav.setUint32(40, samples, true)
   for (let i = 0; i < samples; i++) wav.setUint8(44 + i, 128 + 12 * Math.sin((i * 2 * Math.PI * 330) / rate))
-  return URL.createObjectURL(new Blob([wav.buffer], { type: 'audio/wav' }))
+  return new Blob([wav.buffer], { type: 'audio/wav' })
 }
-const sampleRecording = sampleTone()
 
-/** Proposed player for a recording the agent links. Its length is known once it plays. */
-export const linkedAudio = defineFixture({
-  render: () => (
+function LinkedAudio() {
+  const tone = useMemo(sampleTone, [])
+  const [sampleRecording, setSampleRecording] = useState<string>()
+  useEffect(() => {
+    const url = URL.createObjectURL(tone)
+    setSampleRecording(url)
+    return () => URL.revokeObjectURL(url)
+  }, [tone])
+  if (!sampleRecording) return null
+  return (
     <OpenFileContext.Provider value={{ destination: 'side-panel', open: () => {} }}>
       <ChatAudioContext.Provider value={() => sampleRecording}>
         <ReplyFrame>
@@ -203,4 +209,7 @@ export const linkedAudio = defineFixture({
       </ChatAudioContext.Provider>
     </OpenFileContext.Provider>
   )
-})
+}
+
+/** Proposed player for a recording the agent links. Its length is known once it plays. */
+export const linkedAudio = defineFixture({ render: () => <LinkedAudio /> })

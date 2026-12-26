@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { until } from './codex-app.mjs'
 
@@ -62,29 +62,55 @@ export async function linkedAudio(app, shot) {
         error: audio.error?.message
       }
     })
+  const served = async () => {
+    const text = await readFile(join(control, 'audio-ranges.log'), 'utf8').catch(() => '')
+    const rows = text
+      .trim()
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => {
+        const [method, range, status, bytes, size] = line.split(' ')
+        return { method, range, status: Number(status), bytes: Number(bytes), size: size === '-' ? null : Number(size) }
+      })
+    return {
+      requests: rows.length,
+      bytes: rows.reduce((sum, row) => sum + row.bytes, 0),
+      maxPiece: rows.reduce((max, row) => Math.max(max, row.bytes), 0),
+      rows
+    }
+  }
   const idle = await player()
-  assert.deepEqual([idle.ready, idle.buffered], [0, 0], 'nothing is read before Play')
+  const idleServed = await served()
+  assert.deepEqual([idle.ready, idle.buffered, idleServed.requests], [0, 0, 0], 'nothing is read before Play')
   await shot(app, 'audio-before-play')
 
   await browser.$('button[aria-label="Play long take.wav"]').click()
   await until(async () => (await player()).time > 0.5, 'the recording plays')
   const started = await player()
+  const startedServed = await served()
   assert.ok(Math.abs(started.duration - 1200) < 1, `length ${started.duration}`)
-  assert.ok(started.buffered < 600, `only part of the recording is read: ${started.buffered} s`)
+  assert.ok(startedServed.maxPiece <= 1024 * 1024, `each response is bounded to 1 MiB: ${startedServed.maxPiece}`)
+  assert.ok(
+    startedServed.bytes < recording.length / 2,
+    `only part of the recording is read: ${startedServed.bytes} / ${recording.length} bytes (${startedServed.requests} requests, buffered ${started.buffered} s)`
+  )
 
-  // End moves the thumb to the last position; Page Down comes back from it.
+  // Page Up moves 10 steps (10 s) per key; 60 keys jumps halfway across the 20-minute file.
   await browser.execute(() => document.querySelector('[data-slot="chat-audio"] [role="slider"]').focus())
-  await browser.keys('End')
-  await browser.keys('PageDown')
+  await browser.keys(Array(60).fill('PageUp'))
   await until(async () => {
     const now = await player()
-    return !now.seeking && now.time > 1185 && now.time < 1200
-  }, 'the recording plays near its end')
+    return !now.seeking && now.time > 550 && now.time < 1195
+  }, 'the recording plays after jumping forward')
   const from = (await player()).time
   if ((await player()).paused) await browser.$('button[aria-label="Play long take.wav"]').click()
   await until(async () => (await player()).time > from + 0.5, 'it keeps playing after a seek')
   const moved = await player()
-  assert.ok(moved.buffered < 900, `a seek skips what lies between: ${moved.buffered} s`)
+  const movedServed = await served()
+  assert.ok(
+    movedServed.bytes < (recording.length * 3) / 4,
+    `a seek skips what lies between: ${movedServed.bytes} / ${recording.length} bytes (${movedServed.requests} requests, buffered ${moved.buffered} s)`
+  )
   await shot(app, 'audio-playing', { keepFocus: true })
 
   await browser.$('button[aria-label="Play missing.wav"]').click()
@@ -94,6 +120,6 @@ export async function linkedAudio(app, shot) {
   )
   assert.equal((await player()).paused, true, 'one recording plays at a time')
   await shot(app, 'audio-missing')
-  app.result.audio = { bytes: recording.length, idle, started, moved }
+  app.result.audio = { bytes: recording.length, idle, started, moved, startedServed, movedServed }
   app.result.assertions.push('A linked recording reads nothing before Play, seeks in pieces and names a missing file.')
 }

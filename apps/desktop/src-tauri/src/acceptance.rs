@@ -57,6 +57,15 @@ mod disabled {
 
     pub(crate) fn record_renderer_resync(_dropped: u64) {}
 
+    pub(crate) fn record_audio_range(
+        _method: &str,
+        _range: Option<&str>,
+        _status: u16,
+        _bytes: usize,
+        _size: Option<u64>,
+    ) {
+    }
+
     #[cfg(target_os = "macos")]
     pub(crate) fn record_quit_menu() {}
 
@@ -117,6 +126,27 @@ mod enabled {
     pub(crate) fn record_window_shadow(shadow: bool) {
         if let Some(dir) = control_dir() {
             let _ = std::fs::write(dir.join("window-shadow"), shadow.to_string());
+        }
+    }
+
+    pub(crate) fn record_audio_range(
+        method: &str,
+        range: Option<&str>,
+        status: u16,
+        bytes: usize,
+        size: Option<u64>,
+    ) {
+        if let Some(dir) = control_dir() {
+            use std::io::Write;
+            if let Ok(mut log) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join("audio-ranges.log"))
+            {
+                let range = range.unwrap_or("-");
+                let size = size.map(|s| s.to_string()).unwrap_or_else(|| "-".into());
+                let _ = writeln!(log, "{method} {range} {status} {bytes} {size}");
+            }
         }
     }
 

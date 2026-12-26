@@ -97,8 +97,9 @@ function AudioPlayer({ src, path, children }: { src?: string; path: string; chil
   function toggle() {
     const element = audio.current!
     if (active) return element.pause()
-    if (failed) {
-      setFailed(false)
+    const atEnd = element.ended && (!Number.isFinite(element.duration) || element.currentTime >= element.duration)
+    if (failed || atEnd) {
+      if (failed) setFailed(false)
       element.load()
     }
     if (playing !== element) playing?.pause()
@@ -135,6 +136,9 @@ function AudioPlayer({ src, path, children }: { src?: string; path: string; chil
           onError={() => {
             setActive(false)
             setFailed(true)
+            setLength(undefined)
+            setTime(0)
+            setHeld(undefined)
           }}
         />
         <IconButton
@@ -146,34 +150,39 @@ function AudioPlayer({ src, path, children }: { src?: string; path: string; chil
         >
           {active ? <PauseSmIcon /> : <PlaySmIcon />}
         </IconButton>
-        <span role={failed ? 'status' : undefined} className="shrink-0 tabular-nums">
+        <span
+          role={failed ? 'status' : undefined}
+          className={failed ? 'min-w-0 flex-1 truncate' : 'shrink-0 tabular-nums'}
+        >
           {failed
             ? 'Could not play this file'
             : length === undefined
               ? clock(position)
               : `${clock(position)} / ${clock(length)}`}
         </span>
-        <Slider
-          className="min-w-0 flex-1"
-          // Dimmed until the length is known, so it starts from a stronger track.
-          trackClassName={length === undefined ? 'bg-accent-pressed' : 'bg-accent'}
-          disabled={length === undefined}
-          max={length ?? 1}
-          step={length === undefined ? 1 : Math.min(1, length / 100)}
-          value={[position]}
-          thumbProps={{
-            className: length === undefined ? 'opacity-0' : thumb,
-            'aria-label': `Position in ${name}`,
-            'aria-valuetext': clock(position)
-          }}
-          onValueChange={([next]) => setHeld(next)}
-          onValueCommit={([next]) => {
-            setHeld(undefined)
-            if (next === undefined) return
-            setTime(next)
-            audio.current!.currentTime = next
-          }}
-        />
+        {!failed && (
+          <Slider
+            className="min-w-0 flex-1"
+            // Dimmed until the length is known, so it starts from a stronger track.
+            trackClassName={length === undefined ? 'bg-accent-pressed' : 'bg-accent'}
+            disabled={length === undefined}
+            max={length ?? 1}
+            step={length === undefined ? 1 : Math.min(1, length / 100)}
+            value={[position]}
+            thumbProps={{
+              className: length === undefined ? 'opacity-0' : thumb,
+              'aria-label': `Position in ${name}`,
+              'aria-valuetext': clock(position)
+            }}
+            onValueChange={([next]) => setHeld(next)}
+            onValueCommit={([next]) => {
+              setHeld(undefined)
+              if (next === undefined) return
+              setTime(next)
+              audio.current!.currentTime = next
+            }}
+          />
+        )}
         {/* The slider opens away from the speaker, so the button stays under the pointer. */}
         <div className="group/volume flex shrink-0 items-center">
           <div className="w-20 overflow-hidden transition-reveal can-hover:w-0 can-hover:opacity-0 can-hover:group-hover/volume:w-20 can-hover:group-hover/volume:opacity-100 can-hover:group-has-[:focus-visible]/volume:w-20 can-hover:group-has-[:focus-visible]/volume:opacity-100">

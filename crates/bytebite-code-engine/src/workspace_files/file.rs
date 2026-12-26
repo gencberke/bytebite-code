@@ -165,11 +165,15 @@ pub(super) fn read_range(
     let mut entry = workspace.entry(path, false).map_err(error_content)?;
     let size = entry.size;
     let length = size.saturating_sub(start).min(limit as u64) as usize;
-    entry
-        .file
-        .seek(SeekFrom::Start(start))
-        .map_err(|_| Content::IoError)?;
-    let bytes = read_known(&mut entry.file, length, deadline)?;
+    let bytes = if length == 0 {
+        Vec::new()
+    } else {
+        entry
+            .file
+            .seek(SeekFrom::Start(start))
+            .map_err(|_| Content::IoError)?;
+        read_known(&mut entry.file, length, deadline)?
+    };
     workspace
         .verify_entry(path, false, &entry)
         .map_err(error_content)?;

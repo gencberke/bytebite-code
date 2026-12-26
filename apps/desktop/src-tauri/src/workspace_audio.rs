@@ -1,10 +1,9 @@
-//! Serves a linked workspace recording to the reply's player in short pieces, so neither the
-//! host nor the webview holds a whole file and seeking reads only the part it needs.
+//! Serves linked workspace recordings in bounded reads. Seeking reads only the requested piece.
 use bytebite_code_contracts::WorkspaceFileContent;
 use bytebite_code_engine::Engine;
 use tauri::{
     Manager,
-    http::{Request, Response, StatusCode, header},
+    http::{Method, Request, Response, StatusCode, header},
 };
 
 const PIECE_BYTES: usize = 1024 * 1024;
@@ -18,57 +17,111 @@ pub(crate) fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<ta
                 .try_state::<Engine>()
                 .map(|engine| engine.inner().clone());
             tauri::async_runtime::spawn(async move {
-                responder.respond(match engine {
-                    Some(engine) => respond(&engine, &request).await,
+                let method = request.method().as_str().to_owned();
+                let range = request
+                    .headers()
+                    .get(header::RANGE)
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_owned);
+                let response = match engine {
+                    Some(engine) => {
+                        respond(&request, async |session, path, start, limit| {
+                            engine
+                                .read_workspace_file_range(session, path, start, limit)
+                                .await
+                        })
+                        .await
+                    }
                     None => refuse(StatusCode::SERVICE_UNAVAILABLE),
-                });
+                };
+                let size = response
+                    .headers()
+                    .get(header::CONTENT_RANGE)
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| value.rsplit_once('/'))
+                    .and_then(|(_, total)| total.parse().ok())
+                    .or_else(|| {
+                        response
+                            .headers()
+                            .get(header::CONTENT_LENGTH)
+                            .and_then(|value| value.to_str().ok())
+                            .and_then(|value| value.parse().ok())
+                    });
+                crate::acceptance::record_audio_range(
+                    &method,
+                    range.as_deref(),
+                    response.status().as_u16(),
+                    response.body().len(),
+                    size,
+                );
+                responder.respond(response);
             });
         },
     )
 }
 
-async fn respond(engine: &Engine, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+async fn respond(
+    request: &Request<Vec<u8>>,
+    read: impl AsyncFnOnce(String, String, u64, usize) -> Result<(Vec<u8>, u64), WorkspaceFileContent>,
+) -> Response<Vec<u8>> {
+    let head = match *request.method() {
+        Method::GET => false,
+        Method::HEAD => true,
+        _ => return refuse(StatusCode::METHOD_NOT_ALLOWED),
+    };
     let Some((session, path, kind)) = target(&request.uri().to_string()) else {
         return refuse(StatusCode::NOT_FOUND);
     };
-    let range = request
-        .headers()
-        .get(header::RANGE)
-        .and_then(|range| range.to_str().ok());
-    // Media elements always ask for a range. Anything else would need the whole file at once.
-    let Some((start, limit)) = range.and_then(piece) else {
-        return refuse(StatusCode::RANGE_NOT_SATISFIABLE);
+    let range = request.headers().get(header::RANGE);
+    let (start, limit) = if head {
+        (0, 0)
+    } else if let Some(range) = range {
+        let Some(piece) = range.to_str().ok().and_then(piece) else {
+            return refuse(StatusCode::RANGE_NOT_SATISFIABLE);
+        };
+        piece
+    } else {
+        (0, PIECE_BYTES)
     };
-    match engine
-        .read_workspace_file_range(session, path, start, limit)
-        .await
+    let (bytes, size) = match read(session, path, start, limit).await {
+        Ok(result) => result,
+        Err(WorkspaceFileContent::TimedOut) => return refuse(StatusCode::SERVICE_UNAVAILABLE),
+        Err(_) => return refuse(StatusCode::NOT_FOUND),
+    };
+    // A 200 promises the entire recording, even when the client didn't probe with Range.
+    let length = bytes.len() as u64;
+    if !head
+        && (bytes.is_empty() || (range.is_none() && (size > PIECE_BYTES as u64 || length != size)))
     {
-        Ok((bytes, size)) if bytes.is_empty() => Response::builder()
-            .status(StatusCode::RANGE_NOT_SATISFIABLE)
-            .header(header::CONTENT_RANGE, format!("bytes */{size}"))
-            .body(bytes)
-            .expect("valid response headers"),
-        Ok((bytes, size)) => Response::builder()
-            .status(StatusCode::PARTIAL_CONTENT)
-            .header(header::CONTENT_TYPE, kind)
-            .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-            .header(header::CACHE_CONTROL, "no-store")
-            .header(header::ACCEPT_RANGES, "bytes")
-            .header(header::CONTENT_LENGTH, bytes.len())
-            .header(
-                header::CONTENT_RANGE,
-                format!("bytes {start}-{}/{size}", start + bytes.len() as u64 - 1),
-            )
-            .body(bytes)
-            .expect("valid response headers"),
-        Err(WorkspaceFileContent::TimedOut) => refuse(StatusCode::SERVICE_UNAVAILABLE),
-        Err(_) => refuse(StatusCode::NOT_FOUND),
+        let mut response = refuse(StatusCode::RANGE_NOT_SATISFIABLE);
+        response.headers_mut().insert(
+            header::CONTENT_RANGE,
+            format!("bytes */{size}").parse().unwrap(),
+        );
+        return response;
     }
+    let mut response = Response::builder()
+        .header(header::CONTENT_TYPE, kind)
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::CACHE_CONTROL, "no-store")
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, if head { size } else { length });
+    if !head && range.is_some() {
+        response = response.status(StatusCode::PARTIAL_CONTENT).header(
+            header::CONTENT_RANGE,
+            format!("bytes {start}-{}/{size}", start + length - 1),
+        );
+    }
+    response
+        .body(if head { Vec::new() } else { bytes })
+        .expect("valid response headers")
 }
 
 fn refuse(status: StatusCode) -> Response<Vec<u8>> {
     Response::builder()
         .status(status)
+        .header(header::CACHE_CONTROL, "no-store")
+        .header(header::ACCEPT_RANGES, "bytes")
         .body(Vec::new())
         .expect("valid response headers")
 }
@@ -105,7 +158,99 @@ fn piece(range: &str) -> Option<(u64, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{PIECE_BYTES, piece, target};
+    use super::*;
+
+    async fn fetch(method: Method, range: Option<&str>, size: usize) -> Response<Vec<u8>> {
+        let mut request = Request::builder()
+            .method(method.clone())
+            .uri("workspace-audio://localhost/?session=s1&path=a.wav");
+        if let Some(range) = range {
+            request = request.header(header::RANGE, range);
+        }
+        let response = respond(
+            &request.body(vec![]).unwrap(),
+            async |_, _, start, limit| {
+                assert_ne!(method, Method::POST);
+                if method == Method::HEAD {
+                    assert_eq!((start, limit), (0, 0));
+                }
+                if range.is_none() && method == Method::GET {
+                    assert_eq!((start, limit), (0, PIECE_BYTES));
+                }
+                assert_ne!(range, Some("bad"));
+                let length = size.saturating_sub(start as usize).min(limit);
+                Ok((vec![7; length], size as u64))
+            },
+        )
+        .await;
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(response.headers()[header::ACCEPT_RANGES], "bytes");
+        response
+    }
+
+    #[tokio::test]
+    async fn metadata_and_complete_reads_never_send_a_truncated_success() {
+        let large = PIECE_BYTES + 1;
+        let head = fetch(Method::HEAD, Some("bytes=0-1"), large).await;
+        assert_eq!(head.status(), StatusCode::OK);
+        assert!(head.body().is_empty());
+        assert_eq!(head.headers()[header::CONTENT_LENGTH], large.to_string());
+        assert_eq!(head.headers()[header::CONTENT_TYPE], "audio/wav");
+        assert_eq!(head.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        let full = fetch(Method::GET, None, PIECE_BYTES).await;
+        assert_eq!(full.status(), StatusCode::OK);
+        assert_eq!(full.body().len(), PIECE_BYTES);
+        assert_eq!(
+            full.headers()[header::CONTENT_LENGTH],
+            PIECE_BYTES.to_string()
+        );
+        for size in [0, large] {
+            let response = fetch(Method::GET, None, size).await;
+            assert_eq!(response.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+            assert_eq!(
+                response.headers()[header::CONTENT_RANGE],
+                format!("bytes */{size}")
+            );
+            assert!(response.body().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn ranges_and_refusals_are_uncached() {
+        let part = fetch(Method::GET, Some("bytes=2-4"), 10).await;
+        assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(part.headers()[header::CONTENT_RANGE], "bytes 2-4/10");
+        assert_eq!(part.body(), &[7, 7, 7]);
+        let beyond = fetch(Method::GET, Some("bytes=10-"), 10).await;
+        assert_eq!(beyond.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(beyond.headers()[header::CONTENT_RANGE], "bytes */10");
+        assert_eq!(
+            fetch(Method::GET, Some("bad"), 10).await.status(),
+            StatusCode::RANGE_NOT_SATISFIABLE
+        );
+        assert_eq!(
+            fetch(Method::POST, None, 10).await.status(),
+            StatusCode::METHOD_NOT_ALLOWED
+        );
+        for method in [Method::HEAD, Method::GET] {
+            for (error, status) in [
+                (WorkspaceFileContent::Missing, StatusCode::NOT_FOUND),
+                (
+                    WorkspaceFileContent::TimedOut,
+                    StatusCode::SERVICE_UNAVAILABLE,
+                ),
+            ] {
+                let request = Request::builder()
+                    .method(method.clone())
+                    .uri("workspace-audio://localhost/?session=s1&path=a.wav")
+                    .body(vec![])
+                    .unwrap();
+                let response = respond(&request, async |_, _, _, _| Err(error)).await;
+                assert_eq!(response.status(), status);
+                assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            }
+        }
+    }
 
     #[test]
     fn a_range_never_asks_for_more_than_one_piece() {

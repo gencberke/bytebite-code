@@ -138,12 +138,36 @@ test('linked recordings play one at a time, seek on release and can be retried',
   assert.deepEqual(volumes(), [0.45, 0.45, 0.45])
   assert.ok(!cards()[0]!.querySelector('button:enabled[data-slot="chat-file-link"]'), 'the link takes no focus')
 
+  Object.defineProperty(second!, 'duration', { configurable: true, value: 90 })
+  second!.currentTime = 12
+  await React.act(async () => {
+    second!.dispatchEvent(new window.Event('durationchange'))
+    second!.dispatchEvent(new window.Event('timeupdate'))
+  })
+  assert.match(cards()[1]!.textContent!, /0:12 \/ 1:30/)
   await React.act(async () => second!.dispatchEvent(new window.Event('error')))
-  assert.match(cards()[1]!.textContent!, /Could not play this file/)
+  assert.equal(cards()[1]!.querySelector('[aria-label="Position in b.WAV"]'), null)
+  assert.equal(cards()[1]!.querySelector('[role="status"]')?.textContent, 'Could not play this file')
   calls.length = 0
   await press('Play b.WAV')
   assert.deepEqual(calls, ['load audio:out/b.WAV', 'play audio:out/b.WAV'])
-  assert.doesNotMatch(cards()[1]!.textContent!, /Could not play/)
+  assert.match(cards()[1]!.textContent!, /0:00$/)
+  assert.ok(cards()[1]!.querySelector('[aria-label="Position in b.WAV"]')?.hasAttribute('data-disabled'))
+
+  Object.defineProperty(second!, 'ended', { configurable: true, value: true })
+  second!.currentTime = 40
+  await React.act(async () => {
+    second!.dispatchEvent(new window.Event('pause'))
+    second!.dispatchEvent(new window.Event('ended'))
+  })
+  calls.length = 0
+  await press('Play b.WAV')
+  assert.deepEqual(calls, ['play audio:out/b.WAV'], 'seeking back after end keeps the position without reloading')
+  await press('Pause b.WAV')
+  second!.currentTime = 90
+  calls.length = 0
+  await press('Play b.WAV')
+  assert.deepEqual(calls, ['load audio:out/b.WAV', 'play audio:out/b.WAV'])
 
   calls.length = 0
   await render('Gone')

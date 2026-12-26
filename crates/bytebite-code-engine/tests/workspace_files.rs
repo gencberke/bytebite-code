@@ -175,6 +175,8 @@ async fn a_range_read_is_bounded_and_confined() {
     assert_eq!(read("take.wav", 8, 4).await, Ok((b"89".to_vec(), 10)));
     assert_eq!(read("take.wav", 10, 4).await, Ok((vec![], 10)));
     assert_eq!(read("take.wav", 99, 4).await, Ok((vec![], 10)));
+    assert_eq!(read("take.wav", u64::MAX, 4).await, Ok((vec![], 10)));
+    assert_eq!(read("take.wav", 0, 0).await, Ok((vec![], 10)));
     assert_eq!(
         read("../control/secret.wav", 0, 4).await,
         Err(Content::OutsideWorkspace)
