@@ -67,6 +67,69 @@ async fn a_childs_work_and_request_show_in_its_parent_until_one_answer() {
         }])
     );
     let parent_control = fixture.engine.read_session_control(&parent).unwrap();
+    // A paired reader must discover the one child Request from its parent,
+    // without receiving a provider binding or a local workspace path.
+    use bytebite_code_contracts::{RemoteAgentCall as Call, RemoteAgentReply as Reply};
+    let remote = |call| {
+        fixture
+            .engine
+            .remote_call("account/host/phone", "account", call)
+    };
+    let Reply::SessionView {
+        control: projected, ..
+    } = remote(Call::SessionView {
+        session_id: parent.clone(),
+    })
+    .await
+    .unwrap()
+    else {
+        panic!("missing remote parent")
+    };
+    assert_eq!(
+        projected.summary.child_requests,
+        fixture.child_requests(&parent)
+    );
+    let Reply::SessionRows { sessions, .. } = remote(Call::SessionRows {
+        session_ids: vec![parent.clone(), child.clone()],
+    })
+    .await
+    .unwrap() else {
+        panic!("missing remote rows")
+    };
+    let child_row = sessions.iter().find(|row| row.id == child).unwrap();
+    assert_eq!(
+        child_row
+            .delegated_by
+            .as_ref()
+            .map(|d| d.parent_session_id.as_str()),
+        Some(parent.as_str())
+    );
+    assert!(
+        child_row.provider_conversation_reference.is_none()
+            && child_row.provider_config_home.is_none()
+    );
+    assert_eq!(
+        sessions
+            .iter()
+            .find(|row| row.id == parent)
+            .unwrap()
+            .child_requests,
+        projected.summary.child_requests
+    );
+    let Reply::SessionView {
+        control: child_view,
+        ..
+    } = remote(Call::SessionView {
+        session_id: child.clone(),
+    })
+    .await
+    .unwrap()
+    else {
+        panic!("missing remote child")
+    };
+    assert_eq!(child_view.pending_requests.len(), 1);
+    assert!(projected.pending_requests.is_empty());
+
     assert!(
         parent_control.pending_requests.is_empty(),
         "the Request stays the child's"

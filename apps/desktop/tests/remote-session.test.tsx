@@ -83,7 +83,9 @@ function host() {
     unread: true,
     present: true,
     viewMissing: false,
+    pageShift: false,
     loseReply: false,
+    missed: false,
     working: false,
     waitForView: undefined as Promise<void> | undefined,
     waitForReply: undefined as Promise<void> | undefined
@@ -116,6 +118,16 @@ function host() {
             sessions: state.present && call.sessionIds.includes(summary.id) ? [summary] : []
           }
         case 'overview':
+          if (state.pageShift)
+            return {
+              kind: 'overview',
+              ...stamp,
+              sequence: sequence + call.offset,
+              projects: [],
+              // An activity update moved the old second row to the front.
+              sessions: [{ ...summary, id: 'other' }],
+              nextOffset: call.offset === 0 ? 1 : null
+            }
           return {
             kind: 'overview',
             ...stamp,
@@ -161,9 +173,13 @@ function host() {
         case 'answer':
         case 'stop':
           return { kind: 'accepted' }
+        case 'closeUnseen':
+          return { kind: 'receipt', intentId: call.intentId, status: 'closedUnseen', sessionId: null, turnId: null }
         case 'send':
         case 'receipt':
         case 'start':
+          if (state.missed && call.kind === 'receipt')
+            return { kind: 'receipt', intentId: call.intentId, status: 'uncertain', sessionId: null, turnId: null }
           if (state.waitForReply) await state.waitForReply
           if (state.loseReply && call.kind !== 'receipt') throw new Error('Connection interrupted')
           if (call.kind === 'start' && call.revision !== 'revision-' + sequence)
@@ -447,6 +463,29 @@ test('a failed template refresh keeps the draft and a definite refusal stays ret
   assert.equal(calls.filter((c) => c.kind === 'start').length, 1)
 })
 
+test('an explicit receipt check can retire an undelivered intent without resending the draft', async (t) => {
+  const { controller, calls, state } = await open(t)
+  state.loseReply = true
+  controller.setDraft('Do this once')
+  await controller.send()
+  const first = calls.find((c) => c.kind === 'send')
+  assert.ok(first)
+  state.loseReply = false
+  state.missed = true
+  await controller.send()
+  assert.equal(controller.composer.readDraft(), 'Do this once')
+  assert.deepEqual(
+    calls.filter((c) => ['send', 'receipt', 'closeUnseen'].includes(c.kind)),
+    [first, { kind: 'receipt', intentId: first.intentId }, { kind: 'closeUnseen', intentId: first.intentId }]
+  )
+  assert.equal(controller.composer.retryPrimaryMode(), undefined)
+  state.missed = false
+  await controller.send()
+  const sends = calls.filter((c) => c.kind === 'send')
+  assert.equal(sends.length, 2)
+  assert.notEqual(sends[1]!.intentId, first.intentId)
+})
+
 test('losing a start reply keeps the original intent until receipt lookup', async (t) => {
   const { source, controller, state, calls } = await open(t)
   await controller.select()
@@ -482,6 +521,22 @@ test('disconnect fences late reads and a read-only grant cannot stop work', asyn
   assert.equal(
     calls.some((c) => c.kind === 'stop'),
     false
+  )
+})
+
+test('a moving overview page cannot erase the selected session or its pending draft', async (t) => {
+  const { source, controller, peer, state, calls } = await open(t)
+  controller.setDraft('My unsent message')
+  calls.length = 0
+  state.pageShift = true
+  state.sequence++
+  source.updatePeer({ ...peer, cursor: 'full-refresh' })
+  await until(() => controller.read().snapshot?.sessions.some((row) => row.id === 'other') === true)
+  assert.equal(controller.read().selected, session.id)
+  assert.equal(controller.composer.readDraft(), 'My unsent message')
+  assert.deepEqual(
+    calls.filter((c) => c.kind === 'sessionRows'),
+    [{ kind: 'sessionRows', sessionIds: [session.id] }]
   )
 })
 
@@ -530,4 +585,27 @@ test('a session deleted between snapshot and control refresh clears without repo
     calls.some((call) => call.kind === 'overview'),
     false
   )
+})
+
+test('a remote retry requires confirmation that the original input is complete as text', async (t) => {
+  const { controller, calls } = await open(t)
+  const failed: TurnOverview = {
+    ...turn,
+    status: 'failed',
+    userMessage: {
+      id: 'm',
+      sessionId: session.id,
+      turnId: turn.id,
+      position: 1,
+      kind: 'userMessage',
+      completed: true,
+      createdAtMs: 1,
+      text,
+      work: null
+    }
+  }
+  assert.equal(controller.canTryAgain(failed), false)
+  await controller.tryAgain(failed)
+  assert.equal(calls.filter((c) => c.kind === 'send').length, 0)
+  assert.equal(controller.canTryAgain({ ...failed, textOnlyRetry: true }), true)
 })

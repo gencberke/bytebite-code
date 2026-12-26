@@ -34,13 +34,18 @@ export function TurnFiles({ files }: { files: TurnFileView[] }) {
         {shown.map((file) => {
           const name = fileNameOf(file.path)
           const Icon = glyph(name)
+          const transfer = /\.(?:csv|tsv|svg)$/i.test(name) ? undefined : openFile?.offerDownload
           return (
             <li key={file.path} className="min-w-0 only:col-span-full">
               <RowButton
                 disabled={!openFile}
-                onClick={() => openFile?.open({ path: file.path })}
+                onClick={() => (transfer ? transfer(file.path) : openFile?.open({ path: file.path }))}
                 title={file.path}
-                aria-label={`Open ${name}${openFile ? ` ${fileDestinations[openFile.destination]}` : ''}, ${file.detail}`}
+                aria-label={
+                  transfer
+                    ? `Transfer ${name}, ${file.detail}`
+                    : `Open ${name}${openFile ? ` ${fileDestinations[openFile.destination]}` : ''}, ${file.detail}`
+                }
                 className="surface-inset gap-3 rounded-lg px-3 py-2"
               >
                 <Icon aria-hidden="true" className="size-4 shrink-0 text-chat-foreground-faint" />

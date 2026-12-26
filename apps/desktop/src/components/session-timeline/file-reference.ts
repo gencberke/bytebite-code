@@ -6,6 +6,7 @@ export const OpenFileContext = createContext<
   | {
       destination: 'side-panel' | 'editor' | 'preview'
       open(reference: FileReference): void
+      offerDownload?(path: string): void
     }
   | undefined
 >(undefined)

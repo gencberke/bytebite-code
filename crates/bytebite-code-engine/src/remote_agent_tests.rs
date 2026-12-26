@@ -61,6 +61,74 @@ async fn status(engine: &Engine, who: &str, call: Call) -> Status {
 }
 
 #[tokio::test]
+async fn closing_an_unseen_intent_fences_late_delivery_and_never_replaces_a_receipt() {
+    let workspace = tempfile::tempdir().unwrap();
+    let store = tempfile::tempdir().unwrap();
+    let f = fixture_in(workspace.path(), Some(store.path()));
+    f.checked().await;
+    let s = f.start("first");
+    f.settled(&s, 0).await;
+    let late = send(&f.engine, &s, "not admitted", false, "offline").await;
+    let close = |id: &str| Call::CloseUnseen {
+        intent_id: id.into(),
+    };
+    let receipt = |id: &str| Call::Receipt {
+        intent_id: id.into(),
+    };
+    assert!(matches!(
+        status(&f.engine, PHONE, receipt("offline")).await,
+        Status::Uncertain
+    ));
+    assert!(matches!(
+        status(&f.engine, PHONE, close("offline")).await,
+        Status::ClosedUnseen
+    ));
+    assert!(matches!(
+        status(&f.engine, PHONE, late).await,
+        Status::ClosedUnseen
+    ));
+    assert!(matches!(
+        status(&f.engine, PHONE, receipt("offline")).await,
+        Status::ClosedUnseen
+    ));
+    // A reservation without a receipt might have committed before a crash
+    // or a deletion. No later request is allowed to overwrite that decision.
+    f.engine.0.lock_state().unwrap().store.as_ref().unwrap().connection.execute(
+        "INSERT INTO remote_intents(principal,intent,digest,command,queued,created,refused) VALUES (?1,'reserved','abc','lost',0,?2,0)",
+        rusqlite::params![PHONE, crate::now()],
+    ).unwrap();
+    assert!(matches!(
+        status(&f.engine, PHONE, close("reserved")).await,
+        Status::Uncertain
+    ));
+    assert!(matches!(
+        status(&f.engine, PHONE, receipt("reserved")).await,
+        Status::Uncertain
+    ));
+    let actual = send(&f.engine, &s, "hold:actual", false, "fresh").await;
+    assert!(matches!(
+        status(&f.engine, PHONE, actual).await,
+        Status::Admitted
+    ));
+    assert!(matches!(
+        status(&f.engine, PHONE, close("fresh")).await,
+        Status::Admitted
+    ));
+    assert!(matches!(
+        status(&f.engine, PEER, receipt("offline")).await,
+        Status::Uncertain
+    ));
+    assert!(
+        !f.script
+            .prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, text)| text == "not admitted")
+    );
+}
+
+#[tokio::test]
 async fn remote_receipts_survive_restart_and_fence_content_caller_and_expiry() {
     let workspace = tempfile::tempdir().unwrap();
     let store = tempfile::tempdir().unwrap();
@@ -1396,5 +1464,84 @@ async fn remote_pages_a_hundred_thousand_items_without_expanding_the_session() {
         window = HistoryWindow::Before {
             cursor: page.before_cursor.unwrap(),
         };
+    }
+}
+
+#[tokio::test]
+async fn remote_retries_require_the_entire_original_input_to_be_plain_text() {
+    let workspace = tempfile::tempdir().unwrap();
+    let store = tempfile::tempdir().unwrap();
+    let f = fixture_in(workspace.path(), Some(store.path()));
+    f.checked().await;
+    let session = f.start("plain");
+    f.settled(&session, 0).await;
+    let original = f
+        .engine
+        .read_session_control(&session)
+        .unwrap()
+        .latest_turn
+        .unwrap();
+    let message = original.user_message.unwrap();
+    let saved = f
+        .engine
+        .prepare_message_attachment_bytes(Some(&session), "private.txt", "aGk=")
+        .unwrap();
+    for (attachment, skill) in [(false, false), (false, true), (true, false)] {
+        {
+            let mut state = f.engine.0.lock_state().unwrap();
+            let db = &state.store.as_ref().unwrap().connection;
+            let mut turn = crate::history_canonical::turn(db, &original.id).unwrap();
+            let mut item = crate::history_canonical::item(db, &message.id).unwrap();
+            turn.status = TurnStatus::Failed;
+            item.attachments = attachment.then(|| vec![saved.clone()]);
+            item.skills = skill.then(|| {
+                vec![bytebite_code_contracts::SkillSelection {
+                    provider_instance: "codex".into(),
+                    workspace: "private-workspace".into(),
+                    name: "private-skill".into(),
+                    path: None,
+                    user_invocation_only: false,
+                    source: bytebite_code_contracts::ProviderCommandSource::Project,
+                }]
+            });
+            assert!(f.engine.transition(
+                &mut state,
+                vec![
+                    EntityUpdate::TurnChanged {
+                        session_id: session.clone(),
+                        turn
+                    },
+                    EntityUpdate::ItemChanged {
+                        session_id: session.clone(),
+                        item
+                    }
+                ],
+                None,
+                true
+            ));
+        }
+        let Reply::Timeline { page } = f
+            .engine
+            .remote_call(
+                PHONE,
+                "account",
+                Call::Timeline {
+                    session_id: session.clone(),
+                    window: HistoryWindow::Latest,
+                },
+            )
+            .await
+            .unwrap()
+        else {
+            panic!()
+        };
+        let projected = serde_json::to_value(&page.entries[0]).unwrap();
+        assert_eq!(
+            projected
+                .get("textOnlyRetry")
+                .and_then(|flag| flag.as_bool()),
+            (!attachment && !skill).then_some(true)
+        );
+        assert!(!projected.to_string().contains("private"));
     }
 }

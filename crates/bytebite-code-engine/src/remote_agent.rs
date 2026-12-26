@@ -560,9 +560,10 @@ impl Engine {
                     .map_err(|_| STORAGE)?;
                 Ok(Reply::Accepted)
             }
-            Call::Start { .. } | Call::Send { .. } | Call::Receipt { .. } => {
-                self.remote_send(principal, call, cancelled)
-            }
+            Call::Start { .. }
+            | Call::Send { .. }
+            | Call::Receipt { .. }
+            | Call::CloseUnseen { .. } => self.remote_send(principal, call, cancelled),
             Call::Stop { .. } | Call::Approve { .. } | Call::Answer { .. } => {
                 self.remote_response(call, cancelled)
             }

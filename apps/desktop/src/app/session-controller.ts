@@ -1165,6 +1165,7 @@ export class SessionController {
       control?.latestTurn?.id === turn.id &&
       !control.summary.queue.entries.length &&
       !!message &&
+      (this.source.draftScope === undefined || turn.textOnlyRetry === true) &&
       (!message.attachments?.length || !!this.composer.native)
     )
   }

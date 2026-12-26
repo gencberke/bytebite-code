@@ -88,8 +88,13 @@ fn session_summary(v: &SessionSummary, remote: &RemoteSession) -> SessionSummary
         }),
         worktree: None,
         created_by_session_id: None,
-        delegated_by: None,
-        child_requests: None,
+        // Link the same readable Sessions and their outstanding Requests.
+        // The task identifier stays local, as it does in a subagent Item.
+        delegated_by: v.delegated_by.as_ref().map(|link| DelegatedBy {
+            parent_session_id: link.parent_session_id.clone(),
+            task_id: String::new(),
+        }),
+        child_requests: v.child_requests.clone(),
         archive_wait: None,
         running_delegated_tasks: v.running_delegated_tasks,
     }
@@ -269,6 +274,16 @@ pub(super) fn control(
 }
 
 pub(super) fn sanitize_turn(t: &mut TurnOverview, file_read: bool) {
+    // Decide before removing private metadata. Older hosts omit this bit,
+    // so clients cannot retry a partial prompt by mistake.
+    t.text_only_retry = (t.status == TurnStatus::Failed
+        && t.user_message.as_ref().is_some_and(|item| {
+            item.sender_session_id.is_none()
+                && item.child_request.is_none()
+                && item.attachments.as_ref().is_none_or(Vec::is_empty)
+                && item.skills.as_ref().is_none_or(Vec::is_empty)
+        }))
+    .then_some(true);
     t.native_boundary = None;
     t.background_task_id = None;
     t.delegated_task_ids = None;

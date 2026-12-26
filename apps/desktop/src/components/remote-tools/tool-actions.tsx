@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useImperativeHandle, useState, type Ref } from 'react'
 import {
   Dialog,
   DialogContent,
@@ -22,7 +22,10 @@ export interface ToolProps {
 
 export type ToolReply = Awaited<ReturnType<RemotePeer['io']>>
 
-export function RemoteToolActions({ peer, sessionId, saveDownload }: ToolProps) {
+export type FileTransferActions = { offerDownload(path: string): void }
+type FileActions = { filesRef?: Ref<FileTransferActions> }
+
+export function RemoteToolActions({ peer, sessionId, saveDownload, filesRef }: ToolProps & FileActions) {
   const identity = JSON.stringify([peer.accountId, peer.hostId, peer.deviceId, peer.grantId, sessionId, peer.scopes])
   const files = peer.scopes.includes('fileRead') || peer.scopes.includes('fileWrite')
   return (
@@ -37,17 +40,27 @@ export function RemoteToolActions({ peer, sessionId, saveDownload }: ToolProps) 
           sessionId={sessionId}
           saveDownload={saveDownload}
           terminal={false}
+          filesRef={filesRef}
         />
       )}
     </>
   )
 }
 
-function ToolDialog({ peer, sessionId, terminal, saveDownload }: ToolProps & { terminal: boolean }) {
+function ToolDialog({
+  peer,
+  sessionId,
+  terminal,
+  saveDownload,
+  filesRef
+}: ToolProps & FileActions & { terminal: boolean }) {
   const label = terminal ? 'Terminal' : 'Transfer files'
-  const [open, setOpen] = useState(false)
+  // A card offers a single download in the existing transfer dialog.
+  // No file or directory is read until the user chooses to transfer it.
+  const [open, setOpen] = useState<boolean | string>(false)
+  useImperativeHandle(filesRef, () => ({ offerDownload: (path) => setOpen(path) }), [])
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={!!open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <IconButton label={label} className="text-muted-foreground hover:text-foreground">
           {terminal ? <TerminalIcon /> : <FileUploadIcon />}
@@ -70,7 +83,12 @@ function ToolDialog({ peer, sessionId, terminal, saveDownload }: ToolProps & { t
               <TerminalPane peer={peer} sessionId={sessionId} />
             </Suspense>
           ) : (
-            <FilesPane peer={peer} sessionId={sessionId} saveDownload={saveDownload} />
+            <FilesPane
+              offered={typeof open === 'string' ? open : undefined}
+              peer={peer}
+              sessionId={sessionId}
+              saveDownload={saveDownload}
+            />
           ))}
       </DialogContent>
     </Dialog>

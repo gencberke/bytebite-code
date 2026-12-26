@@ -164,6 +164,11 @@ pub struct HistoryItem {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnOverview {
+    /// Set by a restricted history projection when the original user input
+    /// can be reproduced as text, with no omitted attachment or Skill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub text_only_retry: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub native_boundary: Option<String>,

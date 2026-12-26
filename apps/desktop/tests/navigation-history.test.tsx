@@ -1,3 +1,4 @@
+import type { ClientState, RemoteClient } from '../src/app/remote-client'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
@@ -26,7 +27,7 @@ registerHooks({
   }
 })
 
-async function mountScreen() {
+async function mountScreen(paired = false) {
   const { window } = new JSDOM('<!doctype html><div id="root"></div>', {
     url: 'http://localhost/',
     pretendToBeVisual: true
@@ -89,6 +90,16 @@ async function mountScreen() {
   const React = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { SessionScreen } = await import('../src/screens/session-screen')
+  const { EnvironmentWorkspace } = await import('../src/screens/environment-workspace')
+  const listeners = new Set<() => void>()
+  let clientState: ClientState = {}
+  const client = {
+    read: () => clientState,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    }
+  } as unknown as RemoteClient
   const { TooltipProvider } = await import('../src/components/ui/tooltip')
   const { ScriptedEngine, openRealController, settle } = (await import(harnessUrl)) as Harness
   const engine = new ScriptedEngine()
@@ -104,7 +115,11 @@ async function mountScreen() {
   await act(() =>
     root.render(
       <TooltipProvider>
-        <SessionScreen controller={app.controller} />
+        {paired ? (
+          <EnvironmentWorkspace controller={app.controller} client={client} saveDownload={async () => {}} />
+        ) : (
+          <SessionScreen controller={app.controller} />
+        )}
       </TooltipProvider>
     )
   )
@@ -197,6 +212,29 @@ async function mountScreen() {
     composer,
     type,
     dragRow,
+    switchEnvironment: (paired: boolean) =>
+      act(() => {
+        const offline = async (): Promise<never> => {
+          throw new Error('offline')
+        }
+        clientState = paired
+          ? {
+              peer: {
+                accountId: 'account',
+                hostId: 'host',
+                deviceId: 'client',
+                grantId: 'grant',
+                label: 'Other computer',
+                cursor: '1',
+                online: false,
+                scopes: ['read'],
+                agent: offline,
+                io: offline
+              }
+            }
+          : {}
+        for (const listener of listeners) listener()
+      }),
     act,
     button,
     click,
@@ -714,6 +752,26 @@ test('Select All expands a passage within its message and leaves editable fields
     await screen.type(field, 'private draft')
     assert.ok(selectAll(field))
     assert.equal(field.value, 'private draft')
+  } finally {
+    await screen.close()
+  }
+})
+
+test('switching computers preserves the local split, focus and both unsent drafts', async () => {
+  const screen = await mountScreen(true)
+  const { document, open, selected, pane, composer, type, dragRow, switchEnvironment } = screen
+  try {
+    await open('a')
+    await type(composer(), 'Local draft A')
+    await dragRow('b')
+    await type(composer(pane('b')), 'Local draft B')
+    assert.equal(selected(), 'b')
+    await switchEnvironment(true)
+    assert.equal(document.querySelector('[data-tab-id="a"],[data-tab-id="b"]'), null)
+    await switchEnvironment(false)
+    assert.equal(composer(pane('a')).value, 'Local draft A')
+    assert.equal(composer(pane('b')).value, 'Local draft B')
+    assert.equal(selected(), 'b')
   } finally {
     await screen.close()
   }

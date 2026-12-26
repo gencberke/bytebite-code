@@ -1223,6 +1223,7 @@ impl HistoryStore {
             value_epoch(value, &self.epoch);
         }
         Ok(TurnOverview {
+            text_only_retry: None,
             native_boundary: turn.native_boundary,
             changes: turn.changes.clone(),
             background_task_id: turn.background_task_id,

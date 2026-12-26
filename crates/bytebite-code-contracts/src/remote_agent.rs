@@ -133,6 +133,10 @@ pub enum RemoteAgentCall {
     Receipt {
         intent_id: String,
     },
+    /// Close an ID that has never been admitted. Cannot dispatch a message.
+    CloseUnseen {
+        intent_id: String,
+    },
     Stop {
         session_id: String,
         turn_id: String,
@@ -160,7 +164,8 @@ impl RemoteAgentCall {
             | Self::Overview { .. }
             | Self::Browse { .. }
             | Self::SessionRows { .. }
-            | Self::Receipt { .. } => None,
+            | Self::Receipt { .. }
+            | Self::CloseUnseen { .. } => None,
             Self::ImportPreview { session_id, .. }
             | Self::ImportSession { session_id, .. }
             | Self::Diff { session_id }
@@ -191,9 +196,11 @@ impl RemoteAgentCall {
     pub fn scope(&self) -> RemoteScope {
         match self {
             Self::ImportPreview { .. } | Self::ImportSession { .. } => RemoteScope::Import,
-            Self::Start { .. } | Self::Send { .. } | Self::Stop { .. } | Self::Receipt { .. } => {
-                RemoteScope::Operate
-            }
+            Self::Start { .. }
+            | Self::Send { .. }
+            | Self::Stop { .. }
+            | Self::Receipt { .. }
+            | Self::CloseUnseen { .. } => RemoteScope::Operate,
             Self::Approve { .. } | Self::Answer { .. } => RemoteScope::Respond,
             Self::Search { .. }
             | Self::Find { .. }
@@ -296,6 +303,7 @@ pub enum RemoteSendStatus {
     Queued,
     Refused,
     Uncertain,
+    ClosedUnseen,
     Conflict,
     Expired,
 }

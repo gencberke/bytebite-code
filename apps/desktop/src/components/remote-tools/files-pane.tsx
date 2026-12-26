@@ -88,8 +88,8 @@ function SaveFile({
   )
 }
 
-export function FilesPane(props: ToolProps) {
-  const { peer, sessionId } = props
+export function FilesPane(props: ToolProps & { offered?: string }) {
+  const { peer, sessionId, offered } = props
   const { io, online } = peer
   const canRead = peer.scopes.includes('fileRead')
   const canWrite = peer.scopes.includes('fileWrite')
@@ -112,7 +112,7 @@ export function FilesPane(props: ToolProps) {
   const parts = folder ? folder.split('/') : []
 
   useLayoutEffect(() => {
-    if (!online || !canRead) {
+    if (!online || !canRead || offered) {
       setLoading(false)
       setPicked(null)
       setAfter(null)
@@ -141,7 +141,7 @@ export function FilesPane(props: ToolProps) {
     return () => {
       current = false
     }
-  }, [after, canRead, folder, io, online, refresh, sessionId])
+  }, [after, canRead, folder, io, online, refresh, sessionId, offered])
 
   function navigate(destination: string) {
     setAfter(null)
@@ -169,12 +169,12 @@ export function FilesPane(props: ToolProps) {
     <>
       <div className="flex flex-wrap items-center gap-2">
         <span className="mr-auto text-muted-foreground">32 MiB limit</span>
-        {canRead && (
+        {canRead && !offered && (
           <IconButton label="Refresh folder" disabled={blocked || loading} onClick={() => navigate(folder)}>
             <ArrowRotateCwIcon />
           </IconButton>
         )}
-        {canWrite && (
+        {canWrite && !offered && (
           <Button disabled={blocked} onClick={() => picker.current?.click()}>
             <FileUploadIcon />
             Upload
@@ -191,7 +191,7 @@ export function FilesPane(props: ToolProps) {
           }}
         />
       </div>
-      {canRead && !blocked && (
+      {canRead && !offered && !blocked && (
         <nav aria-label="Workspace folder" className="flex shrink-0 items-center overflow-x-auto [&_svg]:size-4">
           <IconButton
             label="Parent folder"
@@ -363,12 +363,21 @@ export function FilesPane(props: ToolProps) {
             {error}
           </div>
         )}
+        {offered && canRead && !blocked && (
+          <div className="flex flex-wrap items-center justify-between gap-2 py-2">
+            <bdi className="select-text font-mono text-xs">{offered}</bdi>
+            <Button onClick={() => void transfer.download(offered)}>
+              <ArrowDownIcon />
+              Download
+            </Button>
+          </div>
+        )}
         {!canRead && !blocked && (
           <p className="py-2 text-muted-foreground">
             Upload to an existing workspace folder. Browsing and downloading require file read access.
           </p>
         )}
-        {canRead && !blocked && (
+        {canRead && !offered && !blocked && (
           <>
             {entries.map((entry) => (
               <RowButton

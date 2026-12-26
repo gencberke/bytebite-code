@@ -86,6 +86,7 @@ export function ComposerPane({
   onInspect,
   projectDefault,
   autoFocus = true,
+  allowQuotes = autoFocus,
   placeholder
 }: {
   controller: SessionController
@@ -95,6 +96,7 @@ export function ComposerPane({
   onInspect: (target: AttachmentPreviewTarget) => void
   projectDefault?: ReactNode
   autoFocus?: boolean
+  allowQuotes?: boolean
   placeholder?: string
 }) {
   const view = useSyncExternalStore(controller.composerView.subscribe, controller.composerView.read)
@@ -467,7 +469,7 @@ export function ComposerPane({
   )
   const content = (
     <>
-      {autoFocus &&
+      {allowQuotes &&
         selected &&
         !edit &&
         !archived &&

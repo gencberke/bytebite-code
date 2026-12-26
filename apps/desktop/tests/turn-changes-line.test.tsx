@@ -1,3 +1,6 @@
+import type { FileTransferActions } from '../src/components/remote-tools/tool-actions'
+import type { RemotePeer } from '../src/remote-source/peer'
+import type { RemoteIoCall } from '../src/generated/contracts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
@@ -14,6 +17,10 @@ class ResizeObserverStub {
 const browser = [
   'navigator',
   'Node',
+  'NodeFilter',
+  'HTMLInputElement',
+  'MutationObserver',
+  'sessionStorage',
   'Element',
   'HTMLElement',
   'Event',
@@ -178,6 +185,73 @@ test('files a Turn made open by path, fold past four and leave the changes line 
     assert.equal(cards().length, 5)
     assert.equal(markup(changes), '')
     assert.deepEqual(turnFilesView(edited), [], 'older records name no files')
+  } finally {
+    await React.act(async () => root.unmount())
+    container.remove()
+  }
+})
+
+test('a remote PDF offers a verified transfer without reading the file until confirmed', async () => {
+  const { createRoot } = await import('react-dom/client')
+  const { RemoteToolActions } = await import('../src/components/remote-tools/tool-actions')
+  const container = window.document.createElement('div')
+  window.document.body.append(container)
+  const root = createRoot(container)
+  const calls: RemoteIoCall[] = []
+  const peer: RemotePeer = {
+    accountId: 'account',
+    hostId: 'host',
+    deviceId: 'peer',
+    grantId: 'pair',
+    label: 'Workstation',
+    online: true,
+    cursor: '1',
+    scopes: ['read', 'fileRead'],
+    agent: async () => {
+      throw Error('no messages expected')
+    },
+    io: async (call) => {
+      calls.push(call)
+      throw Error('Stopped by the scripted host.')
+    }
+  }
+  const ref = React.createRef<FileTransferActions>()
+  const opened: string[] = []
+  try {
+    await React.act(async () =>
+      root.render(
+        <TooltipProvider>
+          <RemoteToolActions peer={peer} sessionId="remote" filesRef={ref} />
+          <OpenFileContext.Provider
+            value={{
+              destination: 'side-panel',
+              open: ({ path }) => opened.push(path),
+              offerDownload: (path) => ref.current?.offerDownload(path)
+            }}
+          >
+            <TurnFiles
+              files={[
+                { path: 'out/doc.pdf', detail: 'PDF' },
+                { path: 'out/data.csv', detail: 'CSV' }
+              ]}
+            />
+          </OpenFileContext.Provider>
+        </TooltipProvider>
+      )
+    )
+    const cards = [...container.querySelectorAll<HTMLButtonElement>('li button')]
+    await React.act(async () => cards[1]!.click())
+    assert.deepEqual(opened, ['out/data.csv'])
+    await React.act(async () => cards[0]!.click())
+    assert.deepEqual(opened, ['out/data.csv'])
+    assert.deepEqual(calls, [])
+    const dialog = document.querySelector('[role="dialog"]')
+    assert.ok(dialog?.textContent?.includes('out/doc.pdf'))
+    const download = [...dialog!.querySelectorAll('button')].find((b) => b.textContent === 'Download')
+    assert.ok(download)
+    await React.act(async () => download.click())
+    assert.deepEqual(calls, [{ kind: 'downloadStart', sessionId: 'remote', path: 'out/doc.pdf' }])
+    assert.match(dialog!.textContent ?? '', /Stopped by the scripted host/)
   } finally {
     await React.act(async () => root.unmount())
     container.remove()

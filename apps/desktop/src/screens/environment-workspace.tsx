@@ -4,7 +4,7 @@ import type { SessionController } from '@/app/session-controller'
 import { ConnectDialog, type ConnectView } from '@/components/remote/connect-dialog'
 import { EnvironmentContext, type EnvironmentMenu } from '@/components/remote/environment'
 import type { RemoteDirectoryBinding } from '@/generated/contracts'
-import { SessionScreen } from './session-screen'
+import { SessionScreen, useSessionWorkspace } from './session-screen'
 import { ConnectedWorkspace } from './connected-workspace'
 
 export function EnvironmentWorkspace({
@@ -16,6 +16,9 @@ export function EnvironmentWorkspace({
   client: RemoteClient
   saveDownload: (name: string, blob: Blob) => Promise<void>
 }) {
+  // Keep pane controllers and unsent drafts for this window. Only the
+  // selected environment mounts screens, shortcuts and file viewers.
+  const local = useSessionWorkspace(controller)
   const state = useSyncExternalStore(client.subscribe, client.read)
   const { peer, status, pending } = state
   const directory = status?.snapshot
@@ -92,7 +95,7 @@ export function EnvironmentWorkspace({
       {peer ? (
         <ConnectedWorkspace peer={peer} saveDownload={saveDownload} />
       ) : (
-        <SessionScreen controller={controller} />
+        <SessionScreen controller={controller} retainedWorkspace={local} />
       )}
       {state.dialog !== undefined && <ConnectDialog view={view} />}
     </EnvironmentContext.Provider>

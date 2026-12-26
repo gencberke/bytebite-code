@@ -52,6 +52,10 @@ fn reply(intent: &str, status: Status, turn_id: Option<String>) -> Reply {
 
 const RETENTION_MS: f64 = 30.0 * 86400.0 * 1000.0;
 
+// A normal intent always has a hexadecimal digest. This reservation can
+// never match a late payload, even after the client restarts.
+const CLOSED_UNSEEN: &str = "closed-unseen";
+
 fn lookup(
     state: &State,
     principal: &str,
@@ -73,7 +77,9 @@ fn lookup(
         return Ok(None);
     };
     let mut session_id = None;
-    let (status, turn) = if expected.is_some_and(|value| value != hash) {
+    let (status, turn) = if hash == CLOSED_UNSEEN {
+        (Status::ClosedUnseen, None)
+    } else if expected.is_some_and(|value| value != hash) {
         (Status::Conflict, None)
     } else if now() - created > RETENTION_MS {
         // Leave the reservation as a tombstone after receipt expiry.
@@ -113,7 +119,8 @@ impl Engine {
         let intent = match &call {
             Call::Start { intent_id, .. }
             | Call::Send { intent_id, .. }
-            | Call::Receipt { intent_id } => intent_id.clone(),
+            | Call::Receipt { intent_id }
+            | Call::CloseUnseen { intent_id } => intent_id.clone(),
             _ => return Err(STALE.into()),
         };
         if intent.is_empty()
@@ -130,6 +137,18 @@ impl Engine {
         let state = self.0.lock_state().map_err(|_| STORAGE)?;
         if let Some(receipt) = lookup(&state, principal, &intent, hash.as_deref())? {
             return Ok(receipt);
+        }
+        if matches!(call, Call::CloseUnseen { .. }) {
+            if cancelled() {
+                return Err(STALE.into());
+            }
+            // Under the same lock as admission, retire only an ID with no prior
+            // reservation. A reserved ID with a missing receipt stays uncertain.
+            metadata(&state)?.execute(
+                "INSERT INTO remote_intents(principal,intent,digest,command,queued,created,refused) VALUES (?1,?2,?3,?4,0,?5,1)",
+                params![principal, intent, CLOSED_UNSEEN, id(), now()],
+            ).map_err(|_|STORAGE)?;
+            return Ok(reply(&intent, Status::ClosedUnseen, None));
         }
         let (session_id, revision, text, queue, start) = match call {
             Call::Send {

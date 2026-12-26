@@ -13,7 +13,8 @@ export function remoteCommands(
   refreshRefusedStart?: (original: Reply<'sessionView'>) => Promise<string>
 ) {
   // The composer saves a command before dispatch. Only a newly minted ID may
-  // admit work. A retry (even after a reload) only looks up its durable receipt.
+  // admit work. A retry checks delivery and can close an ID that never reached
+  // the host. Neither operation carries the original message or launches work.
   const fresh = new Set<string>()
   function commandId() {
     const id = crypto.randomUUID()
@@ -74,8 +75,13 @@ export function remoteCommands(
         }
       }
       try {
-        const reply = await request(call, 'receipt')
+        let reply = await request(call, 'receipt')
+        if (!first && reply.intentId === commandId && reply.status === 'uncertain') {
+          reply = await request({ kind: 'closeUnseen', intentId: commandId }, 'receipt')
+        }
         if (reply.intentId !== commandId) throw new Error('The host returned a different receipt.')
+        if (reply.status === 'closedUnseen')
+          return result('The host closed this undelivered attempt. Review your draft and send it again when ready.')
         if (reply.status === 'refused') {
           if (command.kind !== 'startSession')
             return result('The host refused this message. Review the refreshed session before sending again.')

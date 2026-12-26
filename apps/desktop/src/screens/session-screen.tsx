@@ -34,7 +34,7 @@ import { RuntimeRecoveryNotice, StorageErrorNotice } from '@/components/session-
 import type { TaskNavigation } from '@/components/session-view/session-view'
 import { SessionInspectorPane } from './session-inspector-pane'
 import { RemoteSessionContext } from '@/components/remote/session-context'
-import { RemoteToolActions } from '@/components/remote-tools/tool-actions'
+import { RemoteToolActions, type FileTransferActions } from '@/components/remote-tools/tool-actions'
 import { RemoteLaunchPane } from './remote-launch'
 import { SessionActions } from '@/components/session-view/session-actions'
 import { ProviderUpdateIndicator } from '@/components/status-bar/provider-update-indicator'
@@ -94,6 +94,13 @@ const { Deferred: SettingsScreen, preload: preloadSettings } = deferredScreen(()
   import('./settings-screen').then((module) => module.SettingsScreen)
 )
 
+/** The owning surface connects pane controllers exactly once per workspace. */
+export function useSessionWorkspace(root: SessionController, retainedWorkspace?: SessionWorkspace) {
+  const workspace = useMemo(() => retainedWorkspace ?? new SessionWorkspace(root), [retainedWorkspace, root])
+  useLayoutEffect(() => (retainedWorkspace ? undefined : workspace.connect()), [workspace, retainedWorkspace])
+  return workspace
+}
+
 /**
  * The Session screen. The frame subscribes only to the selection and snapshot-wide state; the
  * sidebar, tab strip, open Session, composer and side panel each subscribe to the view they read,
@@ -101,17 +108,18 @@ const { Deferred: SettingsScreen, preload: preloadSettings } = deferredScreen(()
  */
 export function SessionScreen({
   controller: root,
+  retainedWorkspace,
   initialSessionId,
   mobileAccount
 }: {
   controller: SessionController
+  retainedWorkspace?: SessionWorkspace
   initialSessionId?: string
   mobileAccount?: ReactNode
 }) {
   const navigation = useMobileNavigation()
   const mobile = !!navigation.page
-  const [workspace] = useState(() => new SessionWorkspace(root))
-  useLayoutEffect(workspace.connect, [workspace])
+  const workspace = useSessionWorkspace(root, retainedWorkspace)
   const { layout, focused } = useSyncExternalStore(workspace.view.subscribe, workspace.view.read)
   const settings = useSyncExternalStore(workspace.settings.subscribe, workspace.settings.read)
   useLayoutEffect(() => {
@@ -725,19 +733,22 @@ function SessionContent({
   const fileDestination: 'editor' | 'side-panel' =
     !workspaceFiles || fileLinkTarget === 'editor' ? 'editor' : 'side-panel'
   const savedSession = frame.selectionPending ? undefined : selected
-  const chatImageScope = useSyncExternalStore(workspaceFiles?.subscribe ?? unsubscribe, () =>
-    savedSession ? workspaceFiles?.chatImageScope(savedSession) : undefined
+  // Remote file reads are explicit. The remote preview channel serves
+  // text only and cannot render inline images.
+  const imageFiles = remote ? undefined : workspaceFiles
+  const chatImageScope = useSyncExternalStore(imageFiles?.subscribe ?? unsubscribe, () =>
+    savedSession ? imageFiles?.chatImageScope(savedSession) : undefined
   )
   const chatImages = useMemo(
     () =>
-      savedSession && workspaceFiles && chatImageScope
+      savedSession && imageFiles && chatImageScope
         ? {
-            subscribe: workspaceFiles.subscribe,
-            read: (path: string) => workspaceFiles.chatImage(savedSession, path),
-            load: (path: string) => workspaceFiles.loadChatImage(savedSession, path)
+            subscribe: imageFiles.subscribe,
+            read: (path: string) => imageFiles.chatImage(savedSession, path),
+            load: (path: string) => imageFiles.loadChatImage(savedSession, path)
           }
         : undefined,
-    [savedSession, workspaceFiles, chatImageScope]
+    [savedSession, imageFiles, chatImageScope]
   )
   const openPage = useMemo(() => {
     const read = controller.source.openPagePreview
@@ -805,6 +816,7 @@ function SessionContent({
     () => (
       <ComposerPane
         autoFocus={autoFocus}
+        allowQuotes={active}
         controller={controller}
         providers={providers}
         setup={setup}
@@ -812,22 +824,25 @@ function SessionContent({
         onInspect={inspection.inspect}
       />
     ),
-    [controller, providers, setup, storageError, inspection.inspect, autoFocus]
+    [controller, providers, setup, storageError, inspection.inspect, autoFocus, active]
   )
   const openInEditor = useCallback(
     ({ path, line, column }: FileReference) => controller.openEditor({ path, line, column }),
     [controller]
   )
   const hasEditor = !!controller.source.editor
+  const transfers = useRef<FileTransferActions>(null)
+  const canTransfer = !!remote?.peer.scopes.includes('fileRead') && hasWorkspace
   const openFile = useMemo(
     () =>
       savedSession && (fileDestination === 'side-panel' || hasEditor)
         ? {
             destination: fileDestination,
+            offerDownload: canTransfer ? (path: string) => transfers.current?.offerDownload(path) : undefined,
             open: fileDestination === 'side-panel' ? sidePanel.showFile : openInEditor
           }
         : undefined,
-    [savedSession, fileDestination, hasEditor, sidePanel.showFile, openInEditor]
+    [savedSession, fileDestination, hasEditor, sidePanel.showFile, openInEditor, canTransfer]
   )
   const subagentsTab = sidePanel.tabs.find((tab) => tab.kind === 'subagents')
   // The child the Subagents tab shows while it is in front, so its line reads as selected.
@@ -864,7 +879,12 @@ function SessionContent({
               }
               tools={
                 remote && selected && hasWorkspace ? (
-                  <RemoteToolActions peer={remote.peer} sessionId={selected} saveDownload={remote.saveDownload} />
+                  <RemoteToolActions
+                    filesRef={transfers}
+                    peer={remote.peer}
+                    sessionId={selected}
+                    saveDownload={remote.saveDownload}
+                  />
                 ) : undefined
               }
               onFork={!remote && selected && forkable ? () => void controller.createFork(selected) : undefined}

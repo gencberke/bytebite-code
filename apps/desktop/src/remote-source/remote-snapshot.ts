@@ -21,21 +21,37 @@ export async function remoteSnapshot(
   }
   const first = await request({ kind: 'overview', archived: false, offset: 0 }, 'overview')
   const { epoch, sequence, projects, sessions } = first
+  let moved = false
   let offset = first.nextOffset
   while (offset !== null) {
     const page = await request({ kind: 'overview', archived: false, offset }, 'overview')
     if (page.epoch !== epoch || (page.nextOffset !== null && page.nextOffset <= offset))
       throw new Error('The session list changed. Refresh this computer.')
+    if (page.sequence !== sequence) moved = true
     projects.push(...page.projects)
     sessions.push(...page.sessions)
     offset = page.nextOffset
   }
-  // A running session can move between pages while the host is streaming.
+  const byId = new Map(sessions.map((s) => [s.id, s]))
+  // A streaming Session can move across the paging boundary while the
+  // overview is being read. Confirm only missing rows before closing a pane.
+  if (moved && previous?.epoch === epoch) {
+    const missing = previous.sessions.filter((s) => !byId.has(s.id)).map((s) => s.id)
+    for (let i = 0; i < missing.length; i += 32) {
+      const sessionIds = missing.slice(i, i + 32)
+      const rows = await request({ kind: 'sessionRows', sessionIds }, 'sessionRows')
+      if (rows.epoch !== epoch || rows.sequence < sequence || !rows.sessions.every((s) => sessionIds.includes(s.id)))
+        throw new Error('The session list changed. Refresh this computer.')
+      for (const row of rows.sessions) byId.set(row.id, row)
+    }
+  }
+  const active = [...byId.values()]
+  if (moved) active.sort((a, b) => b.lastActivityAtMs - a.lastActivityAtMs || a.id.localeCompare(b.id))
   return {
     epoch,
     sequence,
     projects: [...new Map(projects.map((p) => [p.id, p])).values()],
-    sessions: [...new Map(sessions.map((s) => [s.id, s])).values()],
+    sessions: active,
     providerUpdates: { checksEnabled: false, entries: [], manualCommands: [] },
     providerProfiles: [],
     removedProviders: [],
