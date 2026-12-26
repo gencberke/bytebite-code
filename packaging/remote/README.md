@@ -1,6 +1,6 @@
 # Operate a ByteBite gateway on Linux
 
-These units target a single unprivileged Linux account with systemd user services.
+These units target a single unprivileged Linux account with systemd 254+ user services.
 The pilot used Debian 13 x86_64, bubblewrap, passt/pasta and Tailscale in userspace
 mode. This service layout has separate prerequisites from the desktop packages.
 See [Remote access](../../docs/remote-access.md) for the user flow. Never expose
@@ -143,6 +143,64 @@ changes. Reconcile suspensions, credentials and device trust before bringing
 the service back. To roll back binaries, switch to a known compatible
 release using the same link procedure. Do not downgrade a newer database
 schema or discard a user's recent work.
+
+## Monitor and back up the Linux gateway
+
+The services restart after unexpected exits with a delay increasing from
+5 seconds to 2 minutes. An explicit systemd stop stays stopped. A burst of
+logins shares two password workers and up to 16 waiting slots for at most
+three seconds. The existing per-address limits still apply, including five
+new registrations per minute.
+
+The optional timers use Python 3.11+ with SQLite serialization, curl 7.88+
+with OpenSSL, GnuPG 2.4, iproute2 and optionally notify-send. Run the
+maintenance tests with `python3 -B -m unittest discover -s packaging/remote`.
+Install from the repository root after configuring the production origin.
+
+~~~sh
+set -eu
+umask 077
+base="$HOME/.local/share/bytebite-gateway"
+install -d -m700 "$base/ops"
+install -m600 packaging/remote/{health,backup}.py "$base/ops/"
+install -m600 packaging/remote/bytebite-*.{service,timer} "$HOME/.config/systemd/user/"
+# First installation only. Never replace a missing key for existing backups.
+python3 -I "$base/ops/backup.py" init
+systemctl --user daemon-reload
+systemctl --user start bytebite-backup.service
+systemctl --user enable --now bytebite-{backup,health}.timer
+~~~
+
+Each minute the check exercises the Unix account API, Tailscale state and a
+fresh HTTPS challenge through the public route from this machine. This cannot
+detect loss of power here from another network. Three consecutive failures
+with evidence of a stuck local service can request a restart of that service.
+HTTP rejection, public-only failure, a stopped unit or expired authentication
+do not trigger a restart. Each unit gets one attempt until recovery and a
+15-minute cooldown. Stop the health timer and its service before maintenance.
+Check the user journal for warnings, including node expiry within 21 days,
+certificate expiry within 14 days and snapshots older than eight hours.
+Desktop notifications need an available graphical session. The private
+`$XDG_RUNTIME_DIR/bytebite-health/daily.json` keeps 14 UTC days of probe counts,
+latency, attempted recoveries and peak counts of recently seen accounts and
+devices (six-minute window, approximate). Keys are days since the Unix epoch.
+It checkpoints to `$base/ops/daily.json` every 15 minutes. No addresses or
+device identifiers are included. This is sampled service health, not an SLA.
+
+SQLite online backups run every six hours, keeping the latest 28 encrypted
+copies under `$base/backups`. Each is decrypted, byte-compared and checked
+for integrity before rotation. Preserve `$base/recovery/backup.key` privately
+away from this disk. Same-disk snapshots cannot survive disk loss and anyone
+with access to this account can read both the key and data. They do not
+include the tunnel identity, gateway environment or desktop workspaces.
+
+To rehearse recovery, use a private, empty parent and a new target path.
+The command creates a **plaintext** offline database. Never serve an old
+copy without reconciling account changes, lost devices and revocations.
+
+~~~sh
+python3 -I "$base/ops/backup.py" restore "$archive" "$private_parent/rehearsal"
+~~~
 
 ## Verify the integrated application
 

@@ -6,8 +6,10 @@ After=bytebite-gateway.service
 [Service]
 Type=simple
 ExecStart=%h/.local/share/bytebite-gateway/current/run-gateway tunnel
-Restart=on-failure
+Restart=always
 RestartSec=5s
+RestartSteps=5
+RestartMaxDelaySec=2min
 UMask=0077
 NoNewPrivileges=yes
 LockPersonality=yes

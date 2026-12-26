@@ -1,0 +1,17 @@
+[Unit]
+Description=Check and recover the ByteBite gateway
+OnFailure=bytebite-alert@%n.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.local/share/bytebite-gateway/gateway.env
+ExecStart=/usr/bin/python3 -I %h/.local/share/bytebite-gateway/ops/health.py
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+MemoryMax=128M
+CPUQuota=50%
+TimeoutStartSec=45
+RuntimeDirectory=bytebite-health
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes

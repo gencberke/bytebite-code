@@ -181,8 +181,15 @@ impl Directory {
         }
         let mut db = self.lock()?;
         let time = now();
-        for table in ["tokens", "challenges", "leases", "invitations", "pending"] {
-            db.execute(&format!("DELETE FROM {table} WHERE expires<=?"), [time])
+        for sql in [
+            "DELETE FROM tokens WHERE expires<=?",
+            "DELETE FROM challenges WHERE expires<=?",
+            "DELETE FROM leases WHERE expires<=?",
+            "DELETE FROM invitations WHERE expires<=?",
+            "DELETE FROM pending WHERE expires<=?",
+        ] {
+            db.prepare_cached(sql)
+                .and_then(|mut statement| statement.execute([time]))
                 .map_err(unavailable)?;
         }
         let token = bearer.map(digest);
