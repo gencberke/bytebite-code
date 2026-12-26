@@ -1,7 +1,7 @@
 use bytebite_code_provider::{
     external_history::{
-        Author, ExternalHistory, History, HistoryError, HistoryMessage, MessageText, Transcript,
-        read_records,
+        Author, ExternalHistory, History, HistoryError, HistoryHeader, HistoryMessage, MessageText,
+        Transcript, read_records,
     },
     usage_history::parse_timestamp_ms,
 };
@@ -133,7 +133,7 @@ impl UserBatch {
 }
 
 /// Keep the probe independent of message and tool payloads.
-pub(super) fn workspace(line: &[u8]) -> Result<Option<String>, HistoryError> {
+pub(super) fn header(line: &[u8], _: &str) -> Result<HistoryHeader, HistoryError> {
     #[derive(Deserialize)]
     struct Header {
         #[serde(rename = "type")]
@@ -143,20 +143,33 @@ pub(super) fn workspace(line: &[u8]) -> Result<Option<String>, HistoryError> {
     }
     #[derive(Deserialize)]
     struct Location {
+        id: Option<String>,
+        session_id: Option<String>,
         cwd: Option<String>,
         source: Option<SessionSource>,
     }
     let record: Header = serde_json::from_slice(line).map_err(|_| HistoryError::Malformed)?;
     if !matches!(record.kind.as_str(), "session_meta" | "turn_context") {
-        return Ok(None);
+        return Ok(HistoryHeader::default());
     }
     let Some(location) = record.payload else {
-        return Ok(None);
+        return Ok(HistoryHeader::default());
     };
     if location.source.is_some_and(|source| source.0) {
         return Err(HistoryError::Unsupported);
     }
-    Ok(location.cwd.or(record.cwd))
+    let conversation_id = if record.kind == "session_meta" {
+        location
+            .id
+            .filter(|id| !id.trim().is_empty())
+            .or(location.session_id)
+    } else {
+        None
+    };
+    Ok(HistoryHeader {
+        workspace: location.cwd.or(record.cwd),
+        conversation_id,
+    })
 }
 
 pub(super) fn read(source: Transcript<'_>) -> Result<ExternalHistory, HistoryError> {

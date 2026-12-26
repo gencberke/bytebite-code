@@ -956,7 +956,12 @@ impl Provider for ImportPeer {
         use bytebite_code_provider::external_history::*;
         Some(HistoryReader {
             layout: TranscriptLayout::Codex,
-            workspace: |bytes| Ok(Some(String::from_utf8_lossy(bytes).trim().into())),
+            header: |bytes, _| {
+                Ok(HistoryHeader {
+                    workspace: Some(String::from_utf8_lossy(bytes).trim().into()),
+                    conversation_id: Some("private-provider-id".into()),
+                })
+            },
             decode: |source| {
                 let mut path = String::new();
                 source.input.read_to_string(&mut path).unwrap();

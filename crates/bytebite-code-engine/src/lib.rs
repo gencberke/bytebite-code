@@ -3663,7 +3663,7 @@ impl Engine {
                 launch.runtime_registry.clone(),
                 request.work_modes.clone(),
                 request.model_selection.clone(),
-                !request.attachments.is_empty(),
+                !request.attachments.is_empty() || queued_attachment_summaries.is_some(),
             )),
             _ => None,
         };
@@ -3849,6 +3849,17 @@ impl Engine {
                     refusal = Some("The provider is not ready. Send the message again.".into())
                 }
             }
+            // Preserve the runtime that still owns live tasks or their final output.
+            // Both manual and automatic claims go through the normal refusal path.
+            if refusal.is_none()
+                && path == AdmissionPath::LimitContinuation
+                && let Some(Effect::Start {
+                    session_id, launch, ..
+                }) = &effect
+                && self.must_wait_for_background(&state, session_id, launch, preflight)
+            {
+                refusal = Some(limit_recovery::BACKGROUND_WAIT.into());
+            }
             if let Some(error) = refusal {
                 changes.clear();
                 effect = None;
@@ -3905,7 +3916,7 @@ impl Engine {
                 bytebite_code_queue::Command::Enqueue {
                     stopping_turn_id: None,
                     attachments: queued_attachment_summaries,
-                    skills: request.skills.clone(),
+                    skills: message_skills.unwrap_or_default(),
                     entry_id: id(),
                     text: text.clone(),
                     selection,

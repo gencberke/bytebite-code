@@ -65,6 +65,8 @@ impl Budget {
         file: &mut File,
         reader: &HistoryReader,
         project: &Path,
+        stem: &str,
+        native: Option<&str>,
     ) -> Result<bool, WorkspaceEntryError> {
         let limit = self.headers.min(HEADER_LIMIT);
         let mut input = BufReader::new(
@@ -76,6 +78,7 @@ impl Budget {
         );
         let mut line = Vec::new();
         let mut result = Err(WorkspaceEntryError::Io);
+        let mut identified = native.is_none();
         for _ in 0..1_000 {
             if self.records == 0 {
                 result = Err(WorkspaceEntryError::Limit);
@@ -92,14 +95,29 @@ impl Budget {
             if line.iter().all(u8::is_ascii_whitespace) {
                 continue;
             }
-            match (reader.workspace)(&line) {
-                Ok(Some(cwd)) => {
-                    // Never follow an arbitrary path provided by a transcript.
-                    result = Ok(matches_project(Path::new(&cwd), project));
+            let Ok(header) = (reader.header)(&line, stem) else {
+                break;
+            };
+            if let (Some(wanted), Some(id)) = (native, header.conversation_id) {
+                if id.trim() != wanted {
+                    result = Ok(false);
                     break;
                 }
-                Ok(None) => {}
-                Err(_) => break,
+                identified = true;
+            }
+            if let Some(cwd) = header.workspace {
+                // Never follow an arbitrary path provided by a transcript.
+                let belongs = matches_project(Path::new(&cwd), project);
+                result = Ok(belongs);
+                if !belongs {
+                    break;
+                }
+            }
+            // A preview needs only the folder. Refresh also tries to
+            // identify the conversation, falling back to a full read if
+            // a matching folder has no ID within the header budget.
+            if identified && result.is_ok() {
+                break;
             }
         }
         self.headers -= limit - input.into_inner().limit();
@@ -113,12 +131,18 @@ impl Budget {
         reader: &HistoryReader,
         candidate: &Candidate,
         scope: &str,
+        native: Option<&str>,
     ) -> Result<Option<(ExternalSession, ExternalHistory)>, WorkspaceEntryError> {
         let mut entry = home.entry(&candidate.path, false)?;
         if entry.revision != candidate.revision {
             return Err(WorkspaceEntryError::Changed);
         }
-        if !self.probe(&mut entry.file, reader, project)? {
+        let stem = candidate
+            .path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .ok_or(WorkspaceEntryError::Io)?;
+        if !self.probe(&mut entry.file, reader, project, stem, native)? {
             return Ok(None);
         }
         // A single oversized history does not exhaust the budget for
@@ -128,11 +152,6 @@ impl Budget {
         }
         self.files -= 1;
         self.remaining -= candidate.size;
-        let stem = candidate
-            .path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .ok_or(WorkspaceEntryError::Io)?;
         entry.file.rewind().map_err(|_| WorkspaceEntryError::Io)?;
         let mut input = BufReader::new(
             TimedFile {
@@ -237,7 +256,14 @@ impl Budget {
                 result.partial = true;
                 break;
             }
-            match self.inspect(home, project, reader, &candidate, &scan.scope) {
+            match self.inspect(
+                home,
+                project,
+                reader,
+                &candidate,
+                &scan.scope,
+                scan.native.as_deref(),
+            ) {
                 Ok(None) => {}
                 Ok(Some((entry, history))) if seen.insert(entry.conversation_id.clone()) => {
                     if scan.wanted == Some(&entry.revision)

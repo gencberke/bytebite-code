@@ -60,10 +60,18 @@ pub enum TranscriptLayout {
     Claude,
 }
 
+/// Incomplete metadata is enough to exclude an unrelated file. The full
+/// decoder is still authoritative for all matching or uncertain candidates.
+#[derive(Default)]
+pub struct HistoryHeader {
+    pub workspace: Option<String>,
+    pub conversation_id: Option<String>,
+}
+
 pub struct HistoryReader {
     pub layout: TranscriptLayout,
     /// Inspect a single metadata record without decoding any user content.
-    pub workspace: fn(&[u8]) -> Result<Option<String>, HistoryError>,
+    pub header: fn(&[u8], &str) -> Result<HistoryHeader, HistoryError>,
     pub decode: fn(Transcript<'_>) -> Result<ExternalHistory, HistoryError>,
 }
 

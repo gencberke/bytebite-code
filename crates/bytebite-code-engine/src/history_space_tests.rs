@@ -194,6 +194,13 @@ fn an_older_store_is_rewritten_once_with_its_history_intact() {
 }
 
 #[test]
+fn rest_after_waits_three_times_a_slow_step() {
+    let started = Instant::now() - Duration::from_millis(100);
+    let rest = rest_after(started);
+    assert!(rest >= Duration::from_millis(300), "{rest:?}");
+}
+
+#[test]
 fn a_rewrite_waits_for_a_reader_without_losing_history() {
     let directory = tempfile::tempdir().unwrap();
     let path = untracked(directory.path(), false);

@@ -19,7 +19,12 @@ fn oversized_recent_history_does_not_hide_an_older_conversation() {
         .unwrap();
     let reader = HistoryReader {
         layout: TranscriptLayout::Codex,
-        workspace: |_| Ok(Some("project".into())),
+        header: |_, _| {
+            Ok(bytebite_code_provider::external_history::HistoryHeader {
+                workspace: Some("project".into()),
+                conversation_id: None,
+            })
+        },
         decode: |source| {
             let mut title = String::new();
             source.input.read_to_string(&mut title).unwrap();

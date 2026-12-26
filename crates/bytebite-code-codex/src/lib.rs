@@ -609,7 +609,7 @@ impl Provider for CodexProvider {
         use bytebite_code_provider::external_history::{HistoryReader, TranscriptLayout};
         Some(HistoryReader {
             layout: TranscriptLayout::Codex,
-            workspace: external_history::workspace,
+            header: external_history::header,
             decode: external_history::read,
         })
     }

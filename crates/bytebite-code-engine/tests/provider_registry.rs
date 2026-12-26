@@ -1595,7 +1595,12 @@ async fn renamed_profile_resumes_an_import_after_restart_with_one_transcript_rea
     fn reader() -> HistoryReader {
         HistoryReader {
             layout: TranscriptLayout::Codex,
-            workspace: |line| Ok(Some(String::from_utf8_lossy(line).into_owned())),
+            header: |line, _| {
+                Ok(bytebite_code_provider::external_history::HistoryHeader {
+                    workspace: Some(String::from_utf8_lossy(line).into_owned()),
+                    conversation_id: None,
+                })
+            },
             decode: |source| {
                 READS.fetch_add(1, Ordering::SeqCst);
                 let mut workspace = String::new();

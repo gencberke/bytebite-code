@@ -100,9 +100,9 @@ impl Engine {
         receipt: &mut CommandReceipt,
         changes: &mut Vec<EntityUpdate>,
         session_id: String,
-        text: String,
-        attachments: Option<&attachments::LoadAttachments>,
-        skills: Vec<bytebite_code_contracts::SkillSelection>,
+        mut text: String,
+        mut attachments: Option<&attachments::LoadAttachments>,
+        mut skills: Vec<bytebite_code_contracts::SkillSelection>,
         kind: FollowUp<'_>,
     ) -> Option<Effect> {
         if let Some(error) = &state.runtime_recovery_error {
@@ -294,10 +294,14 @@ impl Engine {
                 .as_ref()
                 .and_then(|modes| catalog.as_ref().and_then(|catalog| catalog.label(modes)))
                 .unwrap_or_else(fallback);
+            // Only the waiting message owns these inputs. In particular
+            // never copy attachment bodies into the provider's /compact.
             super::compaction::waiting_message(
-                text.clone(),
-                attachments.and_then(attachments::LoadAttachments::summaries),
-                skills.clone(),
+                std::mem::take(&mut text),
+                attachments
+                    .take()
+                    .and_then(attachments::LoadAttachments::summaries),
+                std::mem::take(&mut skills),
                 selection.clone(),
                 modes,
                 label,

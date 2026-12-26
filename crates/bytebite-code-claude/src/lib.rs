@@ -603,7 +603,7 @@ impl Provider for ClaudeProvider {
         use bytebite_code_provider::external_history::{HistoryReader, TranscriptLayout};
         Some(HistoryReader {
             layout: TranscriptLayout::Claude,
-            workspace: external_history::workspace,
+            header: external_history::header,
             decode: external_history::read,
         })
     }

@@ -17,6 +17,8 @@ use bytebite_code_contracts::{
 pub(super) const PROMPT: &str = "Continue where you left off.";
 /// Why waiting messages hold after a limited Turn.
 pub(super) const HOLD_REASON: &str = "Usage limit reached";
+/// Why a limit continuation is refused while background work pins a runtime it cannot reuse.
+pub(super) const BACKGROUND_WAIT: &str = "Wait for background work or stop it before resuming.";
 /// A wake that found the wall clock before its reset, after a backward step.
 const NOT_DUE: &str = "Automatic resume is not due yet.";
 /// A reset further past than this is never newly armed.

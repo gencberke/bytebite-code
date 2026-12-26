@@ -128,6 +128,15 @@ async fn preview_binds_project_and_profile_without_starting_or_saving_a_session(
     write(&copy, &next);
     assert!(reopened.refresh_external_session(&local).is_err());
     fs::remove_file(copy).unwrap();
+    // Other conversations in this project must not consume the full read
+    // budget of an explicit refresh. Claude identifies them by file stem.
+    for i in 1..=105 {
+        let other = format!("00000000-0000-4000-8000-{i:012}");
+        write(
+            &claude.join(format!("projects/work/{other}.jsonl")),
+            &next.replace(claude_id, &other),
+        );
+    }
     assert_eq!(reopened.refresh_external_session(&local).unwrap(), 2);
     let detail = reopened.detail(&local).unwrap().session;
     assert_eq!(detail.title, "Preserved title");
@@ -325,7 +334,23 @@ async fn import_persists_only_reviewed_messages_and_resumes_the_original_once() 
     assert!(engine.refresh_external_session(&id).is_err());
     assert_eq!(engine.detail(&id).unwrap().session.items, session.items);
     write(&source, &extension);
+    // Codex IDs come from metadata. Do not guess from a file name or
+    // read 100 unrelated bodies first, even if they share this workspace.
+    for i in 1..=105 {
+        let other = format!("00000000-0000-4000-8000-{i:012}");
+        write(
+            &source.with_file_name(format!("rollout-other-{i}.jsonl")),
+            &data.replace(native, &other),
+        );
+    }
+    let duplicate = source.with_file_name("rollout-unexpected-name.jsonl");
+    write(&duplicate, &extension);
+    assert!(engine.refresh_external_session(&id).is_err());
+    fs::remove_file(duplicate).unwrap();
     assert_eq!(engine.refresh_external_session(&id).unwrap(), 2);
+    for i in 1..=105 {
+        fs::remove_file(source.with_file_name(format!("rollout-other-{i}.jsonl"))).unwrap();
+    }
     assert_eq!(engine.refresh_external_session(&id).unwrap(), 0);
     assert!(!control.join("peer.jsonl").exists());
     engine.shutdown().await;

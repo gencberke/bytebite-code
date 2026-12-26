@@ -4,11 +4,14 @@
 //! enough ago, moved back in live state instead of waiting.
 use super::*;
 use async_trait::async_trait;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bytebite_code_contracts::{
-    Compaction, CompactionState, CompactionTrigger, IDLE_COMPACTION_SETTING_KEY, TurnContextUsage,
+    AttachedMessageTarget, Compaction, CompactionState, CompactionTrigger,
+    IDLE_COMPACTION_SETTING_KEY, ProviderCommandKind, ProviderCommandSource, SkillSelection,
+    TurnContextUsage,
 };
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use tokio::{
     sync::Notify,
     time::{Duration, sleep, timeout},
@@ -39,9 +42,13 @@ struct Script {
     context: AtomicU32,
     /// The prompt cache lifetime each ordinary Turn reports; zero reports none.
     cache_minutes: AtomicU32,
+    /// Whether the folder's command list offers the scripted review Skill.
+    skill_catalog: AtomicBool,
     steps: Mutex<VecDeque<Step>>,
     release: Notify,
     texts: Mutex<Vec<String>>,
+    /// Each request's text, attachment count and Skill count.
+    requests: Mutex<Vec<(String, usize, usize)>>,
 }
 
 #[derive(Clone, Default)]
@@ -50,6 +57,9 @@ struct Peer(Arc<Script>);
 impl Peer {
     fn texts(&self) -> Vec<String> {
         self.0.texts.lock().unwrap().clone()
+    }
+    fn requests(&self) -> Vec<(String, usize, usize)> {
+        self.0.requests.lock().unwrap().clone()
     }
     fn next(&self, step: Step) {
         self.0.steps.lock().unwrap().push_back(step);
@@ -61,8 +71,51 @@ impl Provider for Peer {
     fn for_turn(&self) -> Arc<dyn Provider> {
         Arc::new(self.clone())
     }
+    fn descriptor(&self) -> bytebite_code_provider::ProviderDescriptor {
+        bytebite_code_provider::ProviderDescriptor {
+            name: "Provider".into(),
+            requires_setup: false,
+            runtime_mode: "Provider-defined".into(),
+            capabilities: bytebite_code_contracts::ProviderCapabilities {
+                attachments: true,
+                ..Default::default()
+            },
+        }
+    }
     fn lists_commands(&self) -> bool {
         true
+    }
+    async fn read_command_catalog(
+        &self,
+        _: std::path::PathBuf,
+        _: Option<Arc<dyn bytebite_code_provider::RuntimeRegistry>>,
+        _: bytebite_code_provider::catalog_cancel::CatalogCancel,
+    ) -> Result<Vec<bytebite_code_contracts::ProviderCommand>, String> {
+        if !self.0.skill_catalog.load(Ordering::SeqCst) {
+            return Err("Provider does not list commands".into());
+        }
+        Ok(vec![
+            bytebite_code_contracts::ProviderCommand {
+                kind: ProviderCommandKind::Command,
+                name: "compact".into(),
+                description: Some("Compact the conversation".into()),
+                argument_hint: None,
+                source: ProviderCommandSource::BuiltIn,
+                plugin: None,
+                skill_path: None,
+                user_invocation_only: false,
+            },
+            bytebite_code_contracts::ProviderCommand {
+                kind: ProviderCommandKind::Skill,
+                name: "review".into(),
+                description: None,
+                argument_hint: None,
+                source: ProviderCommandSource::Project,
+                plugin: None,
+                skill_path: Some("/skills/review/SKILL.md".into()),
+                user_invocation_only: false,
+            },
+        ])
     }
     fn is_compaction(&self, text: &str, only_text: bool) -> bool {
         only_text && text.trim().starts_with("/compact")
@@ -78,6 +131,11 @@ impl Provider for Peer {
                 launch,
                 move |request, mut controls, events| async move {
                     script.texts.lock().unwrap().push(request.text.clone());
+                    script.requests.lock().unwrap().push((
+                        request.text.clone(),
+                        request.attachments.len(),
+                        request.skills.len(),
+                    ));
                     if request.conversation_reference.is_none() {
                         let _ = events.send(ProviderEvent::ConversationConfirmed {
                             reference: "conversation".into(),
@@ -548,6 +606,98 @@ async fn a_stale_session_over_the_floor_compacts_before_the_message() {
     assert_eq!(
         f.peer.texts(),
         ["Remember the word ALPHA.", "/compact", "Where were we?"]
+    );
+}
+
+// CP3: an automatic compaction carries none of the waiting message's
+// attachments or Skills; that message keeps them for its own Turn.
+#[tokio::test]
+async fn a_stale_session_compaction_carries_no_attachments_or_skills() {
+    let f = Fixture::new(CONTEXT).await;
+    f.peer.0.skill_catalog.store(true, Ordering::SeqCst);
+    let summary = f.summary();
+    f.engine
+        .0
+        .state
+        .lock()
+        .unwrap()
+        .provider_checks
+        .get_mut(&summary.provider_instance)
+        .unwrap()
+        .availability = Some(bytebite_code_contracts::ProviderAvailability {
+        executable: "peer".into(),
+        version: "1.0.0".into(),
+        compatibility: Default::default(),
+        title_unavailable_reason: None,
+        models: vec![],
+    });
+    f.engine
+        .read_command_catalog(
+            summary.provider_instance.clone(),
+            summary.workspace.clone(),
+            true,
+        )
+        .unwrap();
+    wait_for(|| {
+        f.engine
+            .0
+            .state
+            .lock()
+            .unwrap()
+            .command_catalogs
+            .get(&summary.provider_instance, &summary.workspace)
+            .is_some_and(|catalog| {
+                matches!(
+                    catalog.state,
+                    bytebite_code_contracts::CommandCatalogState::Ready
+                )
+            })
+    })
+    .await;
+    let attachment = f
+        .engine
+        .prepare_message_attachment_bytes(
+            Some(f.session.as_str()),
+            "notes.txt",
+            &STANDARD.encode(b"notes for the waiting message"),
+        )
+        .unwrap();
+    f.idle_for(STALE);
+    let receipt = f.engine.dispatch(Command::SubmitAttachedMessage {
+        command_id: "return with input".into(),
+        target: AttachedMessageTarget::Session {
+            session_id: f.session.clone(),
+        },
+        text: "Where were we?".into(),
+        attachment_ids: vec![attachment.id.clone()],
+        skills: Some(vec![SkillSelection {
+            provider_instance: summary.provider_instance.clone(),
+            workspace: summary.workspace.clone(),
+            name: "review".into(),
+            path: Some("/skills/review/SKILL.md".into()),
+            source: ProviderCommandSource::Project,
+            user_invocation_only: false,
+        }]),
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+    let user_turn = f.turn_settled(2).await;
+    assert_eq!(user_turn.compaction, None);
+    let detail = f.engine.detail(&f.session).unwrap();
+    assert_eq!(
+        detail.session.turns[1].compaction,
+        Some(CompactionTrigger::OnReturn)
+    );
+    let requests = f.peer.requests();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(
+        requests[1],
+        ("/compact".to_string(), 0, 0),
+        "the automatic compaction carries no user attachment or Skill"
+    );
+    assert_eq!(
+        requests[2],
+        ("Where were we?".to_string(), 1, 1),
+        "the queued message keeps its attachment and Skill once"
     );
 }
 

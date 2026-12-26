@@ -4,8 +4,8 @@
 //! clock, as the engine's wake does.
 use async_trait::async_trait;
 use bytebite_code_contracts::{
-    Command, CommandReceipt, ProviderCapabilities, SessionLimit, Setting, SubagentState, Turn,
-    TurnLimit, TurnStatus,
+    BackgroundTaskState, Command, CommandReceipt, ProviderCapabilities, SessionLimit, Setting,
+    SubagentState, Turn, TurnLimit, TurnStatus,
 };
 use bytebite_code_engine::{Engine, ProviderRegistry};
 use bytebite_code_provider::{
@@ -47,6 +47,10 @@ struct Controls {
     hold_prepare: AtomicBool,
     checking: Notify,
     proceed: Notify,
+    /// Opt-in runtime reuse identity; `reuse_second` changes it to force a new runtime.
+    reuse_key: AtomicBool,
+    reuse_second: AtomicBool,
+    closed: AtomicBool,
 }
 
 #[derive(Clone, Default)]
@@ -146,6 +150,32 @@ impl ProviderRuntime for Runtime {
                 events.send(ProviderEvent::Subagent { event }).unwrap();
             }
         }
+        if let Some(offset) = request.text.strip_prefix("limit-bg:") {
+            use bytebite_code_provider::background_task::{BackgroundEvent, DescribedTask};
+            let resets_at_ms =
+                (offset != "none").then(|| now_ms() + offset.parse::<f64>().unwrap());
+            events
+                .send(ProviderEvent::BackgroundTask {
+                    event: BackgroundEvent::Observed(DescribedTask {
+                        id: "job".into(),
+                        item_reference: None,
+                        kind: bytebite_code_contracts::BackgroundTaskKind::Command,
+                        label: "job".into(),
+                        output_while_running: false,
+                    }),
+                })
+                .unwrap();
+            return Ok(Some(TurnEnd {
+                cessation_confirmed: true,
+                outcome: Outcome::Failed {
+                    message: "You've hit your usage limit.".into(),
+                    detail: None,
+                    limit: Some(TurnLimit { resets_at_ms }),
+                },
+                usage: None,
+                retain_runtime: true,
+            }));
+        }
         let (wait, outcome) = scripted(&request.text).unwrap_or_else(|| {
             let mut next = self.peer.0.next.lock().unwrap();
             (
@@ -169,6 +199,7 @@ impl ProviderRuntime for Runtime {
     }
 
     async fn close(self: Box<Self>) -> Result<(), String> {
+        self.peer.0.closed.store(true, Ordering::SeqCst);
         Ok(())
     }
 }
@@ -177,6 +208,22 @@ impl ProviderRuntime for Runtime {
 impl Provider for Peer {
     fn for_turn(&self) -> Arc<dyn Provider> {
         Arc::new(self.clone())
+    }
+
+    fn runtime_reuse_key(
+        &self,
+        _: &RuntimeLaunch,
+    ) -> Option<bytebite_code_provider::execution::RuntimeReuseKey> {
+        self.0.reuse_key.load(Ordering::SeqCst).then(|| {
+            bytebite_code_provider::execution::RuntimeReuseKey {
+                tool_restrictions: Some(if self.0.reuse_second.load(Ordering::SeqCst) {
+                    "second"
+                } else {
+                    "first"
+                }),
+                ..Default::default()
+            }
+        })
     }
 
     fn descriptor(&self) -> ProviderDescriptor {
@@ -839,4 +886,80 @@ async fn native_subagent_launch_rearms_a_limit_but_cleanup_and_replay_do_not() {
         assert_eq!(count("nativeChild", "observed"), 1);
         assert!(!raw.contains("native-child") && !raw.contains("Allowance still exhausted"));
     }
+}
+
+// A runtime pinned by live background work is never closed to make
+// room for a limit continuation whose runtime identity changed.
+#[tokio::test]
+async fn a_manual_resume_refuses_to_replace_a_runtime_pinned_by_background_work() {
+    let f = Fixture::new();
+    f.peer.0.reuse_key.store(true, Ordering::SeqCst);
+    let engine = f.open();
+    let (session, turn) = f.session(&engine, "limit-bg:none").await;
+    let tasks = engine.read_background_tasks(&session).unwrap().tasks;
+    assert_eq!(tasks.len(), 1);
+    assert!(matches!(&tasks[0].state, BackgroundTaskState::Running));
+
+    f.peer.0.reuse_second.store(true, Ordering::SeqCst);
+    let receipt = resume(&engine, "resume with pinned background", &session, &turn);
+    assert!(!receipt.accepted, "{receipt:?}");
+    assert_eq!(
+        receipt.error.as_deref(),
+        Some("Wait for background work or stop it before resuming.")
+    );
+    assert_eq!(f.peer.inputs().len(), 1, "no continuation prompt was sent");
+    assert_eq!(f.peer.prompts(), 0);
+    let tasks = engine.read_background_tasks(&session).unwrap().tasks;
+    assert!(
+        matches!(&tasks[0].state, BackgroundTaskState::Running),
+        "the pinned background task was not lost: {:?}",
+        tasks[0].state
+    );
+    let kept = limit(&engine, &session).unwrap();
+    assert_eq!(kept.turn_id, turn);
+    assert_eq!(kept.auto_resume_at_ms, None);
+    assert!(
+        !f.peer.0.closed.load(Ordering::SeqCst),
+        "the original runtime is still attached"
+    );
+    // Returning to the same launch can still use the original process.
+    f.peer.0.reuse_second.store(false, Ordering::SeqCst);
+    assert!(resume(&engine, "resume with same runtime", &session, &turn).accepted);
+    wait(|| f.peer.prompts() == 1).await;
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_automatic_resume_pinned_by_background_work_clears_its_arm_without_replacing_the_runtime()
+ {
+    let f = Fixture::new();
+    f.peer.0.reuse_key.store(true, Ordering::SeqCst);
+    let engine = f.open();
+    set_auto_resume(&engine, true);
+    let (session, turn) = f.session(&engine, "limit-bg:1000").await;
+    wait(|| limit(&engine, &session).is_some_and(|limit| limit.auto_resume_at_ms.is_some())).await;
+    f.peer.0.reuse_second.store(true, Ordering::SeqCst);
+    wait(|| limit(&engine, &session).is_some_and(|limit| limit.obstacle.is_some())).await;
+    let refused = limit(&engine, &session).unwrap();
+    assert_eq!(refused.turn_id, turn);
+    assert_eq!(refused.auto_resume_at_ms, None);
+    assert_eq!(
+        refused.obstacle.as_deref(),
+        Some("Wait for background work or stop it before resuming.")
+    );
+    settle_window().await;
+    assert_eq!(f.peer.inputs().len(), 1, "no continuation prompt was sent");
+    assert_eq!(f.peer.prompts(), 0);
+    assert_eq!(latest(&engine, &session).status, TurnStatus::Failed);
+    let tasks = engine.read_background_tasks(&session).unwrap().tasks;
+    assert!(
+        matches!(&tasks[0].state, BackgroundTaskState::Running),
+        "the pinned background task was not lost: {:?}",
+        tasks[0].state
+    );
+    assert!(
+        !f.peer.0.closed.load(Ordering::SeqCst),
+        "the original runtime is still attached"
+    );
+    engine.shutdown().await;
 }

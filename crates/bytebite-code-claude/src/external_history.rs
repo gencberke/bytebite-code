@@ -1,7 +1,7 @@
 use bytebite_code_provider::{
     external_history::{
-        Author, ExternalHistory, History, HistoryError, HistoryMessage, MessageText, Transcript,
-        read_records,
+        Author, ExternalHistory, History, HistoryError, HistoryHeader, HistoryMessage, MessageText,
+        Transcript, read_records,
     },
     usage_history::parse_timestamp_ms,
 };
@@ -32,7 +32,7 @@ struct Message {
     content: MessageText,
 }
 
-pub(super) fn workspace(line: &[u8]) -> Result<Option<String>, HistoryError> {
+pub(super) fn header(line: &[u8], file_stem: &str) -> Result<HistoryHeader, HistoryError> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Location {
@@ -46,9 +46,14 @@ pub(super) fn workspace(line: &[u8]) -> Result<Option<String>, HistoryError> {
         || location.is_meta == Some(true)
         || location.is_compact_summary == Some(true)
     {
-        return Ok(None);
+        return Ok(HistoryHeader::default());
     }
-    Ok(location.cwd)
+    // The full reader requires a canonical UUID stem and checks every
+    // record against it. Use the same case normalization for exclusion.
+    Ok(HistoryHeader {
+        workspace: location.cwd,
+        conversation_id: Some(file_stem.to_ascii_lowercase()),
+    })
 }
 
 pub(super) fn read(source: Transcript<'_>) -> Result<ExternalHistory, HistoryError> {

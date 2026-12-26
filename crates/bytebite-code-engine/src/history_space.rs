@@ -22,7 +22,6 @@ const STEP_PAGES: u32 = 16;
 /// The worker rests at least this long, and three times as long as its step took,
 /// so it uses at most a quarter of the engine lock on any disk.
 const MIN_REST: Duration = Duration::from_millis(5);
-const MAX_REST: Duration = Duration::from_millis(250);
 /// A diagnostic reader keeps the write-ahead log from being reused. Past this
 /// size returning space would cost more disk than it gives back. SQLite reuses the
 /// log but never shortens it by itself, and Quit does not close the store.
@@ -184,7 +183,7 @@ fn return_next(inner: &Weak<Inner>) -> Option<Duration> {
 }
 
 pub(super) fn rest_after(started: Instant) -> Duration {
-    (started.elapsed() * 3).clamp(MIN_REST, MAX_REST)
+    (started.elapsed() * 3).max(MIN_REST)
 }
 
 #[cfg(test)]
