@@ -123,6 +123,7 @@ export type SlashMenuView = {
   items: SlashItemView[]
   /** One muted line under the rows: why there are none yet, or that more are loading. */
   status?: string
+  onManage?: (query: string, noMatch: boolean) => void
   /** Offered as a row under `status` when reading the list again may help. */
   onRetry?: () => void
   /** The menu opened: the screen may refresh a stale list, once per opening, never per key. */

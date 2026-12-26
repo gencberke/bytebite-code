@@ -193,6 +193,10 @@ export function createRealSessionSource(): RealSessionSource {
     backgroundTasks,
     diagnostics,
     usageHistory,
+    extensions: {
+      read: () => invoke('extension_inventory'),
+      change: (change) => invoke('change_extension', { change })
+    },
     dashboard: {
       usage: () => readUsageHistory({ period: 'past7Days' }),
       request: (query) => invoke('dashboard_request', { query }),

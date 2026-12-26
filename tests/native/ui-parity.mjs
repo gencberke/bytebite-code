@@ -115,6 +115,7 @@ import {
   UsageProvidersApp,
   usageProvidersComparison
 } from './usage-limits.mjs'
+import { prepareExtensions, extensions } from './extensions.mjs'
 import { prepareImport, externalSessions } from './external-sessions.mjs'
 import { seedUsageHome, usagePage } from './usage-page.mjs'
 import { draftCoveredMotion } from './draft-covered-motion.mjs'
@@ -1530,6 +1531,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       await captureFixtures(app, 'covered-replacement')
       assert.deepEqual(app.result.missingPairs ?? [], [])
     })
+  if (only === 'extensions')
+    await scenario('extensions', 'ordinary', (app) => extensions(app, { shot, openMenu, viewport }), prepareExtensions)
   if (only === 'external-sessions')
     await scenario('external-sessions', 'ordinary', (app) => externalSessions(app, { shot }), prepareImport)
   if (only === 'usage-page') await scenario('usage-page', 'ordinary', (app) => usagePage(app, { shot }), seedUsageHome)

@@ -26,6 +26,7 @@ mod delivery_push;
 mod directory_identity;
 mod draft;
 mod editor;
+mod extensions;
 pub mod external_sessions;
 mod folder_reads;
 mod history_canonical;

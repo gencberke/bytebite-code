@@ -6,6 +6,7 @@ pub mod catalog_reports;
 pub mod command_title;
 pub mod compatibility;
 pub mod diagnostics;
+pub mod extensions;
 pub mod external_history;
 pub mod maintenance;
 pub mod protocol;
@@ -211,6 +212,14 @@ pub struct ProviderVersion {
 
 #[async_trait]
 pub trait Provider: Send + Sync + 'static {
+    /// Local metadata only. Opening Extensions must never launch the provider.
+    fn extension_sources(&self) -> &'static [extensions::ExtensionSource] {
+        &[]
+    }
+    /// Only a workspace-independent configuration directory is a profile target.
+    fn extension_home(&self) -> Option<PathBuf> {
+        None
+    }
     /// The native configuration directory used for a conversation in this workspace.
     fn configuration_directory(&self, _workspace: &std::path::Path) -> Option<PathBuf> {
         None

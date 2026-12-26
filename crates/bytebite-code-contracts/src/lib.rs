@@ -11,6 +11,7 @@ mod appearance;
 mod branches;
 mod compaction;
 mod editor;
+mod extensions;
 mod external_sessions;
 mod history;
 mod keep_awake;
@@ -31,6 +32,7 @@ pub use appearance::*;
 pub use branches::*;
 pub use compaction::*;
 pub use editor::*;
+pub use extensions::*;
 pub use external_sessions::*;
 pub use history::*;
 pub use keep_awake::*;
@@ -2185,6 +2187,14 @@ pub fn typescript() -> String {
         ResourceUsageRow::decl(&config),
         ResourceCoverage::decl(&config),
         ResourceUsageSample::decl(&config),
+        ExtensionKind::decl(&config),
+        SkillFile::decl(&config),
+        LocalExtension::decl(&config),
+        ExtensionFile::decl(&config),
+        PluginComparison::decl(&config),
+        ExtensionInventory::decl(&config),
+        ExtensionEdit::decl(&config),
+        ExtensionChange::decl(&config),
         ProviderCommandKind::decl(&config),
         ProviderCommandSource::decl(&config),
         ProviderCommand::decl(&config),

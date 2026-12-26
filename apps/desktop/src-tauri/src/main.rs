@@ -515,6 +515,29 @@ async fn read_settings(engine: State<'_, Engine>) -> Result<SettingsSnapshot, St
 }
 
 #[tauri::command]
+async fn extension_inventory(
+    engine: State<'_, Engine>,
+) -> Result<bytebite_code_contracts::ExtensionInventory, String> {
+    let engine = engine.inner().clone();
+    background_worker::run("Extension inventory failed", move || {
+        engine.extension_inventory()
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn change_extension(
+    engine: State<'_, Engine>,
+    change: bytebite_code_contracts::ExtensionChange,
+) -> Result<(), String> {
+    let engine = engine.inner().clone();
+    background_worker::run("Extension update failed", move || {
+        engine.change_extension(change)
+    })
+    .await?
+}
+
+#[tauri::command]
 async fn preview_external_sessions(
     engine: State<'_, Engine>,
     project_id: String,
@@ -857,6 +880,8 @@ fn main() {
             read_item_changes,
             read_history_text,
             read_settings,
+            extension_inventory,
+            change_extension,
             preview_external_sessions,
             import_external_session,
             refresh_external_session,

@@ -41,7 +41,7 @@ type AppShellProps = {
    * A page over the main frame and the side panel, such as Settings, with the tabs on its own top
    * row. Both stay laid out behind it, so a Session keeps its place, its draft and its panel.
    */
-  cover?: { tabs: ReactNode; page: ReactNode }
+  cover?: { tabs?: ReactNode; page: ReactNode }
   /** An optional full-height panel on the right, such as the changes. */
   rightPanel?: ReactNode
   /** The sidebar's foot. Moves inside the main frame when the sidebar is hidden. */
@@ -286,17 +286,23 @@ export function AppShell({
           style={{ left: sidebarWidth }}
           className="surface-frame absolute inset-y-0 right-0 flex flex-col text-foreground"
         >
-          <div
-            data-slot="frame-bar"
-            data-tauri-drag-region
-            style={sidebarCollapsed ? { paddingLeft: controlsWidth } : undefined}
-            className="flex h-bar shrink-0 select-none items-center gap-1 px-2"
-          >
-            {cover.tabs}
-            <WindowControlsRoom />
-          </div>
+          {(cover.tabs || sidebarCollapsed) && (
+            <div
+              data-slot="frame-bar"
+              data-tauri-drag-region
+              style={sidebarCollapsed ? { paddingLeft: controlsWidth } : undefined}
+              className="flex h-bar shrink-0 select-none items-center gap-1 px-2"
+            >
+              {cover.tabs || <div data-tauri-drag-region className="flex-1 self-stretch" />}
+              <WindowControlsRoom />
+            </div>
+          )}
           <div className="@container/panel relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
-            <main className="flex min-h-0 min-w-0 flex-1 flex-col">{cover.page}</main>
+            <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <WindowControlsArea covered={windowControls && !cover.tabs && !sidebarCollapsed}>
+                {cover.page}
+              </WindowControlsArea>
+            </main>
             {sidebarCollapsed && !peek.open ? statusBar : null}
           </div>
         </div>

@@ -3,6 +3,7 @@
 export const sidebarLabels = {
   newSession: 'New session',
   dashboard: 'Dashboard',
+  extensions: 'Extensions',
   pinned: 'Pinned',
   projects: 'Projects',
   addProject: 'Add project',

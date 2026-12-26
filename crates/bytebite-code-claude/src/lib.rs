@@ -3,6 +3,7 @@ mod background_task;
 mod command_catalog;
 mod compaction;
 mod compatibility;
+mod extensions;
 mod external_history;
 mod hosted_tool;
 mod mcp_approval;
@@ -320,6 +321,19 @@ fn models(init: &Value) -> Result<Vec<ModelInfo>, String> {
 }
 #[async_trait]
 impl Provider for ClaudeProvider {
+    fn extension_home(&self) -> Option<PathBuf> {
+        if self.home.is_none()
+            && std::env::var_os("CLAUDE_CONFIG_DIR")
+                .is_some_and(|dir| !dir.is_empty() && !std::path::Path::new(&dir).is_absolute())
+        {
+            return None;
+        }
+        self.configuration_directory(std::path::Path::new(""))
+    }
+    fn extension_sources(&self) -> &'static [bytebite_code_provider::extensions::ExtensionSource] {
+        extensions::SOURCES
+    }
+
     /// Inside the 300 s tool timeout the launch sets (`MCP_TOOL_TIMEOUT`).
     fn agent_call_seconds(&self) -> u32 {
         240

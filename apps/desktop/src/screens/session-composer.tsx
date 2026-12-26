@@ -161,7 +161,17 @@ export function ComposerPane({
             // Read when the menu opens, never per key: showing a Session or New session starts no
             // provider process, and the engine reads only a missing or old list.
             onOpen: () => readCatalog(false),
-            onRetry: () => readCatalog(true)
+            onRetry: () => readCatalog(true),
+            onManage:
+              controller.source.extensions && controller.paneNavigation?.manageExtensions
+                ? (query, noMatch) =>
+                    controller.paneNavigation?.manageExtensions?.(
+                      instanceId,
+                      workspace,
+                      query,
+                      noMatch && commandCatalog?.state.kind === 'ready' && !commandCatalog.refreshing
+                    )
+                : undefined
           },
           { instanceId, workspace },
           providerSource.unavailableReason(instanceId)

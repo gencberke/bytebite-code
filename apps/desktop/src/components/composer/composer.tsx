@@ -262,10 +262,10 @@ export function Composer({
   const optionCount = items.length + (retry ? 1 : 0)
   const optionIds = items.map((item) => item.id)
   if (retry) optionIds.push(retryOption)
-  // The first row is highlighted unless Retry is the only one: then Enter sends the draft and the
-  // arrow keys reach Retry.
+  // A disappearing choice must not turn Enter into another action or a send.
+  // File mentions keep their own keyboard policy.
   const found = optionIds.indexOf(activeId ?? '')
-  const active = found >= 0 ? found : items.length > 0 ? 0 : -1
+  const active = found >= 0 ? found : items.length > 0 && (fileOpen || activeId === undefined) ? 0 : -1
   const highlight = (index: number) => setActiveId(optionIds[index])
   const menuStatus = fileOpen
     ? mentions.status
@@ -387,6 +387,10 @@ export function Composer({
           event.preventDefault()
           if (item) chooseItem(item)
           else onRetry?.()
+          return
+        }
+        if (!fileOpen && event.key === 'Enter') {
+          event.preventDefault()
           return
         }
       }
@@ -664,6 +668,12 @@ export function Composer({
             onActiveIndexChange={highlight}
             onChoose={chooseItem}
             onRetry={onRetry}
+            onManage={
+              !fileOpen && slashMenu?.onManage
+                ? () => slashMenu.onManage?.(tokenQuery ?? '', slashItems.length === 0)
+                : undefined
+            }
+            onReturn={() => textarea.current?.focus()}
           />
         ) : null}
         {draftColumn}

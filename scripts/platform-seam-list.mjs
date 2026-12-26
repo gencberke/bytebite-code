@@ -65,7 +65,9 @@ export const SEAMS = [
       'crates/bytebite-code-checkpoint/src/workspace_tree.rs',
       'crates/bytebite-code-checkpoint/src/workspace_tree/unix.rs',
       'crates/bytebite-code-checkpoint/src/worktrees.rs',
-      'crates/bytebite-code-checkpoint/src/worktrees/windows.rs'
+      'crates/bytebite-code-checkpoint/src/worktrees/windows.rs',
+      'crates/bytebite-code-engine/src/extensions.rs',
+      'crates/bytebite-code-engine/src/extensions/edit.rs'
     ]
   },
   {
@@ -171,6 +173,10 @@ export const TESTS_OF_ONE_PLATFORM = [
       'crates/bytebite-code-runtime/tests/windows_provider_installation.rs',
       'crates/bytebite-code-runtime/tests/windows_sign_in.rs'
     ]
+  },
+  {
+    reason: 'exercise directory-relative conditional configuration writes and symlink refusal on macOS and Linux',
+    files: ['crates/bytebite-code-codex/tests/extensions.rs']
   },
   {
     reason: 'check redirected attachment storage with Unix symlinks or Windows junctions',

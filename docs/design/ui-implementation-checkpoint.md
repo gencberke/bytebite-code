@@ -229,8 +229,10 @@ The owner selected the standalone page on 2026-12-26
 `ce1ab270`, `components/extensions/extensions` at 1320 × 864, dark and light,
 `discover`, `installed`, `configuration`, `install`, `updates` and `reviewUpdate`.
 Use `narrow` at 556 × 864. The owner's [filter and grouping changes](surfaces.md#extensions)
-supersede the mixed lists and old filter placement. Check combined, filtered
-and narrow Installed separately. The example capabilities and slash menu
+supersede the mixed lists and old filter placement. Use `bab85b76` for those
+changes. Check combined, filtered and narrow Installed separately. The native
+`extensions` case captures the [connected scope](../specs/extensions.md#connected-scope)
+in WebKit, including the return from a slash miss. The example capabilities and slash menu
 are not evidence of native support. App parity and owner acceptance of
 the implementation remain open.
 
