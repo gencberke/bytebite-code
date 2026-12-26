@@ -378,7 +378,7 @@ working Turn says so only in its line above the work. D-55 also keeps Stop in th
 ([GEN-140](https://linear.app/gencberke/issue/GEN-140)).
 
 On New session, “Welcome back”, or how many Sessions need the user as a link to the next one (pending review), and the headline question sit over the scene
-chosen in Appearance, the ocean by default (D-68, D-98); where it cannot be drawn, the still Turn hammerhead, a soft glow
+chosen in Settings → Scene, the ocean by default (D-68, D-98); where it cannot be drawn, the still Turn hammerhead, a soft glow
 and a dot texture stand in. Sending the first message starts the Session. The
 composer holds Attach and a round Send control. Stop takes Send's place during work.
 When the working Turn cannot take the draft (for example the model catalog is
@@ -486,7 +486,7 @@ revisions in the [checkpoint](ui-implementation-checkpoint.md).
 
 ## Planned surfaces and choices
 
-General's final **Editor** group uses the accepted `settings/file-link-settings`
+General's **Workspace** group holds the rows of the accepted `settings/file-link-settings`
 drawing. Conversation file links default to the side panel's read-only viewer,
 and can use the preferred editor directly. Verified workspace images in replies
 use `session-timeline/pending-turn:imageThumbnail` and `imageExpanded`. Unavailable
@@ -551,9 +551,10 @@ expand the implementation scope above.
   variants B and C are pending fixtures drawn by fixture support, not by the
   product menu (GEN-75).
 - Settings opens in a tab of its own, last in the strip, and fills the main frame
-  (owner, 2026-12-25, amending D-59): General, Appearance, Notifications, Dashboard,
-  Sessions, Transcript, Archive, Providers and Usage in a list at the left, the current
-  page under its name beside it. In a narrow frame a menu replaces the list. The
+  (owner, 2026-12-25, amending D-59). Its pages are listed at the left in named groups
+  ([D-100](../decisions.md#d-100-settings-uses-one-control-per-kind-and-a-page-per-area)):
+  App (General, Appearance, Scene, Notifications), Work (Sessions, Transcript, Dashboard,
+  Archive) and Agents (Providers, Usage), the current page under its name beside it. In a narrow frame a menu replaces the list. The
   sidebar stays in reach. The Session it covers stays mounted with its draft, place
   and side panel, and its shortcuts wait. Choosing a Session, New session or Back
   returns to the Sessions and keeps the tab; its close button, ⌘W or Escape closes
@@ -568,11 +569,17 @@ expand the implementation scope above.
   version and update states, with the composer refusing to send on a known broken
   version, warning on an unsupported one and holding new messages while the provider
   updates (owner approved 2026-11-20, GEN-137).
-  General contains Sidebar, Editor and Diagnostics. Sessions holds behavior,
-  permissions and titles. Transcript offers a Thinking menu and switches for
-  expanding tools and command output. Archive groups automatic archiving, deletion and
-  the archived list. The active page's section links follow the page list.
-  A single page and section picker replaces the sidebar in narrow windows.
+  Every row has its label and description at the left and its control at the right
+  edge: a choice is one menu button at one width (`ChoiceRow`), an on/off setting a
+  switch (`SwitchRow`), an action an outline button. A group keeps to one kind of
+  control where it can, and its first group goes unheaded when it is the page's own subject.
+  General holds Workspace (sidebar view, file links, editor), App updates and
+  Diagnostics. Appearance holds the theme, Text and Color; Scene holds the drawing and
+  the user's own scenes. Sessions holds New sessions, Conversation, Unattended work and
+  Session titles. Transcript offers three detail choices. Archive groups automatic
+  archiving, deletion and the archived list. Providers keeps the check for updates in a
+  group below the list. In a narrow window one menu, with the same groups, replaces the list.
+  These drawings (`settings/settings-directions`) await the owner's acceptance.
   Providers distinguishes missing tools from sign-in problems. A missing tool
   offers its official install guide and an individual recheck. Details include
   the check reason and a copyable install command when available.
@@ -587,8 +594,7 @@ expand the implementation scope above.
   `settings/application-settings:sidebarRows` carry those references.
   Accepted by the owner on 2026-12-05 (GEN-245): a page or group no longer repeats its own
   title. Appearance and Providers show no group heading under the page title
-  (Providers keeps its description and actions), Transparency shows its one row
-  without a heading of the same name, and Editor's row reads Preferred editor.
+  (Providers keeps its description and actions), and the editor's row reads Preferred editor.
   Default permissions names, under the select, the mode each provider starts in
   for the choice, from the provider's own catalog ("Codex: Read only · Claude:
   Manual"), and Full access adds a caution in the warning text color.

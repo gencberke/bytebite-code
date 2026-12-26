@@ -132,6 +132,6 @@ x and y are shares of the scene: 0, 0 is the top left and 1, 1 the bottom right.
 
 ${example()}
 
-Check that the file is valid JSON and inside every limit above. Then tell me to open Settings, Appearance in ByteBite Code and choose the scene under New session scene. If the app lists a problem with the file there, I will paste it here for you to fix.
+Check that the file is valid JSON and inside every limit above. Then tell me to open Settings, Scene in ByteBite Code and choose the scene under New session scene. If the app lists a problem with the file there, I will paste it here for you to fix.
 `
 }

@@ -88,7 +88,7 @@ test('UI SDK switch pattern checks the application settings control', async (t) 
       const root = createRoot(container)
       try {
         await React.act(async () => root.render(<Harness />))
-        const control = container.querySelector('section[aria-label="Sessions"] [role="switch"]')
+        const control = container.querySelector('section[aria-label="Unattended work"] [role="switch"]')
         assert.ok(control instanceof HTMLElement)
         assert.equal(control.getAttribute('aria-checked'), 'false')
         await React.act(async () => checkPattern(control, 'switch'))

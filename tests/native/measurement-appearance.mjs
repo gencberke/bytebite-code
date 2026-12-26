@@ -222,6 +222,7 @@ export async function applyMeasuredAppearance(app, defaults = {}) {
     if (wanted.mode) await choose('Theme', MODES[wanted.mode])
     if (wanted.motion) await choose('Motion', MOTIONS[wanted.motion])
     if (wanted.translucency) await choose('Transparency', LABELS[wanted.translucency])
+    if (wanted.scene) await browser.$('aside[aria-label="Settings pages"]').$('button=Scene').click()
     if (wanted.scene === 'none') await choose('New session scene', 'None')
     else if (wanted.scene) {
       await choose('New session scene', 'Orbit')

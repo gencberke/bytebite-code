@@ -1,9 +1,10 @@
-import { CheckLgIcon, ChevronDownMdIcon } from '@/components/ui/icons'
+import { CheckLgIcon } from '@/components/ui/icons'
 import { useId, useState, type ReactNode } from 'react'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import type { ProviderView } from '@/components/session-list/session-list-view'
 import { Button } from '@/components/ui/button'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
+import { SelectButton } from '@/components/ui/select-button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/class-names'
 import type { EffortView, FastModeView, ModelView, SessionOptionView } from './composer-view'
@@ -46,7 +47,8 @@ type ModelOptionsPickerProps = {
    * row, `start` where it leads the card composer's foot row, as the work mode's menu does.
    */
   align?: 'start' | 'end'
-  showChevron?: boolean
+  /** A settings row that holds the picker: its button looks and is named like the row's other choices. */
+  field?: { label: string; descriptionId: string }
 }
 
 /**
@@ -70,7 +72,7 @@ export function ModelOptionsPicker({
   onFastChange,
   onOptionChange,
   defaultOpen,
-  showChevron,
+  field,
   align = 'end'
 }: ModelOptionsPickerProps) {
   const [open, setOpen] = useState(defaultOpen !== undefined)
@@ -126,6 +128,31 @@ export function ModelOptionsPicker({
     }
   }
 
+  const trigger = {
+    'data-model-picker': '',
+    'aria-label': field
+      ? `${field.label}, ${[modelLabel, ...summary].join(' · ')}`
+      : `Model and options, ${providerName}`,
+    'aria-describedby': field ? field.descriptionId : summaryId,
+    title: [modelLabel, ...summary].join(' · ')
+  }
+  const face = (
+    <>
+      <ProviderMark provider={provider} />
+      <span
+        id={summaryId}
+        // The effort wraps out of the one line once it no longer fits beside the name. The provider
+        // mark stays when the row has no room for a readable name either.
+        className="flex max-h-single-line min-w-0 flex-wrap items-baseline overflow-hidden @max-[8rem]/controls:sr-only"
+      >
+        <span className="max-w-full min-w-0 shrink-0 truncate text-chat-foreground">{modelLabel}</span>
+        {summary.length > 0 ? (
+          <span className="shrink-0 whitespace-pre @max-[12rem]/controls:sr-only">{' · ' + summary.join(' · ')}</span>
+        ) : null}
+      </span>
+    </>
+  )
+
   return (
     <Popover
       open={open}
@@ -140,31 +167,15 @@ export function ModelOptionsPicker({
       }}
     >
       <PopoverTrigger asChild>
-        <Button
-          variant="ghost"
-          size="xs"
-          data-model-picker=""
-          className="max-w-80"
-          aria-label={`Model and options, ${providerName}`}
-          aria-describedby={summaryId}
-          title={[modelLabel, ...summary].join(' · ')}
-        >
-          <ProviderMark provider={provider} />
-          <span
-            id={summaryId}
-            // The effort wraps out of the one line once it no longer fits beside the name. The provider
-            // mark stays when the row has no room for a readable name either.
-            className="flex max-h-single-line min-w-0 flex-wrap items-baseline overflow-hidden @max-[8rem]/controls:sr-only"
-          >
-            <span className="max-w-full min-w-0 shrink-0 truncate text-chat-foreground">{modelLabel}</span>
-            {summary.length > 0 ? (
-              <span className="shrink-0 whitespace-pre @max-[12rem]/controls:sr-only">
-                {' · ' + summary.join(' · ')}
-              </span>
-            ) : null}
-          </span>
-          {showChevron && <ChevronDownMdIcon className="text-muted-foreground" />}
-        </Button>
+        {field ? (
+          <SelectButton {...trigger}>
+            <span className="flex min-w-0 items-center gap-1.5">{face}</span>
+          </SelectButton>
+        ) : (
+          <Button variant="ghost" size="xs" className="max-w-80" {...trigger}>
+            {face}
+          </Button>
+        )}
       </PopoverTrigger>
       <PopoverContent
         side="top"

@@ -36,7 +36,7 @@ const commands = appCommands({
     showFiles: nothing
   },
   settings: {
-    pages: ['general', 'appearance', 'session-view', 'sessions', 'archive', 'notifications', 'providers', 'usage'],
+    pages: ['general', 'appearance', 'scene', 'session-view', 'sessions', 'archive', 'notifications', 'providers', 'usage'],
     open: nothing
   },
   theme: { current: 'system', choose: nothing },

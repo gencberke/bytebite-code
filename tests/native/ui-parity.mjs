@@ -251,7 +251,7 @@ const regions = {
   providerUpdateAll: '[data-slot="provider-update-all"]',
   claudeUpdateRow: '[data-provider-instance="claude"], [data-provider-instance="claude-default"]',
   providerUpdatePopup: '[role="dialog"][aria-label="Provider updates"]',
-  checksSwitch: 'div:has(> button[aria-label="Check for provider updates"])',
+  checksSwitch: 'section[aria-label="Provider updates"]',
   attachmentOverlay: '[data-slot="attachment-drop-overlay"]',
   sessionDetails: '[role="dialog"][aria-label="Session details"]',
   attachmentPreview: '[role="dialog"]',
@@ -275,8 +275,8 @@ const regions = {
   restartFixture: '[data-fixture-root] [data-slot="toned-notice"]',
   editedLineOpen: '[data-slot="turn-changes-line"][data-state$="open"]',
   editedTooltip: '[data-slot="tooltip-content"]',
-  // Settings → Sessions, which holds "Compact idle sessions" (GEN-73).
-  sessionsGroup: 'section[aria-label="Sessions"]',
+  // Settings → Sessions → Conversation, which holds "Compact idle sessions" (GEN-73).
+  sessionsGroup: '[data-slot="settings-content"] section[aria-label="Conversation"]',
   // The status bar's open resource popover and Keep awake menu (GEN-44).
   statusPopover: '[data-slot="popover-content"][data-state="open"]',
   statusMenu: '[role="menu"][data-state="open"]'

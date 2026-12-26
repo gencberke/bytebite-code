@@ -1,8 +1,7 @@
 import { useEffect } from 'react'
 import { ExclamationMarkCircleIcon } from '@/components/ui/icons'
 import { PendingIcon } from '@/components/ui/pending-icon'
-import { Switch } from '@/components/ui/switch'
-import { SettingsGroup, SettingsRow } from './settings-rows'
+import { SettingsGroup, SettingsRow, SwitchRow } from './settings-rows'
 import type { NotificationSettingsValue, NotificationSettingsView } from './notification-settings-view'
 import { notificationLabels as labels } from './notification-settings-wording'
 
@@ -52,34 +51,31 @@ export function NotificationSettings({
   const categoriesOff = !value.enabled || block !== undefined
   return (
     <SettingsGroup title={labels.group} description={labels.groupDescription}>
-      <SettingsRow label={labels.master} description={masterDescription}>
-        <div className="flex shrink-0 items-center gap-2">
-          {asking ? <PendingIcon className="size-3.5 text-muted-foreground" /> : null}
-          <Switch
-            aria-label={labels.master}
-            aria-busy={asking || undefined}
-            checked={value.enabled}
-            disabled={asking}
-            onCheckedChange={(enabled) => onValueChange({ ...value, enabled })}
-          />
-        </div>
-      </SettingsRow>
-      <SettingsRow label={labels.workCompletes} description={labels.workCompletesDescription} disabled={categoriesOff}>
-        <Switch
-          aria-label={labels.workCompletes}
-          checked={value.workCompletes}
-          disabled={categoriesOff}
-          onCheckedChange={(workCompletes) => onValueChange({ ...value, workCompletes })}
-        />
-      </SettingsRow>
-      <SettingsRow label={labels.inputNeeded} description={labels.inputNeededDescription} disabled={categoriesOff}>
-        <Switch
-          aria-label={labels.inputNeeded}
-          checked={value.inputNeeded}
-          disabled={categoriesOff}
-          onCheckedChange={(inputNeeded) => onValueChange({ ...value, inputNeeded })}
-        />
-      </SettingsRow>
+      <SwitchRow
+        label={labels.master}
+        description={masterDescription}
+        checked={value.enabled}
+        disabled={asking}
+        dimmed={false}
+        busy={asking}
+        onChange={(enabled) => onValueChange({ ...value, enabled })}
+      >
+        {asking ? <PendingIcon className="size-3.5 text-muted-foreground" /> : null}
+      </SwitchRow>
+      <SwitchRow
+        label={labels.workCompletes}
+        description={labels.workCompletesDescription}
+        checked={value.workCompletes}
+        disabled={categoriesOff}
+        onChange={(workCompletes) => onValueChange({ ...value, workCompletes })}
+      />
+      <SwitchRow
+        label={labels.inputNeeded}
+        description={labels.inputNeededDescription}
+        checked={value.inputNeeded}
+        disabled={categoriesOff}
+        onChange={(inputNeeded) => onValueChange({ ...value, inputNeeded })}
+      />
     </SettingsGroup>
   )
 }

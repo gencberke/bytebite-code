@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import { ChoiceRow, SettingsGroup, SettingsNote, SettingsRow } from '@/components/settings/settings-rows'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { dashboardLayouts, type DashboardLayout } from '@/lib/dashboard-layout'
@@ -44,6 +45,7 @@ export function DashboardSettings({
   onChange: (value: number) => void
   error?: string
 }) {
+  const modelDescription = useId()
   return (
     <>
       <SettingsGroup title="Layout">
@@ -78,8 +80,9 @@ export function DashboardSettings({
         <SettingsRow
           label="Dashboard model"
           description="Used for recaps, chat and drafts. Changing the model clears saved recaps."
+          descriptionId={modelDescription}
         >
-          <DashboardModelPicker view={view} actions={actions} inSettings />
+          <DashboardModelPicker view={view} actions={actions} field={{ label: 'Dashboard model', descriptionId: modelDescription }} />
         </SettingsRow>
         <ChoiceRow
           label="Automatic recap"
@@ -101,7 +104,11 @@ export function DashboardSettings({
         {minutes > 0 && !view.model && (
           <SettingsNote>Automatic recap is paused until a Dashboard model is available and selected.</SettingsNote>
         )}
-        {error && <SettingsNote>{error}</SettingsNote>}
+        {error && (
+          <SettingsNote>
+            <span role="alert">{error}</span>
+          </SettingsNote>
+        )}
       </SettingsGroup>
     </>
   )

@@ -21,7 +21,6 @@ import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
 import { PendingIcon } from '@/components/ui/pending-icon'
-import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/class-names'
 import {
   Dialog,
@@ -31,7 +30,7 @@ import {
   DialogDescription,
   DialogFooter
 } from '@/components/ui/dialog'
-import { SettingsGroup, SettingsNote, SettingsRow } from './settings-rows'
+import { SettingsGroup, SettingsNote, SettingsRow, SwitchRow } from './settings-rows'
 import { IconButton } from '@/components/ui/icon-button'
 import {
   DropdownMenu,
@@ -206,9 +205,9 @@ export function ProviderManagement({
               : 'ByteBite Code runs these command-line tools on this computer, with your own accounts. Ready means local checks passed. The provider confirms model access when you send a message.'
         }
         action={
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-2">
             <Button
-              variant="ghost"
+              variant="outline"
               size="sm"
               disabled={!checkable.length || checking || updating}
               onClick={() => checkable.forEach((instance) => onCheck(instance.id))}
@@ -232,6 +231,7 @@ export function ProviderManagement({
               description={updateImpact(available.map((instance) => agentName[instance.provider]))}
             >
               <Button
+                variant="outline"
                 size="sm"
                 disabled={updateChecks?.checking || instances.some((instance) => instance.update?.pending)}
                 onClick={onUpdateAll}
@@ -328,7 +328,7 @@ export function ProviderManagement({
                         {missing || updatable || retryCheck || canSignIn ? (
                           <span className="flex flex-wrap gap-2">
                             {missing ? (
-                              <Button asChild variant="outline" size="xs">
+                              <Button asChild variant="outline" size="sm">
                                 <a
                                   href={installGuides[instance.provider]}
                                   aria-label={`Install guide for ${label}`}
@@ -341,14 +341,14 @@ export function ProviderManagement({
                               </Button>
                             ) : null}
                             {canSignIn ? (
-                              <Button variant="outline" size="xs" onClick={() => void signInFrom(instance.id)}>
+                              <Button variant="outline" size="sm" onClick={() => void signInFrom(instance.id)}>
                                 Sign in
                               </Button>
                             ) : null}
                             {retryCheck ? (
                               <Button
-                                variant={missing || canSignIn ? 'ghost' : 'outline'}
-                                size="xs"
+                                variant="outline"
+                                size="sm"
                                 disabled={instance.update?.state === 'updating'}
                                 onClick={() => onRetryCheck(instance.id)}
                               >
@@ -358,7 +358,7 @@ export function ProviderManagement({
                             {updatable ? (
                               <Button
                                 variant="outline"
-                                size="xs"
+                                size="sm"
                                 disabled={instance.update!.pending}
                                 onClick={() => onUpdate(instance.id)}
                               >
@@ -372,8 +372,9 @@ export function ProviderManagement({
                       </div>
                     </div>
                   }
+                  align="start"
                 >
-                  <span className="flex shrink-0 items-center gap-3 self-start">
+                  <span className="flex items-center gap-3">
                     <span className="flex min-h-control-sm items-center gap-1.5 text-xs text-foreground">
                       {signIn?.running || instance.status === 'checking' ? (
                         <PendingIcon className="size-3.5" />
@@ -413,19 +414,17 @@ export function ProviderManagement({
             No providers in your list. Your saved sessions stay here to read.
           </SettingsNote>
         )}
-        {updateChecks ? (
-          <SettingsRow
-            label="Check for provider updates"
-            description="Check automatically. You choose when to install updates."
-          >
-            <Switch
-              aria-label="Check for provider updates"
-              checked={updateChecks.enabled}
-              onCheckedChange={updateChecks.onChange}
-            />
-          </SettingsRow>
-        ) : null}
       </SettingsGroup>
+      {updateChecks ? (
+        <SettingsGroup title="Provider updates">
+          <SwitchRow
+            label="Check for provider updates"
+            description="Checks automatically. You choose when to install."
+            checked={updateChecks.enabled}
+            onChange={updateChecks.onChange}
+          />
+        </SettingsGroup>
+      ) : null}
       {editing && onSave ? (
         <AccountEditor
           key={editing.id}

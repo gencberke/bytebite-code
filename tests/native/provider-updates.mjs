@@ -1,3 +1,4 @@
+import { chooseSetting } from './steps/settings-steps.mjs'
 import assert from 'node:assert/strict'
 import { executableName } from '../../scripts/toolchain.mjs'
 import { chmod, copyFile, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
@@ -429,9 +430,8 @@ export async function providerUpdateOffline(app, capture) {
   await app.browser.keys('Escape')
   await app.browser.$('button[aria-label="Settings"]').click()
   await app.browser.$('aside[aria-label="Settings pages"]').$('button=General').click()
-  const channel = app.browser.$('[aria-label="Update channel"]')
-  await channel.$('button=Beta').click()
-  await until(async () => (await channel.$('button=Beta').getAttribute('data-state')) === 'on', 'Beta selected')
+  await chooseSetting(app.browser, 'Update channel', 'Beta')
+  await app.browser.$('button[aria-label="Update channel, Beta"]').waitForDisplayed()
   await capture('app-update-channel')
   await app.browser.$('button=View changelog').click()
   await notes().waitForDisplayed()
@@ -445,14 +445,9 @@ export async function providerUpdateOffline(app, capture) {
   await app.open()
   await app.browser.$('button[aria-label="Settings"]').click()
   await app.browser.$('aside[aria-label="Settings pages"]').$('button=General').click()
-  const savedChannel = app.browser.$('[aria-label="Update channel"]')
-  await savedChannel.waitForExist()
-  assert.equal(await savedChannel.$('button=Beta').getAttribute('data-state'), 'on')
-  await savedChannel.$('button=Stable').click()
-  await until(
-    async () => (await savedChannel.$('button=Stable').getAttribute('data-state')) === 'on',
-    'Stable selected'
-  )
+  await app.browser.$('button[aria-label="Update channel, Beta"]').waitForDisplayed()
+  await chooseSetting(app.browser, 'Update channel', 'Stable')
+  await app.browser.$('button[aria-label="Update channel, Stable"]').waitForDisplayed()
   await closeSettings(app)
   await openSettings(app)
   await checkState(app, false)

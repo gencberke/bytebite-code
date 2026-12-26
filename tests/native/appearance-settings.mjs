@@ -7,12 +7,15 @@ import { until } from './codex-app.mjs'
 /** Settings and persistence use the real app, engine and store; only the provider is scripted. */
 export async function appearanceSettings(app) {
   let { browser } = app
-  const openAppearance = async () => {
-    await browser.$('button[aria-label="Settings"]').click()
+  const openPage = async (page, setting) => {
+    if (!(await browser.$('[data-slot="settings-page"]').isExisting()))
+      await browser.$('button[aria-label="Settings"]').click()
     await browser.$('[data-slot="settings-page"]').waitForDisplayed()
-    await browser.$('aside[aria-label="Settings pages"]').$('button=Appearance').click()
-    await browser.$('button[aria-label^="Motion, "]').waitForDisplayed()
+    await browser.$('aside[aria-label="Settings pages"]').$(`button=${page}`).click()
+    await browser.$(`button[aria-label^="${setting}, "]`).waitForDisplayed()
   }
+  const openAppearance = () => openPage('Appearance', 'Motion')
+  const openScene = () => openPage('Scene', 'New session scene')
   const saved = () =>
     until(
       async () => (await browser.$('[data-slot="settings-save-status"]').getAttribute('data-save-status')) === 'saved',
@@ -25,8 +28,8 @@ export async function appearanceSettings(app) {
     assert.equal(await browser.execute(() => document.documentElement.dataset.motion ?? null), value)
   }
   const closeSettings = () => browser.$('button[aria-label="Close settings"]').click()
-  const captureTransparency = async (name) => {
-    const section = browser.$('section[aria-label="Transparency"]')
+  const captureText = async (name) => {
+    const section = browser.$('section[aria-label="Text"]')
     await section.scrollIntoView()
     await browser.execute(() => {
       document.body.getBoundingClientRect()
@@ -128,18 +131,20 @@ export async function appearanceSettings(app) {
   await app.gate('continue')
   await app.terminal('completed', { expand: false })
 
-  await openAppearance()
+  await openScene()
   await browser.$('button[aria-label="New session scene, Ocean"]').waitForDisplayed()
   await chooseSetting(browser, 'New session scene', 'Orbit')
   await saved()
+  await openAppearance()
   await chooseMotion('Reduced', 'reduced')
   await closeSettings()
   await app.close()
   await app.open()
   browser = app.browser
+  await openScene()
+  await browser.$('button[aria-label="New session scene, Orbit"]').waitForDisplayed()
   await openAppearance()
   await browser.$('button[aria-label="Motion, Reduced"]').waitForDisplayed()
-  await browser.$('button[aria-label="New session scene, Orbit"]').waitForDisplayed()
   assert.equal(await browser.execute(() => document.documentElement.dataset.motion), 'reduced')
 
   assert.equal(await colors().getAttribute('aria-checked'), 'false')
@@ -160,8 +165,9 @@ export async function appearanceSettings(app) {
       `${theme} appearance applied`
     )
     await browser.$('section[aria-label="Theme"]').saveScreenshot(join(app.output, `app-theme-${theme}.png`))
-    await captureTransparency(`app-transparency-${theme}`)
+    await captureText(`app-text-${theme}`)
   }
+  await openScene()
   for (const scene of ['Orbit', 'Koi pond', 'Meadow', 'Migration', 'Ocean']) {
     await chooseSetting(browser, 'New session scene', scene)
     await saved()
@@ -169,7 +175,7 @@ export async function appearanceSettings(app) {
     await browser.$('button=New session').click()
     await browser.$('canvas[data-slot="scene-backdrop"]').waitForDisplayed()
     await browser.saveScreenshot(join(app.output, `app-scene-${scene.toLowerCase().replace(' ', '-')}.png`))
-    await openAppearance()
+    await openScene()
   }
 
   // A file put in the scenes folder joins the list, a wrong one is explained, and the choice
@@ -181,7 +187,7 @@ export async function appearanceSettings(app) {
   await mkdir(folder, { recursive: true })
   await writeFile(join(folder, 'night-shift.json'), JSON.stringify(own))
   await writeFile(join(folder, 'broken.json'), JSON.stringify({ ...own, field: 'lava' }))
-  await openAppearance()
+  await openScene()
   await browser.$('p*=broken.json: field must be one of').waitForDisplayed()
   await browser.$('button=Copy prompt').waitForDisplayed()
   await browser.$('button=Copy prompt').scrollIntoView({ block: 'center' })
@@ -196,7 +202,7 @@ export async function appearanceSettings(app) {
   await browser.$('canvas[data-slot="scene-backdrop"]').waitForDisplayed()
   await browser.saveScreenshot(join(app.output, 'app-scene-own.png'))
   await rm(join(folder, 'night-shift.json'))
-  await openAppearance()
+  await openScene()
   await browser.$('button[aria-label="New session scene, night-shift.json (unavailable)"]').waitForDisplayed()
   await closeSettings()
   await browser.$('canvas[data-slot="scene-backdrop"]').waitForDisplayed()
@@ -212,7 +218,7 @@ export async function appearanceSettings(app) {
   }
   await openSession()
   await scene().waitForExist({ reverse: true })
-  await openAppearance()
+  await openScene()
   await chooseSetting(browser, 'New session scene', 'Orbit')
   await chooseSetting(browser, 'Scene movement', 'Lively')
   await chooseSetting(browser, 'Scene strength', 'Bold')
@@ -248,7 +254,7 @@ export async function appearanceSettings(app) {
   )
   await browser.saveScreenshot(join(app.output, 'app-scene-in-wide-session.png'))
   await browser.setWindowSize(width, height)
-  await openAppearance()
+  await openScene()
   await chooseSetting(browser, 'New session scene', 'None')
   await saved()
   await browser.$('button[aria-label^="Scene movement, "]').waitForExist({ reverse: true })
@@ -271,7 +277,7 @@ export async function appearanceSettings(app) {
     await browser.$('[data-fixture-root]').waitForExist({ timeout: 15000 })
     await chooseSetting(browser, 'Motion', 'Reduced')
     await browser.$('section[aria-label="Theme"]').saveScreenshot(join(app.output, `fixture-theme-${theme}.png`))
-    await captureTransparency(`fixture-transparency-${theme}`)
+    await captureText(`fixture-text-${theme}`)
   }
   await browser.url(origin)
   await browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })

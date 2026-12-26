@@ -164,7 +164,7 @@ or enforce that restriction on arbitrary values.
   open draft if the draft still sits in the previous default, as T3 Code's
   draft follows the setting until a mode is picked in the composer; a mode
   chosen in the draft stays. Saved Sessions keep their own modes. Settings →
-  Sessions → Permissions shows one Default permissions select (Each provider's
+  Sessions → New sessions shows one Default permissions choice (Each provider's
   default, Supervised, Accept edits, Full access); Each provider's default
   clears the key. Under it one line names the mode each provider kind starts in
   for the current choice, from its catalog ("Codex: Read only · Claude:

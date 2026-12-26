@@ -1959,7 +1959,7 @@ before changing visibility.
 
 ## D-85: Group Settings by task and keep Provider updates in reach
 
-Status: accepted
+Status: accepted, amended by [D-100](#d-100-settings-uses-one-control-per-kind-and-a-page-per-area)
 
 2026-12-15 · Owner, [GEN-299](https://linear.app/gencberke/issue/GEN-299)
 and [GEN-323](https://linear.app/gencberke/issue/GEN-323). Use B at
@@ -2137,7 +2137,7 @@ Status: accepted; the owner accepted the redrawn scenes on 2026-12-26
 Owner, 2026-12-25, extending D-68: friends liked the ocean, so Appearance
 offers more scenes in the same drawing style, and later lets users add their own.
 
-1. **The scenes.** Settings → Appearance → New session scene: Ocean (the
+1. **The scenes.** Settings → Scene → New session scene: Ocean (the
    default, unchanged), Orbit, Koi pond, Meadow and Migration. First run keeps
    the ocean (D-88). D-68's quiet zone, frame rate, rest rules, color and
    fallback hold for every scene.
@@ -2158,7 +2158,7 @@ offers more scenes in the same drawing style, and later lets users add their own
    there. The host passes on at most 50 ordinary files of up to 256 KB each,
    from that folder alone, and the renderer checks them. The choice is saved by
    file name. The ocean stands in while the file is missing or wrong.
-5. **Choices (owner, 2026-12-26).** Appearance → Scene also offers None, which
+5. **Choices (owner, 2026-12-26).** Settings → Scene also offers None, which
    leaves New session plain and starts no canvas; Scene movement (Still, Slow,
    Normal, Lively), which changes the pace and not the 8 frames a second; and
    Scene strength (Subtle, Standard, Bold). Reduced motion still wins.
@@ -2203,3 +2203,26 @@ in the same workspace where those permissions allow. Closing the chat
 discards its conversation without keeping a history list. Offer a short
 chance to undo the close, around ten seconds. Discarding a conversation
 does not undo file edits or commands.
+
+## D-100: Settings uses one control per kind and a page per area
+
+Status: accepted
+
+Owner, 2026-12-26. Amends [D-85](#d-85-group-settings-by-task-and-keep-provider-updates-in-reach):
+the current page's section links under the page list are gone. The owner asked
+for a plainer Settings whose buttons, switches and lists sit where a reader
+expects them, with one kind of control per group where possible, and for
+separate pages ahead of new areas such as remote access.
+
+- The page list has three named groups: App, Work and Agents. Scene leaves
+  Appearance for a page of its own. A new area joins as a page.
+- A choice is always the same menu button at one width, a binary setting a
+  switch, an action an outline button, all at the row's right edge. A setting
+  whose neighbours are choices is a choice too, even with two values. Two
+  exceptions: Dashboard's layout is picked from its drawings, and a provider's own
+  repairs (Sign in, Install guide, Check again, Update) sit under its status text.
+- Expandable section headings under the current page were considered and left
+  out: a page short enough to scan does not need its own table of contents, and
+  a list that grows and shrinks moves the pages below the pointer.
+
+The owner has not yet accepted the drawings. See [Settings](design/surfaces.md).

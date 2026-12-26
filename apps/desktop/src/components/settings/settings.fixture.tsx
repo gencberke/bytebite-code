@@ -20,7 +20,7 @@ export const sceneProblem = defineFixture({
   width: 1100,
   render: () => (
     <WindowFrame>
-      <SettingsDemo pageId="appearance" sceneProblem />
+      <SettingsDemo pageId="scene" sceneProblem />
     </WindowFrame>
   )
 })

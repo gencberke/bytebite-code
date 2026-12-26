@@ -134,10 +134,9 @@ export function ArchivedSessionsGroup({
                   )
                 }
               >
-                <div className="flex shrink-0 items-center gap-2">
-                  {onOpen ? (
+                {onOpen ? (
                     <Button
-                      variant="ghost"
+                      variant="outline"
                       size="sm"
                       aria-label={`${labels.open} ${row.title}`}
                       onClick={() => onOpen(row.id)}
@@ -159,7 +158,6 @@ export function ArchivedSessionsGroup({
                     {row.restoring ? <PendingIcon /> : null}
                     {labels.restore}
                   </Button>
-                </div>
               </SettingsRow>
             ))}
             {view.error ? <ArchiveError error={view.error} onRetry={onRetry} /> : null}

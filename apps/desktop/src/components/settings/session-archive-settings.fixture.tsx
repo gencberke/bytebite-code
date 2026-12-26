@@ -1,4 +1,3 @@
-import { settingsSections } from './application-settings'
 import { appSettingsPages } from './application-settings-samples'
 import type { ReactNode } from 'react'
 import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
@@ -22,7 +21,6 @@ function Sample({
     <div className="h-190 w-275">
       <SettingsPage
         pageId="archive"
-        sections={settingsSections('archive', undefined, { automatic: true, archived: true })}
         pages={appSettingsPages}
         onPageChange={() => {}}
         onClose={() => {}}

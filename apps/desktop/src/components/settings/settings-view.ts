@@ -4,9 +4,8 @@ export type SettingsPageId =
   | 'sessions'
   | 'archive'
   | 'appearance'
+  | 'scene'
   | 'session-view'
   | 'notifications'
   | 'providers'
   | 'usage'
-
-export type ChoiceView<T extends string> = { value: T; label: string }

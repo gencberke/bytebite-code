@@ -30,8 +30,9 @@ function notice(compaction: Compaction, completed = compaction.state !== 'runnin
 async function withDom(
   run: (React: typeof import('react'), root: import('react-dom/client').Root, container: HTMLElement) => Promise<void>
 ) {
-  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true })
   const window = dom.window
+  window.HTMLElement.prototype.scrollIntoView = function () {}
   const globals = new Map<string, unknown>([
     ['window', window],
     ['document', window.document],
@@ -41,6 +42,20 @@ async function withDom(
     ['Node', window.Node],
     ['HTMLFormElement', window.HTMLFormElement],
     ['HTMLInputElement', window.HTMLInputElement],
+    ['MutationObserver', window.MutationObserver],
+    ['NodeFilter', window.NodeFilter],
+    ['CustomEvent', window.CustomEvent],
+    ['requestAnimationFrame', window.requestAnimationFrame.bind(window)],
+    ['cancelAnimationFrame', window.cancelAnimationFrame.bind(window)],
+    ['PointerEvent', window.MouseEvent],
+    [
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    ],
     ['getComputedStyle', window.getComputedStyle.bind(window)],
     ['IS_REACT_ACT_ENVIRONMENT', true]
   ])
@@ -160,7 +175,7 @@ test('an automatic compaction leaves the Session row as the Turn before it left 
   assert.equal(sessionRow(session({ latestTurnStatus: 'working', latestTurnCompaction: 'manual' })).state, 'working')
 })
 
-// GEN-73: Settings → General's "Compact idle sessions" saves the chosen mode.
+// GEN-73: Settings → Sessions' "Compact idle sessions" saves the chosen mode.
 test('Compact idle sessions offers every mode and shows the saved one', async () => {
   await withDom(async (React, root, container) => {
     const { ApplicationSettings } = await import('../src/components/settings/application-settings')
@@ -184,18 +199,20 @@ test('Compact idle sessions offers every mode and shows the saved one', async ()
         )
       )
     await render('beforeCacheExpires')
-    const select = () => container.querySelector<HTMLSelectElement>('select[aria-label="Compact idle sessions"]')!
-    assert.equal(select().value, 'beforeCacheExpires')
+    const button = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Compact idle sessions, "]')!
+    assert.equal(button().textContent, "While you're away")
+    await React.act(async () => {
+      button().focus()
+      button().dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    })
+    const options = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
     assert.deepEqual(
-      [...select().options].map((option) => option.textContent),
+      options.map((option) => option.textContent),
       ["While you're away", 'When you return', 'Never']
     )
-    await React.act(async () => {
-      select().value = 'off'
-      select().dispatchEvent(new window.Event('change', { bubbles: true }))
-    })
+    await React.act(async () => options[2]!.click())
     assert.deepEqual(chosen, ['off'])
     await render('onReturn')
-    assert.equal(select().value, 'onReturn')
+    assert.equal(button().textContent, 'When you return')
   })
 })

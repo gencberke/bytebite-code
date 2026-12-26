@@ -34,10 +34,11 @@ export const errorLog: ErrorLogView = {
 export const appSettingsPages: SettingsPageId[] = [
   'general',
   'appearance',
+  'scene',
   'notifications',
-  'dashboard',
   'sessions',
   'session-view',
+  'dashboard',
   'archive',
   'providers',
   'usage'

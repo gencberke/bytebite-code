@@ -146,7 +146,10 @@ On 2026-12-15 the owner accepted the connected Settings B and Providers
 setup at `c9f2e78e` (D-85). Keep the section links, compact choices and
 fixed save feedback. Use `settings/settings-directions:groupedGeneral`,
 `groupedAppearance`, `groupedSessions`, `groupedTranscript`, `groupedArchive` and
-`groupedSaveFailed`. The setup references are `settings/provider-management:setup`
+`groupedSaveFailed` at that revision. [D-100](../decisions.md#d-100-settings-uses-one-control-per-kind-and-a-page-per-area)
+removes the section links and gives every choice one control. Its drawings in the
+same fixtures, with `groupedScene`, `groupedNotifications`, `groupedProviders` and
+`groupedSessionsNarrow`, are provisional until the owner accepts them. The setup references are `settings/provider-management:setup`
 and `setupNarrow`.
 
 **CLI updates ([GEN-323](https://linear.app/gencberke/issue/GEN-323)).**

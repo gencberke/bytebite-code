@@ -1,10 +1,11 @@
 // GEN-250 composite, accepted for now at `7c427ac` (D-62): where file links open, in General
-// settings. This page shows the Editor group first so the picture includes it.
+// settings. This page shows only these rows.
 import { defineFixture } from '@/fixtures/define-fixture'
 import { SettingsSaveStatus } from './application-settings'
 import { applicationSettings, appSettingsPages } from './application-settings-samples'
-import { FileLinkSettings, type EditorSetting, type FileLinkTarget } from './file-link-settings'
+import { FileLinkRows, type EditorSetting, type FileLinkTarget } from './file-link-settings'
 import { SettingsPage } from './settings-page'
+import { SettingsGroup } from './settings-rows'
 
 const ignore = () => {}
 function Sample({ openIn, editor }: { openIn: FileLinkTarget; editor: EditorSetting | null }) {
@@ -15,10 +16,11 @@ function Sample({ openIn, editor }: { openIn: FileLinkTarget; editor: EditorSett
         pages={appSettingsPages}
         onPageChange={ignore}
         onClose={ignore}
-        sections={['Editor']}
         saveStatus={<SettingsSaveStatus view={applicationSettings.save} onRetry={ignore} />}
       >
-        <FileLinkSettings openIn={openIn} editor={editor} onOpenIn={ignore} onEditor={ignore} />
+        <SettingsGroup title="Workspace">
+          <FileLinkRows openIn={openIn} editor={editor} onOpenIn={ignore} onEditor={ignore} />
+        </SettingsGroup>
       </SettingsPage>
     </div>
   )

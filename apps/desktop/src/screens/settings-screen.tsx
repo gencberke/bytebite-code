@@ -10,15 +10,11 @@ import {
   providerSaveFailed,
   providerSignInFailed
 } from '@/components/settings/provider-management-wording'
-import {
-  ApplicationSettings,
-  GeneralSettings,
-  settingsSections,
-  SettingsSaveStatus
-} from '@/components/settings/application-settings'
+import { ApplicationSettings, GeneralSettings, SettingsSaveStatus } from '@/components/settings/application-settings'
 import { LocalErrorLog } from '@/components/settings/local-error-log'
 import type { DiagnosticsSource } from '@/app-source/diagnostics-source'
 import { AppearanceSettings, SessionViewSettings } from '@/components/settings/settings-sections'
+import { SceneSettings } from '@/components/settings/scene-settings'
 import type { SettingsPageId } from '@/components/settings/settings-view'
 import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
 import { providerEntry, removedProviders } from './provider-mapping'
@@ -307,7 +303,7 @@ export function SettingsScreen({
   const save =
     settings && view && (!archive || settingsState?.load)
       ? { view: view.save, retry: () => settings.retry() }
-      : appearanceSource && appearance && shown === 'appearance'
+      : appearanceSource && appearance && (shown === 'appearance' || shown === 'scene')
         ? {
             view: { status: appearance.status, error: appearance.error ?? undefined },
             retry: () => appearanceSource.retry()
@@ -320,12 +316,6 @@ export function SettingsScreen({
       onPageChange={onPageChange}
       onClose={onClose}
       focusOnMount
-      sections={settingsSections(shown, settingsState?.load ? undefined : view, {
-        automatic: Boolean(automatic),
-        archived: Boolean(archived),
-        updates: Boolean(appUpdate && view),
-        diagnostics: Boolean(diagnostics)
-      })}
       saveStatus={
         save && !(actionError && save.view.status === 'saved') ? (
           <SettingsSaveStatus view={save.view} onRetry={save.retry} />
@@ -337,6 +327,12 @@ export function SettingsScreen({
     >
       {appearanceSource && appearance && shown === 'appearance' ? (
         <AppearanceSettings
+          value={appearanceSettingsValue(appearance.draft)}
+          onValueChange={(value) => appearanceSource.update(appearanceFromSettings(value))}
+        />
+      ) : null}
+      {appearanceSource && appearance && shown === 'scene' ? (
+        <SceneSettings
           value={appearanceSettingsValue(appearance.draft)}
           ownScenes={scenesSource && scenes ? ownScenesView(scenesSource, scenes) : undefined}
           onValueChange={(value) => appearanceSource.update(appearanceFromSettings(value))}

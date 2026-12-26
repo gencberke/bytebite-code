@@ -1,65 +1,31 @@
 // Settings → Sessions's "Compact idle sessions" (GEN-73, docs/specs/idle-compaction.md, "What is
-// visible") in the Sessions group between "Resume after usage limits" and "Messages sent while the
-// agent works", its neighbours as the Sessions page shows them, for placement only.
-import { useState, type ReactNode } from 'react'
-import { Switch } from '@/components/ui/switch'
+// visible") in the Conversation group under "Messages sent while the agent works", for placement only.
+import { useState } from 'react'
 import { modKeyLabel } from '@/lib/platform-keys'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { appSettingsPages } from './application-settings-samples'
 import { CompactIdleSessionsRow, type IdleCompactionView } from './compaction-setting'
 import { SettingsPage } from './settings-page'
-import { SettingsChoice, SettingsGroup, SettingsRow } from './settings-rows'
+import { ChoiceRow, SettingsGroup } from './settings-rows'
 
-type Mode = IdleCompactionView
-
-function Page({ children }: { children: ReactNode }) {
+function Sessions({ mode }: { mode: IdleCompactionView }) {
+  const [value, setValue] = useState(mode)
+  const [followUp, setFollowUp] = useState<'queue' | 'steer'>('queue')
   return (
     <div className="h-150 overflow-hidden rounded-md border">
-      <SettingsPage
-        pageId="sessions"
-        sections={['Sessions']}
-        pages={appSettingsPages}
-        onPageChange={() => {}}
-        onClose={() => {}}
-      >
-        {children}
+      <SettingsPage pageId="sessions" pages={appSettingsPages} onPageChange={() => {}} onClose={() => {}}>
+        <SettingsGroup title="Conversation">
+          <ChoiceRow
+            label="Messages sent while the agent works"
+            description={`Queue for the next turn or steer the current one. ${modKeyLabel}Enter does the other for one message.`}
+            value={followUp}
+            options={{ queue: 'Queue', steer: 'Steer' }}
+            onChange={setFollowUp}
+          />
+          <CompactIdleSessionsRow value={value} onValueChange={setValue} />
+        </SettingsGroup>
       </SettingsPage>
     </div>
-  )
-}
-
-function CompactionRow({ mode }: { mode: Mode }) {
-  const [value, setValue] = useState(mode)
-  return <CompactIdleSessionsRow value={value} onValueChange={setValue} />
-}
-
-function Sessions({ mode }: { mode: Mode }) {
-  return (
-    <Page>
-      <SettingsGroup title="Sessions">
-        <SettingsRow
-          label="Resume after usage limits"
-          description="Continue a session once when its usage limit resets. You can cancel it in each session."
-        >
-          <Switch aria-label="Resume after usage limits" checked />
-        </SettingsRow>
-        <CompactionRow mode={mode} />
-        <SettingsRow
-          label="Messages sent while the agent works"
-          description={`Queue them for the next turn or steer the current one. Press ${modKeyLabel}Enter to do the other for one message.`}
-        >
-          <SettingsChoice
-            label="Messages sent while the agent works"
-            value="queue"
-            choices={[
-              { value: 'queue', label: 'Queue' },
-              { value: 'steer', label: 'Steer' }
-            ]}
-            onValueChange={() => {}}
-          />
-        </SettingsRow>
-      </SettingsGroup>
-    </Page>
   )
 }
 

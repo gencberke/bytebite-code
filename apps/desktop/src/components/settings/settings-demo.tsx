@@ -5,7 +5,7 @@ import { sampleDashboard } from '@/components/dashboard/dashboard-samples'
 import { Button } from '@/components/ui/button'
 import { UsagePage } from '@/components/usage/usage-page'
 import { readyPanel, sampleLimits } from '@/components/usage/usage-samples'
-import { ApplicationSettings, GeneralSettings, settingsSections, SettingsSaveStatus } from './application-settings'
+import { ApplicationSettings, GeneralSettings, SettingsSaveStatus } from './application-settings'
 import { applicationSettings, errorLog } from './application-settings-samples'
 import type { ApplicationSettingsView } from './application-settings-view'
 import { LocalErrorLog } from './local-error-log'
@@ -16,6 +16,7 @@ import { archivedRows } from './session-archive-samples'
 import { ArchivedSessionsGroup, AutomaticArchiveGroup } from './session-archive-settings'
 import { SettingsPage } from './settings-page'
 import { scenePrompt } from '@/components/brand/scene-prompt'
+import { SceneSettings } from './scene-settings'
 import { AppearanceSettings, SessionViewSettings, type AppearanceSettingsValue } from './settings-sections'
 
 import type { SettingsPageId } from './settings-view'
@@ -46,6 +47,7 @@ export function SettingsDemo({
   })
   const [days, setDays] = useState<number | null>(null)
   const [deleteDays, setDeleteDays] = useState<number | null>(null)
+  const [outputDays, setOutputDays] = useState<number | null>(null)
   const [rows, setRows] = useState(archivedRows)
   const [log, setLog] = useState(false)
   const [appearance, setAppearance] = useState<AppearanceSettingsValue>({
@@ -63,10 +65,11 @@ export function SettingsDemo({
     uiFontSize: 14,
     codeFontSize: 12
   })
+  const [channel, setChannel] = useState<'stable' | 'beta'>('stable')
   const [detail, setDetail] = useState(defaultTimelineDetail)
   const [notifications, setNotifications] = useState({ enabled: true, workCompletes: true, inputNeeded: true })
   const [updateChecks, setUpdateChecks] = useState(true)
-  const saveStatus = ['general', 'sessions', 'appearance', 'session-view'].includes(page) ? (
+  const saveStatus = ['general', 'sessions', 'appearance', 'scene', 'session-view'].includes(page) ? (
     <SettingsSaveStatus
       view={showError ? { status: 'error', error: 'Settings storage is read-only.' } : general.save}
       onRetry={() => setSaveFailed(false)}
@@ -76,6 +79,14 @@ export function SettingsDemo({
     <>
       {page === 'general' && (
         <GeneralSettings
+          appUpdate={{
+            channel,
+            select: setChannel,
+            phase: 'current',
+            saveError: false,
+            version: '0.3.1',
+            history: [{ version: '0.3.1', notes: 'Dashboard and split panes.' }]
+          }}
           view={general}
           onSidebar={(sidebar) => setGeneral({ ...general, sidebar })}
           onFileLinkTarget={(fileLinkTarget) => setGeneral({ ...general, fileLinkTarget })}
@@ -117,6 +128,14 @@ export function SettingsDemo({
             view={{ days, deleteDays }}
             onDaysChange={setDays}
             onDeleteDaysChange={setDeleteDays}
+            output={{
+              days: outputDays,
+              preview: async () => ({ byteLength: '48000000' }),
+              save: async (next) => {
+                setOutputDays(next)
+                return { accepted: true }
+              }
+            }}
           />
           <ArchivedSessionsGroup
             view={{ status: 'ready', rows, hasMore: false, loadingMore: false }}
@@ -129,6 +148,7 @@ export function SettingsDemo({
       )}
       {page === 'general' && (
         <LocalErrorLog
+          onOpenProviderLogs={async () => undefined}
           view={log ? errorLog : { status: 'closed', path: '', content: '' }}
           onOpen={() => setLog(true)}
           onClose={() => setLog(false)}
@@ -136,7 +156,10 @@ export function SettingsDemo({
         />
       )}
       {page === 'appearance' && (
-        <AppearanceSettings
+        <AppearanceSettings value={appearance} onValueChange={setAppearance} />
+      )}
+      {page === 'scene' && (
+        <SceneSettings
           value={appearance}
           ownScenes={{
             scenes: [{ file: 'lighthouse-bay.json', name: 'Lighthouse Bay' }],
@@ -188,7 +211,6 @@ export function SettingsDemo({
       onPageChange={setPage}
       onClose={() => setClosed(true)}
       saveStatus={saveStatus}
-      sections={settingsSections(page, general, { automatic: true, archived: true, diagnostics: true })}
     >
       {content}
     </SettingsPage>

@@ -7,7 +7,7 @@ export function settingsPages({ source }: SessionController): SettingsPageId[] {
   return [
     ...(settings ? (['general'] as const) : []),
     ...(source.dashboard ? (['dashboard'] as const) : []),
-    ...(appearance ? (['appearance'] as const) : []),
+    ...(appearance ? (['appearance', 'scene'] as const) : []),
     ...(settings ? (['session-view', 'sessions'] as const) : []),
     ...(sessionArchive || inactivityArchive ? (['archive'] as const) : []),
     ...(notifications ? (['notifications'] as const) : []),

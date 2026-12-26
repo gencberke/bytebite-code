@@ -1,10 +1,10 @@
-import { ChoiceRow, SettingsGroup } from './settings-rows'
+import { ChoiceRow } from './settings-rows'
 
 export type FileLinkTarget = 'side-panel' | 'editor'
 export type EditorSetting = 'system' | 'vscode' | 'cursor'
 
-/** The General page's destination and external editor choices (GEN-250). */
-export function FileLinkSettings({
+/** Where file links open and in which editor (GEN-250). */
+export function FileLinkRows({
   openIn,
   editor,
   onOpenIn,
@@ -17,10 +17,9 @@ export function FileLinkSettings({
   onEditor: (value: EditorSetting) => void
 }) {
   return (
-    <SettingsGroup title="Editor">
+    <>
       <ChoiceRow
         label="Open file links in"
-        description="Choose where file links in conversations open."
         value={openIn}
         options={{ 'side-panel': 'Side panel', editor: 'Preferred editor' }}
         onChange={onOpenIn}
@@ -28,10 +27,11 @@ export function FileLinkSettings({
       <ChoiceRow
         label="Preferred editor"
         value={editor}
+        placeholder="Choose editor"
         description={editor === null ? 'The saved editor is unrecognized. Choose an editor.' : undefined}
         options={{ system: 'Default app', vscode: 'VS Code', cursor: 'Cursor' }}
         onChange={onEditor}
       />
-    </SettingsGroup>
+    </>
   )
 }

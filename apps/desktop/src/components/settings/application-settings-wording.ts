@@ -5,10 +5,10 @@ export function titleChoiceLabel(provider: string, instance: string, model: stri
   return `${provider} · ${instance} · ${model}`
 }
 
-/** The saved choice the catalog no longer offers. */
+/** The saved choice the catalog no longer offers; the reason leads, so a cut label still says it. */
 export function unavailableTitleChoiceLabel(instance: string, model: string, provider?: string) {
   const label = provider ? titleChoiceLabel(provider, instance, model) : `${instance} · ${model}`
-  return `${label} (unavailable)`
+  return `Unavailable · ${label}`
 }
 
 /** The modes each provider uses for one default-permissions choice, in its own words. */

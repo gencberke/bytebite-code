@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { until, waitForHistoryContent } from './codex-app.mjs'
+import { chooseSetting } from './steps/settings-steps.mjs'
 
 /** A real settings save, Quit/relaunch, and recovery from a failed SQLite write. */
 export async function applicationSettings(app, capture) {
@@ -21,15 +22,11 @@ export async function applicationSettings(app, capture) {
       `settings ${value}`
     )
   const auto = () => app.browser.$(`button[aria-label="${autoLabel}"]`)
-  const choice = (group) => app.browser.$(`button[aria-label="Expand ${group.toLowerCase()}"]`)
-  const assertChoice = (group, label) =>
-    until(
-      async () => (await choice(group).getAttribute('aria-checked')) === String(label === 'Open'),
-      `${group} uses ${label}`
-    )
-  const choose = async (group, label) => {
-    await choice(group).click()
-    await assertChoice(group, label)
+  const assertChoice = (label, value) =>
+    app.browser.$(`button[aria-label="${label}, ${value}"]`).waitForDisplayed({ timeoutMsg: `${label} uses ${value}` })
+  const choose = async (label, value) => {
+    await chooseSetting(app.browser, label, value)
+    await assertChoice(label, value)
   }
   const preferences = async () => {
     const [snapshot] = await app.browser.execute(async () => [await window.__TAURI_INTERNALS__.invoke('read_settings')])
@@ -64,52 +61,30 @@ export async function applicationSettings(app, capture) {
     )
   }
 
-  const checkSections = async (page, names) => {
-    const labels = { Sessions: 'Behavior', Archive: 'Automatic archive' }
-    const sections = app.browser.$(`nav[aria-label="${page} sections"]`)
-    for (const name of names) {
-      // The native driver focuses the trigger again after .click(). Start
-      // with focus on the button and let the app choose the destination.
-      const trigger = sections.$(`button=${labels[name] ?? name}`)
-      await trigger.waitForDisplayed()
-      await app.browser.execute(
-        (button) => {
-          button.focus()
-          button.click()
-        },
-        await trigger
-      )
-      await until(
-        () =>
-          app.browser.execute((title) => {
-            const group = document.activeElement
-            const viewport = document.querySelector('[data-slot="settings-content"]').getBoundingClientRect()
-            const rect = group.getBoundingClientRect()
-            return (
-              group.matches('section') &&
-              group.getAttribute('aria-label') === title &&
-              rect.top >= viewport.top - 1 &&
-              rect.top < viewport.bottom
-            )
-          }, name),
-        `jump focuses and reveals ${name}`
-      )
-    }
-  }
+  /** The page shows these groups, in this order. */
+  const checkGroups = async (names) =>
+    assert.deepEqual(
+      await app.browser.execute(() =>
+        [...document.querySelectorAll('[data-slot="settings-content"] section')].map((group) =>
+          group.getAttribute('aria-label')
+        )
+      ),
+      names
+    )
   await navigate('General')
   await status('saved')
   await capture.general()
-  await checkSections('General', ['Editor', 'Diagnostics'])
+  await checkGroups(['Workspace', 'App updates', 'Diagnostics'])
   await navigate('Appearance')
   await capture.appearance()
-  await checkSections('Appearance', ['Text', 'Transparency'])
+  await checkGroups(['Theme', 'Text', 'Color'])
   await navigate('Archive')
   await until(
     async () => (await app.browser.$('[data-slot="settings-content"]').getText()).includes('No archived sessions.'),
     'the empty archive has loaded'
   )
   await capture.archive()
-  await checkSections('Archive', ['Archived sessions', 'Archive'])
+  await checkGroups(['Archive', 'Archived sessions'])
   await navigate('Sessions')
   await status('saved')
   assert.equal(await auto().getAttribute('aria-checked'), 'false')
@@ -121,7 +96,7 @@ export async function applicationSettings(app, capture) {
   assert.equal(await auto().getAttribute('aria-checked'), 'true')
   assert.equal((await preferences())['general.autoContinue'], true)
   await capture.sessions()
-  await checkSections('Sessions', ['Permissions', 'Sessions'])
+  await checkGroups(['New sessions', 'Conversation', 'Unattended work', 'Session titles'])
   await closeSettings()
 
   await app.setup()

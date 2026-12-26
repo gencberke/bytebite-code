@@ -5,11 +5,12 @@ import type { DashboardView, DashboardActions } from './dashboard-view'
 export function DashboardModelPicker({
   view,
   actions,
-  inSettings
+  field
 }: {
   view: Pick<DashboardView, 'catalogs' | 'model' | 'effort' | 'busy'>
   actions: Pick<DashboardActions, 'update' | 'setEffort'>
-  inSettings?: boolean
+  /** The settings row that holds it; the composer's chip without one. */
+  field?: { label: string; descriptionId: string }
 }) {
   // Browsing the rail must not change the account used by scheduled recaps.
   const [preview, setPreview] = useState<string>()
@@ -19,8 +20,8 @@ export function DashboardModelPicker({
   const model = catalog.models.find((m) => m.choiceId === view.model)
   return (
     <ModelOptionsPicker
-      align={inSettings ? 'end' : 'start'}
-      showChevron={inSettings}
+      align={field ? 'end' : 'start'}
+      field={field}
       provider={catalog.provider}
       harness={{ instances: view.catalogs, instanceId: catalog.id, onChange: setPreview }}
       models={catalog.models}

@@ -4,11 +4,15 @@ import { chmod, copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ClaudeApp } from './claude-app.mjs'
 import { CodexApp, jsonLines, modelPickerSelector, until } from './codex-app.mjs'
+import { chooseSetting, settingOptions } from './steps/settings-steps.mjs'
 
 const modelLabel = 'Title model'
 const effortLabel = 'Title reasoning effort'
 const endpointReason = /Codex uses a custom endpoint/
-const picker = (app, label) => app.browser.$(`select[aria-label="${label}"]`)
+/** The scripted Codex catalog's second model. */
+const alternate = /^Codex · Default · Alternate/
+const noTitleModel = 'No title model'
+const picker = (app, label) => app.browser.$(`button[aria-label^="${label}, "]`)
 const titleRow = (app, id) => app.browser.$(`[data-session-row-id="${id}"] [role="button"]`)
 const title = (app, id) => titleRow(app, id).getAttribute('aria-label')
 const expectTitle = (app, id, expected) =>
@@ -25,24 +29,14 @@ async function page(app, name) {
   if (name === 'Sessions') await picker(app, modelLabel).waitForDisplayed()
 }
 
-async function choose(app, label, value) {
-  await until(
-    () =>
-      app.browser.execute(
-        (label, value) => {
-          const select = document.querySelector(`select[aria-label="${label}"]`)
-          if (!select || ![...select.options].some((option) => option.value === value)) return false
-          // Drive the shared NativeSelect's change event in WebKit; the macOS select popup is external.
-          select.value = value
-          select.dispatchEvent(new Event('change', { bubbles: true }))
-          return true
-        },
-        label,
-        value
-      ),
+/** Waits for an option whose words match, then chooses it. */
+async function choose(app, label, wanted) {
+  const name = await until(
+    async () => (await settingOptions(app.browser, label)).find((option) => wanted.test(option)),
     `${label} has the required option`,
     45000
   )
+  await chooseSetting(app.browser, label, name)
 }
 
 async function chosenTitle(app) {
@@ -90,11 +84,10 @@ const titlesSection = (app) => app.browser.$('section[aria-label="Session titles
 
 export async function scriptedTitles(app, capture) {
   const pick = { providerInstance: 'default', model: 'alternate', effort: 'high' }
-  const option = JSON.stringify([pick.providerInstance, pick.model])
   await app.setup()
   await page(app, 'Sessions')
   await waitSave(app, 'saved')
-  assert.equal(await picker(app, modelLabel).getValue(), '')
+  assert.equal(await picker(app, modelLabel).getText(), noTitleModel)
   assert.equal(await chosenTitle(app), undefined)
   await titlesSection(app).scrollIntoView()
   await capture('title-not-selected')
@@ -118,13 +111,16 @@ export async function scriptedTitles(app, capture) {
 
   await config(app, { model_provider: 'acceptance_custom_endpoint' })
   await recheck(app)
-  assert.equal(await picker(app, modelLabel).$(`option[value='${option}']`).isExisting(), false)
+  assert.equal(
+    (await settingOptions(app.browser, modelLabel)).some((name) => alternate.test(name)),
+    false
+  )
   assert.equal(await chosenTitle(app), undefined)
   await config(app, { mcp_servers: userMcp })
   await recheck(app)
-  await choose(app, modelLabel, option)
+  await choose(app, modelLabel, alternate)
   await waitSave(app, 'saved')
-  await choose(app, effortLabel, 'high')
+  await choose(app, effortLabel, /^High$/)
   await waitSave(app, 'saved')
   assert.deepEqual(await chosenTitle(app), pick)
   await titlesSection(app).scrollIntoView()
@@ -190,11 +186,10 @@ export async function scriptedTitles(app, capture) {
   assert.equal((await scriptedCalls(app)).length, 3, 'relaunch and opening history do not request another title')
   await page(app, 'Sessions')
   assert.deepEqual(await chosenTitle(app), pick)
-  assert.equal(await picker(app, modelLabel).getValue(), option)
-  assert.equal(await picker(app, modelLabel).$('option:checked').isEnabled(), false)
+  assert.match(await picker(app, modelLabel).getText(), /^Unavailable · /)
   assert.equal(await picker(app, effortLabel).isExisting(), false)
   await settingsNotice(app, endpointReason)
-  await choose(app, modelLabel, '')
+  await choose(app, modelLabel, new RegExp(`^${noTitleModel}$`))
   await waitSave(app, 'saved')
   assert.equal(await chosenTitle(app), undefined)
   assert.equal(await picker(app, effortLabel).isExisting(), false)
@@ -257,10 +252,9 @@ export async function runInstalledTitles({ service, binary, run, only }) {
           'installed Claude resolves the haiku selector to Haiku 5.5 with medium effort'
         )
       }
-      const option = JSON.stringify([choice.providerInstance, choice.model])
-      await choose(app, modelLabel, option)
+      await choose(app, modelLabel, codex ? /^Codex .*Luna$/ : /^Claude .*Haiku/)
       await waitSave(app, 'saved')
-      await choose(app, effortLabel, 'medium')
+      await choose(app, effortLabel, /^Medium$/)
       await waitSave(app, 'saved')
       assert.deepEqual(await chosenTitle(app), choice)
       await app.capture('saved-title-model')

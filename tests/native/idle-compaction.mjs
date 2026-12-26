@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { ClaudeApp } from './claude-app.mjs'
 import { until } from './codex-app.mjs'
+import { chooseSetting, settingOptions } from './steps/settings-steps.mjs'
 import { slashRows } from './slash-menu.mjs'
 
 // GEN-73 CP6 on the assembled app, through the scripted Claude peer's `compact` scenario: every
@@ -108,17 +109,20 @@ function makeStale(app, sessionId) {
   }
 }
 
+const idleLabel = 'Compact idle sessions'
+const idleChoices = { beforeCacheExpires: "While you're away", onReturn: 'When you return', off: 'Never' }
+
 async function generalSettings(app) {
   const { browser } = app
   if (!(await browser.$('[data-slot="settings-page"]').isExisting()))
     await browser.$('button[aria-label="Settings"]').click()
   await browser.$('aside[aria-label="Settings pages"]').$('button=Sessions').click()
-  const select = browser.$('select[aria-label="Compact idle sessions"]')
-  await select.waitForDisplayed({ timeout: 15000 })
+  const choice = browser.$(`button[aria-label^="${idleLabel}, "]`)
+  await choice.waitForDisplayed({ timeout: 15000 })
   await browser.execute(() =>
-    document.querySelector('section[aria-label="Sessions"]')?.scrollIntoView({ block: 'center' })
+    document.querySelector('section[aria-label="Conversation"]')?.scrollIntoView({ block: 'center' })
   )
-  return select
+  return choice
 }
 
 const savedSetting = async (app) => {
@@ -126,13 +130,8 @@ const savedSetting = async (app) => {
   return snapshot.settings.find((setting) => setting.key === 'general.idleCompaction')?.value ?? null
 }
 
-async function chooseSetting(app, value) {
-  await app.browser.execute((value) => {
-    const select = document.querySelector('select[aria-label="Compact idle sessions"]')
-    // Drive the shared NativeSelect's change event in WebKit; the macOS select popup is external.
-    select.value = value
-    select.dispatchEvent(new Event('change', { bubbles: true }))
-  }, value)
+async function chooseIdleCompaction(app, value) {
+  await chooseSetting(app.browser, idleLabel, idleChoices[value])
   await until(async () => (await savedSetting(app)) === value, `Compact idle sessions saved as ${value}`)
 }
 
@@ -157,19 +156,17 @@ export async function compactionStates(app, { shot, frame }) {
   const { browser } = app
 
   // Settings → Sessions: the row, its default and every choice, saved through the engine.
-  const select = await generalSettings(app)
-  observed.settingDefault = await select.getValue()
-  observed.settingOptions = await browser.execute(() =>
-    [...document.querySelector('select[aria-label="Compact idle sessions"]').options].map((option) => option.text)
-  )
-  assert.equal(observed.settingDefault, 'beforeCacheExpires', "While you're away by default")
-  assert.deepEqual(observed.settingOptions, ["While you're away", 'When you return', 'Never'])
+  const choice = await generalSettings(app)
+  observed.settingDefault = await choice.getText()
+  observed.settingOptions = await settingOptions(browser, idleLabel)
+  assert.equal(observed.settingDefault, idleChoices.beforeCacheExpires, "While you're away by default")
+  assert.deepEqual(observed.settingOptions, Object.values(idleChoices))
   await shot(app, 'compaction-setting-away')
-  await chooseSetting(app, 'off')
+  await chooseIdleCompaction(app, 'off')
   await shot(app, 'compaction-setting-never')
-  await chooseSetting(app, 'onReturn')
+  await chooseIdleCompaction(app, 'onReturn')
   await shot(app, 'compaction-setting-return')
-  await chooseSetting(app, 'beforeCacheExpires')
+  await chooseIdleCompaction(app, 'beforeCacheExpires')
   await browser.$('button[aria-label="Close settings"]').click()
 
   await app.setup()

@@ -516,13 +516,24 @@ test('app checks follow the saved channel, mark the trigger and never run a prov
         </TooltipProvider>
       )
     }
+    const chooseChannel = async (label: string) => {
+      const trigger = document.querySelector<HTMLButtonElement>('button[aria-label^="Update channel, "]')!
+      await React.act(async () => {
+        trigger.focus()
+        trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      })
+      const option = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
+        (item) => item.textContent === label
+      )!
+      await React.act(async () => option.click())
+    }
     try {
       await React.act(async () => root.render(<Menu />))
       assert.equal(button(document.querySelector('[role="dialog"]')!, 'Beta'), undefined)
       const check = document.querySelector<HTMLButtonElement>('[aria-label="Check for app updates"]')!
       await React.act(async () => check.click())
       assert.match(document.body.textContent!, /No newer app version/)
-      await React.act(async () => button(document, 'Beta')!.click())
+      await chooseChannel('Beta')
       assert.ok(document.querySelector('[data-slot="provider-update-dot"]'))
       await React.act(async () => button(document, "What's New?")!.click())
       const dialog = document.querySelector('[data-slot="dialog-content"]')!
@@ -535,7 +546,7 @@ test('app checks follow the saved channel, mark the trigger and never run a prov
         install.click()
       })
       assert.match(document.body.textContent!, /Finish active work/)
-      await React.act(async () => button(document, 'Stable')!.click())
+      await chooseChannel('Stable')
       assert.equal(document.querySelector('[data-slot="provider-update-dot"]'), null)
       await React.act(async () => button(document, 'View changelog')!.click())
       assert.match(document.querySelector('details[open]')!.textContent!, /1.0.0Installed.*Offline release/s)

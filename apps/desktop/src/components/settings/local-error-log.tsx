@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ExclamationMarkCircleIcon, FileDocumentIcon, FolderOpenIcon } from '@/components/ui/icons'
+import { ExclamationMarkCircleIcon } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 import { PendingIcon } from '@/components/ui/pending-icon'
 import {
@@ -29,10 +29,9 @@ export function LocalErrorLog({
   return (
     <Dialog open={view.status !== 'closed'} onOpenChange={(open) => (open ? onOpen() : onClose())}>
       <SettingsGroup title="Diagnostics">
-        <SettingsRow label="Local error log" description="Inspect application errors stored on this computer.">
+        <SettingsRow label="Local error log" description="Application errors stored on this computer.">
           <DialogTrigger asChild>
             <Button variant="outline" size="sm">
-              <FileDocumentIcon />
               Open log
             </Button>
           </DialogTrigger>
@@ -100,7 +99,7 @@ function ProviderLogs({ open }: { open: () => Promise<void> }) {
       label="Provider communication logs"
       description={
         <>
-          Local connection events and failures. Message content is excluded.
+          Connection events and failures, without message content.
           {state === 'error' && (
             <span className="block text-destructive" role="alert">
               Could not open the folder. Check access and try again.
@@ -121,7 +120,6 @@ function ProviderLogs({ open }: { open: () => Promise<void> }) {
         aria-busy={busy}
         onClick={() => void reveal()}
       >
-        <FolderOpenIcon />
         {state === 'error' ? 'Try again' : 'Open folder'}
       </Button>
     </SettingsRow>

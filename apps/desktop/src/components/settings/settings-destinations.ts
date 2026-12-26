@@ -6,27 +6,42 @@ import {
   ColorThemeIcon,
   EyeIcon,
   GridIcon,
+  ImageSquareIcon,
   PluginIcon,
   SettingsSliderIcon
 } from '@/components/ui/icons'
 
-/** The Settings pages in their groups: the page's own list, and what the ⌘K palette opens by name. */
+/**
+ * The Settings pages under the names of their groups: the page's own list, and what the ⌘K palette
+ * opens by name. A new area, such as remote access, joins as a page here rather than as another
+ * group on an existing page.
+ */
 export const settingsGroups = [
-  [
-    { id: 'general', label: 'General', icon: SettingsSliderIcon },
-    { id: 'appearance', label: 'Appearance', icon: ColorThemeIcon },
-    { id: 'notifications', label: 'Notifications', icon: BellIcon }
-  ],
-  [
-    { id: 'dashboard', label: 'Dashboard', icon: GridIcon },
-    { id: 'sessions', label: 'Sessions', icon: ChatsIcon },
-    { id: 'session-view', label: 'Transcript', icon: EyeIcon },
-    { id: 'archive', label: 'Archive', icon: ArchiveIcon }
-  ],
-  [
-    { id: 'providers', label: 'Providers', icon: PluginIcon },
-    { id: 'usage', label: 'Usage', icon: BarChartIcon }
-  ]
+  {
+    title: 'App',
+    pages: [
+      { id: 'general', label: 'General', icon: SettingsSliderIcon },
+      { id: 'appearance', label: 'Appearance', icon: ColorThemeIcon },
+      { id: 'scene', label: 'Scene', icon: ImageSquareIcon },
+      { id: 'notifications', label: 'Notifications', icon: BellIcon }
+    ]
+  },
+  {
+    title: 'Work',
+    pages: [
+      { id: 'sessions', label: 'Sessions', icon: ChatsIcon },
+      { id: 'session-view', label: 'Transcript', icon: EyeIcon },
+      { id: 'dashboard', label: 'Dashboard', icon: GridIcon },
+      { id: 'archive', label: 'Archive', icon: ArchiveIcon }
+    ]
+  },
+  {
+    title: 'Agents',
+    pages: [
+      { id: 'providers', label: 'Providers', icon: PluginIcon },
+      { id: 'usage', label: 'Usage', icon: BarChartIcon }
+    ]
+  }
 ] as const
 
-export const settingsDestinations = settingsGroups.flat()
+export const settingsDestinations = settingsGroups.flatMap(({ pages }) => [...pages])

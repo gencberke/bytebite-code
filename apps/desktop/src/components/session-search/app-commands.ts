@@ -60,9 +60,11 @@ const providerKeywords = 'codex claude antigravity agy opencode'
 /** What a reader may type for a page besides its name. */
 const settingsKeywords: Partial<Record<SettingsPageId, string>> = {
   appearance: 'theme color dark light font text size transparency motion contrast',
+  scene: 'appearance animation ocean orbit background drawing own',
   notifications: 'alerts sound',
   dashboard: 'layout balanced overview priorities reading chat focus model effort automatic recap interval',
-  sessions: 'worktree title follow-up compaction',
+  general: 'sidebar editor file links updates beta changelog diagnostics logs',
+  sessions: 'worktree title follow-up compaction permissions queue steer resume continue',
   'session-view': 'tool calls thinking timeline',
   providers: `account sign in login install update ${providerKeywords}`,
   usage: `limits tokens cost ${providerKeywords}`

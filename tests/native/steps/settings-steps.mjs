@@ -11,3 +11,19 @@ export async function chooseSetting(browser, label, value) {
   await option.click()
   await browser.$('[role="menuitemradio"]').waitForExist({ reverse: true })
 }
+
+/** The words of every option a Settings choice offers. */
+export async function settingOptions(browser, label) {
+  const trigger = browser.$(`button[aria-label^="${label}, "]`)
+  await trigger.waitForDisplayed()
+  await trigger.scrollIntoView({ block: 'center' })
+  await browser.execute((button) => button.focus(), await trigger)
+  await browser.keys('Enter')
+  await browser.$('[role="menuitemradio"]').waitForDisplayed()
+  const options = await browser.execute(() =>
+    [...document.querySelectorAll('[role="menuitemradio"]')].map((option) => option.textContent.trim())
+  )
+  await browser.keys('Escape')
+  await browser.$('[role="menuitemradio"]').waitForExist({ reverse: true })
+  return options
+}

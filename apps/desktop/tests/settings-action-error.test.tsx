@@ -284,30 +284,27 @@ test('the first subscription reconciles an appearance save made after the startu
   )
 })
 
-test('General jumps to the chosen group and another page opens at the top', async () => {
+test('Every page is listed under its group, and another page opens at the top', async () => {
   await withSettings(
     'general',
     (engine) => {
       engine.handlers.set('read_settings', () => ({ sequence: engine.snapshot.sequence, settings: [] }))
     },
     async ({ container, click }) => {
-      const sections = [...container.querySelectorAll<HTMLButtonElement>('nav[aria-label="General sections"] button')]
-      const editor = sections.find((button) => button.textContent === 'Editor')
-      assert.ok(editor)
-      await click(editor)
-      const group = container.querySelector('section[aria-label="Editor"]')
+      const group = container.querySelector('nav[aria-label="Pages"] [role="group"][aria-label="App"]')
       assert.ok(group)
-      assert.equal(container.ownerDocument.activeElement, group)
+      assert.ok(container.querySelector('button[aria-label^="Preferred editor, "]'))
       const content = () => container.querySelector<HTMLElement>('[data-slot="settings-content"]')!
       content().scrollTop = 640
-      const appearance = [...container.querySelectorAll<HTMLButtonElement>('aside button')].find(
-        (button) => button.textContent === 'Appearance'
-      )
-      assert.ok(appearance)
-      await click(appearance)
+      const page = (name: string) =>
+        [...group.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === name)!
+      await click(page('Appearance'))
       assert.ok(container.querySelector('button[aria-label^="Color theme, "]'))
+      assert.equal(container.querySelector('button[aria-label^="New session scene, "]'), null)
       assert.equal(content().scrollTop, 0)
-      assert.equal(container.querySelector('nav[aria-label="General sections"]'), null)
+      await click(page('Scene'))
+      assert.ok(container.querySelector('button[aria-label^="New session scene, "]'))
+      assert.equal(page('Scene').getAttribute('aria-current'), 'page')
     },
     true
   )

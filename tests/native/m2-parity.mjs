@@ -336,7 +336,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   /** Whether a notice in Settings lies wholly inside its visible panel, rather than scrolled or clipped off it. */
   const noticeInSettingsView = () =>
     browser().execute((selector) => {
-      const panel = document.querySelector(`${selector} main`)?.getBoundingClientRect()
+      const panel = document.querySelector(selector)?.getBoundingClientRect()
       if (!panel) return false
       return [...document.querySelectorAll(`${selector} [data-slot="toned-notice"]`)].some((notice) => {
         const box = notice.getBoundingClientRect()

@@ -1,7 +1,7 @@
 import { defineFixture } from '@/fixtures/define-fixture'
 import { SettingsPage } from './settings-page'
 import { SessionViewSettings } from './settings-sections'
-import { ApplicationSettings, GeneralSettings, settingsSections, SettingsSaveStatus } from './application-settings'
+import { ApplicationSettings, GeneralSettings, SettingsSaveStatus } from './application-settings'
 import { LocalErrorLog } from './local-error-log'
 import { applicationSettings, appSettingsPages, errorLog } from './application-settings-samples'
 import type { ApplicationSettingsView, ErrorLogView } from './application-settings-view'
@@ -30,7 +30,6 @@ function Sample({
         onPageChange={() => {}}
         onClose={() => {}}
         notice={notice}
-        sections={settingsSections(page, view, { diagnostics: true })}
         saveStatus={<SettingsSaveStatus view={view.save} onRetry={() => {}} />}
       >
         {page === 'general' ? (
@@ -98,7 +97,6 @@ function ConnectedSample({
     <SettingsPage
       className="h-dvh w-dvw"
       pageId={page}
-      sections={settingsSections(page, applicationSettings)}
       pages={appSettingsPages}
       onPageChange={() => {}}
       onClose={() => {}}
@@ -284,7 +282,6 @@ function PageNavigation({ page = 'general', failed = false }: { page?: 'general'
       className="h-dvh w-dvw"
       pageId={page}
       pages={appSettingsPages}
-      sections={settingsSections(page, view, { diagnostics: true })}
       saveStatus={<SettingsSaveStatus view={view.save} onRetry={ignore} />}
       onPageChange={ignore}
       onClose={ignore}

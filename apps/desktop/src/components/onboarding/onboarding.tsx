@@ -15,9 +15,8 @@ import { HammerheadArt } from '@/components/brand/hammerhead-art'
 import { SceneBackdrop } from '@/components/brand/scene-backdrop'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { CommandToCopy, RowError, SignInPageLink } from '@/components/settings/provider-parts'
-import { SettingsChoice } from '@/components/settings/settings-rows'
 import type { PaletteSetting, ThemeSetting } from '@/components/settings/settings-sections'
-import type { ChoiceView } from '@/components/settings/settings-view'
+import { OnboardingChoice, type ChoiceView } from './onboarding-choice'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { PendingIcon } from '@/components/ui/pending-icon'
@@ -504,7 +503,7 @@ function BasicsStep({
     >
       <div className="surface-card flex flex-col py-1">
         <BasicRow label="Theme">
-          <SettingsChoice
+          <OnboardingChoice
             label="Theme"
             value={value.theme}
             choices={themeChoices}
@@ -512,7 +511,7 @@ function BasicsStep({
           />
         </BasicRow>
         <BasicRow label="Color theme">
-          <SettingsChoice
+          <OnboardingChoice
             label="Color theme"
             value={value.palette}
             choices={paletteChoices}
@@ -520,7 +519,7 @@ function BasicsStep({
           />
         </BasicRow>
         <BasicRow label="Preferred editor">
-          <SettingsChoice
+          <OnboardingChoice
             label="Preferred editor"
             value={value.editor}
             choices={editorChoices}
