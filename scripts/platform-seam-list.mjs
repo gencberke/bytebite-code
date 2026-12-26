@@ -6,6 +6,33 @@
 /** Places where behavior differs by operating system. */
 export const SEAMS = [
   {
+    seam: 'Discover the authenticated same-user relay in a Linux runtime directory',
+    files: ['crates/bytebite-code-remote/src/local_relay.rs']
+  },
+  {
+    seam: 'Remote device profiles and credential persistence',
+    files: ['crates/bytebite-code-remote/src/profile.rs']
+  },
+  {
+    seam: 'Remote pseudoterminal launch and lifecycle',
+    files: [
+      'crates/bytebite-code-runtime/src/bin/bytebite-code-launcher.rs',
+      'crates/bytebite-code-runtime/src/bin/remote_pty/mod.rs',
+      'crates/bytebite-code-remote-io/src/terminal.rs',
+      'crates/bytebite-code-remote-io/src/terminal/unix.rs',
+      'crates/bytebite-code-remote-io/src/terminal/windows.rs'
+    ]
+  },
+  {
+    seam: 'Remote transfer staging and platform integration tests',
+    files: [
+      'apps/desktop/src-tauri/src/remote_download.rs',
+      'crates/bytebite-code-remote-io/src/files.rs',
+      'crates/bytebite-code-remote-io/src/files/unix.rs',
+      'crates/bytebite-code-remote-io/src/tests.rs'
+    ]
+  },
+  {
     seam: 'Isolated page preview',
     files: ['apps/desktop/src-tauri/src/page_preview.rs', 'apps/desktop/src-tauri/src/page_preview/webview2.rs']
   },

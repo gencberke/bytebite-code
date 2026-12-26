@@ -9,6 +9,11 @@ use std::hash::BuildHasher;
 pub(super) struct SessionState {
     pub summary: SessionSummary,
     pub detail: Session,
+    /// Session-local frontier for unread live output, independent of desktop selection.
+    pub content_sequence: u32,
+    /// Only remote file and terminal owners keep strong references. Their
+    /// last drop releases the workspace without taking the engine lock.
+    remote_workspace: std::sync::Weak<()>,
     pub next_turn: u64,
     pub next_item: u64,
     /// Last parent Item in arrival order, including rows retired from live memory.
@@ -95,6 +100,18 @@ impl LiveFieldRevision {
 }
 
 impl SessionState {
+    pub(super) fn remote_workspace_busy(&self) -> bool {
+        self.remote_workspace.strong_count() != 0
+    }
+
+    pub(super) fn reserve_remote_workspace(&mut self) -> std::sync::Arc<()> {
+        self.remote_workspace.upgrade().unwrap_or_else(|| {
+            let guard = std::sync::Arc::new(());
+            self.remote_workspace = std::sync::Arc::downgrade(&guard);
+            guard
+        })
+    }
+
     pub fn new(summary: SessionSummary) -> Self {
         let detail = Session {
             provider_config_home: summary.provider_config_home.clone(),
@@ -119,6 +136,8 @@ impl SessionState {
         Self {
             summary,
             detail,
+            content_sequence: 0,
+            remote_workspace: std::sync::Weak::new(),
             next_turn: 0,
             next_item: 0,
             question_anchor: None,

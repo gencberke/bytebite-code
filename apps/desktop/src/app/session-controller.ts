@@ -377,11 +377,19 @@ export class SessionController {
           ...this.conversationUpdate(snapshot),
           workControl: this.source.workControl?.read(),
           ...(removed ? { draftProjectId: null } : {}),
+          ...(this.source.prepareStart && snapshot.draft ? { draftProjectId: snapshot.draft.projectId } : {}),
           ...(!owner && snapshot.draft && this.state.workspaceDraft.checked
             ? { workspaceDraft: { value: snapshot.draft.workspace, checked: true } }
             : {})
         })
-        if (!owner && initial && snapshot.draft && !snapshot.draft.workspace && !this.state.configurePending) {
+        if (
+          !owner &&
+          this.source.draftScope === undefined &&
+          initial &&
+          snapshot.draft &&
+          !snapshot.draft.workspace &&
+          !this.state.configurePending
+        ) {
           const saved = lastProject(!!this.composer.readDraft())
           const project = snapshot.projects.find((p) => p.id === saved)
           if (project) void this.chooseTarget(project.root, project.id)
@@ -436,6 +444,17 @@ export class SessionController {
           this.childRequests.event(event.sequence, update)
           this.currentHistory?.event(event.sequence, update)
         }
+      },
+      refresh: async () => {
+        const current = this.currentHistory
+        if (this.closed || !current) return
+        const id = current.scope.sessionId
+        const changed = await current.control.refresh(() => this.source.historyReader.control(id))
+        if (!changed || this.closed || current !== this.currentHistory || id !== this.state.selected) return
+        this.childRequests.clear()
+        this.childHistories.reset()
+        this.update(this.conversationUpdate())
+        this.openHistory(true)
       },
       resync: () => {
         this.cancelForkWaits()
@@ -1411,7 +1430,7 @@ export class SessionController {
             fromArchive && !this.state.snapshot?.sessions.some((session) => session.id === id) ? id : undefined
         if (id && !fromArchive && generation === this.selectionGeneration) {
           const projectId = this.state.snapshot?.sessions.find((row) => row.id === id)?.projectId
-          if (projectId) rememberProject(projectId)
+          if (projectId && this.source.draftScope === undefined) rememberProject(projectId)
         }
         this.update({
           selected: id,
@@ -1630,6 +1649,9 @@ export class SessionController {
     const provider = instance?.provider ?? control?.summary.provider ?? setup?.provider ?? 'Codex'
     const turn = control?.latestTurn
     if (!snapshot) return { kind: 'connecting' }
+    if (this.source.canOperate && !this.source.canOperate())
+      return { kind: 'engine', reason: 'This session is read-only while access is unavailable.', continuable: false }
+    if (!selected && !setup && this.source.prepareStart) return { kind: 'no-target' }
     if (snapshot.storage?.error)
       return { kind: snapshot.storage.fault === 'writeFailed' ? 'saving-stopped' : 'history-unavailable' }
     if (snapshot.runtimeRecoveryError)
@@ -2042,6 +2064,15 @@ export class SessionController {
     const generation = this.selectionGeneration
     await pending
     if (generation !== this.selectionGeneration || this.state.selected !== undefined) return
+    if (this.source.prepareStart) {
+      if (project) {
+        // The remote launch view is the single owner of template reads. Publish
+        // the requested project before clearing any previously approved template.
+        this.update({ draftProjectId: project.id })
+        this.source.clearStart?.()
+      }
+      return
+    }
     const returning = project === undefined
     if (returning) {
       if (this.composer.readDraft() || this.composer.readSkills().length || this.draftAttachments.length) return

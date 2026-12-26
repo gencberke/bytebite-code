@@ -1,4 +1,5 @@
-import { useId, useState, type ReactNode } from 'react'
+import { RemoteSessionContext } from '@/components/remote/session-context'
+import { useContext, useId, useState, type ReactNode } from 'react'
 import {
   ArrowCurvedRightIcon,
   ChevronDownMdIcon,
@@ -85,6 +86,8 @@ export function QueuedMessages({
   collapsed: controlledCollapsed,
   onCollapsedChange
 }: QueuedMessagesProps) {
+  // Remote peers can enqueue work, but only the host can change an existing queue.
+  const remote = useContext(RemoteSessionContext)
   const listId = useId()
   const [ownCollapsed, setOwnCollapsed] = useState(false)
   const collapsed = onCollapsedChange ? !!controlledCollapsed : ownCollapsed
@@ -104,24 +107,28 @@ export function QueuedMessages({
           <ActivityMark state="paused" />
           <span className="shrink-0 text-chat-foreground-strong">Queue paused</span>
           <span className="min-w-0 flex-1 truncate text-chat-foreground-faint">
-            {paused.resumeDisabled
-              ? 'Resume after current work ends.'
-              : paused.pausedAgain
-                ? `Tried to resume just now. ${paused.reason ?? 'It paused again.'}`
-                : paused.limited
-                  ? 'Resume queue starts with the first queued message.'
-                  : (paused.reason ?? 'Resume queued work when ready.')}
+            {remote
+              ? (paused.reason ?? 'Resume the queue on the host computer.')
+              : paused.resumeDisabled
+                ? 'Resume after current work ends.'
+                : paused.pausedAgain
+                  ? `Tried to resume just now. ${paused.reason ?? 'It paused again.'}`
+                  : paused.limited
+                    ? 'Resume queue starts with the first queued message.'
+                    : (paused.reason ?? 'Resume queued work when ready.')}
           </span>
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={paused.onResume}
-            disabled={paused.resumeDisabled || paused.resuming}
-            aria-busy={paused.resuming || undefined}
-          >
-            {paused.resuming ? <PendingIcon /> : <PlaySmIcon />}
-            {paused.limited ? 'Resume queue' : 'Resume'}
-          </Button>
+          {!remote && (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={paused.onResume}
+              disabled={paused.resumeDisabled || paused.resuming}
+              aria-busy={paused.resuming || undefined}
+            >
+              {paused.resuming ? <PendingIcon /> : <PlaySmIcon />}
+              {paused.limited ? 'Resume queue' : 'Resume'}
+            </Button>
+          )}
         </div>
       ) : held ? (
         <div role="status" className="flex h-control-sm min-w-0 items-center gap-2 pr-1 pl-3">
@@ -130,10 +137,12 @@ export function QueuedMessages({
           <span className="min-w-0 flex-1 truncate text-chat-foreground-faint">
             {held.reason ?? 'Sends when they end.'}
           </span>
-          <Button size="xs" variant="ghost" onClick={held.onStopTasksAndSend} disabled={held.busy}>
-            {held.busy ? <PendingIcon /> : <StopCircleIcon />}
-            Stop tasks and send
-          </Button>
+          {!remote && (
+            <Button size="xs" variant="ghost" onClick={held.onStopTasksAndSend} disabled={held.busy}>
+              {held.busy ? <PendingIcon /> : <StopCircleIcon />}
+              Stop tasks and send
+            </Button>
+          )}
         </div>
       ) : null}
       <div data-slot="queue-header" className="flex h-control-md min-w-0 items-center gap-2 pr-2 pl-4">
@@ -158,7 +167,7 @@ export function QueuedMessages({
       </div>
       <ul id={listId} hidden={collapsed} className="flex max-h-72 flex-col gap-1 overflow-y-auto px-2">
         {messages.map((message, index) => {
-          const isEditing = editing?.id === message.id
+          const isEditing = !remote && editing?.id === message.id
           // A message that is only Skills shows its pills in the text's place, naming each once.
           const onlySkills = !message.text && !!message.skills?.length
           return (
@@ -179,63 +188,65 @@ export function QueuedMessages({
                     {messageText(message)}
                   </p>
                 )}
-                <div className="flex shrink-0 items-center gap-0.5">
-                  {isEditing ? (
-                    <>
-                      <span className="px-1 text-chat-foreground-strong">Editing in the composer</span>
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        aria-label="Cancel editing the queued message"
-                        onClick={editing.onCancel}
-                      >
-                        Cancel
-                      </Button>
-                    </>
-                  ) : (
-                    <>
-                      {canSteer && message.canSteer !== false ? (
-                        <Unavailable reason={message.steerUnavailable} name="Steer">
-                          <Button
-                            variant="ghost"
+                {!remote && (
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    {isEditing ? (
+                      <>
+                        <span className="px-1 text-chat-foreground-strong">Editing in the composer</span>
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          aria-label="Cancel editing the queued message"
+                          onClick={editing.onCancel}
+                        >
+                          Cancel
+                        </Button>
+                      </>
+                    ) : (
+                      <>
+                        {canSteer && message.canSteer !== false ? (
+                          <Unavailable reason={message.steerUnavailable} name="Steer">
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              disabled={!!message.steerUnavailable}
+                              onClick={() => onSteer(message.id)}
+                            >
+                              <ArrowCurvedRightIcon />
+                              Steer
+                            </Button>
+                          </Unavailable>
+                        ) : null}
+                        {onEdit && message.canEdit !== false ? (
+                          <IconButton
                             size="xs"
-                            disabled={!!message.steerUnavailable}
-                            onClick={() => onSteer(message.id)}
+                            side="top"
+                            label="Edit in the composer"
+                            onClick={() => onEdit(message.id)}
                           >
-                            <ArrowCurvedRightIcon />
-                            Steer
-                          </Button>
-                        </Unavailable>
-                      ) : null}
-                      {onEdit && message.canEdit !== false ? (
-                        <IconButton
-                          size="xs"
-                          side="top"
-                          label="Edit in the composer"
-                          onClick={() => onEdit(message.id)}
-                        >
-                          <PencilIcon />
-                        </IconButton>
-                      ) : null}
-                      {message.deleteUnavailable ? (
-                        <Unavailable reason={message.deleteUnavailable} name="Delete queued message">
-                          <Button variant="ghost" size="icon-xs" aria-label="Delete queued message" disabled>
+                            <PencilIcon />
+                          </IconButton>
+                        ) : null}
+                        {message.deleteUnavailable ? (
+                          <Unavailable reason={message.deleteUnavailable} name="Delete queued message">
+                            <Button variant="ghost" size="icon-xs" aria-label="Delete queued message" disabled>
+                              <TrashIcon />
+                            </Button>
+                          </Unavailable>
+                        ) : (
+                          <IconButton
+                            size="xs"
+                            side="top"
+                            label="Delete queued message"
+                            onClick={() => onDelete(message.id)}
+                          >
                             <TrashIcon />
-                          </Button>
-                        </Unavailable>
-                      ) : (
-                        <IconButton
-                          size="xs"
-                          side="top"
-                          label="Delete queued message"
-                          onClick={() => onDelete(message.id)}
-                        >
-                          <TrashIcon />
-                        </IconButton>
-                      )}
-                    </>
-                  )}
-                </div>
+                          </IconButton>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
               {message.skills?.length && !onlySkills ? (
                 <SkillPills skills={message.skills} className="px-0 pt-0" />

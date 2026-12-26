@@ -38,18 +38,20 @@ export type SessionIdActions = {
   onCopyThreadId?: () => void
 }
 
-export type SessionMenuActions = {
-  ids?: SessionIdActions
-  onRename: () => void
-  onTogglePin: () => void
-  onToggleUnread: () => void
-  /** Absent when the provider instance cannot fork. */
-  onFork?: () => void
-  onArchive?: () => void
-  onPromote?: () => void
-  onMove?: () => void
-  onDelete: () => void
-}
+export type SessionMenuActions =
+  | { ids: SessionIdActions; onArchive?: never }
+  | {
+      ids?: SessionIdActions
+      onRename: () => void
+      onTogglePin: () => void
+      onToggleUnread: () => void
+      /** Absent when the provider instance cannot fork. */
+      onFork?: () => void
+      onArchive?: () => void
+      onPromote?: () => void
+      onMove?: () => void
+      onDelete: () => void
+    }
 
 export type SessionMenuEntry = {
   label: string
@@ -68,6 +70,7 @@ function idEntries(ids: SessionIdActions): SessionMenuEntry[] {
 
 /** One list for every menu and the ⌘K palette, so the row's menus and the tab's "···" never drift apart. */
 export function sessionMenuEntries(view: SessionMenuView, actions: SessionMenuActions): SessionMenuEntry[] {
+  if (!('onRename' in actions)) return idEntries(actions.ids)
   return [
     { label: 'Rename', icon: PencilIcon, onSelect: actions.onRename },
     { label: view.pinned ? 'Unpin' : 'Pin', icon: view.pinned ? UnpinIcon : PinIcon, onSelect: actions.onTogglePin },

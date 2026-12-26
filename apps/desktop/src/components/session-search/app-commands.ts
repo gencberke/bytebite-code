@@ -30,9 +30,9 @@ import type { PaletteCommand } from './palette-commands'
 /** What the window can do now. An action that is absent is not offered. */
 export type AppCommandActions = {
   dashboard?: () => void
-  newSession: () => void
+  newSession?: () => void
   projects: { id: string; name: string; newSession: () => void }[]
-  addProject: () => void
+  addProject?: () => void
   /** The next Session that waits for the user, when there is one. */
   waiting?: { title: string; open: () => void }
   /** The open Session: its row's menu, and what only the open one has. */
@@ -62,6 +62,7 @@ const providerKeywords = 'codex claude antigravity agy opencode'
 const settingsKeywords: Partial<Record<SettingsPageId, string>> = {
   appearance: `theme color dark light font text size motion contrast${supportsWindowTransparency ? ' transparency' : ''}`,
   notifications: 'alerts sound',
+  remote: 'environment connect computer device account pair shell terminal transfer',
   dashboard: 'layout balanced overview priorities reading chat focus model effort automatic recap interval',
   sessions: 'worktree title follow-up compaction',
   'session-view': 'tool calls thinking timeline',
@@ -83,7 +84,7 @@ export function appCommands(actions: AppCommandActions): PaletteCommand[] {
       suggested: true,
       run: waiting.open
     },
-    {
+    actions.newSession && {
       id: 'new-session',
       label: 'New session',
       icon: ComposeEditSquareIcon,
@@ -107,7 +108,7 @@ export function appCommands(actions: AppCommandActions): PaletteCommand[] {
       keywords: 'start chat create project',
       run: project.newSession
     })),
-    {
+    actions.addProject && {
       id: 'add-project',
       label: 'Add project',
       icon: FolderPlusIcon,

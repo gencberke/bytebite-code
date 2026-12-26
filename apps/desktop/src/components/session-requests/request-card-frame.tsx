@@ -1,7 +1,13 @@
+import { RemoteSessionContext } from '@/components/remote/session-context'
 import { XIcon } from '@/components/ui/icons'
-import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { useContext, useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { IconButton } from '@/components/ui/icon-button'
 import { cn } from '@/lib/class-names'
+
+export function useCanRespond() {
+  const remote = useContext(RemoteSessionContext)
+  return !remote || (remote.peer.online && remote.peer.scopes.includes('respond'))
+}
 
 type RequestCardFrameProps = {
   label: string

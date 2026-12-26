@@ -28,6 +28,7 @@ bytebite-code-agent-endpoint = { path = "../../../crates/bytebite-code-agent-end
 bytebite-code-contracts = { path = "../../../crates/bytebite-code-contracts" }
 bytebite-code-engine = { path = "../../../crates/bytebite-code-engine" }
 bytebite-code-provider = { path = "../../../crates/bytebite-code-provider" }
+bytebite-code-remote = { path = "../../../crates/bytebite-code-remote" }
 bytebite-code-runtime = { path = "../../../crates/bytebite-code-runtime" }
 bytebite-code-provider-test-support = { path = "../../../crates/bytebite-code-provider-test-support", optional = true }
 tokio.workspace = true
@@ -50,8 +51,12 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
 gtk = "0.18"
 tauri-plugin-single-instance = "2"
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", features = ["fs"] }
+
 # A second launch is a second process on Windows; it hands over to the first.
 [target.'cfg(windows)'.dependencies]
+tempfile = "3"
 tauri-plugin-single-instance = "2"
 # Web links (shell open), editors (a process start without inherited handles) and keep awake
 # (a power request).
@@ -59,6 +64,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Security",
+    "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_DataExchange",
     "Win32_System_Memory",

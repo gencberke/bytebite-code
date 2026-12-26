@@ -182,6 +182,11 @@ impl State {
     ) -> Option<(String, Option<ArchiveBlocker>)> {
         let session = self.sessions.get(session_id)?;
         let blocker = |text: &str| Some((text.to_string(), None));
+        if session.remote_workspace_busy() {
+            return blocker(
+                "Close remote terminals and finish file transfers before archiving this session.",
+            );
+        }
         if session.summary.pending_requests != 0 {
             return blocker("This session is waiting for your answer. Answer it, then archive.");
         }

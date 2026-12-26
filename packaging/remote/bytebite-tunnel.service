@@ -1,0 +1,26 @@
+[Unit]
+Description=ByteBite userspace HTTPS ingress
+Wants=bytebite-gateway.service
+After=bytebite-gateway.service
+
+[Service]
+Type=simple
+ExecStart=%h/.local/share/bytebite-gateway/current/run-gateway tunnel
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=yes
+LockPersonality=yes
+LimitCORE=0
+LimitNOFILE=4096
+MemoryHigh=320M
+MemoryMax=512M
+MemorySwapMax=0
+CPUQuota=150%
+TasksMax=128
+RuntimeDirectory=bytebite-tunnel
+RuntimeDirectoryMode=0700
+TimeoutStopSec=10s
+
+[Install]
+WantedBy=default.target

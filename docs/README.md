@@ -44,7 +44,8 @@ file, not every document in a category.
 | Each surface's pinned design revision and acceptance state | [UI checkpoint](design/ui-implementation-checkpoint.md) |
 | Work, handoffs and owner decisions | [Working agreement](working-agreement.md), task [workflows](workflows/README.md) |
 | Check selection / execution details | [Testing policy](testing.md) / [native testing guide](testing-native.md) |
-| What works on which operating system; building on Windows | [Platforms](platforms.md) |
+| What works on each OS and how to build on Windows and Linux | [Platforms](platforms.md) |
+| Pair a computer, run a private gateway or diagnose a disconnect | [Remote access](remote-access.md) |
 | Technical plan for dependencies, risk or handoffs | One [plan](plans/README.md) linked from its issue; no plan per chat or routine edit |
 | Why a choice was made / previous observations | [Decisions](decisions.md) / [archive](archive/README.md) |
 | Findings from other projects | [References](reference/README.md) |
@@ -70,6 +71,8 @@ Run from the repository root. Test selection and commands live in testing.
 | `pnpm test:tooling` | Test spec structure, Rust boundary checks, engine test selection, aggregate outcomes, and native runner argument, fixture-pair and measurement tooling. |
 | `pnpm test:app` | Check controller, history and source ordering and reset behavior on the real source. |
 | `pnpm --dir apps/desktop test` | Run the rendered-component tests, including the selected UI SDK pattern checks (`apps/desktop/tests/*.test.tsx`). |
+| `pnpm remote:build` | Build the locked browser transport, web client and Linux gateway. See the [gateway runbook](../packaging/remote/README.md) for prerequisites. |
+| `CHROME_BIN=/absolute/path/to/chromium pnpm test:connected:linux` | Check pairing, a shared Session, transfer, terminal and revocation with two acceptance desktops, a temporary gateway and isolated browsers. |
 | `pnpm dev` | Build the runtime launcher and run the ordinary native app (`tauri dev`); providers are detected at runtime. It uses the development identifier `dev.bytebite.code.dev`, so it never shares the installed app's store. On Windows see [platforms](platforms.md#building-on-windows) for the prerequisites and what the app cannot do yet. |
 | `pnpm package` | Build the signed `ByteBite Code.app` (identifier `dev.bytebite.code`) with its launcher, MIT license and third-party notices, and check it against the [original package contract](archive/release-0.1.0.md#what-the-package-contains): file allowlist, no fixtures or test hooks in the page, no acceptance code in the executable, identity, version and signature. `--identity` names the signing identity when the keychain holds more than one. The record lands in `artifacts/package/`. |
 | `pnpm release <beta\|stable>` | Prepare the next Beta (`X.Y.Z-beta.N`) or Stable (`X.Y.Z`) version across `Cargo.toml`, `apps/desktop/package.json`, `tauri.conf.json` and `Cargo.lock` without committing or pushing. Accepts optional `patch`, `minor`, `major` or an explicit version, plus `--dry-run`. |

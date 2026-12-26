@@ -1,0 +1,210 @@
+/* Only sign-in, pre-connection and account surfaces. The shared SessionScreen
+   owns its viewport and all of its controls. */
+#root[data-remote-web]:has(> .bb-scroll) {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+.bb-scroll,
+.bb-header,
+.bb-banner {
+  font-size: var(--text-row);
+  line-height: var(--text-row--line-height);
+}
+.bb-scroll {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.bb-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(100%, 26rem);
+  margin: auto;
+  padding: 1.5rem;
+  text-align: center;
+  gap: 0.75rem;
+}
+.bb-center :is(h1, h2) {
+  font-size: calc(var(--ui-font-size) + 6px);
+  line-height: 1.4;
+  font-weight: 500;
+}
+.bb-muted,
+.bb-empty-icon {
+  color: var(--muted-foreground);
+}
+.bb-error {
+  color: var(--destructive);
+  overflow-wrap: anywhere;
+}
+.bb-secret {
+  user-select: all;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  padding: 0.75rem;
+  background: var(--muted);
+  border-radius: var(--radius-md);
+}
+.bb-header,
+.bb-brand,
+.bb-switch,
+.bb-row,
+.bb-item,
+.bb-status,
+.bb-presence,
+.bb-panel-title,
+.bb-banner {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.bb-header {
+  flex: none;
+  background: var(--sidebar);
+  color: var(--sidebar-foreground);
+  padding: calc(0.25rem + env(safe-area-inset-top)) max(0.5rem, env(safe-area-inset-right)) 0.25rem
+    max(0.75rem, env(safe-area-inset-left));
+  gap: 0.25rem;
+}
+.bb-brand {
+  flex: none;
+  margin-right: 0.5rem;
+}
+.bb-brand strong,
+.bb-dialog strong,
+.bb-dialog :is(h2, h3) {
+  font-weight: 500;
+}
+.bb-switch {
+  min-width: 0;
+  max-width: min(44vw, 28rem);
+  min-height: var(--spacing-control-md);
+  padding-inline: 0.5rem;
+  font-weight: 500;
+}
+.bb-switch bdi {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bb-switch svg,
+.bb-item svg {
+  flex: none;
+}
+.bb-grow {
+  flex: 1;
+  min-width: 0;
+}
+.bb-status,
+.bb-presence {
+  font-size: var(--text-xs);
+  color: var(--muted-foreground);
+  gap: 0.25rem;
+  white-space: nowrap;
+}
+.bb-status i,
+.bb-presence::before {
+  content: '';
+  background: var(--muted-foreground);
+  border-radius: 50%;
+  width: 0.375rem;
+  height: 0.375rem;
+}
+.bb-status[data-status='connected'] i,
+.bb-presence[data-online='true']::before {
+  background: var(--status-success);
+}
+.bb-status:is([data-status='retrying'], [data-status='connecting']) i {
+  background: var(--status-warning);
+}
+.bb-banner {
+  justify-content: center;
+  padding: 0.375rem 0.75rem;
+  color: var(--status-warning-text);
+  background: var(--status-warning-background);
+}
+.bb-dialog {
+  top: calc(var(--form-top, 0px) + var(--form-height, 100dvh) / 2);
+  max-height: calc(var(--form-height, 100dvh) - 2rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow-wrap: anywhere;
+}
+.bb-panel-title,
+.bb-theme {
+  justify-content: space-between;
+}
+.bb-panel-title {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--popover);
+}
+.bb-section,
+.bb-confirm,
+.bb-item > .bb-grow {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.bb-section + .bb-section,
+.bb-section + .bba-google,
+.bba-google + .bb-section {
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+.bb-section p,
+.bb-item .bb-muted {
+  font-size: var(--text-xs);
+}
+.bb-item {
+  padding-block: 0.5rem;
+  min-width: 0;
+}
+.bb-item > .bb-grow {
+  gap: 0.125rem;
+}
+.bb-computer {
+  padding-inline: 0.5rem;
+}
+.bb-confirm {
+  padding: 0.75rem;
+  background: var(--muted);
+  border-radius: var(--radius-md);
+}
+.bb-confirm strong svg {
+  display: inline;
+  vertical-align: text-bottom;
+}
+.bb-confirm .bb-row {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+@media (max-width: 700px), (pointer: coarse) {
+  .bb-brand strong {
+    display: none;
+  }
+  .bb-switch {
+    max-width: 50vw;
+    gap: 0.25rem;
+  }
+  :is(.bb-scroll, .bb-dialog) :is(input[data-slot='input'], select) {
+    font-size: max(16px, var(--text-row));
+    min-height: var(--spacing-control-lg);
+  }
+  :is(.bb-scroll, .bb-dialog, .bb-header) [data-slot='button'] {
+    min-height: var(--spacing-control-lg);
+  }
+}
+@media (max-width: 420px) {
+  .bb-switch > svg:first-child {
+    display: none;
+  }
+}
+
+.bb-wide {
+  width: 100%;
+}

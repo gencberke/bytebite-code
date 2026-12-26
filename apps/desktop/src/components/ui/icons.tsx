@@ -4,13 +4,13 @@
  * 0.2.2 (MIT, Copyright 2025 OpenAI; see THIRD_PARTY_NOTICES.md). `Mcp` had a fixed dark fill
  * and now takes the text color like the rest.
  *
- * Three Lucide icons have no counterpart in that set and stay:
- * line wrap, keep awake and a linked worktree.
+ * Four Lucide icons have no counterpart in that set and stay:
+ * line wrap, keep awake, a computer and a linked worktree.
  *
  * Like Lucide, an icon is 24px unless its control or a size class sets it, takes the text color,
  * and is hidden from assistive technology unless it is given an accessible name.
  */
-import { Coffee, FolderGit2, TextWrap, type LucideIcon } from 'lucide-react'
+import { Coffee, FolderGit2, Monitor, TextWrap, type LucideIcon } from 'lucide-react'
 import type { ComponentProps, JSX } from 'react'
 
 export type IconProps = ComponentProps<'svg'> & { size?: number | string }
@@ -64,6 +64,7 @@ export const LockCircleIcon = createIcon('lock-circle', '0 0 24 24', [
 ])
 
 export const TextWrapIcon = fromLucide('text-wrap', TextWrap)
+export const ComputerIcon = fromLucide('monitor', Monitor)
 export const CoffeeIcon = fromLucide('coffee', Coffee)
 export const FolderGit2Icon = fromLucide('folder-git-2', FolderGit2)
 

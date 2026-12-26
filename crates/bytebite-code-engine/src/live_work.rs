@@ -13,7 +13,8 @@ impl State {
                 matches!(
                     summary.latest_turn_status,
                     TurnStatus::Working | TurnStatus::Stopping
-                ) || summary.pending_requests > 0
+                ) || session.remote_workspace_busy()
+                    || summary.pending_requests > 0
                     || summary.pending_questions > 0
                     // A held queue waits for an explicit Resume; any other queue starts next.
                     || (!summary.queue.paused && !summary.queue.entries.is_empty())
@@ -33,6 +34,8 @@ impl Engine {
             || Self::storage_failed(&state)
             || state.has_live_work()
             || !state.worktree_launches.is_empty()
+            || !state.branch_switches.is_empty()
+            || !state.removing_worktrees.is_empty()
             || state.provider_checks.values().any(|check| {
                 check
                     .sign_in
@@ -61,8 +64,9 @@ impl Engine {
         true
     }
 
-    /// A working Turn, a pending Request, a running background task or a
-    /// queue about to start. Completed history and idle runtimes are not live work.
+    /// A working Turn, pending Request, running background task, queue about
+    /// to start, open remote terminal or file transfer. Completed history
+    /// and idle runtimes are not live work.
     pub fn has_live_work(&self) -> bool {
         self.0
             .state

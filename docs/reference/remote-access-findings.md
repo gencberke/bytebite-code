@@ -4,6 +4,8 @@
 
 The first release target includes all thirteen capabilities in the plan. This is a technical proposal. No service was provisioned, no reference application was run and no capacity or interoperability result was measured. Repository observations refer to ByteBite Code at `81df263a`. External links describe the upstream behavior reviewed on this date.
 
+For later implementation results, see [integrated evidence](../plans/remote-access.md#evidence-so-far).
+
 ## What actually has to cross the network?
 
 Consider a developer who leaves a Mac running, receives an approval notification on a phone and reviews a patch before answering. The Mac owns the checkout, provider credentials, running processes, history and pending Request. The phone needs an authenticated route, a small current view and the selected patch. Its answer must reach the live Request on that Mac exactly once in effect. If the laptop sleeps, no server copy can answer on its behalf.

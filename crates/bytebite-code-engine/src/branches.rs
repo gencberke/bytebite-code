@@ -249,7 +249,8 @@ impl Engine {
             (state.epoch.clone(), workspace)
         };
         let unchanged = |state: &State| {
-            state.epoch == epoch
+            !state.closing
+                && state.epoch == epoch
                 && workspace_of(state, &target).as_ref() == Ok(&workspace)
                 && target_revision_matches(state, &target, expected)
         };
@@ -329,6 +330,7 @@ impl Engine {
                 .map(|session| Candidate {
                     session_id: session.summary.id.clone(),
                     working: session.summary.latest_turn_status.is_active(),
+                    remote_busy: session.remote_workspace_busy(),
                     activity: session.summary.last_activity_at_ms,
                     title: session.summary.title.clone(),
                     folder: session.summary.workspace.clone(),
@@ -356,6 +358,13 @@ impl Engine {
             .into_iter()
             .filter(|candidate| in_worktree(&candidate.folder))
             .collect();
+        // A confirmation covers working Turns only. Remote resources were
+        // sampled under the claim lock, which now prevents new reservations.
+        if candidates.iter().any(|candidate| candidate.remote_busy) {
+            return refused(
+                "Close remote terminals and finish file transfers in this checkout before switching branches.",
+            );
+        }
         let own = own_session(&target);
         let mut working: Vec<_> = candidates
             .iter()
@@ -543,6 +552,7 @@ impl Engine {
 struct Candidate {
     session_id: String,
     working: bool,
+    remote_busy: bool,
     activity: f64,
     title: String,
     folder: String,
@@ -775,6 +785,38 @@ mod tests {
             );
             std::thread::yield_now();
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn remote_workspace_and_checkout_switch_claim_exclude_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = repository(dir.path());
+        let engine = Engine::open(workspace.clone(), Arc::new(Peer), dir.path().join("store"));
+        let session = start(&engine, "open", "finish");
+        wait_status(&engine, &session, false).await;
+        draft_at(&engine, &workspace);
+        let (_, terminal) = engine.reserve_remote_workspace(&session).unwrap();
+        let request = draft_switch(&engine, "feature", true);
+        assert!(matches!(
+            engine.switch_branch(request),
+            Ok(BranchSwitchOutcome::Refused { message }) if message.contains("remote")
+        ));
+        assert_eq!(head(&workspace), "main");
+        drop(terminal);
+        let weak = Arc::downgrade(&engine.0);
+        on_stage(&engine, move |stage| {
+            if stage == "claimed" {
+                let engine = Engine(weak.upgrade().unwrap());
+                assert!(engine.reserve_remote_workspace(&session).is_err());
+                assert!(!engine.reserve_idle_shutdown());
+            }
+        });
+        assert!(matches!(
+            engine.switch_branch(draft_switch(&engine, "feature", true)),
+            Ok(BranchSwitchOutcome::Switched { .. })
+        ));
+        assert_eq!(head(&workspace), "feature");
+        engine.shutdown().await;
     }
 
     #[tokio::test(flavor = "multi_thread")]

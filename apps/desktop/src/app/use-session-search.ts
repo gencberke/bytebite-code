@@ -8,12 +8,21 @@ export type SearchRequest = {
   controller: SessionController
   source: SessionSearchSource
   onClose(): void
+  onOpenSession?(): void
   onFind(result: SessionFindResults): void
   picks: Map<string, string>
   /** Whether a query is for the Sessions' search; one that is not reads nothing. */
   searches?: (query: string) => boolean
 }
-export function useSessionSearch({ controller, source, onClose, onFind, picks, searches }: SearchRequest) {
+export function useSessionSearch({
+  controller,
+  source,
+  onClose,
+  onOpenSession,
+  onFind,
+  picks,
+  searches
+}: SearchRequest) {
   const [query, setQuery] = useState('')
   const [refresh, setRefresh] = useState(0)
   const [missing, setMissing] = useState(false)
@@ -156,6 +165,7 @@ export function useSessionSearch({ controller, source, onClose, onFind, picks, s
       }
       transfer.current = !!found
       dismiss()
+      onOpenSession?.()
       if (found) onFind(found)
     } catch (error) {
       if (ticket !== generation.current) return

@@ -10,11 +10,12 @@ import './fonts'
 import '@/styles/app.css'
 import { TooltipProvider } from '@/components/ui/tooltip'
 
-import { SessionScreen } from '@/screens/session-screen'
+import { EnvironmentWorkspace } from '@/screens/environment-workspace'
+import { saveRemoteDownload } from '@/real-source/remote-download'
 import { FirstRunGate } from '@/screens/onboarding-screen'
 import { SessionController } from './session-controller'
 import { createRealSessionSource } from '@/real-source/session-source'
-import { realPlatform, writeClipboardText } from '@/real-source/platform-source'
+import { realPlatform, remoteClient, writeClipboardText } from '@/real-source/platform-source'
 import { RealWindowClose } from '@/real-source/window-close-source'
 import { WindowCloseConfirmation } from '@/screens/window-close-confirmation'
 import { createSystemClock } from '@/lib/clock'
@@ -74,7 +75,7 @@ function render(ready: boolean) {
   const app = ready && (
     <FirstRunGate controller={controller}>
       <ClipboardWriter.Provider value={writeClipboardText}>
-        <SessionScreen controller={controller} />
+        <EnvironmentWorkspace controller={controller} client={remoteClient} saveDownload={saveRemoteDownload} />
       </ClipboardWriter.Provider>
     </FirstRunGate>
   )

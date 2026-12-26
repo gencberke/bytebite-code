@@ -136,7 +136,7 @@ pub async fn install_app_update(
         .try_lock()
         .map_err(|_| "An app update is already running.")?;
     let engine = app.state::<Engine>();
-    if engine.has_live_work() || engine.installer_running() {
+    if engine.has_live_work() || engine.installer_running() || crate::remote_access::active(&app) {
         return Err(BUSY);
     }
     if check_app_update(app.clone(), beta)
@@ -176,7 +176,10 @@ pub async fn install_app_update(
         .map_err(|_| "Download or signature verification failed. Check again.")?;
     // An ordinary Quit during the download must never turn into an install.
     let mut pending = updates.pending.lock().map_err(|_| BUSY)?;
-    if app.state::<crate::window_close::Lifetime>().closing() || !engine.reserve_idle_shutdown() {
+    if app.state::<crate::window_close::Lifetime>().closing()
+        || crate::remote_access::active(&app)
+        || !engine.reserve_idle_shutdown()
+    {
         return Err(BUSY);
     }
     *pending = Some((update, bytes));

@@ -17,6 +17,26 @@ mod keep_awake;
 mod limit_recovery;
 mod local_errors;
 mod provider_commands;
+mod remote;
+pub mod remote_agent;
+pub mod remote_client;
+pub use remote_client::{RemoteClientAction, RemoteClientResult, RemoteClientStatus};
+pub mod remote_directory;
+pub mod remote_io;
+pub use remote::{
+    RemoteFrame, RemoteGrant, RemoteHostAction, RemoteHostMode, RemoteHostResult, RemoteHostStatus,
+    RemoteOperation, RemoteResponse, RemoteScope,
+};
+pub use remote_agent::{
+    RemoteAgentCall, RemoteAgentReply, RemoteProject, RemoteRequest, RemoteSendStatus,
+    RemoteSession, RemoteTemplate, RemoteTurn,
+};
+pub use remote_directory::{
+    RemoteDirectoryBinding, RemoteDirectoryCall, RemoteDirectoryDevice, RemoteDirectoryError,
+    RemoteDirectoryReply, RemoteDirectorySnapshot, RemotePairRequest, RemoteProofPurpose,
+    RemotePushCategory, RemotePushPayload, RemoteRole,
+};
+pub use remote_io::{RemoteFileEntry, RemoteIoActivity, RemoteIoCall, RemoteIoReply};
 mod resource_usage;
 mod session_archive;
 mod session_search;
@@ -2116,7 +2136,7 @@ pub const PROFILE_RETIRED_REASON: &str = "The original provider profile was remo
 
 pub fn typescript() -> String {
     let config = ts_rs::Config::default();
-    let declarations = [
+    let declarations = vec![
         BackgroundTaskKind::decl(&config),
         BackgroundTaskEnd::decl(&config),
         BackgroundTaskState::decl(&config),
@@ -2353,6 +2373,13 @@ pub fn typescript() -> String {
         WorkspaceImageFailure::decl(&config),
         PagePreview::decl(&config),
     ];
+    let declarations = declarations
+        .into_iter()
+        .chain(remote::declarations(&config))
+        .chain(remote_agent::declarations(&config))
+        .chain(remote_client::declarations(&config))
+        .chain(remote_directory::declarations(&config))
+        .chain(remote_io::declarations(&config));
     // The user took these Sessions' provider away, so the shell does not show them as errors.
     let retired_reasons = [PROVIDER_REMOVED_REASON, PROFILE_RETIRED_REASON]
         .map(|reason| format!("  {reason:?}"))
@@ -2362,6 +2389,7 @@ pub fn typescript() -> String {
         // ts-rs leaves a separator space before a field's multiline documentation.
         declarations
             .map(|s| format!("export {s}"))
+            .collect::<Vec<_>>()
             .join("\n\n")
             .replace(" \n", "\n")
     )

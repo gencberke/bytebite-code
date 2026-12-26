@@ -122,8 +122,10 @@ pub(crate) fn on_window_event(window: &Window, event: &WindowEvent) {
         return;
     };
     let app = window.app_handle();
-    // During shutdown, and for any window but the last, a close is only a close.
-    if app.state::<Lifetime>().closing() || app.webview_windows().len() > 1 {
+    if app.state::<Lifetime>().closing()
+        || window.label() != MAIN_WINDOW
+        || app.webview_windows().keys().any(|id| id != MAIN_WINDOW)
+    {
         return;
     }
     let Some(engine) = app.try_state::<Engine>() else {
@@ -132,7 +134,7 @@ pub(crate) fn on_window_event(window: &Window, event: &WindowEvent) {
     match close_action(
         keep_running(engine.read_settings()),
         CAN_REOPEN_IN_BACKGROUND,
-        || engine.has_live_work(),
+        || engine.has_live_work() || crate::remote_access::active(app),
     ) {
         CloseAction::ShutDown => {}
         CloseAction::Hide => {

@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { RowButton } from '@/components/ui/row-button'
 import { PendingIcon } from '@/components/ui/pending-icon'
 import { cn } from '@/lib/class-names'
-import { RequestCardFrame } from './request-card-frame'
+import { RequestCardFrame, useCanRespond } from './request-card-frame'
 import type { ApprovalRequestView } from './request-view'
 
 type ApprovalCardProps = {
@@ -19,6 +19,7 @@ type ApprovalCardProps = {
 /** An approval the agent waits on, shown in the composer dock until answered. */
 export function ApprovalCard({ request, submittingOptionId, defaultDetailsOpen = false, onChoose }: ApprovalCardProps) {
   const [detailsOpen, setDetailsOpen] = useState(defaultDetailsOpen)
+  const canRespond = useCanRespond()
   const busy = submittingOptionId !== undefined
   // The buttons carry labels only, as in the design; what each option does is in Details.
   const described = request.options.filter((option) => option.detail)
@@ -94,7 +95,7 @@ export function ApprovalCard({ request, submittingOptionId, defaultDetailsOpen =
               aria-label={option.label}
               aria-description={option.detail}
               variant={index === 0 ? 'default' : 'outline'}
-              disabled={busy}
+              disabled={busy || !canRespond}
               onClick={() => onChoose?.(option.id)}
             >
               {sending && <PendingIcon />}

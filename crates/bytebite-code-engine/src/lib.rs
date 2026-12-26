@@ -60,6 +60,7 @@ mod provider_runtime;
 mod provider_sign_in;
 mod question;
 mod queue;
+mod remote_agent;
 mod reported_model_options;
 mod resource_usage;
 mod restart_continuation;
@@ -381,6 +382,14 @@ impl State {
     /// refused, never indexed, so inconsistent state cannot panic under the lock.
     fn apply(&mut self, update: &EntityUpdate) -> Result<(), String> {
         self.search.changed(update, &self.sessions, self.sequence);
+        if let EntityUpdate::ItemChanged { session_id, .. }
+        | EntityUpdate::ContentAppended { session_id, .. }
+        | EntityUpdate::RequestChanged { session_id, .. }
+        | EntityUpdate::TurnChanged { session_id, .. } = update
+            && let Some(session) = self.sessions.get_mut(session_id)
+        {
+            session.content_sequence = self.sequence;
+        }
         match update {
             EntityUpdate::ProviderProfilesChanged {
                 profiles: active,
@@ -2138,7 +2147,14 @@ impl Engine {
         managed_workspace: Option<ManagedWorkspace>,
         restart_ticket: Option<String>,
     ) -> CommandReceipt {
-        self.dispatch_reading(command, prepared, managed_workspace, restart_ticket, None)
+        self.dispatch_reading(
+            command,
+            prepared,
+            managed_workspace,
+            restart_ticket,
+            None,
+            None,
+        )
     }
     /// [`Self::dispatch_prepared`] for the pass after a provider check, given
     /// the worktree choice the first pass resolved (GEN-74).
@@ -2149,6 +2165,7 @@ impl Engine {
         mut managed_workspace: Option<ManagedWorkspace>,
         restart_ticket: Option<String>,
         carried: Option<folder_reads::ResolvedLaunch>,
+        remote: Option<&remote_agent::SendFence>,
     ) -> CommandReceipt {
         let mut verified: Option<(_, PathBuf)> = None;
         let mut reads = folder_reads::FolderReads::default();
@@ -2196,6 +2213,7 @@ impl Engine {
                     &mut managed_workspace,
                     restart_ticket,
                     &reads,
+                    remote,
                 );
             }
             drop(state);
@@ -2258,6 +2276,7 @@ impl Engine {
             }
         }
     }
+    #[allow(clippy::too_many_arguments)]
     fn dispatch_locked(
         &self,
         mut state: impl std::ops::DerefMut<Target = State>,
@@ -2266,6 +2285,7 @@ impl Engine {
         managed_workspace: &mut Option<ManagedWorkspace>,
         restart_ticket: Option<String>,
         reads: &folder_reads::FolderReads,
+        remote: Option<&remote_agent::SendFence>,
     ) -> CommandReceipt {
         #[cfg(test)]
         if self
@@ -2329,6 +2349,13 @@ impl Engine {
             // A competing delivery must not save a refusal over this command's receipt.
             receipt.error = Some("Continuation is already being prepared.".into());
             return receipt;
+        }
+        // Repeat the remote admission fence after every unlocked folder or
+        // provider read. Only a still-current, connected send can commit.
+        if let Some(fence) = remote
+            && !fence.current(&state)
+        {
+            return Self::refused(command.id().into(), "Remote send is stale");
         }
         let needs_latest = match operation.as_ref() {
             Command::SendMessage { session_id, .. }
@@ -3609,6 +3636,7 @@ impl Engine {
                     managed_workspace.take(),
                     restart_ticket,
                     reads.resolved_launch(),
+                    remote,
                 );
                 drop(guard);
                 return receipt;

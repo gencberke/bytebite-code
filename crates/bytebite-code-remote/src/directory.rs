@@ -1,0 +1,268 @@
+use bytebite_code_contracts::{
+    RemoteDirectoryCall as Call, RemoteDirectoryError as Error, RemoteDirectoryReply as Reply,
+    RemoteDirectorySnapshot, RemoteProofPurpose, RemoteRole,
+};
+use iroh::SecretKey;
+use reqwest::{Client, redirect::Policy};
+use std::time::Duration;
+use url::Url;
+use zeroize::Zeroizing;
+
+pub(super) const OFFLINE: &str = "Cannot reach the gateway. Check the address and your connection.";
+pub(super) const DENIED: &str =
+    "Access has expired or this device is suspended. Sign out and sign in again.";
+const INVALID: &str = "The gateway did not return a valid response.";
+
+pub fn origin(input: &str) -> Result<String, String> {
+    gateway_url(input).map(|url| url.origin().ascii_serialization())
+}
+
+fn gateway_url(input: &str) -> Result<Url, String> {
+    const MESSAGE: &str =
+        "Enter the HTTPS address of your gateway without a path, query or credentials.";
+    if input.len() > 1024
+        || input
+            .chars()
+            .any(|ch| ch.is_control() || ch == '\\' || ch == '@')
+    {
+        return Err(MESSAGE.into());
+    }
+    let url = Url::parse(input.trim()).map_err(|_| MESSAGE)?;
+    let local = cfg!(debug_assertions)
+        && url.scheme() == "http"
+        && matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"));
+    if (url.scheme() != "https" && !local)
+        || url.cannot_be_a_base()
+        || !url.has_host()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(MESSAGE.into());
+    }
+    Ok(url)
+}
+
+#[derive(Clone)]
+pub(super) struct Directory {
+    http: Client,
+    pub origin: String,
+}
+
+pub(super) struct Membership {
+    pub token: Zeroizing<String>,
+    pub snapshot: RemoteDirectorySnapshot,
+}
+
+// A gateway restart can invalidate a session token without revoking the device.
+// Stop using that token's lease before attempting a fresh proof.
+pub(super) fn sync_snapshot(
+    result: Result<Reply, String>,
+    disconnect: impl FnOnce() -> Result<(), String>,
+) -> Result<Option<RemoteDirectorySnapshot>, String> {
+    match result {
+        Ok(Reply::Snapshot { snapshot }) => Ok(Some(snapshot)),
+        Err(message) if message == DENIED => {
+            disconnect()?;
+            Ok(None)
+        }
+        Err(message) => Err(message),
+        Ok(_) => Ok(None),
+    }
+}
+
+pub(super) fn message(error: Error) -> String {
+    match error {
+        Error::Invalid => "Check your account, password and device name.",
+        Error::Unauthorized => DENIED,
+        Error::Forbidden => DENIED,
+        Error::Conflict => {
+            "This account or device already exists, or the request was already handled."
+        }
+        Error::Expired => "The request expired. Start again.",
+        Error::RateLimited => "Too many requests. Wait a moment and try again.",
+        Error::Unavailable => OFFLINE,
+    }
+    .into()
+}
+
+impl Directory {
+    pub fn new(input: &str) -> Result<Self, String> {
+        let url = gateway_url(input)?;
+        let host = url.host_str().ok_or(OFFLINE)?;
+        Ok(Self {
+            origin: url.origin().ascii_serialization(),
+            http: Client::builder()
+                .dns_resolver(super::resolution::GatewayDns(host.to_owned()))
+                .timeout(Duration::from_secs(10))
+                .connect_timeout(Duration::from_secs(5))
+                .redirect(Policy::none())
+                .build()
+                .map_err(|_| OFFLINE)?,
+        })
+    }
+
+    pub async fn call(&self, token: Option<&str>, call: Call) -> Result<Reply, String> {
+        let mut request = self
+            .http
+            .post(format!("{}/api/v1", self.origin))
+            .json(&call);
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        let mut response = request.send().await.map_err(|_| OFFLINE)?;
+        let success = response.status().is_success();
+        let mut data = Zeroizing::new(Vec::new());
+        while let Some(bytes) = response.chunk().await.map_err(|_| OFFLINE)? {
+            if data.len() + bytes.len() > 256 * 1024 {
+                return Err(INVALID.into());
+            }
+            data.extend_from_slice(&bytes);
+        }
+        match serde_json::from_slice(&data).map_err(|_| INVALID)? {
+            Reply::Error { code } => Err(message(code)),
+            reply if success => Ok(reply),
+            _ => Err(INVALID.into()),
+        }
+    }
+
+    pub async fn prove(
+        &self,
+        key: &SecretKey,
+        account: &str,
+        label: &str,
+        enrollment: Option<&str>,
+    ) -> Result<Membership, String> {
+        self.prove_role(key, account, label, enrollment, RemoteRole::Host)
+            .await
+    }
+
+    pub async fn prove_role(
+        &self,
+        key: &SecretKey,
+        account: &str,
+        label: &str,
+        enrollment: Option<&str>,
+        role: RemoteRole,
+    ) -> Result<Membership, String> {
+        let endpoint_id = key.public().to_string();
+        let purpose = if enrollment.is_some() {
+            RemoteProofPurpose::Enroll
+        } else {
+            RemoteProofPurpose::Renew
+        };
+        let Reply::Challenge { challenge } = self
+            .call(
+                enrollment,
+                Call::Challenge {
+                    account_id: account.to_owned(),
+                    endpoint_id: endpoint_id.clone(),
+                    role,
+                    purpose,
+                },
+            )
+            .await?
+        else {
+            return Err(INVALID.into());
+        };
+        let expected = format!(
+            "ByteBite directory proof v1\n{}\n{account}\n{endpoint_id}\n{role:?}\n{purpose:?}\n",
+            self.origin
+        );
+        if challenge.len() > 2048
+            || !challenge.strip_prefix(&expected).is_some_and(|nonce| {
+                nonce.len() >= 32 && nonce.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+        {
+            return Err(INVALID.into());
+        }
+        let signature = hex::encode(key.sign(challenge.as_bytes()).to_bytes());
+        let Reply::Session { token, snapshot } = self
+            .call(
+                enrollment,
+                Call::Prove {
+                    challenge,
+                    signature,
+                    label: label.to_owned(),
+                },
+            )
+            .await?
+        else {
+            return Err(INVALID.into());
+        };
+        if snapshot.account_id != account
+            || !snapshot
+                .devices
+                .iter()
+                .any(|d| d.role == role && d.endpoint_id == endpoint_id && !d.suspended)
+        {
+            return Err(DENIED.into());
+        }
+        Ok(Membership {
+            token: Zeroizing::new(token),
+            snapshot,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_a_denied_sync_invalidates_the_lease_before_reproof() {
+        let mut disconnected = false;
+        let outage = OFFLINE;
+        let error = sync_snapshot(Err(outage.into()), || {
+            disconnected = true;
+            Ok(())
+        });
+        assert_eq!(error.unwrap_err(), outage);
+        assert!(!disconnected);
+        let reprove = sync_snapshot(Err(DENIED.into()), || {
+            disconnected = true;
+            Ok(())
+        });
+        assert!(reprove.unwrap().is_none());
+        assert!(disconnected);
+    }
+
+    #[test]
+    fn directory_construction_does_not_need_a_tokio_runtime() {
+        assert!(Directory::new("https://gateway.example.org").is_ok());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an explicitly configured public gateway"]
+    async fn gateway_status_without_credentials() {
+        let origin = std::env::var("BYTEBITE_REMOTE_PROBE_ORIGIN").unwrap();
+        let directory = Directory::new(&origin).unwrap();
+        assert!(matches!(
+            directory.call(None, Call::GoogleStatus).await.unwrap(),
+            Reply::GoogleStatus { .. }
+        ));
+    }
+
+    #[test]
+    fn credentials_only_go_to_a_single_explicit_origin() {
+        assert_eq!(
+            origin("https://Gate.Example.org:443/").unwrap(),
+            "https://gate.example.org"
+        );
+        for bad in [
+            "https://evil.test@gate.example.org",
+            "http://example.org",
+            "https://gate.example.org/path",
+            "https://gate.example.org/?redirect=evil",
+            "file:///mnt/host",
+            "data:text/html,foo",
+            "https://host/#fragment",
+            "https://foo\\bar",
+            "https://bad\nurl",
+            "http://localhost.work",
+        ] {
+            assert!(origin(bad).is_err(), "{bad}");
+        }
+    }
+}

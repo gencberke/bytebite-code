@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { RowButton } from '@/components/ui/row-button'
 import { cn } from '@/lib/class-names'
-import { RequestCardFrame } from './request-card-frame'
+import { RequestCardFrame, useCanRespond } from './request-card-frame'
 import type { QuestionAnswer, QuestionView } from './request-view'
 
 type QuestionCardProps = {
@@ -48,6 +48,7 @@ export function QuestionCard({
   draft,
   onDraftChange
 }: QuestionCardProps) {
+  const canRespond = useCanRespond()
   const [localStep, setLocalStep] = useState(initialStep)
   const [localAnswers, setLocalAnswers] = useState<QuestionAnswer[]>(
     () => initialAnswers ?? questions.map((question) => emptyAnswer(question.id))
@@ -60,7 +61,7 @@ export function QuestionCard({
     else setLocalStep(next)
   }
   const advanceTimer = useRef<number | undefined>(undefined)
-  useEffect(() => () => window.clearTimeout(advanceTimer.current), [])
+  useEffect(() => () => window.clearTimeout(advanceTimer.current), [canRespond])
 
   const question = questions[step]
   const answer = answers[step]
@@ -69,7 +70,7 @@ export function QuestionCard({
   const last = step === questions.length - 1
   const answered = isAnswered(answer)
   const canMove = answered || question.optional
-  const locked = submitting || !!onRetryAnswer
+  const locked = !canRespond || submitting || !!onRetryAnswer
   const actionLabel = submitting
     ? 'Sending…'
     : onRetryAnswer
@@ -89,7 +90,7 @@ export function QuestionCard({
   }
 
   const move = () => {
-    if (submitting) return
+    if (!canRespond || submitting) return
     if (onRetryAnswer) return onRetryAnswer()
     if (!canMove) return
     if (!last) return setStep(step + 1)
@@ -141,8 +142,8 @@ export function QuestionCard({
       label="Question from the agent"
       icon={<ActivityMark state="needs-answer" />}
       title={question.prompt}
-      onCancel={onCancel}
-      onKeyDown={onKeyDown}
+      onCancel={canRespond ? onCancel : undefined}
+      onKeyDown={canRespond ? onKeyDown : undefined}
       busy={submitting}
       view={step}
     >
@@ -258,7 +259,7 @@ export function QuestionCard({
           )}
           <Button
             variant={answered || onRetryAnswer ? 'default' : 'ghost'}
-            disabled={submitting || (!onRetryAnswer && !canMove)}
+            disabled={!canRespond || submitting || (!onRetryAnswer && !canMove)}
             onClick={move}
           >
             {actionLabel}

@@ -1,0 +1,19 @@
+@media (max-width: 700px) {
+  #root[data-remote-web] [data-slot='app-shell'] {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  #root[data-remote-web] [data-slot='app-shell'] > aside {
+    overscroll-behavior: contain;
+  }
+
+  #root[data-remote-web] [data-session-row-id] .sidebar-row {
+    min-height: var(--spacing-bar);
+    justify-content: center;
+  }
+
+  #root[data-remote-web] [data-slot='main-frame'][inert] {
+    pointer-events: none;
+  }
+}

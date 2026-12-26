@@ -20,7 +20,7 @@ import type { FirstRunSource } from './first-run-source'
 import type { BranchSource } from './branch-source'
 import type { WorktreeSource } from './worktree-source'
 import type { SessionCheckoutsSource } from './session-checkouts-source'
-import type { InactivityArchiveSource, SessionArchiveSource } from './session-archive-source'
+import type { ArchivedSessionsSource, InactivityArchiveSource, SessionArchiveSource } from './session-archive-source'
 import type { NotificationSettingsSource } from './notifications-source'
 import type { KeepAwakeSource } from './keep-awake-source'
 import type { ResourceUsageSource } from './resource-usage-source'
@@ -47,6 +47,8 @@ export class UnconfirmedCommand extends Error {
 export interface SessionObserver {
   snapshot(value: Snapshot): void
   event(value: EngineEvent): void
+  /** A cursor changed without an event payload. Keep the current view during the bounded reload. */
+  refresh?(): Promise<void> | void
   resync(): void
   error(message: string): void
 }
@@ -66,6 +68,12 @@ export interface SessionConnection {
 
 /** Existing domain contracts cross this seam; native transport and setup stay behind it. */
 export interface SessionSource {
+  /** Separate local drafts and retry identities from each paired device grant. */
+  readonly draftScope?: string
+  /** A remote launch inherits a host-confirmed workspace and provider from an existing session. */
+  prepareStart?(sessionId: string): Promise<import('../generated/contracts').RemoteTemplate>
+  clearStart?(): void
+  canOperate?(): boolean
   /** Another selection on the window's existing connection. Closing it releases only that view. */
   createPane?(): SessionSource
   readonly dashboard?: import('./dashboard-source').DashboardSource
@@ -95,6 +103,7 @@ export interface SessionSource {
   readonly sidePanels?: SidePanelSource
   readonly sidebarPreferences?: SidebarPreferencesSource
   readonly sessionArchive?: SessionArchiveSource
+  readonly archivedSessions?: ArchivedSessionsSource
   readonly inactivityArchive?: InactivityArchiveSource
   readonly archiveRetention?: InactivityArchiveSource
   readonly notifications?: NotificationSettingsSource

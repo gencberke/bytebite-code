@@ -1,0 +1,72 @@
+.bba-viewport {
+  display: flex;
+  flex-direction: column;
+  height: var(--form-height, 100dvh);
+  overflow-y: auto;
+  scroll-padding-block: 1rem;
+}
+.bba-auth {
+  width: min(100%, 25rem);
+  margin: auto;
+  padding: 1.5rem 1rem;
+  flex: none;
+}
+.bba-brand,
+.bba-row,
+.bba-actions,
+.bba-navigation {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.bba-brand {
+  font-weight: 500;
+  margin-bottom: 1.5rem;
+}
+.bba-brand .bb-muted {
+  font-weight: 400;
+}
+.bba-heading {
+  margin-bottom: 1rem;
+}
+.bba-heading h1 {
+  margin-bottom: 0.25rem;
+}
+.bba-form,
+.bba-field,
+.bba-google {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 0.75rem;
+}
+.bba-field {
+  gap: 0.375rem;
+  font-weight: 500;
+}
+.bba-field input {
+  font-weight: 400;
+}
+.bba-hint {
+  margin-top: -0.5rem;
+  font-size: var(--text-xs);
+}
+.bba-row,
+.bba-navigation {
+  justify-content: space-between;
+}
+.bba-navigation {
+  margin-top: 0.75rem;
+}
+.bba-actions > button {
+  flex: auto;
+}
+.bba-note a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 0.25rem;
+}

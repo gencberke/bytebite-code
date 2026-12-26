@@ -2597,3 +2597,6 @@ async fn eight_streaming_children_do_not_block_the_scheduler_behind_storage() {
         "timer waited for the lock watchdog: {elapsed:?}"
     );
 }
+
+#[path = "remote_agent_tests.rs"]
+mod remote_agent_tests;

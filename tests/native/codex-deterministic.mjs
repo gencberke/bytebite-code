@@ -24,6 +24,10 @@ const peerJournal = (app) => jsonLines(join(app.control, 'peer.jsonl'))
 const occurrences = (text, part) => text.split(part).length - 1
 export async function runCodexAcceptance({ service, binary, run, only }) {
   await mkdir(run, { recursive: true })
+  if (only === 'remote-access') {
+    const { runRemoteAcceptance } = await import('./remote-access.mjs')
+    return runRemoteAcceptance({ service, binary, run })
+  }
   const quitOnClose = process.platform === 'win32' || process.platform === 'linux'
   const quitCase = quitOnClose ? 'C6-window-quit' : 'C6-menu'
   const backgroundCase = quitOnClose ? 'C7-minimize' : 'C7-window-close'

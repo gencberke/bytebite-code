@@ -6,6 +6,7 @@ import {
   ColorThemeIcon,
   EyeIcon,
   GridIcon,
+  GlobeIcon,
   PluginIcon,
   SettingsSliderIcon
 } from '@/components/ui/icons'
@@ -15,7 +16,8 @@ export const settingsGroups = [
   [
     { id: 'general', label: 'General', icon: SettingsSliderIcon },
     { id: 'appearance', label: 'Appearance', icon: ColorThemeIcon },
-    { id: 'notifications', label: 'Notifications', icon: BellIcon }
+    { id: 'notifications', label: 'Notifications', icon: BellIcon },
+    { id: 'remote', label: 'Remote access', icon: GlobeIcon }
   ],
   [
     { id: 'dashboard', label: 'Dashboard', icon: GridIcon },

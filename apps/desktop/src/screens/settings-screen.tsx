@@ -1,3 +1,6 @@
+import { RemoteSettings } from '@/components/remote/remote-settings'
+import { useHostView } from './remote-access'
+import type { RemoteSource } from '@/app-source/remote-source'
 import { DashboardPreferences } from './dashboard-preferences'
 import { useCallback, useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
@@ -248,6 +251,12 @@ function SettingsProviders({
   )
 }
 
+function HostSettings({ source }: { source: RemoteSource }) {
+  return (
+    <RemoteSettings view={useHostView(source)} clientOrigin={source.clientOrigin()} onConnect={source.openClient} />
+  )
+}
+
 export function SettingsScreen({
   appUpdate,
   controller,
@@ -324,6 +333,7 @@ export function SettingsScreen({
         actionError ? <ActionErrorNotice error={actionError} onDismiss={controller.dismissActionError} /> : undefined
       }
     >
+      {shown === 'remote' && controller.platform.remote && <HostSettings source={controller.platform.remote} />}
       {appearanceSource && appearance && shown === 'appearance' ? (
         <AppearanceSettings
           value={appearanceSettingsValue(appearance.draft)}

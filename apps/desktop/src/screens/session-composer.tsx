@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useSyncExternalStore, type ReactNode } from 'react'
+import { RemoteSessionContext } from '@/components/remote/session-context'
+import { useContext, useCallback, useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { ProviderState } from '@/app-source/provider-source'
 import type { FollowUpBehavior, SettingsSource } from '@/app-source/settings-source'
@@ -97,6 +98,16 @@ export function ComposerPane({
   const view = useSyncExternalStore(controller.composerView.subscribe, controller.composerView.read)
   useSyncExternalStore(controller.composer.subscribeTarget, controller.composer.readTarget)
   const { selected, session, turn, work: control, configuring } = view
+  const remote = useContext(RemoteSessionContext)
+  const unavailable =
+    remote &&
+    (!remote.peer.scopes.includes('operate')
+      ? 'This device has read-only access.'
+      : !remote.peer.online
+        ? 'Reconnecting to ' + remote.peer.label + '…'
+        : !selected && !setup
+          ? 'Choose a project on the computer first.'
+          : undefined)
   const { configure, openDraft, stop, setDraft } = controller
   const composerStatus = controller.composerStatus
   // A queued message being edited takes the box; the Session's own draft waits untouched.
@@ -315,7 +326,7 @@ export function ComposerPane({
             }
           : undefined
       }
-      turn={storageError ? 'idle' : turnState}
+      turn={storageError || unavailable ? 'idle' : turnState}
       sendMode={sendMode}
       restoredAttachmentCount={edit ? 0 : restoredSteer || restoredQueue || restoredSend}
       alternateMode={alternateMode}
@@ -326,20 +337,22 @@ export function ComposerPane({
         steer: turnState === 'stopping' ? steerAfterStopReason : undefined
       }}
       disabledReason={
-        edit?.saving
-          ? savingEditReason
-          : configuring
-            ? composerBlockText({ kind: 'updating-settings' })
-            : block
-              ? composerBlockText(block)
-              : edit
-                ? undefined
-                : (attachmentRefusal ?? attachmentReason)
+        unavailable
+          ? unavailable
+          : edit?.saving
+            ? savingEditReason
+            : configuring
+              ? composerBlockText({ kind: 'updating-settings' })
+              : block
+                ? composerBlockText(block)
+                : edit
+                  ? undefined
+                  : (attachmentRefusal ?? attachmentReason)
       }
-      readOnly={archived || composerReadOnly(block)}
+      readOnly={archived || !!unavailable || composerReadOnly(block)}
       pending={edit?.saving || composerWaiting(block)}
       onStartNewSession={
-        cannotContinue(block)
+        !unavailable && cannotContinue(block)
           ? () => {
               void openDraft()
             }
@@ -405,10 +418,23 @@ export function ComposerPane({
       }
       onSend={(mode) => {
         if (edit) return void controller.composer.saveEdit()
-        if (mode !== 'save')
-          void controller.composer.send(mode, turn?.id, {
-            viaAlternate: mode === alternateMode,
-            stopping: turnState === 'stopping'
+        if (mode === 'save' || unavailable) return
+        const field = remote && !autoFocus && draft ? document.activeElement : undefined
+        const result = controller.composer.send(mode, turn?.id, {
+          viaAlternate: mode === alternateMode,
+          stopping: turnState === 'stopping'
+        })
+        // A refusal keeps the draft. Never blur a new draft or a different field
+        // if the user moved on while the host was acknowledging the message.
+        if (field && field instanceof HTMLTextAreaElement)
+          void result.then(() => {
+            if (
+              field === document.activeElement &&
+              selected === controller.read().selected &&
+              !controller.composerStatus.error &&
+              !controller.composer.readDraft()
+            )
+              field.blur()
           })
       }}
       onStop={() => void stop()}

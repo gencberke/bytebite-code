@@ -66,6 +66,8 @@ mod page_preview;
 #[cfg(target_os = "linux")]
 mod private_data;
 mod provider_logs;
+mod remote_access;
+mod remote_download;
 mod renderer_events;
 mod window_appearance;
 mod window_close;
@@ -699,7 +701,8 @@ fn main() {
             }
             window_close::on_window_event(window, event);
             notifications::on_window_event(window, event);
-            if matches!(event, tauri::WindowEvent::Focused(true))
+            if window.label() == "main"
+                && matches!(event, tauri::WindowEvent::Focused(true))
                 && let Some(engine) = window.app_handle().try_state::<Engine>()
             {
                 let engine = engine.inner().clone();
@@ -737,6 +740,7 @@ fn main() {
             app.manage(custom_scenes::SceneFolder(
                 directory.as_ref().ok().map(|data| data.join("scenes")),
             ));
+            let remote_folder = directory.as_ref().ok().cloned();
             let engine = match directory {
                 Ok(directory) => Engine::open_with_managed_workspaces_and_errors(
                     workspace.clone(),
@@ -756,6 +760,22 @@ fn main() {
                 &engine,
                 errors.as_ref(),
             ));
+            let remote = bytebite_code_remote::RemoteHost::new(
+                engine.clone(),
+                remote_folder
+                    .as_deref()
+                    .filter(|_| engine.read_settings().is_ok()),
+            );
+            if let Some(directory) = remote_folder
+                .as_deref()
+                .filter(|_| engine.read_settings().is_ok())
+            {
+                app.manage(bytebite_code_remote::RemoteClient::new(directory));
+            }
+            app.manage(remote.clone());
+            tauri::async_runtime::spawn(async move {
+                remote.restore().await;
+            });
             let checks_engine = engine.clone();
             app.manage(keep_awake::KeepAwakeHost::start(
                 engine.clone(),
@@ -787,7 +807,10 @@ fn main() {
             Ok(())
         })
         .manage(RendererConnection::default())
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(remote_access::local_only(tauri::generate_handler![
+            remote_access::remote_host,
+            remote_access::remote_client,
+            remote_download::save_remote_download,
             app_updates::check_app_update,
             app_updates::install_app_update,
             attachment_commands::pick_attachment_files,
@@ -856,7 +879,7 @@ fn main() {
             acceptance::click_notification,
             #[cfg(feature = "measure")]
             measurement::measure_take
-        ]);
+        ]));
     #[cfg(target_os = "macos")]
     let builder = builder.menu(application_menu).on_menu_event(|app, event| {
         if event.id().as_ref() == QUIT_MENU_ITEM {
@@ -893,6 +916,11 @@ fn main() {
                 #[cfg(any(windows, target_os = "linux"))]
                 window_appearance::save_frame(app);
                 let app = app.clone();
+                // Close remote admission and remote-owned resources before
+                // stopping the engine. It can no longer accept new work.
+                if let Some(host) = app.try_state::<bytebite_code_remote::RemoteHost>() {
+                    host.shutdown();
+                }
                 // No sleep assertion outlives the app (Keep awake, GEN-44).
                 if let Some(keep_awake) = app.try_state::<keep_awake::KeepAwakeHost>() {
                     keep_awake.end();

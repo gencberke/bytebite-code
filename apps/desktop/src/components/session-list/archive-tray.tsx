@@ -30,12 +30,14 @@ export function ArchiveTray({
   justArchived?: string
   onUndo?: () => void
   onOpen: (id: string) => void
-  onRestore: (id: string) => void
+  onRestore?: (id: string) => void
   onRetry: () => void
   onShowMore: () => void
 }) {
-  useEffect(watch, [watch])
   const [open, setOpen] = useState(false)
+  // Only local archives keep a live count while collapsed.
+  const watching = open || !!onRestore
+  useEffect(() => (watching ? watch() : undefined), [watching, watch])
   const heading = useRef<HTMLButtonElement>(null)
   const listId = useId()
   return (
@@ -66,10 +68,14 @@ export function ArchiveTray({
         {justArchived !== undefined && onUndo ? (
           <div className="flex items-center gap-2 pb-1 pl-2 text-xs text-sidebar-secondary-foreground">
             <span className="min-w-0 flex-1 truncate">{archivedNow(justArchived)}</span>
-            <Button variant="ghost" size="xs" onClick={() => {
-              heading.current?.focus({ preventScroll: true })
-              onUndo()
-            }}>
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => {
+                heading.current?.focus({ preventScroll: true })
+                onUndo()
+              }}
+            >
               {labels.undo}
             </Button>
           </div>
@@ -98,21 +104,23 @@ export function ArchiveTray({
                           <span className="min-w-0 flex-1 truncate pr-6">
                             {row.projectName ?? labels.withoutProject}
                           </span>
-                          <IconButton
-                            label={`Restore ${row.title}`}
-                            tooltip={labels.restore}
-                            size="xs"
-                            disabled={row.restoring}
-                            aria-busy={row.restoring || undefined}
-                            className="absolute right-0 can-hover:opacity-0 can-hover:group-hover/archive:opacity-100 can-hover:group-focus-within/archive:opacity-100"
-                            onClick={(event) => {
-                              event.stopPropagation()
-                              heading.current?.focus({ preventScroll: true })
-                              onRestore(row.id)
-                            }}
-                          >
-                            <ArrowRotateCcwIcon />
-                          </IconButton>
+                          {onRestore && (
+                            <IconButton
+                              label={`Restore ${row.title}`}
+                              tooltip={labels.restore}
+                              size="xs"
+                              disabled={row.restoring}
+                              aria-busy={row.restoring || undefined}
+                              className="absolute right-0 can-hover:opacity-0 can-hover:group-hover/archive:opacity-100 can-hover:group-focus-within/archive:opacity-100"
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                heading.current?.focus({ preventScroll: true })
+                                onRestore(row.id)
+                              }}
+                            >
+                              <ArrowRotateCcwIcon />
+                            </IconButton>
+                          )}
                         </div>
                         <span className="text-fade text-row">{row.title}</span>
                         <span className="text-fade text-xs text-muted-foreground">{row.archivedLabel}</span>

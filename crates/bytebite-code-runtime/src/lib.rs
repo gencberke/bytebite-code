@@ -546,6 +546,41 @@ mod mac {
         }
         Ok(owned)
     }
+    /// Only the sole member of a fresh launchd job may arm a PTY watchdog.
+    /// The parent must be launchd. A normal CLI invocation in Terminal or the
+    /// desktop's own coalition must never obtain a coalition-wide kill switch.
+    pub fn remote_pty_watchdog() -> io::Result<impl FnOnce() + Send + 'static> {
+        let pid = std::process::id();
+        let root = identity(pid).ok_or_else(|| io::Error::other("Missing PTY identity"))?;
+        // SAFETY: getppid has no inputs or side effects.
+        if unsafe { libc::getppid() } != 1
+            || root.coalition == 0
+            || !matches!(members(root.coalition)?.as_slice(), [only] if only.pid == pid)
+        {
+            return Err(io::Error::other("Expected a private terminal job"));
+        }
+        Ok(move || {
+            // On host socket EOF the normal Job owner may no longer exist.
+            // Signal by kernel audit token, including reparented descendants.
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < deadline {
+                if let Ok(mut owned) = members(root.coalition) {
+                    owned.retain(|member| member.pid != pid);
+                    if owned.is_empty() {
+                        break;
+                    }
+                    for member in &owned {
+                        let _ = signal(member, libc::SIGSTOP);
+                    }
+                    for member in &owned {
+                        let _ = signal(member, libc::SIGKILL);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        })
+    }
+
     fn xml(value: &str) -> String {
         value
             .replace('&', "&amp;")
@@ -1833,9 +1868,9 @@ mod mac {
     }
 }
 #[cfg(target_os = "macos")]
-pub use mac::launcher;
-#[cfg(target_os = "macos")]
 pub use mac::{Input, Job, Output};
+#[cfg(target_os = "macos")]
+pub use mac::{launcher, remote_pty_watchdog};
 #[cfg(windows)]
 pub use windows::{Input, Job, Output, launcher};
 

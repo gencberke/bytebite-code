@@ -1,6 +1,8 @@
+import { LaunchActions } from '@/components/remote/environment'
 import { useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { ProviderState } from '@/app-source/provider-source'
+import type { SessionSource } from '@/app-source/session-source'
 import type { SessionController } from '@/app/session-controller'
 import { ImportSession } from '@/components/session-list/import-session'
 import { providerMark } from './provider-mapping'
@@ -79,22 +81,23 @@ export function LaunchPane({
       sceneStrength={strength}
       waiting={{ count: waiting.length, onOpen: () => void controller.select(waiting[0]?.id) }}
       actions={
-        currentProject &&
-        providers &&
-        external &&
-        workspaceChecked &&
-        setup.projectId === currentProject.id &&
-        (setup.provider === 'Claude' || setup.provider === 'Codex') ? (
-          <ImportSession
-            key={JSON.stringify([currentProject.id, setup.providerInstance, target.instance?.profile?.revision])}
-            preview={async () => importPreview(await external.preview(currentProject.id, setup.providerInstance))}
-            importSession={(revision) => external.importSession(currentProject.id, setup.providerInstance, revision)}
-            project={currentProject.root ?? currentProject.name}
-            profile={target.instance?.name ?? setup.provider}
-            provider={providerMark(setup.provider)}
-            onOpen={controller.select}
-          />
-        ) : undefined
+        <LaunchActions>
+          {currentProject &&
+          providers &&
+          external &&
+          workspaceChecked &&
+          setup.projectId === currentProject.id &&
+          (setup.provider === 'Claude' || setup.provider === 'Codex') ? (
+            <LaunchImport
+              key={JSON.stringify([currentProject.id, setup.providerInstance, target.instance?.profile?.revision])}
+              external={external}
+              project={{ id: currentProject.id, root: currentProject.root ?? currentProject.name }}
+              setup={setup}
+              profile={target.instance?.name ?? setup.provider}
+              onOpen={controller.select}
+            />
+          ) : undefined}
+        </LaunchActions>
       }
       location={location}
       gitKnown={false}
@@ -190,6 +193,31 @@ export function LaunchPane({
           {versionNotice}
         </>
       }
+    />
+  )
+}
+
+export function LaunchImport({
+  external,
+  project,
+  setup,
+  profile,
+  onOpen
+}: {
+  external: NonNullable<SessionSource['externalSessions']>
+  project: { id: string; root: string }
+  setup: DraftState
+  profile: string
+  onOpen: (id: string) => Promise<void>
+}) {
+  return (
+    <ImportSession
+      preview={async () => importPreview(await external.preview(project.id, setup.providerInstance))}
+      importSession={(revision) => external.importSession(project.id, setup.providerInstance, revision)}
+      project={project.root}
+      profile={profile}
+      provider={providerMark(setup.provider)}
+      onOpen={onOpen}
     />
   )
 }

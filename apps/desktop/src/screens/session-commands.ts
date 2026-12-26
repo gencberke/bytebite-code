@@ -51,12 +51,18 @@ export function nextWaitingSession(controller: SessionController, selected: stri
 }
 
 /** Selects the Session `step` rows away from the selected one, in the sidebar's list order. */
-function changeSelection(controller: SessionController, selected: string | undefined, step: number) {
+function changeSelection(
+  controller: SessionController,
+  selected: string | undefined,
+  step: number,
+  onOpenSession?: () => void
+) {
   const listOrder = sidebarOrder(controller)
   if (!listOrder.length) return
   const current = listOrder.findIndex((row) => row.id === selected)
   const next =
     current < 0 ? (step > 0 ? 0 : listOrder.length - 1) : Math.max(0, Math.min(listOrder.length - 1, current + step))
+  onOpenSession?.()
   void controller.select(listOrder[next]!.id)
 }
 
@@ -69,6 +75,7 @@ export function useSessionShortcuts(
     onOpenSettings,
     onToggleSidebar,
     onToggleChanges,
+    onOpenSession,
     onNewTab,
     onCloseTab,
     onShowShortcuts
@@ -78,12 +85,14 @@ export function useSessionShortcuts(
     onOpenSettings?: () => void
     onToggleSidebar: () => void
     onToggleChanges?: () => void
+    onOpenSession?: () => void
     onNewTab?: () => void
     /** Absent with one tab open: the key then closes the window, as the system does. */
     onCloseTab?: () => void
     onShowShortcuts?: () => void
   }
 ) {
+  const canOperate = controller.source.canOperate?.() ?? true
   const requestClose = controller.platform.requestWindowClose
   const closeWindow = requestClose
     ? () => void requestClose().catch(() => controller.setError('Could not close the window.'))
@@ -94,18 +103,30 @@ export function useSessionShortcuts(
       'toggle-sidebar': onToggleSidebar,
       'toggle-changes': onToggleChanges,
       dashboard: controller.source.dashboard ? controller.openDashboard : undefined,
-      'new-session': () => {
-        void controller.openDraft()
-      },
-      'new-tab': onNewTab,
+      'new-session': canOperate
+        ? () => {
+            onOpenSession?.()
+            void controller.openDraft()
+          }
+        : undefined,
+      'new-tab':
+        canOperate && onNewTab
+          ? () => {
+              onOpenSession?.()
+              onNewTab()
+            }
+          : undefined,
       'close-tab': onCloseTab ?? closeWindow,
       'show-shortcuts': onShowShortcuts,
       'next-waiting': () => {
         const next = nextWaitingSession(controller, selected)
-        if (next) void controller.select(next.id)
+        if (next) {
+          onOpenSession?.()
+          void controller.select(next.id)
+        }
       },
-      'previous-session': () => changeSelection(controller, selected, -1),
-      'next-session': () => changeSelection(controller, selected, 1),
+      'previous-session': () => changeSelection(controller, selected, -1, onOpenSession),
+      'next-session': () => changeSelection(controller, selected, 1, onOpenSession),
       'projects-view': controller.source.sidebarPreferences
         ? () => chooseSidebar(controller, { view: 'projects' })
         : undefined,
@@ -150,8 +171,12 @@ export function sessionMenuActions(
     onDelete: (row: SessionSummary) => void
   }
 ) {
+  const ids = (row: SessionSummary) =>
+    sessionIdActions(controller, frame.writeText, row.id, row.providerConversationReference)
+  if (controller.source.draftScope !== undefined)
+    return (row: SessionSummary): SessionMenuActions => ({ ids: ids(row) })
   return (row: SessionSummary): SessionMenuActions => ({
-    ids: sessionIdActions(controller, frame.writeText, row.id, row.providerConversationReference),
+    ids: ids(row),
     onFork: controller.canFork(row) ? () => void controller.createFork(row.id) : undefined,
     onRename: () => frame.onRename(row),
     onTogglePin: () => {

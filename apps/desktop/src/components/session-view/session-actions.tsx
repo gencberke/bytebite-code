@@ -3,6 +3,7 @@ import { BranchAltIcon, SidebarFloatingRightIcon } from '@/components/ui/icons'
 import { IconButton } from '@/components/ui/icon-button'
 
 type SessionActionsProps = {
+  tools?: ReactNode
   inspector?: ReactNode
   sidePanelOpen?: boolean
   sidePanelToggleRef?: Ref<HTMLButtonElement>
@@ -18,6 +19,7 @@ type SessionActionsProps = {
  */
 export function SessionActions({
   inspector,
+  tools,
   sidePanelOpen,
   sidePanelToggleRef,
   onSidePanelOpenChange,
@@ -30,6 +32,7 @@ export function SessionActions({
           <BranchAltIcon />
         </IconButton>
       ) : null}
+      {tools}
       {inspector}
       {onSidePanelOpenChange ? (
         <IconButton

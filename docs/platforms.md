@@ -249,12 +249,17 @@ the compositor. The layout check verified restored dimensions and pane
 sizes. The workspace check exercised the X11 clipboard and Git. H4
 included a refused second writer and recovery after a killed host.
 
-Before Remote access integration, the native WebKitGTK app also launched,
-handled a second launch, closed and reopened in isolated Ubuntu 24.04.5,
-Ubuntu 26.04.1 and Arch Linux (2026.12.01 bootstrap) user spaces on Xvfb.
-These X11 checks used the host kernel and a virtual display. Physical
-desktops and Wayland remain unverified on those distributions.
+The integrated desktop and launcher from the local packages were byte-for-byte
+identical across formats. The package managers resolved the dependencies in
+Ubuntu 24.04.5, Ubuntu 26.04.1 and Arch Linux (2026.12.01 bootstrap) simulations.
+On those three user spaces and Debian 13 the application opened natively in
+headless Sway with Xwayland disabled, rendered the welcome screen and closed.
+On Xvfb it handed off a second launch, closed and reopened the private store.
+The acceptance build also passed C1-stream and C4 in all three isolated user
+spaces. These checks shared the host kernel and used virtual displays.
+The isolated Arch accessibility bus was unavailable.
 
-These checks spent no live provider quota. Real provider sign-in, physical
-input, notification delivery, idle inhibition, Remote access and installed
-upgrades remain unverified by these runs.
+See [Remote qualification](plans/remote-access.md#evidence-so-far) for
+cross-device tests. No live provider quota was used. Real provider sign-in,
+physical input, assistive technology, desktop notifications, idle inhibition,
+hardware graphics and installed upgrades remain unverified by these runs.
