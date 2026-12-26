@@ -1005,7 +1005,7 @@ impl Peer {
                 let Some(answer) = self.receive() else { return };
                 journal("late-answers.jsonl", &answer);
             }
-            "subagent" => self.subagent(id),
+            "subagent" | "subagent-denied" => self.subagent(id),
             "subagent-background" => {
                 self.launch_child(LAUNCH, "Run echo later.");
                 notify(text("agent_message_chunk", "launched"));
@@ -1397,6 +1397,25 @@ impl Peer {
                     "completed",
                     Some("probe-child\n"),
                 );
+            }
+            Answer::Selected(option) if option == "reject" => {
+                self.child_work(
+                    "tool_call_update",
+                    "call_c1",
+                    "echo probe-child",
+                    "failed",
+                    None,
+                );
+                self.child_status(
+                    CHILD,
+                    SESSION,
+                    1,
+                    "Echo probe",
+                    json!({"status":"completed"}),
+                );
+                notify(text("agent_message_chunk", "Declined."));
+                self.end(id, "end_turn");
+                return;
             }
             _ => self.violation("the child's command was not allowed"),
         }

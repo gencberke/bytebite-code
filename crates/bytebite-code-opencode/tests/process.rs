@@ -1971,6 +1971,21 @@ async fn changed_manual_policy_prevents_the_first_prompt() {
 }
 
 #[tokio::test]
+async fn read_only_child_permissions_are_declined_in_the_childs_work() {
+    let fixture = Fixture::new("subagent-denied");
+    let (_controls, events, task) = fixture.start_turn(
+        Some(modes("read-only", InteractionMode::Default)),
+        None,
+        None,
+    );
+    let (events, result) = finish(events, task).await;
+    result.unwrap();
+    assert_eq!(fixture.violation(), None);
+    let work = child_work(&events, "ses_child1");
+    assert!(work.iter().any(|event| matches!(event, ProviderEvent::ItemUpdated { completed:true, work:Some(work), .. } if work.status == WorkStatus::Declined)), "{work:?}");
+}
+
+#[tokio::test]
 async fn read_only_refuses_a_write_without_a_card() {
     let fixture = Fixture::new("approval");
     let (_controls, events, task) = fixture.start_turn(

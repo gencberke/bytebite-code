@@ -857,6 +857,7 @@ impl Turn<'_> {
                 && self.permission == bytebite_code_contracts::PermissionLevel::ApprovalRequired)
         {
             self.denied.insert(request.tool_call_id.clone());
+            self.children.deny(&request.tool_call_id);
             return connection.respond(id, request.decline()).await;
         }
         match request::normalize(
