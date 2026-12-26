@@ -83,7 +83,7 @@ export const inventory: ExtensionSample[] = [
     kind: 'MCP server',
     version: 'Remote',
     source: 'mcp.linear.app',
-    description: 'Search issues and read project updates. This connection only exposes read tools.',
+    description: 'Search, create and update issues in your Linear workspace.',
     defaults: { codex: 'On', claude: 'On', antigravity: 'Off', opencode: 'Off' },
     ledger: { codex: 'On', antigravity: 'On' }
   },
@@ -135,3 +135,67 @@ export const inventory: ExtensionSample[] = [
 ]
 
 export const types = ['Plugin', 'MCP server', 'Skill'] as const
+
+// Fixed offerings for the design, never fetched or run. Availability belongs to a specific profile.
+const allOff: Access = { codex: 'Off', claude: 'Off', antigravity: 'Off', opencode: 'Off' }
+function listing(
+  name: string,
+  kind: ExtensionSample['kind'],
+  description: string,
+  source: string,
+  bundled?: string[]
+): ExtensionSample {
+  return {
+    name,
+    kind,
+    description,
+    source,
+    version: kind === 'MCP server' ? 'Remote' : '1.0.0',
+    defaults: allOff,
+    bundled
+  }
+}
+export const developerTools = [
+  listing('GitHub', 'Plugin', 'Review pull requests and follow CI runs.', 'GitHub', [
+    'pull-request-review',
+    'check-runs',
+    'GitHub MCP'
+  ]),
+  listing('Cloudflare', 'MCP server', 'Inspect Workers, builds and deployments.', 'Cloudflare'),
+  listing('Docker', 'Plugin', 'Explore containers, images and logs.', 'Docker', ['container-logs', 'inspect-image']),
+  listing('Vercel', 'Plugin', 'Preview deployments and check build logs.', 'Vercel', ['preview-deploy', 'read-logs']),
+  listing('Sentry', 'MCP server', 'Trace errors back to the code that caused them.', 'Sentry'),
+  listing('Railway', 'MCP server', 'Check service health and deployment history.', 'Railway')
+]
+export const knowledgeTools = [
+  listing('Notion', 'Plugin', 'Find specs and turn notes into tasks.', 'Notion', ['search-pages', 'find-tasks']),
+  listing('Obsidian', 'Skill', 'Work with notes in a local vault.', 'Community'),
+  listing('Firecrawl', 'MCP server', 'Turn web pages into clean Markdown.', 'Firecrawl'),
+  listing('Brave Search', 'MCP server', 'Search the web for current sources.', 'Brave'),
+  listing('n8n', 'MCP server', 'Find workflows and inspect executions.', 'n8n'),
+  listing('documentation-writer', 'Skill', 'Draft guides from working examples.', 'Northstar')
+]
+export const codingSkills = [
+  listing('api-design', 'Skill', 'Plan endpoints and consistent error responses.', 'Northstar'),
+  listing('test-planner', 'Skill', 'Find missing coverage before merging.', 'Northstar'),
+  listing('accessibility-review', 'Skill', 'Check keyboard paths and focus order.', 'Design team'),
+  listing('release-notes', 'Skill', 'Summarize merged changes for users.', 'Community')
+]
+export const directory = [
+  { title: 'Developer tools', items: developerTools },
+  { title: 'Research and knowledge', items: knowledgeTools },
+  { title: 'Skills for your codebase', items: codingSkills }
+]
+export const collections = [
+  {
+    name: 'Build and deploy',
+    description: 'From pull request to production',
+    items: [developerTools[0]!, developerTools[2]!, developerTools[3]!, developerTools[4]!]
+  },
+  {
+    name: 'Research the web',
+    description: 'Find, read and organize sources',
+    items: [knowledgeTools[3]!, knowledgeTools[2]!, knowledgeTools[0]!, knowledgeTools[1]!]
+  }
+]
+export type Collection = (typeof collections)[number]

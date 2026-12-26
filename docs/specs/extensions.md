@@ -4,7 +4,7 @@ Status: draft
 
 [GEN-386](https://linear.app/gencberke/issue/GEN-386) covers management and
 the handoff to the [slash menu](slash-menu.md). The owner chose an Extensions
-tab from the sidebar below Dashboard, assignments by Project and harness,
+page from the sidebar below Dashboard, assignments by Project and harness,
 update visibility and native configuration that can also affect the CLI
 (2026-12-26). The layout, rules below and changes to the agreed slash behavior
 are proposals. The [gallery](../../apps/desktop/src/components/extensions/extensions.fixture.tsx)
@@ -14,12 +14,13 @@ uses fixed examples. No provider writes or live checks are connected.
 
 See what a Session can use, change access for a specific Project and provider
 profile, and review what an update will affect. Settings can hold preferences.
-The Extensions tab is the place to manage the resources themselves.
+Extensions is a destination like Dashboard. The Session tab strip stays
+out of this page. Its sidebar entry remains available from a conversation.
 
 ## Behavior
 
-- Open one tab per window. Opening it from a Session brings the actual folder,
-  including its worktree, the profile and any search text. Switching tabs or
+- Opening from a Session brings the actual folder, including its worktree,
+  the profile and any search text to Installed. Leaving the page or
   going Back keeps the draft, caret and place. Do not restore a queued edit
   over a newer draft if the queued message has moved on.
 - One local inventory includes disabled, inherited, shadowed, policy-managed
@@ -53,8 +54,15 @@ The Extensions tab is the place to manage the resources themselves.
 
 ### Discovery and installation
 
-Start with what is installed. A later Discover view can search sources that
-the user chooses. Keep the publisher, source, installation method, compatible
+Open Discover from the sidebar on first visit. Group available additions by
+what they help someone do. Collections narrow the list and never install a
+bundle on their own. The plus button opens a review. Installed shows existing
+copies, including disabled ones. Keep each list's search and type filter when
+switching views. Going back from details restores position and keyboard focus.
+After a successful install, show the new entry and its access in Installed.
+Installing from an unverified repository starts with access off.
+
+Keep the publisher, source, installation method, compatible
 profiles and revision visible through review. Use the configured marketplaces
 for [Codex plugins](https://developers.openai.com/codex/plugins) and
 [Claude Code plugins](https://code.claude.com/docs/en/plugins/install).
@@ -71,6 +79,19 @@ and target. A shared install and a project assignment have distinct effects.
 Inspect each outcome separately so a failed assignment can be retried without
 reinstalling a package or widening its access.
 
+### Installed and configuration
+
+Keep the current Project and profile above the list while scrolling. The
+switch changes access for that target. A named source opens its own page
+with the inherited rule and a way to restore it. Leave other copies alone.
+Show a gap between configured and active access until the Session catches up.
+
+Expose only the controls supported by the selected target. Examples include
+plugin components, Skill invocation, the MCP endpoint and per-tool access.
+Show the scope, CLI effects and any new permission before applying a change.
+Changing a server's identity requires separate authentication and a fresh
+capability review. Do not transfer grants from the previous endpoint.
+
 ### Updates
 
 | Source            | Compare                                                            | Show or do                                                                                                                                  |
@@ -80,7 +101,7 @@ reinstalling a package or widening its access.
 | Local MCP server  | Identified package or image against its registry                   | Show the package version or digest and changes to executable, arguments and requested access. Never launch a server to check for a release. |
 | Remote MCP server | Service identity and last observed capabilities                    | The operator deploys it. Show connection and changed access separately. A protocol version does not establish software freshness.           |
 
-Opening a tab reads local data. Start with explicit update checks. Optionally
+Opening the page reads local data. Start with explicit update checks. Optionally
 check trusted metadata once a day on active use, coalesced across Projects by
 source and authorization scope. Honor cache validators, retry limits and
 offline status. Distinguish last successful check from an attempt. A failed
@@ -143,9 +164,9 @@ approved preview in the assembled app.
 
 ## Open questions
 
-The proposed entry is the per-Project grid (`byProject`), with the library's
-details (`library`) one click away. Compare both with the same resources.
-The initial preview also covers `narrow`, `updates`, `reviewUpdate` and
-`slashMenu`. Discovery and installation are outside these previews.
+The owner replaced the Session tab proposal with a standalone destination
+on 2026-12-26. The current candidates are `discover`, `installed`,
+`configuration`, `install`, `narrow`, `updates`, `reviewUpdate` and
+`slashMenu`. They use example listings, capabilities and versions.
 Before enabling changes, establish which operations each installed harness
 can perform and verify independently at each scope.
