@@ -140,7 +140,7 @@ export function AppShell({
   const rightMax = panelLimit(RIGHT_PANEL, panelSpace - sidebarWidth - railWidth)
   const rightWidth = rightPanel ? Math.min(preferredRightWidth, rightMax) : 0
   const sidebarMax = panelLimit(SIDEBAR, panelSpace - rightWidth)
-  // On Windows the window's own buttons lie over whichever top row reaches the right edge.
+  // On Windows and Linux the window's own buttons lie over whichever top row reaches the right edge.
   const windowControls = useUnderWindowControls()
   const frameBar = !!(tabs || titlebarActions || sidebarCollapsed)
 

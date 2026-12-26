@@ -3,8 +3,7 @@
     "security": {
       "capabilities": [
         "main",
-        "windows-frame",
-        "linux-frame",
+        "app-frame",
         { "identifier": "acceptance", "windows": ["main"], "permissions": ["wdio-webdriver:default"] }
       ]
     }

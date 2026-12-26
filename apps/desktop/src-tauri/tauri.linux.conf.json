@@ -9,11 +9,11 @@
         "minWidth": 800,
         "minHeight": 600,
         "transparent": false,
-        "decorations": true
+        "decorations": false
       }
     ],
     "security": {
-      "capabilities": ["main", "linux-frame"],
+      "capabilities": ["main", "app-frame"],
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src 'none'"
     }
   },

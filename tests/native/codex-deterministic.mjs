@@ -977,9 +977,13 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     assert.equal(await app.state(), 'working')
 
     const dialogSelector = '[role="dialog"], [role="alertdialog"]'
-    const confirmation = async () => {
-      const close = await hostWindow(app.control, 'close')
-      assert.equal(close.requested.close, true, 'the close button was pressed')
+    const confirmation = async (fromCaption) => {
+      if (fromCaption) {
+        await app.browser.$('button[aria-label="Close window"]').click()
+      } else {
+        const close = await hostWindow(app.control, 'close')
+        assert.equal(close.requested.close, true, 'the system requested a close')
+      }
       const dialog = app.browser.$(dialogSelector)
       await dialog.waitForDisplayed({ timeout: 15000 })
       await until(
@@ -988,7 +992,8 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       )
       return dialog
     }
-    const asked = await confirmation()
+    // Exercise both routes on Windows and Linux. macOS uses the native button for both.
+    const asked = await confirmation(quitOnClose)
     await app.capture('confirmation')
     app.result.confirmation = { text: await asked.getText() }
     await asked.$('button=Cancel').click()
@@ -1002,7 +1007,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     assert.equal(await app.state(), 'working', 'Cancel does not interrupt the Turn')
     app.result.afterCancel = { host: kept, page: await pageWindow(app.browser) }
 
-    const quit = await confirmation()
+    const quit = await confirmation(false)
     // The host exits after this click, so its WebDriver reply may never arrive.
     await quit
       .$('button=Quit')

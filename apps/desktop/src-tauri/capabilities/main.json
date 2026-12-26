@@ -10,8 +10,8 @@
     ]
   },
   {
-    "identifier": "windows-frame",
-    "platforms": ["windows"],
+    "identifier": "app-frame",
+    "platforms": ["windows", "linux"],
     "windows": ["main"],
     "permissions": [
       "core:window:allow-is-maximized",
@@ -19,11 +19,5 @@
       "core:window:allow-toggle-maximize",
       "core:window:allow-close"
     ]
-  },
-  {
-    "identifier": "linux-frame",
-    "platforms": ["linux"],
-    "windows": ["main"],
-    "permissions": ["core:window:allow-close"]
   }
 ]

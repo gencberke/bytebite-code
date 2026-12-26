@@ -1,4 +1,4 @@
-import { isWindowsPlatform } from '@/lib/desktop-platform'
+import { isWindowsPlatform, usesAppFrame } from '@/lib/desktop-platform'
 import { ClipboardWriter } from '@/components/session-timeline/copy-button'
 import { WindowControls, WindowControlsArea, type WindowControlsView } from '@/components/app-shell/window-controls'
 import { WindowControlsPortal } from '@/components/app-shell/window-controls-portal'
@@ -38,7 +38,7 @@ import.meta.hot?.dispose(() => {
   windowClose.close()
 })
 
-function WindowsFrame() {
+function AppFrame() {
   const [source] = useState(windowControlsSource)
   const [view, setView] = useState<WindowControlsView>({ maximized: false, active: true })
   useEffect(() => source.follow(setView), [source])
@@ -83,16 +83,16 @@ function render(ready: boolean) {
     <StrictMode>
       <TooltipProvider>
         <PresentationClock.Provider value={clock}>
-          {isWindowsPlatform ? <WindowControlsArea covered>{app}</WindowControlsArea> : app}
+          {usesAppFrame ? <WindowControlsArea covered>{app}</WindowControlsArea> : app}
           <WindowCloseConfirmation source={windowClose} />
-          {isWindowsPlatform && <WindowsFrame />}
+          {usesAppFrame && <AppFrame />}
         </PresentationClock.Provider>
       </TooltipProvider>
     </StrictMode>
   )
 }
 
-if (isWindowsPlatform) render(false)
+if (usesAppFrame) render(false)
 // The one startup read of the settings store: the first paint already uses the saved theme and scene, and
 // side panels and the settings form start from the same read. The host applies the window's side.
 void Promise.all([source.settingsStore.load(), source.customScenes.refresh(), source.pagePreviewReady]).then(() =>
