@@ -4,6 +4,7 @@ import test from 'node:test'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { JSDOM } from 'jsdom'
+import { prepareInitialScene, useCustomScenes } from '../src/app/use-custom-scenes'
 import type { SessionSource } from '../src/app-source/session-source'
 import { readSceneFile } from '../src/components/brand/scene-definition'
 import { scenePrompt } from '../src/components/brand/scene-prompt'
@@ -81,6 +82,56 @@ test('the folder offers its good files, explains the others and keeps an unchang
 test('a scene of the user’s own goes through Settings and back unchanged', () => {
   const saved = { ...defaultAppearance, newSessionScene: { custom: 'bay.json' } }
   assert.deepEqual(appearanceFromSettings(appearanceSettingsValue(saved)), saved)
+})
+
+test('startup reads only a saved custom scene and shares its first paint with Settings', async () => {
+  const dom = new JSDOM('', { pretendToBeVisual: true })
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true })
+  const root = createRoot(document.body.appendChild(document.createElement('div')))
+  const choice = { custom: 'bay.json' }
+  let reads = 0
+  const files = () =>
+    new RealCustomScenes(
+      async () => {
+        reads++
+        return { folder: '/data/scenes', files: [{ file: choice.custom, text: example, error: null }] }
+      },
+      async () => {}
+    )
+  function Settings({ source }: { source: RealCustomScenes }) {
+    const view = ownScenesView(source, useCustomScenes(source)!)
+    return <span>{view.scenes[0]?.name}</span>
+  }
+  const show = (source: RealCustomScenes) =>
+    act(async () =>
+      root.render(
+        <React.StrictMode>
+          <Settings source={source} />
+        </React.StrictMode>
+      )
+    )
+  try {
+    const builtIn = files()
+    await prepareInitialScene(builtIn, 'none')
+    await prepareInitialScene(builtIn, 'ocean')
+    assert.equal(reads, 0)
+    await show(builtIn)
+    assert.equal(reads, 1, 'opening Settings discovers files even with a built-in scene')
+    assert.equal(document.body.textContent, 'Lighthouse Bay')
+
+    const custom = files()
+    await prepareInitialScene(custom, choice)
+    assert.equal(typeof chosenScene(choice, custom.read()), 'object', 'the file is ready before rendering')
+    await show(custom)
+    assert.equal(reads, 2, 'the first viewer reuses the startup read')
+    await act(async () => {
+      window.dispatchEvent(new window.Event('focus'))
+    })
+    assert.equal(reads, 3, 'focus still discovers changes')
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
 })
 
 test('only visible custom choices read the folder, once across panes and once on focus', async () => {

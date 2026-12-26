@@ -10,7 +10,7 @@ use super::{Engine, provider_registry::ProviderRegistry};
 use bytebite_code_checkpoint::workspace_tree::{OpenWorkspace, WorkspaceEntryError as Error};
 use bytebite_code_contracts::{
     ExtensionChange, ExtensionFile, ExtensionInventory, ExtensionKind, LocalExtension,
-    PluginComparison, Project, SkillFile, WorkspaceDirectoryEntryKind,
+    PluginComparison, Project, SkillFile, WorkspaceDirectoryEntryKind, path_spelling,
 };
 use bytebite_code_provider::{
     agent_endpoint::AGENT_SERVER,
@@ -211,12 +211,10 @@ impl Engine {
             .and_then(|store| store.path.parent())
             .map(Path::to_owned)
             .ok_or(STALE)?;
-        if !storage.is_absolute()
-            || context
-                .projects
-                .iter()
-                .any(|p| storage.starts_with(&p.root))
-        {
+        // A saved project may still have its old spelling after a case-only
+        // rename. Keep staging and recovery copies out of its entire tree.
+        let resolved = path_spelling::canonical(&storage).map_err(|_| STALE)?;
+        if !storage.is_absolute() || resolved.ancestors().any(|dir| context.is_project_root(dir)) {
             return Err("Choose an application data folder outside your projects before editing native settings.".into());
         }
         source.apply(&change, skill_path.as_deref(), &storage, || {
@@ -256,6 +254,12 @@ impl Engine {
 }
 
 impl Inventory {
+    fn is_project_root(&self, home: &Path) -> bool {
+        self.projects
+            .iter()
+            .any(|p| path_spelling::same_path(home, Path::new(&p.root)))
+    }
+
     fn collect(&self, list: &mut Sources, deadline: Instant, scope: Scope<'_>) -> bool {
         let user = std::env::home_dir();
         let mut partial = false;
@@ -275,13 +279,12 @@ impl Inventory {
             // comparisons too, but keep no-follow reads on the original path.
             let profile_key = profile
                 .as_deref()
-                .and_then(|home| bytebite_code_contracts::path_spelling::canonical(home).ok());
+                .and_then(|home| path_spelling::canonical(home).ok());
             if matches!(scope, Scope::Packages(_))
-                && profile.as_ref().is_some_and(|home| {
-                    self.projects.iter().any(|p| {
-                        bytebite_code_contracts::path_spelling::same_path(home, Path::new(&p.root))
-                    })
-                })
+                && profile_key
+                    .as_deref()
+                    .or(profile.as_deref())
+                    .is_some_and(|home| self.is_project_root(home))
             {
                 // A Project config is never a global package update target.
                 return false;
@@ -336,6 +339,17 @@ impl Inventory {
                     // text on Windows can spell the same file with mixed separators.
                     let mut path = key_root.to_owned();
                     path.extend(Path::new(relative).components());
+                    // A profile may be the project's own config directory.
+                    // Give both scopes one key even when the adapter writes
+                    // ".codex" and the on-disk directory is named ".CODEX".
+                    if location == Location::Project
+                        && config
+                        && let (Some(home), Some(parent), Some(name)) =
+                            (profile_key.as_deref(), path.parent(), path.file_name())
+                        && path_spelling::same_path(home, parent)
+                    {
+                        path = home.join(name);
+                    }
                     let alternatives = variants
                         .iter()
                         .copied()

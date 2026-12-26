@@ -186,7 +186,8 @@ function outgoingText(draft: ComposerDraft | undefined) {
 function typedAfter(current: ComposerDraft | undefined, sent: ComposerDraft | undefined) {
   const now = splitSessionReferences(current?.text ?? '')
   const before = splitSessionReferences(sent?.text ?? '')
-  if (!now.text.startsWith(before.text)) return undefined
+  // Removing or replacing a sent Session reference edits the whole message.
+  if (!now.text.startsWith(before.text) || before.ids.some((id) => !now.ids.includes(id))) return undefined
   const added = now.text.slice(before.text.length)
   // "test" that became "tests" is a correction, not more to say.
   if (before.text && /\S$/.test(before.text) && /^\S/.test(added)) return undefined
@@ -1153,14 +1154,7 @@ export class ComposerFlow {
     const draft = this.state.drafts[attachmentTargetKey(target)]
     if (outgoingText(draft) === unconfirmed.text) return true
     const original = { ...draft, text: unconfirmed.draftText ?? unconfirmed.text }
-    // Only words appended to the original draft may follow its receipt.
-    // A changed quote or removed Session reference is an edit.
-    const refs = splitSessionReferences(draft?.text ?? '').ids
-    return (
-      outgoingText(original) === unconfirmed.text &&
-      splitSessionReferences(original.text).ids.every((id) => refs.includes(id)) &&
-      typedAfter(draft, original) !== undefined
-    )
+    return outgoingText(original) === unconfirmed.text && typedAfter(draft, original) !== undefined
   }
 
   /** Resolve an unconfirmed send with its original command id, content and target. */

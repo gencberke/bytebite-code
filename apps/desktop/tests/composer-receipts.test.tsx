@@ -372,6 +372,39 @@ test('a Session drop keeps the draft selection, opens by id and queues one refer
   )
 })
 
+test('removing a Session reference while switching keeps the edited draft after a late Queue receipt', async () => {
+  let queued: { release(): void }
+  let switching: { release(): void }
+  await withComposer(
+    'working',
+    async ({ enter, click, editDraft, draft, hasButton, updateEngine, accepted, selectSession }) => {
+      const message = 'Check the failing test'
+      await editDraft(message + '\n\n[[read_session session_id="other"]]')
+      await enter()
+      assert.ok(!hasButton('Remove session reference Review notes'))
+      // While the selection is waiting, the previous composer is editable again.
+      await click('Open session Review notes')
+      await click('Remove session reference Review notes')
+      await updateEngine(() => queued.release())
+      assert.equal(accepted.length, 1)
+      assert.equal(draft(), message)
+      await updateEngine(() => switching.release())
+      await selectSession('open')
+      assert.equal(draft(), message)
+      assert.ok(!hasButton('Remove session reference Review notes'))
+    },
+    0,
+    { 'general.followUpBehavior': 'queue' },
+    (engine) => {
+      engine.addSession('other', { turns: 1, status: 'completed', summary: { title: 'Review notes' } })
+      queued = engine.hold(({ args }) => args?.command?.kind === 'queueMessage')
+      switching = engine.hold(
+        ({ args }) => args?.command?.kind === 'selectSession' && args.command.sessionId === 'other'
+      )
+    }
+  )
+})
+
 test('closing a pane during Send keeps a single receipt and leaves the other draft intact', async () => {
   const { ComposerFlow } = await import('../src/app/composer-flow')
   const commands: Command[] = []

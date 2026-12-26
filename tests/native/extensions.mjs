@@ -326,7 +326,7 @@ export async function extensions(app, { shot, openMenu, viewport }) {
     await named('Profile defaults · Codex: Off').waitForDisplayed()
     assert.match(await screen().getText(), /Off for Codex\./)
     await shot(app, 'skill-access')
-    assert.match(await readFile(join(app.environment.CODEX_HOME, 'config.toml'), 'utf8'), /release-check\/SKILL.md/)
+    assert.match(await readFile(join(app.environment.CODEX_HOME, 'config.toml'), 'utf8'), /release-check[\\/]SKILL\.md/)
     await openMenu(app, 'button[aria-label="Profile defaults · Codex: Off"]')
     await browser.$('//*[@role="menuitemradio" and normalize-space(.)="Use harness rules"]').click()
     await button('Apply change').waitForDisplayed()

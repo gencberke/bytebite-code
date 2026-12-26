@@ -288,12 +288,21 @@ async function terminal(p) {
   const dialog = p.getByRole('dialog', { name: 'Terminal' })
   await click(dialog, 'New shell')
   await click(dialog, 'Open shell')
+  if (process.platform === 'win32') {
+    step('Waiting for PowerShell to finish starting')
+    await dialog
+      .locator('.xterm-rows')
+      .getByText(/PS\s+[A-Za-z]:\\/)
+      .first()
+      .waitFor()
+  }
   await click(dialog, 'Paste text')
   await dialog
     .getByPlaceholder('Paste text here')
     .fill(process.platform === 'win32' ? "Write-Output ('REMOTE-' + 'READY')" : "printf 'REMOTE-%s\\n' READY")
   await click(dialog, 'Send')
   await dialog.locator('.xterm-helper-textarea').press('Enter')
+  step('Checking interactive command output')
   await dialog.locator('.xterm-rows').getByText('REMOTE-READY', { exact: true }).first().waitFor()
   step('Missing one directory poll without detaching a healthy shell')
   let missed = false
@@ -392,6 +401,7 @@ async function run() {
   host = await driver('primary')
   const { origin, username } = host.ready
   assert.ok(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin) && /^native-[a-f0-9]{16}$/.test(username))
+  step('Starting an isolated Chromium profile')
   browser = await chromium.launch({
     headless: true,
     executablePath: process.env.CHROME_BIN,

@@ -21,6 +21,7 @@ import { WindowCloseConfirmation } from '@/screens/window-close-confirmation'
 import { createSystemClock } from '@/lib/clock'
 import { PresentationClock } from '@/lib/presentation-clock'
 import { followAppearance } from './appearance-root'
+import { prepareInitialScene } from './use-custom-scenes'
 import { openWebLinksInBrowser } from '@/real-source/external-links'
 
 const source = createRealSessionSource()
@@ -95,6 +96,7 @@ function render(ready: boolean) {
 if (usesAppFrame) render(false)
 // The one startup read of the settings store: the first paint already uses the saved theme and scene, and
 // side panels and the settings form start from the same read. The host applies the window's side.
-void Promise.all([source.settingsStore.load(), source.customScenes.refresh(), source.pagePreviewReady]).then(() =>
-  render(true)
-)
+const appearanceReady = source.settingsStore
+  .load()
+  .then(() => prepareInitialScene(source.customScenes, source.appearance.read().draft.newSessionScene))
+void Promise.all([appearanceReady, source.pagePreviewReady]).then(() => render(true))

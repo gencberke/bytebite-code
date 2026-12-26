@@ -92,6 +92,39 @@ test('older releases can work and a broken version is scoped to its provider', (
   assert.equal(source.defaultSelection('claude'), undefined)
 })
 
+test('an older usable CLI clears a failed login and keeps the saved title model available', () => {
+  const source = new RealProviders(() => assert.fail('Reading the catalog must not dispatch a command'))
+  const signIn = { running: false, url: null, error: 'Browser login failed' }
+  const catalog = {
+    signIn,
+    catalogRevision: 'rev',
+    capabilities: { ...check.capabilities, titleGeneration: true }
+  }
+  source.update(
+    snapshot({
+      ...catalog,
+      availability: {
+        ...availability,
+        version: '0.166.0',
+        compatibility: { status: 'unsupported', message: 'Install Codex 0.167.0 or newer.' }
+      }
+    })
+  )
+  const saved = { providerInstance: 'default', model: model.id, effort: 'medium' }
+  const view = applicationSettingsView(partialWire({ draft: { titleModel: saved }, status: 'saved' }), source.read())
+  assert.equal(source.read().instances[0].signIn, undefined)
+  assert.equal(view.title.notice, undefined)
+  assert.deepEqual(view.title.efforts, model.efforts)
+  source.update(
+    snapshot({
+      ...catalog,
+      availability: { ...availability, models: [], compatibility: { status: 'broken', message: 'Update required' } }
+    })
+  )
+  assert.equal(source.read().instances[0].titleGeneration, false)
+  assert.deepEqual(source.read().instances[0].signIn, signIn)
+})
+
 test('real provider cache stays visible but never supplies a usable stale selection', () => {
   const source = new RealProviders(() => {
     throw new Error('Unexpected dispatch')
@@ -447,6 +480,21 @@ test('a first-run draft on an unusable primary moves to the first ready provider
   source.update(at([signedOut, claude]))
   assert.deepEqual(sent, [{ kind: 'selectProvider', commandId: 'user', providerInstance: 'default' }])
 
+  // An older, working login is a last resort once other checks settle.
+  sent.length = 0
+  source = make()
+  /** @type {ProviderCheck} */
+  const older = {
+    ...claude,
+    availability: { ...availability, compatibility: { status: 'unsupported', message: 'An update is available.' } }
+  }
+  const pending = { ...check, provider: 'OpenCode', providerInstance: 'opencode', checking: true, availability: null }
+  source.update(at([signedOut, older, pending]))
+  assert.deepEqual(sent, [])
+  source.update(at([signedOut, older, { ...pending, checking: false, error: 'Not installed.' }]))
+  source.update(at([signedOut, older]))
+  assert.deepEqual(sent, [{ kind: 'selectProvider', commandId: 'fallback', providerInstance: 'claude' }])
+
   // A primary that was ready once keeps the draft when a later check fails.
   sent.length = 0
   source = make()
@@ -497,6 +545,23 @@ test("removing the draft's provider moves the draft once, to a ready provider or
   source.update(state([claude, opencode], ['default']))
   source.update(state([{ ...claude }, opencode], ['default']))
   assert.deepEqual(sent.slice(1), [{ kind: 'selectProvider', commandId: 'move', providerInstance: 'claude' }])
+
+  // A working older CLI wins over a failed account even when the latter sorts first.
+  source.update(state([check, claude]))
+  source.update(
+    state(
+      [
+        { ...claude, availability: null, error: 'Not installed.' },
+        {
+          ...opencode,
+          error: null,
+          availability: { ...availability, compatibility: { status: 'unsupported', message: 'Older CLI' } }
+        }
+      ],
+      ['default']
+    )
+  )
+  assert.deepEqual(sent.pop(), { kind: 'selectProvider', commandId: 'move', providerInstance: 'opencode' })
 
   // With none ready, the first one left says what it needs.
   source.update(state([check, opencode]))

@@ -65,6 +65,10 @@ export class TerminalSession {
     term.open(node)
     // No remote hyperlinks, notifications, clipboard queries or mutations.
     for (const osc of [8, 9, 52, 777, 1337]) term.parser.registerOscHandler(osc, () => true)
+    // Focus changes when the paste sheet closes. A ConPTY host can treat the
+    // generated Escape as Clear Line and execute "[I" instead of the paste.
+    // Keep real input (including pasted escape sequences) on the normal path.
+    term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (modes) => modes.length === 1 && modes[0] === 1004)
     term.onData((data) => this.send(data))
     term.onBinary((data) => this.queue(Uint8Array.from(data, (c) => c.charCodeAt(0))))
     this.observer = new ResizeObserver(() => {

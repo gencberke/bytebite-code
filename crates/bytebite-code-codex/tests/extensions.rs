@@ -405,7 +405,7 @@ fn claude_project_plugins_and_servers_write_only_to_the_selected_project() {
 
 #[tokio::test]
 async fn a_large_skill_inventory_does_not_disable_profile_plugins() {
-    use bytebite_code_contracts::{MarketplaceRequest, PluginAction};
+    use bytebite_code_contracts::{MarketplaceRequest, PluginAction, PluginChange};
     use bytebite_code_opencode::OpenCodeProvider;
     // The profile path comes from the process environment. Never change the
     // running test suite's environment or point it at a real provider home.
@@ -519,14 +519,99 @@ async fn a_large_skill_inventory_does_not_disable_profile_plugins() {
     let entries = packages().await.unwrap();
     assert_eq!(entries.len(), 1);
     assert!(entries[0].actions.is_empty());
+
+    // A previously reviewed direct install must also stop if the profile
+    // directory has since become a project, even without a package listing.
+    fs::remove_file(profile.join("opencode.jsonc")).unwrap();
+    engine
+        .dispatch(Command::AddProject {
+            command_id: "profile-project".into(),
+            folder: profile.to_string_lossy().into_owned(),
+        })
+        .project_id
+        .unwrap();
+    let current = engine.extension_inventory().unwrap();
+    assert!(current.markets.iter().all(|m| m.instance != "opencode"));
+    let error = engine
+        .plugin_marketplace(MarketplaceRequest {
+            instance: market.instance.clone(),
+            binding: market.binding.clone(),
+            change: Some(PluginChange {
+                selector: "other-plugin@1.0.0".into(),
+                revision: None,
+                action: PluginAction::Install,
+            }),
+        })
+        .await
+        .unwrap_err();
+    assert!(error.contains("project or profile changed"), "{error}");
 }
 
 #[test]
 fn a_profile_inside_its_project_cannot_offer_two_writable_views_of_one_config() {
+    check_profile_overlap(".codex", true);
+}
+
+#[cfg(windows)]
+#[test]
+fn project_case_rename_cannot_expose_staged_profile_settings() {
+    let _writes = EXTENSION_WRITES.lock().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let root = bytebite_code_contracts::path_spelling::canonical(temp.path()).unwrap();
+    let project = root.join("Ledger");
+    let home = root.join("profile");
+    fs::create_dir(&home).unwrap();
+    let config = home.join("config.toml");
+    let original = "[plugins.'shared@local']\nenabled=true\n";
+    fs::write(&config, original).unwrap();
+    let provider = Arc::new(CodexProvider::new(root.join("absent")).with_home(home));
+    let engine = Engine::open(root.clone(), provider.clone(), project.join("store"));
+    engine
+        .dispatch(Command::AddProject {
+            command_id: "saved".into(),
+            folder: project.to_string_lossy().into_owned(),
+        })
+        .project_id
+        .unwrap();
+    drop(engine);
+    let renamed = root.join("LEDGER");
+    fs::rename(&project, root.join("moving")).unwrap();
+    fs::rename(root.join("moving"), &renamed).unwrap();
+    let storage = renamed.join("store");
+    let engine = Engine::open(root, provider, storage.clone());
+    let view = engine.extension_inventory().unwrap();
+    let file = view
+        .files
+        .iter()
+        .find(|f| f.source == "config.toml")
+        .unwrap();
+    let error = engine
+        .change_extension(ExtensionChange {
+            id: file.id.clone(),
+            revision: file.revision.clone(),
+            edit: ExtensionEdit::SetEnabled {
+                extension: ExtensionKind::Plugin,
+                name: "shared@local".into(),
+                enabled: false,
+            },
+        })
+        .unwrap_err();
+    assert!(error.contains("outside your projects"), "{error}");
+    assert!(!storage.join("extension-changes").exists());
+    assert_eq!(fs::read_to_string(config).unwrap(), original);
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn profile_overlap_respects_platform_directory_case() {
+    check_profile_overlap(".CODEX", cfg!(windows));
+}
+
+fn check_profile_overlap(folder: &str, overlap: bool) {
     let temp = tempfile::tempdir().unwrap();
     let root = bytebite_code_contracts::path_spelling::canonical(temp.path()).unwrap();
     let project = root.join("code");
-    let home = project.join(".codex");
+    let home = project.join(folder);
     fs::create_dir_all(&home).unwrap();
     fs::write(
         home.join("config.toml"),
@@ -543,10 +628,13 @@ fn a_profile_inside_its_project_cannot_offer_two_writable_views_of_one_config() 
         .project_id
         .unwrap();
     let view = engine.extension_inventory().unwrap();
-    assert!(
-        view.files
-            .iter()
-            .all(|file| !file.source.ends_with("config.toml") || file.writer.is_none())
-    );
-    assert!(view.partial);
+    let writable = view
+        .files
+        .iter()
+        .filter(|file| file.source.ends_with("config.toml") && file.writer.is_some())
+        .count();
+    assert_eq!(writable, if overlap { 0 } else { 2 });
+    if overlap {
+        assert!(view.partial);
+    }
 }

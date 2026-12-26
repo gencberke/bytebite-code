@@ -23,7 +23,10 @@ The draft starts on the primary instance. As in T3 Code, until the user picks a
 provider, a draft whose primary check settles unusable (signed out, missing,
 failed or a blocked version) moves to the first ready instance in instance
 order: the desktop's provider source sends `SelectProvider` once, so the engine's
-draft stays the one truth and reuses that instance's cached check. A primary
+draft stays the one truth and reuses that instance's cached check. If no
+current release is ready once checks settle, an older working release with
+an update warning is eligible. This also applies when the selected account
+is removed. A primary
 that is ready or still checking keeps the draft, a primary that was ready once
 keeps it for the window's life, and a failure caused by the chosen folder never
 moves it (GEN-245). A renderer reload starts this rule again.

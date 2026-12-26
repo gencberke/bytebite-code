@@ -411,7 +411,9 @@ async function cleanup() {
     const drivers = groups.filter(({ name, done }) => !done && (name === 'primary' || name === 'client'))
     for (const { name } of drivers)
       await writeFile(join(root, name, 'stop'), '', { flag: 'wx', mode: 0o600 }).catch(() => {})
-    const deadline = Date.now() + 15000
+    // A driver checks stop between requests. Allow the full two-minute
+    // enrollment budget or the current request, then a minute to sign out.
+    const deadline = Date.now() + 3 * 60_000
     while (drivers.some((job) => !job.done) && Date.now() < deadline) await wait(100)
   }
   if (windows) {

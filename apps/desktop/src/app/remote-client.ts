@@ -56,10 +56,16 @@ export class RemoteClient {
   read = () => this.state
   subscribe = (listener: () => void) => {
     this.listeners.add(listener)
-    if (this.listeners.size === 1) void this.refresh()
+    if (this.listeners.size === 1) {
+      globalThis.document?.addEventListener('visibilitychange', this.visibilityChanged)
+      if (this.shouldRefresh()) void this.refresh()
+    }
     return () => {
       this.listeners.delete(listener)
-      if (!this.listeners.size) clearTimeout(this.timer)
+      if (!this.listeners.size) {
+        clearTimeout(this.timer)
+        globalThis.document?.removeEventListener('visibilitychange', this.visibilityChanged)
+      }
     }
   }
   private publish(patch: Partial<ClientState>) {
@@ -68,12 +74,13 @@ export class RemoteClient {
   }
   open = async (origin: string) => {
     this.publish({ dialog: origin, error: undefined })
-    await this.refresh()
+    if (this.shouldRefresh()) await this.refresh()
   }
   dismiss = () => {
     if (this.state.recovery || this.state.busy) return
     this.cancelGoogle()
     this.publish({ dialog: undefined, error: undefined })
+    if (!this.hasSession()) clearTimeout(this.timer)
   }
   saved = () => this.publish({ recovery: undefined })
   cancelGoogle = () => {
@@ -118,12 +125,24 @@ export class RemoteClient {
       if (this.googleAttempt === attempt) this.publish({ google: 'available', error: 'Could not open Google sign-in.' })
     }
   }
+  private hasSession() {
+    // Even an offline peer needs lease and revocation checks while hidden.
+    return Boolean(this.state.peer || this.state.pending)
+  }
+  private shouldRefresh() {
+    return this.hasSession() || !globalThis.document?.hidden
+  }
+  private visibilityChanged = () => {
+    if (this.hasSession()) return
+    if (globalThis.document?.hidden) clearTimeout(this.timer)
+    else if (this.state.dialog !== undefined || !this.state.status) void this.refresh()
+  }
   private schedule() {
     clearTimeout(this.timer)
     if (
       !this.signedOut &&
       this.listeners.size &&
-      (this.state.dialog !== undefined || this.state.peer || this.state.pending)
+      (this.hasSession() || (this.state.dialog !== undefined && !globalThis.document?.hidden))
     )
       this.timer = setTimeout(() => void this.refresh(), this.state.pending ? 1400 : 4000)
   }

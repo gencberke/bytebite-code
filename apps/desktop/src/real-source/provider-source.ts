@@ -39,6 +39,20 @@ const providerOrder: ProviderDriver[] = ['Codex', 'Claude', 'Antigravity', 'Open
 const preference = (entry: ProviderInstance) =>
   entry.profile ? providerOrder.length : providerOrder.indexOf(entry.provider)
 
+// An older but usable CLI is the last choice once all checks have settled.
+function initialProvider(instances: ProviderInstance[], allowUnavailable: boolean) {
+  const ready = instances.find((entry) => entry.status === 'ready' && !entry.catalogStale)
+  if (
+    ready ||
+    instances.some((entry) => entry.status === 'checking' || (entry.status === 'unchecked' && entry.canCheck))
+  )
+    return ready
+  return (
+    instances.find((entry) => entry.status === 'unsupported' && !entry.catalogStale) ??
+    (allowUnavailable ? instances[0] : undefined)
+  )
+}
+
 const isDriver = (provider: string | undefined): provider is ProviderDriver =>
   provider !== undefined && Object.keys(fallbackCommand).includes(provider)
 
@@ -65,13 +79,8 @@ function instance(id: string, check?: ProviderCheck, profile?: ProviderProfile):
   const lastCatalog = check?.lastSuccessfulCatalog
   const stale = !!lastCatalog && (!availability || !!check.checking || !!check.error)
   // A fresh check can confirm a terminal login after the browser attempt failed.
-  // Neither a retained catalog nor an in-progress check settles that attempt.
-  const ready =
-    availability &&
-    !check?.checking &&
-    !check?.error &&
-    compatibility?.status !== 'broken' &&
-    compatibility?.status !== 'unsupported'
+  // Older releases warn but remain usable. Only a broken release blocks work.
+  const ready = !!availability && !check?.checking && !check?.error && compatibility?.status !== 'broken'
   return {
     id,
     profile: profile
@@ -99,14 +108,10 @@ function instance(id: string, check?: ProviderCheck, profile?: ProviderProfile):
     catalogStale: stale,
     reason: check?.error ?? (compatibility && 'message' in compatibility ? compatibility.message : null),
     titleGeneration:
+      ready &&
       check?.capabilities.titleGeneration === true &&
       !!check.catalogRevision &&
-      !!availability &&
-      !check.checking &&
-      !check.error &&
-      availability.titleUnavailableReason == null &&
-      compatibility?.status !== 'broken' &&
-      compatibility?.status !== 'unsupported',
+      availability.titleUnavailableReason == null,
     dashboardGeneration: check?.capabilities.dashboardGeneration,
     titleUnavailableReason: availability?.titleUnavailableReason,
     capabilities: {
@@ -258,9 +263,8 @@ export class RealProviders implements ProviderSource {
       this.leaving = undefined
       return false
     }
-    const settled = instances.every((entry) => !['checking', 'unchecked'].includes(entry.status))
     const preferred = [...instances].sort((a, b) => preference(a) - preference(b))
-    const next = preferred.find((entry) => entry.status === 'ready') ?? (settled ? preferred[0] : undefined)
+    const next = initialProvider(preferred, true)
     if (!next || this.leaving === selectedId) return true
     this.leaving = selectedId
     void this.submit({ kind: 'selectProvider', commandId: this.commandId(), providerInstance: next.id }).catch(
@@ -289,9 +293,7 @@ export class RealProviders implements ProviderSource {
       this.checks?.find((check) => check.providerInstance === primary)?.failure === 'invalidWorkspace'
     )
       return
-    const ready = this.state.instances.find(
-      (entry) => entry.id !== primary && entry.status === 'ready' && !entry.catalogStale
-    )
+    const ready = initialProvider(this.state.instances, false)
     if (!ready) return
     this.fallbackFrom = null
     void this.submit({ kind: 'selectProvider', commandId: this.commandId(), providerInstance: ready.id }).catch(

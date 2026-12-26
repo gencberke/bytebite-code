@@ -108,6 +108,103 @@ async function connect(t: test.TestContext) {
   }
 }
 
+function hiddenPage(t: test.TestContext) {
+  const page = Object.assign(new EventTarget(), { hidden: true })
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  Object.defineProperty(globalThis, 'document', { value: page, configurable: true })
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'document', previous)
+    else Reflect.deleteProperty(globalThis, 'document')
+  })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  return async (hidden: boolean) => {
+    page.hidden = hidden
+    page.dispatchEvent(new Event('visibilitychange'))
+    await settle()
+  }
+}
+
+test('an idle Connect dialog polls only while visible and resumes immediately until unsubscribed', async (t) => {
+  const setHidden = hiddenPage(t)
+  let reads = 0
+  const client = new RemoteClient(
+    async () => {
+      reads++
+      return { kind: 'status', status: online }
+    },
+    async () => assert.fail('Unexpected authorization')
+  )
+  const stop = client.subscribe(() => {})
+  await client.open('')
+  t.mock.timers.tick(8000)
+  await settle()
+  assert.equal(reads, 0)
+  await setHidden(false)
+  assert.equal(reads, 1)
+  t.mock.timers.tick(4000)
+  await settle()
+  assert.equal(reads, 2)
+  await setHidden(true)
+  t.mock.timers.tick(8000)
+  await settle()
+  assert.equal(reads, 2)
+  await setHidden(false)
+  assert.equal(reads, 3)
+  stop()
+  await setHidden(true)
+  await setHidden(false)
+  t.mock.timers.tick(8000)
+  await settle()
+  assert.equal(reads, 3)
+})
+
+test('a hidden client keeps checking a disconnected peer and honors revocation', async (t) => {
+  const { client, waits } = await connect(t)
+  hiddenPage(t)
+  const stop = client.subscribe(() => {})
+  await settle()
+  waits[0]!.reply({ kind: 'error', message: 'Connection interrupted' })
+  await settle()
+  assert.equal(client.read().peer?.online, false)
+  t.mock.timers.tick(4000)
+  await settle()
+  assert.equal(client.read().peer?.online, true)
+  waits[1]!.reply({ kind: 'denied' })
+  await settle()
+  assert.equal(client.read().peer, undefined)
+  stop()
+})
+
+test('a hidden pending request still learns of a decline on the next pairing check', async (t) => {
+  hiddenPage(t)
+  const request = {
+    ...directory.bindings[0]!,
+    requestId: 'new-request',
+    label: 'Device',
+    digits: '1234',
+    expiresAtMs: Date.now() + 60000
+  }
+  let pending = [request]
+  const client = new RemoteClient(
+    async (action) =>
+      action.kind === 'redeem'
+        ? { kind: 'pending', request }
+        : { kind: 'status', status: { ...online, snapshot: { ...directory, pending } } },
+    async () => assert.fail('Unexpected authorization')
+  )
+  const stop = client.subscribe(() => {})
+  await client.open('')
+  await client.run({ kind: 'redeem', code: 'code', scopes: ['read'] })
+  await settle()
+  assert.equal(client.read().pending?.requestId, request.requestId)
+  pending = []
+  t.mock.timers.tick(1400)
+  await settle()
+  assert.equal(client.read().pending, undefined)
+  assert.match(client.read().error ?? '', /declined/)
+  stop()
+})
+
 test('watch advances from the exact prior cursor and drops stale changes on reconnect', async (t) => {
   const { client, waits, update, read, scope } = await connect(t)
   waits[0]!.reply({ kind: 'changed', cursor: 'next', sessionIds: ['selected'] })

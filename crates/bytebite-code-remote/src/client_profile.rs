@@ -2,7 +2,7 @@
 //! locally redeemed invitation, including its device keys and scope ceiling.
 use super::{
     access::{Lease, now_ms, verified_pairing},
-    directory::{DENIED, Directory, Membership, origin, sync_snapshot},
+    directory::{DENIED, Directory, Membership, OFFLINE, origin, sync_snapshot},
     peer::relay,
     profile::{self, Store},
 };
@@ -131,7 +131,6 @@ impl Profile {
     // Drop stale receipts so a revoked request cannot come back on a later sync.
     pub fn reconcile(&mut self, store: &Store, s: &mut Snapshot) -> Result<(), String> {
         if s.account_id != self.account_id
-            || !Lease::from_snapshot(s).valid()
             || !s.devices.iter().any(|d| {
                 d.endpoint_id == self.client_id
                     && d.role == Role::Client
@@ -140,6 +139,11 @@ impl Profile {
             })
         {
             return Err(DENIED.into());
+        }
+        // A stale directory response stops access until renewal. It does not
+        // revoke the pairing or retire the client's outstanding send receipts.
+        if !Lease::from_snapshot(s).valid() {
+            return Err(OFFLINE.into());
         }
         let known = |host: &str, client: &str, id: &str| {
             self.grants.iter().find(|g| {
@@ -284,6 +288,47 @@ mod tests {
     use super::*;
     use bytebite_code_contracts::RemoteDirectoryDevice;
     use sha2::{Digest, Sha256};
+
+    #[test]
+    fn a_stale_snapshot_can_recover_but_cannot_mask_a_suspension() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::client(temp.path());
+        let mut profile = Profile::new(
+            &Directory::new("https://remote.example").unwrap(),
+            &SecretKey::generate(),
+            "a".repeat(64),
+            "Client".into(),
+            "user".into(),
+        )
+        .unwrap();
+        let mut snapshot = Snapshot {
+            username: profile.username.clone(),
+            account_id: profile.account_id.clone(),
+            version: 1,
+            theme: "system".into(),
+            language: "en".into(),
+            devices: vec![RemoteDirectoryDevice {
+                role: Role::Client,
+                endpoint_id: profile.client_id.clone(),
+                label: profile.label.clone(),
+                online: true,
+                suspended: false,
+                last_seen_ms: now_ms(),
+            }],
+            pending: vec![],
+            bindings: vec![],
+            lease_until_ms: 0,
+        };
+        assert_eq!(
+            profile.reconcile(&store, &mut snapshot),
+            Err(OFFLINE.into())
+        );
+        snapshot.devices[0].suspended = true;
+        assert_eq!(profile.reconcile(&store, &mut snapshot), Err(DENIED.into()));
+        snapshot.devices[0].suspended = false;
+        snapshot.lease_until_ms = now_ms() + 45_000;
+        profile.reconcile(&store, &mut snapshot).unwrap();
+    }
 
     #[test]
     fn approval_can_narrow_local_consent_but_cannot_be_replayed_or_widened() {

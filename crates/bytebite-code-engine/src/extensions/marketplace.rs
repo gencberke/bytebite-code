@@ -80,6 +80,13 @@ impl Inventory {
         let provider = self.providers.get(instance)?;
         let market = provider.plugin_market()?;
         let home = provider.extension_home().filter(|p| p.is_absolute())?;
+        // Direct package installs skip the listing. Enforce the same scope
+        // boundary when offering a market and revalidating a saved binding.
+        if market == PluginMarket::OpenCode
+            && self.is_project_root(path_spelling::canonical(&home).as_deref().unwrap_or(&home))
+        {
+            return None;
+        }
         let identity = if home.try_exists().ok()? {
             Some(OpenWorkspace::open(&home).ok()?.identity().ok()?)
         } else {

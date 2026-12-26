@@ -354,9 +354,23 @@ async function operate(app, ready, request, number, dir) {
 
 async function signOut(browser) {
   await settings(browser)
+  // A failed enrollment assertion may have left the test account's recovery
+  // notice open. It blocks sign-out until acknowledged.
   const host = browser.$(group('This computer'))
-  if (!(await host.$('button=Sign out').isExisting())) return
-  await host.$('button=Sign out').click()
+  const action = await until(async () => {
+    const recovery = browser.$(group('Save your recovery code'))
+    if (await recovery.isExisting()) {
+      await recovery.$('button=I saved it').click()
+      return false
+    }
+    if (await host.$('button=Confirm sign out').isExisting()) return 'confirm'
+    const button = host.$('button=Sign out')
+    if (await button.isExisting()) return (await button.isEnabled()) && 'sign out'
+    const form = browser.$(credentials)
+    return (await form.isExisting()) && (await form.$('button[type="submit"]').isEnabled()) && 'signed out'
+  }, 'host ready to sign out')
+  if (action === 'signed out') return
+  if (action === 'sign out') await host.$('button=Sign out').click()
   await host.$('button=Confirm sign out').click()
   await browser.$(credentials).waitForExist({ timeout: 15000 })
 }
@@ -394,8 +408,9 @@ async function drive(app, config) {
       const path = join(dir, 'request-' + number + '.json')
       const response = join(dir, 'response-' + number + '.json')
       const deadline = Date.now() + 15 * 60 * 1000
-      while (!(await exists(path))) {
+      for (;;) {
         if (await exists(join(dir, 'stop'))) return
+        if (await exists(path)) break
         if (Date.now() >= deadline) throw new Error()
         await delay(100)
       }
