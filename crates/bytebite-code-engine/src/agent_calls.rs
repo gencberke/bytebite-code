@@ -577,7 +577,12 @@ impl Engine {
                     ));
                 }
                 let seconds = wait_seconds(state, scope, wait.timeout_seconds);
-                let seen = engine.waited_turn(state, &wait.session_id, wait.turn_id.as_deref())?;
+                let seen = engine.waited_turn(
+                    state,
+                    &scope.session_id,
+                    &wait.session_id,
+                    wait.turn_id.as_deref(),
+                )?;
                 Ok((seconds, seen))
             })
             .await?;
@@ -610,8 +615,8 @@ impl Engine {
         turn_id: &str,
     ) -> Result<AgentWait, AgentCallFailure> {
         let (session_id, turn_id) = (session_id.to_string(), turn_id.to_string());
-        self.locked(credential, move |engine, state, _| {
-            engine.waited_turn(state, &session_id, Some(&turn_id))
+        self.locked(credential, move |engine, state, scope| {
+            engine.waited_turn(state, &scope.session_id, &session_id, Some(&turn_id))
         })
         .await
     }
@@ -621,9 +626,13 @@ impl Engine {
     fn waited_turn(
         &self,
         state: &mut State,
+        caller: &str,
         session_id: &str,
         turn_id: Option<&str>,
     ) -> Result<AgentWait, AgentCallFailure> {
+        if state.is_side_chat(caller) || state.is_side_chat(session_id) {
+            return Err(session_not_found(session_id));
+        }
         let open_requests = state
             .sessions
             .get(session_id)

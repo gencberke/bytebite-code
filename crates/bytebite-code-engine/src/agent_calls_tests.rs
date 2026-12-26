@@ -1232,6 +1232,29 @@ async fn read_session_reports_a_running_session_and_its_active_turn() {
 }
 
 #[tokio::test]
+async fn wait_cannot_cross_a_side_chat_boundary() {
+    let fixture = fixture();
+    let (parent, main_token) = fixture.session("parent").await;
+    let (side, side_token) = fixture.session("side").await;
+    fixture
+        .engine
+        .0
+        .lock_state()
+        .unwrap()
+        .sessions
+        .get_mut(&side)
+        .unwrap()
+        .summary
+        .side_chat_parent_id = Some(parent.clone());
+    for (token, target) in [(&main_token, &side), (&side_token, &parent)] {
+        assert_eq!(
+            code(fixture.wait(token, wait_call(target, None, Some(1))).await),
+            AgentErrorCode::SessionNotFound
+        );
+    }
+}
+
+#[tokio::test]
 async fn wait_returns_when_the_turn_settles_with_its_final_reply() {
     let fixture = fixture();
     let (_, token) = fixture.session("caller").await;
