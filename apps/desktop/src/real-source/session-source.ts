@@ -182,6 +182,7 @@ export function createRealSessionSource(): RealSessionSource {
   }
   const keepAwake = new RealKeepAwake(submit)
   const resourceUsage = new RealResourceUsage(submit, () => crypto.randomUUID())
+  let cancelledCatalog: Promise<MarketPlugin[]> | undefined
   const worktrees: WorktreeSource = {
     read: () => invoke('read_worktrees'),
     previewDeletion: (sessionId) => invoke('preview_session_deletion', { sessionId })
@@ -198,13 +199,21 @@ export function createRealSessionSource(): RealSessionSource {
       read: () => invoke('extension_inventory'),
       marketplace: async (request, signal) => {
         if (request.change || !signal) return invoke<MarketPlugin[]>('plugin_marketplace', { request })
+        // The cancel command only signals the reader. Its original call settles
+        // after native process cleanup releases the extension lock.
+        if (cancelledCatalog) await cancelledCatalog.catch(() => {})
         signal.throwIfAborted()
         const readId = crypto.randomUUID()
-        const cancel = () => void invoke('cancel_plugin_read', { readId }).catch(() => {})
+        const listing = invoke<MarketPlugin[]>('plugin_marketplace', { request, readId })
+        const cancel = () => {
+          cancelledCatalog = listing
+          void invoke('cancel_plugin_read', { readId }).catch(() => {})
+        }
         signal.addEventListener('abort', cancel, { once: true })
         try {
-          return await invoke<MarketPlugin[]>('plugin_marketplace', { request, readId })
+          return await listing
         } finally {
+          if (cancelledCatalog === listing) cancelledCatalog = undefined
           signal.removeEventListener('abort', cancel)
         }
       },
