@@ -214,6 +214,17 @@ impl Engine {
                     receipt.error = Some("Queued message not found or already dispatched".into());
                     return None;
                 };
+                if state.is_compaction(
+                    &provider_instance,
+                    &entry.text,
+                    entry.attachments.as_deref().is_none_or(<[_]>::is_empty)
+                        && entry.skills.as_deref().is_none_or(<[_]>::is_empty),
+                ) {
+                    receipt.error = Some(
+                        "Compaction starts as its own Turn. The command remains queued.".into(),
+                    );
+                    return None;
+                }
                 if entry.background_task_id.is_some() {
                     receipt.error =
                         Some("A background task continuation starts as its own Turn".into());

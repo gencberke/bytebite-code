@@ -977,6 +977,31 @@ async fn start_steerable(engine: &Engine) -> (String, String) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn queued_compaction_never_steers_an_ordinary_turn() {
+    let root = TempDir::new().unwrap();
+    let (engine, control, _) = fixture(root.path());
+    let (session, turn) = start_steerable(&engine).await;
+    let entry = queue_for_steer(&engine, &session, "/compact");
+    let result = engine.dispatch(promote(&session, &turn, &entry, "compact-now"));
+    assert!(!result.accepted, "{result:?}");
+    let summary = steer_summary(&engine, &session);
+    assert_eq!(summary.queue.entries[0].id, entry);
+    assert!(summary.latest_steer.is_none());
+    assert!(peer_requests(&control, "turn/steer").is_empty());
+    std::fs::write(control.join("continue"), "").unwrap();
+    wait(|| {
+        let detail = engine.detail(&session).unwrap().session;
+        detail.turns.len() == 2
+            && detail.turns[1].compaction.is_some()
+            && detail.turns[1].status == TurnStatus::Completed
+    })
+    .await;
+    assert_eq!(peer_requests(&control, "thread/compact/start").len(), 1);
+    assert!(steer_summary(&engine, &session).queue.entries.is_empty());
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn codex_steers_once_and_promotes_only_the_acknowledged_queue_entry() {
     use bytebite_code_contracts::SteerStatus;
     let root = TempDir::new().unwrap();
