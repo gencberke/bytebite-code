@@ -1,5 +1,8 @@
+import { useLocalHistory, type LocalHistory } from './local-history'
+import { Checkbox } from '@/components/ui/checkbox'
 import { changedFilesSummary } from '@/components/side-panel/panel-tool-wording'
 import {
+  ArrowRotateCwIcon,
   FileDocumentIcon,
   CopyIcon,
   BranchIcon,
@@ -39,6 +42,7 @@ type AttachmentPage = {
 type LoadAttachments = (offset: number) => Promise<AttachmentPage>
 
 type SessionInspectorProps = {
+  localHistory?: LocalHistory
   view: SessionInspectorView
   loadAttachments?: LoadAttachments
   attachmentRevision?: string
@@ -73,6 +77,7 @@ type SessionInspectorProps = {
  */
 export function SessionInspector({
   view,
+  localHistory,
   loadAttachments,
   attachmentRevision,
   open,
@@ -91,6 +96,7 @@ export function SessionInspector({
   const outliving = view.subagents?.afterTurn ?? 0
   // A subagent running after its Turn lights the trigger too, named as a subagent (owner, 2026-12-06).
   const running = tasks + outliving
+  const sync = useLocalHistory(view.resumeCommand && !running ? localHistory : undefined)
   const runningLabel = [tasks ? tasksLabel(tasks) : '', outliving ? subagentsRunningLabel(outliving) : '']
     .filter(Boolean)
     .join(', ')
@@ -207,6 +213,29 @@ export function SessionInspector({
           </Row>
           <Context view={view} />
         </Section>
+        {sync && (
+          <Section label="Local history">
+            <RowButton variant="menu" disabled={sync.busy || sync.attached} onClick={sync.refresh}>
+              <ArrowRotateCwIcon /> {sync.busy ? 'Checking history…' : 'Check for new messages'}
+            </RowButton>
+            <label className="flex items-center gap-2 px-2 py-1 text-row">
+              <Checkbox checked={sync.enabled} onCheckedChange={(value) => sync.toggle(value === true)} />
+              Check when I return to this session
+            </label>
+            <p
+              role="status"
+              className={cn(
+                'px-2 py-1 text-xs wrap-anywhere',
+                sync.error ? 'text-chat-warning' : 'text-muted-foreground'
+              )}
+            >
+              {sync.message ||
+                (sync.attached
+                  ? 'Checks resume after the provider disconnects.'
+                  : 'Adds matching local messages here without running the provider.')}
+            </p>
+          </Section>
+        )}
         {view.resumeCommand && !running ? (
           <SessionExport key={view.resumeCommand.command} {...view.resumeCommand} view={view} />
         ) : null}
@@ -543,8 +572,7 @@ function SessionExport({
       <p className="px-2 py-1 text-xs text-muted-foreground">
         {automatic
           ? 'Quit ByteBite, then paste into Terminal. The command uses the original folder and profile.'
-          : 'Quit ByteBite and run in the original folder with the same profile.'}{' '}
-        Later CLI messages won’t sync here.
+          : 'Quit ByteBite and run in the original folder with the same profile.'}
       </p>
       {!automatic && (
         <>

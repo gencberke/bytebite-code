@@ -1,6 +1,7 @@
 //! Project-scoped import review and admission. The adapter, not the renderer,
 //! determines where to look and how to decode one provider's history.
 mod discovery;
+mod refresh;
 
 use super::{Engine, directory_identity, now};
 use bytebite_code_checkpoint::workspace_tree::{OpenWorkspace, WorkspaceEntryError};
@@ -30,6 +31,8 @@ mod admission;
 #[derive(Default)]
 struct Scan<'a> {
     scope: String,
+    native: Option<String>,
+    ambiguous: bool,
     wanted: Option<&'a str>,
     selected: Option<(ExternalHistory, Candidate)>,
 }
@@ -178,7 +181,9 @@ impl Budget {
         Ok(Some((
             ExternalSession {
                 revision,
-                resumable: history.settled
+                resumable: reader.layout
+                    == bytebite_code_provider::external_history::TranscriptLayout::Codex
+                    && history.settled
                     && uuid::Uuid::parse_str(&history.conversation_id).is_ok(),
                 conversation_id: history.conversation_id.clone(),
                 title: if title.is_empty() {
@@ -221,12 +226,15 @@ impl Budget {
             match self.inspect(home, project, reader, &candidate, &scan.scope) {
                 Ok(None) => {}
                 Ok(Some((entry, history))) if seen.insert(entry.conversation_id.clone()) => {
-                    if scan.wanted == Some(&entry.revision) {
+                    if scan.wanted == Some(&entry.revision)
+                        || scan.native.as_ref() == Some(&entry.conversation_id)
+                    {
                         scan.selected = Some((history, candidate));
                     }
                     result.entries.push(entry)
                 }
                 Ok(Some((duplicate, _))) => {
+                    scan.ambiguous |= scan.native.as_ref() == Some(&duplicate.conversation_id);
                     result.duplicates += 1;
                     if let Some(entry) = result
                         .entries
@@ -263,7 +271,7 @@ impl Engine {
         project_id: &str,
         instance: &str,
     ) -> Result<ExternalSessions, String> {
-        self.scan_external(project_id, instance, None, None)
+        self.scan_external(project_id, instance, None, None, None)
             .map(|(preview, _)| preview)
     }
 
@@ -273,6 +281,7 @@ impl Engine {
         instance: &str,
         revision: Option<&str>,
         import: Option<&str>,
+        mut refresh: Option<&mut refresh::Refresh>,
     ) -> Result<(ExternalSessions, Option<std::path::PathBuf>), String> {
         let (epoch, project, adapter, binding, history_revision, saved_home) = {
             let state = self.0.lock_state()?;
@@ -330,6 +339,8 @@ impl Engine {
             scope: format!(
                 "{project_id:?}:{project:?}:{workspace_id:?}:{instance:?}:{history_binding:?}:{home_path:?}:{home_id:?}"
             ),
+            native: refresh.as_ref().map(|target| target.native.clone()),
+            ambiguous: false,
             wanted: revision,
             selected: None,
         };
@@ -339,6 +350,23 @@ impl Engine {
                 entry.resumable = false;
             }
         }
+        let updates = if let Some(target) = refresh.as_deref() {
+            if result.partial || scan.ambiguous {
+                return Err("Incomplete or ambiguous history. No messages were added.".into());
+            }
+            let (history, _) = scan
+                .selected
+                .as_mut()
+                .ok_or("No matching local conversation in the last 30 days.")?;
+            let entry = result
+                .entries
+                .iter()
+                .find(|e| e.conversation_id == target.native)
+                .ok_or(STALE)?;
+            Some(target.prepare(entry, history, &home_path, &project, &family)?)
+        } else {
+            None
+        };
         workspace.verify().map_err(|_| STALE)?;
         home.verify().map_err(|_| STALE)?;
         if adapter.configuration_directory(project_root).as_ref() != Some(&home_path)
@@ -348,7 +376,7 @@ impl Engine {
         {
             return Err(STALE.into());
         }
-        if revision.is_some() {
+        if revision.is_some() || refresh.is_some() {
             let (_, candidate) = scan.selected.as_ref().ok_or(STALE)?;
             if home
                 .entry(&candidate.path, false)
@@ -373,6 +401,14 @@ impl Engine {
                 .is_none_or(|current| !Arc::ptr_eq(&current, &adapter))
         {
             return Err(STALE.into());
+        }
+        if let (Some(target), Some((changes, added))) = (refresh.as_mut(), updates) {
+            target.check(&state)?;
+            if !changes.is_empty() && !self.transition(&mut state, changes, None, true) {
+                return Err("Could not save local messages.".into());
+            }
+            target.added = added;
+            return Ok((result, None));
         }
         if revision.is_some() && import.is_none() {
             let (_, candidate) = scan.selected.ok_or(STALE)?;
@@ -477,7 +513,13 @@ impl Engine {
         if let Some(id) = saved()? {
             return Ok(id);
         }
-        let outcome = self.scan_external(project_id, instance, Some(revision), Some(&command_id));
+        let outcome = self.scan_external(
+            project_id,
+            instance,
+            Some(revision),
+            Some(&command_id),
+            None,
+        );
         if let Some(id) = saved()? {
             return Ok(id);
         }
@@ -495,7 +537,7 @@ impl Engine {
             return None;
         }
         let (scan, path) = self
-            .scan_external(project, instance, Some(&origin.revision), None)
+            .scan_external(project, instance, Some(&origin.revision), None, None)
             .ok()?;
         path.filter(|_| {
             scan.entries.iter().any(|entry| {

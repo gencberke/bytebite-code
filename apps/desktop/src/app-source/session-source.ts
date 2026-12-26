@@ -71,6 +71,7 @@ export interface SessionSource {
   readonly dashboard?: import('./dashboard-source').DashboardSource
   readonly externalSessions?: {
     preview(projectId: string, instance: string): Promise<import('../generated/contracts').ExternalSessions>
+    refresh(sessionId: string): Promise<number>
     importSession(projectId: string, instance: string, revision: string): Promise<string>
   }
   readonly backgroundTasks?: BackgroundTasksSource

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 /// Produce settled history events, never a provider effect or a pending message.
 pub(super) fn history_changes(
     entry: &ExternalSession,
-    history: ExternalHistory,
+    mut history: ExternalHistory,
     project_id: &str,
     workspace: String,
     instance: &str,
@@ -18,7 +18,7 @@ pub(super) fn history_changes(
     let session_id = id();
     let selection = ModelSelection {
         provider: provider.clone(),
-        model: history.model.unwrap_or_else(|| "Unknown".into()),
+        model: history.model.take().unwrap_or_else(|| "Unknown".into()),
         effort: None,
     };
     let first = history.messages.first().ok_or(STALE)?.timestamp_ms as f64;
@@ -42,11 +42,34 @@ pub(super) fn history_changes(
         items: Vec::new(),
         requests: Vec::new(),
     };
-    for (position, message) in history.messages.into_iter().enumerate() {
+    let conversation_id = history.conversation_id.clone();
+    (detail.turns, detail.items) = messages(&mut history, &session_id, selection, 0, 0)?;
+    let mut session = detail.summary();
+    session.external_origin = Some(ExternalOrigin {
+        conversation_id,
+        revision: entry.revision.clone(),
+        resumable: entry.resumable,
+    });
+    session.continuation_unavailable_reason=(!entry.resumable).then(||"Read-only import. ByteBite could not verify safe continuation. Continue in the original client.".into());
+    let mut changes = vec![EntityUpdate::SessionChanged { session }];
+    changes.extend(events(&session_id, detail.turns, detail.items));
+    Ok(changes)
+}
+
+pub(super) fn messages(
+    history: &mut ExternalHistory,
+    session_id: &str,
+    selection: ModelSelection,
+    first_turn: u32,
+    first_item: u32,
+) -> Result<(Vec<Turn>, Vec<Item>), String> {
+    let mut turns = Vec::new();
+    let mut items = Vec::new();
+    for (position, message) in history.messages.drain(..).enumerate() {
         let timestamp = message.timestamp_ms as f64;
         let user = message.author == Author::User;
-        if user || detail.turns.is_empty() {
-            detail.turns.push(Turn {
+        if user || turns.is_empty() {
+            turns.push(Turn {
                 native_boundary: None,
                 changes: None,
                 compaction: None,
@@ -59,9 +82,9 @@ pub(super) fn history_changes(
                 delegated_task_ids: None,
                 automatic_restart_chain: None,
                 work_modes: None,
-                position: detail.turns.len() as u32,
+                position: first_turn + turns.len() as u32,
                 id: id(),
-                session_id: session_id.clone(),
+                session_id: session_id.to_owned(),
                 model_selection: selection.clone(),
                 resolved_model: None,
                 progress: None,
@@ -75,17 +98,17 @@ pub(super) fn history_changes(
                 settled_at_ms: Some(timestamp),
             });
         }
-        let turn = detail.turns.last_mut().ok_or(STALE)?;
+        let turn = turns.last_mut().ok_or(STALE)?;
         turn.settled_at_ms = Some(timestamp);
-        detail.items.push(Item {
+        items.push(Item {
             delegated_task_ids: None,
             child_request: None,
             skills: None,
             attachments: None,
-            position: position as u32,
+            position: first_item + position as u32,
             completed: true,
             id: id(),
-            session_id: session_id.clone(),
+            session_id: session_id.to_owned(),
             turn_id: turn.id.clone(),
             kind: if user {
                 ItemKind::UserMessage
@@ -102,27 +125,24 @@ pub(super) fn history_changes(
             compaction: None,
         });
     }
-    let mut session = detail.summary();
-    session.external_origin = Some(ExternalOrigin {
-        conversation_id: history.conversation_id,
-        revision: entry.revision.clone(),
-        resumable: entry.resumable,
-    });
-    session.continuation_unavailable_reason=(!entry.resumable).then(||"Read-only import. ByteBite could not verify safe continuation. Continue in the original client.".into());
-    let mut changes = vec![EntityUpdate::SessionChanged { session }];
-    let mut items = detail.items.into_iter().peekable();
-    for turn in detail.turns {
+    Ok((turns, items))
+}
+
+pub(super) fn events(session_id: &str, turns: Vec<Turn>, items: Vec<Item>) -> Vec<EntityUpdate> {
+    let mut changes = Vec::new();
+    let mut items = items.into_iter().peekable();
+    for turn in turns {
         let turn_id = turn.id.clone();
         changes.push(EntityUpdate::TurnChanged {
-            session_id: session_id.clone(),
+            session_id: session_id.to_owned(),
             turn,
         });
         while let Some(item) = items.next_if(|item| item.turn_id == turn_id) {
             changes.push(EntityUpdate::ItemChanged {
-                session_id: session_id.clone(),
+                session_id: session_id.to_owned(),
                 item,
             });
         }
     }
-    Ok(changes)
+    changes
 }

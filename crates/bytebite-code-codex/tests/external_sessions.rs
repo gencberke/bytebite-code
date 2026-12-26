@@ -114,6 +114,33 @@ async fn preview_binds_project_and_profile_without_starting_or_saving_a_session(
         .unwrap();
     assert_eq!((fresh.entries.len(), fresh.duplicates), (1, 0));
     assert_eq!(fresh.entries[0].conversation_id, "original");
+    let local = reopened
+        .import_external_session(&project, "claude", &second.entries[0].revision)
+        .unwrap();
+    let reply = json!({"type":"assistant","sessionId":claude_id,"message":{"content":"Claude reply","stop_reason":"end_turn"}});
+    let next = format!("{turn}\n{turn}\n{reply}\n");
+    let source = claude.join(format!("projects/work/{claude_id}.jsonl"));
+    let copy = claude.join(format!("projects/other/{claude_id}.jsonl"));
+    write(&source, &next.replace("end_turn", "tool_use"));
+    assert!(reopened.refresh_external_session(&local).is_err());
+    assert_eq!(reopened.detail(&local).unwrap().session.items.len(), 1);
+    write(&source, &next);
+    write(&copy, &next);
+    assert!(reopened.refresh_external_session(&local).is_err());
+    fs::remove_file(copy).unwrap();
+    assert_eq!(reopened.refresh_external_session(&local).unwrap(), 2);
+    let detail = reopened.detail(&local).unwrap().session;
+    assert_eq!(detail.title, "Preserved title");
+    assert_eq!(detail.items[2].text, "Claude reply");
+    assert!(detail.provider_conversation_reference.is_none());
+    assert!(
+        !reopened.subscribe().snapshot.sessions[0]
+            .external_origin
+            .as_ref()
+            .unwrap()
+            .resumable
+    );
+    assert_eq!(fs::read_to_string(source).unwrap(), next);
     reopened.shutdown().await;
 }
 
@@ -285,6 +312,30 @@ async fn import_persists_only_reviewed_messages_and_resumes_the_original_once() 
             .unwrap(),
         id
     );
+    let extension = format!(
+        "{data}{}\n{}\n{}\n",
+        json!({"type":"event_msg","payload":{"type":"user_message","message":"my original message"}}),
+        json!({"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"terminal reply"}]}}),
+        json!({"type":"event_msg","payload":{"type":"task_complete"}})
+    );
+    write(
+        &source,
+        &extension.replace("original reply", "changed reply"),
+    );
+    assert!(engine.refresh_external_session(&id).is_err());
+    assert_eq!(engine.detail(&id).unwrap().session.items, session.items);
+    write(&source, &extension);
+    assert_eq!(engine.refresh_external_session(&id).unwrap(), 2);
+    assert_eq!(engine.refresh_external_session(&id).unwrap(), 0);
+    assert!(!control.join("peer.jsonl").exists());
+    engine.shutdown().await;
+    drop(engine);
+    let engine = open();
+    let updated = engine.detail(&id).unwrap().session;
+    assert_eq!(updated.items.len(), 4);
+    assert_eq!(&updated.items[..2], session.items.as_slice());
+    assert_eq!(updated.items[3].text, "terminal reply");
+    assert_eq!(engine.refresh_external_session(&id).unwrap(), 0);
     engine.start_provider_checks();
     timeout(Duration::from_secs(10), async {
         while engine
@@ -341,12 +392,12 @@ async fn import_persists_only_reviewed_messages_and_resumes_the_original_once() 
     .await
     .unwrap();
     let session = engine.detail(&id).unwrap().session;
-    assert_eq!(session.turns.len(), 2);
+    assert_eq!(session.turns.len(), 3);
     assert_eq!(
-        session.turns[1].status,
+        session.turns[2].status,
         TurnStatus::Completed,
         "{:?}",
-        session.turns[1].error
+        session.turns[2].error
     );
     assert_eq!(
         session.provider_conversation_reference.as_deref(),

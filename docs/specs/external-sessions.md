@@ -105,7 +105,26 @@ provider home for that command alone. Require absolute paths with only
 letters, marks, numbers, spaces and simple path punctuation. Quote both
 paths and stop if either directory is missing. Otherwise offer the bare
 command and separately copyable paths, warning on an unknown home. This
-does not write provider files or synchronize later CLI activity.
+does not write provider files.
+
+### Check for terminal messages (GEN-396)
+
+In Session details, **Check for new messages** reads the original profile
+for this project. Opt in per Session on this device to check on reopening
+the Session or returning focus to ByteBite. No timer or provider request.
+Only use one client at a time. An attached runtime must close first.
+
+Match the original provider, home, workspace and native conversation.
+Compare saved user and assistant texts and roles in order, ignoring only
+outer whitespace as the transcript decoder does. Only append
+new turns starting with a user message and ending with an assistant reply.
+Codex must report a settled transcript. Claude must report an explicit
+`end_turn` and its imports stay read-only.
+Treat duplicates of the target, partial scans, omitted messages, active
+work and different prefixes as refusals. Keep the same Session, original
+items and settings. Commit the new items and source revision together.
+A repeat check adds nothing. Worktrees, forks and delegated sessions are
+excluded. This check never sends ByteBite messages to a transcript.
 
 ## Acceptance
 

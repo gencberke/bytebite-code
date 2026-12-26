@@ -81,3 +81,25 @@ fn verbatim_cwd_must_spell_the_same_canonical_project() {
         Path::new(r"\\?\C:\Work\Repo.")
     ));
 }
+
+#[test]
+fn terminal_prefix_allows_only_outer_whitespace_across_saved_parts() {
+    use crate::history_index::{compare_text_parts, text_matches};
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE paging_text_parts(text_id TEXT, position INTEGER, start_byte INTEGER, content TEXT)").unwrap();
+    let parts = [" \n", "  öne ", "two\t", "\n"];
+    let mut offset = 0;
+    for (pos, part) in parts.iter().enumerate() {
+        db.execute(
+            "INSERT INTO paging_text_parts VALUES ('m', ?1, ?2, ?3)",
+            rusqlite::params![pos as i64, offset as i64, part],
+        )
+        .unwrap();
+        offset += part.len();
+    }
+    assert!(compare_text_parts(&db, "m", "öne two", offset).unwrap());
+    assert!(!compare_text_parts(&db, "m", "öne  two", offset).unwrap());
+    assert!(!compare_text_parts(&db, "m", "öne", offset).unwrap());
+    assert!(text_matches(&db, "m", &parts.concat()).unwrap());
+    assert!(!text_matches(&db, "m", "öne two").unwrap());
+}

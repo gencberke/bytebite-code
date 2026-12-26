@@ -502,6 +502,18 @@ async fn preview_external_sessions(
 }
 
 #[tauri::command]
+async fn refresh_external_session(
+    engine: State<'_, Engine>,
+    session_id: String,
+) -> Result<u32, String> {
+    let engine = engine.inner().clone();
+    background_worker::run("History refresh failed", move || {
+        engine.refresh_external_session(&session_id)
+    })
+    .await?
+}
+
+#[tauri::command]
 async fn import_external_session(
     engine: State<'_, Engine>,
     project_id: String,
@@ -820,6 +832,7 @@ fn main() {
             read_settings,
             preview_external_sessions,
             import_external_session,
+            refresh_external_session,
             search_sessions,
             find_in_session,
             preview_output_deletion,

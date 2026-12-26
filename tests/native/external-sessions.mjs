@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { mkdir, realpath, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, realpath, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { executableName } from '../../scripts/toolchain.mjs'
 import { until } from './codex-app.mjs'
@@ -112,7 +112,38 @@ export async function externalSessions(app, { shot }) {
   } else {
     assert.deepEqual(paths, [folder, home, 'codex resume ' + id])
   }
+  const stored = (await app.identity()).session
+  const history = () => app.browser.$('section[aria-label="Local history"]')
+  await history().$('[role="checkbox"]').click()
+  await until(async () => (await history().getText()).includes('No new messages.'), 'initial history check')
   await shot(app, 'export', { keepFocus: true })
+  await app.close()
+  const more = [
+    { type: 'event_msg', payload: { type: 'user_message', message: 'Check the terminal update' } },
+    {
+      type: 'response_item',
+      payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Reply from terminal' }] }
+    },
+    { type: 'event_msg', payload: { type: 'task_complete' } }
+  ]
+  await appendFile(
+    join(home, 'sessions', '2026', '12', '11', 'rollout-' + id + '.jsonl'),
+    '\n' + more.map((row) => JSON.stringify(row)).join('\n')
+  )
+  await app.open()
+  await app.selectSession(stored, { expand: false })
+  await until(
+    async () => (await app.browser.$('body').getText()).includes('Reply from terminal'),
+    'automatic update after restart'
+  )
+  await shot(app, 'terminal-reply')
+  await app.browser.$('button[aria-label="Session details"]').click()
+  await shot(app, 'history-check', { keepFocus: true })
+  await button('Check for new messages').waitForDisplayed()
+  await button('Check for new messages').click()
+  await until(async () => (await history().getText()).includes('No new messages.'), 'repeat refresh')
+  assert.equal((await app.browser.$$('[data-turn-status]')).length, 2)
+  await shot(app, 'updated', { keepFocus: true })
   await app.browser.keys('Escape')
   const field = () => app.browser.$('textarea[aria-label="Message"]')
   await field().click()

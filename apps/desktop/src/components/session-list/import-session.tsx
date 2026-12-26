@@ -1,3 +1,4 @@
+import { readHistory } from '@/lib/external-history'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { ExternalSessionsDialog } from './external-sessions-dialog'
@@ -9,18 +10,6 @@ type Match = Conversation & { origin: Source }
 
 function sourceLabel(source: Source) {
   return source.name === source.provider.name ? source.name : source.provider.name + ' · ' + source.name
-}
-
-// A folder scan cannot be interrupted mid-read. Serialize preview and
-// admission across dialog remounts, dropping expired requests before I/O.
-let historyQueue = Promise.resolve()
-function readHistory<T>(current: () => boolean, read: () => Promise<T>) {
-  const result = historyQueue.then(() => (current() ? read() : undefined))
-  historyQueue = result.then(
-    () => undefined,
-    () => undefined
-  )
-  return result
 }
 
 export function ImportSession({

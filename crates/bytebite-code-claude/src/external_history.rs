@@ -26,6 +26,7 @@ struct Record {
 
 #[derive(Deserialize)]
 struct Message {
+    stop_reason: Option<String>,
     model: Option<String>,
     #[serde(default)]
     content: MessageText,
@@ -58,6 +59,7 @@ pub(super) fn read(source: Transcript<'_>) -> Result<ExternalHistory, HistoryErr
     let mut history = History::default();
     history.identify(&id.to_string())?;
     let mut rename = None;
+    let mut settled = false;
     read_records(source.input, |record: Record| {
         if record.is_sidechain == Some(true)
             || record.is_meta == Some(true)
@@ -85,6 +87,9 @@ pub(super) fn read(source: Transcript<'_>) -> Result<ExternalHistory, HistoryErr
             "assistant" => Author::Assistant,
             _ => return Ok(()),
         };
+        // Text before a tool call is not the final answer. A later user or
+        // tool-result record reopens the turn even if it has no visible text.
+        settled = false;
         let Some(message) = record.message else {
             return Ok(());
         };
@@ -98,6 +103,7 @@ pub(super) fn read(source: Transcript<'_>) -> Result<ExternalHistory, HistoryErr
         if message.content.0.is_empty() {
             return Ok(());
         }
+        settled = author == Author::Assistant && message.stop_reason.as_deref() == Some("end_turn");
         history.push(HistoryMessage {
             author,
             text: message.content.0,
@@ -109,7 +115,9 @@ pub(super) fn read(source: Transcript<'_>) -> Result<ExternalHistory, HistoryErr
         })
     })?;
     history.title = rename.or(history.title);
-    history.finish()
+    let mut result = history.finish()?;
+    result.settled = settled;
+    Ok(result)
 }
 
 #[cfg(test)]

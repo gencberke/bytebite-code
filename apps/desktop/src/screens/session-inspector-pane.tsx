@@ -128,6 +128,8 @@ export function SessionInspectorPane({
     },
     [native, selected, onInspect, onOpenChange]
   )
+  const external = controller.source.externalSessions
+  const refresh = useCallback(() => external!.refresh(selected), [external, selected])
   const branches = controller.branches
   if (!control || control.sessionId !== selected) return null
   const steer = control.summary.latestSteer
@@ -137,6 +139,19 @@ export function SessionInspectorPane({
       {(subagents) => (
         <SessionInspector
           view={sessionInspectorView(control, context, changes, tasks ?? [], now, modelLabelFor, subagents)}
+          localHistory={
+            external &&
+            control.summary.projectId &&
+            control.summary.providerConfigHome &&
+            !control.summary.archive &&
+            !control.summary.limit &&
+            !control.summary.worktree &&
+            !control.summary.fork &&
+            !control.summary.delegatedBy &&
+            control.summary.latestTurnStatus === 'completed'
+              ? { id: selected, refresh, attached: control.runtimePresent }
+              : undefined
+          }
           loadAttachments={native ? loadAttachments : undefined}
           attachmentRevision={JSON.stringify([
             selected,

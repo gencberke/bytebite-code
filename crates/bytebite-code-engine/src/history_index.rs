@@ -340,6 +340,18 @@ fn put_text_changed(
 }
 
 pub(super) fn text_matches(db: &Connection, id: &str, expected: &str) -> Result<bool, String> {
+    compare_text_parts(db, id, expected, expected.len())
+}
+
+/// External readers trim outer whitespace. Compare without loading the full
+/// saved text. Equal lengths always use the exact storage comparison.
+pub(super) fn compare_text_parts(
+    db: &Connection,
+    id: &str,
+    expected: &str,
+    saved_len: usize,
+) -> Result<bool, String> {
+    let mut matched = 0;
     let mut statement=db.prepare("SELECT position,start_byte,length(CAST(content AS BLOB)),CASE WHEN length(CAST(content AS BLOB))<=65536 THEN content END FROM paging_text_parts WHERE text_id=?1 ORDER BY position").map_err(|e|e.to_string())?;
     let mut rows = statement.query([id]).map_err(|e| e.to_string())?;
     let mut position = 0_i64;
@@ -365,16 +377,27 @@ pub(super) fn text_matches(db: &Connection, id: &str, expected: &str) -> Result<
         let end = offset
             .checked_add(part.len())
             .ok_or("Saved text length overflow")?;
-        if expected.as_bytes().get(offset..end) != Some(part.as_bytes()) {
+        let trim = saved_len > expected.len();
+        let part = if trim && matched == 0 {
+            part.trim_start()
+        } else {
+            part
+        };
+        let remaining = &expected.as_bytes()[matched..];
+        let take = part.len().min(remaining.len());
+        if part.as_bytes()[..take] != remaining[..take]
+            || (take < part.len() && (!trim || !part[take..].trim().is_empty()))
+        {
             return Ok(false);
         }
+        matched += take;
         offset = end;
         position += 1;
     }
-    if offset != expected.len() {
+    if offset != saved_len {
         return Err("Saved text parts are incomplete".into());
     }
-    Ok(true)
+    Ok(matched == expected.len())
 }
 
 fn retire_field(

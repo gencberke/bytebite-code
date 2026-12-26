@@ -215,6 +215,7 @@ export function createRealSessionSource(): RealSessionSource {
     sessionArchive,
     historyReader: realHistoryReader,
     externalSessions: {
+      refresh: (sessionId) => invoke('refresh_external_session', { sessionId }),
       preview: (projectId, instance) => invoke('preview_external_sessions', { projectId, instance }),
       importSession: (projectId, instance, revision) =>
         invoke('import_external_session', { projectId, instance, revision })
