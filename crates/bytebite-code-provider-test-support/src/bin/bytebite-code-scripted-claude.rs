@@ -965,6 +965,15 @@ impl Peer {
         if self.background_live && self.directory.join("wake-before-user-init").exists() {
             self.end_background("completed")?;
             self.init()?;
+            if self.directory.join("prompt-during-wake").exists() {
+                send(
+                    json!({"type":"assistant","uuid":"current","session_id":self.session,
+                    "user_message_uuid":frame["uuid"],"parent_tool_use_id":null,
+                    "message":{"id":"current","role":"assistant","model":self.options.model,
+                    "content":[{"type":"text","text":"Working on this prompt."}]}}),
+                )?;
+                return Ok(true);
+            }
             if self.directory.join("disconnect-after-wake").exists() {
                 send(
                     json!({"type":"assistant","uuid":"earlier","session_id":self.session,"parent_tool_use_id":null,

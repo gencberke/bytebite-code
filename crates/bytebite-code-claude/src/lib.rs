@@ -1338,6 +1338,12 @@ async fn read_turn_frames(
     // Plan uses the ordinary queue, as Codex Plan does.
     let steerable = !autonomous && !compaction && !matches!(mode, Mode::Plan);
     let mut steering_ready = false;
+    let ready_to_steer = |ready: &mut bool, stopping: bool| {
+        if steerable && !*ready && !stopping {
+            *ready = true;
+            let _ = events.send(ProviderEvent::SteeringReady);
+        }
+    };
     let mut pending = request::Requests::new();
     let mut submitted: HashMap<String, request::Submitted> = HashMap::new();
     let mut seen = HashSet::new();
@@ -1556,6 +1562,7 @@ async fn read_turn_frames(
                         && frame["parent_tool_use_id"].is_null()
                     {
                         init_may_be_wake = false;
+                        ready_to_steer(&mut steering_ready, stopping);
                         let _ = events.send(ProviderEvent::ModelResolved {
                             model: resolved.into(),
                         });
@@ -1932,9 +1939,8 @@ async fn read_turn_frames(
                     *verified_settings = Some((selection.clone(), mode));
                     // Guidance waits for the user's own Turn, never a wake
                     // that came before it.
-                    if steerable && !steering_ready && !stopping && !init_may_be_wake {
-                        steering_ready = true;
-                        let _ = events.send(ProviderEvent::SteeringReady);
+                    if !init_may_be_wake {
+                        ready_to_steer(&mut steering_ready, stopping);
                     }
                     if init_may_be_wake {
                         let _ = events.send(ProviderEvent::PossibleWake);

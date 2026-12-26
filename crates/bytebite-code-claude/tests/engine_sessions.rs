@@ -2502,6 +2502,37 @@ async fn a_wake_at_write_cannot_verify_an_unanswered_prompt() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn attributed_output_opens_steering_after_an_ambiguous_init() {
+    let fixture = Fixture::new();
+    fs::write(fixture.control.join("background-tasks"), "").unwrap();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    for flag in ["wake-before-user-init", "prompt-during-wake"] {
+        fs::write(fixture.control.join(flag), "").unwrap();
+    }
+    follow(&engine, &session, "prompt-racing-claude-wake");
+    wait(|| {
+        engine
+            .detail(&session)
+            .unwrap()
+            .session
+            .items
+            .iter()
+            .any(|item| item.text.contains("Working on this prompt."))
+    })
+    .await;
+    let detail = engine.detail(&session).unwrap().session;
+    let summary = engine.read_session_control(&session).unwrap().summary;
+    assert_eq!(
+        summary.steerable_turn_id.as_deref(),
+        Some(detail.turns.last().unwrap().id.as_str())
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_matching_prompt_result_after_a_wake_can_complete_without_another_init() {
     let fixture = Fixture::new();
     fs::write(fixture.control.join("background-tasks"), "").unwrap();
