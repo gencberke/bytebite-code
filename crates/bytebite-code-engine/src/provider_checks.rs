@@ -457,6 +457,10 @@ impl Engine {
         instance: String,
         reads: &FolderReads,
     ) -> Option<Effect> {
+        if state.installing(&instance) {
+            receipt.error = Some("Wait for installation to finish before checking.".into());
+            return None;
+        }
         if let Err(error) = state.admit_while_updating(&instance) {
             receipt.error = Some(error);
             return None;
@@ -571,7 +575,7 @@ impl Engine {
         instance: &str,
         invalidate_refresh: bool,
     ) -> Option<u64> {
-        if state.defer_provider_inspection(instance) {
+        if state.installing(instance) || state.defer_provider_inspection(instance) {
             return None;
         }
         if invalidate_refresh {
@@ -588,6 +592,7 @@ impl Engine {
         state.provider_observed_versions.remove(instance);
         state.maintenance.versions_without_catalog.remove(instance);
         let mut check = state.provider_checks.get(instance).cloned()?;
+        check.install = None;
         check.checking = true;
         check.availability = None;
         check.catalog_revision = None;

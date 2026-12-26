@@ -59,7 +59,7 @@ mod provider_profiles;
 mod provider_registry;
 mod provider_removal;
 mod provider_runtime;
-mod provider_sign_in;
+mod provider_setup;
 mod question;
 mod queue;
 mod remote_agent;
@@ -290,8 +290,8 @@ struct State {
     // Fences: counters that let work started earlier see that its inputs changed.
     draft_generation: u64,
     provider_check_generations: HashMap<String, u64>,
-    // Sign-ins started from the app, by instance (GEN-223).
-    sign_ins: HashMap<String, provider_sign_in::SignInRun>,
+    // Installations and sign-ins started from the app, by instance.
+    setup_jobs: HashMap<String, provider_setup::SetupRun>,
     provider_observed_versions: HashMap<String, (u64, String)>,
     /// The models each instance's last check listed, before what Sessions
     /// reported is merged in (GEN-302 slice 5).
@@ -319,7 +319,7 @@ impl State {
         if let Some(job) = self.startup_check_waiter.take() {
             job.abort();
         }
-        for sign_in in self.sign_ins.values_mut() {
+        for sign_in in self.setup_jobs.values_mut() {
             sign_in.cancel();
         }
         self.usage.stop();
@@ -761,7 +761,7 @@ impl StoreRuntimeRegistry {
                 || fences.update_changed(state, instance)
                 || state.runtime_recovery_error.is_some()
                 || state.provider_is_updating(instance)
-                || state.sign_ins.contains_key(instance)
+                || state.setup_jobs.contains_key(instance)
                 || state
                     .providers
                     .checked(instance, |_| true)
@@ -779,7 +779,7 @@ impl StoreRuntimeRegistry {
                 || state.runtime_recovery_error.is_some()
                 || state.providers.is_retired(instance)
                 || state.provider_is_updating(instance)
-                || state.sign_ins.contains_key(instance)
+                || state.setup_jobs.contains_key(instance)
                 || fences.binding_changed(state, instance)
                 || fences.update_changed(state, instance)
                 || fences.check_generation
@@ -1063,7 +1063,7 @@ impl Engine {
             command_catalogs: command_catalog::CommandCatalogs::default(),
             usage_history: usage_history::TranscriptCache::default(),
             provider_check_generations: HashMap::new(),
-            sign_ins: HashMap::new(),
+            setup_jobs: HashMap::new(),
             provider_observed_versions: HashMap::new(),
             listed_models: HashMap::new(),
             provider_check_attempted: HashSet::new(),
@@ -2529,23 +2529,38 @@ impl Engine {
                         reads,
                     );
                 }
+                Command::InstallProvider {
+                    provider_instance, ..
+                } => {
+                    effect = self.accept_setup(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        provider_instance,
+                        provider_setup::Setup::Install,
+                        reads,
+                    );
+                }
                 Command::SignInProvider {
                     provider_instance,
                     email,
                     ..
                 } => {
-                    effect = self.accept_sign_in(
+                    effect = self.accept_setup(
                         &state,
                         &mut receipt,
                         &mut changes,
                         provider_instance,
-                        email,
+                        provider_setup::Setup::SignIn(email),
                         reads,
                     );
                 }
                 Command::CancelProviderSignIn {
                     provider_instance, ..
-                } => self.cancel_sign_in(&mut state, &mut receipt, &provider_instance),
+                } => self.cancel_setup(&mut state, &mut receipt, &provider_instance, false),
+                Command::CancelProviderInstall {
+                    provider_instance, ..
+                } => self.cancel_setup(&mut state, &mut receipt, &provider_instance, true),
                 Command::RefreshProviderUpdates { .. } => {
                     receipt.accepted = true;
                     effect = Some(Effect::RefreshProviderUpdates);
@@ -4161,10 +4176,10 @@ impl Engine {
             Effect::RecheckSecondary { provider_instance } => {
                 self.inspect_instance(state, provider_instance, None, None, None, None);
             }
-            Effect::SignIn {
+            Effect::Setup {
                 provider_instance,
-                email,
-            } => self.run_sign_in(state, provider_instance, email),
+                action,
+            } => self.run_setup(state, provider_instance, action),
             Effect::Start {
                 session_id,
                 turn_id,
@@ -4336,7 +4351,7 @@ impl Engine {
                     .command_catalogs
                     .take_jobs()
                     .into_iter()
-                    .chain(state.sign_ins.drain().map(|(_, run)| run.stop()))
+                    .chain(state.setup_jobs.drain().map(|(_, run)| run.stop()))
                     .map(AbortOnDrop)
                     .collect::<Vec<_>>(),
                 std::mem::take(&mut state.finishing_title_jobs),
@@ -4498,9 +4513,9 @@ enum Effect {
     RecheckSecondary {
         provider_instance: String,
     },
-    SignIn {
+    Setup {
         provider_instance: String,
-        email: Option<String>,
+        action: provider_setup::Setup,
     },
     Start {
         session_id: String,

@@ -11,6 +11,7 @@ import {
   providerAddFailed,
   providerRemoveFailed,
   providerSaveFailed,
+  providerInstallFailed,
   providerSignInFailed
 } from '@/components/settings/provider-management-wording'
 import { ApplicationSettings, GeneralSettings, SettingsSaveStatus } from '@/components/settings/application-settings'
@@ -226,6 +227,17 @@ function SettingsProviders({
               return receipt.accepted ? undefined : (receipt.error ?? providerSignInFailed)
             }
           : undefined
+      }
+      onInstall={
+        source.install
+          ? async (id) => {
+              const receipt = await source.install!(id, controller.commandId())
+              return receipt.accepted ? undefined : (receipt.error ?? providerInstallFailed)
+            }
+          : undefined
+      }
+      onCancelInstall={
+        source.cancelInstall ? (id) => void source.cancelInstall!(id, controller.commandId()) : undefined
       }
       onCancelSignIn={source.cancelSignIn ? (id) => void source.cancelSignIn!(id, controller.commandId()) : undefined}
       onRemove={

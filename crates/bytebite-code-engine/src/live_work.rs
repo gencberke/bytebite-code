@@ -38,9 +38,13 @@ impl Engine {
             || !state.removing_worktrees.is_empty()
             || state.provider_checks.values().any(|check| {
                 check
-                    .sign_in
+                    .install
                     .as_ref()
-                    .is_some_and(|sign_in| sign_in.running)
+                    .is_some_and(|install| install.running)
+                    || check
+                        .sign_in
+                        .as_ref()
+                        .is_some_and(|sign_in| sign_in.running)
             })
             || state.maintenance.jobs.iter().any(|job| !*job.borrow())
         {

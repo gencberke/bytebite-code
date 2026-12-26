@@ -304,109 +304,232 @@ impl ProviderInstallation for Installation {
             .as_ref()
             .ok_or("This installer requires a manual update.")?;
         let _installer = INSTALLER.lock().await;
-        let installer = command.executable.clone();
-        if !spawn_blocking(move || executable_file(&installer))
-            .await
-            .unwrap_or(false)
-        {
-            return Err("The installer is no longer executable.".into());
-        }
-        let args: Vec<_> = command.arguments.iter().map(String::as_str).collect();
-        let mut values = command.environment.clone();
-        let mut home_environment = command
-            .claude_config
-            .as_deref()
-            .map(|dir| ("CLAUDE_CONFIG_DIR", dir));
-        if let Some((home, link)) = &command.codex_install {
-            if canonicalize(link).await.ok().as_ref() != Some(&command.executable) {
-                return Err("The active Codex installation changed. Check again and retry.".into());
-            }
-            home_environment = Some(("CODEX_HOME", home.as_path()));
-            let bin = link
-                .parent()
-                .and_then(Path::to_str)
-                .ok_or("Invalid Codex install folder.")?;
-            values.push(("CODEX_INSTALL_DIR", bin));
-            values.push(("CODEX_RELEASE", "latest"));
-        }
-        let (mut job, input, mut output) = Job::spawn_installer(
-            &command.executable,
-            &std::env::temp_dir(),
-            &args,
+        run_installer(
+            command,
             registry,
-            home_environment,
-            &values,
+            progress,
+            self.limit,
+            std::future::pending(),
         )
-        .await?;
-        drop(input);
-        let mut tail = VecDeque::with_capacity(OUTPUT_LIMIT);
-        let mut line = Vec::new();
-        let read = timeout(self.limit, async {
-            let mut chunk = [0; 4096];
-            let mut stderr = None;
-            let mut pending = None;
-            let mut tick = tokio::time::interval(Duration::from_millis(250));
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                let size = tokio::select! {
-                    _ = tick.tick() => {
-                        let latest = job.latest_stderr_line();
-                        if latest != stderr {
-                            stderr = latest.clone();
-                            pending = latest.or(pending);
-                        }
-                        if let Some(value) = pending.take() {
-                            progress(value);
-                        }
-                        continue;
-                    }
-                    result = output.read(&mut chunk) => result.map_err(|error| error.to_string())?,
-                };
-                if size == 0 {
-                    break;
-                }
-                for &byte in &chunk[..size] {
-                    if tail.len() == OUTPUT_LIMIT {
-                        tail.pop_front();
-                    }
-                    tail.push_back(byte);
-                    if matches!(byte, b'\n' | b'\r') {
-                        pending = clean_output(&line).or(pending);
-                        line.clear();
-                    } else if line.len() < OUTPUT_LIMIT {
-                        line.push(byte);
-                    }
-                }
+        .await
+    }
+}
+
+// Only adapter constants choose a download or package. Neither a profile path
+// nor text from a check, a workspace or the renderer is a command.
+async fn first_install(cli: Cli, registry: Arc<dyn RuntimeRegistry>) -> Result<Command, String> {
+    let origin = match cli {
+        Cli::Claude => "https://claude.ai",
+        Cli::Codex => "https://chatgpt.com/codex",
+        Cli::Antigravity => "https://antigravity.google/cli",
+        Cli::OpenCode => {
+            let bins: Vec<_> = provider_path()
+                .await
+                .iter()
+                .flat_map(std::env::split_paths)
+                .filter(|dir| dir.is_absolute())
+                .collect();
+            let npm = manager(&bins, "npm", None).await.ok_or("OpenCode needs npm for automatic installation. Use the install guide for other options.")?;
+            let version = probe(&npm.command(["--version"]), registry)
+                .await
+                .and_then(|bytes| stable_release(std::str::from_utf8(&bytes).ok()?.trim()))
+                .ok_or("Could not check your npm version.")?;
+            let mut args = vec!["install", "-g", "--no-update-notifier"];
+            if version >= [11, 16, 0] {
+                args.push("--allow-scripts=@opencode/cli");
             }
-            if let Some(value) = clean_output(&line).or(pending) {
-                progress(value);
-            }
-            job.version_status()
-        })
-        .await;
-        let stderr = job.failure_detail().await;
-        let output = clean_output(tail.make_contiguous());
-        // The installer's own result decides the outcome; cleanup only adds to it.
-        let result = match read {
-            Ok(Ok(status)) if status.success => Ok(()),
-            Ok(Ok(status)) => Err(stderr
-                .or(output)
-                .or(status.error)
-                .unwrap_or_else(|| "The installer exited unsuccessfully.".into())),
-            Ok(Err(error)) => Err(stderr.or(output).unwrap_or(error)),
-            Err(_) => Err(stderr.or(output).map_or_else(
-                || "The installer timed out.".into(),
-                |output| format!("The installer timed out. {output}"),
-            )),
-        };
-        let cleanup = job
-            .cleanup_async()
-            .await
-            .map_err(|error| format!("The installer's processes were not cleaned up: {error}"));
-        match result {
-            Ok(()) => Ok(cleanup.err()),
-            Err(error) => Err(crate::with_cleanup_error(error, &cleanup)),
+            args.push("@opencode/cli@latest");
+            return Ok(npm.command(args));
         }
+    };
+    #[cfg(windows)]
+    let command = {
+        let system = std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .ok_or("Windows system folder is unavailable.")?;
+        let script = format!(
+            "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; $script=Invoke-RestMethod -Uri '{origin}/install.ps1'; & ([scriptblock]::Create($script))"
+        );
+        Command::new(
+            system.join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+            ["-NoProfile", "-NonInteractive", "-Command", &script],
+        )
+    };
+    #[cfg(not(windows))]
+    let command = {
+        let shell = if matches!(cli, Cli::Codex) {
+            "/bin/sh"
+        } else {
+            "/bin/bash"
+        };
+        let script = format!(
+            r#"body=$(/usr/bin/curl -q -fsSL --proto '=https' --max-time 60 '{origin}/install.sh') && exec {shell} -c "$body""#
+        );
+        Command::new("/bin/sh".into(), ["-c", &script])
+    };
+    Ok(if matches!(cli, Cli::Codex) {
+        command.with_env(&[("CODEX_NON_INTERACTIVE", "1")])
+    } else {
+        command
+    })
+}
+
+/// A user-requested first installation shares the update lock and owned job.
+/// Recheck after waiting so two accounts cannot install the same CLI twice.
+pub async fn install(
+    cli: Cli,
+    search: &crate::ExecutableSearch,
+    executable: &crate::ProviderExecutable,
+    registry: Arc<dyn RuntimeRegistry>,
+    mut cancel: tokio::sync::oneshot::Receiver<()>,
+) -> Result<(), String> {
+    let (_lock, command) = tokio::select! {
+        biased;
+        _ = &mut cancel => return Err("Installation cancelled.".into()),
+        ready = async {
+            let lock = INSTALLER.lock().await;
+            match search.locate(executable).await {
+                Ok(_) => Ok(None),
+                Err(error) if error.failure == bytebite_code_contracts::ProviderCheckFailure::Missing => Ok(Some((lock, first_install(cli, registry.clone()).await?))),
+                Err(error) => Err(error.message),
+            }
+        } => match ready? {
+            Some(ready) => ready,
+            None => return Ok(()),
+        }
+    };
+    if let Some(warning) = run_installer(
+        &command,
+        registry,
+        &mut |_| {},
+        Duration::from_secs(300),
+        async {
+            let _ = cancel.await;
+        },
+    )
+    .await?
+    {
+        return Err(warning);
+    }
+    search.resolve(executable).await.map(|_| ()).map_err(|_| format!("The installer finished but {} could not be found. Check the install guide and try again.", executable.product))
+}
+
+async fn run_installer(
+    command: &Command,
+    registry: Arc<dyn RuntimeRegistry>,
+    progress: &mut (dyn FnMut(String) + Send),
+    limit: Duration,
+    cancel: impl Future<Output = ()> + Send,
+) -> Result<Option<String>, String> {
+    let installer = command.executable.clone();
+    if !spawn_blocking(move || executable_file(&installer))
+        .await
+        .unwrap_or(false)
+    {
+        return Err("The installer is no longer executable.".into());
+    }
+    let args: Vec<_> = command.arguments.iter().map(String::as_str).collect();
+    let mut values = command.environment.clone();
+    let mut home_environment = command
+        .claude_config
+        .as_deref()
+        .map(|dir| ("CLAUDE_CONFIG_DIR", dir));
+    if let Some((home, link)) = &command.codex_install {
+        if canonicalize(link).await.ok().as_ref() != Some(&command.executable) {
+            return Err("The active Codex installation changed. Check again and retry.".into());
+        }
+        home_environment = Some(("CODEX_HOME", home.as_path()));
+        let bin = link
+            .parent()
+            .and_then(Path::to_str)
+            .ok_or("Invalid Codex install folder.")?;
+        values.push(("CODEX_INSTALL_DIR", bin));
+        values.push(("CODEX_RELEASE", "latest"));
+    }
+    let (mut job, input, mut output) = Job::spawn_installer(
+        &command.executable,
+        &std::env::temp_dir(),
+        &args,
+        registry,
+        home_environment,
+        &values,
+    )
+    .await?;
+    drop(input);
+    let mut tail = VecDeque::with_capacity(OUTPUT_LIMIT);
+    let mut line = Vec::new();
+    let read = timeout(limit, async {
+        let mut chunk = [0; 4096];
+        let mut stderr = None;
+        let mut pending = None;
+        let mut tick = tokio::time::interval(Duration::from_millis(250));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            let size = tokio::select! {
+                _ = tick.tick() => {
+                    let latest = job.latest_stderr_line();
+                    if latest != stderr {
+                        stderr = latest.clone();
+                        pending = latest.or(pending);
+                    }
+                    if let Some(value) = pending.take() {
+                        progress(value);
+                    }
+                    continue;
+                }
+                result = output.read(&mut chunk) => result.map_err(|error| error.to_string())?,
+            };
+            if size == 0 {
+                break;
+            }
+            for &byte in &chunk[..size] {
+                if tail.len() == OUTPUT_LIMIT {
+                    tail.pop_front();
+                }
+                tail.push_back(byte);
+                if matches!(byte, b'\n' | b'\r') {
+                    pending = clean_output(&line).or(pending);
+                    line.clear();
+                } else if line.len() < OUTPUT_LIMIT {
+                    line.push(byte);
+                }
+            }
+        }
+        if let Some(value) = clean_output(&line).or(pending) {
+            progress(value);
+        }
+        job.version_status()
+    });
+    let read = tokio::select! {
+        read = read => read,
+        _ = cancel => {
+            let cleanup = job.cleanup_async().await;
+            return Err(crate::with_cleanup_error("Installation cancelled.".into(), &cleanup));
+        }
+    };
+    let stderr = job.failure_detail().await;
+    let output = clean_output(tail.make_contiguous());
+    // The installer's own result decides the outcome; cleanup only adds to it.
+    let result = match read {
+        Ok(Ok(status)) if status.success => Ok(()),
+        Ok(Ok(status)) => Err(stderr
+            .or(output)
+            .or(status.error)
+            .unwrap_or_else(|| "The installer exited unsuccessfully.".into())),
+        Ok(Err(error)) => Err(stderr.or(output).unwrap_or(error)),
+        Err(_) => Err(stderr.or(output).map_or_else(
+            || "The installer timed out.".into(),
+            |output| format!("The installer timed out. {output}"),
+        )),
+    };
+    let cleanup = job
+        .cleanup_async()
+        .await
+        .map_err(|error| format!("The installer's processes were not cleaned up: {error}"));
+    match result {
+        Ok(()) => Ok(cleanup.err()),
+        Err(error) => Err(crate::with_cleanup_error(error, &cleanup)),
     }
 }
 

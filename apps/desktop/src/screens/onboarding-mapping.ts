@@ -30,7 +30,7 @@ function command(instance: ProviderInstance, manualUpdate?: string) {
 }
 
 /** The first run's agent rows from the provider checks; an unchecked instance shows as checking. */
-export function onboardingAgents(providers: ProviderState | undefined): OnboardingAgentView[] {
+export function onboardingAgents(providers: ProviderState | undefined, canInstall = false): OnboardingAgentView[] {
   return (providers?.instances ?? []).map((instance) => {
     const manualUpdate = providers?.updates?.entries.find((entry) => entry.providerInstance === instance.id)
     return {
@@ -44,6 +44,9 @@ export function onboardingAgents(providers: ProviderState | undefined): Onboardi
       reason: instance.reason ?? undefined,
       command: command(instance, manualUpdate?.manualCommand ?? undefined),
       installGuide: instance.status === 'missing' ? installGuides[instance.provider] : undefined,
+      // A path the user chose is theirs to correct; an install elsewhere would not be used.
+      installable: canInstall && !instance.profile?.executablePath,
+      install: instance.install,
       ...(instance.status === 'failed' && instance.authenticationRejected ? { signInRejected: true } : {}),
       signIn: instance.signIn
     }

@@ -6,7 +6,7 @@ import { DeviceIdentity, DeviceName, DeviceRow } from './device-row'
 import { AddDevice, RemoteSetup } from './remote-setup'
 import type { RemoteView } from './remote-view'
 
-function Recovery({ view }: { view: RemoteView }) {
+export function Recovery({ view }: { view: RemoteView }) {
   return (
     <SettingsGroup
       title="Save your recovery code"
@@ -22,7 +22,7 @@ function Recovery({ view }: { view: RemoteView }) {
   )
 }
 
-function Problem({ view }: { view: RemoteView }) {
+export function Problem({ view }: { view: RemoteView }) {
   if (!view.error) return null
   return (
     <div role="alert" className="surface-inset flex flex-wrap items-center gap-3 px-4 py-3">

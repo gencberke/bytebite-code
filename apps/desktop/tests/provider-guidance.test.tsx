@@ -330,6 +330,8 @@ test('a row Sign in the engine refuses says why on that row', async (t) => {
 })
 
 const noAgentActions = {
+  onInstall: async () => undefined,
+  onCancelInstall: () => undefined,
   onSignIn: async () => undefined,
   onCancelSignIn: () => undefined,
   onRemove: async () => undefined,
@@ -388,6 +390,11 @@ test('the first run signs in, removes and adds an agent in place, and a refusal 
         agents={agents}
         removedAgents={removed}
         agentActions={{
+          onInstall: async (id) => {
+            calls.push(`install ${id}`)
+            return refusal
+          },
+          onCancelInstall: (id) => void calls.push(`cancel install ${id}`),
           onSignIn: async (id) => void calls.push(`sign in ${id}`),
           onCancelSignIn: (id) => void calls.push(`cancel ${id}`),
           onRemove: async (id) => {
@@ -432,6 +439,97 @@ test('the first run signs in, removes and adds an agent in place, and a refusal 
       const removed = document.querySelector('section[aria-label="Removed agents"]')!
       await ui.act(async () => removed.querySelector<HTMLButtonElement>('button[aria-label="Add Codex"]')!.click())
       assert.deepEqual(calls, ['sign in default', 'cancel default', 'remove default', 'remove default', 'add default'])
+    } finally {
+      await ui.unmount()
+    }
+  })
+})
+
+test('the first run installs a missing agent on its row and offers the guide only after a failure', async (t) => {
+  await withDom(t, async () => {
+    const React = await import('react')
+    const { Onboarding } = await import('../src/components/onboarding/onboarding')
+    const calls: string[] = []
+    const command = 'npm install -g @openai/codex'
+    const missing: OnboardingAgentView = {
+      id: 'default',
+      provider: { name: 'Codex', mark: 'codex' },
+      status: 'missing',
+      installable: true,
+      installGuide: 'https://example.com/guide',
+      command
+    }
+    const render = (agent: OnboardingAgentView) => (
+      <Onboarding
+        initialStep="agents"
+        agents={[agent]}
+        agentActions={{
+          ...noAgentActions,
+          onInstall: async (id) => void calls.push(`install ${id}`),
+          onCancelInstall: (id) => void calls.push(`cancel ${id}`)
+        }}
+        basics={{ theme: 'system', palette: 'neutral', editor: 'system' }}
+        onCheckAgain={() => undefined}
+        onBasicsChange={() => undefined}
+        onFinish={() => undefined}
+      />
+    )
+    const ui = await mount(render(missing))
+    const list = () => document.querySelector('section[aria-label="Agents"]')!
+    try {
+      assert.equal(list().querySelector('a'), null, 'nothing to do by hand')
+      assert.ok(!list().textContent!.includes(command))
+      await ui.act(async () => button(list(), 'Install')!.click())
+      await ui.rerender(render({ ...missing, install: { running: true, error: null } }))
+      assert.match(list().textContent!, /Installing…/)
+      await ui.act(async () => button(list(), 'Cancel')!.click())
+      assert.deepEqual(calls, ['install default', 'cancel default'])
+
+      await ui.rerender(render({ ...missing, install: { running: false, error: 'No connection.' } }))
+      assert.match(list().querySelector('[role="alert"]')!.textContent!, /No connection/)
+      assert.ok(button(list(), 'Try again'))
+      assert.equal(list().querySelector('a')!.getAttribute('href'), 'https://example.com/guide')
+      assert.ok(list().textContent!.includes(command))
+    } finally {
+      await ui.unmount()
+    }
+  })
+})
+
+test('the account step can be skipped, but not past an unsaved recovery code', async (t) => {
+  await withDom(t, async () => {
+    const React = await import('react')
+    const { Onboarding } = await import('../src/components/onboarding/onboarding')
+    const { AccountStep } = await import('../src/components/onboarding/account-step')
+    const { sampleRemote } = await import('../src/components/remote/remote-samples')
+    const render = (view: typeof sampleRemote) => (
+      <Onboarding
+        initialStep="account"
+        agents={[]}
+        renderAccount={(step) => <AccountStep view={view} {...step} />}
+        agentActions={noAgentActions}
+        basics={{ theme: 'system', palette: 'neutral', editor: 'system' }}
+        onCheckAgain={() => undefined}
+        onBasicsChange={() => undefined}
+        onFinish={() => undefined}
+      />
+    )
+    const signIn = { ...sampleRemote, stage: 'signIn' as const, username: undefined }
+    const ui = await mount(render(signIn))
+    try {
+      assert.ok(button(document, 'Create account'), 'a new user starts with creating one')
+      await ui.rerender(render({ ...sampleRemote, stage: 'name', recovery: 'AAAA-BBBB' }))
+      assert.match(document.body.textContent!, /AAAA-BBBB/)
+      assert.equal(button(document, 'Skip for now')!.disabled, true)
+      assert.equal(button(document, 'Back')!.disabled, true)
+      await ui.rerender(
+        render({ ...sampleRemote, stage: 'add', computer: { ...sampleRemote.computer, allowed: false } })
+      )
+      assert.match(document.body.textContent!, /Remote access is off/)
+      assert.doesNotMatch(document.body.textContent!, /Scan with/)
+      await ui.rerender(render(signIn))
+      await ui.act(async () => button(document, 'Skip for now')!.click())
+      assert.equal(document.querySelector('h1')!.textContent, 'Make it yours')
     } finally {
       await ui.unmount()
     }
@@ -572,6 +670,8 @@ test('the first run names OpenCode with its mark and suggests no command for it 
       reason: opencode.reason,
       command: undefined,
       installGuide: 'https://opencode.ai/docs/',
+      installable: false,
+      install: undefined,
       signIn: undefined
     },
     {
@@ -582,6 +682,8 @@ test('the first run names OpenCode with its mark and suggests no command for it 
       reason: opencode.reason,
       command: undefined,
       installGuide: undefined,
+      installable: false,
+      install: undefined,
       signIn: undefined
     }
   ])

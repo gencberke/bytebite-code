@@ -1,17 +1,19 @@
 use super::{Effect, Engine, SETUP_JOB_GRACE, State, StoreRuntimeRegistry};
-use bytebite_code_contracts::{CommandReceipt, EntityUpdate, ProviderSignIn};
+use bytebite_code_contracts::{
+    CommandReceipt, EntityUpdate, ProviderCheckFailure, ProviderInstall, ProviderSignIn,
+};
 use bytebite_code_provider::{RuntimeRegistry, sign_in::SignInRequest};
 use std::sync::Arc;
 use tokio::sync::oneshot;
 
 // A cancelled CLI can finish cleanup on a blocking thread. Wait for the last
 // holder of its registry before deciding whether the profile is safe to edit.
-struct SignInRegistry {
+struct SetupRegistry {
     store: Arc<StoreRuntimeRegistry>,
     _released: oneshot::Sender<()>,
 }
 
-impl RuntimeRegistry for SignInRegistry {
+impl RuntimeRegistry for SetupRegistry {
     fn store(&self, id: &str, token: &str) -> Result<(), String> {
         self.store.store(id, token)
     }
@@ -21,21 +23,62 @@ impl RuntimeRegistry for SignInRegistry {
     }
 
     fn authorize_start(&self, start: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
-        self.store.authorize_start(start)
+        // Serialize Cancel with the final permission to start a process. An
+        // installer may already have been resolved while waiting for this lock.
+        let inner = self
+            .store
+            .inner
+            .upgrade()
+            .ok_or("Application is no longer available")?;
+        let state = inner.lock_state()?;
+        if state
+            .setup_jobs
+            .get(&self.store.provider_instance)
+            .is_none_or(|run| run.cancel.is_none())
+        {
+            return Err("Provider setup cancelled.".into());
+        }
+        self.store.require_start(&state)?;
+        start()
     }
 }
 
-async fn supervise_sign_in(
-    sign_in: impl Future<Output = Result<(), String>>,
+pub(super) enum Setup {
+    Install,
+    SignIn(Option<String>),
+}
+
+impl State {
+    pub(super) fn installing(&self, instance: &str) -> bool {
+        self.setup_jobs
+            .get(instance)
+            .is_some_and(|run| run.installing)
+    }
+
+    pub(super) fn kind_installing(&self, kind: &str) -> bool {
+        self.setup_jobs.iter().any(|(id, run)| {
+            run.installing
+                && self
+                    .provider_checks
+                    .get(id)
+                    .is_some_and(|check| check.provider == kind)
+        })
+    }
+}
+
+async fn supervise_setup(
+    setup: impl Future<Output = Result<(), String>>,
     cancelled: oneshot::Receiver<()>,
     cancel_provider: oneshot::Sender<()>,
 ) -> Result<(), String> {
-    tokio::pin!(sign_in);
+    tokio::pin!(setup);
     // Keep the CLI in this task so aborting it at Quit also drops its owned job.
     let guarded = std::future::poll_fn(|cx| {
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sign_in.as_mut().poll(cx)))
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| setup.as_mut().poll(cx)))
             .unwrap_or_else(|_| {
-                std::task::Poll::Ready(Err("Sign-in stopped unexpectedly. Try again.".into()))
+                std::task::Poll::Ready(
+                    Err("Provider setup stopped unexpectedly. Try again.".into()),
+                )
             })
     });
     tokio::pin!(guarded);
@@ -45,18 +88,19 @@ async fn supervise_sign_in(
             let _ = cancel_provider.send(());
             tokio::time::timeout(SETUP_JOB_GRACE, guarded)
                 .await
-                .unwrap_or_else(|_| Err("Sign-in cancelled.".into()))
+                .unwrap_or_else(|_| Err("Provider setup cancelled.".into()))
         }
     }
 }
 
 /// Keep the instance occupied until its CLI has finished cleanup, even after Cancel.
-pub(super) struct SignInRun {
+pub(super) struct SetupRun {
+    installing: bool,
     cancel: Option<oneshot::Sender<()>>,
     job: tokio::task::JoinHandle<()>,
 }
 
-impl SignInRun {
+impl SetupRun {
     pub(super) fn cancel(&mut self) {
         if let Some(cancel) = self.cancel.take() {
             let _ = cancel.send(());
@@ -69,19 +113,18 @@ impl SignInRun {
     }
 }
 
-/// Signing an instance in with the provider's own CLI (GEN-223). The sign-in shows on the
-/// instance's check while it runs or after it failed; a finished one rechecks the instance,
-/// which confirms the account. Only one sign-in runs per instance.
+/// Both setup actions own their CLI until cleanup, then recheck the instance.
 impl Engine {
-    pub(super) fn accept_sign_in(
+    pub(super) fn accept_setup(
         &self,
         state: &State,
         receipt: &mut CommandReceipt,
         changes: &mut Vec<EntityUpdate>,
         instance: String,
-        email: Option<String>,
+        action: Setup,
         reads: &super::folder_reads::FolderReads,
     ) -> Option<Effect> {
+        let installing = matches!(action, Setup::Install);
         let refusal = if let Some(error) = &state.runtime_recovery_error {
             Some(error.to_string())
         } else if !state.provider_checks.contains_key(&instance) {
@@ -92,10 +135,22 @@ impl Engine {
             .is_none()
         {
             Some("The provider configuration directory no longer exists or has changed".into())
-        } else if state.sign_ins.contains_key(&instance) {
+        } else if state.kind_installing(&state.provider_checks[&instance].provider) {
+            Some("An installation is already running for this provider.".into())
+        } else if installing
+            && (state.provider_checks[&instance].checking
+                || state.provider_checks[&instance].failure != Some(ProviderCheckFailure::Missing)
+                || state
+                    .providers
+                    .active_profiles
+                    .iter()
+                    .any(|p| p.provider_instance == instance && p.executable_path.is_some()))
+        {
+            Some("Install is available only for a missing, automatically located provider.".into())
+        } else if state.setup_jobs.contains_key(&instance) {
             Some("A sign-in is already running for this provider".into())
         } else if state.provider_is_updating(&instance) {
-            Some("Wait for the provider update to finish before signing in.".into())
+            Some("Wait for the provider update to finish before continuing setup.".into())
         } else {
             None
         };
@@ -104,37 +159,46 @@ impl Engine {
             return None;
         }
         let mut check = state.provider_checks.get(&instance)?.clone();
-        check.sign_in = Some(ProviderSignIn {
+        check.install = installing.then_some(ProviderInstall {
+            running: true,
+            error: None,
+        });
+        check.sign_in = (!installing).then_some(ProviderSignIn {
             running: true,
             url: None,
             error: None,
         });
         changes.push(EntityUpdate::ProviderCheckChanged { check });
         receipt.accepted = true;
-        Some(Effect::SignIn {
+        Some(Effect::Setup {
             provider_instance: instance,
-            email,
+            action,
         })
     }
 
-    /// Stops a running sign-in; one that already ended is left as it is.
-    pub(super) fn cancel_sign_in(
+    pub(super) fn cancel_setup(
         &self,
         state: &mut State,
         receipt: &mut CommandReceipt,
         instance: &str,
+        installing: bool,
     ) {
-        if let Some(run) = state.sign_ins.get_mut(instance) {
+        if let Some(run) = state
+            .setup_jobs
+            .get_mut(instance)
+            .filter(|run| run.installing == installing)
+        {
             run.cancel();
         }
         receipt.accepted = true;
     }
 
-    pub(super) fn run_sign_in(&self, state: &mut State, instance: String, email: Option<String>) {
-        // Accepting the sign-in checked the profile folder, read outside the lock.
+    pub(super) fn run_setup(&self, state: &mut State, instance: String, action: Setup) {
+        let installing = matches!(action, Setup::Install);
         let Some(provider) = state.providers.adapter(&instance) else {
-            self.finish_sign_in(
+            self.finish_setup(
                 state,
+                installing,
                 &instance,
                 Err("The provider configuration directory no longer exists or has changed".into()),
             );
@@ -144,7 +208,7 @@ impl Engine {
         let weak = Arc::downgrade(&self.0);
         let store = Arc::new(StoreRuntimeRegistry::new(weak.clone(), instance.clone()));
         let (release, released) = oneshot::channel();
-        let registry = Arc::new(SignInRegistry {
+        let registry = Arc::new(SetupRegistry {
             store: store.clone(),
             _released: release,
         });
@@ -159,7 +223,7 @@ impl Engine {
                 return;
             };
             if state
-                .sign_ins
+                .setup_jobs
                 .get(&url_instance)
                 .is_none_or(|s| s.cancel.is_none())
             {
@@ -176,7 +240,10 @@ impl Engine {
         let key = instance.clone();
         let job = tokio::spawn(async move {
             let (cancel_provider, provider_cancelled) = oneshot::channel();
-            let sign_in = async move {
+            let setup = async move {
+                let Setup::SignIn(email) = action else {
+                    return provider.install(registry, provider_cancelled).await;
+                };
                 provider
                     .sign_in(SignInRequest {
                         email,
@@ -186,7 +253,7 @@ impl Engine {
                     })
                     .await
             };
-            let result = supervise_sign_in(sign_in, cancelled, cancel_provider).await;
+            let result = supervise_setup(setup, cancelled, cancel_provider).await;
             let _ = released.await;
             let cleaned = store
                 .pending
@@ -203,53 +270,92 @@ impl Engine {
                 return;
             };
             if cleaned {
-                engine.finish_sign_in(&mut state, &instance, result);
+                engine.finish_setup(&mut state, installing, &instance, result);
             } else if !state.closing
                 && !Self::storage_failed(&state)
                 && let Some(mut check) = state.provider_checks.get(&instance).cloned()
             {
                 // Keep the profile occupied until startup recovers the recorded job.
-                check.sign_in = Some(ProviderSignIn {
-                    running: false,
-                    url: None,
-                    error: Some(
-                        "Sign-in cleanup failed. Restart the application to retry cleanup.".into(),
-                    ),
-                });
+                if installing {
+                    check.install = Some(ProviderInstall {running:false, error:Some("Installation cleanup failed. Restart the application to retry cleanup.".into())});
+                } else {
+                    check.sign_in = Some(ProviderSignIn {
+                        running: false,
+                        url: None,
+                        error: Some(
+                            "Sign-in cleanup failed. Restart the application to retry cleanup."
+                                .into(),
+                        ),
+                    });
+                }
                 engine.publish(&mut state, EntityUpdate::ProviderCheckChanged { check });
             }
         });
-        state.sign_ins.insert(
+        state.setup_jobs.insert(
             key,
-            SignInRun {
+            SetupRun {
+                installing,
                 cancel: Some(cancel),
                 job,
             },
         );
     }
 
-    fn finish_sign_in(&self, state: &mut State, instance: &str, result: Result<(), String>) {
+    fn finish_setup(
+        &self,
+        state: &mut State,
+        installing: bool,
+        instance: &str,
+        result: Result<(), String>,
+    ) {
         if state.closing || Self::storage_failed(state) {
             return;
         }
         let cancelled = state
-            .sign_ins
+            .setup_jobs
             .remove(instance)
             .is_some_and(|run| run.cancel.is_none());
         let Some(mut check) = state.provider_checks.get(instance).cloned() else {
             return;
         };
-        check.sign_in = result
-            .as_ref()
-            .err()
-            .filter(|_| !cancelled)
-            .map(|error| ProviderSignIn {
-                running: false,
-                url: None,
-                error: Some(error.clone()),
-            });
+        if installing {
+            check.install =
+                result
+                    .as_ref()
+                    .err()
+                    .filter(|_| !cancelled)
+                    .map(|error| ProviderInstall {
+                        running: false,
+                        error: Some(error.clone()),
+                    });
+        } else {
+            check.sign_in =
+                result
+                    .as_ref()
+                    .err()
+                    .filter(|_| !cancelled)
+                    .map(|error| ProviderSignIn {
+                        running: false,
+                        url: None,
+                        error: Some(error.clone()),
+                    });
+        }
+        let kind = check.provider.clone();
         self.publish(state, EntityUpdate::ProviderCheckChanged { check });
-        if result.is_ok() && !cancelled {
+        if installing && (result.is_ok() || cancelled) {
+            let affected: Vec<_> = state
+                .provider_checks
+                .values()
+                .filter(|c| {
+                    c.provider_instance == instance
+                        || (c.provider == kind && c.failure == Some(ProviderCheckFailure::Missing))
+                })
+                .map(|c| c.provider_instance.clone())
+                .collect();
+            for id in affected {
+                self.start_unchecked_instance(state, id);
+            }
+        } else if result.is_ok() && !cancelled {
             self.start_unchecked_instance(state, instance.to_owned());
         }
     }

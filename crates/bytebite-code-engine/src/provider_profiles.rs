@@ -234,11 +234,11 @@ impl Engine {
                 return Err("Provider profile changed; reload it and try again".into());
             }
             if state
-                .sign_ins
+                .setup_jobs
                 .contains_key(&active[index].provider_instance)
             {
                 return Err(
-                    "Finish or cancel sign-in before editing or removing this account.".into(),
+                    "Finish or cancel installation or sign-in before editing or removing this account.".into(),
                 );
             }
             Some(index)

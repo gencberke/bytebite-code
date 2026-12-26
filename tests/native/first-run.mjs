@@ -5,7 +5,7 @@ import { until } from './codex-app.mjs'
 /**
  * The first run on the real app, engine and an empty store; only the provider is scripted.
  * Acceptance builds skip the first run unless a case opts in, so this case opts in, walks the
- * three steps, and checks that a relaunch opens the app instead.
+ * four steps, and checks that a relaunch opens the app instead.
  */
 export async function firstRun(app) {
   let { browser } = app
@@ -86,6 +86,11 @@ export async function firstRun(app) {
     await until(() => continueButton.isEnabled(), 'Continue enabled again')
     await continueButton.click()
 
+    await browser.$('h1=Use your sessions anywhere').waitForDisplayed()
+    await browser.$('button=Create account').waitForDisplayed({ timeout: 15000 })
+    await shot('first-run-account')
+    await browser.$('button=Skip for now').click()
+
     await browser.$('h1=Make it yours').waitForDisplayed()
     await browser.$('[aria-label="Theme"]').$('button=Dark').click()
     await until(() => browser.execute(() => document.documentElement.classList.contains('dark')), 'dark theme applied')
@@ -118,6 +123,6 @@ export async function firstRun(app) {
     await app.browser?.execute(() => sessionStorage.removeItem('__BYTEBITE_CODE_FIRST_RUN__')).catch(() => undefined)
   }
   app.result.assertions.push(
-    'An empty store opens the first run before the app, with the ocean moving beside its steps. The scripted Codex shows Ready, is removed and added back, Dark and Cursor save from the basics, and finishing opens the app. After a relaunch the app opens directly with Dark and Cursor kept.'
+    'An empty store opens the first run before the app, with the ocean moving beside its steps. The scripted Codex shows Ready, is removed and added back, account creation can be skipped, Dark and Cursor save from the basics, and finishing opens the app. After a relaunch the app opens directly with Dark and Cursor kept.'
   )
 }

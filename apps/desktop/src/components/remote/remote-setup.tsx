@@ -65,7 +65,7 @@ export function AddDevice({ server }: { server: string }) {
   )
 }
 
-function NameComputer({ view }: { view: RemoteView }) {
+export function NameComputer({ view }: { view: RemoteView }) {
   const { computer } = view
   const [allow, setAllow] = useState(true)
   return (

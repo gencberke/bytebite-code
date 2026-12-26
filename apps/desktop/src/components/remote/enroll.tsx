@@ -4,8 +4,19 @@ import { Input } from '@/components/ui/input'
 import type { EnrollmentView } from './remote-view'
 
 /** Step one: the account every device of its owner shares. */
-export function Enroll({ view, server, name }: { view: EnrollmentView; server: string; name: string }) {
-  const [register, setRegister] = useState(false)
+export function Enroll({
+  view,
+  server,
+  name,
+  initialRegister = false
+}: {
+  view: EnrollmentView
+  server: string
+  name: string
+  /** Opens on creating an account, for someone who is new here. */
+  initialRegister?: boolean
+}) {
+  const [register, setRegister] = useState(initialRegister)
   const [error, setError] = useState('')
   const google = view.google === 'opening' || view.google === 'code'
   const { cancelGoogle, checkGoogle } = view
@@ -106,7 +117,7 @@ export function Enroll({ view, server, name }: { view: EnrollmentView; server: s
       )}
       <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" disabled={view.busy || view.google === 'opening'}>
-          {view.busy ? 'Signing in…' : register ? 'Create account' : 'Sign in'}
+          {view.busy ? (register ? 'Creating account…' : 'Signing in…') : register ? 'Create account' : 'Sign in'}
         </Button>
         {google ? (
           <Button

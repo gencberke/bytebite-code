@@ -40,14 +40,7 @@ import {
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
 import { AccountPathFields, AddProviderDialog, takesAccounts, type AddProviderStep } from './add-provider-dialog'
-import {
-  CommandToCopy,
-  ProviderTile,
-  RowError,
-  SignInPageLink,
-  UpdateCommand,
-  UpdateStatus
-} from './provider-parts'
+import { CommandToCopy, ProviderTile, RowError, SignInPageLink, UpdateCommand, UpdateStatus } from './provider-parts'
 import type {
   ProviderEntryInput,
   ProviderEntryView,
@@ -143,6 +136,9 @@ type Props = {
   /** Runs the provider's own sign-in for an instance (GEN-223); resolves to a refusal, if any. */
   onSignIn?(id: string, email?: string): Promise<string | undefined>
   onCancelSignIn?(id: string): void
+  /** Installs a missing provider with its maker's installer; resolves to a refusal, if any. */
+  onInstall?(id: string): Promise<string | undefined>
+  onCancelInstall?(id: string): void
   onRemove?(instance: ProviderEntryView): Promise<string | undefined>
   onCheck(id: string): void
   onRetryCheck?(id: string): void
@@ -163,7 +159,9 @@ export function ProviderManagement({
   onUpdateAll,
   updateChecks,
   onSignIn,
-  onCancelSignIn
+  onCancelSignIn,
+  onInstall,
+  onCancelInstall
 }: Props) {
   const [editing, setEditing] = useState<ProviderEntryView>()
   const [adding, setAdding] = useState<AddProviderStep>()
@@ -188,7 +186,16 @@ export function ProviderManagement({
     const refusal = await onSignIn(id)
     if (refusal) setSignInRefusals((current) => ({ ...current, [id]: refusal }))
   }
-  const checkable = instances.filter((instance) => instance.canCheck !== false && !instance.signIn?.running)
+  // An install the engine refused, by instance, until the next try or until it is installed.
+  const [installRefusals, setInstallRefusals] = useState<Record<string, string | undefined>>({})
+  const installFrom = async (id: string) => {
+    setInstallRefusals((current) => ({ ...current, [id]: undefined }))
+    const refusal = await onInstall?.(id)
+    if (refusal) setInstallRefusals((current) => ({ ...current, [id]: refusal }))
+  }
+  const checkable = instances.filter(
+    (instance) => instance.canCheck !== false && !instance.signIn?.running && !instance.install?.running
+  )
   const checking = checkable.some((instance) => instance.status === 'checking')
   const updating = instances.some((instance) => instance.update?.state === 'updating')
   const available = instances.filter(({ update }) => update?.state === 'available' && !update.manualCommand)
@@ -250,12 +257,20 @@ export function ProviderManagement({
             const rejected = instance.status === 'failed' && instance.authenticationRejected
             const StatusIcon = status.icon
             const label = instanceLabel(instance, instances)
+            const installing = !!instance.install?.running
             const retryCheck =
               onRetryCheck &&
               instance.canCheck !== false &&
               !instance.signIn?.running &&
+              !installing &&
               ['failed', 'missing', 'signed-out'].includes(instance.status)
             const missing = instance.status === 'missing' && !instance.signIn?.running
+            const installable = missing && !!onInstall && !instance.profile?.executablePath
+            const installError =
+              missing && !installing
+                ? (installRefusals[instance.id] ??
+                  (instance.install && (instance.install.error ?? `${agentName[provider]} was not installed.`)))
+                : undefined
             const updatable =
               onUpdate && instance.update && !instance.update.manualCommand && instance.update.state !== 'updating'
             const signIn = instance.signIn
@@ -317,6 +332,7 @@ export function ProviderManagement({
                             command={instance.manualUpdateCommand}
                           />
                         ) : null}
+                        {installError ? <RowError>{installError}</RowError> : null}
                         {signInRefusal ? <RowError>{signInRefusal}</RowError> : null}
                         {signIn && (signIn.running || (!signInRefusal && !missing)) ? (
                           <SignInStatus
@@ -325,9 +341,28 @@ export function ProviderManagement({
                             onCancel={onCancelSignIn ? () => onCancelSignIn(instance.id) : undefined}
                           />
                         ) : null}
-                        {missing || updatable || retryCheck || canSignIn ? (
+                        {installing || missing || updatable || retryCheck || canSignIn ? (
                           <span className="flex flex-wrap gap-2">
-                            {missing ? (
+                            {installing && onCancelInstall ? (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                aria-label={`Cancel installing ${label}`}
+                                onClick={() => onCancelInstall(instance.id)}
+                              >
+                                Cancel
+                              </Button>
+                            ) : installable && !installing ? (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                aria-label={`Install ${label}`}
+                                onClick={() => void installFrom(instance.id)}
+                              >
+                                {installError ? 'Try again' : 'Install'}
+                              </Button>
+                            ) : null}
+                            {missing && !installing && (!installable || installError) ? (
                               <Button asChild variant="outline" size="sm">
                                 <a
                                   href={installGuides[instance.provider]}
@@ -376,18 +411,20 @@ export function ProviderManagement({
                 >
                   <span className="flex items-center gap-3">
                     <span className="flex min-h-control-sm items-center gap-1.5 text-xs text-foreground">
-                      {signIn?.running || instance.status === 'checking' ? (
+                      {signIn?.running || installing || instance.status === 'checking' ? (
                         <PendingIcon className="size-3.5" />
                       ) : (
                         <StatusIcon className={cn('size-3.5', status.className)} />
                       )}
                       {signIn?.running
                         ? 'Signing in…'
-                        : modelsListed
-                          ? openCodeCatalog.label
-                          : rejected
-                            ? 'Authentication failed'
-                            : agentStatusLabel[instance.status]}
+                        : installing
+                          ? 'Installing…'
+                          : modelsListed
+                            ? openCodeCatalog.label
+                            : rejected
+                              ? 'Authentication failed'
+                              : agentStatusLabel[instance.status]}
                       {instance.version && !instance.catalogStale ? (
                         <span className="text-muted-foreground tabular-nums">{instance.version}</span>
                       ) : null}
@@ -410,9 +447,7 @@ export function ProviderManagement({
             )
           })
         ) : (
-          <SettingsNote>
-            No providers in your list. Your saved sessions stay here to read.
-          </SettingsNote>
+          <SettingsNote>No providers in your list. Your saved sessions stay here to read.</SettingsNote>
         )}
       </SettingsGroup>
       {updateChecks ? (

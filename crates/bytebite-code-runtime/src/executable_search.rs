@@ -93,6 +93,21 @@ impl ExecutableSearch {
                     .fold(home.clone(), |path, part| path.join(part))
             }));
         }
+        #[cfg(windows)]
+        if self.path.is_none() {
+            // PowerShell installers use the Windows profile even when a shell set HOME.
+            if let Some(profile) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
+                paths.extend(executable.home_folders.iter().map(|dir| profile.join(dir)));
+            }
+            if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+                match executable.binary {
+                    "agy" => paths.push(local.join(r"agy\bin")),
+                    "codex" => paths.push(local.join(r"Programs\OpenAI\Codex\bin")),
+                    _ => {}
+                }
+                paths.push(local.join(r"Microsoft\WinGet\Links"));
+            }
+        }
         paths.extend(self.system.clone());
         let mut searched: Vec<PathBuf> = Vec::new();
         for path in paths.into_iter().filter(|path| searchable(path)) {
@@ -104,28 +119,46 @@ impl ExecutableSearch {
         let binary = executable.binary;
         let names_searched_folders = executable.names_searched_folders;
         tokio::task::spawn_blocking(move || {
-            let found = searched
+            let mut files = searched
                 .iter()
                 .flat_map(|folder| candidates(folder, binary))
-                .find(|candidate| candidate.is_file())
-                .ok_or_else(|| {
-                    let missing = format!(
-                        "{product} is not available in PATH or supported install locations. \
-                     Install {product} and retry setup."
-                    );
-                    if !names_searched_folders {
-                        return InspectionError::missing(missing);
-                    }
-                    let searched = searched
-                        .iter()
-                        .map(|p| p.display().to_string())
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    InspectionError::missing(format!("{missing} Searched: {searched}."))
-                })?;
+                .filter(|candidate| candidate.is_file());
+            #[cfg(not(windows))]
+            if let Some(found) = files.next() {
+                return Ok(found);
+            }
             #[cfg(windows)]
-            let found = launchable(found, product, &path)?;
-            Ok(found)
+            {
+                let mut first_error = None;
+                for candidate in &mut files {
+                    match launchable(candidate, product, &path) {
+                        Ok(found) => return Ok(found),
+                        // A stale npm shim must not hide a working native install later in the search.
+                        Err(error) => {
+                            first_error.get_or_insert(error);
+                        }
+                    }
+                }
+                if let Some(error) = first_error {
+                    return Err(error);
+                }
+            }
+
+            let missing = format!(
+                "{product} is not available in PATH or supported install locations. \
+                     Install {product} and retry setup."
+            );
+            if !names_searched_folders {
+                return Err(InspectionError::missing(missing));
+            }
+            let searched = searched
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            Err(InspectionError::missing(format!(
+                "{missing} Searched: {searched}."
+            )))
         })
         .await
         .map_err(|error| format!("{product} install search failed: {error}"))?
@@ -413,6 +446,16 @@ mod tests {
 
         fn verbatim(path: &Path) -> bool {
             path.as_os_str().to_string_lossy().starts_with(r"\\?\")
+        }
+
+        #[tokio::test]
+        async fn a_stale_npm_shim_does_not_hide_a_working_native_install() {
+            let root = tempfile::tempdir().unwrap();
+            std::fs::write(root.path().join("provider.cmd"), NATIVE_SHIM).unwrap();
+            let bin = root.path().join("native");
+            let native = install(&bin);
+            let search = ExecutableSearch::new(vec![root.path().to_owned()], None, vec![bin]);
+            assert!(same_file(&search.resolve(&CLI).await.unwrap(), &native));
         }
 
         #[tokio::test]

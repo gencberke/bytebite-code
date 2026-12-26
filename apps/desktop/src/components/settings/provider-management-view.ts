@@ -31,6 +31,8 @@ export type ProviderEntryView = ProviderEntryInput & {
   manualUpdateCommand?: string
   /** The provider's own sign-in started from the app: running, or the reason it failed (GEN-223). */
   signIn?: { running: boolean; url: string | null; error: string | null }
+  /** The maker's installer started here: running, or the reason it failed. */
+  install?: { running: boolean; error: string | null }
 }
 /** A provider the app comes with that the user removed; adding it back brings its sessions back too. */
 export type RemovedProviderView = { id: string; provider: ProviderEntryInput['provider']; mark: ProviderView }

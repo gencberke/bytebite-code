@@ -316,6 +316,14 @@ pub trait Provider: Send + Sync + 'static {
     ) -> Result<ProviderAvailability, InspectionError> {
         self.inspect(workspace, registry).await.map_err(Into::into)
     }
+    /// Install a missing CLI using only the adapter's built-in installer.
+    async fn install(
+        &self,
+        _registry: Arc<dyn RuntimeRegistry>,
+        _cancel: tokio::sync::oneshot::Receiver<()>,
+    ) -> Result<(), String> {
+        Err("This provider requires manual installation.".into())
+    }
     /// Resolve the installation behind the selected executable without mutating it.
     async fn installation(
         &self,

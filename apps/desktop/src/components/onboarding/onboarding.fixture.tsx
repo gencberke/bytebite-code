@@ -2,12 +2,16 @@
 // (GEN-355). Fixed data; the screen layer wires the real provider checks and settings.
 import { useEffect, useRef, useState } from 'react'
 import { defineFixture } from '@/fixtures/define-fixture'
+import { sampleRemote } from '@/components/remote/remote-samples'
+import type { RemoteView } from '@/components/remote/remote-view'
 import { cn } from '@/lib/class-names'
+import { AccountStep } from './account-step'
 import { Onboarding, StillSea, type OnboardingBasicsValue } from './onboarding'
 import {
   agentsAllNeedWork,
   agentsChecking,
   agentsIncompatible,
+  agentsInstalling,
   agentsNone,
   agentsOpenCodeOld,
   agentsPartly,
@@ -19,11 +23,14 @@ import {
 } from './onboarding-samples'
 import type { OnboardingAgentView, OnboardingRemovedAgentView, OnboardingStep } from './onboarding-view'
 
+const accountNew: RemoteView = { ...sampleRemote, stage: 'signIn', username: undefined }
+
 function OnboardingFixture({
   step: initialStep,
   agents: initialAgents = agentsReady,
   removed: initialRemoved = [],
   basics: initialBasics = defaultBasics,
+  account = accountNew,
   saveError,
   small = false
 }: {
@@ -31,6 +38,7 @@ function OnboardingFixture({
   agents?: OnboardingAgentView[]
   removed?: OnboardingRemovedAgentView[]
   basics?: OnboardingBasicsValue
+  account?: RemoteView
   /** Finishing cannot be saved, with this reason (GEN-245). */
   saveError?: string
   /** The smallest window the app allows, 600 px high. */
@@ -55,7 +63,13 @@ function OnboardingFixture({
         initialStep={run === 0 ? initialStep : 'welcome'}
         agents={agents}
         removedAgents={removed}
+        renderAccount={(step) => <AccountStep view={account} {...step} />}
         agentActions={{
+          onInstall: async (id) => {
+            patch(id, { install: { running: true, error: null } })
+            return undefined
+          },
+          onCancelInstall: (id) => patch(id, { install: undefined }),
           onSignIn: async (id) => {
             patch(id, { signIn: { running: true, url: 'https://auth.example.com/oauth/authorize', error: null } })
             return undefined
@@ -122,6 +136,38 @@ export const agentsNeedsUpdate = defineFixture({
 export const agentsOpenCodeOldVersion = defineFixture({
   width: 1100,
   render: () => <OnboardingFixture step="agents" agents={agentsOpenCodeOld} />
+})
+/** Agents the app installs itself. Pending owner review. */
+export const agentsInstallingHere = defineFixture({
+  width: 1100,
+  render: () => <OnboardingFixture step="agents" agents={agentsInstalling} />
+})
+/** The optional account step, from a new account to a connected computer. Pending owner review. */
+export const accountCreate = defineFixture({ width: 1100, render: () => <OnboardingFixture step="account" /> })
+export const accountRecovery = defineFixture({
+  width: 1100,
+  render: () => (
+    <OnboardingFixture
+      step="account"
+      account={{ ...sampleRemote, stage: 'name', recovery: 'K7QF-2MTR-9XWB-4HNC-P8VD' }}
+    />
+  )
+})
+export const accountName = defineFixture({
+  width: 1100,
+  render: () => <OnboardingFixture step="account" account={{ ...sampleRemote, stage: 'name' }} />
+})
+export const accountAddPhone = defineFixture({
+  width: 1100,
+  render: () => <OnboardingFixture step="account" account={{ ...sampleRemote, stage: 'add', devices: [] }} />
+})
+export const accountConnected = defineFixture({
+  width: 1100,
+  render: () => <OnboardingFixture step="account" account={sampleRemote} />
+})
+export const accountSmallWindow = defineFixture({
+  width: 800,
+  render: () => <OnboardingFixture step="account" small />
 })
 export const basics = defineFixture({ width: 1100, render: () => <OnboardingFixture step="basics" /> })
 

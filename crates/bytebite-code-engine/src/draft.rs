@@ -318,7 +318,7 @@ impl Engine {
         // Switching projects/workspaces reuses the cached provider check so composer changes
         // never re-spawn the provider CLI. An explicit no-model Configure on the same target
         // still acts as a manual refresh.
-        if target_changed {
+        if target_changed || state.installing(&draft.provider_instance) {
             let preserved_model = model.clone().or_else(|| {
                 draft
                     .selection
@@ -378,7 +378,9 @@ impl Engine {
             .entry(instance.clone())
             .or_default() += 1;
         state.cancel_provider_check(&instance);
-        if let Some(mut check) = state.provider_checks.get(&instance).cloned() {
+        if !state.installing(&instance)
+            && let Some(mut check) = state.provider_checks.get(&instance).cloned()
+        {
             check.checking = false;
             check.availability = None;
             check.catalog_revision = None;

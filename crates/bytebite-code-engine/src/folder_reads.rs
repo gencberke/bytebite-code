@@ -256,7 +256,10 @@ impl Engine {
                     query.directories.insert(home.to_owned());
                 }
             }
-            Command::SignInProvider {
+            Command::InstallProvider {
+                provider_instance, ..
+            }
+            | Command::SignInProvider {
                 provider_instance, ..
             } => {
                 query

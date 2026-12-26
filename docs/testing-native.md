@@ -194,9 +194,9 @@ exact line and column launch arguments for named editors.
 `pnpm test:native --ui-parity --case first-run` opts into the first run, which
 acceptance builds otherwise skip because every case starts on an empty store.
 It walks the welcome, waits for the scripted Codex to show Ready, removes an
-agent and adds it back, chooses Dark
+agent and adds it back, skips account creation, chooses Dark
 and Cursor, finishes, and checks that the app opens. After a relaunch the app
-opens directly with Dark and Cursor kept. It captures the three steps.
+opens directly with Dark and Cursor kept. It captures all four steps.
 
 ## Session titles
 

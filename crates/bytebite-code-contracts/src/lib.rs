@@ -1348,6 +1348,15 @@ pub enum Command {
         command_id: String,
         provider_instance: String,
     },
+    /// Install a missing provider with its maker's own installer, then check it.
+    InstallProvider {
+        command_id: String,
+        provider_instance: String,
+    },
+    CancelProviderInstall {
+        command_id: String,
+        provider_instance: String,
+    },
     /// Run the provider's own sign-in for this instance; the email pre-fills it where supported.
     SignInProvider {
         command_id: String,
@@ -1649,6 +1658,8 @@ impl Command {
             | Self::SteerQueuedMessage { command_id, .. }
             | Self::ConfigureWorkModes { command_id, .. }
             | Self::RecheckProvider { command_id, .. }
+            | Self::InstallProvider { command_id, .. }
+            | Self::CancelProviderInstall { command_id, .. }
             | Self::SignInProvider { command_id, .. }
             | Self::CancelProviderSignIn { command_id, .. }
             | Self::OpenUsageLimits { command_id }
@@ -1745,6 +1756,8 @@ impl Command {
             | Self::RemoveProvider { .. }
             | Self::RestoreProvider { .. }
             | Self::RecheckProvider { .. }
+            | Self::InstallProvider { .. }
+            | Self::CancelProviderInstall { .. }
             | Self::SignInProvider { .. }
             | Self::CancelProviderSignIn { .. }
             | Self::OpenUsageLimits { .. }
@@ -1935,6 +1948,14 @@ pub struct ProviderSignIn {
     pub error: Option<String>,
 }
 
+/// An installation started from the app: running, or the reason it failed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderInstall {
+    pub running: bool,
+    pub error: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderCheckFailure {
@@ -1959,6 +1980,10 @@ pub struct ProviderCheck {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub sign_in: Option<ProviderSignIn>,
+    /// The maker's installer, while it runs or after it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub install: Option<ProviderInstall>,
     #[serde(default)]
     pub work_mode_catalog: Option<WorkModeCatalog>,
     pub provider_instance: String,
@@ -2264,6 +2289,7 @@ pub fn typescript() -> String {
         ProviderAvailability::decl(&config),
         ProviderCatalog::decl(&config),
         ProviderSignIn::decl(&config),
+        ProviderInstall::decl(&config),
         ProviderCheckFailure::decl(&config),
         ProviderCheck::decl(&config),
         ProviderUpdateState::decl(&config),

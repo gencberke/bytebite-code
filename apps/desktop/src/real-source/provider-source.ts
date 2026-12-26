@@ -120,6 +120,7 @@ function instance(id: string, check?: ProviderCheck, profile?: ProviderProfile):
       plan: check?.workModeCatalog?.supportsPlan ?? false
     },
     signIn: ready && !check?.signIn?.running ? undefined : (check?.signIn ?? undefined),
+    install: check?.install ?? undefined,
     runtimeModes: check?.workModeCatalog
       ? {
           modes: check.workModeCatalog.runtimeModes.map(({ id, label, level }) => ({ id, label, level })),
@@ -201,7 +202,11 @@ export class RealProviders implements ProviderSource {
     // rejected. Leave that evidence visible until an explicit check or login.
     const stale = this.state.instances.filter(
       (entry) =>
-        entry.canCheck && actionable.has(entry.status) && !entry.signIn?.running && !entry.authenticationRejected
+        entry.canCheck &&
+        actionable.has(entry.status) &&
+        !entry.signIn?.running &&
+        !entry.install?.running &&
+        !entry.authenticationRejected
     )
     if (!stale.length) return
     this.focusRecheckAt = now
@@ -436,6 +441,15 @@ export class RealProviders implements ProviderSource {
     if (this.closed || !instance) return this.refused(commandId, 'Provider instance is unavailable.')
     if (!instance.canCheck) return this.refused(commandId, 'This provider does not expose a passive check.')
     return this.submit({ kind: 'recheckProvider', commandId, providerInstance: instanceId })
+  }
+  async install(instanceId: string, commandId: string) {
+    if (this.closed || !this.state.instances.some((entry) => entry.id === instanceId))
+      return this.refused(commandId, 'Provider instance is unavailable.')
+    return this.submit({ kind: 'installProvider', commandId, providerInstance: instanceId })
+  }
+  async cancelInstall(instanceId: string, commandId: string) {
+    if (this.closed) return this.refused(commandId, 'Provider connection is closed.')
+    return this.submit({ kind: 'cancelProviderInstall', commandId, providerInstance: instanceId })
   }
   async signIn(instanceId: string, email: string | null, commandId: string) {
     if (this.closed || !this.state.instances.some((entry) => entry.id === instanceId))

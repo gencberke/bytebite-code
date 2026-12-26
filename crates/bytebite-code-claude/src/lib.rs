@@ -8,6 +8,7 @@ mod external_history;
 mod hosted_tool;
 mod mcp_approval;
 mod model_name;
+mod models_cache;
 mod process_policy;
 mod prompt_result;
 mod request;
@@ -428,6 +429,19 @@ impl Provider for ClaudeProvider {
         p.prepared = Arc::new(Mutex::new(None));
         Arc::new(p)
     }
+    async fn install(
+        &self,
+        registry: Arc<dyn RuntimeRegistry>,
+        cancel: tokio::sync::oneshot::Receiver<()>,
+    ) -> Result<(), String> {
+        use bytebite_code_runtime::provider_installation::{self, Cli};
+        let search = self
+            .search
+            .as_ref()
+            .ok_or("Correct the configured executable path instead.")?;
+        provider_installation::install(Cli::Claude, search, &CLAUDE_EXECUTABLE, registry, cancel)
+            .await
+    }
     async fn installation(
         &self,
         registry: Arc<dyn RuntimeRegistry>,
@@ -712,6 +726,7 @@ impl Provider for ClaudeProvider {
             }
             _ => return Err("Claude authentication status is invalid".into()),
         }
+        let cache = models_cache::watch(self.configuration_directory(&workspace), &auth).await;
         let mut rt = Runtime::spawn(
             &path,
             &workspace,
@@ -737,12 +752,23 @@ impl Provider for ClaudeProvider {
         let result = async {
             let init = rt.initialize().await?;
             verify_mode(&init, Mode::Manual)?;
+            let mut catalog = models(&init);
+            // Claude can answer initialize before its background refresh lands.
+            // Keep the original result if a second passive read isn't supported.
+            if let Some(cache) = cache
+                && cache.refreshed().await
+                && let Ok(Ok(fresh)) = time::timeout(Duration::from_secs(2), rt.initialize()).await
+                && verify_mode(&fresh, Mode::Manual).is_ok()
+                && let Ok(updated) = models(&fresh)
+            {
+                catalog = Ok(updated);
+            }
             Ok(ProviderAvailability {
                 executable: path.to_string_lossy().into(),
                 title_unavailable_reason: None,
                 compatibility,
                 version: v,
-                models: models(&init)?,
+                models: catalog?,
             })
         }
         .await;

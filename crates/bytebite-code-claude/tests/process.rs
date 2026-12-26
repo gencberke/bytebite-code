@@ -346,6 +346,25 @@ async fn quit_after_stop_does_not_wait_for_the_stop_deadline() {
     }
 }
 #[tokio::test]
+async fn setup_uses_the_refreshed_claude_catalog_without_a_prompt() {
+    let f = Fixture::new("refresh-catalog");
+    let cache = f.root.join("cache/model-catalog");
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(cache.join("test-org-key-cc.json"), r#"{"staleAt":1}"#).unwrap();
+    std::fs::write(
+        cache.join("test-org-key-ccd.json"),
+        r#"{"staleAt":4102444800000}"#,
+    )
+    .unwrap();
+    let provider = ClaudeProvider::new(f.executable.clone()).with_home(f.root.clone());
+    let available = provider
+        .inspect(f.root.join("workspace"), None)
+        .await
+        .unwrap();
+    assert_eq!(available.models[0].id, "new-release");
+}
+
+#[tokio::test]
 async fn setup_is_passive_and_reports_catalog() {
     let f = Fixture::new("text");
     let available = f

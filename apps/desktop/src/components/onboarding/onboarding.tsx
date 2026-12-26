@@ -21,6 +21,7 @@ import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { PendingIcon } from '@/components/ui/pending-icon'
 import { cn } from '@/lib/class-names'
+import { StepPage } from './step-page'
 import { agentStatusLabel, openCodeCatalog } from './onboarding-wording'
 import {
   agentCanStart,
@@ -35,6 +36,8 @@ export type OnboardingBasicsValue = { theme: ThemeSetting; palette: PaletteSetti
 
 /** What the agents step does; each resolves to the engine's refusal, if any, which stays on its row. */
 export type OnboardingAgentActions = {
+  onInstall: (id: string) => Promise<string | undefined>
+  onCancelInstall: (id: string) => void
   onSignIn: (id: string) => Promise<string | undefined>
   onCancelSignIn: (id: string) => void
   onRemove: (id: string) => Promise<string | undefined>
@@ -48,6 +51,8 @@ type OnboardingProps = {
   /** Agents taken off the list, offered under it. */
   removedAgents?: OnboardingRemovedAgentView[]
   agentActions: OnboardingAgentActions
+  /** The account step, where the app can connect devices. Without it the first run has no such step. */
+  renderAccount?: (step: { steps: OnboardingStep[]; onBack: () => void; onContinue: () => void }) => ReactNode
   basics: OnboardingBasicsValue
   onCheckAgain: () => void
   onBasicsChange: (value: OnboardingBasicsValue) => void
@@ -59,9 +64,9 @@ type OnboardingProps = {
 }
 
 /**
- * The first run, before the app opens: a welcome, the agents on this Mac and a few basics, on the
- * same chrome and inset panel as the app so the move into it changes the content, not the window.
- * The steps keep to the left; New session's ocean stays open beside them through all three (GEN-355).
+ * The first run, before the app opens: a welcome, the agents on this computer, an optional account and a
+ * few basics, on the same chrome and inset panel as the app so the move into it changes the content, not the window.
+ * The steps keep to the left; New session's ocean stays open beside them through all of them (GEN-355).
  * Settings keeps every choice made here.
  */
 export function Onboarding({
@@ -69,6 +74,7 @@ export function Onboarding({
   agents,
   removedAgents = [],
   agentActions,
+  renderAccount,
   basics,
   onCheckAgain,
   onBasicsChange,
@@ -77,7 +83,8 @@ export function Onboarding({
   const [step, setStep] = useState(initialStep)
   const [finishing, setFinishing] = useState(false)
   const [finishError, setFinishError] = useState<string>()
-  const index = onboardingSteps.indexOf(step)
+  const steps = onboardingSteps.filter((candidate) => candidate !== 'account' || renderAccount)
+  const index = steps.indexOf(step)
   const main = useRef<HTMLElement>(null)
   const stepped = useRef(false)
   // A finishing error belongs to the step that tried; another step starts without it.
@@ -86,8 +93,8 @@ export function Onboarding({
     stepped.current = true
     setStep(to)
   }
-  const back = () => move(onboardingSteps[index - 1] ?? 'welcome')
-  const next = () => move(onboardingSteps[index + 1] ?? 'basics')
+  const back = () => move(steps[index - 1] ?? 'welcome')
+  const next = () => move(steps[index + 1] ?? 'basics')
   // The button that changed the step leaves with it, so focus goes to the new step's heading.
   useEffect(() => {
     if (stepped.current) main.current?.querySelector('h1')?.focus()
@@ -109,9 +116,10 @@ export function Onboarding({
       <div className="flex min-h-0 flex-1 px-2 pb-2">
         <main ref={main} className="surface-panel flex min-w-0 flex-1 overflow-hidden text-foreground">
           {step === 'welcome' ? (
-            <WelcomeStep onStart={next} />
+            <WelcomeStep steps={steps} onStart={next} />
           ) : step === 'agents' ? (
             <AgentsStep
+              steps={steps}
               agents={agents}
               removed={removedAgents}
               actions={agentActions}
@@ -119,8 +127,11 @@ export function Onboarding({
               onBack={back}
               onContinue={next}
             />
+          ) : step === 'account' && renderAccount ? (
+            renderAccount({ steps, onBack: back, onContinue: next })
           ) : (
             <BasicsStep
+              steps={steps}
               value={basics}
               notice={notice}
               finishing={finishing}
@@ -149,9 +160,14 @@ export function StillSea() {
   )
 }
 
-function WelcomeStep({ onStart }: { onStart: () => void }) {
+function WelcomeStep({ steps, onStart }: { steps: OnboardingStep[]; onStart: () => void }) {
   return (
-    <StepPage step="welcome" title="Welcome to ByteBite Code" description="Direct your coding agents from one window.">
+    <StepPage
+      step="welcome"
+      steps={steps}
+      title="Welcome to ByteBite Code"
+      description="Direct your coding agents from one window. Setup takes a few short steps."
+    >
       <Button size="lg" className="w-fit" onClick={onStart}>
         Get started
         <ArrowRightIcon />
@@ -170,63 +186,8 @@ function FinishError({ error }: { error: string }) {
   )
 }
 
-const stepName: Record<OnboardingStep, string> = { welcome: 'Welcome', agents: 'Agents', basics: 'Basics' }
-
-/**
- * One step: where the first run stands, the step's heading and content, and the way back and on.
- * Only the content scrolls, so the way on stays in reach in a small window.
- */
-function StepPage({
-  step,
-  title,
-  description,
-  children,
-  actions,
-  notice
-}: {
-  step: OnboardingStep
-  title: string
-  description: string
-  children: ReactNode
-  actions?: ReactNode
-  /** Why the last way on failed, above the way back and on. */
-  notice?: ReactNode
-}) {
-  return (
-    <div className="flex w-full max-w-lg min-w-0 shrink-0 flex-col gap-4 py-8">
-      <ol aria-label="Setup steps" className="flex gap-4 px-8 text-xs">
-        {onboardingSteps.map((candidate) => (
-          <li
-            key={candidate}
-            aria-current={candidate === step ? 'step' : undefined}
-            className={candidate === step ? 'font-medium text-foreground' : 'text-muted-foreground'}
-          >
-            {stepName[candidate]}
-          </li>
-        ))}
-      </ol>
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-8">
-        <div className="my-auto flex flex-col gap-6 py-2">
-          <div className="flex flex-col gap-1">
-            <h1
-              tabIndex={-1}
-              // ui-check-ignore bare-outline-none: only a step change focuses the heading, to announce the step
-              className="text-title font-medium text-balance text-foreground outline-none"
-            >
-              {title}
-            </h1>
-            <p className="text-sm text-muted-foreground">{description}</p>
-          </div>
-          {children}
-        </div>
-      </div>
-      {notice ? <div className="px-8">{notice}</div> : null}
-      {actions ? <footer className="flex items-center justify-between gap-2 px-8">{actions}</footer> : null}
-    </div>
-  )
-}
-
 function AgentsStep({
+  steps,
   agents,
   removed,
   actions,
@@ -234,6 +195,7 @@ function AgentsStep({
   onBack,
   onContinue
 }: {
+  steps: OnboardingStep[]
   agents: OnboardingAgentView[]
   removed: OnboardingRemovedAgentView[]
   actions: OnboardingAgentActions
@@ -273,6 +235,7 @@ function AgentsStep({
   return (
     <StepPage
       step="agents"
+      steps={steps}
       title="Set up your agents"
       description="One ready agent is enough to start. Removing one uninstalls nothing."
       actions={
@@ -304,6 +267,8 @@ function AgentsStep({
                 agent={agent}
                 busy={busy === agent.id}
                 refusal={refusals[agent.id]}
+                onInstall={() => void run(agent.id, actions.onInstall)}
+                onCancelInstall={() => actions.onCancelInstall(agent.id)}
                 onSignIn={() => void run(agent.id, actions.onSignIn)}
                 onCancelSignIn={() => actions.onCancelSignIn(agent.id)}
                 onRemove={() => void move(agent.id, actions.onRemove, `${agent.provider.name} removed from your list`)}
@@ -317,10 +282,9 @@ function AgentsStep({
         )}
         {missing.length ? (
           <p className="text-xs text-muted-foreground">
-            {missing.some((agent) => agent.command)
-              ? 'Install from the guide, or run the command in a terminal. '
-              : 'Install from the guide. '}
-            Agents are checked again when you come back.
+            {missing.some((agent) => agent.installable)
+              ? 'Install uses the maker’s own installer and checks the agent when it is done.'
+              : 'Install from the guide. Agents are checked again when you come back.'}
           </p>
         ) : null}
         <div className="flex flex-wrap items-center gap-1">
@@ -368,6 +332,8 @@ function AgentRow({
   agent,
   busy,
   refusal,
+  onInstall,
+  onCancelInstall,
   onSignIn,
   onCancelSignIn,
   onRemove
@@ -375,17 +341,28 @@ function AgentRow({
   agent: OnboardingAgentView
   busy: boolean
   refusal?: string
+  onInstall: () => void
+  onCancelInstall: () => void
   onSignIn: () => void
   onCancelSignIn: () => void
   onRemove: () => void
 }) {
-  const { signIn } = agent
+  const { signIn, install } = agent
+  const installing = !!install?.running
   const { name } = agent.provider
   const status = agentStatusMark[agent.status]
-  const offerSignIn = agent.status === 'signed-out' && (agent.provider.mark === 'codex' || agent.provider.mark === 'claude')
+  const offerSignIn =
+    agent.status === 'signed-out' && (agent.provider.mark === 'codex' || agent.provider.mark === 'claude')
   const modelsListed = agent.provider.mark === 'opencode' && agent.status === 'ready'
-  const Icon = signIn?.running ? null : status.icon
-  const error = refusal ?? (signIn && !signIn.running ? (signIn.error ?? `${name} sign-in did not finish.`) : undefined)
+  const Icon = signIn?.running || installing ? null : status.icon
+  const installError =
+    agent.status === 'missing' && install && !installing ? (install.error ?? `${name} was not installed.`) : undefined
+  const error =
+    refusal ??
+    installError ??
+    (signIn && !signIn.running ? (signIn.error ?? `${name} sign-in did not finish.`) : undefined)
+  // The guide and the command are the way on where the app cannot install, or its install failed.
+  const byHand = agent.status === 'missing' && !installing && (!agent.installable || !!error)
   // Only what the status and its action leave unsaid: why it cannot start, or what still limits it.
   const detail = modelsListed
     ? openCodeCatalog.detail
@@ -406,13 +383,23 @@ function AgentRow({
           <span className="sr-only">{name}: </span>
           {signIn?.running
             ? 'Finish in your browser'
-            : modelsListed
-              ? openCodeCatalog.label
-              : agentStatusLabel[agent.status]}
+            : installing
+              ? 'Installing…'
+              : modelsListed
+                ? openCodeCatalog.label
+                : agentStatusLabel[agent.status]}
         </span>
         {signIn?.running ? (
           <Button variant="outline" size="xs" aria-label={`Cancel ${name} sign-in`} onClick={onCancelSignIn}>
             Cancel
+          </Button>
+        ) : installing ? (
+          <Button variant="outline" size="xs" aria-label={`Cancel installing ${name}`} onClick={onCancelInstall}>
+            Cancel
+          </Button>
+        ) : agent.status === 'missing' && agent.installable ? (
+          <Button variant="outline" size="xs" aria-label={`Install ${name}`} disabled={busy} onClick={onInstall}>
+            {error ? 'Try again' : 'Install'}
           </Button>
         ) : offerSignIn || agent.signInRejected ? (
           <Button variant="outline" size="xs" disabled={busy} onClick={onSignIn}>
@@ -426,7 +413,7 @@ function AgentRow({
             </a>
           </Button>
         ) : null}
-        {signIn?.running ? null : (
+        {signIn?.running || installing ? null : (
           <IconButton
             size="xs"
             label={`Remove ${name}`}
@@ -445,8 +432,20 @@ function AgentRow({
           <SignInPageLink url={signIn.url} />
         </div>
       ) : null}
-      {agent.command ? <CommandToCopy command={agent.command} label={`Copy the ${name} command`} /> : null}
       {error ? <RowError>{error}</RowError> : null}
+      {byHand && agent.installable && agent.installGuide ? (
+        <a
+          href={agent.installGuide}
+          target="_blank"
+          rel="noreferrer"
+          className="w-fit rounded-xs text-xs text-foreground underline focus-ring"
+        >
+          Open the {name} install guide
+        </a>
+      ) : null}
+      {agent.command && (agent.status !== 'missing' || byHand) ? (
+        <CommandToCopy command={agent.command} label={`Copy the ${name} command`} />
+      ) : null}
     </li>
   )
 }
@@ -469,6 +468,7 @@ const editorChoices: ChoiceView<EditorSetting>[] = [
 ]
 
 function BasicsStep({
+  steps,
   value,
   notice,
   finishing,
@@ -476,6 +476,7 @@ function BasicsStep({
   onBack,
   onFinish
 }: {
+  steps: OnboardingStep[]
   value: OnboardingBasicsValue
   notice?: ReactNode
   finishing: boolean
@@ -486,6 +487,7 @@ function BasicsStep({
   return (
     <StepPage
       step="basics"
+      steps={steps}
       notice={notice}
       title="Make it yours"
       description="You can change all of this later in Settings."

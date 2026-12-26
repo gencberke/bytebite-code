@@ -179,6 +179,7 @@ impl Scenario {
             Ok("malformed-output") => Ok(Self::MalformedOutput),
             Ok("resume") => Ok(Self::Resume),
             Ok("turn-progress") => Ok(Self::TurnProgress),
+            Ok("refresh-catalog") => Ok(Self::Text),
             Ok("initialize-error") => Ok(Self::InitializeError),
             Ok("mode-mismatch") => Ok(Self::ModeMismatch),
             Ok("cwd-mismatch") => Ok(Self::CwdMismatch),
@@ -1924,7 +1925,12 @@ impl Peer {
                     append_journal(&self.directory.join("interrupts.jsonl"), &json!({"id": id}))?;
                 }
                 match frame["request"]["subtype"].as_str() {
-                    Some("initialize") if !self.initialized => {
+                    Some("initialize")
+                        if !self.initialized
+                            || env::var("BYTEBITE_CODE_CLAUDE_SCENARIO").as_deref()
+                                == Ok("refresh-catalog") =>
+                    {
+                        let repeated = self.initialized;
                         self.initialized = true;
                         let gate = self.directory.join("hold-initialize");
                         if self.options.persist && gate.exists() {
@@ -1947,6 +1953,9 @@ impl Peer {
                             "resolvedModel":if self.options.model == "haiku" { "claude-haiku-5-5" } else { &self.options.model },
                             "displayName":"Scripted model","description":"Test fixture",
                             "supportsEffort":true,"supportedEffortLevels":["low","medium","high","xhigh","max"]})];
+                        if repeated {
+                            models[0]["value"] = json!("new-release");
+                        }
                         if self.options.model != "haiku" {
                             models.push(json!({"value":"haiku", "resolvedModel":"claude-haiku-5-5",
                                 "displayName":"Haiku", "description":"Test fixture",
@@ -1976,6 +1985,18 @@ impl Peer {
                             "account":{},"output_style":"default","available_output_styles":[],
                             "claude_code_version":"2.1.311"}),
                         )?;
+                        if !repeated
+                            && env::var("BYTEBITE_CODE_CLAUDE_SCENARIO").as_deref()
+                                == Ok("refresh-catalog")
+                        {
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                            std::fs::write(
+                                self.directory
+                                    .join("cache/model-catalog/test-org-key-cc.json"),
+                                r#"{"staleAt":4102444800000}"#,
+                            )
+                            .map_err(|e| e.to_string())?;
+                        }
                         if self.directory.join("idle-output").exists() {
                             send(
                                 json!({"type":"result","subtype":"success","session_id":self.session,"result":"outside a Turn"}),
@@ -2697,6 +2718,10 @@ fn run() -> Result<(), String> {
                 "{}",
                 json!({"authMethod":"claude.ai","apiProvider":"firstParty"})
             );
+            return Ok(());
+        }
+        if env::var("BYTEBITE_CODE_CLAUDE_SCENARIO").as_deref() == Ok("refresh-catalog") {
+            println!("{}", json!({"loggedIn":true,"orgId":"test-org"}));
             return Ok(());
         }
         let bad = env::var("BYTEBITE_CODE_CLAUDE_SCENARIO").as_deref() == Ok("bad-auth");

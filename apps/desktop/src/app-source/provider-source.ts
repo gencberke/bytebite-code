@@ -23,6 +23,8 @@ export type ProviderInput = {
 }
 /** The provider's own sign-in started from the app: running, or the reason it failed (GEN-223). */
 export type ProviderSignInState = { running: boolean; url: string | null; error: string | null }
+/** The maker's own installer started from the app: running, or the reason it failed. */
+export type ProviderInstallState = { running: boolean; error: string | null }
 export type ProfileRevision = Pick<ProviderProfile, 'id' | 'revision'>
 export type ProviderInstance = ProviderInput & {
   profile?: ProfileRevision & Pick<ProviderProfile, 'executablePath'>
@@ -39,6 +41,7 @@ export type ProviderInstance = ProviderInput & {
   titleUnavailableReason?: string
   capabilities: ProviderCapabilities
   signIn?: ProviderSignInState
+  install?: ProviderInstallState
   /**
    * The provider's own runtime modes (permissions), each at its level of the shared permission
    * ladder, and the one it starts in, when it has them.
@@ -76,6 +79,9 @@ export interface ProviderSource {
   /** Adds a removed provider back as the same instance, so its Sessions can continue. */
   restore?(instanceId: string, commandId: string): Promise<CommandReceipt>
   recheck(instanceId: string, commandId: string): Promise<CommandReceipt>
+  /** Installs a missing provider with its maker's own installer, then checks it. */
+  install?(instanceId: string, commandId: string): Promise<CommandReceipt>
+  cancelInstall?(instanceId: string, commandId: string): Promise<CommandReceipt>
   /** Runs the provider's own sign-in for this instance; the email pre-fills it where supported. */
   signIn?(instanceId: string, email: string | null, commandId: string): Promise<CommandReceipt>
   cancelSignIn?(instanceId: string, commandId: string): Promise<CommandReceipt>

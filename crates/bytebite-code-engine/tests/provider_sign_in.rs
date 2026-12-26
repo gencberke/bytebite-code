@@ -22,6 +22,7 @@ use tokio::{
 
 #[derive(Default)]
 struct Account {
+    missing: AtomicBool,
     signed_in: AtomicBool,
     fail: AtomicBool,
     panic: AtomicBool,
@@ -75,6 +76,34 @@ impl Provider for Peer {
                 is_default: true,
             }],
         })
+    }
+    async fn inspect_with_version(
+        &self,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+        _: &mut Option<String>,
+    ) -> Result<ProviderAvailability, bytebite_code_provider::InspectionError> {
+        if self.0.missing.load(Ordering::SeqCst) {
+            return Err(bytebite_code_provider::InspectionError::missing("No CLI"));
+        }
+        self.inspect(workspace, registry).await.map_err(Into::into)
+    }
+    async fn install(
+        &self,
+        registry: Arc<dyn RuntimeRegistry>,
+        cancel: tokio::sync::oneshot::Receiver<()>,
+    ) -> Result<(), String> {
+        tokio::select! {
+            _ = self.0.finish.notified() => {
+                self.0.missing.store(false, Ordering::SeqCst);
+                Ok(())
+            }
+            _ = cancel => {
+                let refused = registry.authorize_start(&mut || Ok(())).is_err();
+                self.0.cancelling.store(refused, Ordering::SeqCst);
+                Err("Cancelled".into())
+            }
+        }
     }
     async fn sign_in(&self, mut request: SignInRequest) -> Result<(), String> {
         struct Login<'a>(&'a AtomicBool);
@@ -174,6 +203,57 @@ fn open_with_work(data: &std::path::Path, account: &Arc<Account>) -> (Engine, St
     assert!(receipt.accepted, "{receipt:?}");
     let profile = engine.subscribe().snapshot.provider_profiles.remove(0);
     (engine, profile.provider_instance)
+}
+
+#[tokio::test]
+async fn install_is_exclusive_cancellable_and_rechecks_the_provider() {
+    let data = tempfile::tempdir().unwrap();
+    let account = Arc::<Account>::default();
+    account.missing.store(true, Ordering::SeqCst);
+    account.signed_in.store(true, Ordering::SeqCst);
+    let registry = ProviderRegistry::new("default", Arc::new(Peer(account.clone()))).unwrap();
+    let engine = Engine::open_with_registry(std::env::temp_dir(), registry, data.path().into());
+    let install = || {
+        engine.dispatch(Command::InstallProvider {
+            command_id: uuid(),
+            provider_instance: "default".into(),
+        })
+    };
+    engine.start_provider_checks();
+    wait(|| check(&engine, "default").error.is_some()).await;
+    assert!(install().accepted);
+    assert!(check(&engine, "default").install.unwrap().running);
+    assert!(!install().accepted);
+    assert!(!sign_in(&engine, "default", None).accepted);
+    assert!(!engine.reserve_idle_shutdown());
+    assert!(
+        engine
+            .dispatch(Command::CancelProviderInstall {
+                command_id: uuid(),
+                provider_instance: "default".into()
+            })
+            .accepted
+    );
+    wait(|| {
+        let current = check(&engine, "default");
+        current.install.is_none() && !current.checking && current.error.is_some()
+    })
+    .await;
+    assert!(account.cancelling.load(Ordering::SeqCst));
+    assert!(install().accepted);
+    account.finish.notify_one();
+    wait(|| check(&engine, "default").availability.is_some()).await;
+    assert!(!install().accepted);
+    assert!(
+        engine
+            .subscribe()
+            .snapshot
+            .draft
+            .unwrap()
+            .selection
+            .is_some()
+    );
+    engine.shutdown().await;
 }
 
 #[tokio::test]

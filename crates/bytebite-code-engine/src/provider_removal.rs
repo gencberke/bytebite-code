@@ -24,8 +24,8 @@ impl Engine {
     ) -> Option<Effect> {
         let refusal = if !state.providers.is_built_in(&instance) {
             Some("Provider not found")
-        } else if state.sign_ins.contains_key(&instance) {
-            Some("Finish or cancel sign-in before removing this provider.")
+        } else if state.setup_jobs.contains_key(&instance) {
+            Some("Finish or cancel installation or sign-in before removing this provider.")
         } else if state.provider_is_updating(&instance) {
             Some("Wait for the provider update to finish before removing this provider.")
         } else {

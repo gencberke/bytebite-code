@@ -1386,7 +1386,10 @@ impl Engine {
             else {
                 continue;
             };
-            if state.maintenance.active.contains(kind) || kinds.contains(kind) {
+            if state.maintenance.active.contains(kind)
+                || kinds.contains(kind)
+                || state.kind_installing(kind)
+            {
                 continue;
             }
             let identity = match state

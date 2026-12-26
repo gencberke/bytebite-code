@@ -326,6 +326,18 @@ impl Provider for OpenCodeProvider {
         command_catalog::read(&path, &workspace, registry, cancel).await
     }
 
+    async fn install(
+        &self,
+        registry: Arc<dyn RuntimeRegistry>,
+        cancel: tokio::sync::oneshot::Receiver<()>,
+    ) -> Result<(), String> {
+        use bytebite_code_runtime::provider_installation::{self, Cli};
+        let search = self
+            .search
+            .as_ref()
+            .ok_or("Correct the configured executable path instead.")?;
+        provider_installation::install(Cli::OpenCode, search, &EXECUTABLE, registry, cancel).await
+    }
     async fn installation(
         &self,
         registry: Arc<dyn RuntimeRegistry>,

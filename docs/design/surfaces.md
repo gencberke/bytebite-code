@@ -15,6 +15,12 @@ macOS appearances and the [static exports](STYLEGUIDE.md#identity).
 
 ## Shell and sidebar
 
+Remote Session tabs show the host device immediately after the provider mark.
+The Session inspector names the environment for both local and remote work.
+Reconnecting replaces the device mark with a spinner. A known offline host
+has a dimmed mark. After reconnecting, a green check appears for three seconds,
+then the device mark returns. A healthy connection needs no status text.
+
 [GEN-316](https://linear.app/gencberke/issue/GEN-316), selected December 13.
 Use the Tasks ring across Session rows, cards, tabs and search results.
 Working, background and failed use a yellow, grey and red center respectively.
@@ -156,21 +162,26 @@ owner chose this layout on 2026-12-22 (B, from the pictures at `0c951e25`,
 accepted the built screens at `baf6cffe` the same day. It replaces the centered design of
 [GEN-82](https://linear.app/gencberke/issue/GEN-82).
 
-The three steps are named on top, the current one marked: Welcome with Get
-started; Agents; and Basics with Theme, Color theme and Preferred
-editor. A step change moves focus to the new step's heading. Only the step's content scrolls, so Back and the way on stay in reach in the
+The step list marks the current page. Welcome leads to Agents, then Account
+when remote access is available, then Basics with Theme, Color theme and
+Preferred editor. A step change moves focus to the new step's heading. Only the step's content scrolls, so Back and the way on stay in reach in the
 smallest window.
 
 The agents step gives each agent one line in one card: its mark, its status in
 the words Settings uses, the one action it needs (Sign in, Cancel, Try again, or
-Install, which opens the maker's guide) and Remove. A line grows only for what
-needs the user: the install or update command with Copy, the sign-in page, or
-the reason a check or sign-in failed. While one is not installed, a line under
-the card says how to install it and that coming back checks again. Check again sits under the card,
+Install) and Remove. Install starts the [provider installer](../specs/provider-checks.md#provider-installation).
+The row offers Cancel while it runs. A failure shows the reason, Try again,
+the official guide and a copyable command where available. A custom executable
+path stays under the user's control. Check again sits under the card,
 with a + button for each removed agent, so removal needs no confirmation
 ([GEN-352](https://linear.app/gencberke/issue/GEN-352), accepted 2026-12-22).
 One ready agent enables Continue, also while others are still checking; with
 none, the step offers Continue without an agent.
+
+Account offers registration, existing sign-in and Skip for now. An account
+is optional for local work. A one-time recovery code requires acknowledgement
+before leaving the step. Naming the computer and allowing connections reuse
+Remote access settings. Phone pairing is offered when connections are allowed.
 
 Every choice saves at once and stays in Settings. Finishing records the first
 run in the settings store and opens the New session canvas; it never shows
@@ -592,7 +603,8 @@ expand the implementation scope above.
   group below the list. In a narrow window one menu, with the same groups, replaces the list.
   These drawings (`settings/settings-directions`) await the owner's acceptance.
   Providers distinguishes missing tools from sign-in problems. A missing tool
-  offers its official install guide and an individual recheck. Details include
+  offers Install for automatic discovery and a guide for manual setup or recovery.
+  Each eligible row can be rechecked individually. Details include
   the check reason and a copyable install command when available.
   Notifications has a master switch plus Work completes/Input is
   needed, disabled while the master is off. Provider rows show each instance's

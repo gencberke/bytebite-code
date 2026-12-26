@@ -73,6 +73,25 @@ export const agentsNone: OnboardingAgentView[] = [
   opencodeMissing
 ]
 
+/** What the app can install itself: one waits, one installs and one install failed. */
+export const agentsInstalling: OnboardingAgentView[] = [
+  { ...codex, status: 'missing', installable: true, installGuide: installGuides.Codex },
+  {
+    ...claude,
+    status: 'missing',
+    installable: true,
+    installGuide: installGuides.Claude,
+    command: 'npm install -g @anthropic-ai/claude-code',
+    install: { running: true, error: null }
+  },
+  { ...antigravityMissing, installable: true },
+  {
+    ...opencodeMissing,
+    installable: true,
+    install: { running: false, error: 'The installer could not reach opencode.ai. Check your connection.' }
+  }
+]
+
 /** A sign-in started on Codex's own row, beside a ready agent. */
 export const agentsSigningIn: OnboardingAgentView[] = [
   {

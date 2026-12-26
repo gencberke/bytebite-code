@@ -129,7 +129,7 @@ impl Engine {
                 return Err("Dashboard is busy or unavailable.".into());
             }
             state.admit_while_updating(&instance)?;
-            if state.providers.is_removed(&instance) || state.sign_ins.contains_key(&instance) {
+            if state.providers.is_removed(&instance) || state.setup_jobs.contains_key(&instance) {
                 return Err("Choose an available provider.".into());
             }
             let (selection, available) =

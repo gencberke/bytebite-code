@@ -1,9 +1,16 @@
 import type { ProviderView } from '@/components/session-list/session-list-view'
 
-/** The first-run steps, in order: a welcome, the agents on this Mac, then a few basics. */
-export type OnboardingStep = 'welcome' | 'agents' | 'basics'
+/** The first-run steps, in order. The account step is there where the app can connect devices. */
+export type OnboardingStep = 'welcome' | 'agents' | 'account' | 'basics'
 
-export const onboardingSteps: OnboardingStep[] = ['welcome', 'agents', 'basics']
+export const onboardingSteps: OnboardingStep[] = ['welcome', 'agents', 'account', 'basics']
+
+export const stepName: Record<OnboardingStep, string> = {
+  welcome: 'Welcome',
+  agents: 'Agents',
+  account: 'Account',
+  basics: 'Basics'
+}
 
 /**
  * One agent the app supports and what its check found. `unsupported` still works with a
@@ -20,6 +27,10 @@ export type OnboardingAgentView = {
   command?: string
   /** The maker's own install guide, for an agent that is not installed. */
   installGuide?: string
+  /** The app can install it here, with the maker's own installer. */
+  installable?: boolean
+  /** That install: running, or the reason it failed. */
+  install?: { running: boolean; error: string | null }
   /** The provider refused the account it has: signing in again is the way on. */
   signInRejected?: boolean
   /** The provider's own sign-in, started here: running, or the reason it failed (GEN-352). */

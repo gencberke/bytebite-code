@@ -116,6 +116,11 @@ A fresh probe runs before each Turn. When the last selected executable has
 moved, an installed provider searches again using the same discovery policy.
 A configured explicit executable continues to use its configured path.
 
+On Windows, discovery continues past a broken npm shim to the next usable
+installation. It also checks the Windows profile when HOME differs, WinGet
+links, and the per-user Codex and Antigravity native directories. The first
+launch error is retained if no candidate works.
+
 ## Provider PATH on macOS
 
 The ordinary desktop host starts one background login-shell PATH lookup per app
@@ -143,7 +148,12 @@ thread-start, turn-start, login, hook or MCP requests. Scripted process tests ve
 the messages sent and cleanup; they do not prove what an installed CLI does
 internally. There is no live provider call, installation, sign-in or global config
 change in this slice. Claude uses owned `--version` and `auth status --json` probes, then safe-mode
-`initialize` with no tools or session persistence. Deterministic adapter checks
+`initialize` with no tools or session persistence. When the signed-in
+organization's terminal model cache is missing or expired, the check allows
+up to two seconds for Claude to refresh it. A fresh cache triggers one more
+passive initialize request with a two-second limit. A failed retry preserves
+the first result. Only CLI responses supply models and efforts.
+Deterministic adapter checks
 are distinct from installed-CLI evidence; live service sign-in is not proven by
 a local auth report. The real provider Settings source maps both Codex and
 Claude checks, and the host registers the `claude` instance beside `default`.
@@ -246,13 +256,24 @@ install only after clean shutdown. On failure before shutdown allow another
 check. After shutdown report a failed handoff and let the user reopen.
 See [distribution](../workflows/release.md#signed-app-updates).
 
+## Provider installation
+
+Only an explicit **Install** on first run or in Settings starts installation.
+The engine requires a missing CLI and automatic discovery. It refuses a
+custom executable path and a second installation of the same provider.
+The adapter selects a fixed vendor installer for Claude Code, Codex or
+Antigravity. OpenCode uses the official npm package and needs npm.
+No command text or URL is accepted from the UI. Installers run as owned
+processes with closed input, a five-minute limit and the same lock as updates.
+Cancel and Quit stop the job. A successful or cancelled installation rechecks
+the provider and other missing instances of the same kind. A failed attempt
+offers Try again and the official guide. A copied manual command remains up to
+the user to run.
+
 ## Provider updates
 
 In Settings → Providers, **Check all** runs readiness checks for eligible
-instances. **Check again** retries just that row. A missing CLI links to its
-official guide. Standard Codex and Claude Code setups also offer the first-run
-npm command to copy. A custom executable path calls for checking that path.
-The app never executes these setup commands. Signed-out Claude Code and
+instances. **Check again** retries just that row. Signed-out Claude Code and
 Codex accounts offer sign-in. Antigravity uses its terminal sign-in flow. A stale catalog stays available behind its model count.
 
 The ordinary check discovers the installed executable and its version. An

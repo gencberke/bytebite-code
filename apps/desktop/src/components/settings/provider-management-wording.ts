@@ -2,6 +2,7 @@
 export const providerSaveFailed = 'Provider settings could not be saved.'
 export const providerRemoveFailed = 'The provider could not be removed.'
 export const providerAddFailed = 'The provider could not be added.'
+export const providerInstallFailed = 'The installation could not start.'
 export const providerSignInFailed = 'The sign-in could not start.'
 
 /** Official CLI guides. Never construct a setup link from an executable path or check error. */

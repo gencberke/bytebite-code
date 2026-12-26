@@ -258,6 +258,7 @@ impl ProviderRegistry {
         Some(ProviderCheck {
             failure: None,
             sign_in: None,
+            install: None,
             catalog_revision: None,
             work_mode_catalog: provider.work_mode_catalog(),
             provider_instance: id.into(),
