@@ -2,6 +2,9 @@
 //! process, network, shell or project code. All I/O runs off the engine lock.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod edit;
+mod marketplace;
+
+static WRITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 use super::{Engine, provider_registry::ProviderRegistry};
 use bytebite_code_checkpoint::workspace_tree::{OpenWorkspace, WorkspaceEntryError as Error};
@@ -11,7 +14,7 @@ use bytebite_code_contracts::{
 };
 use bytebite_code_provider::{
     agent_endpoint::AGENT_SERVER,
-    extensions::{ExtensionSource, Format, Location},
+    extensions::{ExtensionSource, Format, Location, WriterKind},
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -21,6 +24,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+const CAN_EDIT: bool = cfg!(any(target_os = "macos", target_os = "linux"));
 const STALE: &str =
     "The file, project or profile changed. Refresh Extensions and review the new settings.";
 const LIMIT: u64 = 1024 * 1024;
@@ -34,6 +38,7 @@ struct Source {
     readers: Vec<String>,
     format: Format,
     ambiguous: bool,
+    alternatives: Vec<&'static str>,
 }
 
 struct Inventory {
@@ -60,6 +65,12 @@ impl Engine {
         let mut result = ExtensionInventory {
             files: Vec::new(),
             comparisons: Vec::new(),
+            markets: context
+                .providers
+                .instance_ids()
+                .into_iter()
+                .filter_map(|id| context.market(&id))
+                .collect(),
             partial,
         };
         let mut rows = 0;
@@ -92,9 +103,9 @@ impl Engine {
                     }
                     rows += file.entries.len();
                     if partial {
-                        file.editable = false;
+                        file.writer = None;
                     }
-                    if !file.entries.is_empty() || file.editable {
+                    if !file.entries.is_empty() || file.writer.is_some() {
                         result.files.push(file)
                     }
                 }
@@ -121,7 +132,6 @@ impl Engine {
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub fn change_extension(&self, change: ExtensionChange) -> Result<(), String> {
-        static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _writer = WRITING
             .try_lock()
             .map_err(|_| "Another extension change is in progress.")?;
@@ -230,12 +240,47 @@ impl Inventory {
                 partial = true;
             }
             for &ExtensionSource(location, relative, format) in adapter.extension_sources() {
+                // A server configuration can have alternative formats in one scope.
+                // Offer the adapter's first path only when neither format exists.
+                let variants: Vec<_> = adapter
+                    .extension_sources()
+                    .iter()
+                    .filter_map(|entry| match (entry.2, format) {
+                        (Format::Config(_, Some(a)), Format::Config(_, Some(b)))
+                            if entry.0 == location
+                                && a.kind == WriterKind::Servers
+                                && b.kind == a.kind =>
+                        {
+                            Some(entry.1)
+                        }
+                        _ => None,
+                    })
+                    .collect();
                 let mut add = |root: &Path, project: Option<String>| {
                     if !root.is_absolute() {
                         partial = true;
                         return;
                     }
                     let path = root.join(relative);
+                    let alternatives = variants
+                        .iter()
+                        .copied()
+                        .filter(|s| *s != relative)
+                        .collect::<Vec<_>>();
+                    let mut format = format;
+                    if !alternatives.is_empty() {
+                        let present = |name: &str| match root.join(name).symlink_metadata() {
+                            Ok(_) => true,
+                            Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+                        };
+                        let conflict = alternatives.iter().any(|s| present(s));
+                        if !present(relative) && (conflict || variants.first() != Some(&relative)) {
+                            return;
+                        }
+                        if conflict && let Format::Config(read, _) = format {
+                            format = Format::Config(read, None);
+                        }
+                    }
                     let id = format!("{:x}", Sha256::digest(path.as_os_str().as_encoded_bytes()));
                     let source = sources.entry(id).or_insert_with(|| Source {
                         root: root.to_owned(),
@@ -243,9 +288,14 @@ impl Inventory {
                         project: project.clone(),
                         readers: Vec::new(),
                         ambiguous: false,
+                        alternatives,
                         format,
                     });
-                    if source.project != project || source.relative != relative {
+                    let shared_skill = matches!(
+                        (source.format, format),
+                        (Format::SkillDirectory, Format::SkillDirectory)
+                    );
+                    if source.project != project || (source.relative != relative && !shared_skill) {
                         source.ambiguous = true;
                         // The same physical target has two different scope interpretations.
                         partial = true;
@@ -299,7 +349,7 @@ impl Source {
         let root = OpenWorkspace::open(&self.root)?;
         let path = Path::new(self.relative);
         let mut skill_rules = BTreeMap::new();
-        let (entries, revision, editable) = match self.format {
+        let (entries, revision, writer) = match self.format {
             Format::Config(read, edit) => {
                 let text = match self.read_text(&root, budget) {
                     Ok(text) => Some(text),
@@ -308,7 +358,10 @@ impl Source {
                 };
                 let rows = read(text.as_deref().unwrap_or_default()).ok_or(Error::Io)?;
                 if let Some(writer) = edit.filter(|_| self.project.is_none()) {
-                    if let Some(rules) = (writer.skill_rules)(text.as_deref().unwrap_or_default()) {
+                    if let Some(rules) = writer
+                        .skill_rules
+                        .and_then(|read| read(text.as_deref().unwrap_or_default()))
+                    {
                         if rules.len() > MAX_ROWS {
                             return Err(Error::Limit);
                         }
@@ -318,11 +371,7 @@ impl Source {
                     }
                 }
                 let revision = self.revision(&root, text.as_deref())?;
-                (
-                    rows,
-                    revision,
-                    cfg!(any(target_os = "macos", target_os = "linux")) && edit.is_some(),
-                )
+                (rows, revision, edit.filter(|_| CAN_EDIT).map(|w| w.kind))
             }
             Format::Marketplace(_) => return Ok(None),
             Format::SkillDirectory => {
@@ -359,7 +408,7 @@ impl Source {
                     Ok(())
                 })?;
                 root.verify_entry(path, true, &directory)?;
-                (entries, String::new(), false)
+                (entries, String::new(), None)
             }
         };
         root.verify()?;
@@ -369,7 +418,7 @@ impl Source {
             project_id: self.project.clone(),
             source: self.relative.into(),
             revision,
-            editable,
+            writer,
             skill_rules,
             entries,
         }))
@@ -457,6 +506,13 @@ impl Source {
     }
 
     fn revision(&self, root: &OpenWorkspace, text: Option<&str>) -> Result<String, Error> {
+        for other in &self.alternatives {
+            if matches!(self.format, Format::Config(_, Some(_)))
+                && !matches!(root.entry(Path::new(other), false), Err(Error::Missing))
+            {
+                return Err(Error::Changed);
+            }
+        }
         let mut digest = Sha256::new();
         digest.update(format!(
             "{:?}|{:?}|{:?}|{}",

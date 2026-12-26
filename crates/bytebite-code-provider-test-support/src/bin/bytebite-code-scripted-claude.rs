@@ -2607,6 +2607,31 @@ fn append_journal(path: &Path, entry: &Value) -> Result<(), String> {
 
 fn run() -> Result<(), String> {
     let args: Vec<_> = env::args().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "plugin") {
+        let control = env::var_os("BYTEBITE_CODE_CLAUDE_CONTROL_DIR")
+            .map(PathBuf::from)
+            .ok_or("missing control directory")?;
+        let catalog = control.join("plugin-list.json");
+        if args == ["plugin", "list", "--available", "--json"] {
+            println!(
+                "{}",
+                std::fs::read_to_string(catalog).map_err(|e| e.to_string())?
+            );
+            return Ok(());
+        }
+        for verb in ["install", "update"] {
+            if args == ["plugin", verb, "lint@team", "--scope", "user", "--json"]
+                && catalog.is_file()
+            {
+                let result =
+                    json!({"pluginId":"lint@team","outcome":"ok","scope":"user","command":verb});
+                append_journal(&control.join("plugin-actions.jsonl"), &result)?;
+                println!("{result}");
+                return Ok(());
+            }
+        }
+        return Err("unexpected marketplace request".into());
+    }
     if args == ["--version"] {
         if let Some(dir) = env::var_os("BYTEBITE_CODE_CLAUDE_CONTROL_DIR") {
             let probe = json!({

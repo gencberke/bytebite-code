@@ -235,6 +235,8 @@ error?: string, };
 
 export type ExtensionKind = "plugin" | "mcpServer" | "skill";
 
+export type ExtensionWriter = "codex" | "servers" | "plugins" | "profilePlugins" | "projectPlugins" | "projectServers";
+
 export type SkillFile = { id: string, revision: string, };
 
 export type LocalExtension = { kind: ExtensionKind, name: string, version: string | null,
@@ -259,7 +261,7 @@ id: string, instances: Array<string>, projectId: string | null,
 /**
  * Relative to the project or profile. Never contains file contents.
  */
-source: string, revision: string, editable: boolean,
+source: string, revision: string, writer: ExtensionWriter | null,
 /**
  * Exact-file rules from this profile, indexed by opaque Skill identity.
  */
@@ -267,9 +269,21 @@ skillRules: { [key in string]: boolean }, entries: Array<LocalExtension>, };
 
 export type PluginComparison = { instance: string, projectId: string | null, name: string, cached: string, offered: string, newer: boolean, };
 
-export type ExtensionInventory = { files: Array<ExtensionFile>, comparisons: Array<PluginComparison>, partial: boolean, };
+export type PluginMarket = "claude" | "codex" | "antigravity" | "openCode";
 
-export type ExtensionEdit = { "kind": "setEnabled", extension: ExtensionKind, name: string, enabled: boolean, } | { "kind": "projectPlugin", profile: string, profileRevision: string, name: string, enabled: boolean | null, } | { "kind": "skillRule", directory: string, name: string, revision: string, enabled: boolean | null, } | { "kind": "addServer", name: string, url: string, };
+export type MarketProfile = { instance: string, binding: string, market: PluginMarket, };
+
+export type PluginAction = "install" | "update" | "enable" | "disable";
+
+export type MarketPlugin = { selector: string, version: string | null, origin: string, revision: string, installed: boolean, actions: Array<PluginAction>, };
+
+export type PluginChange = { selector: string, revision: string | null, action: PluginAction, };
+
+export type MarketplaceRequest = { instance: string, binding: string, change: PluginChange | null, };
+
+export type ExtensionInventory = { files: Array<ExtensionFile>, comparisons: Array<PluginComparison>, markets: Array<MarketProfile>, partial: boolean, };
+
+export type ExtensionEdit = { "kind": "setEnabled", extension: ExtensionKind, name: string, enabled: boolean, } | { "kind": "projectPlugin", profile: string, profileRevision: string, name: string, enabled: boolean | null, } | { "kind": "skillRule", directory: string, name: string, revision: string, enabled: boolean | null, } | { "kind": "blockServer", declaration: string, sourceRevision: string, name: string, blocked: boolean, } | { "kind": "addServer", name: string, url: string, };
 
 export type ExtensionChange = { id: string, revision: string, edit: ExtensionEdit, };
 

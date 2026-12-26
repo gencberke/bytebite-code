@@ -691,11 +691,14 @@ dependencies = [
  "async-trait",
  "bytebite-code-contracts",
  "chrono",
+ "semver",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "shlex",
  "tempfile",
  "tokio",
+ "url",
 ]
 
 [[package]]

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, access } from 'node:fs/promises'
 import { executableName } from '../../scripts/toolchain.mjs'
 import { dirname, join } from 'node:path'
 import { until } from './codex-app.mjs'
@@ -18,6 +18,26 @@ export async function prepareExtensions(app) {
   const claude = join(home, '.claude')
   const skill = join(app.output, 'ledger-api', '.agents', 'skills', 'release-check')
   for (const path of [codex, claude, skill, app.control]) await mkdir(path, { recursive: true })
+  const gemini = join(home, '.gemini/config')
+  const packages = join(home, '.config/opencode')
+  for (const path of [gemini, packages]) await mkdir(path, { recursive: true })
+  await writeFile(
+    join(gemini, 'mcp_config.json'),
+    JSON.stringify({
+      mcpServers: {
+        notes: { serverUrl: 'https://example.org/notes', disabled: true, headers: { Authorization: 'fixture-secret' } }
+      }
+    })
+  )
+  await writeFile(
+    join(packages, 'opencode.jsonc'),
+    '// preserve\n{"mcp":{"servers":{"queue":{"type":"remote","url":"https://example.org/queue","disabled":true,},},},}\n'
+  )
+  await writeFile(join(claude, 'settings.json'), JSON.stringify({ enabledPlugins: { 'tools@team': true } }))
+  await writeFile(
+    join(app.output, 'ledger-api', '.mcp.json'),
+    JSON.stringify({ mcpServers: { teamDocs: { type: 'http', url: 'https://example.org/docs' } } })
+  )
   const cached = join(codex, 'plugins/cache/local/review/local')
   const source = join(app.output, 'ledger-api', 'plugins/review')
   const catalog = join(app.output, 'ledger-api', '.agents/plugins')
@@ -34,6 +54,16 @@ export async function prepareExtensions(app) {
   await writeFile(join(codex, 'config.toml'), profile)
   await writeFile(join(skill, 'SKILL.md'), '---\nname: release-check\ndescription: Check a release\n---\n')
   app.environment = {
+    XDG_CONFIG_HOME: join(home, '.config'),
+    BYTEBITE_CODE_CLAUDE_EXECUTABLE: join(dirname(app.binary), executableName('bytebite-code-scripted-claude')),
+    BYTEBITE_CODE_CLAUDE_SCENARIO: 'text',
+    BYTEBITE_CODE_CLAUDE_CONTROL_DIR: app.control,
+    BYTEBITE_CODE_ANTIGRAVITY_EXECUTABLE: join(
+      dirname(app.binary),
+      executableName('bytebite-code-scripted-antigravity')
+    ),
+    BYTEBITE_CODE_ANTIGRAVITY_SCENARIO: 'text',
+    BYTEBITE_CODE_ANTIGRAVITY_CONTROL_DIR: app.control,
     BYTEBITE_CODE_OPENCODE_EXECUTABLE: join(dirname(app.binary), executableName('bytebite-code-scripted-opencode')),
     BYTEBITE_CODE_OPENCODE_SCENARIO: 'subagent-stop-question',
     BYTEBITE_CODE_OPENCODE_CONTROL_DIR: app.control,
@@ -64,13 +94,87 @@ export async function extensions(app, { shot, openMenu, viewport }) {
     await named('Install Vercel').waitForDisplayed()
     assert.equal(await named('Install Linear').isExisting(), false)
     await shot(app, 'discover')
+    await button('Plugin marketplaces').click()
+    const catalogFile = join(app.control, 'plugin-list.json')
+    const actions = join(app.control, 'plugin-actions.jsonl')
+    const publish = (version) =>
+      writeFile(
+        catalogFile,
+        JSON.stringify({
+          installed: [],
+          available: [
+            {
+              pluginId: 'lint@team',
+              name: 'lint',
+              marketplaceName: 'team',
+              version,
+              source: './plugins/lint',
+              description: 'fixture-secret'
+            },
+            ...Array.from({ length: 42 }, (_, i) => ({
+              pluginId: 'task-' + i + '@team',
+              source: './plugins/task-' + i,
+              version: '1.2.0'
+            }))
+          ]
+        })
+      )
+    await publish('1.0.0')
+    await named('Browse plugins for Claude Code').click()
+    await named('Install lint@team').waitForDisplayed()
+    const search = browser.$('input[aria-label="Search plugins"]')
+    assert.doesNotMatch(await browser.$('[role="dialog"]').getText(), /fixture-secret/)
+    assert.equal(await named('Install task-9@team').isExisting(), false)
+    await search.setValue('task-9')
+    await named('Install task-9@team').waitForDisplayed()
+    await search.setValue('lint')
+    await named('Install lint@team').waitForDisplayed()
+    await shot(app, 'marketplace')
+    await named('Install lint@team').click()
+    await button('Confirm install').waitForDisplayed()
+    await shot(app, 'review-plugin')
+    await publish('1.0.1')
+    await button('Confirm install').click()
+    await button('Refresh plugins').waitForDisplayed()
+    assert.match(await browser.$('[role="dialog"]').getText(), /changed/i)
+    await assert.rejects(access(actions))
+    await button('Refresh plugins').click()
+    await named('Install lint@team').waitForDisplayed()
+    await named('Install lint@team').click()
+    await button('Confirm install').click()
+    await button('Refresh plugins').waitForDisplayed()
+    assert.equal(JSON.parse((await readFile(actions, 'utf8')).trim()).command, 'install')
+    await writeFile(
+      catalogFile,
+      JSON.stringify({
+        installed: [{ id: 'lint@team', version: '1.0.1', scope: 'user', enabled: true }],
+        available: []
+      })
+    )
+    await button('Refresh plugins').click()
+    await browser.$('[role="dialog"]').$('button=Installed').waitForDisplayed()
+    await browser.$('[role="dialog"]').$('button=Installed').click()
+    await named('Check & update lint@team').waitForDisplayed()
+    await named('Check & update lint@team').click()
+    await button('Confirm check & update').click()
+    await button('Refresh plugins').waitForDisplayed()
+    assert.deepEqual(
+      (await readFile(actions, 'utf8'))
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line).command),
+      ['install', 'update']
+    )
+    await browser.keys('Escape')
+    await browser.$('[role="dialog"]').waitForDisplayed({ reverse: true })
+    await named('Install Vercel').waitForDisplayed()
     await named('Install Vercel').click()
     await named('Configuration target').waitForDisplayed()
     assert.equal(await button('Add disabled').isEnabled(), false)
     await openMenu(app, 'button[aria-label="Configuration target"]')
     const target = await until(async () => {
       for (const option of await browser.$$('[role="menuitemradio"]')) {
-        if ((await option.getText()).includes('ledger-api')) return option
+        if ((await option.getText()).includes('ledger-api · Codex')) return option
       }
       return false
     }, 'explicit project target')
@@ -128,6 +232,37 @@ export async function extensions(app, { shot, openMenu, viewport }) {
   await until(async () => (await screen().getText()).includes('1.4.0'), 'local offer refresh')
   await screen().$('button*=Installed').click()
   if (process.platform !== 'win32') {
+    for (const [name, path] of [
+      ['notes', '.gemini/config/mcp_config.json'],
+      ['queue', '.config/opencode/opencode.jsonc']
+    ]) {
+      await configured(name).click()
+      await named('Enable ' + name).waitForDisplayed()
+      await named('Enable ' + name).click()
+      await button('Apply change').waitForDisplayed()
+      await button('Apply change').click()
+      const read = () => readFile(join(app.environment.HOME, path), 'utf8')
+      await until(async () => /"disabled"\s*:\s*false/.test(await read()), 'enable ' + name)
+      assert.ok((await read()).includes(name === 'notes' ? 'fixture-secret' : '// preserve'))
+      await named('Back').click()
+      await configured('review@local').waitForDisplayed()
+    }
+    await configured('teamDocs').click()
+    await named('ledger-api · Claude Code: Use Claude rules').waitForDisplayed()
+    await openMenu(app, 'button[aria-label="ledger-api · Claude Code: Use Claude rules"]')
+    await browser.$('//*[@role="menuitemradio" and normalize-space(.)="Block"]').click()
+    await button('Apply change').waitForDisplayed()
+    await button('Apply change').click()
+    await named('ledger-api · Claude Code: Block').waitForDisplayed()
+    assert.deepEqual(
+      JSON.parse(await readFile(join(project, '.claude/settings.local.json'), 'utf8')).disabledMcpjsonServers,
+      ['teamDocs']
+    )
+    await shot(app, 'claude-access')
+    await named('Back').click()
+    await configured('teamDocs').waitForDisplayed()
+    assert.match(await configured('teamDocs').getAttribute('aria-label'), /Blocked/)
+    await shot(app, 'blocked')
     await configured('review@local').click()
     await named('ledger-api · Codex: Use profile setting').waitForDisplayed()
     await openMenu(app, 'button[aria-label="ledger-api · Codex: Use profile setting"]')

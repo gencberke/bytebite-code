@@ -4,8 +4,12 @@ use bytebite_code_contracts::{Command, ExtensionChange, ExtensionEdit, Extension
 use bytebite_code_engine::{Engine, ProviderRegistry};
 use std::{fs, sync::Arc};
 
+// Native writes use one process-wide try_lock in the engine.
+static EXTENSION_WRITES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn local_inventory_keeps_targets_separate_and_rejects_stale_edits() {
+    let _writes = EXTENSION_WRITES.lock().unwrap();
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     let home = root.join("codex");
@@ -153,7 +157,10 @@ fn local_inventory_keeps_targets_separate_and_rejects_stale_edits() {
         let target = start
             .files
             .iter()
-            .find(|file| file.project_id.as_ref() == Some(&ledger) && file.editable)
+            .find(|file| {
+                file.project_id.as_ref() == Some(&ledger)
+                    && file.writer == Some(bytebite_code_contracts::ExtensionWriter::Codex)
+            })
             .unwrap();
         let request = ExtensionChange {
             id: target.id.clone(),
@@ -184,7 +191,9 @@ fn local_inventory_keeps_targets_separate_and_rejects_stale_edits() {
             .files
             .iter()
             .find(|file| {
-                file.project_id.is_some() && file.project_id != target.project_id && file.editable
+                file.project_id.is_some()
+                    && file.project_id != target.project_id
+                    && file.writer == Some(bytebite_code_contracts::ExtensionWriter::Codex)
             })
             .unwrap();
         std::os::unix::fs::symlink(&project, other.join(".codex")).unwrap();
@@ -202,4 +211,156 @@ fn local_inventory_keeps_targets_separate_and_rejects_stale_edits() {
         );
         assert!(!project.join("config.toml").exists());
     }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn claude_project_plugins_and_servers_write_only_to_the_selected_project() {
+    let _writes = EXTENSION_WRITES.lock().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let home = root.join("claude");
+    let project = root.join("ledger");
+    let other = root.join("notes");
+    fs::create_dir(&home).unwrap();
+    for folder in [&project, &other] {
+        fs::create_dir_all(folder.join(".claude")).unwrap();
+    }
+    let profile = home.join("settings.json");
+    let initial_profile = r#"{"enabledPlugins":{"test@local":true}}"#;
+    fs::write(&profile, initial_profile).unwrap();
+    let local_path = ".claude/settings.local.json";
+    let mcp_path = ".mcp.json";
+    let initial_local = r#"{
+  "enabledPlugins":{},
+  "disabledMcpjsonServers": ["preset"],
+  "env": { "TOKEN": "local-secret" }
+}"#;
+    let initial_mcp = r#"{
+  "mcpServers": {"preset": { "type": "http", "url": "https://example.org/preset", "headers": { "Authorization": "server-secret" } }}
+}"#;
+    let other_local = r#"{"env":{"TOKEN":"other-secret"}}"#;
+    let other_mcp = r#"{"mcpServers":{}}"#;
+    fs::write(project.join(local_path), initial_local).unwrap();
+    fs::write(project.join(mcp_path), initial_mcp).unwrap();
+    fs::write(other.join(local_path), other_local).unwrap();
+    fs::write(other.join(mcp_path), other_mcp).unwrap();
+
+    let registry = ProviderRegistry::new(
+        "claude",
+        Arc::new(ClaudeProvider::new(root.join("absent")).with_home(home)),
+    )
+    .unwrap();
+    let engine = Engine::open_with_registry(project.clone(), registry, root.join("store"));
+    let add_project = |folder: &std::path::Path| {
+        engine
+            .dispatch(Command::AddProject {
+                command_id: folder.to_string_lossy().into_owned(),
+                folder: folder.to_string_lossy().into_owned(),
+            })
+            .project_id
+            .unwrap()
+    };
+    let project_id = add_project(&project);
+    let other_id = add_project(&other);
+    let file = |source: &str, project_id: Option<&str>| {
+        let inventory = engine.extension_inventory().unwrap();
+        assert!(
+            !serde_json::to_string(&inventory)
+                .unwrap()
+                .contains("-secret")
+        );
+        inventory
+            .files
+            .into_iter()
+            .find(|file| file.source == source && file.project_id.as_deref() == project_id)
+            .unwrap()
+    };
+    let change = |file: &bytebite_code_contracts::ExtensionFile, edit| {
+        engine.change_extension(ExtensionChange {
+            id: file.id.clone(),
+            revision: file.revision.clone(),
+            edit,
+        })
+    };
+    let plugin_source = file("settings.json", None);
+    let plugin = |enabled| ExtensionEdit::ProjectPlugin {
+        profile: plugin_source.id.clone(),
+        profile_revision: plugin_source.revision.clone(),
+        name: "test@local".into(),
+        enabled,
+    };
+    let local_file = || file(local_path, Some(&project_id));
+    let mcp_file = || file(mcp_path, Some(&project_id));
+    change(&local_file(), plugin(Some(false))).unwrap();
+    assert_eq!(
+        fs::read_to_string(project.join(local_path)).unwrap(),
+        initial_local.replace("{}", r#"{"test@local":false}"#)
+    );
+    assert!(local_file().entries.iter().any(|entry| {
+        entry.kind == ExtensionKind::Plugin
+            && entry.name == "test@local"
+            && entry.enabled == Some(false)
+    }));
+    change(&local_file(), plugin(None)).unwrap();
+    assert_eq!(
+        fs::read_to_string(project.join(local_path)).unwrap(),
+        initial_local
+    );
+
+    change(
+        &mcp_file(),
+        ExtensionEdit::AddServer {
+            name: "docs".into(),
+            url: "https://example.org/mcp".into(),
+        },
+    )
+    .unwrap();
+    let declaration = mcp_file();
+    let server = declaration
+        .entries
+        .iter()
+        .find(|entry| entry.kind == ExtensionKind::McpServer && entry.name.starts_with("docs--bb-"))
+        .unwrap();
+    assert_eq!(server.enabled, None);
+    let added_mcp = fs::read_to_string(project.join(mcp_path)).unwrap();
+    let mcp_json: serde_json::Value = serde_json::from_str(&added_mcp).unwrap();
+    assert_eq!(
+        mcp_json["mcpServers"][&server.name],
+        serde_json::json!({"type":"http", "url":"https://example.org/mcp"})
+    );
+    assert!(added_mcp.contains(r#""headers": { "Authorization": "server-secret" }"#));
+    let block = |blocked| ExtensionEdit::BlockServer {
+        declaration: declaration.id.clone(),
+        source_revision: declaration.revision.clone(),
+        name: server.name.clone(),
+        blocked,
+    };
+    assert!(change(&file(local_path, Some(&other_id)), block(true)).is_err());
+    assert_eq!(
+        fs::read_to_string(other.join(local_path)).unwrap(),
+        other_local
+    );
+    change(&local_file(), block(true)).unwrap();
+    assert_eq!(
+        fs::read_to_string(project.join(local_path)).unwrap(),
+        initial_local.replace(r#"["preset"]"#, &format!(r#"["preset","{}"]"#, server.name))
+    );
+    assert!(local_file().entries.iter().any(|entry| {
+        entry.kind == ExtensionKind::McpServer
+            && entry.name == server.name
+            && entry.enabled == Some(false)
+    }));
+    change(&local_file(), block(false)).unwrap();
+    assert_eq!(
+        fs::read_to_string(project.join(local_path)).unwrap(),
+        initial_local
+    );
+    assert_eq!(
+        fs::read_to_string(project.join(mcp_path)).unwrap(),
+        added_mcp
+    );
+    assert_eq!(fs::read_to_string(other.join(mcp_path)).unwrap(), other_mcp);
+    assert_eq!(fs::read_to_string(profile).unwrap(), initial_profile);
+    assert!(!project.join(".claude/settings.json").exists());
 }

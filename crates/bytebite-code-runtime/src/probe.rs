@@ -106,6 +106,40 @@ pub async fn probe_bounded<T>(
     .await
 }
 
+/// Explicit plugin operations may fetch catalogs and packages. Never relay
+/// arbitrary CLI output or prompts. In particular, stdin stays closed.
+pub async fn plugin_command(
+    executable: &Path,
+    workspace: &Path,
+    arguments: &[&str],
+    registry: Arc<dyn RuntimeRegistry>,
+    home_environment: Option<(&str, &Path)>,
+    policy: ProcessPolicy,
+    writing: bool,
+) -> Result<Vec<u8>, String> {
+    let job = Job::spawn_probe(
+        executable,
+        workspace,
+        arguments,
+        Some(registry),
+        home_environment,
+        policy,
+    )
+    .await;
+    collect(job, executable, 12 * 1024 * 1024, Duration::from_secs(if writing {90} else {35}),
+        |failure| match failure {
+            ProbeFailure::Oversized => "The marketplace response was too large.",
+            ProbeFailure::TimedOut => "The harness timed out. Refresh its plugins before trying again.",
+            _ => "Could not verify the plugin operation. Check the harness and refresh.",
+        }.into(),
+        |out, _| if out.success {
+            Ok(out.bytes)
+        } else {
+            Err("The harness could not complete this request. Check its version, sign-in and approval requirements in the CLI.".into())
+        }
+    ).await
+}
+
 /// A provider whose catalog command reports account state on stderr.
 /// Interpret the bounded diagnostic here, never expose it as a UI error.
 pub async fn catalog_probe<T>(

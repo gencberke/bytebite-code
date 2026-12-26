@@ -25,6 +25,7 @@ serde.workspace = true
 serde_json.workspace = true
 base64 = "0.22"
 getrandom = "0.3"
+tempfile = "3"
 sha2 = "0.10"
 resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts"] }
 csv = "1.4"
@@ -47,7 +48,6 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 bytebite-code-provider-test-support = { path = "../bytebite-code-provider-test-support" }
-tempfile = "3"
 async-trait.workspace = true
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]

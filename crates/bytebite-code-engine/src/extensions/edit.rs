@@ -15,6 +15,49 @@ impl Source {
         edit: &ExtensionEdit,
         sources: &BTreeMap<String, Source>,
     ) -> Result<Option<PathBuf>, String> {
+        let Format::Config(_, Some(writer)) = self.format else {
+            return Err(STALE.into());
+        };
+        let name = match edit {
+            ExtensionEdit::AddServer { name, .. }
+            | ExtensionEdit::SetEnabled { name, .. }
+            | ExtensionEdit::BlockServer { name, .. }
+            | ExtensionEdit::ProjectPlugin { name, .. }
+            | ExtensionEdit::SkillRule { name, .. } => name,
+        };
+        if name.eq_ignore_ascii_case(AGENT_SERVER)
+            || name.trim().is_empty()
+            || name.len() > 256
+            || name.chars().any(char::is_control)
+        {
+            return Err(STALE.into());
+        }
+        let allowed = match edit {
+            ExtensionEdit::SetEnabled {
+                extension: ExtensionKind::Plugin,
+                ..
+            } => !matches!(
+                writer.kind,
+                WriterKind::Servers | WriterKind::ProjectServers
+            ),
+            ExtensionEdit::SetEnabled {
+                extension: ExtensionKind::McpServer,
+                ..
+            } => matches!(writer.kind, WriterKind::Servers | WriterKind::Codex),
+            ExtensionEdit::SetEnabled { .. } => false,
+            ExtensionEdit::AddServer { .. } => matches!(
+                writer.kind,
+                WriterKind::Servers | WriterKind::ProjectServers | WriterKind::Codex
+            ),
+            ExtensionEdit::BlockServer { .. } => writer.kind == WriterKind::ProjectPlugins,
+            ExtensionEdit::ProjectPlugin { .. } => {
+                matches!(writer.kind, WriterKind::ProjectPlugins | WriterKind::Codex)
+            }
+            ExtensionEdit::SkillRule { .. } => writer.skill_rules.is_some(),
+        };
+        if !allowed {
+            return Err(STALE.into());
+        }
         if self.project.is_some()
             && self.readers.len() > 1
             && matches!(
@@ -29,7 +72,7 @@ impl Source {
                 }
             )
         {
-            return Err("This project is shared by multiple profiles. Verify the marketplace in each profile before enabling it in Codex.".into());
+            return Err("This project is shared by multiple profiles. Verify the marketplace in each profile before enabling it in the harness.".into());
         }
         let related = |id: &str| {
             sources
@@ -45,22 +88,47 @@ impl Source {
                 profile_revision,
                 name,
                 ..
+            }
+            | ExtensionEdit::BlockServer {
+                declaration: profile,
+                source_revision: profile_revision,
+                name,
+                ..
             } => {
                 let origin = related(profile)?;
-                let Format::Config(read, Some(_)) = origin.format else {
+                let Format::Config(read, Some(other)) = origin.format else {
                     return Err(STALE.into());
                 };
-                if self.project.is_none() || origin.project.is_some() {
-                    return Err(STALE.into());
-                }
+                let kind = if matches!(edit, ExtensionEdit::BlockServer { .. }) {
+                    if self.project.is_none()
+                        || self.project != origin.project
+                        || other.kind != WriterKind::ProjectServers
+                    {
+                        return Err(STALE.into());
+                    }
+                    ExtensionKind::McpServer
+                } else {
+                    if self.project.is_none()
+                        || origin.project.is_some()
+                        || !matches!(
+                            (writer.kind, other.kind),
+                            (WriterKind::Codex, WriterKind::Codex)
+                                | (WriterKind::ProjectPlugins, WriterKind::ProfilePlugins)
+                        )
+                    {
+                        return Err(STALE.into());
+                    }
+                    ExtensionKind::Plugin
+                };
                 let root = OpenWorkspace::open(&origin.root).map_err(|_| STALE)?;
                 let mut remaining = LIMIT;
                 let text = origin.read_text(&root, &mut remaining).map_err(|_| STALE)?;
                 if origin.revision(&root, Some(&text)).map_err(|_| STALE)? != *profile_revision
-                    || !read(&text)
-                        .ok_or(STALE)?
-                        .iter()
-                        .any(|e| e.kind == ExtensionKind::Plugin && e.name == *name)
+                    || !read(&text).ok_or(STALE)?.iter().any(|e| {
+                        e.kind == kind
+                            && e.name == *name
+                            && (kind != ExtensionKind::Plugin || e.enabled.is_some())
+                    })
                 {
                     return Err(STALE.into());
                 }
@@ -104,7 +172,7 @@ impl Source {
     ) -> Result<(), String> {
         let mut budget = 16 * LIMIT;
         for source in std::iter::once(self).chain(others.values()) {
-            let Format::Config(read, Some(_)) = source.format else {
+            let Format::Config(read, _) = source.format else {
                 continue;
             };
             if !source.readers.iter().any(|id| self.readers.contains(id)) {
@@ -115,6 +183,9 @@ impl Source {
                 && !self.root.starts_with(&source.root)
                 && !source.root.starts_with(&self.root)
             {
+                continue;
+            }
+            if !source.root.try_exists().map_err(|_| STALE)? {
                 continue;
             }
             let Ok(root) = OpenWorkspace::open(&source.root) else {

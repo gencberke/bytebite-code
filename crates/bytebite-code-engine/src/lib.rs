@@ -706,6 +706,7 @@ struct StoreRuntimeRegistry {
     pending: Mutex<HashSet<String>>,
     provider_update: bool,
     dashboard_fences: Option<AdmissionFences>,
+    plugin_fences: Option<(AdmissionFences, Arc<dyn Provider>)>,
     /// Whose work its jobs are, for the resource readout (GEN-44).
     owner: resource_usage::JobOwner,
 }
@@ -717,6 +718,7 @@ impl StoreRuntimeRegistry {
             pending: Mutex::new(HashSet::new()),
             provider_update: false,
             dashboard_fences: None,
+            plugin_fences: None,
             owner: resource_usage::JobOwner::App,
         }
     }
@@ -733,6 +735,23 @@ impl StoreRuntimeRegistry {
     }
 
     fn require_start(&self, state: &State) -> Result<(), String> {
+        if let Some((fences, provider)) = &self.plugin_fences {
+            let instance = &self.provider_instance;
+            // Disk identity is checked before spawning. Check the in-memory
+            // profile again under the same lock as the launcher's go signal.
+            if fences.binding_changed(state, instance)
+                || fences.update_changed(state, instance)
+                || state.runtime_recovery_error.is_some()
+                || state.provider_is_updating(instance)
+                || state.sign_ins.contains_key(instance)
+                || state
+                    .providers
+                    .checked(instance, |_| true)
+                    .is_none_or(|p| !Arc::ptr_eq(provider, &p))
+            {
+                return Err("The harness or profile changed. Refresh Extensions.".into());
+            }
+        }
         if let Some(fences) = &self.dashboard_fences {
             let instance = &self.provider_instance;
             if state

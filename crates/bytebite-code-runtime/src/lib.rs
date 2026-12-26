@@ -25,8 +25,8 @@ pub use jsonl_transport::{
     encode_jsonl_line, write_jsonl_line,
 };
 pub use probe::{
-    LISTING_OUTPUT_LIMIT, PROBE_OUTPUT_LIMIT, ProbeFailure, ProbeOutput, catalog_probe, probe,
-    probe_bounded, usage_probe,
+    LISTING_OUTPUT_LIMIT, PROBE_OUTPUT_LIMIT, ProbeFailure, ProbeOutput, catalog_probe,
+    plugin_command, probe, probe_bounded, usage_probe,
 };
 pub use process_policy::{ExitGrace, ProcessPolicy};
 pub use provider_database::read_provider_database;

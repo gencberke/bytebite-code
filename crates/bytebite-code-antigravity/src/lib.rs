@@ -5,6 +5,7 @@ mod catalog;
 mod command_catalog;
 mod compatibility;
 mod dashboard;
+mod extensions;
 mod permission_mode;
 mod request;
 mod steering;
@@ -193,15 +194,51 @@ async fn models(
 
 #[async_trait]
 impl Provider for AntigravityProvider {
-    fn extension_sources(&self) -> &'static [bytebite_code_provider::extensions::ExtensionSource] {
-        use bytebite_code_provider::extensions::{
-            ExtensionSource, Format::SkillDirectory, Location::*,
+    fn extension_home(&self) -> Option<PathBuf> {
+        std::env::home_dir().map(|home| home.join(".gemini/config"))
+    }
+
+    fn plugin_market(&self) -> Option<bytebite_code_contracts::PluginMarket> {
+        Some(bytebite_code_contracts::PluginMarket::Antigravity)
+    }
+    async fn plugin_command(
+        &self,
+        workspace: &std::path::Path,
+        change: Option<&bytebite_code_contracts::PluginChange>,
+        registry: Arc<dyn RuntimeRegistry>,
+    ) -> Result<Vec<bytebite_code_contracts::MarketPlugin>, String> {
+        use bytebite_code_contracts::PluginAction::*;
+        use bytebite_code_provider::marketplace;
+        let arguments: &[&str] = match change {
+            None => &["plugin", "list", "--json"],
+            Some(c) => match c.action {
+                Install => &["plugin", "install", &c.selector],
+                Enable => &["plugin", "enable", &c.selector],
+                Disable => &["plugin", "disable", &c.selector],
+                _ => return Err(marketplace::STALE.into()),
+            },
         };
-        &[
-            ExtensionSource(Project, ".agents/skills", SkillDirectory),
-            ExtensionSource(User, ".gemini/config/skills", SkillDirectory),
-            ExtensionSource(User, ".gemini/antigravity-cli/skills", SkillDirectory),
-        ]
+        let executable = self
+            .resolve_executable()
+            .await
+            .map_err(|_| "The harness executable is unavailable.")?;
+        let bytes = bytebite_code_runtime::plugin_command(
+            &executable,
+            workspace,
+            arguments,
+            registry,
+            None,
+            Default::default(),
+            change.is_some(),
+        )
+        .await?;
+        if change.is_some() {
+            return Ok(Vec::new());
+        }
+        extensions::plugins(&bytes)
+    }
+    fn extension_sources(&self) -> &'static [bytebite_code_provider::extensions::ExtensionSource] {
+        extensions::SOURCES
     }
 
     /// Antigravity ends a tool call after 3 minutes (verified), so a waiting

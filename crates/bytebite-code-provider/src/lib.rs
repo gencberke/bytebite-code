@@ -9,6 +9,7 @@ pub mod diagnostics;
 pub mod extensions;
 pub mod external_history;
 pub mod maintenance;
+pub mod marketplace;
 pub mod protocol;
 pub mod sign_in;
 pub mod skill_files;
@@ -215,6 +216,18 @@ pub trait Provider: Send + Sync + 'static {
     /// Local metadata only. Opening Extensions must never launch the provider.
     fn extension_sources(&self) -> &'static [extensions::ExtensionSource] {
         &[]
+    }
+    fn plugin_market(&self) -> Option<bytebite_code_contracts::PluginMarket> {
+        None
+    }
+    /// Only engine-authorized operations. No renderer-supplied process, path or flags.
+    async fn plugin_command(
+        &self,
+        _workspace: &std::path::Path,
+        _change: Option<&bytebite_code_contracts::PluginChange>,
+        _registry: Arc<dyn RuntimeRegistry>,
+    ) -> Result<Vec<bytebite_code_contracts::MarketPlugin>, String> {
+        Err("This harness has no plugin marketplace.".into())
     }
     /// Only a workspace-independent configuration directory is a profile target.
     fn extension_home(&self) -> Option<PathBuf> {
