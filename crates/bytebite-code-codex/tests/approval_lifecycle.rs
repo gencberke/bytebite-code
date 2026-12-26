@@ -246,7 +246,7 @@ async fn mcp_allow_once_overrides_persistent_defaults() {
     assert_eq!(answers.len(), 1);
     assert_eq!(
         answers[0]["value"],
-        serde_json::json!({"action":"accept","content":{"persist":"once","remember":false}})
+        serde_json::json!({"action":"accept","content":{"persist":"once","remember":false,"rememberChoice":false,"persistApproval":false}})
     );
     h.engine.shutdown().await;
 }
