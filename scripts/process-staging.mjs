@@ -106,7 +106,8 @@ export async function stageProcesses(paths, expectedHashes) {
 }
 
 export async function cleanupStage(stage) {
-  await rm(stage.root, { recursive: true, force: true })
+  // WebView2 can release its last temporary file just after the host exits.
+  await rm(stage.root, { recursive: true, force: true, maxRetries: 6, retryDelay: 300 })
 }
 
 // A deliberately killed host leaves transport socket inodes after its owned
