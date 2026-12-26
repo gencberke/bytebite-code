@@ -6,8 +6,44 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { fileChecks, selectSteps } from '../../scripts/check-selection.mjs'
+import { releaseChecks } from '../../scripts/release-checks.mjs'
+import { parseEngineSelection } from '../../scripts/engine-test-selection.mjs'
 
 const suites = ['tooling-tests', 'app-tests', 'ui-component-tests', 'engine-integration', 'normal-host', 'rust-lint']
+
+test('each release platform covers the complete non-window plan once and focused runs stay small', () => {
+  const runner = fileURLToPath(new URL('../../scripts/check.mjs', import.meta.url))
+  const plan = (...flags) =>
+    execFileSync(process.execPath, [runner, '--dry-run', ...flags], { encoding: 'utf8', stdio: 'pipe' })
+      .trim()
+      .split('\n')
+  const all = plan('--quick', '--all')
+  const jobs = releaseChecks(false).include
+  const focused = releaseChecks(true).include
+  const platforms = ['macos-15', 'windows-2025']
+  assert.deepEqual(
+    focused,
+    platforms.map((runner) => ({ runner, group: 'focused' }))
+  )
+  for (const platform of platforms) {
+    const checks = jobs.filter((job) => job.runner === platform)
+    const shards = checks
+      .filter((job) => job.group === 'engine')
+      .map(({ shard }) => parseEngineSelection(['--shard', shard]).shard)
+    assert.ok(shards.length > 1)
+    assert.deepEqual(
+      shards,
+      shards.map((_, i) => ({ index: i + 1, count: shards.length }))
+    )
+    const others = checks
+      .filter((job) => job.group !== 'engine')
+      .flatMap(({ group }) => plan('--quick', '--release-group=' + group))
+    assert.deepEqual([...others, 'engine-integration: pnpm test:engine'].sort(), all.toSorted())
+  }
+  assert.throws(() => plan('--release-group=quality'))
+  assert.throws(() => plan('--quick', '--release-group=unknown'))
+  assert.throws(() => plan('--quick', '--all', '--release-group=components'))
+})
 
 test('an icon change, an unknown path and a clean tree cannot start a full suite or compile the host', () => {
   const icon = ['apps/desktop/src-tauri/icons/AppIcon.icns', 'scripts/build-app-icon.mjs', 'docs/design/surfaces.md']

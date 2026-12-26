@@ -4,6 +4,7 @@ import { NATIVE_STEP, overallStatus, stepStatus, summaryLine } from './check-out
 import { fileChecks, selectSteps } from './check-selection.mjs'
 import { fixtureImpact } from './fixture-impact.mjs'
 import { MANUAL_FLOWS } from './manual-flows.mjs'
+import { releaseSelection } from './release-checks.mjs'
 import { changedPaths, sourceChanged, sourceIdentity } from './source-identity.mjs'
 import { runTool, toolEnvironment } from './toolchain.mjs'
 
@@ -27,22 +28,33 @@ const steps = [
   ['detail-stream-cost', 'node', ['tests/session-detail-cost.mjs']],
   [NATIVE_STEP, 'pnpm', ['test:native']]
 ]
-const unknown = process.argv.slice(2).filter((argument) => !['--quick', '--all', '--dry-run'].includes(argument))
+const args = process.argv.slice(2)
+const groups = args.filter((arg) => arg.startsWith('--release-group='))
+const unknown = args.filter((arg) => !['--quick', '--all', '--dry-run', ...groups].includes(arg))
 if (unknown.length) {
   console.error(`Unknown option: ${unknown.join(' ')}\nUsage: pnpm check [--quick [--all]] [--dry-run]`)
   process.exit(2)
 }
 // --quick leaves out the native app run: it takes minutes, needs the desktop
 // and two runs cannot overlap. A quick pass is not a full pass.
-const quick = process.argv.includes('--quick')
-if (process.argv.includes('--all') && !quick) {
+const quick = args.includes('--quick')
+if (args.includes('--all') && !quick) {
   console.error('--all requires --quick. Use pnpm check --quick --all to run all non-window checks.')
   process.exit(2)
 }
+if (groups.length && (!quick || groups.length !== 1 || args.includes('--all'))) {
+  console.error('Use --quick with one --release-group=<group> and without --all.')
+  process.exit(2)
+}
+const group = groups[0]?.slice('--release-group='.length)
 const available = quick ? steps.filter(([name]) => name !== NATIVE_STEP) : steps
-const changes = quick && !process.argv.includes('--all') ? changedPaths() : null
+const changes = quick && !args.includes('--all') && !groups.length ? changedPaths() : null
 const names = available.map(([name]) => name)
-const selection = changes ? selectSteps(names, changes.paths) : { run: names, skipped: [] }
+const selection = changes
+  ? selectSteps(names, changes.paths)
+  : group !== undefined
+    ? releaseSelection(names, group)
+    : { run: names, skipped: [] }
 const selected = available.filter(([name]) => selection.run.includes(name))
 let previewReview
 if (changes) {
@@ -69,7 +81,7 @@ if (changes) {
     console.warn('Preview impact unknown: ' + error.message)
   }
 }
-if (process.argv.includes('--dry-run')) {
+if (args.includes('--dry-run')) {
   for (const [name, command, args] of selected) console.log(`${name}: ${command} ${args.join(' ')}`)
   process.exit(0)
 }

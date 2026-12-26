@@ -9,6 +9,7 @@ import {
   parseEngineSelection,
   resolveEngineSuite,
   listedEngineTests,
+  shardEngineTests,
   selectEngineTest
 } from './engine-test-selection.mjs'
 
@@ -85,15 +86,17 @@ function compile(args) {
     .map((artifact) => ({ ...artifact, id: `${packageNames.get(artifact.package_id)}::${artifact.target.name}` }))
 }
 const artifacts = compile([...packageArgs, ...targetArgs, ...featureArgs])
-if (!suite)
+const measurements = []
+const includeExtras = !suite && (!selection.shard || selection.shard.index === 1)
+if (includeExtras)
   for (const pkg of packages.filter((entry) => engineTestPackages.includes(entry.name))) {
     const targets = pkg.targets.filter(measured).flatMap((target) => ['--test', target.name])
     if (targets.length)
-      artifacts.push(...compile(['-p', pkg.name, ...targets, '--features', measureFeatures(pkg.name)]))
+      measurements.push(...compile(['-p', pkg.name, ...targets, '--features', measureFeatures(pkg.name)]))
   }
 if (!artifacts.length) throw new Error('Cargo produced no executable tests')
 const stage = await stageProcesses([
-  ...artifacts.map((artifact) => artifact.executable),
+  ...[...artifacts, ...measurements].map((artifact) => artifact.executable),
   ...[
     'bytebite-code-fake-provider',
     'bytebite-code-launcher',
@@ -113,8 +116,8 @@ try {
   await mkdir(output, { recursive: true })
   await writeFile(join(logs, 'staging.json'), JSON.stringify(stage, null, 2))
   await writeFile(join(logs, 'selection.json'), JSON.stringify({ requested: selection, suites: [] }, null, 2))
-  let selected = artifacts.map((artifact) => ({ ...artifact, tests: [] }))
-  if (selection.test || suite) {
+  let selected = selection.shard ? artifacts : [...artifacts, ...measurements]
+  if (selection.test || suite || selection.shard) {
     selected = selected.map((artifact) => {
       const listing = spawnSync(join(stage.bin, basename(artifact.executable)), ['--list', '--format', 'terse'], {
         cwd: stage.root,
@@ -129,19 +132,21 @@ try {
     if (selection.test) selected = [selectEngineTest(selected, selection.test)]
     if (!selected.some((artifact) => artifact.tests.length))
       throw new Error('Selected engine suite has no runnable tests')
+    if (selection.shard) selected = [...shardEngineTests(selected, selection.shard), ...measurements]
   }
   await writeFile(
     join(logs, 'selection.json'),
     JSON.stringify(
-      { requested: selection, suites: selected.map(({ id, test, tests }) => ({ id, test, tests })) },
+      { requested: selection, suites: selected.map(({ id, test, tests = [] }) => ({ id, test, tests })) },
       null,
       2
     )
   )
   for (const artifact of selected) {
     const executable = join(stage.bin, basename(artifact.executable))
+    const filters = artifact.test ? [artifact.test] : selection.shard && artifact.tests
     const args = [
-      ...(artifact.test ? [artifact.test, '--exact'] : []),
+      ...(filters ? ['--exact', ...filters] : []),
       '--nocapture',
       // These suites start one owned provider process per test.
       ...(['bytebite-code-claude', 'bytebite-code-antigravity', 'bytebite-code-opencode'].includes(
@@ -179,7 +184,7 @@ try {
     if (result.status !== 0) status = result.status ?? 1
   }
   // A selector runs exactly its requested scope. The unchanged aggregate also checks docs.
-  if (!suite && !selection.test) {
+  if (includeExtras && !selection.test) {
     const result = runTool('cargo', ['test', '--doc', ...packageArgs], {
       env,
       encoding: 'utf8',

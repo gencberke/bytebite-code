@@ -30,6 +30,7 @@ const toolingTests = new Map([
   ['.codex/config.toml', ['agent-guard']],
   ['.claude/settings.json', ['agent-guard']],
   ['scripts/check.mjs', ['check-selection', 'check-outcome', 'fixture-impact']],
+  ['scripts/release-checks.mjs', ['check-selection']],
   ['scripts/ui-capture.mjs', ['fixture-impact']],
   ['scripts/source-identity.mjs', ['check-selection', 'fixture-impact']],
   ['scripts/toolchain.mjs', ['check-outcome']],

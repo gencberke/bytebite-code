@@ -139,8 +139,18 @@ The [workflow](../../.github/workflows/desktop-release.yml) requires public
 hosted runners and uploads directly to the draft without Actions artifact
 storage. Keep the public-only guard and standard runners.
 
+After the draft is reserved, [full checks](../../scripts/release-checks.mjs)
+run alongside packaging. Engine tests use three macOS and five Windows
+jobs. Each builds the same regular test targets, lists their cases and
+runs its share serially. The first shard also runs measurement targets and
+doc tests. Windows runs UI component tests separately. macOS keeps them
+with the other checks to leave a runner available for packaging.
+Retry only failed jobs on the same commit. Every shard must pass, even
+if package verification has already finished.
+
 Checks and packaging keep separate caches of compiled Rust dependencies
-across version bumps. Each requires the same OS, architecture, hosted image,
+across version bumps. Engine shards share one cache per platform with
+the first shard as its only writer. Each cache requires the same OS, architecture, hosted image,
 toolchain, build profile, dependency inputs and local Wry patch. The [dependency key](../../scripts/release-cache.mjs)
 tracks the resolved graph. After checks or upload, exclude local and patched crates
 before saving Cargo dependencies. No release bundle, installer or signing

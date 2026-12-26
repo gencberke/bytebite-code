@@ -4,6 +4,7 @@ import {
   parseEngineSelection,
   resolveEngineSuite,
   listedEngineTests,
+  shardEngineTests,
   selectEngineTest
 } from '../../scripts/engine-test-selection.mjs'
 
@@ -22,6 +23,25 @@ test('invalid or incomplete CLI selectors cannot silently run the aggregate', ()
     test: 'fifo'
   })
   assert.deepEqual(parseEngineSelection([]), {})
+})
+
+test('independent runners cover every test once even when Cargo emits suites in a different order', () => {
+  const suites = [
+    { id: 'one::process', tests: ['nested::case', 'case', 'case_longer', 'other'] },
+    { id: 'two::process', tests: ['case', 'alpha', 'beta'] },
+    { id: 'empty', tests: [] }
+  ]
+  const names = (items) => items.flatMap(({ id, tests }) => tests.map((name) => id + '::' + name)).sort()
+  const reversed = suites.toReversed().map(({ id, tests }) => ({ id, tests: tests.toReversed() }))
+  const shards = ['1/3', '2/3', '3/3'].map((part, i) =>
+    shardEngineTests(i % 2 ? reversed : suites, parseEngineSelection(['--shard', part]).shard)
+  )
+  assert.deepEqual(names(shards.flat()), names(suites))
+  assert.ok(shards.every((items) => items.some((item) => item.id === 'one::process')))
+  assert.throws(() => shardEngineTests(suites, { index: 8, count: 8 }), /Empty engine shard/)
+  for (const invalid of ['0/3', '2/1', '1/0', '2', '2/3/4', '1.5/3', '1/NaN'])
+    assert.throws(() => parseEngineSelection(['--shard', invalid]), /Invalid engine shard/)
+  assert.throws(() => parseEngineSelection(['--shard', '1/2', '--suite', 'process']), /Invalid engine shard/)
 })
 
 test('suite selection rejects ambiguous target names and resolves a qualified target or package library', () => {
@@ -45,7 +65,7 @@ test('test discovery requires one exact or module-qualified match instead of a z
   const suites = [
     {
       id: 'bytebite-code-engine::bytebite_code_engine',
-      tests: listedEngineTests('queue::shutdown: test\nqueue::shutdown_later: test\n\n2 tests, 0 benchmarks\n')
+      tests: listedEngineTests('queue::shutdown: test\r\nqueue::shutdown_later: test\n\n2 tests, 0 benchmarks\n')
     },
     { id: 'bytebite-code-runtime::bytebite_code_runtime', tests: ['runtime::shutdown'] }
   ]

@@ -14,14 +14,21 @@ export const engineTestPackages = [
   'bytebite-code-provider-test-support'
 ]
 
-export const engineTestUsage = `Usage: pnpm test:engine [--suite <target or package::target>] [--test <exact test name>]
+export const engineTestUsage = `Usage: pnpm test:engine [--suite <target or package::target>] [--test <exact test name>] | --shard <index/count>
 Without selectors, run all existing engine/provider checks and doc tests.
+Release shards are numbered from 1. Shard 1 also runs measurement targets and doc tests.
 A package name selects its library tests. Ambiguous or empty selections fail.`
 
 export function parseEngineSelection(args) {
   const selection = {}
   if (args[0] === '--') args = args.slice(1)
   if (args.length === 1 && args[0] === '--help') return { help: true }
+  if (args[0] === '--shard') {
+    const [index, count] = (args[1] ?? '').split('/').map(Number)
+    if (args.length !== 2 || !/^[1-9]\d*\/[1-9]\d*$/.test(args[1]) || !Number.isSafeInteger(count) || index > count)
+      throw new Error(`Invalid engine shard.\n${engineTestUsage}`)
+    return { shard: { index, count } }
+  }
   for (let index = 0; index < args.length; index += 2) {
     const key = { '--suite': 'suite', '--test': 'test' }[args[index]]
     const value = args[index + 1]
@@ -31,6 +38,20 @@ export function parseEngineSelection(args) {
     selection[key] = value
   }
   return selection
+}
+
+// Cargo can emit binaries in a different order on each runner. Interleave
+// sorted cases so even a single slow suite is shared across runners.
+export function shardEngineTests(suites, { index, count }) {
+  const selected = []
+  let offset = 0
+  for (const suite of suites.toSorted((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+    const tests = suite.tests.toSorted().filter((_, i) => (offset + i) % count === index - 1)
+    offset += suite.tests.length
+    if (tests.length) selected.push({ ...suite, tests })
+  }
+  if (!selected.length) throw new Error('Empty engine shard')
+  return selected
 }
 
 export function resolveEngineSuite(packages, selector) {
@@ -59,7 +80,7 @@ export function resolveEngineSuite(packages, selector) {
 
 export function listedEngineTests(output) {
   return output
-    .split('\n')
+    .split(/\r?\n/)
     .filter((line) => line.endsWith(': test'))
     .map((line) => line.slice(0, -6))
 }
