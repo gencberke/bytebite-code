@@ -50,7 +50,7 @@ inline directly.
 
 | Input | Preparation | Provider input |
 | --- | --- | --- |
-| PNG, JPEG, GIF, WebP | Detect the format, decode within safety bounds, and automatically downscale images above 2000 px on the longest edge or 10 MiB. | A native image block plus the saved file path reference. |
+| PNG, JPEG, GIF, WebP | Detect the format, decode within safety bounds, and fit the saved image to 2000 px on the longest edge and the single-image byte limit (5.4375 MiB). | A native image block plus the saved file path reference. |
 | UTF-8 text, source code, CSV/TSV, logs, PDF, DOCX, and any other regular file | Save original bytes to disk under the store's `attachments/` directory; extract a bounded text preview for UTF-8 text, PDF and DOCX when available without rejecting unreadable, encrypted or binary files. | The saved file path reference (`[Attached file "<name>" is saved at: <path>]`). |
 
 The app accepts up to 100 attachments per message, up to 50 MiB per file, and
@@ -58,6 +58,14 @@ up to 80 MiB total images per message (matching T3 Code, D-50), with up to 256
 unclaimed draft attachments in an app run. Originals live on disk under the
 engine's store directory so agents can read any file type and size directly
 without hitting JSON-RPC frame limits.
+
+At Send, queued dispatch and Steer, image blocks share an 8 MiB transport
+frame with the message. If the batch exceeds the image budget after Base64
+and framing, the engine optimizes delivery copies outside the state lock,
+starting with the largest. It tries the saved resolution first, keeps
+transparency in PNG and preserves saved animations. The saved files, paths,
+order and history stay unchanged. If the batch still cannot fit, the draft
+or queued entry stays available to edit.
 
 ## Ownership
 

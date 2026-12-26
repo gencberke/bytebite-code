@@ -558,6 +558,80 @@ pub(super) fn sends_as_image(attachment: &MessageAttachment) -> bool {
         )
 }
 
+mod delivery_images;
+pub(super) use delivery_images::ImageCopies;
+use delivery_images::image_budget;
+
+type Saved = (MessageAttachment, PathBuf, File);
+
+impl Engine {
+    pub(super) fn command_images(&self, command: &Command) -> ImageCopies {
+        let (session, ids, text) = match command {
+            Command::SubmitAttachedMessage {
+                target,
+                attachment_ids,
+                text,
+                ..
+            } if !attachment_ids.is_empty() => {
+                let session = match target {
+                    AttachedMessageTarget::Queue { .. } => return ImageCopies::default(),
+                    AttachedMessageTarget::Draft { .. } => None,
+                    AttachedMessageTarget::Session { session_id }
+                    | AttachedMessageTarget::Steer { session_id, .. } => Some(session_id.as_str()),
+                };
+                (session, attachment_ids, text)
+            }
+            Command::SteerQueuedMessage {
+                session_id,
+                message_id,
+                ..
+            } => return self.queued_images(session_id, message_id),
+            _ => return ImageCopies::default(),
+        };
+        let Ok(state) = self.0.lock_state() else {
+            return ImageCopies::default();
+        };
+        if Self::answers_without_folders(&state, command) {
+            return ImageCopies::default();
+        }
+        let files = open_batch(&state, session, None, ids);
+        drop(state);
+        let files = files.unwrap_or_default();
+        let budget = image_budget(
+            text,
+            files.iter().filter(|(a, _, _)| sends_as_image(a)).count(),
+        );
+        ImageCopies::prepare(files, budget)
+    }
+
+    pub(super) fn queued_images(&self, session_id: &str, entry_id: &str) -> ImageCopies {
+        let Ok(state) = self.0.lock_state() else {
+            return ImageCopies::default();
+        };
+        let Some(entry) = state.sessions.get(session_id).and_then(|session| {
+            session
+                .summary
+                .queue
+                .entries
+                .iter()
+                .find(|e| e.id == entry_id)
+        }) else {
+            return ImageCopies::default();
+        };
+        let Some(expected) = &entry.attachments else {
+            return ImageCopies::default();
+        };
+        let budget = image_budget(
+            &entry.text,
+            expected.iter().filter(|a| sends_as_image(a)).count(),
+        );
+        let ids = expected.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+        let files = open_batch(&state, Some(session_id), Some(entry_id), &ids);
+        drop(state);
+        ImageCopies::prepare(files.unwrap_or_default(), budget)
+    }
+}
+
 /// Both queue dispatch and Steer must read the exact saved inputs of this entry.
 pub(super) fn load_queued(
     state: &State,
@@ -565,28 +639,33 @@ pub(super) fn load_queued(
     entry_id: &str,
     expected: &[MessageAttachment],
     text: &str,
+    copies: &ImageCopies,
 ) -> Result<LoadAttachments, String> {
     let ids = expected
         .iter()
         .map(|file| file.id.clone())
         .collect::<Vec<_>>();
-    let loaded = load(state, Some(session_id), Some(entry_id), &ids, Some(text))?;
+    let loaded = load(
+        state,
+        Some(session_id),
+        Some(entry_id),
+        &ids,
+        Some((text, copies)),
+    )?;
     if loaded.metadata != expected {
         return Err("The queued attachment metadata changed.".into());
     }
     Ok(loaded)
 }
 
-fn load(
+fn open_batch(
     state: &State,
     session: Option<&str>,
     queued_message: Option<&str>,
     ids: &[String],
-    // Queue admission and edits only need metadata, delivery needs native blocks.
-    delivery_text: Option<&str>,
-) -> Result<LoadAttachments, String> {
+) -> Result<Vec<Saved>, String> {
     if ids.is_empty() {
-        return Ok(LoadAttachments::new());
+        return Ok(Vec::new());
     }
     if ids.len() > MAX_PER_MESSAGE || ids.iter().collect::<HashSet<_>>().len() != ids.len() {
         return Err("Use at most 100 distinct attachments per message.".into());
@@ -597,9 +676,8 @@ fn load(
         .ok_or("Attachment storage is unavailable.")?;
     let db = &store.connection;
     let attachments_dir = &store.attachments_dir;
-    let mut result = LoadAttachments::new();
+    let mut files = Vec::with_capacity(ids.len());
     let mut image_bytes = 0usize;
-    let mut encoded_bytes = 0usize;
     for id in ids {
         let (raw, legacy_blob): (String, Vec<u8>) = db
             .query_row(
@@ -620,23 +698,43 @@ fn load(
                 return Err(IMAGES_OVER_LIMIT.into());
             }
         }
-        let Some(text) = delivery_text else {
+        files.push((attachment, path, file));
+    }
+    Ok(files)
+}
+
+fn load(
+    state: &State,
+    session: Option<&str>,
+    queued_message: Option<&str>,
+    ids: &[String],
+    delivery: Option<(&str, &ImageCopies)>,
+) -> Result<LoadAttachments, String> {
+    let files = open_batch(state, session, queued_message, ids)?;
+    let mut result = LoadAttachments::new();
+    let count = files.iter().filter(|(m, _, _)| sends_as_image(m)).count();
+    let mut remaining = delivery.map_or(0, |(text, _)| image_budget(text, count));
+    for (attachment, path, file) in files {
+        let Some((_, copies)) = delivery else {
             result.metadata.push(attachment);
             continue;
         };
-        if image {
-            // Base64 pads each image independently.
-            encoded_bytes += (attachment.size_bytes as usize).div_ceil(3) * 4;
-            if image_bytes > attachment_content::IMAGE_LIMIT
-                || encoded_bytes + text.len() >= bytebite_code_runtime::FRAME_LIMIT
-            {
-                return Err("These images exceed the provider message size limit. Send fewer or smaller images at a time.".into());
-            }
+        if sends_as_image(&attachment) {
+            let copy = copies.get(&attachment.id);
+            let size = copy.map_or(attachment.size_bytes as usize, |(_, bytes)| bytes.len());
+            remaining = remaining.checked_sub(size).ok_or("These images exceed the provider message size limit. Send fewer or smaller images at a time.")?;
+            let (mime_type, bytes) = match copy {
+                Some((mime, bytes)) => (mime.to_string(), bytes.clone()),
+                None => (
+                    attachment.mime_type.clone(),
+                    saved_bytes(file, &attachment)?,
+                ),
+            };
             result.input.push(PreparedAttachment::Image {
                 name: attachment.name.clone(),
                 path,
-                mime_type: attachment.mime_type.clone(),
-                bytes: saved_bytes(file, &attachment)?,
+                mime_type,
+                bytes,
             });
         } else {
             result.input.push(PreparedAttachment::File {
@@ -894,6 +992,7 @@ impl Engine {
         target: &AttachedMessageTarget,
         ids: &[String],
         text: &str,
+        copies: &ImageCopies,
     ) -> Result<LoadAttachments, String> {
         if ids.is_empty() {
             return Err("Select an attachment before sending.".into());
@@ -928,6 +1027,12 @@ impl Engine {
         }) {
             return Err("This provider cannot send attachments.".into());
         }
-        load(state, session_id, None, ids, provider_id.map(|_| text))
+        load(
+            state,
+            session_id,
+            None,
+            ids,
+            provider_id.map(|_| (text, copies)),
+        )
     }
 }

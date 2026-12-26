@@ -688,6 +688,13 @@ impl AdmissionFences {
         self.update_revision != state.update_revision(provider_instance)
     }
 }
+/// Work performed outside the state lock and revalidated at admission.
+#[derive(Default)]
+struct CommandReads {
+    folders: folder_reads::FolderReads,
+    images: attachments::ImageCopies,
+}
+
 struct PreparedVersion {
     workspace: PathBuf,
     model_selection: Option<ModelSelection>,
@@ -2156,7 +2163,15 @@ impl Engine {
         managed_workspace: Option<ManagedWorkspace>,
         restart_ticket: Option<String>,
     ) -> CommandReceipt {
-        self.dispatch_reading(command, prepared, managed_workspace, restart_ticket, None)
+        let images = self.command_images(&command);
+        self.dispatch_reading(
+            command,
+            prepared,
+            managed_workspace,
+            restart_ticket,
+            None,
+            images,
+        )
     }
     /// [`Self::dispatch_prepared`] for the pass after a provider check, given
     /// the worktree choice the first pass resolved (GEN-74).
@@ -2167,6 +2182,7 @@ impl Engine {
         mut managed_workspace: Option<ManagedWorkspace>,
         restart_ticket: Option<String>,
         carried: Option<folder_reads::ResolvedLaunch>,
+        images: attachments::ImageCopies,
     ) -> CommandReceipt {
         let mut verified: Option<(_, PathBuf)> = None;
         let mut reads = folder_reads::FolderReads::default();
@@ -2213,7 +2229,10 @@ impl Engine {
                     prepared,
                     &mut managed_workspace,
                     restart_ticket,
-                    &reads,
+                    CommandReads {
+                        folders: reads,
+                        images,
+                    },
                 );
             }
             drop(state);
@@ -2283,8 +2302,10 @@ impl Engine {
         prepared: Option<PreparedVersion>,
         managed_workspace: &mut Option<ManagedWorkspace>,
         restart_ticket: Option<String>,
-        reads: &folder_reads::FolderReads,
+        inputs: CommandReads,
     ) -> CommandReceipt {
+        let reads = &inputs.folders;
+        let images = &inputs.images;
         #[cfg(test)]
         if self
             .0
@@ -2386,7 +2407,7 @@ impl Engine {
         } else if let Some((target, ids, text)) = attached
             && !ids.is_empty()
         {
-            self.load_message_attachments(&state, target, ids, text)
+            self.load_message_attachments(&state, target, ids, text, images)
                 .map(Some)
         } else {
             Ok(None)
@@ -3044,7 +3065,7 @@ impl Engine {
                             turn_id: expected_turn_id,
                             provider_instance: expected_provider_instance,
                         },
-                        steering::SteerInput::Queued(message_id),
+                        steering::SteerInput::Queued(message_id, images),
                     );
                 }
                 Command::SendMessage {
@@ -3685,6 +3706,7 @@ impl Engine {
                     managed_workspace.take(),
                     restart_ticket,
                     reads.resolved_launch(),
+                    inputs.images,
                 );
                 drop(guard);
                 return receipt;

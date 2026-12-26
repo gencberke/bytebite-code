@@ -1397,29 +1397,107 @@ async fn native_images_are_reencoded_before_base64_and_bounded_together() {
     let engine = open(folder.path(), peer.clone());
     let small = attach(&engine, None, "large.png", &padded_png(7 * 1024 * 1024));
     assert!(small.size_bytes < 1024);
-    let bytes = padded_png(4 * 1024 * 1024);
-    let pair = [
-        attach(&engine, None, "one.png", &bytes),
-        attach(&engine, None, "two.png", &bytes),
-    ];
-    let draft = || AttachedMessageTarget::Draft {
-        expected_draft_revision: None,
-    };
-    let refused = engine.dispatch(attached("pair", draft(), &pair));
-    assert!(!refused.accepted);
-    assert!(
-        refused
-            .error
-            .unwrap()
-            .contains("provider message size limit")
-    );
-    let sent = engine.dispatch(attached("one", draft(), &[small]));
+    let bytes = padded_png(1536 * 1024);
+    let mut images = (1..=4)
+        .map(|n| attach(&engine, None, &format!("{n}.png"), &bytes))
+        .collect::<Vec<_>>();
+    images.push(small);
+    let sent = engine.dispatch(attached(
+        "batch",
+        AttachedMessageTarget::Draft {
+            expected_draft_revision: None,
+        },
+        &images,
+    ));
     assert!(sent.accepted, "{sent:?}");
     wait(|| !peer.requests.lock().unwrap().is_empty()).await;
-    assert!(
-        matches!(peer.requests.lock().unwrap()[0].attachments.as_slice(),
-        [PreparedAttachment::Image { bytes, .. }] if image::load_from_memory(bytes).is_ok())
-    );
+    {
+        let requests = peer.requests.lock().unwrap();
+        let delivered = &requests[0].attachments;
+        assert_eq!(delivered.len(), images.len());
+        let mut encoded = 0;
+        for (saved, input) in images.iter().zip(delivered) {
+            let PreparedAttachment::Image {
+                name,
+                path,
+                mime_type,
+                bytes: data,
+            } = input
+            else {
+                panic!("missing image block");
+            };
+            assert_eq!(name, &saved.name);
+            assert_eq!(image::guess_format(data).unwrap().to_mime_type(), mime_type);
+            assert!(image::load_from_memory(data).is_ok());
+            let original = fs::read(path).unwrap();
+            if name == "large.png" {
+                assert_eq!(data, &original);
+            } else {
+                assert_eq!(original, bytes);
+            }
+            encoded += STANDARD.encode(data).len();
+        }
+        assert!(encoded < bytebite_code_runtime::FRAME_LIMIT);
+    }
+    peer.finish.notify_one();
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn queued_images_fit_after_json_escaping_and_keep_their_saved_paths() {
+    let folder = TempDir::new().unwrap();
+    let peer = Arc::new(Peer::default());
+    let engine = open(folder.path(), peer.clone());
+    let first = engine.dispatch(Command::StartSession {
+        command_id: "first".into(),
+        text: "first".into(),
+        expected_draft_revision: None,
+    });
+    let session = first.session_id.unwrap();
+    wait(|| {
+        engine
+            .read_session_control(&session)
+            .unwrap()
+            .summary
+            .steerable_turn_id
+            .is_some()
+    })
+    .await;
+    let original = padded_png(5 * 1024 * 1024);
+    let image = attach(&engine, Some(&session), "queued.png", &original);
+    let text = "\"".repeat(800 * 1024);
+    let queued = engine.dispatch(Command::SubmitAttachedMessage {
+        command_id: "queue".into(),
+        target: AttachedMessageTarget::Queue {
+            model_selection: engine
+                .read_session_control(&session)
+                .unwrap()
+                .summary
+                .latest_model_selection,
+            session_id: session,
+            stopping_turn_id: None,
+        },
+        skills: None,
+        text: text.clone(),
+        attachment_ids: vec![image.id],
+    });
+    assert!(queued.accepted, "{queued:?}");
+    peer.finish.notify_one();
+    wait(|| peer.requests.lock().unwrap().len() == 2).await;
+    {
+        let requests = peer.requests.lock().unwrap();
+        let request = &requests[1];
+        assert_eq!(request.text, text);
+        let [PreparedAttachment::Image { path, bytes, .. }] = request.attachments.as_slice() else {
+            panic!("missing queued image")
+        };
+        assert_eq!(fs::read(path).unwrap(), original);
+        assert!(image::load_from_memory(bytes).is_ok());
+        assert!(
+            serde_json::to_vec(&request.text).unwrap().len() + STANDARD.encode(bytes).len()
+                < bytebite_code_runtime::FRAME_LIMIT
+        );
+    }
     peer.finish.notify_one();
     engine.shutdown().await;
 }

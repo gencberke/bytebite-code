@@ -363,10 +363,46 @@ export async function codexAttachments(app, capture) {
   await assertSavedAttachment(app, followUp[1], 'image', queuedImage, Buffer.from(imageBase64, 'base64'))
   assert.deepEqual(followUp[2], codexImage)
   assert.deepEqual(stored(app, id).queue.entries, [])
+  await sendLargeImageBatch(app, id)
   app.result.attachmentInput = 'WebKit synthetic DragEvent and ClipboardEvent; real renderer, IPC and external peer'
   app.result.assertions.push(
     'Codex receives a native image and saved paths with exact bytes for the image, CSV and long paste. Send waits for preparation. A retained queue image survives Stop and Quit and dispatches once. Saved previews decode after reopening without the fixture original.'
   )
+}
+
+// Generate one opaque, poorly compressible PNG inside WebKit. Four copies
+// exceed the frame before delivery optimization, without a large fixture.
+async function sendLargeImageBatch(app, id) {
+  const size = await app.browser.execute(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 900
+    canvas.height = 600
+    const ctx = canvas.getContext('2d')
+    const pixels = ctx.createImageData(canvas.width, canvas.height)
+    let seed = 42
+    for (let i = 0; i < pixels.data.length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      pixels.data[i] = i % 4 === 3 ? 255 : seed >>> 24
+    }
+    ctx.putImageData(pixels, 0, 0)
+    const bytes = Uint8Array.from(atob(canvas.toDataURL().split(',')[1]), (character) => character.charCodeAt(0))
+    const transfer = new DataTransfer()
+    for (let n = 1; n <= 4; n++) transfer.items.add(new File([bytes], 'batch-' + n + '.png', { type: 'image/png' }))
+    document
+      .querySelector('textarea[aria-label="Message"]')
+      .dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }))
+    return bytes.length
+  })
+  assert.ok(size * 4 > 6 * 1024 * 1024)
+  await inspection(app, attachmentList, 'batch-4.png').waitForDisplayed()
+  await send(app).click()
+  await until(() => stored(app, id).turns[2]?.status === 'completed', 'oversized image batch delivered')
+  const inputs = await codexInputs(app)
+  assert.equal(inputs.length, 3)
+  const images = inputs[2].filter((block) => block.type === 'image')
+  assert.equal(images.length, 4)
+  assert.ok(images.some(({ url }) => url.startsWith('data:image/jpeg;base64,')))
+  assert.ok(Buffer.byteLength(JSON.stringify(inputs[2])) < 8 * 1024 * 1024)
 }
 
 // A pointer can reveal the file information without shifting a zoomed image.

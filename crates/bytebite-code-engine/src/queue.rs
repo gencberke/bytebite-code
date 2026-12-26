@@ -517,6 +517,7 @@ impl Engine {
             result,
             ..
         } = &prepared;
+        let images = self.queued_images(&session_id, &entry_id);
         let Ok(mut state) = self.0.lock_state() else {
             return;
         };
@@ -606,8 +607,15 @@ impl Engine {
             if !provider.descriptor().capabilities.attachments {
                 Err("The original provider cannot send the queued attachments.".into())
             } else {
-                attachments::load_queued(&state, &session_id, &entry_id, expected, &head.text)
-                    .map(|loaded| loaded.input)
+                attachments::load_queued(
+                    &state,
+                    &session_id,
+                    &entry_id,
+                    expected,
+                    &head.text,
+                    &images,
+                )
+                .map(|loaded| loaded.input)
             }
         } else {
             Ok(vec![])

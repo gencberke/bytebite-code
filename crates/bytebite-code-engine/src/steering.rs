@@ -9,10 +9,10 @@ use bytebite_code_contracts::{
 use bytebite_code_provider::protocol::SteerResult;
 use bytebite_code_provider::{ProviderControl, RuntimeGeneration, SteerOrigin, SteerPermit};
 
-pub(super) enum SteerInput {
+pub(super) enum SteerInput<'a> {
     /// Draft guidance with its prepared photos and resolved Skills.
     Draft(String, Option<LoadAttachments>, Vec<SkillSelection>),
-    Queued(String),
+    Queued(String, &'a attachments::ImageCopies),
     /// A delivery entry's results, pushed by the engine itself (GEN-69,
     /// D-79): the entry `entry_id`, and what the provider receives.
     Delivery {
@@ -73,7 +73,7 @@ impl Engine {
         receipt: &mut CommandReceipt,
         changes: &mut Vec<EntityUpdate>,
         target: SteerTarget,
-        input: SteerInput,
+        input: SteerInput<'_>,
     ) -> Option<Effect> {
         let SteerTarget {
             session_id,
@@ -203,7 +203,7 @@ impl Engine {
                 ));
                 (entry.text.clone(), vec![], Some(entry_id), None)
             }
-            SteerInput::Queued(message_id) => {
+            SteerInput::Queued(message_id, images) => {
                 let Some(entry) = session
                     .summary
                     .queue
@@ -243,6 +243,7 @@ impl Engine {
                         &message_id,
                         inputs,
                         &entry.text,
+                        images,
                     ) {
                         Ok(files) => attached = Some(files),
                         Err(error) => {

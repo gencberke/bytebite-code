@@ -1385,7 +1385,7 @@ impl Engine {
                     None,
                     &mut None,
                     None,
-                    &super::folder_reads::FolderReads::default(),
+                    super::CommandReads::default(),
                 );
             }
             _ => {
