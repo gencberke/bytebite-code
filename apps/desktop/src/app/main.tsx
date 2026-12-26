@@ -1,4 +1,4 @@
-import { isWindowsPlatform } from '@/lib/desktop-platform'
+import { isWindowsPlatform, usesAppFrame } from '@/lib/desktop-platform'
 import { ClipboardWriter } from '@/components/session-timeline/copy-button'
 import { WindowControls, WindowControlsArea, type WindowControlsView } from '@/components/app-shell/window-controls'
 import { WindowControlsPortal } from '@/components/app-shell/window-controls-portal'
@@ -10,21 +10,18 @@ import './fonts'
 import '@/styles/app.css'
 import { TooltipProvider } from '@/components/ui/tooltip'
 
-import { SessionScreen } from '@/screens/session-screen'
+import { EnvironmentWorkspace } from '@/screens/environment-workspace'
+import { saveRemoteDownload } from '@/real-source/remote-download'
 import { FirstRunGate } from '@/screens/onboarding-screen'
 import { SessionController } from './session-controller'
 import { createRealSessionSource } from '@/real-source/session-source'
-import { realPlatform } from '@/real-source/platform-source'
+import { realPlatform, remoteClient, writeClipboardText } from '@/real-source/platform-source'
 import { RealWindowClose } from '@/real-source/window-close-source'
 import { WindowCloseConfirmation } from '@/screens/window-close-confirmation'
 import { createSystemClock } from '@/lib/clock'
 import { PresentationClock } from '@/lib/presentation-clock'
 import { followAppearance } from './appearance-root'
 import { openWebLinksInBrowser } from '@/real-source/external-links'
-
-// WebView2 rewrites bare LF to CRLF, losing the distinction in mixed-line-ending output.
-const writeText = (text: string) =>
-  isWindowsPlatform ? invoke<void>('copy_text', { text }) : navigator.clipboard.writeText(text)
 
 const source = createRealSessionSource()
 const stopAppearance = followAppearance(source.appearance)
@@ -41,7 +38,7 @@ import.meta.hot?.dispose(() => {
   windowClose.close()
 })
 
-function WindowsFrame() {
+function AppFrame() {
   const [source] = useState(windowControlsSource)
   const [view, setView] = useState<WindowControlsView>({ maximized: false, active: true })
   useEffect(() => source.follow(setView), [source])
@@ -77,8 +74,8 @@ const root = createRoot(container)
 function render(ready: boolean) {
   const app = ready && (
     <FirstRunGate controller={controller}>
-      <ClipboardWriter.Provider value={writeText}>
-        <SessionScreen controller={controller} />
+      <ClipboardWriter.Provider value={writeClipboardText}>
+        <EnvironmentWorkspace controller={controller} client={remoteClient} saveDownload={saveRemoteDownload} />
       </ClipboardWriter.Provider>
     </FirstRunGate>
   )
@@ -86,16 +83,16 @@ function render(ready: boolean) {
     <StrictMode>
       <TooltipProvider>
         <PresentationClock.Provider value={clock}>
-          {isWindowsPlatform ? <WindowControlsArea covered>{app}</WindowControlsArea> : app}
+          {usesAppFrame ? <WindowControlsArea covered>{app}</WindowControlsArea> : app}
           <WindowCloseConfirmation source={windowClose} />
-          {isWindowsPlatform && <WindowsFrame />}
+          {usesAppFrame && <AppFrame />}
         </PresentationClock.Provider>
       </TooltipProvider>
     </StrictMode>
   )
 }
 
-if (isWindowsPlatform) render(false)
+if (usesAppFrame) render(false)
 // The one startup read of the settings store: the first paint already uses the saved theme and scene, and
 // side panels and the settings form start from the same read. The host applies the window's side.
 void Promise.all([source.settingsStore.load(), source.customScenes.refresh(), source.pagePreviewReady]).then(() =>

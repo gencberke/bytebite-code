@@ -235,6 +235,9 @@ export class SessionController {
   private desiredProjectId: string | null = null
   /** The Project's model the New session draft last started with; a pick made since then is the user's. */
   private draftModel?: ProjectModel
+  // The visible desktop launch can choose once. Later host rows must not
+  // replace the template the user has reviewed.
+  private remoteDraft?: { id?: string; projectId: string | null }
   private pendingSelections = new Set<SelectionRequest>()
   private knownProjects = new Set<string>()
   private sessionIds: string[] = []
@@ -384,11 +387,19 @@ export class SessionController {
           ...this.conversationUpdate(snapshot),
           workControl: this.source.workControl?.read(),
           ...(removed ? { draftProjectId: null } : {}),
+          ...(this.source.prepareStart && snapshot.draft ? { draftProjectId: snapshot.draft.projectId } : {}),
           ...(!owner && snapshot.draft && this.state.workspaceDraft.checked
             ? { workspaceDraft: { value: snapshot.draft.workspace, checked: true } }
             : {})
         })
-        if (!owner && initial && snapshot.draft && !snapshot.draft.workspace && !this.state.configurePending) {
+        if (
+          !owner &&
+          this.source.draftScope === undefined &&
+          initial &&
+          snapshot.draft &&
+          !snapshot.draft.workspace &&
+          !this.state.configurePending
+        ) {
           const saved = lastProject(!!this.composer.readDraft())
           const project = snapshot.projects.find((p) => p.id === saved)
           if (project) void this.chooseTarget(project.root, project.id)
@@ -443,6 +454,17 @@ export class SessionController {
           this.childRequests.event(event.sequence, update)
           this.currentHistory?.event(event.sequence, update)
         }
+      },
+      refresh: async () => {
+        const current = this.currentHistory
+        if (this.closed || !current) return
+        const id = current.scope.sessionId
+        const changed = await current.control.refresh(() => this.source.historyReader.control(id))
+        if (!changed || this.closed || current !== this.currentHistory || id !== this.state.selected) return
+        this.childRequests.clear()
+        this.childHistories.reset()
+        this.update(this.conversationUpdate())
+        this.openHistory(true)
       },
       resync: () => {
         this.cancelForkWaits()
@@ -1447,7 +1469,7 @@ export class SessionController {
             fromArchive && !this.state.snapshot?.sessions.some((session) => session.id === id) ? id : undefined
         if (id && !fromArchive && generation === this.selectionGeneration) {
           const projectId = this.state.snapshot?.sessions.find((row) => row.id === id)?.projectId
-          if (projectId) rememberProject(projectId)
+          if (projectId && this.source.draftScope === undefined) rememberProject(projectId)
         }
         this.update({
           selected: id,
@@ -1666,6 +1688,9 @@ export class SessionController {
     const provider = instance?.provider ?? control?.summary.provider ?? setup?.provider ?? 'Codex'
     const turn = control?.latestTurn
     if (!snapshot) return { kind: 'connecting' }
+    if (this.source.canOperate && !this.source.canOperate())
+      return { kind: 'engine', reason: 'This session is read-only while access is unavailable.', continuable: false }
+    if (!selected && !setup && this.source.prepareStart) return { kind: 'no-target' }
     if (snapshot.storage?.error)
       return { kind: snapshot.storage.fault === 'writeFailed' ? 'saving-stopped' : 'history-unavailable' }
     if (snapshot.runtimeRecoveryError)
@@ -2071,6 +2096,43 @@ export class SessionController {
     return this.configureQueue
   }
 
+  prepareRemoteDraft = async (choice: 'initial' | 'open' | { id: string }, project?: Project | null) => {
+    const owner = this.owner ?? this
+    const previous = owner.remoteDraft
+    const { snapshot } = this.state
+    if (!this.source.prepareStart || !snapshot || this.closed || this.source.canOperate?.() === false) return
+    if (choice === 'initial' && (previous?.id || snapshot.draft)) return
+
+    const target = { kind: 'draft', id: 'new' } as const
+    const picked = typeof choice === 'object'
+    const retained = !project || project.id === previous?.projectId ? previous : undefined
+    const id = picked ? choice.id : retained?.id
+    const projectId = retained ? retained.projectId : (project?.id ?? this.state.draftProjectId)
+    const rows = snapshot.sessions.filter((row) => !row.archive)
+    // Match the picker's newest-first order only for a new choice. An existing
+    // template that disappeared or moved must not redirect an unsent message.
+    const row = id
+      ? rows.find((row) => row.id === id && (picked || row.projectId === projectId))
+      : rows
+          .filter((row) => !projectId || row.projectId === projectId)
+          .sort((a, b) => b.createdAtMs - a.createdAtMs || a.id.localeCompare(b.id))[0]
+    const request = { id: row?.id ?? id, projectId: row ? row.projectId : projectId }
+    owner.remoteDraft = request
+    this.setActionError(target)
+    if (!row) {
+      this.source.clearStart?.()
+      if (id) this.setActionError(target, 'Choose a session and review its settings before starting.')
+      else if (projectId) this.setActionError(target, 'Start a session in this project on the host first.')
+      return
+    }
+    try {
+      await this.source.prepareStart(row.id)
+    } catch (error) {
+      if (!this.closed && owner.remoteDraft === request)
+        this.setActionError(target, error instanceof Error ? error.message : 'Check the project on the other computer.')
+    }
+  }
+
   openDraft = async (project?: Project | null): Promise<void> => {
     const other = this.paneNavigation?.redirect()
     if (other) return other.openDraft(project)
@@ -2078,6 +2140,7 @@ export class SessionController {
     const generation = this.selectionGeneration
     await pending
     if (generation !== this.selectionGeneration || this.state.selected !== undefined) return
+    if (this.source.prepareStart) return this.prepareRemoteDraft('open', project)
     const returning = project === undefined
     if (returning) {
       if (this.composer.readDraft() || this.composer.readSkills().length || this.draftAttachments.length) return

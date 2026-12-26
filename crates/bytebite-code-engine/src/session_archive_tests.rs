@@ -1094,3 +1094,62 @@ async fn failed_expiry_keeps_history_and_attachment_until_a_committed_retry() {
     assert_eq!(std::fs::read_to_string(original).unwrap(), "keep me");
     engine.shutdown().await;
 }
+
+#[tokio::test]
+async fn remote_workspace_last_owner_releases_idle_shutdown_and_closing_excludes_new_work() {
+    let fixture = Fixture::new();
+    let engine = fixture.open();
+    let (session, _) = start(&engine, "open", "idle").await;
+    assert!(!engine.has_live_work());
+    let (path, terminal) = engine.reserve_remote_workspace(&session).unwrap();
+    assert_eq!(path, engine.remote_workspace(&session).unwrap());
+    let (_, transfer) = engine.reserve_remote_workspace(&session).unwrap();
+    assert!(Arc::ptr_eq(&terminal, &transfer));
+    let observer = Arc::downgrade(&terminal);
+    drop(terminal);
+    assert!(engine.has_live_work());
+    assert!(!engine.reserve_idle_shutdown());
+    drop(transfer);
+    assert!(observer.upgrade().is_none());
+    assert!(!engine.has_live_work());
+    assert!(engine.reserve_idle_shutdown());
+    assert!(engine.reserve_remote_workspace(&session).is_err());
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn remote_workspace_blocks_manual_and_automatic_archive_and_delete_only_while_held() {
+    let fixture = Fixture::new();
+    let engine = fixture.open();
+    ready(&engine).await;
+    let (session, _) = start(&engine, "open", "idle").await;
+    let (other, _) = start(&engine, "another", "other").await;
+    let (_, owner) = engine.reserve_remote_workspace(&session).unwrap();
+    let refused = engine.dispatch(archive("archive-busy", &session));
+    assert!(!refused.accepted);
+    assert!(refused.error.unwrap().contains("remote"));
+    let refused = engine
+        .dispatch_delete("delete-busy".into(), session.clone(), true)
+        .await;
+    assert!(!refused.accepted);
+    assert!(refused.error.unwrap().contains("remote"));
+    age(&engine, 8.0 * DAY);
+    assert!(engine.dispatch(inactivity("seven", Some(7))).accepted);
+    assert_eq!(active(&engine), vec![session.clone()]);
+    assert_eq!(
+        archived(&engine),
+        vec![(other.clone(), ArchiveReason::Inactivity)]
+    );
+    assert!(engine.reserve_remote_workspace(&other).is_err());
+    drop(owner);
+    assert!(engine.dispatch(inactivity("six", Some(6))).accepted);
+    assert!(active(&engine).is_empty());
+    assert!(
+        engine
+            .dispatch_delete("delete-free".into(), session.clone(), false)
+            .await
+            .accepted
+    );
+    assert!(engine.reserve_remote_workspace(&session).is_err());
+    engine.shutdown().await;
+}

@@ -1,7 +1,7 @@
 //! Native Session notifications (notifications spec, GEN-41). The window decides what deserves a
 //! notification; the host owns the system permission, delivery, removal, the Dock badge, clicks and
 //! the moment the app comes forward. Delivery goes through a sink: macOS's notification center only
-//! from an installed app bundle, Windows toasts only from an installed app, a recording sink in
+//! from an installed app bundle, Windows toasts only from an installed app, freedesktop notifications on Linux, a recording sink in
 //! acceptance builds, and otherwise none, which reports notifications as unavailable in this build.
 
 use serde::{Deserialize, Serialize};
@@ -10,10 +10,6 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 
 /// Reports a clicked notification's Session to the window.
-#[cfg_attr(
-    not(any(target_os = "macos", windows)),
-    allow(dead_code, reason = "only the macOS and Windows sinks report clicks")
-)]
 const CLICKED_EVENT: &str = "notification-clicked";
 /// Reports that the app came to the foreground, so the window reads the permission again.
 const FOREGROUND_EVENT: &str = "app-foreground";
@@ -143,7 +139,7 @@ impl Notifications {
 
     /// The sink this build uses: recording in acceptance builds, macOS's center from a bundle,
     /// Windows toasts, which report notifications as unavailable unless the app is installed.
-    pub(crate) fn for_this_build() -> Self {
+    pub(crate) fn for_this_build(_app: &AppHandle) -> Self {
         if let Some(sink) = crate::acceptance::notification_sink() {
             return Self::new(sink);
         }
@@ -153,6 +149,10 @@ impl Notifications {
         }
         #[cfg(windows)]
         if let Some(center) = self::windows::Center::start() {
+            return Self::new(Box::new(center));
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(center) = linux::Center::start(_app) {
             return Self::new(Box::new(center));
         }
         Self::new(Box::new(Unavailable))
@@ -251,10 +251,6 @@ impl Notifications {
     }
 
     /// A clicked notification's Session waits here until the window takes it.
-    #[cfg_attr(
-        not(any(target_os = "macos", windows)),
-        allow(dead_code, reason = "only the macOS and Windows sinks report clicks")
-    )]
     fn clicked(&self, session_id: String) {
         if let Ok(mut clicked) = self.clicked.lock() {
             *clicked = Some(session_id);
@@ -313,10 +309,6 @@ pub(crate) fn came_forward(app: &AppHandle) {
 /// A notification was clicked: show and focus the window, reopening it if it was closed under the
 /// continue policy, and open its Session. Clicking never answers anything. The Session waits until
 /// the window takes it, which it does on the event and once it starts listening.
-#[cfg_attr(
-    not(any(target_os = "macos", windows)),
-    allow(dead_code, reason = "only the macOS and Windows sinks report clicks")
-)]
 pub(crate) fn clicked(app: &AppHandle, session_id: String) {
     if let Some(notifications) = state(app) {
         notifications.clicked(session_id);
@@ -380,6 +372,8 @@ pub(crate) async fn remove_notifications(
     .await
 }
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(windows)]
 pub(crate) mod windows;
 

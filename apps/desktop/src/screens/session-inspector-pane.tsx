@@ -2,7 +2,7 @@ import { sideChatLabel } from './side-chat-pane'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { AttachmentDetailView } from '@/components/attachments/attachment-view'
 import { durableAttachmentDetail } from './attachment-mapping'
-import { useCallback, useRef, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import type { TaskNavigation } from '@/components/session-view/session-view'
 import type { SelectedSessionView, SessionController } from '@/app/session-controller'
 import type { SessionHistoryState } from '@/app/session-history-state'
@@ -134,8 +134,8 @@ export function SessionInspectorPane({
     },
     [native, selected, onInspect, onOpenChange]
   )
-  const external = controller.source.externalSessions
-  const refresh = useCallback(() => external!.refresh(selected), [external, selected])
+  const refreshSession = controller.source.externalSessions?.refresh
+  const refresh = useMemo(() => refreshSession && (() => refreshSession(selected)), [refreshSession, selected])
   const branches = controller.branches
   if (!control || control.sessionId !== selected) return null
   const steer = control.summary.latestSteer
@@ -161,7 +161,7 @@ export function SessionInspectorPane({
           }
           view={sessionInspectorView(control, context, changes, tasks ?? [], now, modelLabelFor, subagents)}
           localHistory={
-            external &&
+            refresh &&
             control.summary.projectId &&
             control.summary.providerConfigHome &&
             !control.summary.archive &&

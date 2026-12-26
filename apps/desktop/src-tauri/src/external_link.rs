@@ -18,14 +18,22 @@ pub(crate) async fn open_external_link(url: String) -> Result<(), String> {
     open_web_address(&url).await
 }
 
-/// `/usr/bin/open` hands the address to the default browser and returns.
-#[cfg(target_os = "macos")]
+/// The system launcher hands the address to the default browser and returns.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 async fn open_web_address(url: &Url) -> Result<(), String> {
     use std::{process::Stdio, time::Duration};
     use tokio::{process::Command, time::timeout};
+    #[cfg(target_os = "macos")]
+    let mut launcher = Command::new("/usr/bin/open");
+    #[cfg(target_os = "linux")]
+    let mut launcher = {
+        let mut command = Command::new("/usr/bin/gio");
+        command.arg("open");
+        command
+    };
     let status = timeout(
         Duration::from_secs(10),
-        Command::new("/usr/bin/open")
+        launcher
             .arg(url.as_str())
             .current_dir("/")
             .stdin(Stdio::null())
@@ -58,7 +66,7 @@ async fn open_web_address(url: &Url) -> Result<(), String> {
     .map_err(|error| format!("Could not open the link: {error}"))?
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 async fn open_web_address(_url: &Url) -> Result<(), String> {
     Err("Opening web links is not available on this platform yet.".into())
 }

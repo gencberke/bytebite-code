@@ -1,0 +1,23 @@
+[package]
+name = "bytebite-code-remote-io"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bytebite-code-contracts = { path = "../bytebite-code-contracts" }
+bytebite-code-checkpoint = { path = "../bytebite-code-checkpoint" }
+bytebite-code-runtime = { path = "../bytebite-code-runtime" }
+base64 = "0.22"
+sha2 = "0.10"
+tempfile = "3"
+uuid.workspace = true
+tokio.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", features = ["event","fs","net"] }
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+bytebite-code-owned-process = { path = "../bytebite-code-owned-process" }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console"] }

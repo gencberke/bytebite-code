@@ -63,9 +63,17 @@ Captured in the macOS app with scripted providers. The other screenshots use sam
 
 </details>
 
+## Connect another device
+
+[Remote access](docs/remote-access.md) is optional. Leave the host running, sign in
+on both devices and approve a pairing on the host. Choose the computer below the
+New Session composer or use the same workspace in a mobile browser. A terminal
+runs as the host user. Grant it only to a device you control.
+
 ## Build from source
 
 For Windows, follow [Building on Windows](docs/platforms.md#building-on-windows).
+For Linux x86_64, follow [Building on Linux](docs/platforms.md#building-on-linux). Local Debian, Ubuntu and Arch Linux packages use manual updates.
 For macOS, use the steps below. Installed builds need no development toolchain.
 
 ## Run on macOS

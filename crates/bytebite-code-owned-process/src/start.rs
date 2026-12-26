@@ -15,13 +15,15 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0},
+    System::Console::{COORD, ClosePseudoConsole, CreatePseudoConsole, HPCON, ResizePseudoConsole},
     System::Threading::{
         CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
         DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess,
         InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
-        PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST, PROCESS_INFORMATION,
-        ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
-        UpdateProcThreadAttribute, WaitForSingleObject,
+        PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+        PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, ResumeThread,
+        STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW, UpdateProcThreadAttribute,
+        WaitForSingleObject,
     },
 };
 
@@ -73,14 +75,85 @@ impl PrimaryThread {
 /// Create `start` suspended, inside its job, without a console window,
 /// inheriting exactly its three standard handles.
 pub fn start_suspended(start: Start<'_>) -> io::Result<Suspended> {
-    let Start {
-        application,
-        mut command_line,
-        environment,
-        directory,
-        stdio,
-        job,
-    } = start;
+    create(
+        start.application,
+        start.command_line,
+        start.environment,
+        start.directory,
+        start.job,
+        ConsoleMode::Stdio(start.stdio),
+    )
+}
+
+/// A ConPTY owned by the host. Its pipes are consumed by the console host,
+/// never inherited by the process attached to it.
+pub struct PseudoConsole(HPCON);
+impl PseudoConsole {
+    pub fn new(
+        input: &OwnedHandle,
+        output: &OwnedHandle,
+        cols: i16,
+        rows: i16,
+    ) -> io::Result<Self> {
+        let mut console = 0;
+        // SAFETY: both pipe handles remain open for creation and the result
+        // is owned only on success. HRESULT is negative on failure.
+        let result = unsafe {
+            CreatePseudoConsole(
+                COORD { X: cols, Y: rows },
+                input.as_raw_handle(),
+                output.as_raw_handle(),
+                0,
+                &mut console,
+            )
+        };
+        if result < 0 {
+            return Err(io::Error::other("Could not create pseudoconsole"));
+        }
+        Ok(Self(console))
+    }
+    pub fn resize(&self, cols: i16, rows: i16) -> bool {
+        // SAFETY: self owns the live console throughout this operation.
+        unsafe { ResizePseudoConsole(self.0, COORD { X: cols, Y: rows }) >= 0 }
+    }
+    /// Same suspended launch and atomic Job assignment as start_suspended.
+    pub fn start_suspended(
+        &self,
+        application: &Path,
+        command_line: Vec<u16>,
+        environment: &[u16],
+        directory: &Path,
+        job: &OwnedHandle,
+    ) -> io::Result<Suspended> {
+        create(
+            application,
+            command_line,
+            environment,
+            directory,
+            job,
+            ConsoleMode::Pty(self),
+        )
+    }
+}
+impl Drop for PseudoConsole {
+    fn drop(&mut self) {
+        // SAFETY: this is the sole owner of the console.
+        unsafe { ClosePseudoConsole(self.0) }
+    }
+}
+enum ConsoleMode<'a> {
+    Stdio([&'a OwnedHandle; 3]),
+    Pty(&'a PseudoConsole),
+}
+
+fn create(
+    application: &Path,
+    mut command_line: Vec<u16>,
+    environment: &[u16],
+    directory: &Path,
+    job: &OwnedHandle,
+    mode: ConsoleMode<'_>,
+) -> io::Result<Suspended> {
     let application = native_executable(application)?;
     let directory = wide(directory.as_os_str(), "working folder")?;
     let terminated = |block: &[u16]| block.len() >= 2 && block.ends_with(&[0, 0]);
@@ -90,31 +163,63 @@ pub fn start_suspended(start: Start<'_>) -> io::Result<Suspended> {
             "the command line or environment block is not terminated",
         ));
     }
-    let inherited: [HANDLE; 3] = stdio.map(|handle| handle.as_raw_handle());
-    // The system refuses a handle listed twice with an error that names nothing.
-    if inherited[0] == inherited[1] || inherited[0] == inherited[2] || inherited[1] == inherited[2]
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "the three standard handles must be three different handles",
-        ));
-    }
+    let inherited: [HANDLE; 3];
     let jobs: [HANDLE; 1] = [job.as_raw_handle()];
     let mut attributes = AttributeList::new(2)?;
-    attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &inherited)?;
     attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &jobs)?;
     let mut startup = STARTUPINFOEXW::default();
     startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
-    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    startup.StartupInfo.hStdInput = inherited[0];
-    startup.StartupInfo.hStdOutput = inherited[1];
-    startup.StartupInfo.hStdError = inherited[2];
+    let (stdio, window_flag) = match mode {
+        ConsoleMode::Stdio(stdio) => {
+            inherited = stdio.map(|handle| handle.as_raw_handle());
+            if inherited[0] == inherited[1]
+                || inherited[0] == inherited[2]
+                || inherited[1] == inherited[2]
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "the three standard handles must be three different handles",
+                ));
+            }
+            attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &inherited)?;
+            startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            startup.StartupInfo.hStdInput = inherited[0];
+            startup.StartupInfo.hStdOutput = inherited[1];
+            startup.StartupInfo.hStdError = inherited[2];
+            (Some(stdio), CREATE_NO_WINDOW)
+        }
+        ConsoleMode::Pty(console) => {
+            // SAFETY: unlike a handle list, this attribute takes HPCON by
+            // value. The borrowed console outlives CreateProcessW.
+            let set = unsafe {
+                UpdateProcThreadAttribute(
+                    attributes.as_ptr(),
+                    0,
+                    PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE as usize,
+                    console.0 as *const _,
+                    size_of::<HPCON>(),
+                    null_mut(),
+                    null_mut(),
+                )
+            };
+            if set == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // Explicit null standard handles let ConPTY supply all three
+            // streams even when the host itself has redirected stdio.
+            startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            (None, 0)
+        }
+    };
     startup.lpAttributeList = attributes.as_ptr();
     let mut information = PROCESS_INFORMATION::default();
     let failure = {
         // The lock guards no data a panic could leave half-written.
         let _creating = CREATION.lock().unwrap_or_else(|poison| poison.into_inner());
-        let _inheritable = Inheritable::set(&stdio)?;
+        let _inheritable = stdio
+            .as_ref()
+            .map(|handles| Inheritable::set(handles))
+            .transpose()?;
         // SAFETY: every string is NUL-terminated (the environment block
         // doubly) and outlives the call; `command_line` is writable as the
         // call requires; `startup` is a complete STARTUPINFOEXW whose list
@@ -126,9 +231,9 @@ pub fn start_suspended(start: Start<'_>) -> io::Result<Suspended> {
                 command_line.as_mut_ptr(),
                 null(),
                 null(),
-                1,
+                i32::from(stdio.is_some()),
                 CREATE_SUSPENDED
-                    | CREATE_NO_WINDOW
+                    | window_flag
                     | CREATE_UNICODE_ENVIRONMENT
                     | EXTENDED_STARTUPINFO_PRESENT,
                 environment.as_ptr().cast(),

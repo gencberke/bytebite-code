@@ -58,6 +58,12 @@ impl State {
             let Some(session) = self.sessions.get(&id) else {
                 continue;
             };
+            if session.remote_workspace_busy() {
+                return Err(format!(
+                    "Close remote terminals and finish file transfers in “{}” before deleting this session.",
+                    session.summary.title
+                ));
+            }
             if session.summary.latest_turn_status.is_active()
                 || self.runtime_turn(&id).is_some()
                 || self.subagent_working(&id)

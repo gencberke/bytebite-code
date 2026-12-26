@@ -1,0 +1,282 @@
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import test from 'node:test'
+import { JSDOM } from 'jsdom'
+import type { RemotePeer } from '../src/remote-source/peer'
+import type { SessionSummary } from '../src/generated/contracts'
+
+const harnessUrl = new URL('../../../tests/app/scripted-engine-connection.ts', import.meta.url).href
+
+// Vite serves the provider marks' SVG files as URLs.
+registerHooks({
+  load(url, context, nextLoad) {
+    if (url.endsWith('.svg')) return { format: 'module', source: 'export default ""', shortCircuit: true }
+    return nextLoad(url, context)
+  }
+})
+
+test('a phone opens a read-only notification and starts in the chosen remote project without changing local preferences', async () => {
+  const { window } = new JSDOM('<!doctype html><div id="root" data-remote-web></div>', {
+    url: 'http://localhost/',
+    pretendToBeVisual: true
+  })
+  const { document } = window
+  class ObserverStub {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  window.HTMLElement.prototype.scrollTo = () => {}
+  window.HTMLElement.prototype.scrollIntoView = () => {}
+  window.matchMedia = ((query: string) => ({
+    matches: query === '(max-width: 700px)',
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {}
+  })) as unknown as typeof window.matchMedia
+  document.documentElement.dataset.motion = 'reduced'
+  const globals = {
+    window,
+    document,
+    navigator: window.navigator,
+    HTMLElement: window.HTMLElement,
+    HTMLButtonElement: window.HTMLButtonElement,
+    HTMLInputElement: window.HTMLInputElement,
+    HTMLFormElement: window.HTMLFormElement,
+    HTMLTextAreaElement: window.HTMLTextAreaElement,
+    Element: window.Element,
+    Node: window.Node,
+    NodeFilter: window.NodeFilter,
+    Document: window.Document,
+    DocumentFragment: window.DocumentFragment,
+    ShadowRoot: window.ShadowRoot,
+    Event: window.Event,
+    CustomEvent: window.CustomEvent,
+    AbortController: window.AbortController,
+    KeyboardEvent: window.KeyboardEvent,
+    DOMRect: window.DOMRect,
+    SVGElement: window.SVGElement,
+    CSSStyleSheet: class {
+      replaceSync() {}
+    },
+    customElements: window.customElements,
+    IntersectionObserver: ObserverStub,
+    MutationObserver: window.MutationObserver,
+    ResizeObserver: ObserverStub,
+    getComputedStyle: window.getComputedStyle.bind(window),
+    requestAnimationFrame: window.requestAnimationFrame.bind(window),
+    cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
+    IS_REACT_ACT_ENVIRONMENT: true
+  }
+  const saved = Object.keys(globals).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
+  for (const [name, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+
+  const React = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { ConnectedWorkspace } = await import('../src/screens/connected-workspace')
+  const { TooltipProvider } = await import('../src/components/ui/tooltip')
+  const { sessionSummary, settle } = (await import(harnessUrl)) as {
+    sessionSummary(id: string, patch: Partial<SessionSummary>): SessionSummary
+    settle(): Promise<void>
+  }
+  const project = { id: 'project', name: 'Project', root: 'Code', position: 0, pinned: false }
+  const summary = sessionSummary('target', { projectId: project.id, title: 'Notification target', unread: false })
+  const other = { ...project, id: 'other', name: 'Another project', root: 'Other' }
+  const otherSession = sessionSummary('other-session', {
+    projectId: other.id,
+    workspace: other.root,
+    unread: false,
+    lastActivityAtMs: 0
+  })
+  const archived = sessionSummary('archive', {
+    title: 'Archived conversation',
+    projectId: project.id,
+    unread: true,
+    archive: { archivedAtMs: 12, reason: 'manual' }
+  })
+  const stamp = { epoch: 'host', sequence: 1 }
+  const calls: string[] = []
+  const templates: string[] = []
+  let sessions = [summary, otherSession]
+  const peer: RemotePeer = {
+    hostId: 'host',
+    deviceId: 'device',
+    accountId: 'account',
+    grantId: 'grant',
+    label: 'Host',
+    cursor: 'first',
+    online: true,
+    scopes: ['read'],
+    io: async () => assert.fail('Unexpected file access'),
+    async agent(call) {
+      calls.push(call.kind === 'overview' && call.archived ? 'archive' : call.kind)
+      if (call.kind === 'overview')
+        return {
+          kind: 'overview',
+          ...stamp,
+          projects: [project, other],
+          sessions: call.archived ? [archived] : sessions,
+          nextOffset: null
+        }
+      if (call.kind === 'sessionView') {
+        templates.push(call.sessionId)
+        const row = [archived, ...sessions].find((row) => row.id === call.sessionId)
+        assert.ok(row)
+        return {
+          kind: 'sessionView',
+          revision: 'r1',
+          activity: 'a1',
+          template: { folder: row.workspace, provider: row.provider, model: 'model', mode: 'Default' },
+          control: {
+            ...stamp,
+            sessionId: row.id,
+            summary: row,
+            latestTurn: null,
+            runtimePresent: false,
+            pendingRequests: []
+          }
+        }
+      }
+      if (call.kind === 'timeline')
+        return {
+          kind: 'timeline',
+          page: {
+            ...stamp,
+            sessionId: call.sessionId,
+            parentId: null,
+            collectionRevision: null,
+            entries: [],
+            beforeCursor: null,
+            afterCursor: null,
+            hasOlder: false,
+            hasNewer: false
+          }
+        }
+      throw new Error('Unexpected host call')
+    }
+  }
+  const root = createRoot(document.getElementById('root')!)
+  const render = async (target?: string, connection = peer) => {
+    await React.act(async () =>
+      root.render(
+        <TooltipProvider>
+          <ConnectedWorkspace peer={connection} initialSessionId={target} />
+        </TooltipProvider>
+      )
+    )
+    await React.act(async () => {
+      await settle()
+    })
+  }
+  try {
+    window.localStorage.setItem('bytebite.lastProject', 'local-only')
+    await render()
+    assert.ok(document.querySelector('[data-session-row-id="target"]'))
+    assert.ok(document.querySelector('[data-slot="main-frame"][inert]'))
+    for (const label of [
+      'Add project',
+      'Project actions: Project',
+      'New session in Project',
+      'New session without a project'
+    ]) {
+      assert.equal(document.querySelector('button[aria-label="' + label + '"]'), null, label)
+    }
+    assert.equal(calls.includes('sessionView'), false)
+    await render(summary.id)
+    assert.ok(calls.includes('sessionView'))
+    assert.ok(document.querySelector('[data-slot="main-frame"]:not([inert])'))
+    assert.ok(document.querySelector('[data-slot="frame-bar"]')?.textContent?.includes(summary.title))
+    assert.ok(!(document.activeElement instanceof window.HTMLTextAreaElement))
+    assert.equal(window.localStorage.getItem('bytebite.lastProject'), 'local-only')
+    await render(undefined, { ...peer, grantId: 'browse-archive', scopes: ['read', 'operate'] })
+    assert.equal(calls.includes('archive'), false)
+    const archive = document.querySelector<HTMLButtonElement>('button[aria-label="Archived"]')
+    assert.ok(archive)
+    await React.act(async () => archive.click())
+    const history = document.querySelector<HTMLElement>('[role="button"][aria-label="Archived conversation"]')
+    assert.ok(history)
+    assert.equal(document.querySelector('button[aria-label^="Restore"]'), null)
+    await React.act(async () => history.click())
+    await React.act(async () => {
+      await settle()
+    })
+    assert.ok(document.querySelector('[data-slot="main-frame"]:not([inert])'))
+    assert.ok(document.querySelector('[data-slot="frame-bar"]')?.textContent?.includes(archived.title))
+    assert.equal(calls.includes('markRead'), false)
+    assert.equal(document.querySelector('button[aria-label^="Restore"]'), null)
+    await render(undefined, { ...peer, grantId: 'with-control', scopes: ['read', 'operate'] })
+    const start = document.querySelector<HTMLButtonElement>('button[aria-label="New session in Another project"]')
+    assert.ok(start)
+    await React.act(async () => {
+      start.click()
+      await settle()
+    })
+    await React.act(async () => {
+      await settle()
+    })
+    assert.ok(
+      document.querySelector('[data-slot="main-frame"]:not([inert])'),
+      'the new launch stays open after changing hosts'
+    )
+    assert.equal(templates.at(-1), otherSession.id)
+    assert.equal(
+      document.querySelector('button[aria-label="Choose project and session settings"]')?.textContent,
+      other.root
+    )
+    assert.equal(window.localStorage.getItem('bytebite.lastProject'), 'local-only')
+
+    const openNew = async (label?: string) => {
+      if (document.querySelector('[data-mobile-page="session"]')) {
+        const sidebar = document.querySelector<HTMLButtonElement>('button[aria-label="Show sidebar"]')
+        assert.ok(sidebar)
+        await React.act(async () => sidebar.click())
+      }
+      const button = label
+        ? document.querySelector<HTMLButtonElement>('button[aria-label="' + label + '"]')
+        : Array.from(document.querySelectorAll('button')).find((node) => node.textContent?.trim() === 'New session')
+      assert.ok(button)
+      await React.act(async () => {
+        button.click()
+        await settle()
+      })
+    }
+    templates.length = 0
+    await openNew('New session in Another project')
+    await openNew()
+    assert.deepEqual(templates, [otherSession.id, otherSession.id])
+
+    // Pair before any sessions exist. The mobile list must not pin the
+    // working template or reuse the first review on a later explicit open.
+    const phone: RemotePeer = { ...peer, grantId: 'empty-host', scopes: ['read', 'operate'] }
+    sessions = []
+    templates.length = 0
+    await render(undefined, phone)
+    sessions = [{ ...summary, latestTurnStatus: 'working' }]
+    await render(undefined, { ...phone, cursor: 'working' })
+    sessions = [{ ...summary, workspace: 'Settled' }]
+    await render(undefined, { ...phone, cursor: 'settled' })
+    assert.deepEqual(templates, [])
+    await openNew()
+    const review = () => document.querySelector('button[aria-label="Choose project and session settings"]')?.textContent
+    assert.equal(review(), 'Settled')
+    sessions = [{ ...summary, workspace: 'Updated' }, otherSession]
+    await render(undefined, { ...phone, cursor: 'updated' })
+    assert.equal(review(), 'Settled')
+    await openNew()
+    assert.equal(review(), 'Updated')
+    await openNew('New session in Another project')
+    assert.equal(review(), other.root)
+    assert.deepEqual(templates, [summary.id, summary.id, otherSession.id])
+  } finally {
+    await React.act(async () => root.unmount())
+    window.close()
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+  }
+})

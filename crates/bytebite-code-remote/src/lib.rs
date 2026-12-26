@@ -1,0 +1,17 @@
+//! Opt-in host controller and authenticated remote protocol.
+mod access;
+mod changes;
+mod client;
+mod client_peer;
+mod client_profile;
+mod directory;
+mod host;
+mod local_relay;
+mod notices;
+mod peer;
+mod profile;
+mod resolution;
+
+pub use client::RemoteClient;
+pub use directory::origin;
+pub use host::RemoteHost;

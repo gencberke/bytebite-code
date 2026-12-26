@@ -1,0 +1,323 @@
+//! Single-process account directory. Authority and presence are memory-only.
+//! Only public identities, approvals, password verifiers and preferences persist.
+mod accounts;
+mod devices;
+mod google;
+mod ingress;
+#[cfg(any(unix, test))]
+mod loopback;
+mod pairing;
+mod push;
+mod relay;
+#[cfg(unix)]
+mod socket;
+#[cfg(test)]
+mod tests;
+mod web;
+
+pub use web::{Options, serve};
+
+use bytebite_code_contracts::{
+    RemoteDirectoryCall as Call, RemoteDirectoryError as Error, RemoteDirectoryReply as Reply,
+    RemoteRole as Role,
+};
+use rusqlite::{Connection, OptionalExtension, params};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    fs::{self, File},
+    net::IpAddr,
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+type Result<T> = std::result::Result<T, Error>;
+
+fn unavailable<T>(_: T) -> Error {
+    Error::Unavailable
+}
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+fn digest(value: &str) -> String {
+    hex::encode(Sha256::digest(value.as_bytes()))
+}
+fn random() -> String {
+    hex::encode(iroh::SecretKey::generate().to_bytes())
+}
+
+#[derive(Clone)]
+struct Directory {
+    db: Arc<Mutex<Connection>>,
+    limits: Arc<Mutex<Limits>>,
+    origin: Arc<str>,
+    _lock: Arc<File>,
+    push: Option<Arc<push::Push>>,
+    google: Option<Arc<google::Google>>,
+}
+
+#[derive(Default)]
+struct Limits {
+    minute: u64,
+    counts: HashMap<String, u32>,
+}
+impl Limits {
+    fn take(&mut self, key: String, max: u32, time: u64) -> Result<()> {
+        let minute = time / 60000;
+        if minute != self.minute {
+            self.minute = minute;
+            self.counts.clear()
+        }
+        if self.counts.len() >= 16384 && !self.counts.contains_key(&key) {
+            return Err(Error::RateLimited);
+        }
+        let count = self.counts.entry(key).or_default();
+        if *count >= max {
+            return Err(Error::RateLimited);
+        }
+        *count += 1;
+        Ok(())
+    }
+}
+
+impl Directory {
+    fn open(path: &Path, origin: &str) -> anyhow::Result<Self> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(path)?;
+            let meta = fs::symlink_metadata(path)?;
+            anyhow::ensure!(
+                meta.is_dir() && meta.permissions().mode() & 0o077 == 0,
+                "data directory must be private (chmod 700)"
+            );
+        }
+        #[cfg(not(unix))]
+        fs::create_dir_all(path)?;
+        let lock = File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path.join("directory.lock"))?;
+        lock.try_lock()?;
+        let file = path.join("directory.sqlite3");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let db_file = File::options()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .mode(0o600)
+                .open(&file)?;
+            db_file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
+        let mut db = Connection::open(file)?;
+        db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA temp_store=MEMORY; PRAGMA secure_delete=ON; PRAGMA trusted_schema=OFF;")?;
+        let tx = db.transaction()?;
+        let version = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))?;
+        anyhow::ensure!(version <= 3, "unsupported directory schema version");
+        if version == 0 {
+            tx.execute_batch(include_str!("schema.sql"))?;
+        }
+        if version < 2 {
+            tx.execute_batch(include_str!("push.sql"))?;
+        }
+        if version < 3 {
+            tx.execute_batch(
+                "CREATE TABLE google_links (
+                account TEXT PRIMARY KEY NOT NULL REFERENCES accounts(id),
+                subject TEXT NOT NULL UNIQUE
+            ) STRICT;
+            PRAGMA user_version=3;",
+            )?;
+        }
+        tx.commit()?;
+        db.execute_batch(include_str!("transient.sql"))?;
+        Ok(Self {
+            db: Arc::new(Mutex::new(db)),
+            limits: Arc::default(),
+            origin: origin.into(),
+            _lock: Arc::new(lock),
+            push: None,
+            google: None,
+        })
+    }
+
+    fn lock(&self) -> Result<MutexGuard<'_, Connection>> {
+        self.db.lock().map_err(unavailable)
+    }
+
+    fn limit(&self, key: String, max: u32, time: u64) -> Result<()> {
+        self.limits
+            .lock()
+            .map_err(unavailable)?
+            .take(key, max, time)
+    }
+
+    fn handle(&self, ip: IpAddr, bearer: Option<&str>, call: Call) -> Result<Reply> {
+        let time = now();
+        self.limit(format!("api:{ip}"), 900, time)?;
+        match call {
+            Call::GoogleStatus
+            | Call::GoogleBegin { .. }
+            | Call::GoogleFinish { .. }
+            | Call::GoogleUnlink { .. } => return self.google_call(ip, bearer, call),
+            Call::Register { .. } | Call::Login { .. } | Call::Recover { .. } => {
+                return self.credentials(ip, call);
+            }
+            Call::Challenge { .. } | Call::Prove { .. } => {
+                self.limit(format!("proof:{ip}"), 240, time)?
+            }
+            Call::Invite | Call::Redeem { .. } => self.limit(format!("pair:{ip}"), 24, time)?,
+            _ => {}
+        }
+        let mut db = self.lock()?;
+        let time = now();
+        for table in ["tokens", "challenges", "leases", "invitations", "pending"] {
+            db.execute(&format!("DELETE FROM {table} WHERE expires<=?"), [time])
+                .map_err(unavailable)?;
+        }
+        let token = bearer.map(digest);
+        // Consume the nonce even when signature verification fails.
+        let proof = if let Call::Prove { challenge, .. } = &call {
+            Some(devices::consume(&db, challenge)?)
+        } else {
+            None
+        };
+        let tx = db.transaction().map_err(unavailable)?;
+        let result = match call {
+            Call::Challenge {
+                account_id,
+                endpoint_id,
+                role,
+                purpose,
+            } => devices::challenge(
+                &tx,
+                &self.origin,
+                token.as_deref(),
+                devices::Claim {
+                    account: account_id,
+                    endpoint: endpoint_id,
+                    role,
+                },
+                purpose,
+                time,
+            ),
+            Call::Prove {
+                challenge,
+                signature,
+                label,
+            } => devices::prove(
+                &tx,
+                proof.ok_or(Error::Unauthorized)?,
+                token.as_deref(),
+                &challenge,
+                &signature,
+                &label,
+                time,
+            ),
+            other => {
+                let (account, endpoint) = session(&tx, token.as_deref(), time)?;
+                let endpoint = endpoint.ok_or(Error::Forbidden)?;
+                let actor = devices::actor(&tx, &account, &endpoint, time)?;
+                match other {
+                    Call::PushKey
+                    | Call::Subscribe { .. }
+                    | Call::Unsubscribe
+                    | Call::Notify { .. } => {
+                        self.limit(format!("push:{endpoint}"), 120, time)?;
+                        push::command(&tx, &actor, self.push.as_deref(), other, time)
+                    }
+                    Call::Sync => Ok(Reply::Snapshot {
+                        snapshot: actor.snapshot(&tx, time)?,
+                    }),
+                    Call::Invite
+                    | Call::Redeem { .. }
+                    | Call::Decide { .. }
+                    | Call::Revoke { .. } => {
+                        if matches!(other, Call::Redeem { .. } | Call::Invite) {
+                            self.limit(format!("pair-account:{account}"), 24, time)?
+                        }
+                        actor.pair(&tx, other, time)
+                    }
+                    Call::Logout => devices::invalidate(&tx, &account, &endpoint, false, false),
+                    Call::Suspend { endpoint_id } => {
+                        devices::invalidate(&tx, &account, &endpoint_id, true, false)
+                    }
+                    Call::Forget { endpoint_id } => {
+                        devices::invalidate(&tx, &account, &endpoint_id, true, true)
+                    }
+                    Call::Preferences {
+                        version,
+                        theme,
+                        language,
+                    } => {
+                        if !matches!(theme.as_str(), "system" | "light" | "dark")
+                            || language.is_empty()
+                            || language.len() > 32
+                            || !language
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                            || version == u32::MAX
+                        {
+                            return Err(Error::Invalid);
+                        }
+                        if tx
+                            .execute(
+                                "UPDATE accounts SET version=version+1,theme=?,language=?
+             WHERE id=? AND version=?",
+                                params![theme, language, account, version],
+                            )
+                            .map_err(unavailable)?
+                            == 0
+                        {
+                            return Err(Error::Conflict);
+                        }
+                        Ok(Reply::Ok)
+                    }
+                    _ => Err(Error::Invalid),
+                }
+            }
+        }?;
+        tx.commit().map_err(unavailable)?;
+        Ok(result)
+    }
+}
+
+fn session(db: &Connection, token: Option<&str>, time: u64) -> Result<(String, Option<String>)> {
+    db.query_row(
+        "SELECT account,endpoint FROM tokens WHERE digest=? AND expires>?",
+        params![token, time],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
+    .map_err(unavailable)?
+    .ok_or(Error::Unauthorized)
+}
+
+fn issue(db: &Connection, account: &str, endpoint: Option<&str>, time: u64) -> Result<String> {
+    db.execute("DELETE FROM tokens WHERE expires<=?", [time])
+        .map_err(unavailable)?;
+    if db
+        .query_row("SELECT count(*) FROM tokens", [], |r| r.get::<_, usize>(0))
+        .map_err(unavailable)?
+        >= 16384
+    {
+        return Err(Error::RateLimited);
+    }
+    let token = random();
+    db.execute(
+        "INSERT INTO tokens VALUES(?,?,?,?)",
+        params![digest(&token), account, endpoint, time + 120000],
+    )
+    .map_err(unavailable)?;
+    Ok(token)
+}

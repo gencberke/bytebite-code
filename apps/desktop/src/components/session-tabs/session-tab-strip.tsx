@@ -40,7 +40,7 @@ type SessionTabStripProps = {
   onSelect: (id: string) => void
   onClose: (id: string) => void
   /** Opens the draft in a new tab. */
-  onNewTab: () => void
+  onNewTab?: () => void
   /** A Session tab's actions, the sidebar row's menu; the draft has none. */
   menu?: (id: string) => { view: SessionMenuView; actions: SessionMenuActions } | undefined
   /** Fixtures only: the tab whose menu renders open. */
@@ -186,9 +186,11 @@ export function SessionTabStrip({
         })}
       </nav>
       {/* Outside the scrolling tabs, so a crowded strip never pushes it out of view. */}
-      <IconButton label="New session tab" onClick={onNewTab} className="shrink-0 text-muted-foreground">
-        <PlusIcon />
-      </IconButton>
+      {onNewTab && (
+        <IconButton label="New session tab" onClick={onNewTab} className="shrink-0 text-muted-foreground">
+          <PlusIcon />
+        </IconButton>
+      )}
       <div data-tauri-drag-region className="min-w-4 flex-1 self-stretch" />
     </div>
   )

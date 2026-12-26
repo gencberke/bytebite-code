@@ -7,6 +7,10 @@
   "scripts": {
     "test:app": "node --import ./tests/runaway-guard.mjs --test --test-concurrency=1 tests/app/*.test.mjs",
     "native:build": "node scripts/native-build.mjs",
+    "test:connected": "node tests/remote/connected.mjs",
+    "test:connected:linux": "node tests/remote/acceptance.mjs",
+    "test:connected:windows": "node tests/remote/acceptance.mjs",
+    "remote:build": "node scripts/remote-build.mjs",
     "native:measure": "node scripts/native-measure.mjs",
     "native:matrix": "node scripts/measure-matrix.mjs",
     "test:suite": "node scripts/test-suite.mjs",
@@ -35,6 +39,7 @@
   "devDependencies": {
     "@wdio/tauri-service": "1.5.1",
     "eslint": "^9",
+    "playwright-core": "1.66.1",
     "prettier": "^3",
     "shell-quote": "1.12.0",
     "smol-toml": "1.9.1",

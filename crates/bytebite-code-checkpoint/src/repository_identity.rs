@@ -277,10 +277,7 @@ impl RepositoryIdentity {
         let workspace_id = node(&workspace_fd)?;
         let output =
             git_process::discovery_output(&workspace_fd, &["rev-parse", "--show-toplevel"])?;
-        if !output.status.success()
-            && String::from_utf8_lossy(&output.stderr)
-                .contains("not a git repository (or any of the parent directories): .git")
-        {
+        if git_process::outside_repository(&output) {
             verify_directory(&workspace, &workspace_id)?;
             return Ok(None);
         }

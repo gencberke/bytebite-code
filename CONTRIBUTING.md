@@ -1,6 +1,6 @@
 # Contributing to ByteBite Code
 
-Start with the [macOS or Windows setup](README.md#build-from-source). Feedback on a real task is useful even if you have no code to contribute. You can use [GitHub Issues](https://github.com/gencberke/bytebite-code/issues/new/choose) without access to the maintainer’s Linear workspace.
+Start with the [macOS, Windows or Linux setup](README.md#build-from-source). Feedback on a real task is useful even if you have no code to contribute. You can use [GitHub Issues](https://github.com/gencberke/bytebite-code/issues/new/choose) without access to the maintainer’s Linear workspace.
 
 Use the bug report for a failure, usability feedback for a confusing step,
 or a feature request for a new capability. Check [security reporting](SECURITY.md)

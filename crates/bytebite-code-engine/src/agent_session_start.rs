@@ -87,6 +87,9 @@ pub(super) struct Plan {
     home: Option<PathBuf>,
 }
 
+#[path = "remote_start.rs"]
+mod remote_start;
+
 impl Engine {
     /// Runs on a blocking thread: the version check in between holds no lock.
     pub(super) fn agent_start_session(
@@ -268,110 +271,22 @@ impl Engine {
         if let Some(obstacle) = obstacle {
             return Err(self.refusal(obstacle, &plan.selection.provider));
         }
-        let Some(descriptor) = state.providers.descriptor(&instance) else {
-            return Err(provider_unavailable(
-                "That provider instance is gone. Call capabilities for the available ones.",
-            ));
-        };
-        let session_id = id();
-        let timestamp = now();
+        let message = delegation.as_ref().map_or_else(
+            || start.message.clone(),
+            |delegation| delegation.prompt.clone(),
+        );
+        let (mut summary, started, reply) = self.independent_session(
+            &state,
+            &plan,
+            message,
+            Some(&scope.session_id),
+            delegation.as_ref().map(|_| scope.session_id.clone()),
+        )?;
         let StartedTurn {
             turn, item, effect, ..
-        } = self.start_turn(
-            &state,
-            NewTurn {
-                child_request: None,
-                compaction: None,
-                context_before: None,
-                delegated_task_ids: None,
-                background_task_id: None,
-                opening_notice: None,
-                session_id: session_id.clone(),
-                turn_position: 0,
-                item_position: 0,
-                model_selection: plan.selection.clone(),
-                work_modes: plan.modes.clone(),
-                runtime_mode: RuntimeModeLabel::FromWorkModes {
-                    fallback: descriptor.runtime_mode,
-                },
-                provider_instance: instance.clone(),
-                workspace: PathBuf::from(&plan.workspace),
-                text: delegation.as_ref().map_or_else(
-                    || start.message.clone(),
-                    |delegation| delegation.prompt.clone(),
-                ),
-                attachment_summaries: None,
-                attachment_input: vec![],
-                skills: vec![],
-                conversation_reference: None,
-                timestamp,
-                // A delegated task's brief is the parent's agent's message, so the child's
-                // notifications can tell the user's own messages from it (GEN-69).
-                sender_session_id: delegation.as_ref().map(|_| scope.session_id.clone()),
-            },
-        );
-        let reply = AgentStart {
-            session_id: session_id.clone(),
-            turn_id: turn.id.clone(),
-            provider_instance: instance.clone(),
-            provider: descriptor.name.clone(),
-            model: plan.selection.model.clone(),
-            effort: plan.selection.effort.clone(),
-            runtime_mode: turn
-                .work_modes
-                .as_ref()
-                .map(|modes| modes.runtime_mode.clone()),
-            interaction_mode: turn.work_modes.as_ref().map(|modes| modes.interaction_mode),
-            replayed: false,
-        };
-        let mut summary = SessionSummary {
-            side_chat_parent_id: None,
-            side_chat_expires_at_ms: None,
-
-            fork: None,
-            fork_markers: None,
-            earlier_fork_point: None,
-            external_origin: None,
-            provider_config_home: plan.home.clone(),
-            next_model_selection: None,
-            steerable_turn_id: None,
-            steering_unavailable: None,
-            latest_steer: None,
-            next_work_modes: turn.work_modes.clone(),
-            queue: MessageQueue::default(),
-            project_id: plan.project_id.clone(),
-            pinned: false,
-            unread: false,
-            id: session_id.clone(),
-            title: plan.title.clone(),
-            workspace: plan.workspace.clone(),
-            provider: descriptor.name,
-            provider_instance: instance.clone(),
-            provider_conversation_reference: None,
-            continuation_unavailable_reason: Some(
-                "This Session cannot be continued because its provider \
-                 conversation was not confirmed"
-                    .into(),
-            ),
-            created_at_ms: timestamp,
-            last_activity_at_ms: timestamp,
-            latest_turn_status: TurnStatus::Working,
-            latest_turn_started_at_ms: Some(timestamp),
-            latest_turn_compaction: None,
-            latest_turn_preview: None,
-            latest_model_selection: plan.selection.clone(),
-            pending_requests: 0,
-            pending_questions: 0,
-            archive: None,
-            restored_at_ms: None,
-            limit: None,
-            worktree: plan.worktree.clone(),
-            created_by_session_id: Some(scope.session_id.as_str().into()),
-            delegated_by: None,
-            child_requests: None,
-            archive_wait: None,
-            running_delegated_tasks: None,
-        };
+        } = started;
+        let session_id = summary.id.clone();
+        let timestamp = summary.created_at_ms;
         let mut changes = vec![];
         let mut tasks = vec![];
         let hold = delegation
@@ -427,13 +342,26 @@ impl Engine {
         if let (Some(hold), Started::Delegated(delegated)) = (hold, &reply) {
             hold.open(&mut state, &scope.session_id, &delegated.task_id);
         }
+        self.launch_independent(&mut state, plan, result, effect, start.title.is_none());
+        Ok(reply)
+    }
+
+    fn launch_independent(
+        &self,
+        state: &mut State,
+        plan: Plan,
+        result: AdmissionResult,
+        effect: super::Effect,
+        generate_title: bool,
+    ) {
+        let instance = plan.provider_instance;
         let observed = match &result {
             AdmissionResult::Completed(Ok(Some(version))) => Some(version.version.clone()),
             _ => None,
         };
         let check_generation = plan.fences.check_generation;
         self.execute(
-            &mut state,
+            state,
             effect,
             Some(PreparedVersion {
                 workspace: PathBuf::from(&plan.workspace),
@@ -444,13 +372,125 @@ impl Engine {
                 fences: plan.fences,
                 result,
                 // A title the agent chose is kept: none is generated for it.
-                generate_title: start.title.is_none(),
+                generate_title,
             }),
         );
         if let Some(version) = observed {
-            self.observe_provider_version(&mut state, &instance, check_generation, &version);
+            self.observe_provider_version(state, &instance, check_generation, &version);
         }
-        Ok(reply)
+    }
+
+    /// Construct independent work without reading or modifying the draft.
+    /// Only agents have a creator; only delegated tasks have a sender.
+    fn independent_session(
+        &self,
+        state: &State,
+        plan: &Plan,
+        text: String,
+        creator: Option<&str>,
+        sender: Option<String>,
+    ) -> Result<(SessionSummary, StartedTurn, AgentStart), AgentCallFailure> {
+        let instance = plan.provider_instance.clone();
+        let Some(descriptor) = state.providers.descriptor(&instance) else {
+            return Err(provider_unavailable(
+                "That provider instance is gone. Call capabilities for the available ones.",
+            ));
+        };
+        let session_id = id();
+        let timestamp = now();
+        let started = self.start_turn(
+            state,
+            NewTurn {
+                child_request: None,
+                compaction: None,
+                context_before: None,
+                delegated_task_ids: None,
+                background_task_id: None,
+                opening_notice: None,
+                session_id: session_id.clone(),
+                turn_position: 0,
+                item_position: 0,
+                model_selection: plan.selection.clone(),
+                work_modes: plan.modes.clone(),
+                runtime_mode: RuntimeModeLabel::FromWorkModes {
+                    fallback: descriptor.runtime_mode,
+                },
+                provider_instance: instance.clone(),
+                workspace: PathBuf::from(&plan.workspace),
+                text,
+                attachment_summaries: None,
+                attachment_input: vec![],
+                skills: vec![],
+                conversation_reference: None,
+                timestamp,
+                // A delegated task's brief is the parent's agent's message, so the child's
+                // notifications can tell the user's own messages from it (GEN-69).
+                sender_session_id: sender,
+            },
+        );
+        let turn = &started.turn;
+        let reply = AgentStart {
+            session_id: session_id.clone(),
+            turn_id: turn.id.clone(),
+            provider_instance: instance.clone(),
+            provider: descriptor.name.clone(),
+            model: plan.selection.model.clone(),
+            effort: plan.selection.effort.clone(),
+            runtime_mode: turn
+                .work_modes
+                .as_ref()
+                .map(|modes| modes.runtime_mode.clone()),
+            interaction_mode: turn.work_modes.as_ref().map(|modes| modes.interaction_mode),
+            replayed: false,
+        };
+        let summary = SessionSummary {
+            side_chat_parent_id: None,
+            side_chat_expires_at_ms: None,
+            fork: None,
+            fork_markers: None,
+            earlier_fork_point: None,
+            external_origin: None,
+            provider_config_home: plan.home.clone(),
+            next_model_selection: None,
+            steerable_turn_id: None,
+            steering_unavailable: None,
+            latest_steer: None,
+            next_work_modes: turn.work_modes.clone(),
+            queue: MessageQueue::default(),
+            project_id: plan.project_id.clone(),
+            pinned: false,
+            unread: false,
+            id: session_id.clone(),
+            title: plan.title.clone(),
+            workspace: plan.workspace.clone(),
+            provider: descriptor.name,
+            provider_instance: instance.clone(),
+            provider_conversation_reference: None,
+            continuation_unavailable_reason: Some(
+                "This Session cannot be continued because its provider \
+                 conversation was not confirmed"
+                    .into(),
+            ),
+            created_at_ms: timestamp,
+            last_activity_at_ms: timestamp,
+            latest_turn_status: TurnStatus::Working,
+            latest_turn_started_at_ms: Some(timestamp),
+            latest_turn_compaction: None,
+            latest_turn_preview: None,
+            latest_model_selection: plan.selection.clone(),
+            pending_requests: 0,
+            pending_questions: 0,
+            archive: None,
+            restored_at_ms: None,
+            limit: None,
+            worktree: plan.worktree.clone(),
+            created_by_session_id: creator.map(Into::into),
+            delegated_by: None,
+            child_requests: None,
+            archive_wait: None,
+            running_delegated_tasks: None,
+        };
+        Ok((summary, started, reply))
     }
 
     /// The refusal for an obstacle the user's first message would meet, or

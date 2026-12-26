@@ -18,7 +18,7 @@ export type ArchivedSessionsState = {
   restoreErrors: Readonly<Record<string, string>>
 }
 
-export interface SessionArchiveSource {
+export interface SessionArchiveSource extends ArchivedSessionsSource {
   /**
    * Archives a Session; a refusal arrives as the receipt's error, and nothing is interrupted. Running
    * delegated tasks also name themselves in the receipt's `archiveBlocker` (GEN-69).
@@ -30,6 +30,9 @@ export interface SessionArchiveSource {
   cancelArchiveWait(sessionId: string): Promise<CommandReceipt>
   /** Restores a Session; the list and the receipt both record the outcome. */
   restore(sessionId: string): Promise<CommandReceipt>
+}
+
+export interface ArchivedSessionsSource {
   readArchived(): ArchivedSessionsState
   subscribeArchived(listener: () => void): () => void
   /** Reads the first page and follows membership changes until `closeArchived`. */

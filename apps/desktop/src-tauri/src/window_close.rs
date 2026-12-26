@@ -122,8 +122,10 @@ pub(crate) fn on_window_event(window: &Window, event: &WindowEvent) {
         return;
     };
     let app = window.app_handle();
-    // During shutdown, and for any window but the last, a close is only a close.
-    if app.state::<Lifetime>().closing() || app.webview_windows().len() > 1 {
+    if app.state::<Lifetime>().closing()
+        || window.label() != MAIN_WINDOW
+        || app.webview_windows().keys().any(|id| id != MAIN_WINDOW)
+    {
         return;
     }
     let Some(engine) = app.try_state::<Engine>() else {
@@ -132,7 +134,7 @@ pub(crate) fn on_window_event(window: &Window, event: &WindowEvent) {
     match close_action(
         keep_running(engine.read_settings()),
         CAN_REOPEN_IN_BACKGROUND,
-        || engine.has_live_work(),
+        || engine.has_live_work() || crate::remote_access::active(app),
     ) {
         CloseAction::ShutDown => {}
         CloseAction::Hide => {
@@ -162,11 +164,11 @@ pub(crate) fn confirm_window_close(app: AppHandle) {
     app.exit(0);
 }
 
-/// On Windows opening the application again starts a second process, which would meet a
+/// On Windows and Linux opening the application again starts a second process, which would meet a
 /// history store the first one owns. It hands the launch to the running application, which
 /// shows its window as on activation, and ends. A test build has one store per run, so two
 /// of them are two applications and stay apart.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn hand_second_launch_to_first(
     builder: tauri::Builder<tauri::Wry>,
 ) -> tauri::Builder<tauri::Wry> {
@@ -179,13 +181,6 @@ pub(crate) fn hand_second_launch_to_first(
 }
 
 /// Dock activation or opening the application again shows the window on the current state.
-#[cfg_attr(
-    not(any(target_os = "macos", windows)),
-    allow(
-        dead_code,
-        reason = "only macOS and Windows report opening a running application again"
-    )
-)]
 pub(crate) fn reopen(app: &AppHandle) {
     // While Quit waits for cleanup, activation opens nothing.
     if app.state::<Lifetime>().closing() {

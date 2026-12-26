@@ -191,6 +191,11 @@ impl State {
         }) {
             return blocker("Close Side chat before archiving this session.");
         }
+        if session.remote_workspace_busy() {
+            return blocker(
+                "Close remote terminals and finish file transfers before archiving this session.",
+            );
+        }
         if session.summary.pending_requests != 0 {
             return blocker("This session is waiting for your answer. Answer it, then archive.");
         }

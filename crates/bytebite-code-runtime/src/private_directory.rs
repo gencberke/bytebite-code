@@ -1,9 +1,9 @@
-//! One neutral OpenCode project across checks and restarts. Publish a private
-//! directory atomically and verify the opened object even if creation succeeded.
+//! Create an owner-only Windows directory atomically and verify its DACL
+//! on every reuse. The returned handle denies renames until the caller is done.
 use std::{
     fs::{File, OpenOptions},
     os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle},
-    path::{Path, PathBuf},
+    path::Path,
     ptr::{addr_of_mut, null_mut},
 };
 use windows_sys::Win32::{
@@ -18,8 +18,8 @@ use windows_sys::Win32::{
     },
     Storage::FileSystem::{
         CreateDirectoryW, FILE_ALL_ACCESS, FILE_ATTRIBUTE_REPARSE_POINT,
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
-        FILE_SHARE_WRITE, READ_CONTROL,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY,
+        FILE_SHARE_READ, FILE_SHARE_WRITE, READ_CONTROL,
     },
     System::{
         SystemServices::{ACCESS_ALLOWED_ACE_TYPE, SECURITY_DESCRIPTOR_REVISION},
@@ -29,8 +29,8 @@ use windows_sys::Win32::{
 
 const INHERIT: u32 = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
 
-pub(super) fn kept_directory(path: PathBuf) -> Result<PathBuf, String> {
-    let failure = "Could not verify the private OpenCode usage folder.";
+pub fn private_directory(path: &Path) -> Result<File, String> {
+    let failure = "Could not verify the private application folder.";
     // The token's default owner can be a group. Use the actual user for
     // both creation and verification, even on an elevated launch.
     let mut token = null_mut();
@@ -56,14 +56,16 @@ pub(super) fn kept_directory(path: PathBuf) -> Result<PathBuf, String> {
         }
         (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid
     };
-    if !create(&path, sid) {
+    if !create(path, sid) {
         return Err(failure.into());
     }
     let folder = OpenOptions::new()
-        .access_mode(READ_CONTROL)
+        // A metadata-only handle does not participate in Windows delete
+        // sharing. Request directory read access so this handle pins the name.
+        .access_mode(READ_CONTROL | FILE_LIST_DIRECTORY)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(&path)
+        .open(path)
         .map_err(|_| failure)?;
     use std::os::windows::fs::MetadataExt;
     if !folder
@@ -73,7 +75,7 @@ pub(super) fn kept_directory(path: PathBuf) -> Result<PathBuf, String> {
     {
         return Err(failure.into());
     }
-    Ok(path)
+    Ok(folder)
 }
 
 fn create(path: &Path, sid: PSID) -> bool {
@@ -152,11 +154,13 @@ fn private(folder: &File, sid: PSID) -> bool {
 fn only_reuses_the_private_folder_and_never_a_junction() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("usage");
-    assert_eq!(kept_directory(path.clone()).unwrap(), path);
-    assert_eq!(kept_directory(path.clone()).unwrap(), path);
+    let pin = private_directory(&path).unwrap();
+    assert!(private_directory(&path).is_ok());
+    assert!(std::fs::rename(&path, root.path().join("moved")).is_err());
+    drop(pin);
     let other = root.path().join("ordinary");
     std::fs::create_dir(&other).unwrap();
-    assert!(kept_directory(other).is_err());
+    assert!(private_directory(&other).is_err());
     let link = root.path().join("link");
     assert!(
         std::process::Command::new("cmd.exe")
@@ -168,5 +172,5 @@ fn only_reuses_the_private_folder_and_never_a_junction() {
             .status
             .success()
     );
-    assert!(kept_directory(link).is_err());
+    assert!(private_directory(&link).is_err());
 }

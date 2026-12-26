@@ -46,18 +46,28 @@ surface together. See [D-91](decisions.md#d-91-keep-explanatory-visuals-local-to
   and the original result when an enhancement fails. Check the assembled app
   through completion and reopening, including failure and interruption paths.
 
+## Remote access
+
+Local use is account-free. [Remote access](remote-access.md) is opt-in and
+requires an account and a separate grant on each host. Choosing a computer in
+New Session changes the workspace behind the same controls. On a phone the
+browser starts at the Session list and shows one active view with overlay panels.
+The selected host owns execution, storage, provider access, files and interactive
+shells. Only grant shell access to a device trusted with your OS user account.
+The gateway can be self-hosted. It has no provider or project access of its own.
+
 ## Desktop updates
 
-People install one local [release](workflows/release.md#signed-app-updates) and
+On macOS and Windows, people install one local [release](workflows/release.md#signed-app-updates) and
 choose Stable or Beta in Settings → General → App updates. App updates are signed
-and installed only on request. Provider CLI updates stay independent.
+and installed only on request. Provider CLI updates stay independent. The [local Linux packages](platforms.md#local-linux-packages) use manual updates.
 
 ## Non-goals
 
 Decided by the owner:
 
-- Running or controlling the app across machines: remote access, tunnels, pairing, a hosted web client, a mobile client.
-- Opening a user-operated terminal inside ByteBite Code.
+- General desktop sharing, automatic repository replication or waking a sleeping host.
+- A standalone local terminal outside a paired workspace.
 - Automatically sending usage information or error reports outside the machine.
 - Editing a sent message to rerun the session from that point.
 - Exporting a session to a file.

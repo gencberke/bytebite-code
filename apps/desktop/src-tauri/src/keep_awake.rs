@@ -312,7 +312,53 @@ impl SleepAssertions for PlatformAssertions {
 #[cfg(not(any(target_os = "macos", windows)))]
 pub(crate) struct PlatformAssertions;
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(target_os = "linux")]
+impl SleepAssertions for PlatformAssertions {
+    type Held = std::os::fd::OwnedFd;
+
+    fn acquire(&mut self, name: &str) -> Result<Self::Held, String> {
+        use gtk::{
+            gio::{self, prelude::*},
+            glib::{ToVariant, variant::Handle},
+        };
+        use std::os::fd::FromRawFd;
+
+        // Only inhibit logind's automatic idle action. A sleep inhibitor would
+        // interfere with deliberate suspend requests, including closing a lid.
+        let failure = |_| "Could not inhibit idle sleep through systemd-logind.".to_owned();
+        let bus =
+            gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE).map_err(failure)?;
+        let (reply, fds) = bus
+            .call_with_unix_fd_list_sync(
+                Some("org.freedesktop.login1"),
+                "/org/freedesktop/login1",
+                "org.freedesktop.login1.Manager",
+                "Inhibit",
+                Some(&("idle", "ByteBite Code", name, "block").to_variant()),
+                None,
+                gio::DBusCallFlags::NONE,
+                2000,
+                None::<&gio::UnixFDList>,
+                gio::Cancellable::NONE,
+            )
+            .map_err(failure)?;
+        let Some((Handle(index),)) = reply.get::<(Handle,)>() else {
+            return Err("No idle inhibitor returned by systemd-logind.".into());
+        };
+        if !(0..fds.length()).contains(&index) {
+            return Err("Invalid idle inhibitor returned by systemd-logind.".into());
+        }
+        let fd = fds.get(index).map_err(failure)?;
+        // SAFETY: g_unix_fd_list_get returns a fresh, owned descriptor.
+        Ok(unsafe { Self::Held::from_raw_fd(fd) })
+    }
+
+    fn release(&mut self, held: Self::Held) {
+        drop(held);
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 impl SleepAssertions for PlatformAssertions {
     type Held = ();
 

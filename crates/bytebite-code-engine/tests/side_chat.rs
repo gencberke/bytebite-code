@@ -194,6 +194,7 @@ async fn side_work_is_independent_and_disposable() {
     assert_eq!(engine.dispatch(open.clone()).turn_id, sent.turn_id);
     let side = sent.session_id.unwrap();
     let request = rx.recv().await.unwrap();
+    assert_only_parent_is_remote(&engine, &parent, &side).await;
     assert_eq!(main.model_selection, request.model_selection);
     assert_eq!(main.work_modes, request.work_modes);
     assert_eq!(main.workspace, request.workspace);
@@ -371,4 +372,48 @@ async fn restart_keeps_unconfirmed_context_and_expires_without_losing_usage() {
     assert!(rx.try_recv().is_err());
     assert!(engine.read_session_control(&parent).is_ok());
     engine.shutdown().await;
+}
+
+async fn assert_only_parent_is_remote(engine: &Engine, parent: &str, side: &str) {
+    use bytebite_code_contracts::{RemoteAgentCall as Call, RemoteAgentReply as Reply};
+    let remote = |call| engine.remote_call("account/host/phone", "account", call);
+    let Reply::Overview { sessions, .. } = remote(Call::Overview {
+        archived: false,
+        offset: 0,
+    })
+    .await
+    .unwrap() else {
+        panic!()
+    };
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].id, parent);
+    let Reply::SessionRows { sessions, .. } = remote(Call::SessionRows {
+        session_ids: vec![side.into(), parent.into()],
+    })
+    .await
+    .unwrap() else {
+        panic!()
+    };
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].id, parent);
+    let Reply::Browse { sessions, .. } = remote(Call::Browse {
+        query: String::new(),
+        archived: false,
+        project_id: None,
+        offset: 0,
+    })
+    .await
+    .unwrap() else {
+        panic!()
+    };
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].id, parent);
+    assert!(
+        remote(Call::SessionView {
+            session_id: side.into()
+        })
+        .await
+        .is_err()
+    );
+    assert!(engine.remote_workspace(side).is_err());
 }

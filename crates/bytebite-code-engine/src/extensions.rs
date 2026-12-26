@@ -121,10 +121,9 @@ impl Engine {
             }
             if let Err(err) =
                 market.compare_plugins(&context, &mut result, &mut remaining, &mut budget, deadline)
+                && !matches!(err, Error::Missing)
             {
-                if !matches!(err, Error::Missing) {
-                    result.partial = true
-                }
+                result.partial = true
             }
         }
         Ok(result)
@@ -357,17 +356,16 @@ impl Source {
                     Err(err) => return Err(err),
                 };
                 let rows = read(text.as_deref().unwrap_or_default()).ok_or(Error::Io)?;
-                if let Some(writer) = edit.filter(|_| self.project.is_none()) {
-                    if let Some(rules) = writer
+                if let Some(writer) = edit.filter(|_| self.project.is_none())
+                    && let Some(rules) = writer
                         .skill_rules
                         .and_then(|read| read(text.as_deref().unwrap_or_default()))
-                    {
-                        if rules.len() > MAX_ROWS {
-                            return Err(Error::Limit);
-                        }
-                        for (path, enabled) in rules {
-                            skill_rules.insert(skill_id(&path), enabled);
-                        }
+                {
+                    if rules.len() > MAX_ROWS {
+                        return Err(Error::Limit);
+                    }
+                    for (path, enabled) in rules {
+                        skill_rules.insert(skill_id(&path), enabled);
                     }
                 }
                 let revision = self.revision(&root, text.as_deref())?;

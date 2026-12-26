@@ -6,6 +6,6 @@ export function keepAwakeView(status: KeepAwakeStatus): KeepAwakeView {
   return {
     mode: status.mode,
     active: status.state === 'held',
-    failure: status.state === 'failed' ? (status.reason ?? 'macOS refused the sleep assertion.') : undefined
+    failure: status.state === 'failed' ? (status.reason ?? 'The system could not prevent sleep.') : undefined
   }
 }

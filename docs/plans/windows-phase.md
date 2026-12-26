@@ -3,7 +3,7 @@
 Status: active. The owner started the phase on 2026-12-14
 ([D-86](../decisions.md#d-86-windows-is-a-separate-phase-on-the-same-codebase))
 as unattended work on a Windows 11 machine, with leave to install the compiler
-and what the build needs. Work is on the branch `windows-phase-w0`, cut from
+and what the build needs. The original branch was `windows-phase-w0`, cut from
 `main` `4d74d7f9` and pushed to the remote on the owner's word on 2026-12-15;
 [progress](#progress) says what it holds.
 Written 2026-12-13 from `main` `9d7bbbbb`. Everything under "proposed" is
@@ -21,8 +21,8 @@ Each slice becomes a package issue, and a risky slice gets its own plan.
 A person installs ByteBite Code on Windows from one installer and does the same
 daily work as on macOS: start a Session, watch a Turn, answer Requests, stop,
 quit and find the history after a restart. Each capability works on Windows or
-says it is unavailable there. From then on the same codebase serves both
-platforms, and a change made on one does not silently break the other.
+says it is unavailable there. The same codebase now serves macOS, Windows
+and Linux.
 
 Done when:
 
@@ -37,16 +37,16 @@ Done when:
 **Scope:** Windows 11 on x64, the four providers (each works or is reported
 unavailable), packaging, the checks and rules that keep macOS and Windows
 together.
-**Not in scope:** Linux (kept possible, not built), Windows on ARM, the
+**Not in scope:** Linux (covered by the [Linux port](../platforms.md#building-on-linux)), Windows on ARM, the
 Microsoft Store, an in-app updater (separate [distribution work](../workflows/release.md#signed-app-updates)),
 providers hosted in WSL, any change to macOS behavior.
 
 **Completion owner:** unassigned until the phase starts. **Dependencies:** none
 on M3. [Stabilization](../roadmap.md#stabilization-before-m3) keeps its order
-and its claim on `main`; see [Working on two machines](#working-on-two-machines).
+and its claim on `main`; see [Working across machines](#working-across-machines).
 **Path owners:** none until the phase starts; each slice then names its seam
 files. **Checks:** each slice selects by impact under [testing](../testing.md):
-`pnpm check --quick` on both platforms for shared code, the Windows engine
+`pnpm check --quick` on the development machine for shared code, the Windows engine
 suites for seams 1 to 11, native cases for visible or lifecycle changes. This
 draft grants no test budget, live run or push.
 
@@ -109,8 +109,10 @@ on Windows are not verified.
 ## Maintaining several platforms
 
 [Platform maintenance](../workflows/platform-maintenance.md) governs current
-work. The proposals below record the initial design and remain subject to
-that policy. Crate and executable names in the original baseline and progress
+work on macOS, Windows and Linux. The tables below record the original
+Windows proposal. For current Linux behavior and evidence see
+[Linux capabilities](../platforms.md#linux-capabilities).
+Crate and executable names in the original baseline and progress
 records predate the rename from `sphyrna-*` to `bytebite-code-*` (D-84).
 
 ### One codebase, one version
@@ -120,16 +122,12 @@ build output of a commit; it is never a branch, a fork or a second source
 tree. [Long-lived side branches](../working-agreement.md#git) stay ruled out:
 `main` moves too fast for a platform branch to survive.
 
-### Support levels
+### Current support levels
 
-| Level         | Meaning                                                                                                                                       | Proposed                          |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| Daily         | The owner works on it. Full checks, including native acceptance. A defect blocks a release.                                                   | macOS                             |
-| Supported     | Compiles and passes the deterministic checks on every integration. Has an acceptance list that runs per release candidate. Its package ships. | Windows, at the end of this phase |
-| Kept possible | Not built and not checked. Shared code must not make it harder.                                                                               | Linux                             |
-
-The owner moves a platform between levels. Evidence never transfers between
-platforms, as it never transfers between builds.
+[Platform maintenance](../workflows/platform-maintenance.md#during-development)
+lists the three targets. macOS is the daily platform. Windows 11 x64 and
+Linux x86_64 are experimental. Check [Platforms](../platforms.md) for
+verified behavior on each build.
 
 ### Platform seams
 
@@ -140,7 +138,7 @@ platform-neutral.
 
 Each seam has one interface that states behavior and guarantees in terms no
 platform owns ("every descendant is owned", not "coalition" or "Job Object"),
-one file per platform (`macos.rs`, `windows.rs`, later `linux.rs`; `unix.rs`
+one file per platform (`macos.rs`, `windows.rs`, `linux.rs`; `unix.rs`
 where two share code) and a typed "unavailable" result where a platform has no
 implementation. Platform crates are target-specific dependencies; `libc`
 moves under `cfg(unix)`.
@@ -179,33 +177,27 @@ Error strings such as "currently supported on macOS" are replaced by it.
 
 ### The platform table
 
-One table of capability by platform: works, limited (how), unavailable (why)
-or unverified. It becomes `docs/platforms.md` when slice W0 starts and is the
-only home of that fact. Release notes quote its changes.
+[Platforms](../platforms.md) records working, limited, unavailable and
+unverified capabilities. Record the build and operating system for each
+result.
 
 ### Checks that keep it true
 
-| When                                    | Check                                                                                                                                                                                 | Cost                                                      |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| Before a commit, on any machine         | Seam confinement: an extension of `pnpm check:rust-boundaries` that rejects platform conditionals outside the seam list. A lint that rejects POSIX tools in tests outside seam tests. | Seconds                                                   |
-| Before a commit, on the Mac             | Compile and lint the engine crates for the Windows target. Feasibility is probe P5.                                                                                                   | Minutes, if feasible                                      |
-| On integration                          | A Windows job in GitHub Actions: compile, clippy, engine suites with scripted peers, UI tests. Latest push only. Both platforms on a tag.                                             | Runner minutes; the repository is private, see decision 8 |
-| Per release candidate, on each platform | The deterministic native cases and the acceptance list against the installed build.                                                                                                   | A person or an agent at that machine                      |
+Run `pnpm check --quick` for staged changes. Use `pnpm check:platform-seams`
+for OS-specific Rust changes. Check each affected package against its
+[release baseline](../workflows/platform-maintenance.md#catch-up-before-a-release).
 
-A red Windows job does not stop macOS work. It blocks a release tag and
-further changes to the seam that broke. The session that broke it fixes it
-when still active; otherwise it is filed.
+### Done across three desktop platforms
 
-### Done, with two platforms
-
-- A platform-neutral change is done as today, plus a green Windows job.
-- A change inside a seam, or a new seam, implements every Daily and Supported
-  platform, or the platform table says unavailable or limited with a reason
-  and an issue.
-- Visible work is compared in each platform's webview before a release:
-  WebKit on macOS, WebView2 on Windows.
-- New behavior tests are platform-neutral: scripted peers sleep and spawn
-  children in Rust. Tests of one platform's mechanism sit with its seam.
+- Review shared behavior on macOS, Windows and Linux. Run focused checks
+  locally and [record unverified paths](../workflows/platform-maintenance.md#record-only-outstanding-work)
+  for each affected target.
+- Keep each platform implementation behind the same interface. Document
+  limited or unavailable behavior in [Platforms](../platforms.md).
+- Verify visible changes in the target webview before shipping that package.
+  macOS uses WebKit, Windows uses WebView2 and Linux uses WebKitGTK.
+- Keep shared tests portable. Test native process and window behavior on
+  the operating system that owns it.
 
 ### What each later change pays
 
@@ -219,32 +211,22 @@ when still active; otherwise it is filed.
 
 ### Releases
 
-`pnpm package` builds and verifies the package contract on the platform it
-runs on. A release is one tag, each platform's verified package, a
-`SHA256SUMS` file and the platform table's changes, attached to one GitHub
-Release on the owner's word. Signing identities stay on the owner's machines;
-the runners check and do not publish. While Windows is Supported and not
-Daily, a version may ship for macOS alone, with Windows marked "not released
-for this version".
+Build and verify the package for each target on its own OS. The
+[release workflow](../workflows/release.md) distinguishes signed releases
+from development builds and Linux packages.
 
-### Working on two machines
+### Working across machines
 
-Windows behavior can be verified only on Windows and macOS behavior only on
-macOS. A Windows-phase change that touches shared code therefore reaches
-`main` in one of two ways: through a short-lived branch that the runners build
-on both platforms, or after a macOS session ran `pnpm check --quick` on it.
-Either needs the owner's standing word to push phase branches, since pushing
-is otherwise only when asked. A change confined to `windows.rs` files, Windows
-script branches and Windows configuration cannot change the macOS build and
-lands directly.
+Use the [shared workflow](../workflows/platform-maintenance.md) from any of
+the three systems. A successful cross-build checks compilation. Record
+runtime results on each tested OS and package separately.
 
-### Linux later
+### Linux port
 
-Kept cheap by three habits: seams are named by concept, shared Unix code stays
-`cfg(unix)` rather than macOS-only, and seam interfaces promise behavior, not
-a mechanism. The store lock and the checkpoint crate already carry Linux
-branches. Linux would need seam 1 (control groups or a subreaper), the host
-seams, a WebKitGTK visual pass and packaging. None of it is built or checked.
+Linux manages provider process trees and shutdown through
+a [subreaper](../../crates/bytebite-code-runtime/src/linux/supervisor.rs).
+Shared Unix paths stay under `cfg(unix)`. The [Linux guide](../platforms.md#building-on-linux)
+covers GTK, WebKitGTK, package formats, test commands and remaining gaps.
 
 ### Alternatives rejected
 

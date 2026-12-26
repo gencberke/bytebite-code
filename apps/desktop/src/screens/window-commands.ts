@@ -12,6 +12,7 @@ import { chooseSidebar } from './sidebar-preferences'
 /** The actions whose state the window's frame owns. */
 export type FrameActions = {
   sessionActions: (row: SessionSummary) => SessionMenuActions
+  onOpenSession?: () => void
   openSettings?: (page?: SettingsPageId) => void
   toggleSidebar: () => void
   showShortcuts: () => void
@@ -33,23 +34,36 @@ export function windowCommands(
   const row = sessions.find((session) => session.id === selected)
   const waiting = nextWaitingSession(controller, selected)
   const working = control?.sessionId === selected && control?.latestTurn?.status === 'working'
+  const canOperate = source.canOperate?.() ?? true
+  const start = (project?: (typeof projects)[number]) => {
+    frame.onOpenSession?.()
+    void controller.openDraft(project)
+  }
   const actions: AppCommandActions = {
     dashboard: source.dashboard ? controller.openDashboard : undefined,
-    newSession: () => void controller.openDraft(),
-    projects: orderedProjects(projects).map((project) => ({
-      id: project.id,
-      name: project.name,
-      newSession: () => void controller.openDraft(project)
-    })),
-    addProject: () => void controller.addProject(),
-    waiting: waiting && { title: waiting.title, open: () => void controller.select(waiting.id) },
+    newSession: canOperate ? () => start() : undefined,
+    projects: !canOperate
+      ? []
+      : orderedProjects(projects).map((project) => ({
+          id: project.id,
+          name: project.name,
+          newSession: () => start(project)
+        })),
+    addProject: source.draftScope === undefined ? () => void controller.addProject() : undefined,
+    waiting: waiting && {
+      title: waiting.title,
+      open: () => {
+        frame.onOpenSession?.()
+        void controller.select(waiting.id)
+      }
+    },
     session: row && {
       title: row.title,
       // A delegated child has no row of its own, so it has no row menu either (D-77).
       menu: row.delegatedBy
         ? undefined
         : { view: { pinned: row.pinned, unread: row.unread }, actions: frame.sessionActions(row) },
-      stop: working ? () => void controller.stop() : undefined,
+      stop: working && canOperate ? () => void controller.stop() : undefined,
       find: frame.find,
       toggleChanges: frame.toggleChanges,
       showFiles: frame.showFiles

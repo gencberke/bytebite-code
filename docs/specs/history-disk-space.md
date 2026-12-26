@@ -243,7 +243,7 @@ At the observed 17 MB a day, 30 days of new output occupy about 520 MB and
   column, where plain parts are TEXT. The value's type tells them apart. Keep a
   part plain if it is under 1 KiB or would shrink by less than 10%.
 - **Codec.** `flate2` with its Rust backend is already in the lockfile, behaves
-  the same on both platforms and checks an Adler-32 sum on read.
+  the same across desktop targets and checks an Adler-32 sum on read.
 - **When.** A background worker handles 16 parts per transaction with the same
   pauses as Part 1. It compresses, decompresses and compares each part before
   replacing it. New output is still saved plain, so commits do not change.
@@ -304,11 +304,13 @@ recheck and write. Reading the last two parts of a large output rose from 0.02 t
   the process stopped.
 - Free disk space is checked before a conversion, never assumed.
 
-## macOS and Windows
+## Platform differences
 
 The design uses SQLite and Rust code, confining OS volume and free-space checks
 to one small platform seam (`history_space_volume.rs`). The numbers
-here come from one Mac. Windows differs in ways that need measuring:
+here come from one Mac. Linux shares the Unix volume checks. Test it with
+the temporary folder on both the same filesystem as the store and a separate
+mount, including a size-limited tmpfs. Measure Windows separately.
 
 - `%TEMP%` can be on another drive, so the space check covers both.
 - Virus scanners and slower flushes can stretch the conversion and each step.
@@ -369,7 +371,7 @@ Tests use synthetic stores and must fail without the change.
 | Compression | An Item rewritten after compression, a deletion during a batch, and a fork of a compressed Session |
 | Compression | Upgrade from 17, a failed upgrade, and refusal by an older app without changing the file |
 | Both | A scripted Turn streams during the work. Added wait stays under 5 ms at p95 against the same run without it |
-| Both | The above on macOS arm64 and Windows x64, with conversion time for a 400 MB synthetic store on each |
+| Both | The above on macOS arm64, Windows x64 and Linux x86_64, with conversion time for a 400 MB synthetic store on each |
 
 **Independent QA** is required for each part, because both rewrite the only
 copy of a user's history. The evaluator must not have written the change. They
@@ -378,7 +380,7 @@ and compare exported text before and after. Follow the release rule for a
 [store migration](../workflows/release.md#verify-each-package). No live
 provider quota is needed.
 
-If converting 400 MB takes more than 10 seconds on either platform, stop and
+If converting 400 MB takes more than 10 seconds on any target, stop and
 bring back a launch message design before release.
 
 ## Remaining platform measurements

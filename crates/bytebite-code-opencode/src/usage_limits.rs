@@ -33,11 +33,11 @@ pub(super) fn read_directory() -> Result<PathBuf, String> {
 }
 
 #[cfg(windows)]
-mod windows;
-
-#[cfg(windows)]
 pub(super) fn read_directory() -> Result<PathBuf, String> {
-    windows::kept_directory(std::env::temp_dir().join("bytebite-code-opencode-usage"))
+    let path = std::env::temp_dir().join("bytebite-code-opencode-usage");
+    bytebite_code_runtime::private_directory(&path)
+        .map_err(|_| "Could not verify the private OpenCode usage folder.")?;
+    Ok(path)
 }
 
 #[cfg(unix)]

@@ -10,11 +10,15 @@ pub(crate) async fn open(folder: PathBuf) -> Result<(), String> {
         .map_err(|_| "Opening the folder timed out.")?
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 async fn show(folder: PathBuf) -> Result<(), String> {
     use std::process::Stdio;
-    let opened = tokio::process::Command::new("/usr/bin/open")
-        .args(["-a", "Finder", "--"])
+    #[cfg(target_os = "macos")]
+    let (program, args) = ("/usr/bin/open", &["-a", "Finder", "--"][..]);
+    #[cfg(target_os = "linux")]
+    let (program, args) = ("/usr/bin/gio", &["open"][..]);
+    let opened = tokio::process::Command::new(program)
+        .args(args)
         .arg(folder)
         .current_dir("/")
         .stdin(Stdio::null())
@@ -39,7 +43,7 @@ async fn show(folder: PathBuf) -> Result<(), String> {
     .await?
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 async fn show(_: PathBuf) -> Result<(), String> {
     Err("Opening folders is unavailable on this platform.".into())
 }

@@ -21,9 +21,13 @@ test('a failed lock refresh leaves the same Beta available on retry', (t) => {
   const script = fileURLToPath(new URL('../../scripts/release-version.mjs', import.meta.url))
   const release = () => spawnSync(process.execPath, [script, 'beta', '--offline'], { cwd, encoding: 'utf8' })
   mkdirSync(join(cwd, 'apps/desktop/src-tauri'), { recursive: true })
+  mkdirSync(join(cwd, 'apps/remote/transport'), { recursive: true })
   const files = {
     'Cargo.toml': '[workspace]\nmembers = ["app"]\n[workspace.package]\nversion = "0.2.22"\n',
     'Cargo.lock': 'version = 4\n',
+    'apps/remote/package.json': '{\n  "version": "0.2.22"\n}\n',
+    'apps/remote/transport/Cargo.lock':
+      'version = 4\n\n[[package]]\nname = "bytebite-code-remote-wire"\nversion = "0.2.22"\n',
     'apps/desktop/package.json': '{\n  "version": "0.2.22"\n}\n',
     'apps/desktop/src-tauri/tauri.conf.json': '{\n  "version": "0.2.22"\n}\n'
   }

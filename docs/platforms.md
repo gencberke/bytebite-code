@@ -5,11 +5,17 @@ fact. A capability is **works**, **limited** (how), **unavailable** (why) or
 **unverified**. Evidence never transfers between platforms or between builds:
 a cell describes the build named under it.
 
+We maintain three desktop targets in one codebase. Review changes against
+the [platform maintenance workflow](workflows/platform-maintenance.md).
+For build and runtime evidence, see the [macOS and Windows table](#capability-by-platform)
+and the [Linux table](#linux-capabilities).
+
 The [Windows port](plans/windows-phase.md) is integrated. Stable 0.3.0
 (`34dfafc4`) shipped for macOS arm64 and experimental Windows x64.
 Published assets and updater signatures do not establish an installed
-upgrade on either platform. Linux is not built or checked. For a new candidate
-use [per-target package and installation checks](workflows/release.md#verify-each-package).
+upgrade on either platform. [Linux x86_64](#building-on-linux) has experimental
+local packages for Debian, Ubuntu and Arch. For a new candidate use
+[per-target package and installation checks](workflows/release.md#verify-each-package).
 
 ## macOS performance baseline, 2026-12-25
 
@@ -141,7 +147,7 @@ Prerequisites, once per machine:
 The checkout must have LF line endings, which `.gitattributes` sets for a new
 clone. A checkout made before that file existed keeps CRLF files until it is
 checked out again. The [development commands](README.md#development-commands)
-are the same on both platforms. For acceptance runs on a second Windows
+are shared across all three desktop platforms. For runs on a second Windows
 monitor, set `BYTEBITE_CODE_ACCEPTANCE_ORIGIN` to its desired top-left
 coordinates as `x,y` in logical pixels before `pnpm test:native`.
 Production builds ignore the variable. `node scripts/build-windows-icon.mjs` regenerates
@@ -152,3 +158,144 @@ type-checks the macOS variant of a crate without a C build dependency
 (contracts, queue, provider, runtime, checkpoint, ACP, agent endpoint). It
 cannot check the engine, the adapters' tests or the desktop host, which build
 SQLite, and it runs nothing: macOS behavior is verified only on macOS.
+
+## Building on Linux
+
+The experimental x86_64 targets are Debian 13, Ubuntu 24.04 and 26.04,
+and current Arch Linux. Use a graphical user session with D-Bus, GTK 3,
+WebKitGTK 4.1, OpenSSL 3, curl, Git, glibc 2.39 or newer, and a kernel with
+pidfds and procfs. Launch the app as your desktop user. Only building
+from source needs the development tools below.
+
+Use rustup with the [pinned toolchain](../rust-toolchain.toml) and the
+`x86_64-unknown-linux-gnu` host, Node.js 26.9.0 and pnpm 12.18.0.
+Install the build dependencies for your distribution.
+
+**Debian and Ubuntu**
+
+```sh
+sudo apt-get install build-essential git pkg-config curl file libssl-dev libdbus-1-dev \
+  libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+```
+
+**Arch Linux** on a fully updated system
+
+```sh
+sudo pacman -S --needed base-devel git curl file openssl dbus gtk3 webkit2gtk-4.1 \
+  librsvg patchelf xdg-utils tar zstd
+```
+
+From the repository root, run `pnpm install --frozen-lockfile` and then
+`pnpm dev`. Development uses the `dev.bytebite.code.dev` XDG data directory.
+Both package formats use `dev.bytebite.code`.
+
+### Local Linux packages
+
+Build as a regular user. Both commands package the production app and its
+sibling process launcher. They check the binaries, menu, licenses and
+production page and record the source revision and checksums in
+`artifacts/package/<run>/package.json`.
+
+| Target | Build | Output directory | Install or upgrade |
+| --- | --- | --- | --- |
+| Debian and Ubuntu | `pnpm package` | `target/release/bundle/deb` | `sudo apt install "./<filename>.deb"` |
+| Arch Linux | `pnpm package --format arch` | `target/release/bundle/arch` | `sudo pacman -U "./<filename>.pkg.tar.zst"` |
+
+In the output directory, run `sha256sum -c SHA256SUMS`. Quit the existing
+app and use the exact filename in the install command. Updates are manual.
+Build on the oldest target you intend to support and check the package on
+each distribution. A newer build host can introduce newer library requirements.
+
+Arch uses `makepkg` and `vercmp` from pacman. To reuse a verified Debian
+build from the unchanged checkout, set `record` to the Debian run’s
+`package.json` path and run
+`pnpm package --format arch --from-deb "$record" --prepare-only`.
+Copy the generated `PKGBUILD` and `bytebite-code.tar` from the Arch output
+directory to a clean Arch build directory. Run
+`makepkg --nodeps --cleanbuild --nosign` there as a regular user. Return
+the package to the original Arch output directory and run
+`node scripts/arch-package.mjs --verify` from the repository root with
+GNU tar, zstd and `vercmp` on PATH. This checks all six payload files and
+the package metadata. Packaging does not publish a release.
+
+### Linux capabilities
+
+These results cover Linux x86_64. The [verification record](#linux-verification)
+identifies the tested builds and which checks used isolated user spaces.
+
+| Capability | Status | Evidence or limit |
+| --- | --- | --- |
+| Start, reopen and hand off to the running app | Works | X11 activation and private history reopen passed. Native Wayland launch and close passed under Sway. |
+| History ownership and recovery | Works | H4 rejected a second writer and recovered the store after a forced exit on Debian. |
+| Provider lifecycle | Works | Scripted Codex streamed output, requested approval and stopped. Quit cleaned up a detached descendant. |
+| Window and layout | Limited | Size and panel widths restore. The compositor controls placement. Closing the last window quits the app. |
+| Workspace changes | Works | The Debian test exercised Git changes and the X11 clipboard. |
+| Remote access | Limited | A paired phone sent a follow-up and started a separate Session on a running Linux host with Codex. See [device coverage](plans/remote-access.md#evidence-so-far). |
+| Local packages | Limited | Debian and Ubuntu use a `.deb`. Arch uses a `.pkg.tar.zst`. Updates are manual. Installed upgrades remain unverified. |
+| Desktop integration | Unverified | Check notification delivery, idle inhibition, assistive technology and hardware rendering on a physical desktop. |
+
+### Linux desktop behavior
+
+- The native frame owns move, resize and minimize. Closing the last window
+  quits and asks before interrupting work. Use minimize to keep work going.
+  The desktop has no macOS-style background window, translucency or app badge.
+- A second launch uses the desktop session bus to show the first window.
+  Remote access on either the host or the desktop client also needs an
+  unlocked Secret Service keyring such as GNOME Keyring. Local Sessions
+  work without a keyring.
+- Provider discovery reads the login shell’s PATH. A remote terminal runs
+  the host’s login shell from `$SHELL`, falling back to `/bin/sh`. WebKitGTK
+  media playback depends on the installed GStreamer codecs.
+- Linux runs one subreaper per owned process tree, with startup gated by
+  the durable record. Losing the host closes its control channel. The supervisor stops
+  descendants and recovery checks process identity before taking action.
+  A simultaneous loss of the supervisor can leave detached descendants.
+- The app uses GTK for plain text, GIO for system file handling, the desktop
+  notification service for alerts and logind for idle inhibition. Delivery
+  and inhibition depend on desktop policy. Linked HTML opens as a file link
+  until isolation for embedded HTML is verified on WebKitGTK.
+- For X11 native checks use `wmctrl`, `x11-utils`, `xdotool` and `xclip`,
+  a window manager and an isolated desktop bus. Run `pnpm native:build`, then
+  a focused scripted case such as `pnpm test:native --built --case C1-stream`.
+  The X11 automation is separate from ordinary use.
+
+### Linux verification
+
+On 2026-12-26 the x86_64 Linux acceptance build based on `d9469ef1`
+with the port changes passed scripted Codex streaming, approval, Stop,
+shutdown with a detached grandchild, window quit, close confirmation,
+layout restoration, workspace changes and history ownership (H4) on
+Debian 13, WebKitGTK 2.52.6, Xvfb and Xfwm. Window placement belongs to
+the compositor. The layout check verified restored dimensions and pane
+sizes. The workspace check exercised the X11 clipboard and Git. H4
+included a refused second writer and recovery after a killed host.
+
+The integrated desktop and launcher from the local packages were byte-for-byte
+identical across formats. The package managers resolved the dependencies in
+Ubuntu 24.04.5, Ubuntu 26.04.1 and Arch Linux (2026.12.01 bootstrap) simulations.
+On those three user spaces and Debian 13 the application opened natively in
+headless Sway with Xwayland disabled, rendered the welcome screen and closed.
+On Xvfb it handed off a second launch, closed and reopened the private store.
+The acceptance build also passed C1-stream and C4 in all three isolated user
+spaces. These checks shared the host kernel and used virtual displays.
+The isolated Arch accessibility bus was unavailable.
+
+The isolated runs used scripted providers. A separate [phone test](plans/remote-access.md#evidence-so-far)
+used the packaged Linux desktop at `03d98075` with an existing Codex login.
+Fresh provider sign-in and installed upgrades still need separate checks.
+
+### Checking a Linux change
+
+1. For a shared change, run the [focused checks](testing.md#select-checks-by-change-impact)
+   and exercise the affected flow. For process ownership, include
+   `cargo test -p bytebite-code-runtime --test linux_owned_processes`.
+2. For native behavior, record the distro, display server, compositor and
+   WebKitGTK version. Check the affected window behavior under X11 and
+   Wayland separately. Exercise Stop and Quit with scripted work.
+3. For packaging, verify the [local package](#local-linux-packages) on each
+   affected distribution. Check a clean install and an upgrade with a
+   disposable profile. Reopen a saved Session and verify launcher discovery.
+4. For Remote, use the [isolated two-desktop test](../packaging/remote/README.md#verify-the-integrated-application).
+   Record the desktop and web revisions separately. The gateway can run
+   after logout, but the Linux workspace needs an awake computer, a graphical
+   session and the running app.

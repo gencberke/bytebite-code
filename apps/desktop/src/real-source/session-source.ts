@@ -1,3 +1,4 @@
+import { isLinuxPlatform } from '@/lib/desktop-platform'
 import {
   UnconfirmedCommand,
   type AttachedDraftDispatch,
@@ -186,7 +187,7 @@ export function createRealSessionSource(): RealSessionSource {
     previewDeletion: (sessionId) => invoke('preview_session_deletion', { sessionId })
   }
   const shared: Omit<RealSessionSource, 'connect'> = {
-    appUpdates: appUpdates(),
+    appUpdates: isLinuxPlatform ? undefined : appUpdates(),
     appearance: settingsStore.appearance,
     customScenes,
     attachments,

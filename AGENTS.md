@@ -57,9 +57,10 @@ before recommending a solution.
   implementation. Rerun only for changed inputs, a failure or a concrete risk.
 - Never spend live provider quota to look for a runaway loop.
 
-**Platforms.** Consider macOS, Windows and future Linux support on every OS.
-Keep shared code portable. Daily macOS work can proceed while recorded
-Windows gaps wait for the next Windows release.
+**Platforms.** Maintain macOS, Windows and Linux together. Trace shared
+changes across all three. Verify locally and record target-specific gaps
+for the next [platform check](docs/workflows/platform-maintenance.md).
+Daily work can proceed while checks on other systems are pending.
 
 **Checks.** Stage your files and run `pnpm check --quick` before committing.
 Prove each changed behavior once with the [smallest relevant checks](docs/testing.md#change-to-check-selection).

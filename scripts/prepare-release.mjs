@@ -5,7 +5,14 @@ import { runTool } from './toolchain.mjs'
 import { nextReleaseVersion, parseReleaseTags } from './release-version.mjs'
 
 const repo = 'gencberke/bytebite-code'
-const files = ['Cargo.toml', 'Cargo.lock', 'apps/desktop/package.json', 'apps/desktop/src-tauri/tauri.conf.json']
+const files = [
+  'Cargo.toml',
+  'Cargo.lock',
+  'apps/desktop/package.json',
+  'apps/desktop/src-tauri/tauri.conf.json',
+  'apps/remote/package.json',
+  'apps/remote/transport/Cargo.lock'
+]
 const output = (command, ...args) => execFileSync(command, args, { encoding: 'utf8' }).trim()
 const git = (...args) => output('git', ...args)
 const pnpm = (...args) => {

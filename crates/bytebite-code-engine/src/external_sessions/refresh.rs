@@ -46,7 +46,7 @@ impl Engine {
         drop(state);
         let project = target.summary.project_id.clone().ok_or(STALE)?;
         let instance = target.summary.provider_instance.clone();
-        self.scan_external(&project, &instance, None, None, Some(&mut target))?;
+        self.scan_external(&project, &instance, None, None, Some(&mut target), None)?;
         Ok(target.added)
     }
 }

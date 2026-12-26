@@ -207,6 +207,45 @@ fn edit_plugins(
     )
 }
 
+pub(super) fn plugins(bytes: &[u8]) -> Result<Vec<bytebite_code_contracts::MarketPlugin>, String> {
+    use bytebite_code_contracts::{MarketPlugin, PluginAction::*};
+    use bytebite_code_provider::marketplace::{INVALID, fingerprint, part, version};
+    let data: Value = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+    let mut items = Vec::new();
+    for item in data.as_array().ok_or(INVALID)? {
+        let Some(name) = item["name"].as_str().filter(|s| part(s)) else {
+            continue;
+        };
+        let Some(enabled) = item["enabled"].as_bool() else {
+            continue;
+        };
+        items.push(MarketPlugin {
+            selector: name.into(),
+            version: version(&item["version"]),
+            installed: true,
+            origin: "Antigravity".into(),
+            revision: fingerprint(item),
+            actions: vec![if enabled { Disable } else { Enable }],
+        })
+    }
+    for (name, source) in [
+        ("firebase", "antigravity-plugins-official"),
+        ("stripe", "antigravity-plugins-partners"),
+    ] {
+        if !items.iter().any(|item| item.selector == name) {
+            items.push(MarketPlugin {
+                selector: format!("{name}@{source}"),
+                installed: false,
+                origin: source.into(),
+                actions: vec![Install],
+                revision: source.into(),
+                version: None,
+            })
+        }
+    }
+    Ok(items)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -360,43 +399,4 @@ mod tests {
             );
         }
     }
-}
-
-pub(super) fn plugins(bytes: &[u8]) -> Result<Vec<bytebite_code_contracts::MarketPlugin>, String> {
-    use bytebite_code_contracts::{MarketPlugin, PluginAction::*};
-    use bytebite_code_provider::marketplace::{INVALID, fingerprint, part, version};
-    let data: Value = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
-    let mut items = Vec::new();
-    for item in data.as_array().ok_or(INVALID)? {
-        let Some(name) = item["name"].as_str().filter(|s| part(s)) else {
-            continue;
-        };
-        let Some(enabled) = item["enabled"].as_bool() else {
-            continue;
-        };
-        items.push(MarketPlugin {
-            selector: name.into(),
-            version: version(&item["version"]),
-            installed: true,
-            origin: "Antigravity".into(),
-            revision: fingerprint(item),
-            actions: vec![if enabled { Disable } else { Enable }],
-        })
-    }
-    for (name, source) in [
-        ("firebase", "antigravity-plugins-official"),
-        ("stripe", "antigravity-plugins-partners"),
-    ] {
-        if !items.iter().any(|item| item.selector == name) {
-            items.push(MarketPlugin {
-                selector: format!("{name}@{source}"),
-                installed: false,
-                origin: source.into(),
-                actions: vec![Install],
-                revision: source.into(),
-                version: None,
-            })
-        }
-    }
-    Ok(items)
 }

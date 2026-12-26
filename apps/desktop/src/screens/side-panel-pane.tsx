@@ -312,7 +312,7 @@ export function SidePanelPane({
           {(summary) => (
             <PanelOpenPage
               sideChat={
-                controller.source.createPane && controller.source.sidePanels && canComment
+                controller.sideChats.available && canComment
                   ? { summary: chatStatus, onOpen: () => controller.sideChats.open(selected) }
                   : undefined
               }

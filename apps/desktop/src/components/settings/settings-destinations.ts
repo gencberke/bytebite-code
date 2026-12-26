@@ -6,6 +6,7 @@ import {
   ColorThemeIcon,
   EyeIcon,
   GridIcon,
+  GlobeIcon,
   ImageSquareIcon,
   PluginIcon,
   SettingsSliderIcon
@@ -23,7 +24,8 @@ export const settingsGroups = [
       { id: 'general', label: 'General', icon: SettingsSliderIcon },
       { id: 'appearance', label: 'Appearance', icon: ColorThemeIcon },
       { id: 'scene', label: 'Scene', icon: ImageSquareIcon },
-      { id: 'notifications', label: 'Notifications', icon: BellIcon }
+      { id: 'notifications', label: 'Notifications', icon: BellIcon },
+      { id: 'remote', label: 'Remote access', icon: GlobeIcon }
     ]
   },
   {

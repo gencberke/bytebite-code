@@ -1,0 +1,26 @@
+[Unit]
+Description=ByteBite account directory and encrypted relay
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.local/share/bytebite-gateway/gateway.env
+ExecStart=%h/.local/share/bytebite-gateway/current/run-gateway directory
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=yes
+LockPersonality=yes
+LimitCORE=0
+LimitNOFILE=4096
+MemoryHigh=320M
+MemoryMax=512M
+MemorySwapMax=0
+CPUQuota=150%
+TasksMax=128
+RuntimeDirectory=bytebite-gateway
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+TimeoutStopSec=10s
+
+[Install]
+WantedBy=default.target

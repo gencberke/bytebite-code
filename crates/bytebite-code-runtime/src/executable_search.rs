@@ -135,7 +135,7 @@ impl ExecutableSearch {
 /// Every folder is searched as given. The Windows rule below, skipping a
 /// folder that is not a full path, would be right here too; it is not
 /// applied because this behavior cannot be verified on macOS yet.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn searchable(_folder: &Path) -> bool {
     true
 }
@@ -143,7 +143,7 @@ fn searchable(_folder: &Path) -> bool {
 /// Only a full path is searched: an empty PATH entry (a trailing `;` is
 /// common) or a relative one would search the app's working folder ahead of
 /// the real install folders.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn searchable(folder: &Path) -> bool {
     folder.is_absolute()
 }
@@ -169,7 +169,14 @@ fn home_folder(
         .map(PathBuf::from)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn system_folders() -> Vec<PathBuf> {
+    ["/usr/local/bin", "/usr/bin", "/bin", "/snap/bin"]
+        .map(PathBuf::from)
+        .into()
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn system_folders() -> Vec<PathBuf> {
     vec!["/opt/homebrew/bin".into(), "/usr/local/bin".into()]
 }

@@ -176,15 +176,15 @@ owns the delivered pre-M2 scope and
 [GEN-285](https://linear.app/gencberke/issue/GEN-285) its follow-up. M1 installed acceptance closed on 2026-11-29
 ([GEN-29](https://linear.app/gencberke/issue/GEN-29)).
 
-## Windows phase
+## Desktop platforms
 
-A separate phase beside M1 to M3
-([D-86](decisions.md#d-86-windows-is-a-separate-phase-on-the-same-codebase)):
-ByteBite Code on Windows from the same codebase, with rules that keep macOS
-and Windows working as development continues. It does not change the order
-above. The experimental [Windows phase](plans/windows-phase.md) is active.
-Follow [platform maintenance](workflows/platform-maintenance.md) for shared
-changes and separate release checks. Linux remains a future target.
+The [Windows phase](plans/windows-phase.md) established the shared platform
+boundaries used by the [Linux port](platforms.md#building-on-linux).
+Maintain macOS, Windows and Linux together without changing the milestone
+order ([D-86](decisions.md#d-86-windows-is-a-separate-phase-on-the-same-codebase)).
+Use [platform maintenance](workflows/platform-maintenance.md) for shared
+changes and [release checks](workflows/release.md#verify-each-package)
+for each package.
 
 ## M2 delivery order
 

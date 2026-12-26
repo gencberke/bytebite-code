@@ -12,6 +12,9 @@ const CATALOG: &str = "https://api.github.com/repos/gencberke/bytebite-code/rele
 const DOWNLOADS: &str = "https://github.com/gencberke/bytebite-code/releases/download";
 const NETWORK: &str = "Could not check GitHub Releases. Try again later.";
 const BUSY: &str = "Finish active work, sign-ins and provider updates before restarting.";
+#[cfg(target_os = "linux")]
+const UNSUPPORTED: &str = "Use your package manager to update ByteBite Code on Linux.";
+#[cfg(not(target_os = "linux"))]
 const UNSUPPORTED: &str = "Install a release build to receive app updates.";
 
 #[derive(Deserialize)]
@@ -133,7 +136,7 @@ pub async fn install_app_update(
         .try_lock()
         .map_err(|_| "An app update is already running.")?;
     let engine = app.state::<Engine>();
-    if engine.has_live_work() || engine.installer_running() {
+    if engine.has_live_work() || engine.installer_running() || crate::remote_access::active(&app) {
         return Err(BUSY);
     }
     if check_app_update(app.clone(), beta)
@@ -173,7 +176,10 @@ pub async fn install_app_update(
         .map_err(|_| "Download or signature verification failed. Check again.")?;
     // An ordinary Quit during the download must never turn into an install.
     let mut pending = updates.pending.lock().map_err(|_| BUSY)?;
-    if app.state::<crate::window_close::Lifetime>().closing() || !engine.reserve_idle_shutdown() {
+    if app.state::<crate::window_close::Lifetime>().closing()
+        || crate::remote_access::active(&app)
+        || !engine.reserve_idle_shutdown()
+    {
         return Err(BUSY);
     }
     *pending = Some((update, bytes));

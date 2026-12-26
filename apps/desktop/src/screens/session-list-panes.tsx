@@ -1,5 +1,7 @@
-import { useCallback, useMemo, useSyncExternalStore } from 'react'
+import { ClipboardWriter } from '@/components/session-timeline/copy-button'
+import { type ReactNode, useCallback, useContext, useMemo, useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
+import { MobileSessionTitle } from '@/components/app-shell/mobile-session-title'
 import { SessionTabStrip } from '@/components/session-tabs/session-tab-strip'
 import { settingsTabTitle } from '@/components/session-tabs/session-tab-wording'
 import { settingsTab } from '@/components/session-tabs/session-tabs'
@@ -8,7 +10,7 @@ import type { SessionMenuActions } from '@/components/session-list/session-menu'
 import type { SessionSummary } from '@/generated/contracts'
 import { ArchiveTray } from '@/components/session-list/archive-tray'
 import { useArchivedSessions } from './use-archived-sessions'
-import type { SessionArchiveSource } from '@/app-source/session-archive-source'
+import type { ArchivedSessionsSource } from '@/app-source/session-archive-source'
 import { sessionIdActions } from './session-commands'
 import { SessionSidebar } from './session-sidebar'
 import { subscribeToNothing } from './session-background-tasks'
@@ -22,6 +24,9 @@ export function SidebarPane({
   ...props
 }: {
   controller: SessionController
+  mobile?: boolean
+  mobileAccount?: ReactNode
+  onOpenSession?: () => void
   dashboard?: boolean
   extensions?: boolean
   onExtensions?: () => void
@@ -41,6 +46,7 @@ export function SidebarPane({
   } = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
   // Delegated children stay in the store for selection and notifications, off the list (D-77).
   const sessions = useMemo(() => listedSessions(all), [all])
+  const archive = controller.source.sessionArchive ?? controller.source.archivedSessions
   const source = controller.source.backgroundTasks
   const backgroundTaskSessions = useSyncExternalStore(source?.subscribe ?? subscribeToNothing, () =>
     source?.backgroundTaskSessions()
@@ -66,18 +72,24 @@ export function SidebarPane({
   )
   return (
     <SessionSidebar
-      readPreview={readPreview}
+      remote={controller.source.draftScope !== undefined}
+      mobile={props.mobile}
+      mobileAccount={props.mobileAccount}
+      readPreview={props.mobile ? undefined : readPreview}
       dashboard={props.dashboard}
       extensions={props.extensions}
       onExtensions={props.onExtensions}
-      onDashboard={controller.source.dashboard ? controller.openDashboard : undefined}
+      onDashboard={!props.mobile && controller.source.dashboard ? controller.openDashboard : undefined}
       archive={
-        controller.source.sessionArchive && (
+        archive && (
           <SidebarArchive
             controller={controller}
-            source={controller.source.sessionArchive}
+            source={archive}
             selected={props.selected}
-            onOpen={controller.openArchived}
+            onOpen={(id) => {
+              props.onOpenSession?.()
+              void controller.openArchived(id)
+            }}
           />
         )
       }
@@ -98,9 +110,10 @@ export function SidebarPane({
       renaming={props.renaming}
       onRenameDone={props.onRenameDone}
       onSelect={props.onSelect}
+      canOperate={controller.source.canOperate?.()}
       onNew={props.onNew}
       onSearch={props.onSearch}
-      onAddProject={props.onAddProject}
+      onAddProject={controller.source.draftScope === undefined ? props.onAddProject : undefined}
       sessionActions={props.sessionActions}
       onCommand={controller.action}
       commandId={controller.commandId}
@@ -115,22 +128,24 @@ function SidebarArchive({
   onOpen
 }: {
   controller: SessionController
-  source: SessionArchiveSource
+  source: ArchivedSessionsSource
   selected?: string
   onOpen: (id: string) => void
 }) {
+  const writeText = useContext(ClipboardWriter)
   const { view, watch } = useArchivedSessions(source)
+  const writable = controller.source.sessionArchive
   const justArchived = useSyncExternalStore(controller.archiveUndo.subscribe, controller.archiveUndo.read)
   return (
     <ArchiveTray
-      idActions={(row) => sessionIdActions(controller, row.id, row.threadId)}
+      idActions={(row) => sessionIdActions(controller, writeText, row.id, row.threadId)}
       watch={watch}
       view={view}
       selected={selected}
       justArchived={justArchived?.title}
-      onUndo={() => void controller.undoArchive()}
+      onUndo={writable ? () => void controller.undoArchive() : undefined}
       onOpen={onOpen}
-      onRestore={(id) => void source.restore(id)}
+      onRestore={writable ? (id) => void writable.restore(id) : undefined}
       onRetry={source.retryArchived}
       onShowMore={source.loadMoreArchived}
     />
@@ -144,11 +159,13 @@ export type SettingsTab = { current: boolean; onSelect: () => void; onClose: () 
 export function TabsPane({
   controller,
   tabs,
+  mobile,
   settings,
   sessionActions
 }: {
   controller: SessionController
   tabs: ReturnType<SessionWorkspace['tabs']>
+  mobile?: boolean
   settings?: SettingsTab
   sessionActions: (row: SessionSummary) => SessionMenuActions
 }) {
@@ -162,13 +179,14 @@ export function TabsPane({
     return summary?.archive ? summary : undefined
   })
   const { tabs: views, rows } = sessionTabs(tabs.ids, sessions, archived, { backgroundTaskSessions, readAtMs })
+  if (mobile) return <MobileSessionTitle tab={views.find((tab) => tab.id === tabs.current)} />
   return (
     <SessionTabStrip
       tabs={settings ? [...views, { id: settingsTab, title: settingsTabTitle, settings: true }] : views}
       currentId={settings?.current ? settingsTab : tabs.current}
       onSelect={(id) => (id === settingsTab ? settings?.onSelect() : tabs.select(id))}
       onClose={(id) => (id === settingsTab ? settings?.onClose() : tabs.close(id))}
-      onNewTab={tabs.openDraftTab}
+      onNewTab={controller.source.canOperate?.() === false ? undefined : tabs.openDraftTab}
       menu={(sessionId) => {
         const row = rows.get(sessionId)
         return row ? { view: { pinned: row.pinned, unread: row.unread }, actions: sessionActions(row) } : undefined

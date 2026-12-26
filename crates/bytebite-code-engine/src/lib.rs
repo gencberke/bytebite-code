@@ -62,6 +62,7 @@ mod provider_runtime;
 mod provider_sign_in;
 mod question;
 mod queue;
+mod remote_agent;
 mod reported_model_options;
 mod resource_usage;
 mod restart_continuation;
@@ -385,6 +386,14 @@ impl State {
     /// refused, never indexed, so inconsistent state cannot panic under the lock.
     fn apply(&mut self, update: &EntityUpdate) -> Result<(), String> {
         self.search.changed(update, &self.sessions, self.sequence);
+        if let EntityUpdate::ItemChanged { session_id, .. }
+        | EntityUpdate::ContentAppended { session_id, .. }
+        | EntityUpdate::RequestChanged { session_id, .. }
+        | EntityUpdate::TurnChanged { session_id, .. } = update
+            && let Some(session) = self.sessions.get_mut(session_id)
+        {
+            session.content_sequence = self.sequence;
+        }
         match update {
             EntityUpdate::ProviderProfilesChanged {
                 profiles: active,
@@ -691,7 +700,8 @@ impl AdmissionFences {
 }
 /// Work performed outside the state lock and revalidated at admission.
 #[derive(Default)]
-struct CommandReads {
+struct CommandReads<'a> {
+    remote: Option<&'a remote_agent::SendFence<'a>>,
     folders: folder_reads::FolderReads,
     images: attachments::ImageCopies,
 }
@@ -2190,7 +2200,10 @@ impl Engine {
             managed_workspace,
             restart_ticket,
             None,
-            images,
+            CommandReads {
+                images,
+                ..Default::default()
+            },
         )
     }
     /// [`Self::dispatch_prepared`] for the pass after a provider check, given
@@ -2202,10 +2215,10 @@ impl Engine {
         mut managed_workspace: Option<ManagedWorkspace>,
         restart_ticket: Option<String>,
         carried: Option<folder_reads::ResolvedLaunch>,
-        images: attachments::ImageCopies,
+        mut inputs: CommandReads<'_>,
     ) -> CommandReceipt {
         let mut verified: Option<(_, PathBuf)> = None;
-        let mut reads = folder_reads::FolderReads::default();
+        let reads = &mut inputs.folders;
         for attempt in 0..=FOLDER_READ_ATTEMPTS {
             let Ok(state) = self.0.lock_state() else {
                 return Self::refused(command.id().into(), ENGINE_FAILED);
@@ -2249,17 +2262,14 @@ impl Engine {
                     prepared,
                     &mut managed_workspace,
                     restart_ticket,
-                    CommandReads {
-                        folders: reads,
-                        images,
-                    },
+                    inputs,
                 );
             }
             drop(state);
             if attempt == FOLDER_READ_ATTEMPTS {
                 break;
             }
-            reads = folder_reads::FolderReads::read(
+            *reads = folder_reads::FolderReads::read(
                 request,
                 &managed_workspace,
                 self.0.worktree_root.as_deref(),
@@ -2322,7 +2332,7 @@ impl Engine {
         prepared: Option<PreparedVersion>,
         managed_workspace: &mut Option<ManagedWorkspace>,
         restart_ticket: Option<String>,
-        inputs: CommandReads,
+        inputs: CommandReads<'_>,
     ) -> CommandReceipt {
         let reads = &inputs.folders;
         let images = &inputs.images;
@@ -2388,6 +2398,13 @@ impl Engine {
             // A competing delivery must not save a refusal over this command's receipt.
             receipt.error = Some("Continuation is already being prepared.".into());
             return receipt;
+        }
+        // Repeat the remote admission fence after every unlocked folder or
+        // provider read. Only a still-current, connected send can commit.
+        if let Some(fence) = inputs.remote
+            && !fence.current(&state)
+        {
+            return Self::refused(command.id().into(), "Remote send is stale");
         }
         let needs_latest = match operation.as_ref() {
             Command::SendMessage { session_id, .. }
@@ -3726,7 +3743,11 @@ impl Engine {
                     managed_workspace.take(),
                     restart_ticket,
                     reads.resolved_launch(),
-                    inputs.images,
+                    CommandReads {
+                        images: inputs.images,
+                        remote: inputs.remote,
+                        ..Default::default()
+                    },
                 );
                 drop(guard);
                 return receipt;

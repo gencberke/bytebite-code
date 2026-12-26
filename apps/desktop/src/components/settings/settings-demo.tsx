@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { UsagePage } from '@/components/usage/usage-page'
 import { readyPanel, sampleLimits } from '@/components/usage/usage-samples'
 import { ApplicationSettings, GeneralSettings, SettingsSaveStatus } from './application-settings'
-import { applicationSettings, errorLog } from './application-settings-samples'
+import { applicationSettings, appSettingsPages, errorLog } from './application-settings-samples'
 import type { ApplicationSettingsView } from './application-settings-view'
 import { LocalErrorLog } from './local-error-log'
 import { NotificationSettings } from './notification-settings'
@@ -208,6 +208,7 @@ export function SettingsDemo({
   ) : (
     <SettingsPage
       pageId={page}
+      pages={appSettingsPages}
       onPageChange={setPage}
       onClose={() => setClosed(true)}
       saveStatus={saveStatus}

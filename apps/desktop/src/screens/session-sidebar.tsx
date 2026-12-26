@@ -34,6 +34,10 @@ import { worktreeView } from './session-checkouts'
 type Props = {
   readPreview?: SessionPreviewView['read']
   archive?: ReactNode
+  remote?: boolean
+  canOperate?: boolean
+  mobile?: boolean
+  mobileAccount?: ReactNode
   commandId: () => string
   projects: Project[]
   sessions: SessionSummary[]
@@ -192,6 +196,10 @@ function groupOf(sessions: SessionSummary[], id: string | undefined): string | n
 export function SessionSidebar({
   readPreview,
   archive,
+  remote,
+  canOperate = true,
+  mobile,
+  mobileAccount,
   dashboard,
   onDashboard,
   extensions,
@@ -216,13 +224,14 @@ export function SessionSidebar({
   onActivityGroupingChange,
   checkouts
 }: Props) {
-  const [collapsed, setCollapsed] = useState(foldedGroups)
+  const [collapsed, setCollapsed] = useState(() => (remote ? new Set<string | null>() : foldedGroups()))
   const projectsById = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects])
   useEffect(() => {
+    if (remote) return
     const persisted =
       projectsById.size > 0 ? new Set([...collapsed].filter((key) => key === null || projectsById.has(key))) : collapsed
     rememberFoldedGroups(persisted)
-  }, [collapsed, projectsById])
+  }, [collapsed, projectsById, remote])
   const [shelves, setShelves] = useState<ReadonlyMap<string | null, number>>(new Map())
   const [renamingProject, setRenamingProject] = useState<string>()
   const [removing, setRemoving] = useState<Project>()
@@ -330,17 +339,21 @@ export function SessionSidebar({
             onActivityGroupingChange={onActivityGroupingChange}
           />
           <SidebarSearchButton onOpen={onSearch} />
+          {mobileAccount}
         </>
       }
       nav={
         <>
-          <SidebarNavButton
-            icon={ComposeEditSquareIcon}
-            label={sidebarLabels.newSession}
-            shortcut="new-session"
-            current={!selected && !dashboard && !extensions}
-            onSelect={() => onNew()}
-          />
+          {/* On desktop the launch page also holds the environment picker. */}
+          {(!mobile || canOperate) && (
+            <SidebarNavButton
+              icon={ComposeEditSquareIcon}
+              label={sidebarLabels.newSession}
+              shortcut={mobile ? undefined : 'new-session'}
+              current={!selected && !dashboard && !extensions}
+              onSelect={() => onNew()}
+            />
+          )}
           {onDashboard && (
             <SidebarNavButton
               icon={GridIcon}
@@ -413,22 +426,26 @@ export function SessionSidebar({
                     () => setRenamingProject(undefined)
                   )
                 }}
-                onNewSession={() => onNew(project)}
-                actions={{
-                  pinned: project.pinned,
-                  onRename: () => setRenamingProject(project.id),
-                  onPin: () => {
-                    void onCommand({
-                      kind: 'pinProject',
-                      commandId: commandId(),
-                      projectId: project.id,
-                      pinned: !project.pinned
-                    })
-                  },
-                  onMoveUp: previous && (() => move(previous)),
-                  onMoveDown: next && (() => move(next)),
-                  onRemove: () => setRemoving(project)
-                }}
+                onNewSession={canOperate ? () => onNew(project) : undefined}
+                actions={
+                  remote
+                    ? undefined
+                    : {
+                        pinned: project.pinned,
+                        onRename: () => setRenamingProject(project.id),
+                        onPin: () => {
+                          void onCommand({
+                            kind: 'pinProject',
+                            commandId: commandId(),
+                            projectId: project.id,
+                            pinned: !project.pinned
+                          })
+                        },
+                        onMoveUp: previous && (() => move(previous)),
+                        onMoveDown: next && (() => move(next)),
+                        onRemove: () => setRemoving(project)
+                      }
+                }
               >
                 {expanded ? renderShelf(project.id, shelvesByProject.byProject.get(project.id) ?? [], true) : null}
               </ProjectGroup>
@@ -442,9 +459,11 @@ export function SessionSidebar({
           expanded={!collapsed.has(recentsShelf)}
           onToggle={() => toggle(recentsShelf)}
           action={
-            <IconButton size="xs" label={sidebarLabels.newProjectless} onClick={() => onNew(null)}>
-              <PlusIcon />
-            </IconButton>
+            !remote && (
+              <IconButton size="xs" label={sidebarLabels.newProjectless} onClick={() => onNew(null)}>
+                <PlusIcon />
+              </IconButton>
+            )
           }
         >
           {collapsed.has(recentsShelf) ? null : renderShelf(recentsShelf, shelvesByProject.folders)}

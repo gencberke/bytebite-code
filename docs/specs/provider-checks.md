@@ -347,7 +347,8 @@ obsolete manual offers when an installation changes or disappears.
   channel (managed settings take precedence) and `claude update`. Both use
   the profile’s `CLAUDE_CONFIG_DIR`. Profiles on different channels cannot
   share an update even when they use the same binary.
-  Antigravity uses the matching Mac architecture manifest and `agy update`.
+  Antigravity uses the manifest for the current macOS or Linux architecture
+  and `agy update`.
   OpenCode checks the CLI release and uses `opencode upgrade --method curl`
   for its native install. Each command uses the verified local executable.
 - Identifiable Bun, Yarn and Volta locations keep a manual command.

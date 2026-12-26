@@ -308,6 +308,13 @@ impl HistoryStore {
             use std::os::unix::fs::OpenOptionsExt;
             options.custom_flags(O_CLOFORK);
         }
+        #[cfg(target_os = "linux")]
+        {
+            // The store includes provider recovery capabilities. SQLite derives
+            // new WAL and shared-memory permissions from the database mode.
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        }
         let file = options.open(&path).map_err(|e| e.to_string())?;
         lock_owner(&file)?;
         let path =
@@ -1403,6 +1410,38 @@ mod tests {
         }
         assert_eq!(refused, Vec::<String>::new());
     }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn recovery_records_are_private_and_do_not_follow_a_redirected_store() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let directory = tempfile::tempdir().unwrap();
+        let owner = HistoryStore::open(directory.path()).unwrap();
+        // SQLite creates the sidecars lazily on the first write in WAL mode.
+        owner
+            .connection
+            .execute("UPDATE metadata SET sequence=sequence+1", [])
+            .unwrap();
+        for name in [
+            "history.sqlite3",
+            "history.sqlite3-wal",
+            "history.sqlite3-shm",
+        ] {
+            let mode = std::fs::metadata(directory.path().join(name))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o077, 0, "{name}");
+        }
+        drop(owner);
+        let alias = tempfile::tempdir().unwrap();
+        symlink(
+            directory.path().join("history.sqlite3"),
+            alias.path().join("history.sqlite3"),
+        )
+        .unwrap();
+        assert!(HistoryStore::open(alias.path()).is_err());
+    }
+
     #[test]
     fn one_owner_holds_a_store_until_it_closes_and_reads_it_meanwhile() {
         let directory = tempfile::tempdir().unwrap();

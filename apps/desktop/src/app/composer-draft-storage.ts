@@ -3,13 +3,6 @@ import { reviewComment, type ReviewComment } from './review-comments.ts'
 
 export type ComposerDraft = { text: string; skills?: SkillSelection[]; comments?: ReviewComment[] }
 type Drafts = Record<string, ComposerDraft>
-// Keep the original on-disk keys so upgrades preserve drafts and unconfirmed sends.
-const legacyKey = 'sphyrna.composerDrafts.v1'
-const prefix = 'sphyrna.composerDraft.v2:'
-const pendingPrefix = 'sphyrna.composerPending.v1:'
-const commentsPrefix = 'sphyrna.composerReviewComments.v1:'
-const skillsPrefix = 'sphyrna.composerSkills.v1:'
-
 const sources: SkillSelection['source'][] = ['builtIn', 'project', 'user', 'plugin', 'system', 'provider']
 
 /** A saved pill the engine can read back; anything else from storage is dropped. */
@@ -32,13 +25,30 @@ export class ComposerDraftStorage {
   private storage?: Storage
   private legacy: Record<string, string> = {}
 
+  private readonly legacyKey: string
+  private readonly prefix: string
+  private readonly skillsPrefix: string
+  private readonly commentsPrefix: string
+  private readonly pendingPrefix: string
+
+  constructor(scope?: string) {
+    // Leave all local keys in place. Remote keys have a separate root so a
+    // local restore cannot mistake a remote grant for one of its own targets.
+    const root = scope ? 'bytebite.remote.' + JSON.stringify(scope) + ':' : 'sphyrna.'
+    this.legacyKey = root + 'composerDrafts.v1'
+    this.prefix = root + 'composerDraft.v2:'
+    this.pendingPrefix = root + 'composerPending.v1:'
+    this.commentsPrefix = root + 'composerReviewComments.v1:'
+    this.skillsPrefix = root + 'composerSkills.v1:'
+  }
+
   read(): Drafts {
     const drafts: Drafts = {}
     try {
       this.storage = typeof window === 'undefined' ? undefined : window.localStorage
       const storage = this.storage
       if (!storage) return drafts
-      const raw = storage.getItem(legacyKey)
+      const raw = storage.getItem(this.legacyKey)
       if (raw) {
         let parsed: unknown
         try {
@@ -57,14 +67,14 @@ export class ComposerDraftStorage {
       }
       for (let index = 0; index < storage.length; index++) {
         const key = storage.key(index)
-        if (!key?.startsWith(prefix)) continue
+        if (!key?.startsWith(this.prefix)) continue
         const text = storage.getItem(key)
-        if (text) drafts[key.slice(prefix.length)] = { text }
+        if (text) drafts[key.slice(this.prefix.length)] = { text }
       }
       // A draft's Skill pills, beside its text (GEN-75).
       for (let index = 0; index < storage.length; index++) {
         const key = storage.key(index)
-        if (!key?.startsWith(skillsPrefix)) continue
+        if (!key?.startsWith(this.skillsPrefix)) continue
         let skills: unknown
         try {
           skills = JSON.parse(storage.getItem(key) ?? 'null')
@@ -74,13 +84,13 @@ export class ComposerDraftStorage {
         if (!Array.isArray(skills)) continue
         const valid = skills.filter(storedSkill)
         if (!valid.length) continue
-        const target = key.slice(skillsPrefix.length)
+        const target = key.slice(this.skillsPrefix.length)
         drafts[target] = { text: drafts[target]?.text ?? '', skills: valid }
       }
       for (let index = 0; index < storage.length; index++) {
         const key = storage.key(index)
-        if (!key?.startsWith(commentsPrefix)) continue
-        const target = key.slice(commentsPrefix.length)
+        if (!key?.startsWith(this.commentsPrefix)) continue
+        const target = key.slice(this.commentsPrefix.length)
         try {
           const scope: unknown = JSON.parse(target)
           if (!Array.isArray(scope) || scope[0] !== 'session' || typeof scope[1] !== 'string' || !scope[1]) continue
@@ -101,7 +111,7 @@ export class ComposerDraftStorage {
   write(key: string, text: string) {
     const storage = this.storage
     if (!storage) return
-    const item = prefix + key
+    const item = this.prefix + key
     try {
       if (text) {
         try {
@@ -123,8 +133,8 @@ export class ComposerDraftStorage {
 
   writeSkills(key: string, skills: SkillSelection[] | undefined) {
     try {
-      if (!skills?.length) this.storage?.removeItem(skillsPrefix + key)
-      else this.storage?.setItem(skillsPrefix + key, JSON.stringify(skills))
+      if (!skills?.length) this.storage?.removeItem(this.skillsPrefix + key)
+      else this.storage?.setItem(this.skillsPrefix + key, JSON.stringify(skills))
     } catch {
       // A quota failure keeps the in-memory pills.
     }
@@ -134,8 +144,8 @@ export class ComposerDraftStorage {
     // Headless clients have no webview draft to restore.
     if (!this.storage) return typeof window === 'undefined'
     try {
-      if (!comments?.length) this.storage.removeItem(commentsPrefix + key)
-      else this.storage.setItem(commentsPrefix + key, JSON.stringify(comments))
+      if (!comments?.length) this.storage.removeItem(this.commentsPrefix + key)
+      else this.storage.setItem(this.commentsPrefix + key, JSON.stringify(comments))
       return true
     } catch {
       return false
@@ -150,9 +160,9 @@ export class ComposerDraftStorage {
     try {
       for (let index = 0; index < storage.length; index++) {
         const key = storage.key(index)
-        if (!key?.startsWith(pendingPrefix)) continue
+        if (!key?.startsWith(this.pendingPrefix)) continue
         try {
-          pending[key.slice(pendingPrefix.length)] = JSON.parse(storage.getItem(key) ?? 'null')
+          pending[key.slice(this.pendingPrefix.length)] = JSON.parse(storage.getItem(key) ?? 'null')
         } catch {
           // An unreadable entry only loses that retry identity.
         }
@@ -167,8 +177,8 @@ export class ComposerDraftStorage {
     // Headless clients have no webview draft to restore.
     if (!this.storage) return typeof window === 'undefined'
     try {
-      if (value === undefined) this.storage.removeItem(pendingPrefix + key)
-      else this.storage.setItem(pendingPrefix + key, JSON.stringify(value))
+      if (value === undefined) this.storage.removeItem(this.pendingPrefix + key)
+      else this.storage.setItem(this.pendingPrefix + key, JSON.stringify(value))
       return true
     } catch {
       return false
@@ -179,8 +189,8 @@ export class ComposerDraftStorage {
     const remaining = { ...this.legacy }
     if (text) remaining[key] = text
     else delete remaining[key]
-    if (Object.keys(remaining).length) this.storage!.setItem(legacyKey, JSON.stringify(remaining))
-    else this.storage!.removeItem(legacyKey)
+    if (Object.keys(remaining).length) this.storage!.setItem(this.legacyKey, JSON.stringify(remaining))
+    else this.storage!.removeItem(this.legacyKey)
     this.legacy = remaining
   }
 }

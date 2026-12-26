@@ -1,0 +1,21 @@
+{
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "ByteBite Code",
+        "width": 1280,
+        "height": 850,
+        "minWidth": 800,
+        "minHeight": 600,
+        "transparent": false,
+        "decorations": false
+      }
+    ],
+    "security": {
+      "capabilities": ["main", "app-frame"],
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src 'none'; media-src workspace-audio:"
+    }
+  },
+  "bundle": { "icon": ["icons/icon.png"] }
+}

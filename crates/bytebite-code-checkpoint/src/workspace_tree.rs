@@ -17,7 +17,9 @@ pub use unix::{OpenWorkspace, OpenWorkspaceEntry, walk_directory};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{OpenWorkspace, OpenWorkspaceEntry, walk_directory};
+pub use windows::{
+    OpenWorkspace, OpenWorkspaceEntry, Replacement, ReplacementError, walk_directory,
+};
 
 #[derive(Clone, Copy, Debug)]
 pub enum WorkspaceEntryError {
@@ -44,6 +46,13 @@ pub struct EntryRevision([i128; 8]);
 /// folder, wherever it was opened from, and different for any other one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WorkspaceIdentity(Identity);
+
+#[cfg(windows)]
+impl WorkspaceIdentity {
+    pub fn same_volume(self, other: Self) -> bool {
+        self.0.numbers()[0] == other.0.numbers()[0]
+    }
+}
 
 /// Device and inode.
 #[cfg(unix)]

@@ -78,7 +78,18 @@ function rustSources() {
   // Tracked files and new ones not ignored: a file is checked before its first commit.
   const listed = spawnSync(
     'git',
-    ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', 'crates', 'apps/desktop/src-tauri'],
+    [
+      'ls-files',
+      '-z',
+      '--cached',
+      '--others',
+      '--exclude-standard',
+      '--',
+      'crates',
+      'apps/desktop/src-tauri',
+      'services/remote',
+      'apps/remote/transport/src'
+    ],
     {
       encoding: 'utf8',
       maxBuffer: 64 * 1024 * 1024

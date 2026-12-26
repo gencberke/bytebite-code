@@ -17,8 +17,9 @@ pub struct LocalOffer {
     pub name: String,
     pub cached: std::path::PathBuf,
     pub offered: std::path::PathBuf,
-    pub compare: fn(&str, &str, &str) -> Option<(String, String, bool)>,
+    pub compare: CompareOffer,
 }
+pub type CompareOffer = fn(&str, &str, &str) -> Option<(String, String, bool)>;
 pub type ReadConfig = fn(&str) -> Option<Vec<LocalExtension>>;
 pub type EditConfig =
     fn(&str, &ExtensionEdit, Option<&std::path::Path>) -> Result<String, &'static str>;

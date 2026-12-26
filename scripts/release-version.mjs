@@ -1,6 +1,6 @@
 // Prepares a Beta (X.Y.Z-beta.N) or Stable (X.Y.Z) release version across
-// Cargo.toml, apps/desktop/package.json, apps/desktop/src-tauri/tauri.conf.json
-// and Cargo.lock without committing, pushing or publishing.
+// the desktop, the Remote browser and both Cargo locks without committing,
+// pushing or publishing.
 //
 // Usage:
 //   pnpm release beta                     next beta (e.g. 0.2.22 -> 0.2.23-beta.1 -> 0.2.23-beta.2)
@@ -190,6 +190,8 @@ function collectExistingVersions(offline) {
 const FILES = {
   cargo: 'Cargo.toml',
   desktop: 'apps/desktop/package.json',
+  remote: 'apps/remote/package.json',
+  transport: 'apps/remote/transport/Cargo.lock',
   tauri: 'apps/desktop/src-tauri/tauri.conf.json'
 }
 
@@ -203,7 +205,7 @@ function main(argv) {
         '  pnpm release beta [patch|minor|major|X.Y.Z|X.Y.Z-beta.N] [--dry-run] [--offline]',
         '  pnpm release stable [patch|minor|major|X.Y.Z] [--dry-run] [--offline]',
         '',
-        'Updates Cargo.toml, apps/desktop/package.json, tauri.conf.json and Cargo.lock.',
+        'Updates the desktop and Remote browser versions and both Cargo locks.',
         'Does not commit, push or publish.'
       ].join('\n')
     )
@@ -216,6 +218,8 @@ function main(argv) {
 
   const cargoText = readFileSync(FILES.cargo, 'utf8')
   const desktopText = readFileSync(FILES.desktop, 'utf8')
+  const remoteText = readFileSync(FILES.remote, 'utf8')
+  const transportText = readFileSync(FILES.transport, 'utf8')
   const tauriText = readFileSync(FILES.tauri, 'utf8')
   const current = JSON.parse(desktopText).version
   const tauriVersion = JSON.parse(tauriText).version
@@ -227,6 +231,13 @@ function main(argv) {
   const nextVersion = nextReleaseVersion({ current, channel, target, existingVersions })
   const nextCargo = replaceCargoWorkspaceVersion(cargoText, nextVersion)
   const nextDesktop = replaceJsonVersion(desktopText, nextVersion)
+  const nextRemote = replaceJsonVersion(remoteText, nextVersion)
+  // Only this local path dependency inherits the desktop version. Leave every
+  // browser dependency pinned, including on release hosts with no WASM toolchain.
+  const wire = /^(name = "bytebite-code-remote-wire"\r?\nversion = )"([^"]+)"$/m
+  if (wire.exec(transportText)?.[2] !== current || JSON.parse(remoteText).version !== current)
+    throw new Error('Remote browser versions do not match the desktop.')
+  const nextTransport = transportText.replace(wire, '$1"' + nextVersion + '"')
   const nextTauri = replaceJsonVersion(tauriText, nextVersion)
 
   console.log(`${current} -> ${nextVersion} (${channel})`)
@@ -243,17 +254,21 @@ function main(argv) {
       stdio: ['ignore', 'ignore', 'inherit']
     })
     if (lock.status !== 0) throw new Error(`cargo tree failed (${lock.status ?? lock.error}).`)
+    writeFileSync(FILES.remote, nextRemote)
+    writeFileSync(FILES.transport, nextTransport)
     writeFileSync(FILES.desktop, nextDesktop)
     writeFileSync(FILES.tauri, nextTauri)
   } catch (error) {
     writeFileSync(FILES.cargo, cargoText)
     writeFileSync('Cargo.lock', previousLock)
+    writeFileSync(FILES.remote, remoteText)
+    writeFileSync(FILES.transport, transportText)
     writeFileSync(FILES.desktop, desktopText)
     writeFileSync(FILES.tauri, tauriText)
     throw error
   }
 
-  console.log('Updated Cargo.toml, apps/desktop/package.json, apps/desktop/src-tauri/tauri.conf.json and Cargo.lock.')
+  console.log('Updated the desktop and Remote browser versions and both Cargo locks.')
   console.log('')
   console.log('Next steps:')
   console.log('  1. Review `git diff` and run `pnpm check --quick`')

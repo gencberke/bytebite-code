@@ -1,7 +1,7 @@
 import type { SceneId } from '@/components/brand/scenes'
 import type { SceneMovement, SceneStrength } from '@/components/brand/scene-backdrop'
 import type { TimelineDetail } from '@/components/session-timeline/timeline-detail'
-import { isWindowsPlatform } from '@/lib/desktop-platform'
+import { isWindowsPlatform, supportsWindowTransparency } from '@/lib/desktop-platform'
 import { ChoiceRow, SettingsGroup, SwitchRow } from './settings-rows'
 
 export type SidebarViewSetting = 'projects' | 'activity'
@@ -87,19 +87,20 @@ export function AppearanceSettings({
           }}
           onChange={(palette) => onChange({ ...value, palette })}
         />
-        {isWindowsPlatform ? (
-          <ChoiceRow
-            {...transparency}
-            value={windowsTranslucency(value.translucency)}
-            options={{ off: 'Off', low: '20%', medium: '40%', high: '60%', max: '80%' }}
-          />
-        ) : (
-          <ChoiceRow
-            {...transparency}
-            value={value.translucency}
-            options={{ off: 'Off', min: '10%', low: '20%', mediumLow: '30%', medium: '40%', high: '60%', max: '80%' }}
-          />
-        )}
+        {supportsWindowTransparency &&
+          (isWindowsPlatform ? (
+            <ChoiceRow
+              {...transparency}
+              value={windowsTranslucency(value.translucency)}
+              options={{ off: 'Off', low: '20%', medium: '40%', high: '60%', max: '80%' }}
+            />
+          ) : (
+            <ChoiceRow
+              {...transparency}
+              value={value.translucency}
+              options={{ off: 'Off', min: '10%', low: '20%', mediumLow: '30%', medium: '40%', high: '60%', max: '80%' }}
+            />
+          ))}
         <ChoiceRow
           label="Motion"
           description="Reduced turns off animations and shows replies as they arrive."

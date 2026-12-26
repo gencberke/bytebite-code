@@ -60,7 +60,7 @@ export type ComposerFlowState = {
 const idle: ComposerTargetStatus = Object.freeze({})
 const PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES = 100 * 1024
 const commentStorageError = 'Could not save review comments. Free local storage or shorten the comment and try again.'
-const pendingStorageError = 'Message not sent. Free local storage or remove a review comment and try again.'
+const pendingStorageError = 'Message not sent. Make room for the delivery record in local storage and try again.'
 const attachmentWhileSending = 'Wait for this message to finish before adding attachments.'
 const restoredAttachmentRefusal = 'Reattach the original files or edit the draft before sending again.'
 
@@ -166,7 +166,7 @@ function validAttempt(key: string, pending: UnconfirmedSend) {
 
 type ComposerSource = Pick<
   SessionSource,
-  'attachments' | 'captureAttachedDraft' | 'commandId' | 'submit' | 'workControl'
+  'attachments' | 'captureAttachedDraft' | 'commandId' | 'submit' | 'workControl' | 'draftScope'
 >
 
 function outgoingText(draft: ComposerDraft | undefined) {
@@ -206,12 +206,16 @@ type TargetComposerSnapshot = {
 
 /** One window owns the drafts and outstanding receipts, even while their panes are closed. */
 class ComposerStore {
-  readonly storage = new ComposerDraftStorage()
+  readonly storage: ComposerDraftStorage
+  constructor(scope?: string) {
+    this.storage = new ComposerDraftStorage(scope)
+    this.state = { drafts: this.storage.read(), edits: {}, targets: {} }
+  }
   readonly listeners = new Set<() => void>()
   readonly targetListeners = new Set<{ listener: () => void; target: () => string }>()
   readonly unconfirmed = new Map<string, Map<ComposerSendMode, UnconfirmedSend>>()
   readonly restoredFiles = new WeakSet<UnconfirmedSend>()
-  state: ComposerFlowState = { drafts: this.storage.read(), edits: {}, targets: {} }
+  state: ComposerFlowState
   closed = false
 }
 
@@ -229,7 +233,7 @@ export class ComposerFlow {
   constructor(source: ComposerSource, context: () => ComposerContext, owner?: ComposerFlow) {
     this.source = source
     this.context = context
-    this.store = owner?.store ?? new ComposerStore()
+    this.store = owner?.store ?? new ComposerStore(source.draftScope)
     this.ownsStore = !owner
     if (owner) return
     this.store.state.attachments = source.attachments?.read()
@@ -376,7 +380,9 @@ export class ComposerFlow {
     const context = this.context()
     const key = attachmentTargetKey(context.target)
     if (this.closed || archivedTarget(context) || (this.state.drafts[key]?.text ?? '') === value) return
-    this.forgetAll(key)
+    // A remote edit can be undone even after a reload. retryOf checks the actual
+    // payload before using the saved ID, so different text still starts a new send.
+    if (!this.source.draftScope) this.forgetAll(key)
     this.store.storage.write(key, value)
     this.update({ drafts: { ...this.state.drafts, [key]: { ...this.state.drafts[key], text: value } } }, key)
   }
@@ -973,7 +979,7 @@ export class ComposerFlow {
           consumeIds,
           steerTurnId: mode === 'steer' ? targetTurnId : undefined
         }
-        this.rememberUnconfirmed(key, pending, !!capturedText?.comments?.length)
+        this.rememberUnconfirmed(key, pending, !!this.source.draftScope || !!capturedText?.comments?.length)
         return pending
       }
       // Capture the original destination before waiting for native preparation.
@@ -1062,8 +1068,12 @@ export class ComposerFlow {
       pending = undefined
       await this.settle(receipt, context, capturedText, dispatched)
     } catch (error) {
+      if (this.store.closed) return
       if (pending) {
-        if (error instanceof UnconfirmedCommand && this.state.drafts[key] === capturedText) {
+        if (
+          error instanceof UnconfirmedCommand &&
+          (this.source.draftScope || this.state.drafts[key] === capturedText)
+        ) {
           pending.command = error.command
           if (this.store.unconfirmed.get(key)?.get(mode) === pending) this.rememberUnconfirmed(key, pending)
         } else this.forget(key, pending)
@@ -1133,6 +1143,7 @@ export class ComposerFlow {
       const receipt = await this.source.submit(unconfirmed.command)
       await this.settle(receipt, context, capturedText, unconfirmed)
     } catch (error) {
+      if (this.store.closed) return
       if (
         error instanceof UnconfirmedCommand &&
         this.store.unconfirmed.get(key)?.get(unconfirmed.mode) === unconfirmed

@@ -11,6 +11,9 @@ use std::{
     time::Instant,
 };
 
+mod replacement;
+pub use replacement::{Replacement, ReplacementError};
+
 use WorkspaceEntryError as Error;
 type Result<T> = std::result::Result<T, Error>;
 

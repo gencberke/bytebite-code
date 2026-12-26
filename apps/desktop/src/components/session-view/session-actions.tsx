@@ -4,6 +4,7 @@ import { IconButton } from '@/components/ui/icon-button'
 
 type SessionActionsProps = {
   sideRequest?: () => void
+  tools?: ReactNode
   inspector?: ReactNode
   sidePanelOpen?: boolean
   sidePanelToggleRef?: Ref<HTMLButtonElement>
@@ -20,6 +21,7 @@ type SessionActionsProps = {
 export function SessionActions({
   inspector,
   sideRequest,
+  tools,
   sidePanelOpen,
   sidePanelToggleRef,
   onSidePanelOpenChange,
@@ -37,6 +39,7 @@ export function SessionActions({
           <ChatsIcon className="text-primary" />
         </IconButton>
       ) : null}
+      {tools}
       {inspector}
       {onSidePanelOpenChange ? (
         <IconButton

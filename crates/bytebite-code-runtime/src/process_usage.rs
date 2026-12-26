@@ -1,8 +1,6 @@
 //! Reading the CPU time and memory of the processes the app owns (resource usage,
-//! GEN-44): every process in a kernel coalition it owns, plus its own process when it
-//! does not own its coalition. One pass lists this user's processes once, asks each
-//! for its coalition, and reads time and footprint only for the owned ones, so the
-//! work grows with the user's process count, not with the number of runtimes.
+//! GEN-44). The coalition field groups members of one launchd coalition,
+//! Linux subreaper tree or Windows Job Object.
 
 use std::collections::HashSet;
 
@@ -15,7 +13,7 @@ pub struct ProcessReading {
     pub coalition: u64,
     /// User and system time since the process started, in nanoseconds.
     pub cpu_ns: u64,
-    /// Physical footprint in bytes, the figure Activity Monitor's Memory column shows.
+    /// Physical footprint on macOS, RSS on Linux, private usage on Windows, in bytes.
     pub footprint: u64,
 }
 
@@ -458,19 +456,95 @@ mod windows {
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(target_os = "linux")]
+pub use linux::{app_processes, power_state, read_owned};
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
+    use crate::linux::{
+        owner,
+        process::{Process, descendants},
+    };
+    use std::{fs, io};
+
+    pub fn app_processes() -> AppProcesses {
+        AppProcesses::Process(std::process::id())
+    }
+
+    pub fn power_state() -> PowerState {
+        if fs::read_dir("/sys/class/power_supply")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|supply| {
+                fs::read_to_string(supply.path().join("status"))
+                    .is_ok_and(|s| s.trim() == "Discharging")
+            })
+        {
+            PowerState::Battery
+        } else {
+            PowerState::Plugged
+        }
+    }
+
+    // /proc reports CPU in clock ticks and resident memory in pages.
+    // RSS counts shared mappings in each process, unlike private memory.
+    pub fn read_owned(coalitions: &HashSet<u64>, extra: Option<u32>) -> io::Result<ProcessPass> {
+        // SAFETY: both sysconf selectors are constant and take no pointers.
+        let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+        let pages = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        if ticks <= 0 || pages <= 0 {
+            return Err(io::Error::other("Linux accounting units unavailable"));
+        }
+        let mut seen = HashSet::new();
+        let mut pass = ProcessPass::default();
+        let mut append = |p: Process| {
+            if !seen.insert(p.id.pid) {
+                return;
+            }
+            if p.exited() {
+                pass.unread += 1;
+                return;
+            }
+            pass.readings.push(ProcessReading {
+                pid: p.id.pid,
+                unique_id: p.id.unique_id,
+                pid_version: p.id.pid_version,
+                coalition: p.id.coalition,
+                cpu_ns: ((p.ticks as u128) * 1_000_000_000 / ticks as u128) as u64,
+                footprint: p.pages.saturating_mul(pages as u64),
+            });
+        };
+        for id in coalitions {
+            if let Some(root) = owner(*id) {
+                for p in descendants(&root)? {
+                    append(p);
+                }
+            }
+        }
+        if let Some(pid) = extra
+            && let Ok(p) = Process::open(pid)
+        {
+            append(p);
+        }
+        Ok(pass)
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub fn read_owned(_: &HashSet<u64>, _: Option<u32>) -> std::io::Result<ProcessPass> {
     Err(std::io::Error::other(
         "Resource use can be read only on macOS",
     ))
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub fn app_processes() -> AppProcesses {
     AppProcesses::Process(std::process::id())
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub fn power_state() -> PowerState {
     PowerState::Plugged
 }

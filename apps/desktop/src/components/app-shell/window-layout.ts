@@ -36,8 +36,8 @@ function usePreference<T extends number | boolean>(field: string, initial: T, bo
   return [value, setValue] as const
 }
 
-export function useSidebarCollapsed() {
-  return usePreference<boolean>('collapsed', false)
+export function useSidebarCollapsed(remember = true) {
+  return usePreference<boolean>('collapsed', false, undefined, remember)
 }
 
 export function usePanelWidth(

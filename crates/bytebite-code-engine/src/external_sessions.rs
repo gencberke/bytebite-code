@@ -277,6 +277,14 @@ impl Budget {
     }
 }
 
+pub(super) struct RemoteReview<'a> {
+    pub session_id: &'a str,
+    pub home: &'a Path,
+    pub current: &'a dyn Fn(&super::State) -> bool,
+    // A saved import remains replayable even after another Session was deleted.
+    pub allow_create: &'a dyn Fn(&super::State) -> bool,
+}
+
 impl Engine {
     /// Called only by an explicit import review. Blocking filesystem reads
     /// run outside the engine lock. Never probes a CLI or sends a command.
@@ -285,7 +293,16 @@ impl Engine {
         project_id: &str,
         instance: &str,
     ) -> Result<ExternalSessions, String> {
-        self.scan_external(project_id, instance, None, None, None)
+        self.preview_external_if(project_id, instance, None)
+    }
+
+    pub(super) fn preview_external_if(
+        &self,
+        project_id: &str,
+        instance: &str,
+        review: Option<&RemoteReview<'_>>,
+    ) -> Result<ExternalSessions, String> {
+        self.scan_external(project_id, instance, None, None, None, review)
             .map(|(preview, _)| preview)
     }
 
@@ -296,9 +313,13 @@ impl Engine {
         revision: Option<&str>,
         import: Option<&str>,
         mut refresh: Option<&mut refresh::Refresh>,
+        review: Option<&RemoteReview<'_>>,
     ) -> Result<(ExternalSessions, Option<std::path::PathBuf>), String> {
         let (epoch, project, adapter, binding, history_revision, saved_home) = {
             let state = self.0.lock_state()?;
+            if review.is_some_and(|r| !(r.current)(&state)) {
+                return Err(STALE.into());
+            }
             let project = state.projects.get(project_id).ok_or(STALE)?;
             let adapter = state.providers.adapter(instance).ok_or(STALE)?;
             (
@@ -330,7 +351,8 @@ impl Engine {
         let home_path = adapter
             .configuration_directory(project_root)
             .ok_or(UNAVAILABLE)?;
-        if saved_home.as_ref().is_some_and(|p| *p != home_path)
+        if review.is_some_and(|r| r.home != home_path)
+            || saved_home.as_ref().is_some_and(|p| *p != home_path)
             || !directory_identity::directory_unchanged(&home_path)
         {
             return Err(UNAVAILABLE.into());
@@ -402,7 +424,8 @@ impl Engine {
             }
         }
         let mut state = self.0.lock_state()?;
-        if state.epoch != epoch
+        if review.is_some_and(|r| !(r.current)(&state))
+            || state.epoch != epoch
             || state
                 .projects
                 .get(project_id)
@@ -471,14 +494,26 @@ impl Engine {
                 return Err(STALE.into());
             };
             if session.continuation_unavailable_reason.is_none() {
-                session.next_model_selection = state
-                    .draft
-                    .as_ref()
-                    .filter(|draft| {
-                        draft.provider_instance == instance
-                            && draft.project_id.as_deref() == Some(project_id)
-                    })
-                    .and_then(|draft| draft.selection.clone());
+                if let Some(review) = review {
+                    let source = &state.sessions.get(review.session_id).ok_or(STALE)?.summary;
+                    session.next_work_modes = source.next_work_modes.clone();
+                    session.next_model_selection = Some(
+                        source
+                            .next_model_selection
+                            .as_ref()
+                            .unwrap_or(&source.latest_model_selection)
+                            .clone(),
+                    );
+                } else {
+                    session.next_model_selection = state
+                        .draft
+                        .as_ref()
+                        .filter(|draft| {
+                            draft.provider_instance == instance
+                                && draft.project_id.as_deref() == Some(project_id)
+                        })
+                        .and_then(|draft| draft.selection.clone());
+                }
             }
             if state.closing || Self::storage_failed(&state) {
                 return Err("History is unavailable".into());
@@ -493,6 +528,9 @@ impl Engine {
                 provider_profile_id: None,
                 archive_blocker: None,
             };
+            if review.is_some_and(|r| !(r.allow_create)(&state) || !(r.current)(&state)) {
+                return Err(STALE.into());
+            }
             if !self.transition(&mut state, changes, Some(&receipt), true) {
                 return Err("Could not save the imported session".into());
             }
@@ -506,12 +544,25 @@ impl Engine {
         instance: &str,
         revision: &str,
     ) -> Result<String, String> {
+        self.import_external_if(project_id, instance, revision, None)
+    }
+
+    pub(super) fn import_external_if(
+        &self,
+        project_id: &str,
+        instance: &str,
+        revision: &str,
+        review: Option<&RemoteReview<'_>>,
+    ) -> Result<String, String> {
         if revision.len() != 64 || !revision.bytes().all(|ch| ch.is_ascii_hexdigit()) {
             return Err(STALE.into());
         }
         let command_id = format!("import:{revision}");
         let saved = || -> Result<Option<String>, String> {
             let state = self.0.lock_state()?;
+            if review.is_some_and(|r| !(r.current)(&state)) {
+                return Err(STALE.into());
+            }
             let receipt = state
                 .store
                 .as_ref()
@@ -533,6 +584,7 @@ impl Engine {
             Some(revision),
             Some(&command_id),
             None,
+            review,
         );
         if let Some(id) = saved()? {
             return Ok(id);
@@ -551,7 +603,7 @@ impl Engine {
             return None;
         }
         let (scan, path) = self
-            .scan_external(project, instance, Some(&origin.revision), None, None)
+            .scan_external(project, instance, Some(&origin.revision), None, None, None)
             .ok()?;
         path.filter(|_| {
             scan.entries.iter().any(|entry| {

@@ -5,7 +5,7 @@ import { cn } from '@/lib/class-names'
 
 export type WindowControlsView = {
   maximized: boolean
-  /** The window has focus. Without it the glyphs dim, as every Windows caption does. */
+  /** The window has focus. Without it the glyphs dim. */
   active: boolean
   /**
    * The system reports the pointer over Maximize instead of the page, because Snap layouts need
@@ -25,10 +25,10 @@ type WindowControlsProps = {
 const caption = 'h-bar w-11 rounded-none focus-ring-inset motion-safe:active:scale-100'
 
 /**
- * Minimize, Maximize and Close where Windows draws no title bar of its own: at the window's top
+ * On Windows and Linux the app draws Minimize, Maximize and Close at the window's top
  * right corner, flush with its edges, as tall as the top rows. They belong to the window, not to a
  * screen, so the root draws them once, above every dialog, and the first run has them too.
- * They have no tooltips: Snap layouts open from Maximize, and the shapes are the system's.
+ * On Windows, Snap layouts open from Maximize.
  */
 export function WindowControls({ view, onMinimize, onToggleMaximize, onClose, className }: WindowControlsProps) {
   const { maximized, active, maximizeState } = view

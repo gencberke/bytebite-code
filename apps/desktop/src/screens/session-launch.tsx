@@ -1,3 +1,4 @@
+import { LaunchActions } from '@/components/remote/environment'
 import { useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { ProviderState } from '@/app-source/provider-source'
@@ -85,16 +86,18 @@ export function LaunchPane({
       sceneStrength={strength}
       waiting={{ count: waiting.length, onOpen: () => void controller.select(waiting[0]?.id) }}
       actions={
-        currentProject && sources.length && external && workspaceChecked && setup.projectId === currentProject.id ? (
-          <ImportSession
-            key={JSON.stringify([currentProject.id, currentProject.root, sources])}
-            sources={sources}
-            preview={async (instance) => importPreview(await external.preview(currentProject.id, instance))}
-            importSession={(instance, revision) => external.importSession(currentProject.id, instance, revision)}
-            project={currentProject.root ?? currentProject.name}
-            onOpen={controller.select}
-          />
-        ) : undefined
+        <LaunchActions>
+          {currentProject && sources.length && external && workspaceChecked && setup.projectId === currentProject.id ? (
+            <ImportSession
+              key={JSON.stringify([currentProject.id, currentProject.root, sources])}
+              sources={sources}
+              preview={async (instance) => importPreview(await external.preview(currentProject.id, instance))}
+              importSession={(instance, revision) => external.importSession(currentProject.id, instance, revision)}
+              project={currentProject.root ?? currentProject.name}
+              onOpen={controller.select}
+            />
+          ) : undefined}
+        </LaunchActions>
       }
       location={location}
       gitKnown={false}
@@ -194,7 +197,7 @@ export function LaunchPane({
   )
 }
 
-function importPreview(result: ExternalSessions) {
+export function importPreview(result: ExternalSessions) {
   const notices: string[] = []
   if (result.partial) notices.push('Only part of the history could be checked.')
   if (result.duplicates) notices.push(result.duplicates + ' already imported or duplicate.')

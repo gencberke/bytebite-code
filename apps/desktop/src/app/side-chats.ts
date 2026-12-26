@@ -34,6 +34,12 @@ export class SideChats {
     this.source = source
   }
 
+  // A remote pane can browse files, but its protocol only sends ordinary
+  // messages. It cannot start or discard a temporary host conversation.
+  get available() {
+    return this.source.draftScope === undefined && !!this.source.createPane && !!this.source.sidePanels
+  }
+
   subscribe = (notify: () => void) => {
     this.listeners.add(notify)
     return () => {

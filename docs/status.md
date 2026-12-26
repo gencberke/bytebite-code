@@ -13,6 +13,12 @@ and background work. Provider-native subagents and delegated child Sessions can
 both appear in a parent chat. See the [communication map](architecture.md#communication-paths)
 and [domain specs](specs/README.md) for provider differences.
 
+The local x86_64 [Linux packages](platforms.md#local-linux-packages) cover
+Debian, Ubuntu and Arch. The [Remote access pilot](remote-access.md) pairs
+a browser or another desktop to a running host. Both are opt-in. Check the
+[qualification record](plans/remote-access.md#evidence-so-far) for what has
+been exercised before treating a build as a release.
+
 Use [What’s New](../apps/desktop/releases/0.3.1.md) for the Dashboard and
 split-pane release, [platform evidence](platforms.md) for tested revisions and
 [the board](workflows/tracking.md#reading-the-board) for pending decisions.

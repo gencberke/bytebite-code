@@ -4,7 +4,8 @@
 //! transport, when it may start); this crate only creates the process, and
 //! every process it creates:
 //!
-//! - inherits exactly the three standard handles it is given, listed with
+//! - inherits no handles for a pseudoconsole, or exactly the three standard
+//!   handles it is given, listed with
 //!   `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, never another handle the app holds;
 //! - is a member of the given Job Object from its creation
 //!   (`PROC_THREAD_ATTRIBUTE_JOB_LIST`), never assigned to it afterwards, so a
@@ -37,5 +38,5 @@ mod stdio;
 pub use command_line::{COMMAND_LINE_LIMIT, CommandLineError, command_line};
 pub use environment::{Environment, variable_key};
 pub use job::{active_processes, allow_finish_on_close, create_job, terminate_job};
-pub use start::{PrimaryThread, Start, Suspended, exit_code, start_suspended, wait};
+pub use start::{PrimaryThread, PseudoConsole, Start, Suspended, exit_code, start_suspended, wait};
 pub use stdio::{null_device, pipe};

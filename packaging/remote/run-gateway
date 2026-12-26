@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# systemd --user entry point for a self-hosted Linux gateway. The public
+# directory and the HTTPS proxy have disjoint data and runtime directories.
+set -euo pipefail
+umask 077
+
+base="${BYTEBITE_GATEWAY_HOME:-$HOME/.local/share/bytebite-gateway}"
+runtime="${XDG_RUNTIME_DIR:?}/bytebite-gateway"
+sandbox=(
+  /usr/bin/bwrap --unshare-pid --unshare-uts --unshare-ipc --unshare-cgroup-try
+  --cap-drop ALL --die-with-parent --new-session --clearenv
+  --setenv LANG C --setenv HOME /tmp --setenv SSL_CERT_FILE /etc/ssl/certs/ca-certificates.crt
+  --proc /proc --dev /dev --size 16777216 --tmpfs /tmp
+  --ro-bind /etc/resolv.conf /etc/resolv.conf
+  --ro-bind /etc/hosts /etc/hosts
+  --ro-bind-try /etc/nsswitch.conf /etc/nsswitch.conf
+  --ro-bind /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+)
+
+case "${1:-}" in
+  directory)
+    origin="${BYTEBITE_ORIGIN:?Set the canonical HTTPS origin}"
+    release=$(realpath "$base/current")
+    args=(--origin "$origin" --socket /entry/entry.sock --local-relay --web-root /web --data-dir /data)
+    if [[ -n "${BYTEBITE_PUSH_CONTACT:-}" ]]; then
+      args+=(--push-contact "$BYTEBITE_PUSH_CONTACT")
+    fi
+    if [[ -n "${BYTEBITE_GOOGLE_CLIENT_ID:-}" ]]; then
+      sandbox+=(--ro-bind "$base/google-secret" /google-secret)
+      args+=(--google-client-id "$BYTEBITE_GOOGLE_CLIENT_ID" --google-secret-file /google-secret)
+    fi
+    # Return large Argon2 work buffers to the OS after each login on glibc.
+    exec "${sandbox[@]}" --unshare-user --disable-userns --hostname bytebite-directory \
+      --ro-bind /usr/lib /usr/lib --symlink usr/lib /lib \
+      --ro-bind-try /usr/lib64 /usr/lib64 --symlink usr/lib64 /lib64 \
+      --ro-bind-try /etc/ld.so.cache /etc/ld.so.cache \
+      --ro-bind-try /etc/ssl/openssl.cnf /etc/ssl/openssl.cnf \
+      --setenv TOKIO_WORKER_THREADS 2 \
+      --setenv MALLOC_MMAP_THRESHOLD_ 1048576 \
+      --ro-bind "$release/bytebite-code-directory" /directory \
+      --ro-bind "$release/web" /web \
+      --bind "$base/data" /data --bind "$runtime" /entry \
+      /directory "${args[@]}"
+    ;;
+  tunnel)
+    # Funnel needs inbound traffic. Give the userspace daemon its own loopback
+    # and UID map. Never forward host ports into that network or the reverse.
+    # UID 0 here is the calling user outside (no system daemon or host root).
+    exec "$base/bin/pasta" -f -q --config-net --no-map-gw \
+      -t none -u none -T none -U none -- \
+      "${sandbox[@]}" --hostname bytebite-gateway \
+      --ro-bind "$runtime" "$runtime" \
+      --setenv GOMAXPROCS 2 --setenv GOMEMLIMIT 224MiB \
+      --ro-bind "$base/bin/tailscaled" /tailscaled \
+      --bind "$base/tailscale" /state --bind "$XDG_RUNTIME_DIR/bytebite-tunnel" /control \
+      /tailscaled --no-logs-no-support --tun=userspace-networking \
+      --socket=/control/tailscaled.sock --statedir=/state
+    ;;
+  *) echo 'Expected directory or tunnel' >&2; exit 2 ;;
+esac

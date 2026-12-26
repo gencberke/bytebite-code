@@ -420,7 +420,7 @@ fn ttl(version: &Option<String>) -> Duration {
 
 fn clean_output(bytes: &[u8]) -> Option<String> {
     let value = String::from_utf8_lossy(bytes);
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     let value = crate::stderr_tail::terminal_text(&value);
     let value: String = value
         .trim_start_matches('�')
@@ -1163,6 +1163,30 @@ fn release_command(url: &str) -> Command {
     )
 }
 
+fn claude_managed_settings(os: &str) -> Option<&'static Path> {
+    match os {
+        "linux" => Some(Path::new("/etc/claude-code")),
+        "macos" => Some(Path::new("/Library/Application Support/ClaudeCode")),
+        _ => None,
+    }
+}
+
+fn antigravity_manifest(os: &str, arch: &str) -> Option<String> {
+    let platform = match os {
+        "linux" => "linux",
+        "macos" => "darwin",
+        _ => return None,
+    };
+    let arch = match arch {
+        "aarch64" => "arm64",
+        "x86_64" => "amd64",
+        _ => return None,
+    };
+    Some(format!(
+        "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{platform}_{arch}.json"
+    ))
+}
+
 fn claude_channel(home: &Path, managed: &Path) -> &'static str {
     let mut files = vec![
         home.join("settings.json"),
@@ -1265,10 +1289,7 @@ fn native(
             let config = home.join(configured.as_deref().unwrap_or(Path::new(".claude")));
             let config = config.canonicalize().unwrap_or(config);
 
-            let channel = claude_channel(
-                &config,
-                Path::new("/Library/Application Support/ClaudeCode"),
-            );
+            let channel = claude_channel(&config, claude_managed_settings(std::env::consts::OS)?);
             let url = format!("https://downloads.claude.ai/claude-code-releases/{channel}");
             let mut update = Command::new(real.to_owned(), ["update"]);
             let display = if configured.is_none()
@@ -1296,20 +1317,11 @@ fn native(
             install.identity.push_str(&format!(":{channel}"));
             return Some(install);
         }
-        Cli::Antigravity if same_launcher(real, &bin.join("agy")) => {
-            let arch = match std::env::consts::ARCH {
-                "aarch64" => "arm64",
-                "x86_64" => "amd64",
-                _ => return None,
-            };
-            (
-                format!(
-                    "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/darwin_{arch}.json"
-                ),
-                vec!["update"],
-                writable(&bin),
-            )
-        }
+        Cli::Antigravity if same_launcher(real, &bin.join("agy")) => (
+            antigravity_manifest(std::env::consts::OS, std::env::consts::ARCH)?,
+            vec!["update"],
+            writable(&bin),
+        ),
         Cli::OpenCode if same_launcher(real, &home.join(".opencode/bin/opencode")) => (
             "https://opencode.ai/update/api/latest/cli/npm".to_owned(),
             vec!["upgrade", "--method", "curl"],
@@ -1360,6 +1372,36 @@ fn quote(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_updates_use_only_matching_platform_releases_and_managed_settings() {
+        for (os, arch, file, managed) in [
+            ("linux", "x86_64", "linux_amd64.json", "/etc/claude-code"),
+            ("linux", "aarch64", "linux_arm64.json", "/etc/claude-code"),
+            (
+                "macos",
+                "aarch64",
+                "darwin_arm64.json",
+                "/Library/Application Support/ClaudeCode",
+            ),
+            (
+                "macos",
+                "x86_64",
+                "darwin_amd64.json",
+                "/Library/Application Support/ClaudeCode",
+            ),
+        ] {
+            assert!(
+                antigravity_manifest(os, arch)
+                    .unwrap()
+                    .ends_with(&format!("/manifests/{file}"))
+            );
+            assert_eq!(claude_managed_settings(os), Some(Path::new(managed)));
+        }
+        assert_eq!(antigravity_manifest("linux", "other"), None);
+        assert_eq!(antigravity_manifest("windows", "x86_64"), None);
+        assert_eq!(claude_managed_settings("windows"), None);
+    }
 
     #[tokio::test]
     async fn brew_answers_are_scoped_to_the_owned_package_and_release() {
@@ -1470,7 +1512,7 @@ mod tests {
 
     /// Installer and mise cases drive owned jobs with scripted package managers
     /// in a temporary prefix; no real brew, npm or mise runs.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     mod scripted {
         use super::*;
         use std::{fs, os::unix::fs::PermissionsExt, sync::Mutex as StdMutex};

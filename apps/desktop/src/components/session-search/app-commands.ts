@@ -1,3 +1,4 @@
+import { supportsWindowTransparency } from '@/lib/desktop-platform'
 import {
   sessionMenuEntries,
   type SessionMenuActions,
@@ -29,9 +30,9 @@ import type { PaletteCommand } from './palette-commands'
 /** What the window can do now. An action that is absent is not offered. */
 export type AppCommandActions = {
   dashboard?: () => void
-  newSession: () => void
+  newSession?: () => void
   projects: { id: string; name: string; newSession: () => void }[]
-  addProject: () => void
+  addProject?: () => void
   /** The next Session that waits for the user, when there is one. */
   waiting?: { title: string; open: () => void }
   /** The open Session: its row's menu, and what only the open one has. */
@@ -59,9 +60,10 @@ const providerKeywords = 'codex claude antigravity agy opencode'
 
 /** What a reader may type for a page besides its name. */
 const settingsKeywords: Partial<Record<SettingsPageId, string>> = {
-  appearance: 'theme color dark light font text size transparency motion contrast',
+  appearance: `theme color dark light font text size motion contrast${supportsWindowTransparency ? ' transparency' : ''}`,
   scene: 'appearance animation ocean orbit background drawing own',
   notifications: 'alerts sound',
+  remote: 'environment connect computer device account pair shell terminal transfer',
   dashboard: 'layout balanced overview priorities reading chat focus model effort automatic recap interval',
   general: 'sidebar editor file links updates beta changelog diagnostics logs',
   sessions: 'worktree title follow-up compaction permissions queue steer resume continue',
@@ -84,7 +86,7 @@ export function appCommands(actions: AppCommandActions): PaletteCommand[] {
       suggested: true,
       run: waiting.open
     },
-    {
+    actions.newSession && {
       id: 'new-session',
       label: 'New session',
       icon: ComposeEditSquareIcon,
@@ -108,7 +110,7 @@ export function appCommands(actions: AppCommandActions): PaletteCommand[] {
       keywords: 'start chat create project',
       run: project.newSession
     })),
-    {
+    actions.addProject && {
       id: 'add-project',
       label: 'Add project',
       icon: FolderPlusIcon,

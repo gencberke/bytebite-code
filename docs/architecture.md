@@ -134,8 +134,7 @@ Extract engine decisions one concrete command family at a time: give the
 decision only the inputs it needs and have it return proposed changes, receipt
 and effects, while admission revalidation, serialization, the writer and
 transition ordering stay where they are. Do not combine a feature with a
-concurrency rewrite, WAL/readers, an event bus or outbox framework, new OS
-ports, remote infrastructure or a later milestone's features. Structural work
+concurrency rewrite, WAL/readers, an event bus or outbox framework, or unrelated platform and infrastructure work. Structural work
 continues when the next feature needs it; unneeded restructuring does not gate M1.
 
 ### Queue decision boundary
@@ -403,11 +402,15 @@ Start with the fewest that keep the boundaries enforceable. Split further only w
 | `bytebite-code-engine`    | Session state, entity transactions, provider effects, recovery, SQLite and Session-authorized workspace reads; what agents ask through the agent endpoint and delegated tasks; checkpoint settlement is later work. | contracts, queue, provider, checkpoint, runtime (the agent endpoint's connection origin lookup and the resource readout's process reads) |
 | `bytebite-code-queue` | Input-only queue command and queued-head proposals; no engine, SQL or provider access. | contracts |
 | `bytebite-code-checkpoint` | Git capture: the standalone capture foundation, per-Turn checkpoints and their comparison, branch list, switch and create, checkout inspection, and bounded read-only current-workspace and workspace-tree reads. | contracts, owned-process (Windows) |
-| `bytebite-code-runtime` | Owned provider processes (macOS launchd/coalition jobs and Windows Job Objects), private transport, cleanup (async callers run it on a blocking thread) and probe exit status; the provider executable search, the bounded setup probe and the bounded JSONL line transport each adapter words in its own messages. | contracts, provider, owned-process (Windows) |
+| `bytebite-code-runtime` | Owned provider processes (macOS launchd/coalition jobs, Windows Job Objects and Linux subreapers), private transport, cleanup (async callers run it on a blocking thread) and probe exit status; the provider executable search, the bounded setup probe and the bounded JSONL line transport each adapter words in its own messages. | contracts, provider, owned-process (Windows) |
 | `bytebite-code-owned-process`         | On Windows, the one constructor for the processes the app starts for its own work: command line, environment block, Job Object, pipes and `NUL`, creation suspended inside the job with only the listed handles, resume, ending the job and a bounded wait. It holds no policy: what may run, when, and with which environment stays with the caller. Empty elsewhere. | nothing of ours                                                                                                                          |
 | `bytebite-code-agent-endpoint` | The agent endpoint (GEN-300): the loopback MCP listener, its request checks, the protocol and the definitions of its twelve tools, with GEN-301's, GEN-69's and GEN-306's `update_progress`. It hands each credential and call to a handler the host connects to the engine, and knows nothing about Sessions. | contracts |
 | `bytebite-code-acp` | Agent Client Protocol client: JSON-RPC over an owned agent process, sessions, settings, session updates, permission requests and form elicitations, and what the ACP adapters share above the wire (prompt blocks, streamed replies, tool call items, Request bookkeeping). It names no agent. | contracts, provider, runtime |
 | adapter crates | `bytebite-code-codex`, `bytebite-code-claude`, `bytebite-code-antigravity` and `bytebite-code-opencode`: provider protocol and policy translation. The Antigravity and OpenCode adapters also use `bytebite-code-acp` (GEN-302). | contracts, provider, runtime |
+| `bytebite-code-remote-wire` | Shared ALPN, stream limits, compression and bounded response decoding for native and WebAssembly clients. | none |
+| `bytebite-code-remote-io` | Host-owned PTY leases and workspace-relative file transfers with cancellation, bounded memory and verified publication. | contracts, checkpoint, runtime on Unix, owned-process on Windows |
+| `bytebite-code-remote` | Separate host and outbound identities, local approval, device membership and lease checks, event cursors and authenticated calls into one selected engine. | contracts, engine, remote-wire, remote-io |
+| `services/remote` | Standalone account directory, web assets, per-account Iroh relay and opt-in push dispatcher. No engine, adapter or Tauri dependency. | contracts |
 | `apps/desktop/src-tauri` | The binary: wires adapters into the engine and exposes it to the web view.                | everything above         |
 
 Production dependencies preserve these boundaries: the engine never depends on an adapter crate or Tauri, adapters never depend on the engine, and the engine and the agent endpoint never depend on each other. A driver's headless integration tests may link the engine as a dev dependency; it is absent from the production dependency graph. Adapter protocol details are in each adapter crate's README. The production host registers the built-in Codex, Claude, Antigravity and OpenCode adapters and supplies the
@@ -475,8 +478,8 @@ and technical path boundaries in its active plan when applicable (D-36).
 
 Each is a proposal the owner can reverse.
 
-- **Desktop bridge.** The UI uses no network protocol to contact the engine. Commands go over Tauri's command bridge and events over its event channel. We keep the snapshot-plus-sequence subscription, because it is what lets the UI recover from a reload without a special case.
-- **No clients, environments or wire versions.** One UI, one machine, always the same build as the engine.
+- **Desktop bridge.** The local UI reaches its engine through Tauri commands and events. Incoming access and outbound control have different identities. An outbound selection never starts a host.
+- **Remote environments.** The desktop client and the web entry in `apps/remote` mount the same Session screen with a scoped data source. A versioned Iroh connection serves a single pinned grant. The directory authenticates membership. The host checks each operation against local consent, verifies Session state and delegates to the engine or a leased resource. A missed change cursor triggers a snapshot refresh. See [Remote access](remote-access.md) for boundaries and recovery.
 - **Session hierarchy.** A Session holds Turns and Items. Native children and delegated tasks share presentation but have distinct lifecycles.
 - **Entity updates and content fragments.** Metadata/completion updates carry one entity; text and command-output updates carry only appended fragments. No live event carries a whole Session.
 

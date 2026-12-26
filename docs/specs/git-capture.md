@@ -70,8 +70,8 @@ changes inside Git metadata. Git may read object-store alternates or follow
 symlinks within existing object storage while loading or comparing trees;
 repository metadata must be trusted. Before connecting it, the journey must
 define coordination and how to report uncertainty; one active provider Turn
-per workspace does not prevent other writers. Turn checkpoints work on macOS and Windows;
-checkpoints published into the repository require a Unix host. The library
+per workspace does not prevent other writers. Turn checkpoints are available on macOS, Windows and Linux.
+Publishing checkpoints into the repository requires a Unix host. The library
 requires a Git executable that supports `rev-parse --show-ref-format` and the
 `files` reference backend. Reftable and older Git versions without that query
 are refused. Capture also refuses repositories configured with non-default
