@@ -64,13 +64,14 @@ const thumb = 'size-3 can-hover:opacity-0 can-hover:group-hover/audio:opacity-10
 export function ChatAudio({ path, children }: { path: string; children: ReactNode }) {
   const src = useContext(ChatAudioContext)?.(path)
   return (
-    <AudioPlayer key={src} src={src} name={fileNameOf(path)}>
+    <AudioPlayer key={src} src={src} path={path}>
       {children}
     </AudioPlayer>
   )
 }
 
-function AudioPlayer({ src, name, children }: { src?: string; name: string; children: ReactNode }) {
+function AudioPlayer({ src, path, children }: { src?: string; path: string; children: ReactNode }) {
+  const name = fileNameOf(path)
   const audio = useRef<HTMLAudioElement>(null)
   const [active, setActive] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -111,89 +112,94 @@ function AudioPlayer({ src, name, children }: { src?: string; name: string; chil
       role="group"
       aria-label={name}
       data-slot="chat-audio"
-      className="group/audio relative surface-inset my-3 flex h-control-lg w-80 max-w-full items-center gap-2 rounded-full px-1 text-xs text-chat-foreground first:mt-0 last:mb-0"
+      className="relative my-3 w-80 max-w-full text-xs first:mt-0 last:mb-0"
     >
-      <audio
-        ref={audio}
-        src={src}
-        preload="none"
-        onPlay={() => setActive(true)}
-        onPause={() => setActive(false)}
-        onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
-        onDurationChange={({ currentTarget: { duration } }) =>
-          setLength(Number.isFinite(duration) && duration > 0 ? duration : undefined)
-        }
-        onError={() => {
-          setActive(false)
-          setFailed(true)
-        }}
-      />
-      <IconButton
-        size="sm"
-        className="rounded-full"
-        label={`${active ? 'Pause' : 'Play'} ${name}`}
-        tooltip={active ? 'Pause' : 'Play'}
-        onClick={toggle}
-      >
-        {active ? <PauseSmIcon /> : <PlaySmIcon />}
-      </IconButton>
-      {/* The card shows no name. Find and screen readers still reach the author's words. */}
+      {/* Find and screen readers reach the author's words, so the file name is only drawn. */}
+      <div aria-hidden title={path} className="mb-1 truncate text-chat-foreground-faint">
+        {name}
+      </div>
       <span className="sr-only">
         <OpenFileContext.Provider value={undefined}>{children}</OpenFileContext.Provider>
       </span>
-      <span role={failed ? 'status' : undefined} className="shrink-0 tabular-nums">
-        {failed
-          ? 'Could not play this file'
-          : length === undefined
-            ? clock(position)
-            : `${clock(position)} / ${clock(length)}`}
-      </span>
-      <Slider
-        className="min-w-0 flex-1"
-        // Dimmed until the length is known, so it starts from a stronger track.
-        trackClassName={length === undefined ? 'bg-accent-pressed' : 'bg-accent'}
-        disabled={length === undefined}
-        max={length ?? 1}
-        step={length === undefined ? 1 : Math.min(1, length / 100)}
-        value={[position]}
-        thumbProps={{
-          className: length === undefined ? 'opacity-0' : thumb,
-          'aria-label': `Position in ${name}`,
-          'aria-valuetext': clock(position)
-        }}
-        onValueChange={([next]) => setHeld(next)}
-        onValueCommit={([next]) => {
-          setHeld(undefined)
-          if (next === undefined) return
-          setTime(next)
-          audio.current!.currentTime = next
-        }}
-      />
-      {/* The slider opens away from the speaker, so the button stays under the pointer. */}
-      <div className="group/volume flex shrink-0 items-center">
-        <div className="w-20 overflow-hidden transition-reveal can-hover:w-0 can-hover:opacity-0 can-hover:group-hover/volume:w-20 can-hover:group-hover/volume:opacity-100 can-hover:group-has-[:focus-visible]/volume:w-20 can-hover:group-has-[:focus-visible]/volume:opacity-100">
-          <Slider
-            className="mx-2 h-control-sm w-16"
-            trackClassName="bg-accent"
-            max={1}
-            step={0.05}
-            value={[level]}
-            thumbProps={{
-              className: 'size-3',
-              'aria-label': 'Volume',
-              'aria-valuetext': `${Math.round(level * 100)}%`
-            }}
-            onValueChange={([next]) => next !== undefined && changeVolume(next)}
-          />
-        </div>
+      <div className="group/audio surface-inset flex h-control-lg items-center gap-2 rounded-full px-1 text-chat-foreground">
+        <audio
+          ref={audio}
+          src={src}
+          preload="none"
+          onPlay={() => setActive(true)}
+          onPause={() => setActive(false)}
+          onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
+          onDurationChange={({ currentTarget: { duration } }) =>
+            setLength(Number.isFinite(duration) && duration > 0 ? duration : undefined)
+          }
+          onError={() => {
+            setActive(false)
+            setFailed(true)
+          }}
+        />
         <IconButton
           size="sm"
           className="rounded-full"
-          label={level ? 'Mute' : 'Unmute'}
-          onClick={() => changeVolume(level ? 0 : audible)}
+          label={`${active ? 'Pause' : 'Play'} ${name}`}
+          tooltip={active ? 'Pause' : 'Play'}
+          onClick={toggle}
         >
-          {level ? <SoundOnIcon /> : <SoundOffIcon />}
+          {active ? <PauseSmIcon /> : <PlaySmIcon />}
         </IconButton>
+        <span role={failed ? 'status' : undefined} className="shrink-0 tabular-nums">
+          {failed
+            ? 'Could not play this file'
+            : length === undefined
+              ? clock(position)
+              : `${clock(position)} / ${clock(length)}`}
+        </span>
+        <Slider
+          className="min-w-0 flex-1"
+          // Dimmed until the length is known, so it starts from a stronger track.
+          trackClassName={length === undefined ? 'bg-accent-pressed' : 'bg-accent'}
+          disabled={length === undefined}
+          max={length ?? 1}
+          step={length === undefined ? 1 : Math.min(1, length / 100)}
+          value={[position]}
+          thumbProps={{
+            className: length === undefined ? 'opacity-0' : thumb,
+            'aria-label': `Position in ${name}`,
+            'aria-valuetext': clock(position)
+          }}
+          onValueChange={([next]) => setHeld(next)}
+          onValueCommit={([next]) => {
+            setHeld(undefined)
+            if (next === undefined) return
+            setTime(next)
+            audio.current!.currentTime = next
+          }}
+        />
+        {/* The slider opens away from the speaker, so the button stays under the pointer. */}
+        <div className="group/volume flex shrink-0 items-center">
+          <div className="w-20 overflow-hidden transition-reveal can-hover:w-0 can-hover:opacity-0 can-hover:group-hover/volume:w-20 can-hover:group-hover/volume:opacity-100 can-hover:group-has-[:focus-visible]/volume:w-20 can-hover:group-has-[:focus-visible]/volume:opacity-100">
+            <Slider
+              className="mx-2 h-control-sm w-16"
+              trackClassName="bg-accent"
+              max={1}
+              step={0.05}
+              value={[level]}
+              thumbProps={{
+                className: 'size-3',
+                'aria-label': 'Volume',
+                'aria-valuetext': `${Math.round(level * 100)}%`
+              }}
+              onValueChange={([next]) => next !== undefined && changeVolume(next)}
+            />
+          </div>
+          <IconButton
+            size="sm"
+            className="rounded-full"
+            label={level ? 'Mute' : 'Unmute'}
+            onClick={() => changeVolume(level ? 0 : audible)}
+          >
+            {level ? <SoundOnIcon /> : <SoundOffIcon />}
+          </IconButton>
+        </div>
       </div>
     </div>
   )
