@@ -137,7 +137,46 @@ impl Live {
     }
 }
 
+enum Resume {
+    Restore,
+    Explicit,
+    Enrolled(u64),
+}
+
 impl State {
+    fn resume_profile(&self, request: Resume) -> Result<(Profile, u64), String> {
+        if self.closed
+            || self.live.is_some()
+            || matches!(request, Resume::Enrolled(g) if g != self.generation)
+        {
+            return Err(CHANGED.into());
+        }
+        let profile = self.profile.as_ref().ok_or(CHANGED)?;
+        // Restore cannot opt back in. Snapshot consent and generation together.
+        if matches!(request, Resume::Restore) && !profile.enabled {
+            return Err(CHANGED.into());
+        }
+        Ok((profile.clone(), self.generation))
+    }
+
+    fn disable(&mut self, store: Option<&Store>) -> Result<Option<Arc<Live>>, String> {
+        self.generation = self.generation.wrapping_add(1);
+        let live = self.live.take();
+        if let Some(l) = &live {
+            l.end();
+        }
+        self.message = None;
+        if let Some(p) = self.profile.as_mut() {
+            p.enabled = false;
+            if let Err(error) = store.ok_or(UNAVAILABLE)?.save(p) {
+                self.message =
+                    Some("Access stopped for this run. Settings could not be saved.".into());
+                return Err(error);
+            }
+        }
+        Ok(live)
+    }
+
     fn current(&self, live: &Arc<Live>) -> bool {
         !self.closed && self.live.as_ref().is_some_and(|l| Arc::ptr_eq(l, live))
     }
@@ -230,7 +269,7 @@ impl RemoteHost {
         {
             return;
         }
-        if let Err(message) = self.resume(false).await
+        if let Err(message) = self.resume(Resume::Restore).await
             && let Ok(mut state) = self.state()
             && state.profile.as_ref().is_some_and(|p| p.enabled)
             && state.live.is_none()
@@ -259,7 +298,7 @@ impl RemoteHost {
             }),
             // Needs this computer's sign-in: see `allow`.
             Action::Allow => Err(CHANGED.into()),
-            Action::Resume => self.resume(true).await,
+            Action::Resume => self.resume(Resume::Explicit).await,
             Action::Disable => {
                 self.disable(false)?;
                 Ok(Outcome::Ok)
@@ -374,7 +413,7 @@ impl RemoteHost {
                 return Ok(Outcome::Ok);
             }
             drop(lock);
-            return self.resume_at(Some(generation)).await;
+            return self.resume(Resume::Enrolled(generation)).await;
         }
         let key = profile::create_key().await?;
         let host_id = key.public().to_string();
@@ -444,26 +483,9 @@ impl RemoteHost {
         directory.companion(&member.token, &profile.label).await
     }
 
-    async fn resume(&self, explicit: bool) -> Result<Outcome, String> {
-        if !explicit && !self.state()?.profile.as_ref().is_some_and(|p| p.enabled) {
-            return Err(CHANGED.into());
-        }
-        self.resume_at(None).await
-    }
-
-    /// Turning access off after `expected` was read wins over this.
-    async fn resume_at(&self, expected: Option<u64>) -> Result<Outcome, String> {
+    async fn resume(&self, request: Resume) -> Result<Outcome, String> {
         let _lock = self.0.enrollment.try_lock().map_err(|_| CHANGED)?;
-        let (mut profile, generation) = {
-            let state = self.state()?;
-            if state.closed
-                || state.live.is_some()
-                || expected.is_some_and(|g| g != state.generation)
-            {
-                return Err(CHANGED.into());
-            }
-            (state.profile.clone().ok_or(CHANGED)?, state.generation)
-        };
+        let (mut profile, generation) = self.state()?.resume_profile(request)?;
         let key = profile::read_key(profile.host_id.clone()).await?;
         profile.enabled = true;
         let live = Live::new(self.0.engine.clone(), &profile, key, None)?;
@@ -490,20 +512,7 @@ impl RemoteHost {
 
     fn disable(&self, forget: bool) -> Result<(Option<Profile>, Option<Arc<Live>>), String> {
         let mut state = self.state()?;
-        state.generation = state.generation.wrapping_add(1);
-        let live = state.live.take();
-        if let Some(l) = &live {
-            l.end();
-        }
-        state.message = None;
-        if let Some(p) = state.profile.as_mut() {
-            p.enabled = false;
-            if let Err(error) = self.store()?.save(p) {
-                state.message =
-                    Some("Access stopped for this run. Settings could not be saved.".into());
-                return Err(error);
-            }
-        }
+        let live = state.disable(self.0.store.as_ref())?;
         if forget {
             self.store()?.forget()?;
             Ok((state.profile.take(), live))
@@ -942,6 +951,23 @@ mod tests {
             approvals: vec![],
             revocations: vec![],
         }
+    }
+
+    #[test]
+    fn disable_before_restore_takes_its_snapshot_wins() {
+        let mut state = State {
+            profile: Some(profile_with(grant())),
+            ..Default::default()
+        };
+        let (_, generation) = state.resume_profile(Resume::Restore).unwrap();
+        // Disable lands after startup saw enabled, before resume reads the profile.
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::new(temp.path());
+        state.disable(Some(&store)).unwrap();
+        assert!(!store.load().unwrap().unwrap().enabled);
+        assert!(state.resume_profile(Resume::Restore).is_err());
+        assert!(state.resume_profile(Resume::Enrolled(generation)).is_err());
+        assert!(state.resume_profile(Resume::Explicit).is_ok());
     }
 
     #[test]
