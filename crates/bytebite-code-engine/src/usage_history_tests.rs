@@ -663,3 +663,20 @@ async fn usage_reads_do_not_contend_with_the_engine_for_the_store_writer() {
     assert!(engine.snapshot().storage.unwrap().error.is_none());
     engine.shutdown().await;
 }
+
+#[test]
+fn several_large_requests_do_not_wrap_the_usage_report() {
+    let mut tally = Tally::default();
+    for _ in 0..2 {
+        tally.add(
+            &UsageTokens {
+                input: u64::MAX,
+                ..Default::default()
+            },
+            None,
+        );
+    }
+    let totals = tally.totals();
+    assert_eq!(totals.tokens.total_tokens, 2.0 * u64::MAX as f64);
+    assert_eq!(totals.unpriced_tokens, totals.tokens.total_tokens);
+}

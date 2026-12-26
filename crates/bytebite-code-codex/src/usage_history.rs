@@ -58,20 +58,24 @@ impl Counters {
             field("cache_write_input_tokens", Some(0))?,
             output,
             field("reasoning_output_tokens", Some(0))?,
-            field("total_tokens", Some(input + output))?,
+            field("total_tokens", input.checked_add(output))?,
         ])
     }
 
     fn valid(values: [u64; 6]) -> Option<Self> {
-        (values[CACHED] + values[CACHE_WRITE] <= values[INPUT]
+        (values[CACHED].checked_add(values[CACHE_WRITE])? <= values[INPUT]
             && values[REASONING] <= values[OUTPUT]
-            && values[TOTAL] >= values[INPUT] + values[OUTPUT])
-            .then_some(Self(values))
+            && values[TOTAL] >= values[INPUT].checked_add(values[OUTPUT])?)
+        .then_some(Self(values))
     }
 
     fn plus(previous: Option<Self>, last: Self) -> Option<Self> {
         let base = previous.unwrap_or_default().0;
-        Self::valid(std::array::from_fn(|index| base[index] + last.0[index]))
+        let mut values = [0; 6];
+        for (index, value) in values.iter_mut().enumerate() {
+            *value = base[index].checked_add(last.0[index])?;
+        }
+        Self::valid(values)
     }
 
     fn minus(self, other: Self) -> Option<Self> {
@@ -432,6 +436,26 @@ mod tests {
             output,
             reasoning,
         }
+    }
+
+    #[test]
+    fn overflowing_usage_cannot_wrap_a_request_or_a_running_total() {
+        let row = |usage: Value| {
+            serde_json::json!({"timestamp":"2026-11-20T10:15:30Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":usage}}}).to_string()
+        };
+        let rows = [
+            r#"{"type":"turn_context","payload":{"model":"model"}}"#.into(),
+            row(serde_json::json!({"input_tokens":u64::MAX,"output_tokens":1,"total_tokens":1})),
+            row(
+                serde_json::json!({"input_tokens":3,"output_tokens":1,"cached_input_tokens":u64::MAX,"cache_write_input_tokens":1}),
+            ),
+            row(serde_json::json!({"input_tokens":3,"output_tokens":1})),
+            row(serde_json::json!({"input_tokens":u64::MAX,"output_tokens":0})),
+        ];
+        let (records, malformed) = parse(&rows.join("\n"));
+        assert_eq!(malformed, 3);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].tokens.total(), 4);
     }
 
     #[test]

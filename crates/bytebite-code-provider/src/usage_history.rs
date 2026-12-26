@@ -19,8 +19,11 @@ pub struct UsageTokens {
 
 impl UsageTokens {
     /// Every billed token: input, cache read, cache write and output.
-    pub fn total(&self) -> u64 {
-        self.input + self.cache_read + self.cache_write + self.output
+    pub fn total(&self) -> u128 {
+        u128::from(self.input)
+            + u128::from(self.cache_read)
+            + u128::from(self.cache_write)
+            + u128::from(self.output)
     }
 }
 
@@ -90,12 +93,9 @@ pub fn parse_timestamp_ms(value: &str) -> Option<i64> {
         .map(|time| time.timestamp_millis())
 }
 
-/// A non-negative whole token count, or zero for anything else.
-pub fn token_count(value: Option<&serde_json::Value>) -> u64 {
-    value
-        .and_then(serde_json::Value::as_f64)
-        .filter(|count| count.is_finite() && *count > 0.0)
-        .map_or(0, |count| count.trunc() as u64)
+/// An omitted counter is zero. A malformed one invalidates the measurement.
+pub fn token_count(value: Option<&serde_json::Value>) -> Option<u64> {
+    value.map_or(Some(0), serde_json::Value::as_u64)
 }
 
 #[cfg(test)]

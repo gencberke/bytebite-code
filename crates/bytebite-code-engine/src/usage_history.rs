@@ -482,34 +482,50 @@ fn scan_directory(
 
 #[derive(Default)]
 struct Tally {
-    tokens: UsageTokens,
+    // Accumulate many u64 requests before converting to the UI's numbers.
+    input: u128,
+    cache_read: u128,
+    cache_write: u128,
+    output: u128,
+    reasoning: u128,
     cost: UsageCostSplit,
     cache_savings_usd: f64,
-    unpriced_tokens: u64,
+    unpriced_tokens: u128,
     priced: bool,
 }
 
 impl Tally {
     fn add(&mut self, tokens: &UsageTokens, priced: Option<(UsageCostSplit, f64)>) {
-        self.tokens.input += tokens.input;
-        self.tokens.cache_read += tokens.cache_read;
-        self.tokens.cache_write += tokens.cache_write;
-        self.tokens.output += tokens.output;
-        self.tokens.reasoning += tokens.reasoning;
-        match priced {
-            Some((cost, savings)) => {
-                self.priced = true;
-                if let Some(amount) = cost.reported_usd {
-                    *self.cost.reported_usd.get_or_insert(0.0) += amount;
-                }
-                self.cost.input_usd += cost.input_usd;
-                self.cost.cache_read_usd += cost.cache_read_usd;
-                self.cost.cache_write_usd += cost.cache_write_usd;
-                self.cost.output_usd += cost.output_usd;
-                self.cache_savings_usd += savings;
-            }
-            None => self.unpriced_tokens += tokens.total(),
+        let request = Self {
+            input: tokens.input.into(),
+            cache_read: tokens.cache_read.into(),
+            cache_write: tokens.cache_write.into(),
+            output: tokens.output.into(),
+            reasoning: tokens.reasoning.into(),
+            priced: priced.is_some(),
+            unpriced_tokens: if priced.is_none() { tokens.total() } else { 0 },
+            cost: priced.map(|p| p.0).unwrap_or_default(),
+            cache_savings_usd: priced.map_or(0.0, |p| p.1),
+        };
+        self.merge(&request);
+    }
+
+    fn merge(&mut self, other: &Self) {
+        self.input += other.input;
+        self.cache_read += other.cache_read;
+        self.cache_write += other.cache_write;
+        self.output += other.output;
+        self.reasoning += other.reasoning;
+        self.unpriced_tokens += other.unpriced_tokens;
+        self.priced |= other.priced;
+        if let Some(amount) = other.cost.reported_usd {
+            *self.cost.reported_usd.get_or_insert(0.0) += amount;
         }
+        self.cost.input_usd += other.cost.input_usd;
+        self.cost.cache_read_usd += other.cost.cache_read_usd;
+        self.cost.cache_write_usd += other.cost.cache_write_usd;
+        self.cost.output_usd += other.cost.output_usd;
+        self.cache_savings_usd += other.cache_savings_usd;
     }
 
     fn cost_usd(&self) -> f64 {
@@ -522,12 +538,12 @@ impl Tally {
 
     fn token_totals(&self) -> UsageTokenTotals {
         UsageTokenTotals {
-            input_tokens: self.tokens.input as f64,
-            cache_read_tokens: self.tokens.cache_read as f64,
-            cache_write_tokens: self.tokens.cache_write as f64,
-            output_tokens: self.tokens.output as f64,
-            reasoning_tokens: self.tokens.reasoning as f64,
-            total_tokens: self.tokens.total() as f64,
+            input_tokens: self.input as f64,
+            cache_read_tokens: self.cache_read as f64,
+            cache_write_tokens: self.cache_write as f64,
+            output_tokens: self.output as f64,
+            reasoning_tokens: self.reasoning as f64,
+            total_tokens: (self.input + self.cache_read + self.cache_write + self.output) as f64,
         }
     }
 
@@ -1015,7 +1031,7 @@ fn aggregate(scanned: &[ScannedSource], period: UsagePeriod, window: &Window) ->
             .map(|(index, by_provider)| {
                 let mut all = Tally::default();
                 for tally in by_provider.values() {
-                    all.add(&tally.tokens, Some((tally.cost, 0.0)));
+                    all.merge(tally);
                 }
                 UsageHistoryBucket {
                     start_ms: window.starts[index] as f64,
