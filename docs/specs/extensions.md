@@ -47,9 +47,12 @@ if a prior rule grants access. A Project-file rejection is distinct from the
 rejects duplicate keys, malformed entries and ambiguous server layouts.
 
 The [Codex config reference](https://developers.openai.com/codex/config-reference)
-defines activation and exact-file rules. Native edits on macOS and Linux use
-a pinned folder, a fresh revision and owner-only replacement files. Staging
-stays under the app data folder on the same volume. Windows remains read-only.
+defines activation and exact-file rules. Native edits use a pinned folder,
+a fresh revision and private staging under the app data folder on the same
+volume. macOS and Linux publish owner-only files. Windows refuses active
+writers, junctions and multiply linked targets. Replacing an existing file
+preserves its access rules. If Windows displaces a concurrent change, review
+the recovery copy named by the error before retrying.
 No harness is restarted. Already running Sessions may keep their current access.
 
 Discover has a local list of operator-documented MCP endpoints for

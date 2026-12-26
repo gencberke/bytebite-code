@@ -42,7 +42,7 @@ export type Marketplace = {
   provider: ProviderView
   packages: boolean
   list: () => Promise<PluginListing[]>
-  direct?: { example: string; accepts: (selector: string) => boolean; install: (selector: string) => Promise<void> }
+  direct?: { example: string; install: (selector: string) => Promise<void> }
 }
 export type LocalLibrary = {
   markets: Marketplace[]

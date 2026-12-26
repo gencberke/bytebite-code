@@ -42,6 +42,14 @@ pub enum WorkspaceEntryError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct EntryRevision([i128; 8]);
 
+impl EntryRevision {
+    /// Both backends stamp the volume and file ID first. Editing another
+    /// child changes folder times but not the folder the user reviewed.
+    pub fn identity(&self) -> [i128; 2] {
+        [self.0[0], self.0[1]]
+    }
+}
+
 /// The folder a workspace path named when it was opened. Equal for the same
 /// folder, wherever it was opened from, and different for any other one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -443,3 +443,68 @@ test('file mentions replace the caret query, preserve literal names and ignore l
     restore()
   }
 })
+
+test('an empty slash menu reaches Manage extensions with Tab and returns to the draft', async () => {
+  const { window, restore } = installDom()
+  try {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { Composer } = await import('../src/components/composer/composer')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const container = window.document.getElementById('root')!
+    const root = createRoot(container)
+    const managed: [string, boolean][] = []
+    function Harness() {
+      const [draft, setDraft] = React.useState('/tool')
+      return (
+        <TooltipProvider>
+          <Composer
+            draft={draft}
+            onDraftChange={setDraft}
+            turn="idle"
+            sendMode="send"
+            slashMenu={{
+              items: [],
+              status: 'Codex lists no commands or Skills in this folder.',
+              onManage: (query, noMatch) => managed.push([query, noMatch])
+            }}
+            onSend={() => {}}
+            onStop={() => {}}
+          />
+        </TooltipProvider>
+      )
+    }
+    try {
+      await React.act(async () => root.render(<Harness />))
+      const field = container.querySelector('textarea')!
+      await React.act(async () => {
+        field.focus()
+        field.setSelectionRange(field.value.length, field.value.length)
+      })
+      const manage = [...container.querySelectorAll('button')].find(
+        (button) => button.textContent?.trim() === 'Manage extensions'
+      )
+      assert.ok(manage)
+      const tab = new window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+      await React.act(async () => {
+        field.dispatchEvent(tab)
+      })
+      assert.equal(tab.defaultPrevented, true, 'Tab belongs to the open menu, not draft indentation')
+      assert.equal(field.value, '/tool')
+      assert.equal(window.document.activeElement, manage)
+      assert.ok(container.querySelector('[role="listbox"]'), 'the menu stays open while Manage has focus')
+      await React.act(async () => manage.click())
+      assert.deepEqual(managed, [['tool', true]])
+      const back = new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      await React.act(async () => {
+        manage.dispatchEvent(back)
+      })
+      assert.equal(window.document.activeElement, field)
+      assert.equal(field.value, '/tool')
+    } finally {
+      await React.act(async () => root.unmount())
+    }
+  } finally {
+    restore()
+  }
+})

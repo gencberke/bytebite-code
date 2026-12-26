@@ -1,4 +1,4 @@
-import { useImperativeHandle, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
@@ -164,6 +164,23 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
   const count = library?.versions.filter((v) => v.newer).length ?? 0
   const showing = section === 'Installed' || (!updates && !targets.length)
   const selected = items.find((i) => i.id === detail?.id)
+  const activeEdit: Edit | undefined = (() => {
+    if (!edit) return undefined
+    if (!('item' in edit)) return edit
+    const item = items.find((candidate) => candidate.id === edit.item.id)
+    if (!item) return undefined
+    if ('rule' in edit) {
+      const rule = item.assignments?.().find((candidate) => candidate.target.id === edit.rule.target.id)
+      return rule ? { ...edit, item, rule } : undefined
+    }
+    return item.setEnabled ? { ...edit, item } : undefined
+  })()
+  const editUnavailable = !!edit && !activeEdit
+  useEffect(() => {
+    if (!editUnavailable) return
+    review(undefined)
+    notify('This extension changed. Review the refreshed settings and try again.')
+  }, [editUnavailable])
   const missedBy =
     opening?.noMatch &&
     filter.query &&
@@ -253,6 +270,21 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
     selected?.service && remaining(selected.service).length
       ? serverDirectory.find((s) => s.name === selected.service)
       : undefined
+  const editTargets =
+    activeEdit && 'server' in activeEdit && activeEdit.server ? remaining(activeEdit.server.name) : targets
+  const finishEdit = (message: string) => {
+    if (!activeEdit) return
+    if (!('item' in activeEdit)) {
+      switchTo('Installed')
+      select(undefined)
+      change(allExtensions)
+    } else if ('rule' in activeEdit) {
+      select({ id: activeEdit.item.id, lastRule: activeEdit.rule.target.id })
+    }
+    review(undefined)
+    notify(message)
+    refresh()
+  }
   return (
     <div
       data-slot="extensions"
@@ -449,23 +481,14 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
           refresh={refresh}
         />
       )}
-      {edit && (
+      {activeEdit && (
         <ExtensionEdit
-          edit={edit}
-          targets={'server' in edit && edit.server ? remaining(edit.server.name) : targets}
+          edit={activeEdit}
+          targets={editTargets}
           close={() => review(undefined)}
-          done={(message) => {
-            if (!('item' in edit)) {
-              switchTo('Installed')
-              select(undefined)
-              change(allExtensions)
-            } else if ('rule' in edit) {
-              select({ id: edit.item.id, lastRule: edit.rule.target.id })
-            }
-            review(undefined)
-            notify(message)
-            refresh()
-          }}
+          refresh={refresh}
+          reloading={loading}
+          done={finishEdit}
         />
       )}
     </div>

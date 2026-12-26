@@ -1,6 +1,6 @@
 //! A local inventory, requested only while viewing Extensions. No provider
 //! process, network, shell or project code. All I/O runs off the engine lock.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod edit;
 mod marketplace;
 
@@ -24,7 +24,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const CAN_EDIT: bool = cfg!(any(target_os = "macos", target_os = "linux"));
+const CAN_EDIT: bool = cfg!(any(target_os = "macos", target_os = "linux", windows));
 const STALE: &str =
     "The file, project or profile changed. Refresh Extensions and review the new settings.";
 const LIMIT: u64 = 1024 * 1024;
@@ -129,7 +129,7 @@ impl Engine {
         Ok(result)
     }
 
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub fn change_extension(&self, change: ExtensionChange) -> Result<(), String> {
         let _writer = WRITING
             .try_lock()
@@ -209,7 +209,7 @@ impl Engine {
         Ok(())
     }
 
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     pub fn change_extension(&self, _: ExtensionChange) -> Result<(), String> {
         Err("Editing native configuration is unavailable on this platform.".into())
     }
@@ -519,19 +519,15 @@ impl Source {
             self.readers,
             text.is_some()
         ));
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        {
-            use std::os::unix::fs::MetadataExt;
-            let parent = Path::new(self.relative).parent().ok_or(Error::Io)?;
-            match root.entry(parent, true) {
-                Ok(dir) => {
-                    let meta = dir.file.metadata().map_err(|_| Error::Io)?;
-                    digest.update(meta.dev().to_le_bytes());
-                    digest.update(meta.ino().to_le_bytes());
+        let parent = Path::new(self.relative).parent().ok_or(Error::Io)?;
+        match root.entry(parent, true) {
+            Ok(dir) => {
+                for number in dir.revision.identity() {
+                    digest.update(number.to_le_bytes());
                 }
-                Err(Error::Missing) if text.is_none() => (),
-                Err(error) => return Err(error),
             }
+            Err(Error::Missing) if text.is_none() => (),
+            Err(error) => return Err(error),
         }
         if text.is_some() {
             let entry = root.entry(Path::new(self.relative), false)?;

@@ -29,17 +29,20 @@ export function targetName(target: NativeTarget) {
   return [target.project?.name ?? 'Profile defaults', target.harnesses.map((p) => p.name).join(', ')].join(' · ')
 }
 
+function validName(name: string) {
+  return /^[a-zA-Z0-9_-]{1,40}$/.test(name) && !/^(?:bytebite-code|codex_apps)$/i.test(name) && !name.includes('--bb-')
+}
+
 function validUrl(value: string) {
+  if (
+    new TextEncoder().encode(value).length > 2048 ||
+    !value.startsWith('https://') ||
+    /[\s\\{}$?#\p{Cc}]/u.test(value)
+  )
+    return false
   try {
     const url = new URL(value)
-    return (
-      value.startsWith('https://') &&
-      !url.username &&
-      !url.password &&
-      !url.search &&
-      !url.hash &&
-      !/[\s\\]/.test(value)
-    )
+    return !!url.host && !url.username && !url.password
   } catch {
     return false
   }
@@ -49,12 +52,16 @@ export function ExtensionEdit({
   edit,
   targets,
   close,
-  done
+  done,
+  refresh,
+  reloading = false
 }: {
   edit: Edit
   targets: NativeTarget[]
   close: () => void
   done: (message: string) => void
+  refresh: () => void
+  reloading?: boolean
 }) {
   const existing = 'item' in edit ? edit.item : undefined
   const rule = 'rule' in edit ? edit.rule : undefined
@@ -67,10 +74,9 @@ export function ExtensionEdit({
   const [error, fail] = useState('')
   const target = rule?.target ?? existing?.target ?? targets.find((t) => t.id === id)
   const valid =
-    !!target &&
-    (existing ? !!rule || !!existing.setEnabled : !!target.add && /^[a-zA-Z0-9_-]{1,40}$/.test(name) && validUrl(url))
+    !!target && (existing ? !!rule || !!existing.setEnabled : !!target.add && validName(name) && validUrl(url))
   const save = async () => {
-    if (!target || !valid || busy.current) return
+    if (!target || !valid || busy.current || reloading) return
     busy.current = true
     wait(true)
     try {
@@ -99,6 +105,7 @@ export function ExtensionEdit({
       }
     } catch (e) {
       fail(e instanceof Error ? e.message : String(e))
+      refresh()
       wait(false)
       busy.current = false
     }
@@ -144,8 +151,10 @@ export function ExtensionEdit({
                 onChange={(e) => rename(e.currentTarget.value)}
               />
             </label>
-            {name && !/^[a-zA-Z0-9_-]{1,40}$/.test(name) && (
-              <p className="text-row text-destructive">Use letters, numbers, hyphens or underscores.</p>
+            {name && !validName(name) && (
+              <p className="text-row text-destructive">
+                Use an unreserved name with letters, numbers, hyphens or underscores.
+              </p>
             )}
             <label className="space-y-1 text-row">
               Server URL
@@ -227,7 +236,7 @@ export function ExtensionEdit({
           <Button variant="outline" disabled={pending} onClick={close}>
             Cancel
           </Button>
-          <Button disabled={!valid || pending} onClick={() => void save()}>
+          <Button disabled={!valid || pending || reloading} onClick={() => void save()}>
             {pending ? 'Saving…' : existing ? 'Apply change' : target?.approval ? 'Add to project' : 'Add disabled'}
           </Button>
         </DialogFooter>

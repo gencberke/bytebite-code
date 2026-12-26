@@ -90,7 +90,7 @@ export async function extensions(app, { shot, openMenu, viewport }) {
   await message().setValue('Preserve my draft')
   await button('Extensions').click()
   await screen().waitForDisplayed()
-  if (process.platform !== 'win32') {
+  {
     await named('Install Vercel').waitForDisplayed()
     assert.equal(await named('Install Linear').isExisting(), false)
     await shot(app, 'discover')
@@ -231,7 +231,7 @@ export async function extensions(app, { shot, openMenu, viewport }) {
   await button('Check local versions').click()
   await until(async () => (await screen().getText()).includes('1.4.0'), 'local offer refresh')
   await screen().$('button*=Installed').click()
-  if (process.platform !== 'win32') {
+  {
     for (const [name, path] of [
       ['notes', '.gemini/config/mcp_config.json'],
       ['queue', '.config/opencode/opencode.jsonc']
@@ -301,7 +301,7 @@ export async function extensions(app, { shot, openMenu, viewport }) {
   const missedSkill = 'Codex returned no match for /release-check in this session.'
   assert.ok((await screen().getText()).includes(missedSkill))
   await shot(app, 'filtered')
-  if (process.platform !== 'win32') {
+  {
     await configured('release-check').click()
     await named('Profile defaults · Codex: Use harness rules').waitForDisplayed()
     assert.ok((await screen().getText()).includes(missedSkill))

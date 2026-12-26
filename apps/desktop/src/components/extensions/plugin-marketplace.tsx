@@ -14,12 +14,14 @@ import { ArrowLeftIcon, ArrowRotateCwIcon } from '@/components/ui/icons'
 import { Input } from '@/components/ui/input'
 import { ResourceIcon } from './extension-artwork'
 import type { Marketplace, PluginListing } from './extension-view'
+import { validDirectSelector } from './marketplace-selector'
 
 type Review = { item: PluginListing; action: PluginListing['actions'][number] }
 type Props = { markets: Marketplace[]; installed: boolean; close: () => void; refresh: () => void }
 
 export function PluginMarketplace({ markets, installed, close, refresh }: Props) {
-  const [market, choose] = useState<Marketplace>()
+  const [marketId, choose] = useState<string>()
+  const market = markets.find((candidate) => candidate.id === marketId)
   const [entries, show] = useState<PluginListing[]>()
   const [query, search] = useState('')
   const [page, limit] = useState(32)
@@ -41,11 +43,11 @@ export function PluginMarketplace({ markets, installed, close, refresh }: Props)
     fail('')
     notify('')
     reset()
-    if (market?.id !== target.id) {
+    if (marketId !== target.id) {
       search('')
       filter(installed)
     }
-    choose(target)
+    choose(target.id)
     show(undefined)
     try {
       show(await target.list())
@@ -83,8 +85,9 @@ export function PluginMarketplace({ markets, installed, close, refresh }: Props)
   const direct = market?.direct
   const byName =
     direct &&
+    market &&
     !installedOnly &&
-    direct.accepts(selector) &&
+    validDirectSelector(market, selector) &&
     !entries?.some((p) => p.selector === selector || (p.installed && selector.startsWith(p.selector + '@')))
   return (
     <Dialog

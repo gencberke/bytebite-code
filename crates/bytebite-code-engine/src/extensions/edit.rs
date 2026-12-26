@@ -2,8 +2,13 @@
 //! truncate a live file, or copy raw configuration through the webview.
 use super::*;
 use bytebite_code_contracts::ExtensionEdit;
+#[cfg(windows)]
+mod windows;
+#[cfg(unix)]
 use rustix::fs::{self, AtFlags, Mode, OFlags};
-use std::{fs::File, io::Write, os::unix::fs::MetadataExt};
+use std::io::Write;
+#[cfg(unix)]
+use std::{fs::File, os::unix::fs::MetadataExt};
 const WRITE: &str = "Could not save the native configuration. Check the folder permissions.";
 const VERIFY: &str = "The file may have changed. Refresh Extensions before retrying.";
 
@@ -243,6 +248,24 @@ impl Source {
         if next.len() as u64 > LIMIT {
             return Err("The updated configuration would be too large.".into());
         }
+        self.publish(change, storage, &root, old.as_deref(), &next, still_bound)?;
+        let mut remaining = LIMIT;
+        if self.read_text(&root, &mut remaining).map_err(|_| VERIFY)? != next {
+            return Err(VERIFY.into());
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    fn publish(
+        &self,
+        change: &ExtensionChange,
+        storage: &Path,
+        root: &OpenWorkspace,
+        old: Option<&str>,
+        next: &str,
+        still_bound: impl Fn() -> Result<(), String>,
+    ) -> Result<(), String> {
         let path = Path::new(self.relative);
         let parent = path.parent().ok_or(STALE)?;
         let name = path.file_name().ok_or(STALE)?;
@@ -322,7 +345,7 @@ impl Source {
                 .and_then(|_| writer.sync_all())
                 .map_err(|_| WRITE)?;
             if !create_parent {
-                self.current(&root, change)?;
+                self.current(root, change)?;
             } else {
                 root.verify().map_err(|_| STALE)?
             }
@@ -365,7 +388,7 @@ impl Source {
                         .take(LIMIT + 1)
                         .read_to_string(&mut before)
                         .is_ok()
-                    && Some(&before) == old.as_ref();
+                    && Some(before.as_str()) == old;
                 if !same {
                     let live =
                         fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW).map_err(|_| VERIFY)?;
@@ -400,10 +423,6 @@ impl Source {
         dir.sync_all()
             .and_then(|_| staging.sync_all())
             .map_err(|_| VERIFY)?;
-        let mut remaining = LIMIT;
-        if self.read_text(&root, &mut remaining).map_err(|_| VERIFY)? != next {
-            return Err(VERIFY.into());
-        }
         Ok(())
     }
 }

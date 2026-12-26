@@ -7,7 +7,7 @@ import {
 } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type RefObject } from 'react'
 import { cn } from '@/lib/class-names'
 import type { FileMentionItem, SlashItemView } from './composer-view'
 
@@ -44,6 +44,7 @@ type ComposerMenuProps = {
   onChoose: (item: MenuItem) => void
   onRetry?: () => void
   onManage?: () => void
+  manageRef?: RefObject<HTMLButtonElement | null>
   onReturn?: () => void
 }
 
@@ -62,6 +63,7 @@ export function ComposerMenu({
   onChoose,
   onRetry,
   onManage,
+  manageRef,
   onReturn
 }: ComposerMenuProps) {
   const list = useRef<HTMLDivElement>(null)
@@ -149,15 +151,20 @@ export function ComposerMenu({
       {onManage && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2 text-xs text-muted-foreground">
           <span className="flex items-center gap-1.5">
-            {items.length > 0 && (
+            {items.length > 0 ? (
               <>
                 <Kbd>↑</Kbd>
                 <Kbd>↓</Kbd> Move <Kbd>Enter</Kbd> Select
+              </>
+            ) : (
+              <>
+                <Kbd>Tab</Kbd> Manage
               </>
             )}
             <Kbd>Esc</Kbd> Close
           </span>
           <Button
+            ref={manageRef}
             variant="ghost"
             size="xs"
             onMouseDown={(event) => event.preventDefault()}

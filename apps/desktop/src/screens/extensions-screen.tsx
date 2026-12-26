@@ -83,14 +83,11 @@ export function ExtensionsScreen({
             market === 'antigravity'
               ? {
                   example: 'firebase@antigravity-plugins-official',
-                  accepts: (s) => /^[a-z0-9][a-z0-9._-]*@antigravity-plugins-(official|partners)$/i.test(s),
                   install
                 }
               : market === 'openCode'
                 ? {
                     example: 'package-name@1.2.3',
-                    accepts: (s) =>
-                      /^(?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*@\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/i.test(s),
                     install
                   }
                 : undefined,

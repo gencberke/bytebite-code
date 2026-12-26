@@ -166,6 +166,7 @@ export function Composer({
 }: ComposerProps) {
   const tabMovesFocus = useRef(false)
   const textarea = useRef<HTMLTextAreaElement>(null)
+  const manage = useRef<HTMLButtonElement>(null)
   const references = useSessionReferences(
     message,
     changeMessage,
@@ -393,6 +394,11 @@ export function Composer({
           event.preventDefault()
           return
         }
+      }
+      if (!fileOpen && event.key === 'Tab' && slashMenu?.onManage) {
+        event.preventDefault()
+        manage.current?.focus()
+        return
       }
       if (event.key === 'Escape') {
         event.preventDefault()
@@ -668,6 +674,7 @@ export function Composer({
             onActiveIndexChange={highlight}
             onChoose={chooseItem}
             onRetry={onRetry}
+            manageRef={manage}
             onManage={
               !fileOpen && slashMenu?.onManage
                 ? () => slashMenu.onManage?.(tokenQuery ?? '', slashItems.length === 0)

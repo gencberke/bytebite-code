@@ -93,6 +93,7 @@ fn local_inventory_keeps_targets_separate_and_rejects_stale_edits() {
     let start = engine.extension_inventory().unwrap();
     assert!(!serde_json::to_string(&start).unwrap().contains("secret"));
     assert_eq!(start.comparisons.len(), 1);
+    assert!(start.markets.iter().any(|p| p.instance == "claude"));
     let comparison = &start.comparisons[0];
     assert!(comparison.newer);
     assert_eq!(comparison.instance, "codex");
@@ -133,10 +134,35 @@ fn local_inventory_keeps_targets_separate_and_rejects_stale_edits() {
             .unwrap()
             .ends_with("# external\n")
     );
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     {
         fs::write(&config, initial).unwrap();
         assert!(engine.change_extension(change.clone()).is_err());
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let open = || {
+                let latest = engine.extension_inventory().unwrap();
+                let current = latest.files.iter().find(|f| f.id == change.id).unwrap();
+                engine.change_extension(ExtensionChange {
+                    revision: current.revision.clone(),
+                    ..change.clone()
+                })
+            };
+            let writer = fs::File::options()
+                .write(true)
+                .share_mode(7)
+                .open(&config)
+                .unwrap();
+            assert!(open().is_err());
+            drop(writer);
+            assert_eq!(fs::read_to_string(&config).unwrap(), initial);
+            let link = root.join("linked-config");
+            fs::hard_link(&config, &link).unwrap();
+            assert!(open().is_err());
+            fs::remove_file(link).unwrap();
+            assert_eq!(fs::read_to_string(&config).unwrap(), initial);
+        }
         let fresh = engine.extension_inventory().unwrap();
         let current = fresh
             .files
@@ -196,7 +222,19 @@ fn local_inventory_keeps_targets_separate_and_rejects_stale_edits() {
                     && file.writer == Some(bytebite_code_contracts::ExtensionWriter::Codex)
             })
             .unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink(&project, other.join(".codex")).unwrap();
+        #[cfg(windows)]
+        assert!(
+            std::process::Command::new("cmd.exe")
+                .args(["/d", "/c", "mklink", "/J"])
+                .arg(other.join(".codex"))
+                .arg(&project)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
         assert!(
             engine
                 .change_extension(ExtensionChange {
@@ -213,7 +251,7 @@ fn local_inventory_keeps_targets_separate_and_rejects_stale_edits() {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[test]
 fn claude_project_plugins_and_servers_write_only_to_the_selected_project() {
     let _writes = EXTENSION_WRITES.lock().unwrap();
