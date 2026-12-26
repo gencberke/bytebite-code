@@ -7402,7 +7402,7 @@ fn saved_search_and_find_follow_rendered_markdown_and_skip_child_requests() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = HistoryStore::open(dir.path()).unwrap();
     let (session, mut reply, _) = populated(&mut store);
-    reply.text = "First\n**phrase** before![hiddenalt](./image.png)after\n\n![remotealt](https://example.invalid/a) [![linkedalt](./a.png)](https://example.invalid)\n\n- parent\n  - nested\n- [x] shipped\n\nlast\\\nline".into();
+    reply.text = "First\n**phrase** before![hiddenalt](./image.png)![hiddenalt](C:/work/a.png)![hiddenalt](C:\\work\\a.png)after\n\n![remotealt](https://example.invalid/a) [![linkedalt](./a.png)](https://example.invalid)\n\n- parent\n  - nested\n- [x] shipped\n\nlast\\\nline".into();
     let mut request = item(
         &session,
         "turn-0",
