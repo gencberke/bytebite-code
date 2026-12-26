@@ -11,6 +11,10 @@ import type { Assignment, InstalledExtension } from './extension-view'
 
 function accessSummary(item: InstalledExtension, rule: Assignment, miss?: string) {
   const project = rule.target.project
+  if (rule.rejection)
+    return rule.setting === false
+      ? 'Blocked in this project. Other projects keep their settings.'
+      : 'Claude handles approval. You can block this server for this project.'
   if (project) {
     const enabled = rule.setting ?? item.enabled
     if (enabled === undefined) return project.name + ' follows the profile setting.'
@@ -39,25 +43,31 @@ export function ExtensionAssignments({
   change: (edit: Edit) => void
 }) {
   const skill = item.kind === 'Skill'
-  const options = [
-    { key: 'default', name: skill ? 'Use harness rules' : 'Use profile setting', enabled: null },
-    { key: 'on', name: 'On', enabled: true },
-    { key: 'off', name: 'Off', enabled: false }
-  ]
+  const rejection = assignments[0]?.rejection
+  const options = rejection
+    ? [
+        { key: 'default', name: 'Use Claude rules', enabled: null },
+        { key: 'off', name: 'Block', enabled: false }
+      ]
+    : [
+        { key: 'default', name: skill ? 'Use harness rules' : 'Use profile setting', enabled: null },
+        { key: 'on', name: 'On', enabled: true },
+        { key: 'off', name: 'Off', enabled: false }
+      ]
   return (
     <section className="space-y-3">
       <h2 className="font-medium text-reading">{skill ? 'Access by profile' : 'Project access'}</h2>
       <p className={focused ? 'text-secondary-foreground' : 'text-muted-foreground'}>
-        {focused && assignments[0]
+        {(focused || rejection) && assignments[0]
           ? accessSummary(item, assignments[0], miss)
           : skill
             ? 'Set a preference for this exact Skill file. The harness decides when to use it.'
-            : 'Each project setting applies to all Codex profiles using that project. Other projects keep their settings.'}
+            : 'Project settings apply to all profiles of this harness using the project. Other projects keep their settings.'}
       </p>
       {assignments.map((rule) => {
         const current = options.find((o) => o.enabled === (rule.setting ?? null))!
         const label = targetName(rule.target)
-        const sharedPlugin = !skill && rule.target.harnesses.length > 1
+        const sharedPlugin = item.kind === 'Plugin' && rule.target.harnesses.length > 1
         return (
           <div
             key={rule.target.id}
@@ -78,7 +88,7 @@ export function ExtensionAssignments({
                 >
                   {options.map((o) => (
                     <DropdownMenuRadioItem key={o.key} value={o.key} disabled={sharedPlugin && o.enabled === true}>
-                      {sharedPlugin && o.enabled === true ? 'On · Check each profile in Codex' : o.name}
+                      {sharedPlugin && o.enabled === true ? 'On · Check each profile first' : o.name}
                     </DropdownMenuRadioItem>
                   ))}
                 </DropdownMenuRadioGroup>

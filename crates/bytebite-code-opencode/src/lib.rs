@@ -190,6 +190,47 @@ async fn models(
 
 #[async_trait]
 impl Provider for OpenCodeProvider {
+    fn extension_home(&self) -> Option<PathBuf> {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::home_dir().map(|home| home.join(".config")))
+            .filter(|path| path.is_absolute())
+            .map(|path| path.join("opencode"))
+    }
+
+    fn plugin_market(&self) -> Option<bytebite_code_contracts::PluginMarket> {
+        Some(bytebite_code_contracts::PluginMarket::OpenCode)
+    }
+    async fn plugin_command(
+        &self,
+        workspace: &std::path::Path,
+        change: Option<&bytebite_code_contracts::PluginChange>,
+        registry: Arc<dyn RuntimeRegistry>,
+    ) -> Result<Vec<bytebite_code_contracts::MarketPlugin>, String> {
+        use bytebite_code_contracts::PluginAction::*;
+        use bytebite_code_provider::marketplace;
+        let arguments: &[&str] = match change {
+            Some(c) if c.action == Install => &["--standalone", "plugin", "add", &c.selector],
+            Some(c) if c.action == Update => &["--standalone", "plugin", "update", &c.selector],
+            _ => return Err(marketplace::STALE.into()),
+        };
+        let executable = self
+            .resolve_executable()
+            .await
+            .map_err(|_| "The harness executable is unavailable.")?;
+        let _bytes = bytebite_code_runtime::plugin_command(
+            &executable,
+            workspace,
+            arguments,
+            registry,
+            None,
+            Default::default(),
+            change.is_some(),
+        )
+        .await?;
+        Ok(Vec::new())
+    }
     fn extension_sources(&self) -> &'static [bytebite_code_provider::extensions::ExtensionSource] {
         extensions::SOURCES
     }

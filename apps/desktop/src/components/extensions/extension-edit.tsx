@@ -90,7 +90,12 @@ export function ExtensionEdit({
         )
       } else {
         await target.add!(name, url)
-        done(targetName(target) + ' · ' + name + ' added with access off.')
+        done(
+          targetName(target) +
+            ' · ' +
+            name +
+            (target.approval ? ' added. Claude handles access.' : ' added with access off.')
+        )
       }
     } catch (e) {
       fail(e instanceof Error ? e.message : String(e))
@@ -110,7 +115,13 @@ export function ExtensionEdit({
           <DialogTitle className="flex items-center gap-3">
             {(server || existing) && <ResourceIcon item={(server ?? existing)!} />}
             {'item' in edit
-              ? (edit.enabled === null ? 'Remove preference for ' : edit.enabled ? 'Enable ' : 'Disable ') +
+              ? (edit.enabled === null
+                  ? 'Remove preference for '
+                  : rule?.rejection
+                    ? 'Block '
+                    : edit.enabled
+                      ? 'Enable '
+                      : 'Disable ') +
                 edit.item.name +
                 '?'
               : server
@@ -118,7 +129,7 @@ export function ExtensionEdit({
                 : 'Add MCP server'}
           </DialogTitle>
           <DialogDescription>
-            {existing && target ? targetName(target) : 'Save an HTTPS server in a native Codex configuration.'}
+            {existing && target ? targetName(target) : 'Choose where to save this HTTPS server.'}
           </DialogDescription>
         </DialogHeader>
         {!existing && (
@@ -185,7 +196,9 @@ export function ExtensionEdit({
               )}
               <p>
                 {target.project
-                  ? 'Applies to Codex profiles and the CLI when this project is trusted. Git can share this file.'
+                  ? target.source.endsWith('settings.local.json')
+                    ? 'Applies to Claude Code profiles in this project. Other projects keep their settings.'
+                    : 'Applies to this project and the CLI. Git can share this file with other people.'
                   : 'Applies across this profile’s projects and CLI. Project settings can override it.'}
               </p>
             </>
@@ -197,7 +210,9 @@ export function ExtensionEdit({
                 : edit.enabled
                   ? 'Only enable a source you trust. It can run code or access a remote service. Open sessions keep their current setup.'
                   : 'Open sessions may still have access until the harness restarts.'
-              : 'Starts disabled with a unique server ID. Keep secrets out of the URL.'}
+              : target?.approval
+                ? 'Claude handles approval. If all project servers are approved, it may connect immediately. Keep secrets out of the URL.'
+                : 'Starts disabled with a unique server ID. Keep secrets out of the URL.'}
           </p>
           {target && (
             <p className="text-muted-foreground">The saved file is readable and writable by your account only.</p>
@@ -213,7 +228,7 @@ export function ExtensionEdit({
             Cancel
           </Button>
           <Button disabled={!valid || pending} onClick={() => void save()}>
-            {pending ? 'Saving…' : existing ? 'Apply change' : 'Add disabled'}
+            {pending ? 'Saving…' : existing ? 'Apply change' : target?.approval ? 'Add to project' : 'Add disabled'}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -1,8 +1,10 @@
 //! Adapters describe their local sources and decode bytes. The engine owns
 //! the file handles, budgets and profile/project binding.
+pub mod json;
+pub use bytebite_code_contracts::ExtensionWriter as WriterKind;
 use bytebite_code_contracts::{ExtensionEdit, LocalExtension};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Location {
     Profile,
     Project,
@@ -24,7 +26,8 @@ pub type SkillRules = fn(&str) -> Option<Vec<(std::path::PathBuf, bool)>>;
 #[derive(Clone, Copy)]
 pub struct ConfigWriter {
     pub edit: EditConfig,
-    pub skill_rules: SkillRules,
+    pub kind: WriterKind,
+    pub skill_rules: Option<SkillRules>,
 }
 
 #[derive(Clone, Copy)]
@@ -36,3 +39,40 @@ pub enum Format {
 
 #[derive(Clone, Copy)]
 pub struct ExtensionSource(pub Location, pub &'static str, pub Format);
+
+// Only these literal, public endpoints receive a directory identity and icon.
+pub fn service(url: &str) -> Option<&'static str> {
+    Some(match url {
+        "https://mcp.vercel.com" => "vercel",
+        "https://mcp.cloudflare.com/mcp" => "cloudflare",
+        "https://mcp.figma.com/mcp" => "figma",
+        "https://mcp.linear.app/mcp" => "linear",
+        "https://mcp.notion.com/mcp" => "notion",
+        "https://developers.openai.com/mcp" => "openai-docs",
+        _ => return None,
+    })
+}
+
+/// Avoid interpolated variables, credentials and fragments when adding remote servers.
+pub fn valid_server(name: &str, url: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        && ![crate::agent_endpoint::AGENT_SERVER, "codex_apps"]
+            .iter()
+            .any(|id| id.eq_ignore_ascii_case(name))
+        && url.len() <= 2048
+        && url.starts_with("https://")
+        && !url
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '\\' | '{' | '}' | '$'))
+        && url::Url::parse(url).is_ok_and(|u| {
+            u.host().is_some()
+                && u.username().is_empty()
+                && u.password().is_none()
+                && u.query().is_none()
+                && u.fragment().is_none()
+        })
+}

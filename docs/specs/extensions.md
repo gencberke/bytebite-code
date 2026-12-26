@@ -32,9 +32,19 @@ entries and local Skill folders, even when a harness has not loaded them.
 | Codex | Read profile and Project config, profile Skills and shared `.agents/skills`. Toggle an existing plugin or MCP declaration. Save a disabled HTTPS server with a unique native ID. |
 | Codex plugin | Set or remove one Project's activation preference for a plugin declared in a profile. All Codex profiles share the Project file. Enabling there is unavailable when multiple profiles could resolve it differently. |
 | Codex Skill | Save or remove a path rule for the exact file in the chosen profile. A Skill inside a Project has its own path. A global file has the same rule across Projects. |
-| Claude Code | Read enabled plugin settings, Project `.mcp.json` and local Skill directories. |
-| OpenCode | Read Project plugin and MCP declarations in plain JSON, and local Skill directories. JSONC syntax with comments is unsupported. |
-| Antigravity | Read shared Project and personal Skill directories. |
+| Claude Code | Toggle existing user, shared and local plugin declarations. Set and reset a profile plugin in one Project's `.claude/settings.local.json`. Add HTTPS servers in Project `.mcp.json`. Block a server or remove the local rejection. |
+| Antigravity | Read the shared and personal Skill folders. Add disabled HTTPS servers and toggle profile and Project MCP declarations. Toggle explicit plugin flags in the profile. |
+| OpenCode | Read profile and Project plugins, MCP servers and local Skill folders. Add disabled HTTPS servers and toggle existing entries in JSON or JSONC. Preserve the recognized V1 or V2 layout. When both config files exist, show both read-only. |
+
+[Claude's approval rules](https://code.claude.com/docs/en/settings-reference#disabledmcpjsonservers)
+apply when adding or unblocking a Project server. Claude can connect immediately
+if a prior rule grants access. A Project-file rejection is distinct from the
+`/mcp` switch in Claude. Multiple profiles may read the same Project files.
+[Antigravity](https://antigravity.google/docs/mcp/?tab=cli) reads
+`.agents/mcp_config.json` and `~/.gemini/config/mcp_config.json`.
+[OpenCode](https://opencode.ai/docs/migrate-v1/#mcp-servers) uses
+`mcp.servers` in new files. The editor preserves unrelated JSON bytes and
+rejects duplicate keys, malformed entries and ambiguous server layouts.
 
 The [Codex config reference](https://developers.openai.com/codex/config-reference)
 defines activation and exact-file rules. Native edits on macOS and Linux use
@@ -50,13 +60,36 @@ Discover has a local list of operator-documented MCP endpoints for
 and [OpenAI Docs](https://developers.openai.com/learn/docs-mcp).
 Updates compares [local marketplace](https://developers.openai.com/plugins/build/plugins)
 entries under `plugins/` with matching Codex cache manifests for each
-profile. It compares semantic versions locally and leaves installation to
-the harness. It does not verify the publisher or inspect code or permissions.
+profile. This comparison is local and only checks semantic versions.
 
-Plugin and Skill installation, remote update checks, policy and live Session
-reconciliation, worktree-specific edits and the wider assignment matrix below
-remain open. The [native case](../../tests/native/extensions.mjs) uses
-disposable homes, a scripted provider and real file writes.
+### Plugin marketplaces
+
+Opening Extensions, typing a search and checking local versions start no CLI
+and make no network requests. Selecting a profile in Plugin marketplaces
+requests that harness's catalog. The CLI may use its own network and account.
+Plugin actions use that profile's CLI outside any saved Project. They can
+affect the terminal and other clients. No CLI confirmation bypass, supplied
+shell arguments or automatic retry is allowed.
+
+| Profile | Browse and change |
+| --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/plugins/install) | Search available entries and installed user plugins from the CLI. Install or check and update one plugin in user scope. |
+| [Codex](https://developers.openai.com/codex/plugins/) | Search the configured catalog. Install a plugin or ask Codex to reinstall an enabled plugin from its current source. |
+| [Antigravity](https://antigravity.google/docs/plugins/?tab=cli) | Browse installed plugins and the selected official and partner examples. Enable, disable or install by an exact official or partner ID. |
+| [OpenCode](https://opencode.ai/docs/plugins/) | Read configured profile packages. Add an exact npm package version or ask the CLI to update one configured package. |
+
+The engine validates the profile binding and refreshes the selected listing
+before a catalog action. Manual package entry is restricted to exact npm versions
+and the two Antigravity registries. A listing does not verify executable code
+or pin the bytes the provider will download. Native commands may activate
+the result immediately. A check and update is a single confirmed CLI operation.
+Failure or interruption can leave partial changes. Refresh the catalog before
+retrying.
+
+Standalone Skill installation, automatic update checks, permission comparisons,
+policy and live Session reconciliation, worktree-specific edits and the wider
+assignment matrix below remain open. The [native case](../../tests/native/extensions.mjs)
+uses disposable homes, scripted providers and real file writes.
 
 ## Target behavior
 

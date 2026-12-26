@@ -1,52 +1,187 @@
-//! Read declaration names only. Claude project settings and installations
-//! can describe different scopes, so keep their origins separate.
-use bytebite_code_contracts::{ExtensionKind, LocalExtension};
-use bytebite_code_provider::extensions::{ExtensionSource, Format::*, Location::*};
-use serde_json::Value;
+//! A Claude project server declaration and a user's project decision are separate files.
+use bytebite_code_contracts::{ExtensionEdit, ExtensionKind, LocalExtension};
+use bytebite_code_provider::extensions::{
+    ConfigWriter, ExtensionSource, Format::*, Location::*, WriterKind, json, service, valid_server,
+};
+use serde_json::{Value, json};
 
+const INVALID: &str =
+    "The Claude settings changed or have an unsupported format. Refresh Extensions.";
+const fn writer(kind: WriterKind) -> Option<ConfigWriter> {
+    Some(ConfigWriter {
+        edit,
+        kind,
+        skill_rules: None,
+    })
+}
 pub(super) const SOURCES: &[ExtensionSource] = &[
     ExtensionSource(Profile, "skills", SkillDirectory),
-    ExtensionSource(Profile, "settings.json", Config(settings, None)),
+    ExtensionSource(
+        Profile,
+        "settings.json",
+        Config(settings, writer(WriterKind::ProfilePlugins)),
+    ),
     ExtensionSource(Project, ".claude/skills", SkillDirectory),
-    ExtensionSource(Project, ".claude/settings.json", Config(settings, None)),
+    ExtensionSource(
+        Project,
+        ".claude/settings.json",
+        Config(settings, writer(WriterKind::Plugins)),
+    ),
     ExtensionSource(
         Project,
         ".claude/settings.local.json",
-        Config(settings, None),
+        Config(local, writer(WriterKind::ProjectPlugins)),
     ),
-    ExtensionSource(Project, ".mcp.json", Config(servers, None)),
+    ExtensionSource(
+        Project,
+        ".mcp.json",
+        Config(servers, writer(WriterKind::ProjectServers)),
+    ),
 ];
+
+fn entry(kind: ExtensionKind, name: &str, enabled: Option<bool>) -> LocalExtension {
+    LocalExtension {
+        kind,
+        name: name.into(),
+        enabled,
+        service: None,
+        version: None,
+        skill: None,
+    }
+}
+
 fn settings(text: &str) -> Option<Vec<LocalExtension>> {
-    let value: Value = serde_json::from_str(text).ok()?;
+    let document = json::read(text, false)?;
     let mut rows = Vec::new();
-    if let Some(plugins) = value.get("enabledPlugins") {
-        for (name, enabled) in plugins.as_object()? {
-            rows.push(LocalExtension {
-                service: None,
-                skill: None,
-                kind: ExtensionKind::Plugin,
-                name: name.clone(),
-                version: None,
-                enabled: enabled.as_bool(),
-            });
+    if let Some(plugins) = document.as_object()?.get("enabledPlugins") {
+        for (name, state) in plugins.as_object()? {
+            rows.push(entry(ExtensionKind::Plugin, name, state.as_bool()));
         }
     }
     Some(rows)
 }
+
+fn rejected(document: &Value) -> Option<Vec<&str>> {
+    match document.get("disabledMcpjsonServers") {
+        None => Some(Vec::new()),
+        Some(v) => v.as_array()?.iter().map(Value::as_str).collect(),
+    }
+}
+
+fn local(text: &str) -> Option<Vec<LocalExtension>> {
+    let mut rows = settings(text)?;
+    for name in rejected(&json::read(text, false)?)? {
+        rows.push(entry(ExtensionKind::McpServer, name, Some(false)));
+    }
+    Some(rows)
+}
+
 fn servers(text: &str) -> Option<Vec<LocalExtension>> {
-    let value: Value = serde_json::from_str(text).ok()?;
-    Some(
-        value["mcpServers"]
-            .as_object()?
-            .keys()
-            .map(|name| LocalExtension {
-                service: None,
-                skill: None,
-                kind: ExtensionKind::McpServer,
-                name: name.clone(),
-                version: None,
-                enabled: None,
-            })
-            .collect(),
-    )
+    let document = json::read(text, false)?;
+    let mut rows = Vec::new();
+    if let Some(servers) = document.as_object()?.get("mcpServers") {
+        for (name, server) in servers.as_object()? {
+            let object = server.as_object()?;
+            let mut row = entry(ExtensionKind::McpServer, name, None);
+            if !object.contains_key("command") {
+                row.service = server["url"].as_str().and_then(service).map(str::to_owned);
+            }
+            rows.push(row);
+        }
+    }
+    Some(rows)
+}
+
+fn edit(
+    text: &str,
+    change: &ExtensionEdit,
+    _: Option<&std::path::Path>,
+) -> Result<String, &'static str> {
+    let document = json::read(text, false).ok_or(INVALID)?;
+    match change {
+        ExtensionEdit::SetEnabled {
+            extension: ExtensionKind::Plugin,
+            name,
+            enabled,
+        } => {
+            if document["enabledPlugins"][name].as_bool() != Some(!enabled) {
+                return Err(INVALID);
+            }
+            json::set(text, false, &["enabledPlugins", name], Some(json!(enabled)))
+        }
+        ExtensionEdit::ProjectPlugin { name, enabled, .. } => {
+            let old = document.get("enabledPlugins").and_then(|p| p.get(name));
+            if old.is_some_and(|v| !v.is_boolean()) || (enabled.is_none() && old.is_none()) {
+                return Err(INVALID);
+            }
+            json::set(
+                text,
+                false,
+                &["enabledPlugins", name],
+                enabled.map(Value::Bool),
+            )
+        }
+        ExtensionEdit::AddServer { name, url } => {
+            if !valid_server(name, url)
+                || servers(text)
+                    .ok_or(INVALID)?
+                    .iter()
+                    .any(|s| s.name.eq_ignore_ascii_case(name))
+            {
+                return Err(INVALID);
+            }
+            json::set(
+                text,
+                false,
+                &["mcpServers", name],
+                Some(json!({"type":"http","url":url})),
+            )
+        }
+        ExtensionEdit::BlockServer { name, blocked, .. } => {
+            let mut names = rejected(&document).ok_or(INVALID)?;
+            if names.contains(&name.as_str()) == *blocked {
+                return Err(INVALID);
+            }
+            if *blocked {
+                names.push(name);
+            } else {
+                names.retain(|n| *n != name);
+            }
+            json::set(
+                text,
+                false,
+                &["disabledMcpjsonServers"],
+                (!names.is_empty()).then(|| json!(names)),
+            )
+        }
+        _ => Err(INVALID),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_decisions_do_not_transfer_approval_or_rewrite_other_settings() {
+        let initial = r#"{"enabledMcpjsonServers":["other"], "disabledMcpjsonServers":["db"], "env":{"PRIVATE":"kept"}}"#;
+        let block = |blocked| ExtensionEdit::BlockServer {
+            declaration: "project".into(),
+            source_revision: "1".into(),
+            name: "docs".into(),
+            blocked,
+        };
+        let changed = edit(initial, &block(true), None).unwrap();
+        assert_eq!(local(&changed).unwrap().len(), 2);
+        let restored = edit(&changed, &block(false), None).unwrap();
+        assert_eq!(restored, initial);
+        let add = ExtensionEdit::AddServer {
+            name: "linear".into(),
+            url: "https://mcp.linear.app/mcp".into(),
+        };
+        let mcp = edit("", &add, None).unwrap();
+        assert_eq!(servers(&mcp).unwrap()[0].service.as_deref(), Some("linear"));
+        assert!(edit(&mcp, &add, None).is_err());
+        assert_eq!(servers(&mcp).unwrap()[0].enabled, None);
+    }
 }

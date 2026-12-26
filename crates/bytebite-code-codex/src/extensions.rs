@@ -2,11 +2,15 @@
 mod marketplace;
 use bytebite_code_contracts::{ExtensionEdit, ExtensionKind, LocalExtension};
 use bytebite_code_provider::agent_endpoint::AGENT_SERVER;
-use bytebite_code_provider::extensions::ConfigWriter;
+use bytebite_code_provider::extensions::{ConfigWriter, WriterKind, service, valid_server};
 use bytebite_code_provider::extensions::{ExtensionSource, Format::*, Location::*};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
 
-const WRITER: ConfigWriter = ConfigWriter { edit, skill_rules };
+const WRITER: ConfigWriter = ConfigWriter {
+    edit,
+    kind: WriterKind::Codex,
+    skill_rules: Some(skill_rules),
+};
 
 pub(super) const SOURCES: &[ExtensionSource] = &[
     ExtensionSource(Profile, "config.toml", Config(read, Some(WRITER))),
@@ -72,19 +76,6 @@ fn read(text: &str) -> Option<Vec<LocalExtension>> {
         }
     }
     Some(entries)
-}
-
-// Only these literal, public endpoints receive a directory identity and icon.
-fn service(url: &str) -> Option<&'static str> {
-    Some(match url {
-        "https://mcp.vercel.com" => "vercel",
-        "https://mcp.cloudflare.com/mcp" => "cloudflare",
-        "https://mcp.figma.com/mcp" => "figma",
-        "https://mcp.linear.app/mcp" => "linear",
-        "https://mcp.notion.com/mcp" => "notion",
-        "https://developers.openai.com/mcp" => "openai-docs",
-        _ => return None,
-    })
 }
 
 fn skill_rules(text: &str) -> Option<Vec<(std::path::PathBuf, bool)>> {
@@ -218,6 +209,7 @@ fn edit(
 ) -> Result<String, &'static str> {
     let mut doc = text.parse::<DocumentMut>().map_err(|_| INVALID)?;
     match change {
+        ExtensionEdit::BlockServer { .. } => return Err(INVALID),
         ExtensionEdit::ProjectPlugin { name, enabled, .. } => {
             project_plugin(&mut doc, name, *enabled)?
         }
@@ -255,32 +247,9 @@ fn edit(
             }
         }
         ExtensionEdit::AddServer { name, url } => {
-            if name.is_empty()
-                || name.len() > 64
-                || !name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-                || RESERVED.iter().any(|id| id.eq_ignore_ascii_case(name))
-            {
+            if !valid_server(name, url) {
                 return Err(
-                    "Choose a different server name using letters, digits, hyphens or underscores.",
-                );
-            }
-            let valid_url = url.len() <= 2048
-                && url.starts_with("https://")
-                && !url
-                    .chars()
-                    .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
-                && url::Url::parse(url).is_ok_and(|u| {
-                    u.host().is_some()
-                        && u.username().is_empty()
-                        && u.password().is_none()
-                        && u.query().is_none()
-                        && u.fragment().is_none()
-                });
-            if !valid_url {
-                return Err(
-                    "Enter an HTTPS address without credentials, query parameters or fragments.",
+                    "Enter a valid server name and an HTTPS address without credentials or parameters.",
                 );
             }
             if doc.get("mcp_servers").is_none() {

@@ -5,6 +5,7 @@ import { IconButton } from '@/components/ui/icon-button'
 import { ArrowLeftIcon, ArrowRotateCwIcon, PlusIcon } from '@/components/ui/icons'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/class-names'
+import { PluginMarketplace } from './plugin-marketplace'
 import { ExtensionUpdates } from './extension-updates'
 import { ExtensionAssignments } from './extension-assignments'
 import { ResourceIcon } from './extension-artwork'
@@ -40,7 +41,7 @@ function Selection({
   const { target } = item
   const assignments = item.assignments?.() ?? []
   const skill = item.kind === 'Skill'
-  const scoped = skill ? filter.harness : filter.project
+  const scoped = item.target.approval ? item.target.project?.id : skill ? filter.harness : filter.project
   const focused = assignments.find(({ target }) =>
     scoped
       ? skill
@@ -153,6 +154,7 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
   const [detail, select] = useState<{ id: string; lastRule?: string }>()
   const [edit, review] = useState<Edit>()
   const [notice, notify] = useState('')
+  const [market, openMarket] = useState(false)
   const list = useRef<HTMLDivElement>(null)
   const last = useRef<HTMLElement | null>(null)
   const heading = useRef<HTMLButtonElement>(null)
@@ -172,7 +174,7 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
       : undefined
   const miss = missedBy ? missedBy + ' returned no match for /' + filter.query + ' in this session.' : undefined
   const back = () => {
-    if (edit) return true
+    if (edit || market) return true
     if (detail) {
       notify('')
       select(undefined)
@@ -212,11 +214,18 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
         name: item.name,
         kind: item.kind,
         artwork: item.artwork,
-        scope: label + ' · ' + target.source,
+        scope: label + ' · ' + target.source + (!visible.length ? (target.approval ? ' · Blocked' : ' · Off') : ''),
         discovered: item.enabled === undefined,
         description: [target.project?.name ?? 'Profile', target.source, item.version].filter(Boolean).join(' · '),
         providers: visible.map((p) => p.provider),
-        summary: (!visible.length ? 'Off in ' : item.enabled === true ? 'Enabled in ' : 'Listed in ') + scope,
+        summary:
+          (!visible.length
+            ? target.approval
+              ? 'Blocked in '
+              : 'Off in '
+            : item.enabled === true
+              ? 'Enabled in '
+              : 'Listed in ') + scope,
         open: () => open(item),
         access:
           single && item.setEnabled && item.enabled !== undefined
@@ -316,6 +325,17 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
             >
               Updates {count > 0 && <span className="font-normal tabular-nums text-muted-foreground">{count}</span>}
             </Button>
+            {!!library?.markets.length && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="ml-auto rounded-full"
+                disabled={loading}
+                onClick={() => openMarket(true)}
+              >
+                Plugin marketplaces
+              </Button>
+            )}
           </nav>
           {error && <p role="alert">Could not read local extensions. Refresh to try again.</p>}
           {loading && (
@@ -420,6 +440,14 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
             )}
           </div>
         </div>
+      )}
+      {market && library && (
+        <PluginMarketplace
+          markets={library.markets}
+          installed={updates}
+          close={() => openMarket(false)}
+          refresh={refresh}
+        />
       )}
       {edit && (
         <ExtensionEdit

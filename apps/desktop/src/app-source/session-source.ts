@@ -71,6 +71,9 @@ export interface SessionSource {
   readonly dashboard?: import('./dashboard-source').DashboardSource
   readonly extensions?: {
     read(): Promise<import('../generated/contracts').ExtensionInventory>
+    marketplace(
+      request: import('../generated/contracts').MarketplaceRequest
+    ): Promise<import('../generated/contracts').MarketPlugin[]>
     change(change: import('../generated/contracts').ExtensionChange): Promise<void>
   }
   readonly externalSessions?: {

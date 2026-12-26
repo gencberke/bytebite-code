@@ -195,6 +195,7 @@ export function createRealSessionSource(): RealSessionSource {
     usageHistory,
     extensions: {
       read: () => invoke('extension_inventory'),
+      marketplace: (request) => invoke('plugin_marketplace', { request }),
       change: (change) => invoke('change_extension', { change })
     },
     dashboard: {

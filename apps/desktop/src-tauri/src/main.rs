@@ -526,6 +526,14 @@ async fn extension_inventory(
 }
 
 #[tauri::command]
+async fn plugin_marketplace(
+    engine: State<'_, Engine>,
+    request: bytebite_code_contracts::MarketplaceRequest,
+) -> Result<Vec<bytebite_code_contracts::MarketPlugin>, String> {
+    engine.inner().clone().plugin_marketplace(request).await
+}
+
+#[tauri::command]
 async fn change_extension(
     engine: State<'_, Engine>,
     change: bytebite_code_contracts::ExtensionChange,
@@ -881,6 +889,7 @@ fn main() {
             read_history_text,
             read_settings,
             extension_inventory,
+            plugin_marketplace,
             change_extension,
             preview_external_sessions,
             import_external_session,

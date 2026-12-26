@@ -4,6 +4,17 @@ use ts_rs::TS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+pub enum ExtensionWriter {
+    Codex,
+    Servers,
+    Plugins,
+    ProfilePlugins,
+    ProjectPlugins,
+    ProjectServers,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub enum ExtensionKind {
     Plugin,
     McpServer,
@@ -40,7 +51,7 @@ pub struct ExtensionFile {
     /// Relative to the project or profile. Never contains file contents.
     pub source: String,
     pub revision: String,
-    pub editable: bool,
+    pub writer: Option<ExtensionWriter>,
     /// Exact-file rules from this profile, indexed by opaque Skill identity.
     pub skill_rules: std::collections::BTreeMap<String, bool>,
     pub entries: Vec<LocalExtension>,
@@ -63,6 +74,7 @@ pub struct PluginComparison {
 pub struct ExtensionInventory {
     pub files: Vec<ExtensionFile>,
     pub comparisons: Vec<PluginComparison>,
+    pub markets: Vec<MarketProfile>,
     pub partial: bool,
 }
 
@@ -90,6 +102,12 @@ pub enum ExtensionEdit {
         revision: String,
         enabled: Option<bool>,
     },
+    BlockServer {
+        declaration: String,
+        source_revision: String,
+        name: String,
+        blocked: bool,
+    },
     AddServer {
         name: String,
         url: String,
@@ -102,4 +120,54 @@ pub struct ExtensionChange {
     pub id: String,
     pub revision: String,
     pub edit: ExtensionEdit,
+}
+
+/// Browsing this catalog is explicit. A local inventory never starts a CLI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum PluginMarket {
+    Claude,
+    Codex,
+    Antigravity,
+    OpenCode,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct MarketProfile {
+    pub instance: String,
+    pub binding: String,
+    pub market: PluginMarket,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum PluginAction {
+    Install,
+    Update,
+    Enable,
+    Disable,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct MarketPlugin {
+    pub selector: String,
+    pub version: Option<String>,
+    pub origin: String,
+    pub revision: String,
+    pub installed: bool,
+    pub actions: Vec<PluginAction>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct PluginChange {
+    pub selector: String,
+    pub revision: Option<String>,
+    pub action: PluginAction,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct MarketplaceRequest {
+    pub instance: String,
+    pub binding: String,
+    pub change: Option<PluginChange>,
 }

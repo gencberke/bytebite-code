@@ -6,6 +6,9 @@ license.workspace = true
 
 [dependencies]
 shlex = "2"
+url = "2"
+sha2 = "0.10"
+semver = "1"
 chrono = { version = "0.4", default-features = false, features = ["alloc"] }
 bytebite-code-contracts = { path = "../bytebite-code-contracts" }
 serde_json.workspace = true

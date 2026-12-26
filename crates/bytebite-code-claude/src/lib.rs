@@ -338,6 +338,59 @@ impl Provider for ClaudeProvider {
         }
         self.configuration_directory(std::path::Path::new(""))
     }
+    fn plugin_market(&self) -> Option<bytebite_code_contracts::PluginMarket> {
+        Some(bytebite_code_contracts::PluginMarket::Claude)
+    }
+    async fn plugin_command(
+        &self,
+        workspace: &std::path::Path,
+        change: Option<&bytebite_code_contracts::PluginChange>,
+        registry: Arc<dyn RuntimeRegistry>,
+    ) -> Result<Vec<bytebite_code_contracts::MarketPlugin>, String> {
+        use bytebite_code_contracts::PluginAction::*;
+        use bytebite_code_provider::marketplace;
+        let arguments: &[&str] = match change {
+            None => &["plugin", "list", "--available", "--json"],
+            Some(c) => match c.action {
+                Install => &[
+                    "plugin",
+                    "install",
+                    &c.selector,
+                    "--scope",
+                    "user",
+                    "--json",
+                ],
+                Update => &["plugin", "update", &c.selector, "--scope", "user", "--json"],
+                _ => return Err(marketplace::STALE.into()),
+            },
+        };
+        let executable = self
+            .resolve_executable()
+            .await
+            .map_err(|_| "The harness executable is unavailable.")?;
+        let bytes = bytebite_code_runtime::plugin_command(
+            &executable,
+            workspace,
+            arguments,
+            registry,
+            self.home_environment(),
+            process_policy::POLICY,
+            change.is_some(),
+        )
+        .await?;
+        if let Some(change) = change {
+            let result: serde_json::Value =
+                serde_json::from_slice(&bytes).map_err(|_| marketplace::INVALID)?;
+            if result["outcome"] != "ok"
+                || result["pluginId"] != change.selector
+                || result["scope"] != "user"
+            {
+                return Err("Check the plugin in Claude Code before retrying.".into());
+            }
+            return Ok(Vec::new());
+        }
+        marketplace::directory(&bytes, bytebite_code_contracts::PluginMarket::Claude)
+    }
     fn extension_sources(&self) -> &'static [bytebite_code_provider::extensions::ExtensionSource] {
         extensions::SOURCES
     }
