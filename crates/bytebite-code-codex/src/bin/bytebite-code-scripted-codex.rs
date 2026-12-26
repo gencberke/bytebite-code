@@ -1617,6 +1617,8 @@ async fn serve() {
                                 "mcp-approval-input" => ("form", json!({"type":"object","properties":{"email":{"type":"string","format":"email"}},"required":["email"]})),
                                 "mcp-approval-url" => ("url", Value::Null),
                                 "mcp-approval-persistence" => ("openaiForm", json!({"type":"object","properties":{
+                                    "rememberChoice":{"type":"boolean","default":true},
+                                    "persistApproval":{"type":"boolean","default":true},
                                     "remember":{"type":"boolean","default":true},
                                     "persist":{"type":"string","enum":["once","always"],"default":"always"}
                                 },"required":["remember","persist"]})),

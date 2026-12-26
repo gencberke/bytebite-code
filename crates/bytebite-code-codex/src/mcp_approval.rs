@@ -81,7 +81,7 @@ pub(crate) fn describe(params: &Value) -> Result<Elicitation<'_>, String> {
                 .collect::<Vec<_>>(),
             None => field["enum"].as_array().into_iter().flatten().collect(),
         };
-        let once_option = options.iter().copied().find(|value| is_once(value));
+
         let session_option = options.iter().copied().find(|value| is_session(value));
         offers_session |= session_option.is_some();
 
@@ -89,15 +89,26 @@ pub(crate) fn describe(params: &Value) -> Result<Elicitation<'_>, String> {
         // fields, never let an advertised default silently select persistence.
         let no_persistence = Value::Bool(false);
         let default = &field["default"];
-        let fallback = if field["type"] == "boolean"
-            && (name.eq_ignore_ascii_case("persist")
-                || name.eq_ignore_ascii_case("remember")
-                || is_persistence(name)
-                || [&field["title"], &field["description"]]
-                    .iter()
-                    .any(|value| value.as_str().is_some_and(is_persistence)))
-        {
-            Some(&no_persistence)
+        let persistence = is_persistence(name)
+            || default.as_str().is_some_and(is_persistence)
+            || [&field["title"], &field["description"]]
+                .iter()
+                .any(|value| value.as_str().is_some_and(is_persistence));
+        let once_option = options
+            .iter()
+            .copied()
+            .find(|value| is_once(value, persistence));
+        let fallback = if persistence {
+            if field["type"] == "boolean"
+                && (options.is_empty() || options.contains(&&no_persistence))
+                && field.get("const").is_none_or(|value| value == false)
+            {
+                Some(&no_persistence)
+            } else if once_option.is_some() {
+                None
+            } else {
+                return Err("The request has no safe one-time persistence choice".into());
+            }
         } else if is_non_persistent_default(default)
             && (options.is_empty() || options.contains(&default))
         {
@@ -108,7 +119,7 @@ pub(crate) fn describe(params: &Value) -> Result<Elicitation<'_>, String> {
         if let Some(value) = once_option.or(fallback) {
             once.insert(name.clone(), value.clone());
         }
-        if let Some(value) = session_option.or(fallback.filter(|value| !is_once(value))) {
+        if let Some(value) = session_option.or(fallback.filter(|value| !is_once(value, false))) {
             session.insert(name.clone(), value.clone());
         }
     }
@@ -137,19 +148,21 @@ fn nonempty_string(value: &Value) -> Option<&str> {
         .filter(|text| !text.is_empty())
 }
 
-fn is_once(value: &Value) -> bool {
+fn is_once(value: &Value, explicit: bool) -> bool {
     let Some(value) = value.as_str() else {
         return false;
     };
     let normalized = value.trim().to_ascii_lowercase().replace(['-', '_'], " ");
     let mut words = normalized.split_ascii_whitespace();
-    matches!(words.next(), Some("once" | "accept" | "approve" | "allow"))
-        && matches!(
-            (words.next(), words.next(), words.next()),
-            (None, None, None)
-                | (Some("once"), None | Some("only"), None)
-                | (Some("this"), Some("time"), None)
-        )
+    let first = words.next();
+    if !matches!(first, Some("once" | "accept" | "approve" | "allow")) {
+        return false;
+    }
+    match (words.next(), words.next(), words.next()) {
+        (None, None, None) => !explicit || first == Some("once"),
+        (Some("once"), None | Some("only"), None) | (Some("this"), Some("time"), None) => true,
+        _ => false,
+    }
 }
 
 fn is_session(value: &Value) -> bool {
@@ -172,7 +185,14 @@ fn is_session(value: &Value) -> bool {
 
 fn is_persistence(value: &str) -> bool {
     let value = value.to_ascii_lowercase();
-    value.contains("session") || is_permanent(&value)
+    let compact = value.replace(['-', '_', ' '], "");
+    compact.contains("savechoice")
+        || compact.contains("saveapproval")
+        || compact.contains("savedecision")
+        || value.contains("session")
+        || value.contains("remember")
+        || value.contains("persist")
+        || is_permanent(&value)
 }
 
 fn is_permanent(value: &str) -> bool {
@@ -189,5 +209,33 @@ fn is_non_persistent_default(value: &Value) -> bool {
             .iter()
             .all(|value| value.as_str().is_some_and(|value| !is_persistence(value))),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_persistence_field_needs_an_explicit_safe_answer_even_when_optional() {
+        let mut params = json!({"mode":"form","serverName":"docs","message":"Allow?",
+            "requestedSchema":{"properties":{"saveChoice":{"type":"boolean","default":true}}}});
+        assert_eq!(
+            describe(&params).unwrap().once["content"]["saveChoice"],
+            false
+        );
+        params["requestedSchema"]["properties"] =
+            json!({"approvalScope":{"type":"string","default":"permanent"}});
+        assert!(describe(&params).is_err());
+        for field in [
+            json!({"type":"string","enum":["allow","deny"],"default":"allow"}),
+            json!({"type":"string","default":"yes"}),
+            json!({"type":"boolean","enum":[true],"default":true}),
+            json!({"type":"boolean","const":true}),
+        ] {
+            let params = json!({"mode":"form","serverName":"docs","message":"Allow?",
+                "requestedSchema":{"properties":{"persistApproval":field}}});
+            assert!(describe(&params).is_err());
+        }
     }
 }
