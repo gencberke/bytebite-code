@@ -379,6 +379,14 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Simple Icons
+
+- Source: [Simple Icons 15.11.0](https://github.com/simple-icons/simple-icons/tree/15.11.0/icons)
+- License: [CC0 1.0](https://github.com/simple-icons/simple-icons/blob/15.11.0/LICENSE.md)
+- The Extensions preview uses `docker.svg`, `linear.svg`, `postgresql.svg`
+  and `sentry.svg` under `apps/desktop/src/assets/extension-marks/`.
+  Each brand belongs to its respective owner.
+
 ## Lobe Icons
 
 - Source: https://github.com/lobehub/lobe-icons, npm package `@lobehub/icons-static-svg` 1.102.0
@@ -386,6 +394,7 @@ SOFTWARE.
 - Used in:
   - `apps/desktop/src/assets/provider-marks/antigravity.svg`, `antigravity-color.svg`, `claude.svg` and `openai.svg` (from the same names under `icons/`); the `width`, `height` and `style` attributes were removed.
   - Dashboard uses the blue from `icons/antigravity-color.svg` and the coral from `icons/claude-color.svg` for provider shares.
+  - The Extensions preview uses the same-named files under `apps/desktop/src/assets/extension-marks/` for Brave, Cloudflare, Figma, Firecrawl, GitHub, n8n, Notion, Obsidian, Railway and Vercel. Width, height and style attributes were removed. Each brand belongs to its respective owner.
 - The marks themselves are trademarks of Google, Anthropic and OpenAI. They are used only to name each provider in ByteBite Code.
 
 ```

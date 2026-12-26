@@ -19,10 +19,9 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
-import { ChevronDownMdIcon, FolderIcon, FoldersIcon, GlobeIcon } from '@/components/ui/icons'
+import { FolderIcon, FoldersIcon } from '@/components/ui/icons'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { SelectButton } from '@/components/ui/select-button'
-import { cn } from '@/lib/class-names'
 import {
   folders,
   profiles,
@@ -33,7 +32,7 @@ import {
   type Rule
 } from './extension-samples'
 
-const all = 'Profile defaults'
+export const all = 'Profile defaults'
 export function ProjectChoice({ project, onChoose }: { project: string; onChoose: (project: string) => void }) {
   const Icon = project === all ? FoldersIcon : FolderIcon
   return (
@@ -71,11 +70,43 @@ export function ProfileLabel({ profile }: { profile: (typeof profiles)[number] }
   )
 }
 
+export function ProfileChoice({
+  profile,
+  choose
+}: {
+  profile: (typeof profiles)[number]
+  choose: (profile: (typeof profiles)[number]) => void
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <SelectButton aria-label={'Harness: ' + profile.name} className="w-40">
+          <ProfileLabel profile={profile} />
+        </SelectButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-44">
+        <DropdownMenuLabel>Harness</DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={profile.mark}
+          onValueChange={(id) => choose(profiles.find((p) => p.mark === id)!)}
+        >
+          {profiles.map((p) => (
+            <DropdownMenuRadioItem value={p.mark} key={p.mark}>
+              <ProfileLabel profile={p} />
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 type Assignment = { item: ExtensionSample; profile: (typeof profiles)[number] }
 const key = ({ item, profile }: Assignment, project: string) => [item.name, profile.mark, project].join('/')
 
 export function useAccessDemo() {
   const [project, setProject] = useState('ledger-api')
+  const [profile, setProfile] = useState(profiles[0]!)
   const [rules, setRules] = useState<Record<string, Rule>>({})
   const [change, setChange] = useState<Assignment & { next: Rule }>()
   const [notice, setNotice] = useState('')
@@ -115,6 +146,25 @@ export function useAccessDemo() {
   }
   return {
     project,
+    profile,
+    chooseProfile: (next: typeof profile) => {
+      setProfile(next)
+      setNotice('')
+    },
+    install: (target: Assignment, folder: string) => {
+      const isCustom = target.item.source.startsWith('https://')
+      setRules({ ...rules, [key(target, folder)]: isCustom ? 'Off' : 'On' })
+      setProfile(target.profile)
+      setProject(folder)
+      setNotice(
+        target.item.name +
+          ' installed for ' +
+          target.profile.name +
+          ' · ' +
+          folder +
+          (isCustom ? '. Access is off until you enable it.' : '. Available in new sessions.')
+      )
+    },
     choose,
     read,
     otherCopy,
@@ -148,6 +198,9 @@ export function useAccessDemo() {
                     ? `Remove the project rule. The current default is ${read(change).base?.toLowerCase()}.`
                     : `Override the default for ${project} only.`}
             </p>
+            {change.item.source.startsWith('https://') && change.next === 'On' && (
+              <p className="break-all">Only enable sources you have reviewed. {change.item.source}</p>
+            )}
             {otherCopy(change) && (
               <p className="font-medium">{otherCopy(change)} · This separate Skill will remain available.</p>
             )}
@@ -170,13 +223,8 @@ export function useAccessDemo() {
 
 export type AccessDemo = ReturnType<typeof useAccessDemo>
 
-export function AccessChoice({
-  item,
-  profile,
-  access,
-  compact = false
-}: Assignment & { access: AccessDemo; compact?: boolean }) {
-  const { base, rule, enabled } = access.read({ item, profile })
+export function AccessChoice({ item, profile, access }: Assignment & { access: AccessDemo }) {
+  const { base, rule } = access.read({ item, profile })
   if (!base) {
     const reason = item.projectOnly
       ? 'This profile does not discover the project folder.'
@@ -204,22 +252,9 @@ export function AccessChoice({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        {compact ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label={`${name}: ${label}`}
-            className={cn('min-w-22 gap-1 font-normal', !enabled && 'text-muted-foreground')}
-          >
-            {inherited ? <GlobeIcon className="size-3.5 text-muted-foreground" /> : null}
-            {enabled ? 'On' : 'Off'}
-            <ChevronDownMdIcon className="size-3.5 text-muted-foreground" />
-          </Button>
-        ) : (
-          <SelectButton aria-label={`${name}: ${label}`} className="w-36">
-            {label}
-          </SelectButton>
-        )}
+        <SelectButton aria-label={name + ' · ' + label} className="w-36">
+          {label}
+        </SelectButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-48">
         <DropdownMenuLabel>

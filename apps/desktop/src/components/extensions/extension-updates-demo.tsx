@@ -10,7 +10,7 @@ import {
 } from '@/components/ui/dialog'
 import { ArrowRotateCwIcon, ArrowRightIcon, WarningIcon } from '@/components/ui/icons'
 import { providerName } from './extension-access-demo'
-import { ResourceIcon } from './extension-library-demo'
+import { ResourceIcon } from './extension-artwork'
 import { inventory, releases, type ExtensionSample } from './extension-samples'
 
 export const available = inventory.filter((item) => item.update)
@@ -27,8 +27,8 @@ export function UpdatesDemo({
 }) {
   const pending = available.filter((item) => !updated.has(item.name))
   return (
-    <div className="min-h-0 overflow-auto pb-8">
-      <div className="mx-auto flex max-w-196 flex-col gap-6">
+    <div className="pb-8">
+      <div className="flex flex-col gap-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="space-y-1">
             <h2 className="text-title">Available updates</h2>
@@ -41,11 +41,11 @@ export function UpdatesDemo({
             Check for updates
           </Button>
         </div>
-        <div className="surface-inset px-4">
+        <div>
           {pending.map(
             (item) =>
               item.update && (
-                <div key={item.name} className="flex flex-wrap items-center gap-3 py-4">
+                <div key={item.name} className="flex flex-wrap items-center gap-3 py-4 border-b last:border-b-0">
                   <ResourceIcon item={item} />
                   <div className="min-w-0 flex-1 basis-48 space-y-1">
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
