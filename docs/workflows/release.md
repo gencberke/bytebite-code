@@ -1,6 +1,12 @@
 # Releasing ByteBite Code
 
-**Start from either macOS or Windows.** Both channels require an explicit
+Maintain [three desktop platforms](platform-maintenance.md). The signed
+Stable and Beta workflows currently package macOS arm64 and Windows x64.
+Linux x86_64 uses [local packages](../platforms.md#local-linux-packages)
+and [development builds](#download-a-development-build-without-a-version-bump)
+with manual updates.
+
+**Start a signed release from macOS or Windows.** Both channels require an explicit
 request. Ordinary pushes never start a release. Only **Publish release** after
 review makes a draft visible to users.
 
@@ -58,7 +64,7 @@ for the offline lock refresh). Review changes and target gaps since each
    commit, remote main, Actions runs and drafts before retrying. If already
    pushed but never dispatched, use **Run workflow** for that commit.
 3. Wait for **all** [Actions jobs](https://github.com/gencberke/bytebite-code/actions/workflows/desktop-release.yml).
-   Both operating systems run the non-window checks and updater selection
+   The macOS and Windows jobs run the non-window checks and updater selection
    tests separately from packaging. The verification job downloads the six
    files and checks the channel, commit, hashes, pinned update keys and signed
    versions. A draft may exist even if a check failed. Hold it on any failure.

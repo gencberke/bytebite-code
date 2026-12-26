@@ -1,9 +1,10 @@
 # Maintaining ByteBite Code across platforms
 
-Develop on the machine you have. Consider macOS, Windows and Linux when
-choosing the design. **Daily macOS work can land without a Windows build,
-a Windows CI result or a second machine.** Windows implementation and
-verification can be grouped before the next Windows release.
+Maintain **three desktop platforms** from one codebase. For each shared
+change, trace what a user does on macOS, Windows and Linux. Test on the
+machine you have and record any checks that need another OS. Daily work
+can land without access to all three machines. Each target catches up
+from its own last verified revision before release.
 
 ## During development
 
@@ -20,7 +21,9 @@ Packaging and acceptance happen separately for each [release target](release.md)
 1. **Trace the change.** Identify the user action and what it touches on
    each platform. A queue rule belongs in the shared engine. A notification
    needs a host implementation. A new CLI argument may affect discovery,
-   quoting, process ownership and shutdown on both systems.
+   quoting, process ownership and shutdown on all three systems. Check
+   the same Stop and Quit guarantees for launchd jobs on macOS, Job Objects
+   on Windows and subreapers on Linux.
 2. **Keep the difference local.** Share the UI, Rust contracts and engine
    rules. Use the owning module's platform implementation for OS calls
    and target-specific dependencies. Reserve `cfg(unix)` for behavior shared
@@ -58,9 +61,13 @@ there is no issue. No separate task per change is needed.
 > Platform follow-up — Windows 11 x64 · CLI updates · Verify npm discovery
 > under a profile path with spaces, then restart the provider and check its version.
 
-Use the same convention for macOS work deferred from Windows. Keep observed
-capabilities and limitations in `docs/platforms.md` on the integrated branch.
-Record the build and OS tested. Keep temporary work lists out of that table.
+> Platform follow-up — Linux x86_64 · Window restore · Check saved size and
+> panel widths under Wayland and X11. Record the compositor and WebKitGTK version.
+
+Use this convention in any direction. For Linux, name the distribution and
+package format when they matter. Keep observed behavior and limits in
+[Platforms](../platforms.md). Record the build and OS tested there and keep
+temporary work lists on the issue or commit.
 
 ## Catch up before a release
 

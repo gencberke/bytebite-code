@@ -1975,13 +1975,15 @@ and Provider updates designs shown at `c9f2e78e`.
 
 Status: accepted
 
-Owner, 2026-12-13. Windows support is its own phase beside M1 to M3. It does
-not change the current course ([stabilization](roadmap.md#stabilization-before-m3),
-then M3) and starts on the owner's word. Development continues afterwards, so
-macOS and Windows are maintained together from one codebase; Linux will
-probably join later and is not planned yet. The
-[phase plan](plans/windows-phase.md) holds the proposed platform rules, the
-slices and the questions it waits on. Those proposals are not decided here.
+Owner, 2026-12-13. Windows support is a separate phase beside M1 to M3.
+The [Windows plan](plans/windows-phase.md) records the original proposal.
+Windows and macOS share one codebase and the phase leaves the
+[stabilization order](roadmap.md#stabilization-before-m3) intact.
+
+Owner, 2026-12-26. Maintain three desktop platforms together from that
+codebase. Include Linux alongside macOS and Windows in design, change
+review and verification planning. Follow [platform maintenance](workflows/platform-maintenance.md)
+and track [package and upgrade evidence](platforms.md) separately per target.
 
 ## D-87: The high-contrast hammerhead icon
 

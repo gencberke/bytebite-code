@@ -5,6 +5,11 @@ fact. A capability is **works**, **limited** (how), **unavailable** (why) or
 **unverified**. Evidence never transfers between platforms or between builds:
 a cell describes the build named under it.
 
+We maintain three desktop targets in one codebase. Review changes against
+the [platform maintenance workflow](workflows/platform-maintenance.md).
+For build and runtime evidence, see the [macOS and Windows table](#capability-by-platform)
+and the [Linux table](#linux-capabilities).
+
 The [Windows port](plans/windows-phase.md) is integrated. Stable 0.3.0
 (`34dfafc4`) shipped for macOS arm64 and experimental Windows x64.
 Published assets and updater signatures do not establish an installed
@@ -142,7 +147,7 @@ Prerequisites, once per machine:
 The checkout must have LF line endings, which `.gitattributes` sets for a new
 clone. A checkout made before that file existed keeps CRLF files until it is
 checked out again. The [development commands](README.md#development-commands)
-are the same on both platforms. For acceptance runs on a second Windows
+are shared across all three desktop platforms. For runs on a second Windows
 monitor, set `BYTEBITE_CODE_ACCEPTANCE_ORIGIN` to its desired top-left
 coordinates as `x,y` in logical pixels before `pnpm test:native`.
 Production builds ignore the variable. `node scripts/build-windows-icon.mjs` regenerates
@@ -213,6 +218,22 @@ the package to the original Arch output directory and run
 GNU tar, zstd and `vercmp` on PATH. This checks all six payload files and
 the package metadata. Packaging does not publish a release.
 
+### Linux capabilities
+
+These results cover Linux x86_64. The [verification record](#linux-verification)
+identifies the tested builds and which checks used isolated user spaces.
+
+| Capability | Status | Evidence or limit |
+| --- | --- | --- |
+| Start, reopen and hand off to the running app | Works | X11 activation and private history reopen passed. Native Wayland launch and close passed under Sway. |
+| History ownership and recovery | Works | H4 rejected a second writer and recovered the store after a forced exit on Debian. |
+| Provider lifecycle | Works | Scripted Codex streamed output, requested approval and stopped. Quit cleaned up a detached descendant. |
+| Window and layout | Limited | Size and panel widths restore. The compositor controls placement. Closing the last window quits the app. |
+| Workspace changes | Works | The Debian test exercised Git changes and the X11 clipboard. |
+| Remote access | Limited | A paired phone sent a follow-up and started a separate Session on a running Linux host with Codex. See [device coverage](plans/remote-access.md#evidence-so-far). |
+| Local packages | Limited | Debian and Ubuntu use a `.deb`. Arch uses a `.pkg.tar.zst`. Updates are manual. Installed upgrades remain unverified. |
+| Desktop integration | Unverified | Check notification delivery, idle inhibition, assistive technology and hardware rendering on a physical desktop. |
+
 ### Linux desktop behavior
 
 - The native frame owns move, resize and minimize. Closing the last window
@@ -259,7 +280,22 @@ The acceptance build also passed C1-stream and C4 in all three isolated user
 spaces. These checks shared the host kernel and used virtual displays.
 The isolated Arch accessibility bus was unavailable.
 
-See [Remote qualification](plans/remote-access.md#evidence-so-far) for
-cross-device tests. No live provider quota was used. Real provider sign-in,
-physical input, assistive technology, desktop notifications, idle inhibition,
-hardware graphics and installed upgrades remain unverified by these runs.
+The isolated runs used scripted providers. A separate [phone test](plans/remote-access.md#evidence-so-far)
+used the packaged Linux desktop at `03d98075` with an existing Codex login.
+Fresh provider sign-in and installed upgrades still need separate checks.
+
+### Checking a Linux change
+
+1. For a shared change, run the [focused checks](testing.md#select-checks-by-change-impact)
+   and exercise the affected flow. For process ownership, include
+   `cargo test -p bytebite-code-runtime --test linux_owned_processes`.
+2. For native behavior, record the distro, display server, compositor and
+   WebKitGTK version. Check the affected window behavior under X11 and
+   Wayland separately. Exercise Stop and Quit with scripted work.
+3. For packaging, verify the [local package](#local-linux-packages) on each
+   affected distribution. Check a clean install and an upgrade with a
+   disposable profile. Reopen a saved Session and verify launcher discovery.
+4. For Remote, use the [isolated two-desktop test](../packaging/remote/README.md#verify-the-integrated-application).
+   Record the desktop and web revisions separately. The gateway can run
+   after logout, but the Linux workspace needs an awake computer, a graphical
+   session and the running app.

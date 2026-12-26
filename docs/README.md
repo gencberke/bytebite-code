@@ -36,15 +36,15 @@ file, not every document in a category.
 | Agreed behavior / technical boundaries | Domain [specs](specs/README.md) / [architecture](architecture.md) |
 | How an agent makes an application code change | [Implementing a change](workflows/implementation.md) |
 | Keeping model instructions and tools current | [Agent context](workflows/agent-context.md) |
-| Cross-platform development and deferred checks | [Platform maintenance](workflows/platform-maintenance.md) |
-| Prepare Beta or Stable from either OS with `pnpm release:prepare`, verify downloads and recover | [Release checklist](workflows/release.md#manual-release-checklist) |
+| Maintaining macOS, Windows and Linux and tracking deferred checks | [Platform maintenance](workflows/platform-maintenance.md) |
+| Prepare Beta or Stable from macOS or Windows with `pnpm release:prepare`, verify downloads and recover | [Release checklist](workflows/release.md#manual-release-checklist) |
 | Open code structure changes | [Planned structure changes](architecture.md#planned-structure-changes), tracked under GEN-55 |
 | How design, engine and the real app meet | [Separate tracks](workflows/journey.md#design-and-engine-on-separate-tracks) |
 | Design principles, visual rules and engine requirements | [Style guide](design/STYLEGUIDE.md), [surfaces](design/surfaces.md), [engine needs](design/engine-needs.md) |
 | Each surface's pinned design revision and acceptance state | [UI checkpoint](design/ui-implementation-checkpoint.md) |
 | Work, handoffs and owner decisions | [Working agreement](working-agreement.md), task [workflows](workflows/README.md) |
 | Check selection / execution details | [Testing policy](testing.md) / [native testing guide](testing-native.md) |
-| What works on each OS and how to build on Windows and Linux | [Platforms](platforms.md) |
+| What works on each desktop OS and how to build it | [Platforms](platforms.md) · [Windows](platforms.md#building-on-windows) · [Linux](platforms.md#building-on-linux) |
 | Pair a computer, run a private gateway or diagnose a disconnect | [Remote access](remote-access.md) |
 | Technical plan for dependencies, risk or handoffs | One [plan](plans/README.md) linked from its issue; no plan per chat or routine edit |
 | Why a choice was made / previous observations | [Decisions](decisions.md) / [archive](archive/README.md) |
