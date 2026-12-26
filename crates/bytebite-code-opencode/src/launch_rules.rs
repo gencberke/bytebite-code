@@ -33,8 +33,12 @@ fn wildcard_matches(pattern: &str, text: &str) -> bool {
     pattern[p..].iter().all(|character| *character == '*')
 }
 
-fn manual_config(listing: &[u8], inherited: Option<&str>) -> Result<String, String> {
-    let unknown = || "Cannot safely apply OpenCode Manual permissions".to_owned();
+fn restricted_config(
+    listing: &[u8],
+    inherited: Option<&str>,
+    read_only: bool,
+) -> Result<String, String> {
+    let unknown = || "Cannot safely apply OpenCode permissions".to_owned();
     let agents: Value = serde_json::from_slice(listing).map_err(|_| unknown())?;
     let mut config: Value =
         serde_json::from_str(inherited.filter(|s| !s.trim().is_empty()).unwrap_or("{}"))
@@ -46,6 +50,10 @@ fn manual_config(listing: &[u8], inherited: Option<&str>) -> Result<String, Stri
         .or_insert_with(|| json!({}))
         .as_object_mut()
         .ok_or_else(unknown)?;
+    let agent_tools = bytebite_code_provider::AGENT_TOOLS
+        .iter()
+        .map(|tool| format!("{}_{tool}", bytebite_code_provider::AGENT_SERVER))
+        .collect::<Vec<_>>();
     let mut build = false;
     for agent in agents.as_array().ok_or_else(unknown)? {
         let name = agent["id"]
@@ -55,7 +63,13 @@ fn manual_config(listing: &[u8], inherited: Option<&str>) -> Result<String, Stri
         build |= name == "build";
         // Last matching rule wins. Replay in the same order, scoped only
         // to the two actions, retaining denials and narrowing allows to asks.
-        let mut rules = vec![];
+        // Deny unlisted actions (including third-party MCP and arbitrary shell), then
+        // replay only the original read permissions. Never override a user's denial.
+        let mut rules = if read_only {
+            vec![json!({"action":"*", "resource":"*", "effect":"deny"})]
+        } else {
+            vec![]
+        };
         let mut covered = [false; 2];
         for native in agent["permissions"].as_array().ok_or_else(unknown)? {
             let pattern = native["action"].as_str().ok_or_else(unknown)?;
@@ -65,6 +79,22 @@ fn manual_config(listing: &[u8], inherited: Option<&str>) -> Result<String, Stri
                 Some("deny") => "deny",
                 _ => return Err(unknown()),
             };
+            if read_only {
+                for action in ["read", "glob", "grep", "list"]
+                    .into_iter()
+                    .chain(agent_tools.iter().map(String::as_str))
+                {
+                    if wildcard_matches(pattern, action) {
+                        let effect = if native["effect"] == "allow" {
+                            "allow"
+                        } else {
+                            "deny"
+                        };
+                        rules.push(json!({"action":action,"resource":resource,"effect":effect}));
+                    }
+                }
+                continue;
+            }
             for (index, action) in ["edit", "shell"].iter().enumerate() {
                 if wildcard_matches(pattern, action) {
                     covered[index] |= resource == "*";
@@ -72,7 +102,7 @@ fn manual_config(listing: &[u8], inherited: Option<&str>) -> Result<String, Stri
                 }
             }
         }
-        if !covered.into_iter().all(|known| known) {
+        if !read_only && !covered.into_iter().all(|known| known) {
             return Err(unknown());
         }
         let settings = overrides
@@ -97,6 +127,7 @@ pub(crate) async fn read(
     executable: &Path,
     workspace: &Path,
     registry: Option<Arc<dyn RuntimeRegistry>>,
+    read_only: bool,
 ) -> Result<String, String> {
     let inherited = std::env::var_os(VARIABLE)
         .map(|s| {
@@ -117,7 +148,7 @@ pub(crate) async fn read(
             if !output.success {
                 return Err("OpenCode did not report its agent permissions".into());
             }
-            manual_config(&output.bytes, inherited.as_deref())
+            restricted_config(&output.bytes, inherited.as_deref(), read_only)
         },
     )
     .await
@@ -126,6 +157,9 @@ pub(crate) async fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn manual_config(listing: &[u8], inherited: Option<&str>) -> Result<String, String> {
+        restricted_config(listing, inherited, false)
+    }
     #[test]
     fn blank_inline_config_is_absent_but_invalid_json_is_refused() {
         let listing =
@@ -135,6 +169,39 @@ mod tests {
             assert_eq!(manual_config(listing, Some(blank)).unwrap(), baseline);
         }
         assert!(manual_config(listing, Some(" {")).is_err());
+    }
+
+    #[test]
+    fn read_only_keeps_private_reads_blocked_and_restricts_every_agent() {
+        let listing = ["build", "explore"].map(|id| {
+            json!({"id":id,"permissions":[
+                {"action":"*","resource":"*","effect":"allow"},
+                {"action":"read","resource":"private/*","effect":"deny"},
+                {"action":"shell","resource":"*","effect":"allow"}
+            ]})
+        });
+        let config: Value = serde_json::from_str(
+            &restricted_config(&serde_json::to_vec(&listing).unwrap(), None, true).unwrap(),
+        )
+        .unwrap();
+        for agent in ["build", "explore"] {
+            let rules = config["agents"][agent]["permissions"].as_array().unwrap();
+            let allowed = |action, resource| {
+                rules
+                    .iter()
+                    .rev()
+                    .find(|rule| {
+                        wildcard_matches(rule["action"].as_str().unwrap(), action)
+                            && wildcard_matches(rule["resource"].as_str().unwrap(), resource)
+                    })
+                    .is_some_and(|rule| rule["effect"] == "allow")
+            };
+            assert!(allowed("read", "main.rs"));
+            assert!(!allowed("read", "private/data"));
+            for action in ["shell", "edit", "external_write", "bytebite-code_unknown"] {
+                assert!(!allowed(action, "main.rs"));
+            }
+        }
     }
 
     #[test]

@@ -241,7 +241,8 @@ async fn each_session_calls_as_itself_in_every_mode_without_a_request() {
     let mut sessions = vec![];
     for (runtime_mode, interaction) in [
         ("manual", InteractionMode::Default),
-        ("accept-edits", InteractionMode::Default),
+        ("read-only", InteractionMode::Default),
+        ("auto", InteractionMode::Default),
         ("full-access", InteractionMode::Default),
         ("manual", InteractionMode::Plan),
     ] {
@@ -266,9 +267,9 @@ async fn each_session_calls_as_itself_in_every_mode_without_a_request() {
     // Each Session's own process received its own server, in the spec's
     // shape, by control request, and the endpoint answered it as that Session.
     let servers = fixture.journal("agent-servers.jsonl");
-    assert_eq!(servers.len(), 4);
+    assert_eq!(servers.len(), sessions.len());
     let answered = fixture.answered();
-    assert_eq!(answered.len(), 4);
+    assert_eq!(answered.len(), sessions.len());
     // Plan mode asked past the allowed-tools rule, as the live Claude Code
     // does; the adapter allowed the call without a Request.
     let asked: Vec<_> = fixture
@@ -292,7 +293,7 @@ async fn each_session_calls_as_itself_in_every_mode_without_a_request() {
         .iter()
         .map(|row| token(&row["servers"]["bytebite-code"]))
         .collect();
-    assert_eq!(tokens.len(), 4);
+    assert_eq!(tokens.len(), sessions.len());
     // The rule names tools only; neither arguments nor environment hold a credential.
     for launch in fixture.journal("launches.jsonl") {
         let arguments: Vec<String> = serde_json::from_value(launch["arguments"].clone()).unwrap();

@@ -679,3 +679,34 @@ async fn implicit_launch_retries_share_work_but_distinct_ids_start_new_jobs() {
     assert_eq!(fixture.script.prompts.lock().unwrap().len(), 4);
     fixture.script.release("hold:caller");
 }
+
+#[tokio::test]
+async fn ask_delegates_read_only_and_never_delegates_ask() {
+    let (fixture, _store) = checked_fixture().await;
+    let (_, token) = fixture.session_in("manual", "hold:parent").await;
+    for mode in ["manual", "edits", "full"] {
+        let call = DelegateCall {
+            permission_level: Some(mode.into()),
+            ..delegate_call("restricted")
+        };
+        assert_eq!(
+            code(fixture.delegate(&token, call).await),
+            AgentErrorCode::PermissionEscalationDenied
+        );
+    }
+    let task = fixture
+        .delegate(&token, delegate_call("hold:inspect"))
+        .await
+        .unwrap();
+    assert_eq!(task.runtime_mode.as_deref(), Some("safe"));
+    let change = fixture.engine.dispatch(Command::ConfigureWorkModes {
+        command_id: id(),
+        session_id: Some(task.session_id),
+        expected_provider_instance: "default".into(),
+        expected_draft_revision: None,
+        modes: modes("manual"),
+    });
+    assert!(!change.accepted);
+    fixture.script.release("hold:inspect");
+    fixture.script.release("hold:parent");
+}

@@ -231,7 +231,7 @@ async fn claude_reuses_its_runtime_and_acknowledges_each_changed_setting() {
         &engine,
         &session,
         "pick-mode",
-        "accept-edits",
+        "auto",
         InteractionMode::Default,
     );
     follow(&engine, &session, "new-mode");
@@ -251,7 +251,7 @@ async fn claude_reuses_its_runtime_and_acknowledges_each_changed_setting() {
     );
     assert_eq!(all[1]["effort"], "high");
     assert_eq!(all[2]["model"], "scripted-model");
-    assert_eq!(all[3]["mode"], "acceptEdits");
+    assert_eq!(all[3]["mode"], "auto");
     let wire = journal(&fixture.control, "turn-wire.jsonl");
     assert_eq!(wire.len(), 11, "{wire:?}");
     assert_eq!(wire[0]["event"], "prompt");
@@ -2614,6 +2614,17 @@ async fn claude_subagents_are_children_with_their_own_activity_and_requests() {
     let fixture = Fixture::new();
     fs::write(fixture.control.join("scenario"), "subagents").unwrap();
     let engine = fixture.open("claude");
+    assert!(
+        engine
+            .dispatch(Command::SaveSetting {
+                command_id: "use-auto".into(),
+                setting: bytebite_code_contracts::Setting {
+                    key: "general.defaultRuntimeMode".into(),
+                    value: serde_json::json!("auto")
+                },
+            })
+            .accepted
+    );
     ready(&engine, &fixture.workspace).await;
     let session_id = start(&engine);
     let control = || engine.read_session_control(&session_id).unwrap();
@@ -2748,6 +2759,17 @@ async fn stop_denies_a_childs_open_request() {
     let fixture = Fixture::new();
     fs::write(fixture.control.join("scenario"), "subagents").unwrap();
     let engine = fixture.open("claude");
+    assert!(
+        engine
+            .dispatch(Command::SaveSetting {
+                command_id: "use-auto".into(),
+                setting: bytebite_code_contracts::Setting {
+                    key: "general.defaultRuntimeMode".into(),
+                    value: serde_json::json!("auto")
+                },
+            })
+            .accepted
+    );
     ready(&engine, &fixture.workspace).await;
     let session_id = start(&engine);
     let control = || engine.read_session_control(&session_id).unwrap();
@@ -2795,6 +2817,17 @@ async fn a_background_childs_frame_before_the_next_turns_init_is_its_own() {
     fs::write(fixture.control.join("scenario"), "subagents").unwrap();
     fs::write(fixture.control.join("child-before-init"), "").unwrap();
     let engine = fixture.open("claude");
+    assert!(
+        engine
+            .dispatch(Command::SaveSetting {
+                command_id: "use-auto".into(),
+                setting: bytebite_code_contracts::Setting {
+                    key: "general.defaultRuntimeMode".into(),
+                    value: serde_json::json!("auto")
+                },
+            })
+            .accepted
+    );
     ready(&engine, &fixture.workspace).await;
     let session_id = start(&engine);
     let control = || engine.read_session_control(&session_id).unwrap();

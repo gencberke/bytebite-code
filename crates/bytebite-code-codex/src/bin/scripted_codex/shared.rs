@@ -113,7 +113,7 @@ pub(super) async fn serve(dir: &Path, scenario: &str) {
                         send(json!({"id":id,"result":{
                             "thread":{"id":thread,"ephemeral":false},
                             "cwd":workspace,"model":params["model"],"sandbox":sandbox(&params["sandbox"]),
-                            "approvalPolicy":params["approvalPolicy"],"approvalsReviewer":"user"
+                            "approvalPolicy":params["approvalPolicy"],"approvalsReviewer":params["approvalsReviewer"]
                         }})).await;
                     }
                     Some("thread/resume") => {

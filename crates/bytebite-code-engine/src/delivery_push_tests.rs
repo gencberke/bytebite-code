@@ -826,7 +826,7 @@ async fn a_request_a_waiting_call_returned_is_not_pushed_as_well() {
     let (parent, token) = fixture.session(prompt).await;
     fixture.steerable(&parent).await;
     let reply = fixture
-        .delegate(&token, waiting("hold:asking child", "Asking child"))
+        .delegate(&token, waiting("question: waiting child", "Asking child"))
         .await
         .unwrap();
     let task = reply.task.expect("the asking task");

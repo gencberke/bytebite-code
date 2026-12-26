@@ -640,7 +640,8 @@ impl Router {
         // Stop of the parent also interrupts its linked children's Turns.
         let child_interrupt = method == "turn/interrupt"
             && thread.is_some_and(|thread| self.child_threads.get(thread) == Some(&owner));
-        if (!attaching || method == "thread/resume")
+        if !(method == "config/read" && thread.is_none())
+            && (!attaching || method == "thread/resume")
             && thread != route.thread.as_deref()
             && !child_interrupt
         {

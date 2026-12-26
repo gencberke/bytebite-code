@@ -1,4 +1,10 @@
-import { EditPencilIcon, ExclamationMarkCircleIcon, HandRaisedIcon, ShieldCheckIcon } from '@/components/ui/icons'
+import {
+  EditPencilIcon,
+  EyeIcon,
+  ExclamationMarkCircleIcon,
+  HandRaisedIcon,
+  ShieldCheckIcon
+} from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -15,6 +21,7 @@ import { cn } from '@/lib/class-names'
 import type { RuntimeModeView } from './composer-view'
 
 const modeIcon = {
+  read: EyeIcon,
   ask: HandRaisedIcon,
   edits: EditPencilIcon,
   auto: ShieldCheckIcon,

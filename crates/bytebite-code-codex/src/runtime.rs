@@ -34,10 +34,16 @@ impl Runtime {
         workspace: &Path,
         trace_output: Option<TraceOutput>,
         registry: Option<Arc<dyn RuntimeRegistry>>,
-        sandbox: &str,
-        approval: &str,
+        mode: crate::ModePolicy,
         home_environment: Option<(&str, &Path)>,
     ) -> Result<Self, String> {
+        let crate::ModePolicy {
+            sandbox,
+            approval,
+            reviewer,
+            ..
+        } = mode;
+        let reviewer_config = format!("approvals_reviewer=\"{reviewer}\"");
         let sandbox_config = format!("sandbox_mode=\"{sandbox}\"");
         let approval_config = format!("approval_policy=\"{approval}\"");
         let mut communication = Communication::new(registry.as_deref(), Agent::Codex);
@@ -52,7 +58,7 @@ impl Runtime {
                 "-c",
                 &approval_config,
                 "-c",
-                "approvals_reviewer=\"user\"",
+                &reviewer_config,
             ],
             registry,
             home_environment,

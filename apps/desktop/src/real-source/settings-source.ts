@@ -86,11 +86,11 @@ function titleFromSetting(value: unknown): TitleModelSelection | null {
   return { providerInstance: selection.providerInstance, model: selection.model, effort: selection.effort ?? null }
 }
 
-const permissionLevels: readonly PermissionLevel[] = ['approval-required', 'auto-accept-edits', 'full-access']
+const permissionLevels: readonly PermissionLevel[] = ['read-only', 'approval-required', 'auto', 'full-access']
 
 /** One level of the ladder; anything else, such as the earlier per-provider object, reads as no choice, as the engine does. */
 const permissionFromSetting = (value: unknown): PermissionLevel | null =>
-  permissionLevels.find((level) => level === value) ?? null
+  value === 'auto-accept-edits' ? 'approval-required' : (permissionLevels.find((level) => level === value) ?? null)
 
 /** Steer only when saved as such; anything else, or no value, queues as before the setting existed. */
 const followUpFromSetting = (value: unknown): FollowUpBehavior => (value === 'steer' ? 'steer' : 'queue')

@@ -62,6 +62,33 @@ const receipt = (command, accepted = true) => ({
   error: accepted ? null : 'Already dispatched'
 })
 
+test('a delegated Session omits Ask without changing its parent menu', () => {
+  const data = snapshot()
+  data.providerChecks[0].workModeCatalog = partialWire({
+    defaultModes: { runtimeMode: 'manual', interactionMode: 'default' },
+    runtimeModes: [
+      { id: 'manual', level: 'approval-required' },
+      { id: 'read-only', level: 'read-only' },
+      { id: 'auto', level: 'auto' }
+    ]
+  })
+  data.sessions[1].delegatedBy = { parentSessionId: 's1', taskId: 'task' }
+  data.sessions[1].nextWorkModes = { runtimeMode: 'read-only', interactionMode: 'default' }
+  const source = createRealWorkControlSource(async () => {
+    throw new Error('Unexpected command')
+  })
+  source.update(data)
+  const { s1, s2 } = source.read().sessions
+  assert.deepEqual(
+    s1.catalog?.runtimeModes.map((mode) => mode.id),
+    ['manual', 'read-only', 'auto']
+  )
+  assert.deepEqual(
+    s2.catalog?.runtimeModes.map((mode) => mode.id),
+    ['read-only', 'auto']
+  )
+})
+
 test('engine snapshots own queued settings and pause while receipts do not mutate them', async () => {
   const commands = []
   const source = createRealWorkControlSource(async (command) => {
@@ -163,7 +190,7 @@ test('saved selection uses the bound catalog revision and queue admission uses p
   const modelSelection = { ...selection, model: 'model-b', effort: null }
   data.providerChecks[0].availability.models.push(partialWire({ id: modelSelection.model, efforts: ['low'] }))
   data.providerChecks[0].workModeCatalog = partialWire({
-    defaultModes: { runtimeMode: 'workspace-write', interactionMode: 'default' }
+    defaultModes: { runtimeMode: 'auto', interactionMode: 'default' }
   })
   source.update(data)
   const patch = { selection: modelSelection, runtimeMode: 'read-only' }
@@ -305,9 +332,9 @@ test('mode commands capture the draft identity and receipts never replace a newe
   const data = snapshot()
   /** @type {WorkModeCatalog} */
   const catalog = {
-    defaultModes: { runtimeMode: 'workspace-write', interactionMode: 'default' },
+    defaultModes: { runtimeMode: 'auto', interactionMode: 'default' },
     runtimeModes: [
-      { id: 'workspace-write', label: 'Accept edits', description: '', warning: false, level: 'auto-accept-edits' },
+      { id: 'auto', label: 'Auto', description: '', warning: false, level: 'auto' },
       { id: 'full-access', label: 'Full access', description: '', warning: true, level: 'full-access' }
     ],
     supportsPlan: true,
@@ -358,7 +385,7 @@ test('a work settings change locks only the Session it started in', async () => 
   })
   const data = snapshot()
   data.providerChecks[0].workModeCatalog = partialWire({
-    defaultModes: { runtimeMode: 'workspace-write', interactionMode: 'default' }
+    defaultModes: { runtimeMode: 'auto', interactionMode: 'default' }
   })
   source.update(data)
 

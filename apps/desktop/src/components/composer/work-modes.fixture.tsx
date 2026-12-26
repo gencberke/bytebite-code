@@ -6,56 +6,15 @@ import type { RuntimeModeView } from './composer-view'
 import { ModelOptionsPicker } from './model-options-picker'
 import { RuntimeModePicker } from './runtime-mode-picker'
 
-// Pending comparisons for the real provider-native controls. Existing approved fixtures stay intact.
-const codexModes: RuntimeModeView[] = [
-  {
-    id: 'read-only',
-    label: 'Read only',
-    description: 'Inspect without workspace writes; request approval when needed.',
-    icon: 'ask'
-  },
-  {
-    id: 'workspace-write',
-    label: 'Accept edits',
-    description: 'Work in the workspace and ask when approval is needed.',
-    icon: 'edits'
-  },
-  {
-    id: 'full-access',
-    label: 'Full access',
-    description: 'Work without approval prompts.',
-    icon: 'full',
-    warning: true
-  }
-]
-const claudeModes: RuntimeModeView[] = [
-  { id: 'manual', label: 'Manual', description: 'Ask before actions that require permission.', icon: 'ask' },
-  {
-    id: 'accept-edits',
-    label: 'Accept edits',
-    description: 'Accept file edits and ask about other actions.',
-    icon: 'edits'
-  },
-  {
-    id: 'full-access',
-    label: 'Full access',
-    description: 'Skip routine permission prompts; provider restrictions still apply.',
-    icon: 'full',
-    warning: true
-  }
-]
+import { fallbackRuntimeModes } from './work-mode-wording'
 
-/** Manual and Full access, without Plan (GEN-306). */
-const openCodeModes: RuntimeModeView[] = [
-  { id: 'manual', label: 'Manual', description: 'Ask before edits and commands.', icon: 'ask' },
-  {
-    id: 'full-access',
-    label: 'Full access',
-    description: 'Allow each action without asking; questions still wait for you.',
-    icon: 'full',
-    warning: true
-  }
+const openCodeModes = fallbackRuntimeModes
+const codexModes: RuntimeModeView[] = [
+  ...openCodeModes.slice(0, 2),
+  { id: 'auto', label: 'Auto', description: 'Let the provider review actions. You may still be asked.', icon: 'auto' },
+  ...openCodeModes.slice(2)
 ]
+const claudeModes = codexModes
 
 function ComposerFrame({ children, menuRoom }: { children: ReactNode; menuRoom?: boolean }) {
   return (
@@ -153,7 +112,7 @@ export const codexFullAccess = defineFixture({ render: () => <WorkModeComposer p
 export const claudeFullAccess = defineFixture({ render: () => <WorkModeComposer provider="claude" fullAccess /> })
 
 /** An idle Codex Session in the mode a new one starts in, beside the real app's idle composer. */
-export const codexIdle = defineFixture({ render: () => <WorkModeComposer provider="codex" mode="workspace-write" /> })
+export const codexIdle = defineFixture({ render: () => <WorkModeComposer provider="codex" mode="manual" /> })
 
 /** OpenCode permission menu (pending, GEN-306). */
 export const openCodeModeMenu = defineFixture({ render: () => <WorkModeComposer provider="opencode" menuOpen /> })

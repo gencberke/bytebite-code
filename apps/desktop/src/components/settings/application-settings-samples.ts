@@ -7,9 +7,10 @@ export const applicationSettings = {
   editor: 'system',
   defaultPermission: 'full-access',
   permissionModes: {
-    provider: 'Codex: Accept edits · Claude: Manual',
-    'approval-required': 'Codex: Read only · Claude: Manual',
-    'auto-accept-edits': 'Codex: Accept edits · Claude: Accept edits',
+    provider: 'Codex: Ask · Claude: Ask',
+    'read-only': 'Codex: Read only · Claude: Read only',
+    'approval-required': 'Codex: Ask · Claude: Ask',
+    auto: 'Codex: Auto · Claude: Auto',
     'full-access': 'Codex: Full access · Claude: Full access'
   },
   title: {

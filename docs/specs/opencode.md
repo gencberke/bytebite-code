@@ -42,7 +42,7 @@ also accept the requested value from the `config_option_update` that follows
 its reply, as the Interface section requires (today it accepts only the
 reply). And the launch must carry an environment value: the client and the
 runtime pass only a configuration directory today, not a string such as
-`OPENCODE_CONFIG_CONTENT`. (Manual uses this capability.) The Turn loop, Request bookkeeping and question form
+`OPENCODE_CONFIG_CONTENT`. (Ask and Read only use this capability.) The Turn loop, Request bookkeeping and question form
 mapping are in the Antigravity crate, not in the client, so the plan decides
 whether they are shared or adapted.
 
@@ -84,7 +84,7 @@ OpenCode's shared background service during a Turn.
 | --- | --- | --- |
 | Continuation (follow-up, resume after restart) | yes | `session/load` in a fresh process replayed history and kept settings (observed); a follow-up after it completed (live OL2, 2026-12-07) |
 | Interrupt (Stop) | yes | `session/cancel` during a pending approval, a pending question and a running command (observed); with children open, the process is closed instead (D-76) |
-| Approvals | Manual or Full access | `session/request_permission` opens a card in Manual. Full access allows once. |
+| Approvals | Read only, Ask or Full access | `session/request_permission` opens a card in Ask. Full access allows once. |
 | Questions | yes | A form `elicitation/create` from the `question` tool, answered on its card (live OL5, 2026-12-07) |
 | Steering a running Turn | yes, when the agent advertises it | The user's steer from the composer and the app's own input take the same route (D-83; the user's steer was off from 2026-12-08 until the owner asked for it on 2026-12-14). When the runtime does not advertise the extension, the adapter reports steering unavailable for this Turn. The composer offers Queue and hides Steer. The ACP extension `_session/steering {sessionId, prompt}`, when `initialize` advertises `_meta.steering.supported`: `injected` is the receipt, the running tool is not cancelled and the one prompt response still ends the Turn; a steer during the final answer makes the Turn take one more step (observed live on 2026-12-08, [findings](../reference/m2-subagent-flow-findings.md#what-an-outside-host-can-use)). A second `session/prompt` is refused and never used. Steering opens at the Turn's first update; a steer with Skills is refused. Scripted peer, and live through the adapter on 2026-12-08 ([findings](../reference/m2-subagent-flow-findings.md#sixth-round-a-parent-and-its-child-on-different-providers-verified-live)). |
 | Rollback | no | Not offered over ACP |
@@ -119,15 +119,15 @@ Full access on 2026-12-16 (GEN-306, amending D-76).
 | App mode | OpenCode behavior |
 | --- | --- |
 | Full access (default) | Launch `build` with the inherited configuration unchanged. OpenCode enforces denials and the adapter answers permission requests with `allow_once` when offered. |
-| Manual | Launch `build` with per-agent ask rules for edits and shell commands. Present permission requests for an explicit one-time choice. |
+| Ask | Launch `build` with per-agent ask rules for edits and shell commands. Present permission requests for an explicit one-time choice. |
+| Read only | Deny by default for every agent and replay only existing allows for read, glob, grep, list and the app's scoped tools. Decline remaining permission requests. |
 
-Questions open cards in either mode. Plan and Accept edits remain unavailable.
-The global approval-required default selects Manual. Unsupported saved modes
-fall back to the provider default. Mode changes require a new process and
-load the same conversation. Ordinary follow-ups can reuse the process.
+Questions retain their own cards. OpenCode has no native Auto. Unsupported
+saved modes fall back to Ask. A change of permissions starts a new process
+and loads the same conversation. Ordinary follow-ups can reuse the process.
 
-Manual reads effective agents with `opencode --standalone debug agents`.
-In launch-local `OPENCODE_CONFIG_CONTENT`, append matching rules in order
+Ask and Read only read effective agents with `opencode --standalone debug agents`.
+In Ask, use the following rule. In launch-local `OPENCODE_CONFIG_CONTENT`, append matching rules in order
 for each agent's edit and shell actions, preserving denials and changing
 allows to asks. Keep other inline settings. Refuse an unreadable or incomplete
 policy or a changed policy on recheck after opening the conversation, before
@@ -273,7 +273,7 @@ tools as the other providers' do
 - **Approvals.** OpenCode's own policy allows every tool, so the app's tools
   normally ask nothing. A request that still arrives, as a user's own ask
   rule would make it, is answered with Allow once in Full access and
-  opens a card in Manual. A child's request between Turns
+  opens a card in Ask. A child's request between Turns
   is refused as every such request is.
 - **Refusal.** When OpenCode refuses the request carrying the server, the
   credential is withdrawn and the conversation is opened once more without
@@ -289,7 +289,7 @@ tools as the other providers' do
   stderr is removed by the shared ACP client and stderr tail before it
   becomes an event or saved detail.
 - **Delegation.** The shared [permission ceiling](session-delegation.md) applies
-  to both Manual and Full access. A narrower caller cannot select Full access.
+  to all three modes. A narrower caller cannot select Full access.
 
 ## Entities
 
@@ -432,8 +432,8 @@ Scripted, through real owned processes against `bytebite-code-scripted-opencode`
 - A first Full access Turn launches `opencode acp` without `OPENCODE_CONFIG_CONTENT` and
   reads no configuration, opens a conversation, applies the model and mode
   `build` and writes no prompt before each setting is acknowledged.
-- Manual asks before both writes and commands. Modes have separate reuse keys.
-  Changed launch rules prevent prompting. Accept edits and Plan are refused.
+- Ask asks before both writes and commands. Modes have separate reuse keys.
+  Changed launch rules prevent prompting. Auto and Plan are refused.
 - A follow-up keeps its runtime; a restart loads the conversation without its
   replayed history and sets `default` over the effort it restored.
 - A Session saved in Plan before D-76 reopens in Full access with

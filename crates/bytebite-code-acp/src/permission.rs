@@ -57,6 +57,17 @@ pub fn permission_request(params: &Value) -> Result<PermissionRequest, &'static 
     })
 }
 
+impl PermissionRequest {
+    /// Refuse just this call, without changing the provider's future permissions.
+    pub fn decline(&self) -> Value {
+        self.options
+            .iter()
+            .find(|option| option.kind == "reject_once")
+            .map(|option| permission_selected(&option.id))
+            .unwrap_or_else(permission_cancelled)
+    }
+}
+
 /// The response that picks one offered option.
 pub fn permission_selected(option_id: &str) -> Value {
     json!({"outcome": {"outcome": "selected", "optionId": option_id}})

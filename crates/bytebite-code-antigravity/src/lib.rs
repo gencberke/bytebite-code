@@ -17,7 +17,7 @@ use async_trait::async_trait;
 use bytebite_code_acp::{CallFailure, ConfigOption, Connection, HttpMcpServer};
 use bytebite_code_contracts::{
     InteractionMode, ModelSelection, PermissionLevel, ProviderAvailability, ProviderCapabilities,
-    ProviderCompatibility, WorkModeCatalog, WorkModeInfo, WorkModes,
+    ProviderCompatibility, WorkModeCatalog, WorkModes,
 };
 use bytebite_code_provider::InspectionError;
 use bytebite_code_provider::{
@@ -320,28 +320,9 @@ impl Provider for AntigravityProvider {
                 },
             },
             runtime_modes: vec![
-                WorkModeInfo {
-                    id: "manual".into(),
-                    label: "Manual".into(),
-                    description: "Ask before edits and commands.".into(),
-                    warning: false,
-                    level: PermissionLevel::ApprovalRequired,
-                },
-                WorkModeInfo {
-                    id: "accept-edits".into(),
-                    label: "Accept edits".into(),
-                    description: "Accept file edits and ask about other actions.".into(),
-                    warning: false,
-                    level: PermissionLevel::AutoAcceptEdits,
-                },
-                WorkModeInfo {
-                    id: "full-access".into(),
-                    label: "Full access".into(),
-                    description: "Allow each action without asking; questions still wait for you."
-                        .into(),
-                    warning: true,
-                    level: PermissionLevel::FullAccess,
-                },
+                PermissionLevel::ApprovalRequired.mode(),
+                PermissionLevel::Auto.mode(),
+                PermissionLevel::FullAccess.mode(),
             ],
             supports_plan: true,
             plan_runtime_label: Some("Plan".into()),

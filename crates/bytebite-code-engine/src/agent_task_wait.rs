@@ -2,7 +2,7 @@
 //! agent waits inside its working Turn for the tasks it delegated, as a
 //! provider's own subagents hand their result back mid-Turn. The call
 //! returns once a watched task ends (with `all`, once every one has) or its
-//! child asks something this caller was not told of yet, or at its deadline,
+//! child asks a question this caller was not told of yet, or at its deadline,
 //! capped at the caller's provider's call length as `wait` is (D-72); the
 //! agent calls it again while work runs. A waiting `delegate` holds its call
 //! the same way on its one task (`delegate_wait`). Results remain replayable
@@ -17,7 +17,7 @@ use super::agent_calls::{
     wait_seconds, working_turn,
 };
 use super::agent_credentials::{AcceptedCredential, CallerScope};
-use super::agent_task_requests::unanswered_ids;
+use super::agent_task_requests::iter_unanswered;
 use super::agent_tasks::PUSHING;
 use super::delegated_tasks::{self, DelegatedTask, TaskState};
 use super::{Engine, Inner, State, id};
@@ -295,7 +295,7 @@ impl Engine {
 
     /// A waiting `delegate`: hold the call on its one task as `task_wait`
     /// does from `started`, the call's start. The task's ended state and
-    /// result return in the reply, awaiting confirmation; a Request its child asks
+    /// result return in the reply, awaiting confirmation; a question its child asks
     /// first returns as `task_wait` reports it; at the cap the task still
     /// runs and its result comes later as any unread one does.
     pub(super) async fn delegate_wait(
@@ -453,9 +453,10 @@ impl Engine {
             .into_iter()
             .partition(|task| task.state != TaskState::Running);
         let (asking, quiet): (Vec<_>, Vec<_>) = running.into_iter().partition(|task| {
-            unanswered_ids(state, &task.child_session_id)
-                .iter()
-                .any(|id| !reported.contains(id))
+            // Permission cards wait for the user. Returning the tool call early
+            // would prompt the parent model solely to review a permission.
+            iter_unanswered(state, &task.child_session_id)
+                .any(|request| request.question.is_some() && !reported.contains(&request.id))
         });
         let still = u32::try_from(asking.len() + quiet.len()).unwrap_or(u32::MAX);
         // With `all`, an ended result waits, unread, for the rest.
@@ -549,7 +550,8 @@ fn report_requests(state: &mut State, parent: &str, told: Vec<String>) {
     let open: HashSet<String> = state
         .running_tasks
         .delegated_by(parent)
-        .flat_map(|task| unanswered_ids(state, &task.child))
+        .flat_map(|task| iter_unanswered(state, &task.child))
+        .map(|request| request.id.clone())
         .collect();
     let reported = state
         .reported_requests

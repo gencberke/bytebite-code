@@ -326,10 +326,9 @@ async fn a_parent_allows_only_what_it_could_do_itself_and_can_deny() {
         [AgentDecision::Allow, AgentDecision::Deny]
     );
 
-    // Its Turn ended, the parent can answer nothing. The notice of the
-    // open Request then starts the parent's next Turn, which ends too.
+    // The approval never starts another parent Turn.
     fixture.script.release("hold:full parent");
-    fixture.settled(&parent, 2).await;
+    fixture.settled(&parent, 1).await;
     assert_eq!(
         code(
             fixture
@@ -628,13 +627,14 @@ async fn approvals_show_long_commands_and_never_allow_an_omitted_tail() {
                 &token,
                 DelegateCall {
                     permission_level: Some("safe".into()),
-                    wait: true,
                     ..delegate_call(&prompt)
                 },
             )
             .await
             .unwrap();
-        let listed = &task.task.as_ref().unwrap().requests[0];
+        fixture.asked(&task.session_id).await;
+        let task = fixture.task_status(&token, &task.task_id).await.unwrap();
+        let listed = &task.requests[0];
         let wire = serde_json::to_value(listed).unwrap();
         assert_eq!(listed.decisions.contains(&AgentDecision::Allow), fits);
         if fits {
@@ -726,4 +726,63 @@ async fn oversized_question_is_reported_once_and_stays_open_for_the_user() {
     assert!(fixture.task_wait(&token, None, 1).await.unwrap().timed_out);
     assert_eq!(fixture.open_in(&child.session_id), 1);
     fixture.script.release("hold:parent");
+}
+
+#[tokio::test]
+async fn auto_approval_stays_in_the_parent_dock_without_a_model_turn() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session_in("full", "hold:parent").await;
+    let task = fixture
+        .delegate(
+            &token,
+            DelegateCall {
+                permission_level: Some("edits".into()),
+                ..delegate_call("hold:asking auto")
+            },
+        )
+        .await
+        .unwrap();
+    let request = fixture.asked(&task.session_id).await;
+    let waited = fixture.task_wait(&token, None, 1).await.unwrap();
+    assert!(
+        waited.timed_out,
+        "an approval must not wake the waiting parent"
+    );
+    let status = fixture.task_status(&token, &task.task_id).await.unwrap();
+    assert!(status.requests[0].user_only && status.requests[0].decisions.is_empty());
+    for decision in [AgentDecision::Allow, AgentDecision::Deny] {
+        assert_eq!(
+            code(
+                fixture
+                    .task_answer(&token, decide(&task.task_id, &request, decision))
+                    .await
+            ),
+            AgentErrorCode::PermissionEscalationDenied
+        );
+    }
+    let summary = fixture
+        .engine
+        .read_session_control(&parent)
+        .unwrap()
+        .summary;
+    assert!(summary.queue.entries.is_empty());
+    assert_eq!(
+        summary.child_requests.unwrap()[0].session_id,
+        task.session_id
+    );
+    fixture.script.release("hold:parent");
+    fixture.settled(&parent, 0).await;
+    assert_eq!(fixture.open_in(&task.session_id), 1);
+    assert!(
+        fixture
+            .engine
+            .dispatch(Command::AnswerRequest {
+                command_id: id(),
+                session_id: task.session_id,
+                request_id: request,
+                option_id: "deny".into()
+            })
+            .accepted
+    );
+    fixture.script.release("hold:asking auto");
 }

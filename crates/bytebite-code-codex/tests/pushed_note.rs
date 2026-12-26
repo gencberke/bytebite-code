@@ -76,7 +76,7 @@ async fn push(control_files: &[&str], text: &str) -> Pushed {
             skills: Vec::new(),
             model_selection: selection,
             work_modes: Some(WorkModes {
-                runtime_mode: "workspace-write".into(),
+                runtime_mode: "manual".into(),
                 interaction_mode: InteractionMode::Default,
             }),
             attachments: vec![],

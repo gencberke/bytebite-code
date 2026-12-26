@@ -320,6 +320,17 @@ async fn an_invoked_subagent_is_a_child_that_ends_with_its_turn() {
 
     let fixture = Fixture::with_scenario("subagents");
     let engine = fixture.open();
+    assert!(
+        engine
+            .dispatch(Command::SaveSetting {
+                command_id: "use-auto".into(),
+                setting: bytebite_code_contracts::Setting {
+                    key: "general.defaultRuntimeMode".into(),
+                    value: serde_json::json!("auto")
+                },
+            })
+            .accepted
+    );
     engine.start_provider_checks();
     wait(|| engine.snapshot().draft.is_some_and(|setup| !setup.checking)).await;
     let configured = engine.dispatch(Command::Configure {

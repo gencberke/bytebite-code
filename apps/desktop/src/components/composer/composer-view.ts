@@ -20,7 +20,7 @@ export type RuntimeModeView = {
   id: string
   label: string
   description: string
-  icon: 'ask' | 'edits' | 'auto' | 'full'
+  icon: 'read' | 'ask' | 'edits' | 'auto' | 'full'
   /** The mode removes approvals; shown in the warning color. */
   warning?: boolean
 }

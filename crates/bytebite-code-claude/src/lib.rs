@@ -23,8 +23,8 @@ mod usage_limits;
 use async_trait::async_trait;
 use bytebite_code_contracts::{
     InteractionMode, ItemKind, ModelInfo, ModelSelection, PermissionLevel, ProviderAvailability,
-    ProviderCapabilities, ToolAction, WorkItem, WorkModeCatalog, WorkModeInfo, WorkModes,
-    WorkStatus, path_spelling,
+    ProviderCapabilities, ToolAction, WorkItem, WorkModeCatalog, WorkModes, WorkStatus,
+    path_spelling,
 };
 use bytebite_code_provider::InspectionError;
 use bytebite_code_provider::{
@@ -66,7 +66,8 @@ fn missing_at(path: &Path) -> String {
 pub enum Mode {
     #[default]
     Manual,
-    AcceptEdits,
+    ReadOnly,
+    Auto,
     Plan,
     FullAccess,
 }
@@ -77,19 +78,22 @@ impl Mode {
         };
         let execution = match modes.runtime_mode.as_str() {
             "manual" => Self::Manual,
-            "accept-edits" => Self::AcceptEdits,
+            "read-only" => Self::ReadOnly,
+            "auto" => Self::Auto,
             "full-access" => Self::FullAccess,
             _ => return Err("Unsupported Claude permission mode".into()),
         };
         Ok(match modes.interaction_mode {
             InteractionMode::Default => execution,
+            InteractionMode::Plan if matches!(execution, Self::ReadOnly) => Self::ReadOnly,
             InteractionMode::Plan => Self::Plan,
         })
     }
     fn flag(self) -> &'static str {
         match self {
             Self::Manual => "manual",
-            Self::AcceptEdits => "acceptEdits",
+            Self::ReadOnly => "dontAsk",
+            Self::Auto => "auto",
             Self::Plan => "plan",
             Self::FullAccess => "bypassPermissions",
         }
@@ -102,14 +106,18 @@ impl Mode {
     }
     fn label(self) -> &'static str {
         match self {
-            Self::Manual => "Manual",
-            Self::AcceptEdits => "Accept edits",
+            Self::Manual => "Ask",
+            Self::ReadOnly => "Read only",
+            Self::Auto => "Auto",
             Self::Plan => "Plan",
             Self::FullAccess => "Full access",
         }
     }
     fn tool_restrictions(self) -> &'static str {
         match self {
+            Self::ReadOnly => {
+                "EnterPlanMode,ExitPlanMode,Write,Edit,NotebookEdit,Bash,PowerShell,Agent"
+            }
             Self::Plan => "EnterPlanMode",
             _ => "EnterPlanMode,ExitPlanMode",
         }
@@ -460,7 +468,8 @@ impl Provider for ClaudeProvider {
         Some(WorkModeCatalog {
             default_modes: WorkModes {
                 runtime_mode: match self.mode {
-                    Mode::AcceptEdits => "accept-edits",
+                    Mode::ReadOnly => "read-only",
+                    Mode::Auto => "auto",
                     Mode::FullAccess => "full-access",
                     Mode::Manual | Mode::Plan => "manual",
                 }
@@ -472,28 +481,10 @@ impl Provider for ClaudeProvider {
                 },
             },
             runtime_modes: vec![
-                WorkModeInfo {
-                    id: "manual".into(),
-                    label: "Manual".into(),
-                    description: "Ask before actions that require permission.".into(),
-                    warning: false,
-                    level: PermissionLevel::ApprovalRequired,
-                },
-                WorkModeInfo {
-                    id: "accept-edits".into(),
-                    label: "Accept edits".into(),
-                    description: "Accept file edits and ask about other actions.".into(),
-                    warning: false,
-                    level: PermissionLevel::AutoAcceptEdits,
-                },
-                WorkModeInfo {
-                    id: "full-access".into(),
-                    label: "Full access".into(),
-                    description:
-                        "Skip routine permission prompts; provider restrictions still apply.".into(),
-                    warning: true,
-                    level: PermissionLevel::FullAccess,
-                },
+                PermissionLevel::ReadOnly.mode(),
+                PermissionLevel::ApprovalRequired.mode(),
+                PermissionLevel::Auto.mode(),
+                PermissionLevel::FullAccess.mode(),
             ],
             supports_plan: true,
             plan_runtime_label: Some("Plan".into()),
@@ -737,6 +728,11 @@ impl Provider for ClaudeProvider {
         } else {
             "--session-id"
         };
+        let mut settings = json!({"env":{"CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR":"1","CLAUDE_CODE_ENABLE_TODO_TOOLS":"1","MCP_TOOL_TIMEOUT":"300000"}});
+        if matches!(mode, Mode::ReadOnly) {
+            settings["disableAllHooks"] = json!(true);
+        }
+        let settings = settings.to_string();
         let mut args = vec![
             "-p",
             "--input-format",
@@ -759,7 +755,7 @@ impl Provider for ClaudeProvider {
             // default; a waiting call on the app's tools is held up to
             // `agent_call_seconds` (verified live: a 90 s call returned).
             // Keep a shell cd from changing the next prompt's system/init cwd.
-            r#"{"env":{"CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR":"1","CLAUDE_CODE_ENABLE_TODO_TOOLS":"1","MCP_TOOL_TIMEOUT":"300000"}}"#,
+            &settings,
             "--model",
             &request.model_selection.model,
             "--effort",
@@ -767,6 +763,10 @@ impl Provider for ClaudeProvider {
             flag,
             &reference,
         ];
+        if matches!(mode, Mode::ReadOnly) {
+            // dontAsk alone still permits actions allowed in user settings.
+            args.extend(["--tools", "Read,Glob,Grep", "--strict-mcp-config"]);
+        }
         if let Some(fork) = &request.fork {
             args.extend(["--resume", &fork.source, "--fork-session"]);
             if let Some(boundary) = &fork.boundary {
@@ -1963,8 +1963,12 @@ async fn read_turn_frames(
                             if !seen.insert(id.clone()) {
                                 return Err("Duplicate Claude request id".into());
                             }
+                            let restricted = matches!(mode, Mode::ReadOnly)
+                                || (child.is_some() && matches!(mode, Mode::Manual));
                             if is_elicitation {
-                                let approval = if verified {
+                                let approval = if restricted {
+                                    Err("This task cannot request additional permissions.")
+                                } else if verified {
                                     mcp_approval::normalize(&id, native)
                                 } else {
                                     Err("Claude has not finished verifying this turn.")
@@ -2030,6 +2034,10 @@ async fn read_turn_frames(
                                     });
                                 }
                                 rt.write(&json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":{"behavior":"deny","message":"Mode changes require an explicit selection in the next turn. Stop and wait for the user."}}})).await?;
+                                break 'request;
+                            }
+                            if restricted && native["tool_name"] != "AskUserQuestion" {
+                                rt.write(&json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":{"behavior":"deny","message":"This task cannot request additional permissions."}}})).await?;
                                 break 'request;
                             }
                             let (p, event) = request::normalize(&id, native)?;

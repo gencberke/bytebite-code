@@ -280,7 +280,7 @@ fn tools() -> Value {
                     "provider_instance": { "type": "string" },
                     "model": { "type": "string" },
                     "effort": { "type": "string", "description": "Optional. See capabilities with provider_instance for choices." },
-                    "permission_level": { "type": "string", "description": "A runtime mode from capabilities." },
+                    "permission_level": { "type": "string", "description": "Use read-only, auto or full-access where offered, no wider than your own. Ask (manual) cannot be delegated." },
                     "title": { "type": "string", "description": "2-4 words in the user's language naming subject and purpose, never just a provider." },
                     "role": { "type": "string", "enum": ["implementation", "research", "review", "design", "test", "general"] },
                     "request_id": { "type": "string", "description": "Reuse the same ID for retries. Omit it to deduplicate identical calls only within this Turn." },
@@ -330,7 +330,7 @@ fn tools() -> Value {
         },
         {
             "name": "task_wait",
-            "description": "Wait for tasks (default: running or unread) until one ends (all: true waits for all), a child asks or the call times out. Use task_answer only within your authority. Leave user-only decisions to the user. When next indicates confirmation is due, a task_wait call with only acknowledge confirms the listed task IDs received from task_wait or delegate this Turn. Unconfirmed results replay.",
+            "description": "Wait for tasks (default: running or unread) until one ends (all: true waits for all), a child asks a question or the call times out. Permission cards do not end the wait. Use task_answer only within your authority. Leave user-only decisions to the user. When next indicates confirmation is due, a task_wait call with only acknowledge confirms the listed task IDs received from task_wait or delegate this Turn. Unconfirmed results replay.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

@@ -344,7 +344,8 @@ fn validate_scenario_options(scenario: Scenario, options: &Options) -> Result<()
         _ => return Ok(()),
     };
     if options.permission_prompts == "none"
-        || (required_tool == "Write" && options.permission_mode != "default")
+        || (required_tool == "Write"
+            && !matches!(options.permission_mode.as_str(), "default" | "auto"))
         || (required_tool == "AskUserQuestion" && options.permission_mode == "dontAsk")
     {
         return Err("scenario requires a permission mode that can prompt the host".into());

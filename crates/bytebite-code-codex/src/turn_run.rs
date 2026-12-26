@@ -160,6 +160,44 @@ pub(crate) async fn drive(
     end
 }
 
+// The command sandbox cannot contain external servers or hooks. Override
+// them on this thread only, then inject the engine-scoped endpoint below.
+fn restrict_tools(config: &mut Value, result: &Value) -> Result<(), String> {
+    for feature in [
+        "hooks",
+        "plugins",
+        "apps",
+        "browser_use",
+        "browser_use_external",
+        "in_app_browser",
+        "computer_use",
+        "image_generation",
+        "skill_mcp_dependency_install",
+    ] {
+        config[format!("features.{feature}")] = json!(false);
+    }
+    let unknown = "Cannot safely isolate Codex tools in Read only";
+    let layers = result["layers"].as_array().ok_or(unknown)?;
+    for source in
+        std::iter::once(&result["config"]).chain(layers.iter().map(|layer| &layer["config"]))
+    {
+        let Some(servers) = source.as_object().ok_or(unknown)?.get("mcp_servers") else {
+            continue;
+        };
+        for name in servers.as_object().ok_or(unknown)?.keys() {
+            if name.is_empty()
+                || !name
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+            {
+                return Err(unknown.into());
+            }
+            config[format!("mcp_servers.{name}.enabled")] = json!(false);
+        }
+    }
+    Ok(())
+}
+
 /// Initialize the connection and open or resume the Session's conversation.
 pub(crate) async fn attach(
     runtime: &mut TurnConnection,
@@ -179,36 +217,42 @@ pub(crate) async fn attach(
         if account.get("account").is_none_or(Value::is_null) {
             return Err("Codex is not signed in. Sign in with the Codex CLI, then retry.".into());
         }
-        policy.verify_config(
-            &runtime
-                .rpc(
-                    "bytebite-code:config",
-                    "config/read",
-                    json!({"includeLayers": false}),
-                )
-                .await?,
-        )?;
+    }
+    let mut config = json!({
+        "model_reasoning_effort": request.model_selection.effort,
+        "sandbox_workspace_write": {"writable_roots": [], "network_access": false},
+        "features.default_mode_request_user_input": true,
+        "tools.update_plan.enabled": true,
+    });
+    if !runtime.shared() || policy.read_only() {
+        let result = runtime
+            .rpc(
+                "bytebite-code:config",
+                "config/read",
+                json!({"includeLayers": policy.read_only(), "cwd": request.workspace}),
+            )
+            .await?;
+        if !runtime.shared() {
+            policy.verify_config(&result)?;
+        }
+        if policy.read_only() {
+            restrict_tools(&mut config, &result)?;
+        }
     }
     let mut params = json!({
         "cwd": request.workspace,
         "model": request.model_selection.model,
         "sandbox": policy.sandbox,
         "approvalPolicy": policy.approval,
-        "approvalsReviewer": "user",
-        "config": {
-            "model_reasoning_effort": request.model_selection.effort,
-            "sandbox_workspace_write": {"writable_roots": [], "network_access": false},
-            "features.default_mode_request_user_input": true,
-            "tools.update_plan.enabled": true,
-        },
+        "approvalsReviewer": policy.reviewer,
+        "config": config,
     });
     if runtime.shared() {
         params["config"]["thread_unload_delay_secs"] = json!(0);
     }
     if let Some(grant) = &request.agent_endpoint {
         // The thread keeps this server, and so this credential, while it is
-        // loaded. Only this key is set, so the user's own servers stay; the
-        // endpoint enforces the caller's permission ceiling, so its tools run
+        // loaded. The endpoint enforces the caller's ceiling, so its tools run
         // without asking in every mode (GEN-300).
         params["config"][AGENT_SERVER_KEY] = json!({
             "url": grant.url,
@@ -351,7 +395,7 @@ async fn start_turn(
         "model": request.model_selection.model,
         "effort": request.model_selection.effort,
         "approvalPolicy": policy.approval,
-        "approvalsReviewer": "user",
+        "approvalsReviewer": policy.reviewer,
         "sandboxPolicy": sandbox,
         "collaborationMode": {
             "mode": interaction,

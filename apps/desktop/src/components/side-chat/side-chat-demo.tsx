@@ -88,7 +88,7 @@ export function SideChatDemo({
   const [text, setText] = useState(mainDraft)
   const [quotes, setQuotes] = useState(initialQuotes)
   const [mainWorking, setMainWorking] = useState(true)
-  const [modeId, setModeId] = useState('workspace-write')
+  const [modeId, setModeId] = useState('manual')
   const [announcement, setAnnouncement] = useState('')
 
   const [panelOpen, setPanelOpen] = useState(panel !== undefined)

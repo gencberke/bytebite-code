@@ -140,7 +140,7 @@ impl Engine {
             if delegated {
                 self.check_delegation_limits(&mut state, scope)?;
             }
-            let plan = plan(&state, scope, caller_turn, &start)?;
+            let plan = plan(&state, scope, caller_turn, &start, delegated)?;
             let obstacle = state
                 .admit_while_updating(&plan.provider_instance)
                 .err()
@@ -497,6 +497,7 @@ fn plan(
     scope: &CallerScope,
     caller_turn: bytebite_code_contracts::Turn,
     start: &StartSessionCall,
+    delegated: bool,
 ) -> Result<Plan, AgentCallFailure> {
     let caller = &state
         .sessions
@@ -581,6 +582,10 @@ fn plan(
     let escalation = |message: &str| -> AgentCallFailure {
         AgentCallError::new(AgentErrorCode::PermissionEscalationDenied, message).into()
     };
+    let allowed_mode = |level| {
+        !wider(Some(level), caller_level)
+            && !(delegated && level == bytebite_code_contracts::PermissionLevel::ApprovalRequired)
+    };
     let modes = match provider.work_mode_catalog() {
         None if start.permission_level.is_some() => {
             return Err(invalid(
@@ -605,9 +610,9 @@ fn plan(
                                 "That permission level is not offered there. Call capabilities for the provider's levels.",
                             )
                         })?;
-                    if wider(Some(mode.level), caller_level) {
+                    if !allowed_mode(mode.level) {
                         return Err(escalation(
-                            "That permission level is wider than yours. Choose yours or a narrower one.",
+                            "Choose a permission no wider than yours. Delegated tasks cannot use Ask.",
                         ));
                     }
                     mode.id.clone()
@@ -621,7 +626,7 @@ fn plan(
                         catalog
                             .runtime_modes
                             .iter()
-                            .filter(|mode| !wider(Some(mode.level), caller_level))
+                            .filter(|mode| allowed_mode(mode.level))
                     };
                     // The caller's own mode where offered, else the broadest
                     // one no wider than it.
@@ -631,7 +636,7 @@ fn plan(
                         .map(|mode| mode.id.clone())
                         .ok_or_else(|| {
                             escalation(
-                                "That provider offers no permission level as narrow as yours.",
+                                "No compatible permission mode. Choose a provider with Read only for restricted tasks.",
                             )
                         })?
                 }

@@ -1,3 +1,4 @@
+import { chooseMode } from './work-modes.mjs'
 import { pastePhoto } from './attachments.mjs'
 import assert from 'node:assert/strict'
 import { executableName } from '../../scripts/toolchain.mjs'
@@ -478,6 +479,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
   // GEN-68: two linked subagent threads; one child asks to run a command, the other fails.
   await scenario('C9-subagents', 'subagents', async (app) => {
     await app.setup()
+    await chooseMode(app, 'Auto')
     await app.send()
     const card = await app.approval()
     assert.match(card, /Ping: /, 'the card names the child that asks')

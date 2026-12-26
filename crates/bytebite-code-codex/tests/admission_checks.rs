@@ -1305,7 +1305,7 @@ async fn codex_ignores_late_steer_response_and_plan_has_no_steering_path() {
         expected_provider_instance: setup.provider_instance,
         expected_draft_revision: Some(setup.work_mode_revision),
         modes: WorkModes {
-            runtime_mode: "workspace-write".into(),
+            runtime_mode: "manual".into(),
             interaction_mode: InteractionMode::Plan,
         },
     });

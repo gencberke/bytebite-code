@@ -16,6 +16,12 @@ provider ([session delegation](session-delegation.md), GEN-69). This spec
 defines the entry and its provider-native sources; GEN-69 adds the delegated
 source, its Session and its result delivery.
 
+GEN-399 keeps provider-native children under their provider's own policy.
+In Ask, adapters decline identifiable child permission escalations without
+opening a user card. Native Auto may still ask the user. Questions follow
+their own response path. App-delegated Sessions have a separate
+[permission ceiling](session-delegation.md#permissions-and-ceilings).
+
 ## Entities
 
 | Entity | Identity, owner and fields |

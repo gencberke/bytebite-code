@@ -108,12 +108,12 @@ different settings reuses the process.
 
 | App mode | Antigravity behavior |
 | --- | --- |
-| Manual (default) | Native mode `default`: asks before edits and commands, under the user's own Antigravity permission settings. A write inside the process's temporary directory ran without a request (observed); the same write in another folder asked. |
-| Accept edits | Native mode `accept-edits`. |
+| Ask (default) | Native mode `default`: asks before edits and commands, under the user's own Antigravity permission settings. A write inside the process's temporary directory ran without a request (observed); the same write in another folder asked. |
+| Auto | Native mode `auto`. Remaining approvals go to the user. |
 | Full access | Native mode stays `default`. The adapter answers each approval with the `allow_once` option itself, following T3 Code for the `agy` CLI. Questions still wait for the user. |
 | Plan (engine interaction mode only) | Native mode `plan`. The app offers no Plan control (D-60); a Session saved in Plan leaves it when any permission is chosen. |
 
-Antigravity's `auto` mode is not offered (D-70). The adapter never answers with
+GEN-399 supersedes D-70. ACP provides no enforceable Read only mode here. The adapter never answers with
 an `allow_always` option and never shows one, so no permission rule is saved.
 An approval offers Allow once and Decline, each only when the agent offered it.
 

@@ -19,16 +19,17 @@ struct Peer(
     &'static [(&'static str, &'static str, PermissionLevel)],
 );
 
-/// Alpha offers every level and starts in "edits".
+/// Alpha offers every level and starts in "auto".
 const ALPHA: &[(&str, &str, PermissionLevel)] = &[
-    ("edits", "Accept edits", PermissionLevel::AutoAcceptEdits),
+    ("auto", "Auto", PermissionLevel::Auto),
     ("ask", "Ask first", PermissionLevel::ApprovalRequired),
+    ("read-only", "Read only", PermissionLevel::ReadOnly),
     ("full-access", "Full access", PermissionLevel::FullAccess),
 ];
 
 /// Beta uses other ids for the same levels, has no approval-required mode and starts in "accept".
 const BETA: &[(&str, &str, PermissionLevel)] = &[
-    ("accept", "Accept", PermissionLevel::AutoAcceptEdits),
+    ("accept", "Accept", PermissionLevel::Auto),
     ("all", "Everything", PermissionLevel::FullAccess),
 ];
 
@@ -144,11 +145,15 @@ async fn one_default_starts_every_provider_in_its_own_mode_for_that_level() {
     let engine = open(directory.path(), workspace.path());
     assert_eq!(
         started_in(&engine),
-        started("edits", "Accept edits"),
+        started("auto", "Auto"),
         "no choice keeps the provider's default"
     );
 
     // The open, untouched draft follows the new default at once.
+    assert!(save(&engine, json!("read-only")).accepted);
+    assert_eq!(started_in(&engine), started("read-only", "Read only"));
+    assert!(save(&engine, json!("auto")).accepted);
+    assert_eq!(started_in(&engine), started("auto", "Auto"));
     assert!(save(&engine, json!("full-access")).accepted);
     assert_eq!(started_in(&engine), started("full-access", "Full access"));
 
@@ -169,7 +174,7 @@ async fn one_default_starts_every_provider_in_its_own_mode_for_that_level() {
 
     // Clearing the setting returns new drafts to each provider's default.
     clear(&engine);
-    assert_eq!(started_in(&engine), started("edits", "Accept edits"));
+    assert_eq!(started_in(&engine), started("auto", "Auto"));
     select(&engine, "beta-id");
     assert_eq!(started_in(&engine), started("accept", "Accept"));
 }
@@ -186,12 +191,28 @@ async fn a_mode_chosen_in_the_draft_survives_a_changed_default() {
         expected_provider_instance: "alpha-id".into(),
         expected_draft_revision: Some(draft(&engine).work_mode_revision),
         session_id: None,
-        modes: modes("edits"),
+        modes: modes("auto"),
     });
     assert!(receipt.accepted, "{receipt:?}");
     // The draft is not in the previous default any more, so the new one leaves it alone.
     assert!(save(&engine, json!("approval-required")).accepted);
-    assert_eq!(started_in(&engine), started("edits", "Accept edits"));
+    assert_eq!(started_in(&engine), started("auto", "Auto"));
+}
+
+#[tokio::test]
+async fn legacy_edit_permission_does_not_opt_into_native_review() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    drop(open(directory.path(), workspace.path()));
+    let db = rusqlite::Connection::open(directory.path().join("history.sqlite3")).unwrap();
+    db.execute(
+        "INSERT INTO settings VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        [KEY, r#""auto-accept-edits""#],
+    )
+    .unwrap();
+    drop(db);
+    let engine = open(directory.path(), workspace.path());
+    assert_eq!(started_in(&engine), started("ask", "Ask first"));
 }
 
 #[tokio::test]
@@ -201,7 +222,7 @@ async fn a_malformed_value_is_refused_and_an_earlier_per_provider_value_reads_as
     let engine = open(directory.path(), workspace.path());
 
     for value in [
-        json!("read-only"),
+        json!("auto-accept-edits"),
         json!({ "alpha": "full-access" }),
         json!(null),
     ] {
@@ -209,10 +230,10 @@ async fn a_malformed_value_is_refused_and_an_earlier_per_provider_value_reads_as
         assert!(!refused.accepted);
         assert_eq!(
             refused.error.as_deref(),
-            Some("Default permissions require approval-required, auto-accept-edits or full-access")
+            Some("Default permissions require read-only, approval-required, auto or full-access")
         );
     }
-    assert_eq!(started_in(&engine), started("edits", "Accept edits"));
+    assert_eq!(started_in(&engine), started("auto", "Auto"));
 
     // A store written by the earlier per-provider setting opens and starts in the defaults.
     drop(engine);
@@ -224,7 +245,7 @@ async fn a_malformed_value_is_refused_and_an_earlier_per_provider_value_reads_as
     .unwrap();
     drop(db);
     let engine = open(directory.path(), workspace.path());
-    assert_eq!(started_in(&engine), started("edits", "Accept edits"));
+    assert_eq!(started_in(&engine), started("auto", "Auto"));
     select(&engine, "beta-id");
     assert_eq!(started_in(&engine), started("accept", "Accept"));
 }

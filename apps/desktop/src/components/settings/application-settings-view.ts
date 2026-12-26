@@ -4,7 +4,7 @@ import type { SidebarSettingsValue } from './settings-sections'
 
 export type TitleChoiceView = { id: string; label: string; disabled?: boolean }
 /** The permissions every new session starts in; `provider` leaves each provider in its own default. */
-export type DefaultPermissionView = 'provider' | 'approval-required' | 'auto-accept-edits' | 'full-access'
+export type DefaultPermissionView = 'provider' | 'read-only' | 'approval-required' | 'auto' | 'full-access'
 export type ApplicationSettingsView = {
   /** The sidebar view, where the app can save it; the view button's right-click chooses the order. */
   sidebar?: SidebarSettingsValue
@@ -19,7 +19,7 @@ export type ApplicationSettingsView = {
   fileLinkTarget?: FileLinkTarget
   editor?: 'system' | 'vscode' | 'cursor' | null
   defaultPermission?: DefaultPermissionView
-  /** What each provider starts in for each choice, from its own modes: "Codex: Read only · Claude: Manual". */
+  /** What each provider starts in for each choice, from its own modes: "Codex: Read only · Claude: Ask". */
   permissionModes?: Partial<Record<DefaultPermissionView, string>>
   title?: { selected: string; choices: TitleChoiceView[]; effort: string | null; efforts: string[]; notice?: string }
   save: { status: 'saved' | 'saving' | 'error' | 'loading' | 'read-error'; error?: string }

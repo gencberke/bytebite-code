@@ -111,7 +111,7 @@ pub(crate) async fn run_turn(
         });
     }
     let mut turn = Turn {
-        manual: crate::permission_mode::manual(request.work_modes.as_ref())?,
+        permission: crate::permission_mode::selected(request.work_modes.as_ref())?,
         session: &session,
         workspace: &attached.launch.workspace,
         children: &mut attached.children,
@@ -184,7 +184,7 @@ enum Compaction {
 
 /// The state of one running prompt.
 struct Turn<'a> {
-    manual: bool,
+    permission: bytebite_code_contracts::PermissionLevel,
     session: &'a str,
     workspace: &'a Path,
     /// The runtime's subagents, which outlive this Turn.
@@ -852,7 +852,18 @@ impl Turn<'_> {
                 }
             }
         }
-        match request::normalize(id, &request, self.manual)? {
+        if self.permission == bytebite_code_contracts::PermissionLevel::ReadOnly
+            || (child.is_some()
+                && self.permission == bytebite_code_contracts::PermissionLevel::ApprovalRequired)
+        {
+            self.denied.insert(request.tool_call_id.clone());
+            return connection.respond(id, request.decline()).await;
+        }
+        match request::normalize(
+            id,
+            &request,
+            self.permission == bytebite_code_contracts::PermissionLevel::ApprovalRequired,
+        )? {
             Normalized::Allow(option) => connection.respond(id, permission_selected(&option)).await,
             Normalized::Ask(pending, event) => {
                 // The approval points at its tool call, so that item comes first.

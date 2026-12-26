@@ -1564,9 +1564,8 @@ has the scripted Codex peer's `delegate` scenario call `delegate` through the
 app's agent endpoint, from its own process, with the arguments in the control
 folder's `delegate.json`; the child runs on the scripted Claude peer's
 `approval` scenario. It checks the child's line in the parent's Turn (title,
-Claude's mark), the child's approval in the parent's dock answered there, the
-Request notice's Turn opening with the child's "asked for approval" line and
-no ids, the delivery Turn shown in the open timeline, the child's file, one
+Claude's mark), the child's approval in the parent's dock answered there, no
+additional parent prompt for permission review, the delivery Turn shown in the open timeline, the child's file, one
 delivery prompt and one end line in it, the child off the sidebar,
 Open Session, and after Quit and relaunch still one delivery (watched for three
 seconds). `--case delegation-archive` archives a parent whose child waits:
@@ -1640,7 +1639,7 @@ light/dark, full/reduced still states, at ordinary and narrow widths.
 
 Explicitly authorized installed checks use `--live --case WML-Codex` or
 `--live --case WML-Claude` (`--live` is implied by a `WML-` case). Required models are gpt-6-luna / medium and
-Haiku 5.5 / medium respectively; no substitution. They add exact Accept edits file bytes and a protected/outside-workspace Full
+Haiku 5.5 / medium respectively; no substitution. They add exact Auto file bytes and a protected/outside-workspace Full
 access write. `--live --case WML-Claude-restrictions` checks bypass refusal,
 a path deny rule and a PreToolUse hook in separate disposable workspaces.
 

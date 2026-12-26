@@ -1,3 +1,4 @@
+import { chooseMode } from './work-modes.mjs'
 import assert from 'node:assert/strict'
 import { readFile, writeFile, access } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -749,6 +750,7 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           app.result.assertions.push('Empty child notifications kept one recoverable limit across reload and Resume.')
         } else if (id === 'CS11-subagents') {
           // GEN-68: two `Agent` children, one backgrounded; the foreground child asks to run a command.
+          await chooseMode(app, 'Auto')
           await app.send('Explore the reader with two subagents.')
           const card = await app.approval()
           assert.match(card, /Ping: /, 'the card names the child that asks')

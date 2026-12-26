@@ -1,6 +1,6 @@
 //! The message that tells a parent's agent its delegated child asks (GEN-69;
 //! the owner's answer of 2026-12-08). When a running task's child gains an
-//! open Request, approval or question, one ordinary queued agent message
+//! open question, one ordinary queued agent message
 //! goes to the parent with the child as its sender: what the child asks in
 //! one line, to read with `task_status` and answer with `task_answer`. It
 //! is queued once per Request, also across a restart, by a receipt under
@@ -66,7 +66,8 @@ impl NoticeChanges {
                     let Some(task) = state.running_tasks.task_of_child(session_id) else {
                         continue;
                     };
-                    if unanswered(request) {
+                    // The user sees approvals directly. Never wake or steer a model to review them.
+                    if unanswered(request) && request.question.is_some() {
                         found.asked.push((session_id.clone(), request.id.clone()));
                     } else {
                         found.parent(&task.parent);
@@ -174,7 +175,7 @@ pub(super) fn open_request<'a>(
         .requests
         .get(request_id)
         .and_then(|index| session.detail.requests.get(*index))
-        .filter(|request| unanswered(request))
+        .filter(|request| request.question.is_some() && unanswered(request))
 }
 
 /// The notice's text, in one line: which task asks, what, and how to read

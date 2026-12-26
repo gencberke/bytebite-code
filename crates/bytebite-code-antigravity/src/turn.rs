@@ -114,7 +114,7 @@ pub(crate) async fn run_turn(
     let mut turn = Turn {
         session: &session,
         workspace: &attached.launch.workspace,
-        full_access: settings.mode.answers_approvals(),
+        mode: settings.mode,
         agent_tools: attached.launch.agent_endpoint.is_some(),
         events,
         streams: Streams::default(),
@@ -159,7 +159,7 @@ pub(crate) async fn run_turn(
 struct Turn<'a> {
     session: &'a str,
     workspace: &'a Path,
-    full_access: bool,
+    mode: crate::Mode,
     /// Whether this runtime's conversation has the app's agent endpoint,
     /// whose own tools never ask (GEN-300).
     agent_tools: bool,
@@ -771,14 +771,18 @@ impl Turn<'_> {
         if request.session != self.session {
             return connection.refuse(id).await;
         }
-        match request::normalize(id, &request, self.full_access, self.agent_tools)? {
+        match request::normalize(
+            id,
+            &request,
+            self.mode.answers_approvals(),
+            self.agent_tools,
+        )? {
             Normalized::Allow(option) => connection.respond(id, permission_selected(&option)).await,
             Normalized::Ask(pending, event) => {
                 // The approval points at its tool call, so that item comes first.
                 if !pending.is_question() {
                     self.tool_call(&request.tool_call_id, &request.tool_call);
                 }
-                self.pending.insert(reference, pending);
                 // A call carrying a child's prefix asks for that child.
                 let event = match self.subagents.owner(&request.tool_call_id) {
                     Some((child, recorded)) => {
@@ -786,10 +790,15 @@ impl Turn<'_> {
                         if let Some(recorded) = recorded {
                             let _ = self.events.send(recorded);
                         }
+                        if self.mode == crate::Mode::Manual && !pending.is_question() {
+                            self.denied.insert(request.tool_call_id.clone());
+                            return connection.respond(id, request.decline()).await;
+                        }
                         ProviderEvent::Child { child, event }
                     }
                     None => *event,
                 };
+                self.pending.insert(reference, pending);
                 let _ = self.events.send(event);
                 Ok(())
             }
@@ -1139,7 +1148,7 @@ mod tests {
         Turn {
             session: "sess-1",
             workspace,
-            full_access: false,
+            mode: crate::Mode::Manual,
             agent_tools: false,
             events,
             streams: Streams::default(),

@@ -29,8 +29,7 @@ mod usage_limits;
 use async_trait::async_trait;
 use bytebite_code_contracts::{
     FileChange, InteractionMode, ItemKind, ModelInfo, PermissionLevel, ProviderAvailability,
-    ToolAction, ToolActionKind, TurnLimit, WorkItem, WorkModeCatalog, WorkModeInfo, WorkModes,
-    WorkStatus,
+    ToolAction, ToolActionKind, TurnLimit, WorkItem, WorkModeCatalog, WorkModes, WorkStatus,
 };
 use bytebite_code_provider::InspectionError;
 use bytebite_code_provider::{
@@ -216,28 +215,39 @@ fn version_failure(failure: runtime_job::ProbeFailure) -> String {
 struct ModePolicy {
     sandbox: &'static str,
     approval: &'static str,
+    reviewer: &'static str,
     wire_type: &'static str,
 }
 impl ModePolicy {
     fn for_id(id: &str) -> Result<Self, String> {
         match id {
-            "read-only" => Ok(Self {
+            "read-only" | "manual" => Ok(Self {
                 sandbox: "read-only",
-                approval: "on-request",
+                approval: if id == "read-only" {
+                    "never"
+                } else {
+                    "on-request"
+                },
+                reviewer: "user",
                 wire_type: "readOnly",
             }),
-            "workspace-write" => Ok(Self {
+            "auto" | "workspace-write" => Ok(Self {
                 sandbox: "workspace-write",
                 approval: "on-request",
+                reviewer: if id == "auto" { "auto_review" } else { "user" },
                 wire_type: "workspaceWrite",
             }),
             "full-access" => Ok(Self {
                 sandbox: "danger-full-access",
                 approval: "never",
+                reviewer: "user",
                 wire_type: "dangerFullAccess",
             }),
             _ => Err(format!("Unsupported Codex work mode: {id}")),
         }
+    }
+    fn read_only(self) -> bool {
+        self.sandbox == "read-only" && self.approval == "never"
     }
     fn turn_sandbox(self) -> Value {
         match self.wire_type {
@@ -252,12 +262,12 @@ impl ModePolicy {
     fn verify_config(self, result: &Value) -> Result<(), String> {
         let c = &result["config"];
         if c["approval_policy"] != self.approval
-            || c["approvals_reviewer"] != "user"
+            || c["approvals_reviewer"] != self.reviewer
             || c["sandbox_mode"] != self.sandbox
         {
             return Err(format!(
-                "Codex policy conflict: {} / {} / user approvals are required. Managed constraints were not changed.",
-                self.sandbox, self.approval
+                "Codex policy conflict: {} / {} / {} approvals are required. Managed constraints were not changed.",
+                self.sandbox, self.approval, self.reviewer
             ));
         }
         Ok(())
@@ -278,7 +288,7 @@ impl ModePolicy {
     }
     fn verify_thread(self, thread: &Value, request: &RuntimeLaunch) -> Result<(), String> {
         if thread["approvalPolicy"] != self.approval
-            || thread["approvalsReviewer"] != "user"
+            || thread["approvalsReviewer"] != self.reviewer
             || !self.verify_sandbox(&thread["sandbox"])
             || thread["model"] != request.model_selection.model
             || thread["cwd"].as_str() != request.workspace.to_str()
@@ -292,7 +302,7 @@ impl ModePolicy {
 }
 fn default_modes() -> WorkModes {
     WorkModes {
-        runtime_mode: "workspace-write".into(),
+        runtime_mode: "manual".into(),
         interaction_mode: InteractionMode::Default,
     }
 }
@@ -384,6 +394,11 @@ impl Provider for CodexProvider {
         Some(bytebite_code_provider::execution::RuntimeReuseKey {
             executable: self.executable.lock().unwrap().path.clone(),
             config_home: self.configuration_directory(&launch.workspace),
+            tool_restrictions: launch
+                .work_modes
+                .as_ref()
+                .is_some_and(|m| m.runtime_mode == "read-only")
+                .then_some("codex-read-only"),
             ..Default::default()
         })
     }
@@ -486,7 +501,7 @@ impl Provider for CodexProvider {
         ProviderDescriptor {
             name: "Codex".into(),
             requires_setup: true,
-            runtime_mode: "workspace-write · on-request · user approvals".into(),
+            runtime_mode: "Ask".into(),
             capabilities: bytebite_code_contracts::ProviderCapabilities {
                 title_generation: Some(true),
                 image_steering: Some(true),
@@ -505,28 +520,10 @@ impl Provider for CodexProvider {
         Some(WorkModeCatalog {
             default_modes: default_modes(),
             runtime_modes: vec![
-                WorkModeInfo {
-                    id: "read-only".into(),
-                    label: "Read only".into(),
-                    description: "Inspect without workspace writes; request approval when needed."
-                        .into(),
-                    warning: false,
-                    level: PermissionLevel::ApprovalRequired,
-                },
-                WorkModeInfo {
-                    id: "workspace-write".into(),
-                    label: "Accept edits".into(),
-                    description: "Work in the workspace and ask when approval is needed.".into(),
-                    warning: false,
-                    level: PermissionLevel::AutoAcceptEdits,
-                },
-                WorkModeInfo {
-                    id: "full-access".into(),
-                    label: "Full access".into(),
-                    description: "Work without approval prompts.".into(),
-                    warning: true,
-                    level: PermissionLevel::FullAccess,
-                },
+                PermissionLevel::ReadOnly.mode(),
+                PermissionLevel::ApprovalRequired.mode(),
+                PermissionLevel::Auto.mode(),
+                PermissionLevel::FullAccess.mode(),
             ],
             supports_plan: true,
             plan_runtime_label: None,
@@ -667,8 +664,7 @@ impl Provider for CodexProvider {
             &workspace,
             self.trace_output(),
             registry,
-            "workspace-write",
-            "on-request",
+            ModePolicy::for_id("workspace-write")?,
             self.home_environment(),
         )
         .await?;
@@ -752,8 +748,7 @@ impl Provider for CodexProvider {
             &launch.startup_directory,
             self.trace_output(),
             launch.runtime_registry,
-            "workspace-write",
-            "on-request",
+            ModePolicy::for_id("workspace-write")?,
             self.home_environment(),
         )
         .await?;
@@ -804,8 +799,7 @@ impl Provider for CodexProvider {
             &request.workspace,
             self.trace_output(),
             request.runtime_registry.clone(),
-            selected_policy.sandbox,
-            selected_policy.approval,
+            selected_policy,
             self.home_environment(),
         )
         .await?;
@@ -988,7 +982,9 @@ impl RunState {
                 Err("Codex reused an MCP request id that cannot be safely correlated".into())
             };
         }
-        let approval = if stopping {
+        let approval = if self.selected_policy.read_only() {
+            Err("Read only does not allow escalation".into())
+        } else if stopping {
             Err("The turn is stopping".into())
         } else if !self.turn_live
             || params["threadId"].as_str() != Some(self.thread_id.as_str())
@@ -1042,7 +1038,27 @@ impl RunState {
                 .as_str()
                 .filter(|thread| self.subagents.owns(thread))
             {
-                // A child's MCP request is refused, as before, and noted on the child only.
+                if self.selected_policy.reviewer == "auto_review"
+                    && self.turn_live
+                    && !stopping
+                    && params["turnId"].is_string()
+                    && self
+                        .subagents
+                        .accepts_turn(child, params["turnId"].as_str(), false)
+                    && mcp_approval::describe(params).is_ok()
+                {
+                    self.handle_child(
+                        runtime,
+                        events,
+                        &message,
+                        mcp_approval::METHOD,
+                        child,
+                        stopping,
+                    )
+                    .await?;
+                    return Ok(None);
+                }
+                // Unsupported requests have no safe answer path.
                 runtime
                     .write(&json!({"id":id,"result":{"action":"decline"}}))
                     .await?;
@@ -1329,6 +1345,9 @@ impl RunState {
                 if !id.is_string() && id.as_i64().is_none() {
                     return Err("Codex request id must be an integer or string".into());
                 }
+                if self.selected_policy.sandbox == "read-only" {
+                    return approval::decline_child(runtime, method, id, &params).await;
+                }
                 self.on_approval(runtime, &child_events, method, id, &params, stopping)
                     .await?;
                 let key = serde_json::to_string(id).unwrap();
@@ -1503,6 +1522,9 @@ impl RunState {
         stopping: bool,
     ) -> Result<(), String> {
         let key = serde_json::to_string(id).unwrap();
+        if self.selected_policy.read_only() {
+            return runtime.write(&json!({"id":id,"error":{"code":-32600,"message":"Read only does not allow escalation"}})).await;
+        }
         match approval::normalize(method, id.clone(), params) {
             Ok((approval, mut event)) => {
                 if stopping {

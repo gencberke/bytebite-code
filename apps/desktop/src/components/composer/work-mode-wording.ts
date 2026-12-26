@@ -6,19 +6,14 @@ export const fallbackRuntimeModes: RuntimeModeView[] = [
   {
     id: 'read-only',
     label: 'Read only',
-    description: 'Inspect and plan without changing workspace files.',
-    icon: 'ask'
+    description: 'Inspect files without writing or asking for permission.',
+    icon: 'read'
   },
-  {
-    id: 'workspace-write',
-    label: 'Workspace write',
-    description: 'Work in the workspace and ask when approval is needed.',
-    icon: 'edits'
-  },
+  { id: 'manual', label: 'Ask', description: 'Ask before edits and other actions that need approval.', icon: 'ask' },
   {
     id: 'full-access',
     label: 'Full access',
-    description: 'Work without approval prompts. Applies to the next turn.',
+    description: 'Skip routine approvals. Provider restrictions still apply.',
     icon: 'full',
     warning: true
   }

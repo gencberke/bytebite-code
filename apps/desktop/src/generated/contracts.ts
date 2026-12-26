@@ -419,7 +419,7 @@ export type InteractionMode = "default" | "plan";
 
 export type WorkModes = { runtimeMode: string, interactionMode: InteractionMode, };
 
-export type PermissionLevel = "approval-required" | "auto-accept-edits" | "full-access";
+export type PermissionLevel = "read-only" | "approval-required" | "auto" | "full-access";
 
 export type WorkModeInfo = { id: string, label: string, description: string, warning: boolean, level: PermissionLevel, };
 

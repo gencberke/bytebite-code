@@ -1177,7 +1177,13 @@ async fn checks_read_the_version_and_catalog_without_a_conversation() {
 #[tokio::test]
 async fn a_childs_open_request_is_cancelled_when_the_prompt_ends() {
     let fixture = Fixture::new("subagent-outlives");
-    let (_controls, mut events, task) = fixture.start();
+    let (_controls, mut events, task) = fixture.start_turn(
+        Some(WorkModes {
+            runtime_mode: "auto".into(),
+            interaction_mode: InteractionMode::Default,
+        }),
+        None,
+    );
     loop {
         if let ProviderEvent::Terminal { outcome } = next(&mut events).await {
             assert!(matches!(outcome, Outcome::Completed), "{outcome:?}");

@@ -19,10 +19,9 @@ A later explicit message starts a fresh runtime and resumes that ID; earlier Ite
 are never replayed, and a missing conversation never becomes a new one. Every
 runtime is shut down after its Turn. First-turn-only legacy Sessions have no ID.
 
-Launch fixes workspace-write/on-request/user approvals and restricted command
-network access. Thread setup must confirm the chosen workspace, model and policy,
-with no extra writable roots. Turn start reuses that verified sandbox, preserving
-its temporary-root restrictions. An enforcement conflict fails visibly.
+Each thread and Turn applies the selected [permission policy](../../docs/specs/codex.md).
+Ask is the default. Auto uses Codex's own reviewer. Read only disables escalation
+and isolates external tools. A policy conflict fails visibly.
 
 `approval.rs` retains typed native RPC ids and exact response payloads separately
 from app Request/option ids. It covers command, file-change and requested-permission

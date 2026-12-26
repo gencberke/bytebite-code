@@ -24,8 +24,7 @@ impl CodexProvider {
             &workspace,
             self.trace_output(),
             registry,
-            "workspace-write",
-            "on-request",
+            crate::ModePolicy::for_id("workspace-write")?,
             self.home_environment(),
         )
         .await?;

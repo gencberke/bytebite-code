@@ -178,7 +178,7 @@ test('only checked title-capable accounts offer models, preserving an unavailabl
   )
   const unavailable = view.title.choices.find((choice) => choice.id === view.title.selected)
   assert.equal(unavailable?.disabled, true)
-  assert.match(unavailable?.label ?? '', /OpenCode .*unavailable/)
+  assert.equal(unavailable?.label, 'Unavailable · OpenCode · Default · luna')
   assert.deepEqual(view.title.efforts, [])
   assert.match(view.title.notice, /first message/)
 })
@@ -217,17 +217,18 @@ test('default permissions name the mode each provider starts in, from its own ca
           ...check,
           provider: 'OpenCode',
           providerInstance: 'opencode',
-          workModeCatalog: catalog([['manual', 'Manual', 'approval-required']], 'manual')
+          workModeCatalog: catalog([['manual', 'Ask', 'approval-required']], 'manual')
         },
         {
           ...check,
           workModeCatalog: catalog(
             [
-              ['read-only', 'Read only', 'approval-required'],
-              ['workspace-write', 'Accept edits', 'auto-accept-edits'],
+              ['read-only', 'Read only', 'read-only'],
+              ['manual', 'Ask', 'approval-required'],
+              ['auto', 'Auto', 'auto'],
               ['full-access', 'Full access', 'full-access']
             ],
-            'workspace-write'
+            'manual'
           )
         },
         {
@@ -236,7 +237,7 @@ test('default permissions name the mode each provider starts in, from its own ca
           providerInstance: 'claude',
           workModeCatalog: catalog(
             [
-              ['manual', 'Manual', 'approval-required'],
+              ['manual', 'Ask', 'approval-required'],
               ['full-access', 'Full access', 'full-access']
             ],
             'manual'
@@ -250,11 +251,11 @@ test('default permissions name the mode each provider starts in, from its own ca
   const view = applicationSettingsView(partialWire({ draft, status: 'saved' }), providers.read())
   assert.equal(view.defaultPermission, 'approval-required')
   assert.deepEqual(view.permissionModes, {
-    provider: 'Codex: Accept edits · Claude: Manual · OpenCode: Manual',
-    'approval-required': 'Codex: Read only · Claude: Manual · OpenCode: Manual',
-    // Claude has no mode at this level and starts in its own default, as the engine does.
-    'auto-accept-edits': 'Codex: Accept edits · Claude: Manual · OpenCode: Manual',
-    'full-access': 'Codex: Full access · Claude: Full access · OpenCode: Manual'
+    provider: 'Codex: Ask · Claude: Ask · OpenCode: Ask',
+    'read-only': 'Codex: Read only · Claude: Ask · OpenCode: Ask',
+    'approval-required': 'Codex: Ask · Claude: Ask · OpenCode: Ask',
+    auto: 'Codex: Auto · Claude: Ask · OpenCode: Ask',
+    'full-access': 'Codex: Full access · Claude: Full access · OpenCode: Ask'
   })
 })
 

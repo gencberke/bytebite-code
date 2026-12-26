@@ -276,7 +276,7 @@ async fn each_session_calls_as_itself_in_every_mode_without_a_request() {
     let mut sessions = vec![];
     for (runtime_mode, interaction) in [
         ("manual", InteractionMode::Default),
-        ("accept-edits", InteractionMode::Default),
+        ("auto", InteractionMode::Default),
         ("full-access", InteractionMode::Default),
         ("manual", InteractionMode::Plan),
     ] {

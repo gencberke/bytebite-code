@@ -19,7 +19,7 @@ export function providerWorkModes(catalog?: WorkModeCatalog): RuntimeModeView[] 
   return catalog
     ? catalog.runtimeModes.map((mode) => ({
         ...mode,
-        icon: mode.warning ? 'full' : mode.id === 'accept-edits' || mode.id === 'workspace-write' ? 'edits' : 'ask'
+        icon: mode.warning ? 'full' : mode.level === 'auto' ? 'auto' : mode.level === 'read-only' ? 'read' : 'ask'
       }))
     : fallbackRuntimeModes
 }

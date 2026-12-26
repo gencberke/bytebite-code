@@ -34,8 +34,18 @@ function projectWork(
   ) {
     selectionReason = 'The current model or reasoning effort is unavailable for this provider.'
   }
-  const catalog = check?.workModeCatalog ?? undefined
-  const modes = session.nextWorkModes ?? catalog?.defaultModes
+  const offered = check?.workModeCatalog ?? undefined
+  const modes = session.nextWorkModes ?? offered?.defaultModes
+  // Show a legacy Ask selection truthfully until the user leaves it.
+  const catalog =
+    session.delegatedBy && offered
+      ? {
+          ...offered,
+          runtimeModes: offered.runtimeModes.filter(
+            (mode) => mode.level !== 'approval-required' || mode.id === modes?.runtimeMode
+          )
+        }
+      : offered
   const latestSteer = session.latestSteer
   const providerSteers = check?.capabilities.steering && !session.steeringUnavailable
   const steerableTurnId = providerSteers && session.latestTurnStatus === 'working' ? session.steerableTurnId : undefined

@@ -389,12 +389,13 @@ async fn a_first_turn_launches_without_rules_and_streams_one_reply() {
     assert_eq!(fixture.violation(), None);
 }
 
-/// Plan and Accept edits stay unavailable. Switching launch policies
+/// Plan and native Auto stay unavailable. Switching launch policies
 /// requires a new process even on a resumed conversation.
 #[tokio::test]
 async fn manual_and_full_access_require_different_launches() {
     for (runtime_mode, interaction_mode) in [
         ("manual", InteractionMode::Plan),
+        ("auto", InteractionMode::Default),
         ("accept-edits", InteractionMode::Default),
         ("full-access", InteractionMode::Plan),
     ] {
@@ -1967,6 +1968,29 @@ async fn changed_manual_policy_prevents_the_first_prompt() {
     assert!(result.unwrap_err().contains("permissions changed"));
     assert_eq!(fixture.launch_values().len(), 1);
     assert!(fixture.prompted().is_empty());
+}
+
+#[tokio::test]
+async fn read_only_refuses_a_write_without_a_card() {
+    let fixture = Fixture::new("approval");
+    let (_controls, events, task) = fixture.start_turn(
+        Some(modes("read-only", InteractionMode::Default)),
+        None,
+        None,
+    );
+    let (events, result) = finish(events, task).await;
+    result.unwrap();
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, ProviderEvent::Approval { .. }))
+    );
+    assert!(!fixture.workspace().join("hello.txt").exists());
+    assert_eq!(
+        fixture.responses()[0]["result"]["outcome"]["optionId"],
+        "reject"
+    );
+    assert_eq!(fixture.violation(), None);
 }
 
 #[tokio::test]

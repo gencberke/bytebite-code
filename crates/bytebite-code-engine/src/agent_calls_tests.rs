@@ -175,13 +175,14 @@ impl Provider for Peer {
     fn work_mode_catalog(&self) -> Option<WorkModeCatalog> {
         let levels: &[(&str, PermissionLevel)] = if self.1 {
             &[
-                ("ask", PermissionLevel::ApprovalRequired),
+                ("ask", PermissionLevel::ReadOnly),
                 ("auto", PermissionLevel::FullAccess),
             ]
         } else {
             &[
-                ("safe", PermissionLevel::ApprovalRequired),
-                ("edits", PermissionLevel::AutoAcceptEdits),
+                ("safe", PermissionLevel::ReadOnly),
+                ("manual", PermissionLevel::ApprovalRequired),
+                ("edits", PermissionLevel::Auto),
                 ("full", PermissionLevel::FullAccess),
             ]
         };

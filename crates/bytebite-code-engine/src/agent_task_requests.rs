@@ -103,6 +103,13 @@ impl Engine {
         if !unanswered(&request) {
             return Err(already_answered());
         }
+        if user_approval(state, &child, &request) {
+            return Err(AgentCallError::new(
+                AgentErrorCode::PermissionEscalationDenied,
+                "The provider asked the user for approval in Auto. Leave this request open.",
+            )
+            .into());
+        }
         // Recheck the same disclosure limit even for a direct call by ID.
         if call.decision != Some(AgentDecision::Deny) && listed_request(&request, true).truncated {
             return Err(AgentCallError::new(
@@ -291,28 +298,19 @@ impl Engine {
 
 /// How many of the child's open Requests are not yet answered.
 pub(super) fn unanswered_requests(state: &State, child: &str) -> u32 {
-    state.sessions.get(child).map_or(0, |session| {
-        let count = session
-            .detail
-            .requests
-            .iter()
-            .filter(|request| unanswered(request))
-            .count();
-        u32::try_from(count).unwrap_or(u32::MAX)
-    })
+    u32::try_from(iter_unanswered(state, child).count()).unwrap_or(u32::MAX)
 }
 
-/// The ids of the child's open Requests not yet answered.
-pub(super) fn unanswered_ids(state: &State, child: &str) -> Vec<String> {
-    state.sessions.get(child).map_or_else(Vec::new, |session| {
-        session
-            .detail
-            .requests
-            .iter()
-            .filter(|request| unanswered(request))
-            .map(|request| request.id.clone())
-            .collect()
-    })
+pub(super) fn iter_unanswered<'a>(
+    state: &'a State,
+    child: &str,
+) -> impl Iterator<Item = &'a ApprovalRequest> {
+    state
+        .sessions
+        .get(child)
+        .into_iter()
+        .flat_map(|session| &session.detail.requests)
+        .filter(|request| unanswered(request))
 }
 
 /// The child's open Requests not yet answered, but those `shown` names,
@@ -370,11 +368,18 @@ pub(super) fn listed_for(
 ) -> AgentTaskRequest {
     let caller = caller_level(state, provider_instance, modes);
     let mut entry = listed_request(request, caller == Some(PermissionLevel::FullAccess));
-    if super::agent_tasks::child_is_wider(state, child, caller) {
+    if user_approval(state, child, request)
+        || super::agent_tasks::child_is_wider(state, child, caller)
+    {
         entry.decisions.clear();
         entry.user_only = true;
     }
     entry
+}
+
+fn user_approval(state: &State, child: &str, request: &ApprovalRequest) -> bool {
+    request.question.is_none()
+        && super::agent_tasks::child_level(state, child) == Some(PermissionLevel::Auto)
 }
 
 fn listed_request(request: &ApprovalRequest, allow: bool) -> AgentTaskRequest {

@@ -1074,7 +1074,9 @@ async fn a_childs_malformed_frame_never_fails_its_parent_turn() {
 async fn chosen_modes_are_verified_per_turn() {
     for (runtime, interaction, expected) in [
         ("manual", InteractionMode::Default, "default"),
-        ("accept-edits", InteractionMode::Default, "acceptEdits"),
+        ("read-only", InteractionMode::Default, "dontAsk"),
+        ("read-only", InteractionMode::Plan, "dontAsk"),
+        ("auto", InteractionMode::Default, "auto"),
         ("full-access", InteractionMode::Default, "bypassPermissions"),
         ("full-access", InteractionMode::Plan, "plan"),
     ] {
@@ -1092,7 +1094,9 @@ async fn chosen_modes_are_verified_per_turn() {
         let denied = std::fs::read_to_string(f.root.join("disallowed-tools")).unwrap();
         assert_eq!(
             denied,
-            if expected == "plan" {
+            if expected == "dontAsk" {
+                "EnterPlanMode,ExitPlanMode,Write,Edit,NotebookEdit,Bash,PowerShell,Agent"
+            } else if expected == "plan" {
                 "EnterPlanMode"
             } else {
                 "EnterPlanMode,ExitPlanMode"
@@ -1914,7 +1918,7 @@ async fn live_settings_wait_for_each_matching_acknowledgement_before_the_prompt(
 
     let send = async {
         for _ in 0..2 {
-            let request = settings_turn("haiku", "high", "accept-edits");
+            let request = settings_turn("haiku", "high", "auto");
             assert!(matches!(
                 runtime
                     .apply_followup_settings(&request, &mut controls, &events)
@@ -1935,7 +1939,7 @@ async fn live_settings_wait_for_each_matching_acknowledgement_before_the_prompt(
             for (index, expected) in [
             serde_json::json!({"subtype":"set_model","model":"claude-haiku-5-5"}),
             serde_json::json!({"subtype":"apply_flag_settings","settings":{"effortLevel":"high"}}),
-            serde_json::json!({"subtype":"set_permission_mode","mode":"acceptEdits"}),
+            serde_json::json!({"subtype":"set_permission_mode","mode":"auto"}),
         ].iter().enumerate() {
             let waiting = 2 + index * 2;
             timeout(Duration::from_secs(5), async {

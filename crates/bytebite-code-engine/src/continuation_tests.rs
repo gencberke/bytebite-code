@@ -591,7 +591,7 @@ impl Provider for ModesProvider {
                     warning: false,
                     level: match id {
                         "safe" => bytebite_code_contracts::PermissionLevel::ApprovalRequired,
-                        "full" => bytebite_code_contracts::PermissionLevel::AutoAcceptEdits,
+                        "full" => bytebite_code_contracts::PermissionLevel::Auto,
                         _ => bytebite_code_contracts::PermissionLevel::FullAccess,
                     },
                 })

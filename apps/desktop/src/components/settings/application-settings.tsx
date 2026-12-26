@@ -14,8 +14,9 @@ import type { ApplicationSettingsView, DefaultPermissionView } from './applicati
 
 const permissionOptions: Record<DefaultPermissionView, string> = {
   provider: "Each provider's default",
-  'approval-required': 'Supervised',
-  'auto-accept-edits': 'Accept edits',
+  'read-only': 'Read only',
+  'approval-required': 'Ask',
+  auto: 'Auto',
   'full-access': 'Full access'
 }
 

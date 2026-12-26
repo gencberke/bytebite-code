@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { chooseMode } from './work-modes.mjs'
 import { ClaudeApp } from './claude-app.mjs'
 import { inspect } from './durable-history.mjs'
 import { alive, exists, jsonLines, modelPickerSelector, until } from './codex-app.mjs'
@@ -27,14 +28,14 @@ export class DelegationApp extends ClaudeApp {
     await super.open()
     await writeFile(
       join(this.control, 'delegate.json'),
-      // Manual, narrower than the parent's Accept edits: the scripted Write asks only there.
+      // Native Auto can still send a Write approval to the user.
       JSON.stringify({
         brief,
         title,
         provider_instance: 'claude',
         model: 'haiku',
         effort: this.id === 'delegation' ? 'high' : undefined,
-        permission_level: 'manual'
+        permission_level: 'auto'
       })
     )
     // The scripted Claude answers an interrupt at once, as the real CLI ends its Turn.
@@ -106,6 +107,7 @@ async function harnessReady(browser, name) {
 
 /** The parent's message, its `delegate` call and the child it started. */
 async function delegate(app, message) {
+  await chooseMode(app, 'Auto')
   const before = (await app.journal()).filter((entry) => entry.stage === 'delegate-call').length
   await app.send(message)
   const call = await until(
@@ -142,21 +144,13 @@ const laterPrompts = async (app) =>
 /** The results the parent's agent received; the notice that its child asks is not one. */
 const deliveries = async (app) =>
   (await laterPrompts(app)).filter((entry) => inputText(entry.input).startsWith('[ByteBite Code] Delegated task '))
-/** The parent's agent is told once that its child asks, in a Turn of its own that must settle. */
-async function awaitRequestNotice(app, count = 1) {
-  await until(
-    async () =>
-      (await laterPrompts(app)).filter((entry) =>
-        inputText(entry.input).startsWith('[ByteBite Code] Your delegated task ')
-      ).length === count,
-    "the parent's agent was told that its child asks",
-    30000
-  )
+/** The approval stays with the user even when the parent has finished. */
+async function assertNoApprovalTurn(app) {
   await until(async () => {
     const all = await turns(app)
-    for (const turn of all) if ((await turn.getAttribute('data-turn-status')) !== 'completed') return false
-    return all.length >= 2
-  }, "the notice's Turn completed in the parent")
+    return all.length === 1 && (await all[0].getAttribute('data-turn-status')) === 'completed'
+  }, 'only the original parent Turn completed')
+  assert.equal((await laterPrompts(app)).length, 0, 'no extra model prompt for an approval')
 }
 
 /** Holds `check` true for `ms`: an absence can only be watched for a bounded time. */
@@ -184,7 +178,7 @@ export async function delegationLimit(app) {
   await harnessReady(browser, 'Claude')
   const ids = await delegate(app, 'Have the fixture check delegated to Claude.')
   const card = await awaitChildApproval(app, ids)
-  await awaitRequestNotice(app)
+  await assertNoApprovalTurn(app)
   await app.gate('limit-delivery')
   await card.$('button[aria-label="Allow once"]').click()
   const notice = () => app.browser.$('[data-slot="limit-notice"]')
@@ -199,19 +193,19 @@ export async function delegationLimit(app) {
   await app.open()
   await app.selectSession(ids.parent, { expand: false })
   await resume().waitForDisplayed()
-  assert.equal((await laterPrompts(app)).length, 2, 'only the Request and the first delivery before Resume')
+  assert.equal((await laterPrompts(app)).length, 1, 'only the first delivery before Resume')
   await resume().click()
   await until(async () => {
     const current = await turns(app)
-    return current.length === 4 && (await current[3].getAttribute('data-turn-status')) === 'completed'
+    return current.length === 3 && (await current[2].getAttribute('data-turn-status')) === 'completed'
   }, 'retried delivery completed')
   const prompts = await laterPrompts(app)
-  assert.equal(prompts.length, 3, 'one more prompt after Resume')
+  assert.equal(prompts.length, 2, 'one more prompt after Resume')
   assert.equal(
-    inputText(prompts[2].input),
+    inputText(prompts[1].input),
     original.replace('[ByteBite Code] ', '[ByteBite Code] This may repeat a result you already received.\n')
   )
-  const retry = (await turns(app))[3]
+  const retry = (await turns(app))[2]
   assert.equal(await retry.$('[data-slot="user-message"]').isExisting(), false)
   assert.doesNotMatch(await retry.getText(), /Continue where you left off/)
   const lines = await retry.$$('[data-slot="child-work-end-line"]')
@@ -242,7 +236,7 @@ export async function delegationStates(app, { shot }) {
 
   // The child asks; the parent waits for the user and shows the child's own Request.
   const card = await awaitChildApproval(app, ids)
-  await awaitRequestNotice(app)
+  await assertNoApprovalTurn(app)
   await until(async () => /awaiting approval/.test(await line.getText()), 'the line waits for approval')
   observed.lineWaiting = await line.getText()
   observed.parentRowWaiting = await rowState(app, ids.parent)
@@ -269,7 +263,7 @@ export async function delegationStates(app, { shot }) {
   await card.$('button[aria-label="Allow once"]').click()
   await until(
     async () =>
-      (await turns(app)).length === 3 && (await (await turns(app))[2].getAttribute('data-turn-status')) === 'completed',
+      (await turns(app)).length === 2 && (await (await turns(app))[1].getAttribute('data-turn-status')) === 'completed',
     'the delivery Turn completed in the parent',
     30000
   )
@@ -283,13 +277,7 @@ export async function delegationStates(app, { shot }) {
     new RegExp(`Delegated task ${ids.task} \\(${title}\\) \\[completed\\]:`),
     'the delivery names the task and how it ended'
   )
-  // The notice's Turn opens with what the child asked, not a message of the user's.
-  const noticeTurn = (await turns(app))[1]
-  assert.equal(await noticeTurn.$('[data-slot="user-message"]').isExisting(), false, 'no user message bubble')
-  observed.askedLine = await noticeTurn.$('[data-slot="child-work-end-line"]').getText()
-  assert.match(observed.askedLine, new RegExp(`${title} asked for approval`))
-  assert.doesNotMatch(await noticeTurn.getText(), /task_status|request_id/, 'and no ids')
-  const endLines = await (await turns(app))[2].$$('[data-slot="child-work-end-line"]')
+  const endLines = await (await turns(app))[1].$$('[data-slot="child-work-end-line"]')
   assert.equal(endLines.length, 1, 'one end line opens the delivery Turn')
   observed.endLine = await endLines[0].getText()
   assert.match(observed.endLine, new RegExp(title))
@@ -311,6 +299,12 @@ export async function delegationStates(app, { shot }) {
   observed.childView = await browser.$('[data-slot="app-panel"]').getText()
   assert.ok(!(await sidebarRows(app)).includes(ids.child), 'the opened child stays off the sidebar')
   await shot(app, 'delegation-child-opened')
+  const permissions = browser.$('button[aria-label="Permissions: Auto"]')
+  await permissions.click()
+  await browser.keys('ArrowDown')
+  await browser.$('//*[@role="menuitemradio"][.//span[normalize-space(.)="Read only"]]').waitForDisplayed()
+  assert.equal(await browser.$('//*[@role="menuitemradio"][.//span[normalize-space(.)="Ask"]]').isExisting(), false)
+  await browser.keys('Escape')
 
   // Continue in the same child Session. Its original task report alone cannot
   // describe both exchanges when the parent reopens the detail.
@@ -327,13 +321,13 @@ export async function delegationStates(app, { shot }) {
   await app.close()
   await app.open()
   await app.selectSession(ids.parent, { expand: false })
-  await until(async () => (await turns(app)).length === 3, 'the parent reopens with its three Turns')
+  await until(async () => (await turns(app)).length === 2, 'the parent reopens with its two Turns')
   await stays(
-    async () => (await turns(app)).length === 3 && (await deliveries(app)).length === 1,
+    async () => (await turns(app)).length === 2 && (await deliveries(app)).length === 1,
     'no second delivery after the relaunch'
   )
   // The relaunch opened a new driver session.
-  assert.equal((await (await turns(app))[2].$$('[data-slot="child-work-end-line"]')).length, 1)
+  assert.equal((await (await turns(app))[1].$$('[data-slot="child-work-end-line"]')).length, 1)
   assert.ok(!(await sidebarRows(app)).includes(ids.child), 'the child stays off the sidebar after the relaunch')
   observed.afterRelaunch = { deliveries: (await deliveries(app)).length, turns: (await turns(app)).length }
   await app.capture('delegation-after-relaunch')
@@ -456,7 +450,7 @@ export async function delegationArchiveStates(app, { shot, openMenu }) {
   const first = await delegate(app, 'Have the fixture check delegated to Claude.')
   observed.first = first
   await awaitChildApproval(app, first)
-  await awaitRequestNotice(app)
+  await assertNoApprovalTurn(app)
   const dialog = await archiveFromMenu(app, openMenu, first.parent)
   const text = await dialog.getText()
   observed.dialog = text
@@ -501,7 +495,7 @@ export async function delegationArchiveStates(app, { shot, openMenu }) {
   const second = await delegate(app, 'Have the fixture check delegated to Claude again.')
   observed.second = second
   await awaitChildApproval(app, second)
-  await awaitRequestNotice(app, 2)
+  await assertNoApprovalTurn(app)
   const again = await archiveFromMenu(app, openMenu, second.parent)
   await again.$('button=Stop and archive').click()
   await again.waitForDisplayed({ reverse: true })

@@ -16,22 +16,22 @@ A first send requests a durable provider conversation on the instance's app-serv
 
 On Windows, the standalone app-server starts without the parent desktop session’s `CODEX_WINDOWS_REGISTERED_CORE` marker. Its sandbox cannot rely on the parent’s private provisioning service. This leaves the selected workspace and approval policy in force.
 
-D-23 established `workspace-write` / `on-request` as the default. The owner
-extended the selectable modes on 2026-11-16 (GEN-19): **Read only** maps to
-`read-only` / `on-request`, **Accept edits** to `workspace-write` / `on-request`,
-and **Full access** to `danger-full-access` / `never`. The approvals reviewer is
-explicitly `user`. The shared server starts with the default policy. Each
-thread start or resume verifies its own workspace, sandbox and approval
-policy. Send the selected sandbox and approval policy with every Turn,
-including a later Turn on the same attachment. Do not edit the user's global configuration or replace managed
-policy. If the requested mode cannot be enforced, show the conflict and do not
-silently broaden access or run in another mode.
+GEN-399 replaces the earlier permission choices. Each attachment verifies the
+selected sandbox, approval policy and reviewer. Each Turn sends them again.
+A policy conflict stops work before sending the prompt.
 
-In Accept edits, normal allowed workspace writes run without an additional ByteBite Code approval.
-Codex enforces its own protected paths and writable-root rules; this is not a
-promise that every path beneath the workspace is writable. Read only and Accept edits keep command-network access restricted; escalation
-uses the native approval policy. Full access explicitly removes those sandbox
-restrictions and disables permission approval prompts. This is distinct from Codex's connection to its model service.
+| Choice | Sandbox | Approval policy | Reviewer |
+| --- | --- | --- | --- |
+| Read only | read-only | never | user |
+| Ask (default) | read-only | on-request | user |
+| Auto | workspace-write | on-request | auto_review |
+| Full access | danger-full-access | never | user |
+
+Read only isolates configured MCP servers, hooks and external tools per thread.
+Changing into or out of it requires a fresh attachment. The app's own endpoint
+checks the caller's ceiling. Auto leaves review to Codex and exposes remaining
+supported approvals to the user, including those of linked children. Only Full
+access removes the command sandbox. Provider restrictions still apply.
 Prompts and paths in messages are not permission grants.
 
 On an approval, display the actual command/path or network target, reason and
@@ -107,7 +107,7 @@ in its per-thread `config` under the one key `mcp_servers.bytebite-code`: `url`,
 Request in Read only, Accept edits and Full access (verified live on
 2026-12-07), and `tool_timeout_sec = 300`, so a waiting call (`wait`,
 `task_wait`, a waiting `delegate`), which the endpoint holds at most 280 s
-for Codex, is not cut by Codex's own default. The user's own servers stay. A reused attachment sends nothing
+for Codex, is not cut by Codex's own default. The user's own servers stay outside Read only. A reused attachment sends nothing
 new; the bare `thread/resume` that reads settings keeps the loaded thread's
 server. The title thread gets none. The adapter names the app-server process
 as the credential's origin before sending it, and removes anything shaped like

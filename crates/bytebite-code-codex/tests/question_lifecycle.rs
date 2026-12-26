@@ -47,6 +47,9 @@ impl Harness {
         .unwrap_or_else(|_| panic!("deadline: {:?}", self.engine.snapshot()))
     }
     async fn start(&self) {
+        self.start_in(false).await;
+    }
+    async fn start_in(&self, auto: bool) {
         assert!(
             self.engine
                 .dispatch(Command::Configure {
@@ -64,6 +67,19 @@ impl Harness {
                 .is_some_and(|setup| setup.selection.is_some())
         })
         .await;
+        if auto {
+            assert!(
+                self.engine
+                    .dispatch(Command::SaveSetting {
+                        command_id: "use-auto".into(),
+                        setting: bytebite_code_contracts::Setting {
+                            key: "general.defaultRuntimeMode".into(),
+                            value: json!("auto")
+                        },
+                    })
+                    .accepted
+            );
+        }
         assert!(
             self.engine
                 .dispatch(Command::StartSession {
@@ -690,7 +706,7 @@ async fn linked_subagent_threads_become_children_of_the_parent_turn() {
     use bytebite_code_contracts::{ItemKind, SubagentState};
 
     let h = Harness::new("subagents");
-    h.start().await;
+    h.start_in(true).await;
     let waiting = h.wait(|snapshot| request_count(snapshot, 1)).await;
     let session = &waiting.sessions[0];
     let child = |title: &str| {
@@ -826,7 +842,7 @@ async fn linked_subagent_threads_become_children_of_the_parent_turn() {
 async fn stop_refuses_a_childs_open_approval() {
     let h = Harness::new("subagents");
     h.gate("reopen-child");
-    h.start().await;
+    h.start_in(true).await;
     let waiting = h.wait(|snapshot| request_count(snapshot, 1)).await;
     assert!(waiting.sessions[0].requests[0].child_item_id.is_some());
     std::fs::write(h.dir.path().join("interrupt-terminal"), "").unwrap();
@@ -975,4 +991,51 @@ async fn async_oversized_answer_explains_expiry_without_sending_or_ending_the_tu
         TurnStatus::Completed
     );
     assert!(h.journal("async-answer").is_empty());
+}
+
+#[tokio::test]
+async fn auto_routes_a_supported_child_mcp_approval_to_the_user() {
+    let h = Harness::new("subagents");
+    h.gate("child-mcp");
+    h.start_in(true).await;
+    let waiting = h
+        .wait(|snapshot| request_count(snapshot, 1) || ended(snapshot))
+        .await;
+    let session = &waiting.sessions[0];
+    let request = session.requests.first().expect("child MCP approval");
+    assert!(request.child_item_id.is_some());
+    assert!(h.journal("answer").is_empty());
+    assert!(
+        h.engine
+            .dispatch(Command::AnswerRequest {
+                command_id: "user-approval".into(),
+                session_id: session.id.clone(),
+                request_id: request.id.clone(),
+                option_id: request
+                    .options
+                    .iter()
+                    .find(|o| o.label == "Allow once")
+                    .unwrap()
+                    .id
+                    .clone(),
+            })
+            .accepted
+    );
+    h.wait(ended).await;
+    h.engine.shutdown().await;
+    assert_eq!(h.journal("answer")[0]["action"], "accept");
+}
+
+#[tokio::test]
+async fn ask_child_cannot_escalate_or_leave_an_approval_card() {
+    let h = Harness::new("subagents");
+    h.start().await;
+    let settled = h.wait(ended).await;
+    assert!(settled.sessions[0].requests.is_empty());
+    assert!(
+        h.journal("answer")
+            .iter()
+            .any(|entry| entry["decision"] == "decline")
+    );
+    h.engine.shutdown().await;
 }

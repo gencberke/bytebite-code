@@ -59,12 +59,12 @@ function titleModelView(
   }
 }
 
-const permissionChoices: DefaultPermissionView[] = ['provider', 'approval-required', 'auto-accept-edits', 'full-access']
+const permissionChoices: DefaultPermissionView[] = ['provider', 'read-only', 'approval-required', 'auto', 'full-access']
 const providerOrder = ['Codex', 'Claude', 'Antigravity', 'OpenCode'] as const
 
 /**
  * For each default-permissions choice, the mode each provider will start in: the one its catalog
- * places at that level, or its own default (the engine's `default_runtime_mode`). One line per
+ * places at that level, then Ask or its own default (the engine's `default_runtime_mode`). One line per
  * provider kind; its named accounts share the catalog.
  */
 export function permissionModesView(providers?: ProviderState): ApplicationSettingsView['permissionModes'] {
@@ -82,6 +82,7 @@ export function permissionModesView(providers?: ProviderState): ApplicationSetti
           if (!catalog) return []
           const mode =
             (choice !== 'provider' && catalog.modes.find((entry) => entry.level === choice)) ||
+            (choice !== 'provider' && catalog.modes.find((entry) => entry.level === 'approval-required')) ||
             catalog.modes.find((entry) => entry.id === catalog.defaultId)
           return mode ? [{ provider, mode: mode.label }] : []
         })

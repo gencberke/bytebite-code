@@ -1,3 +1,4 @@
+import { chooseMode } from './work-modes.mjs'
 import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -251,6 +252,7 @@ const cases = {
   },
   async AG3(app) {
     // GEN-68: one `invoke_subagent` launch; the child's prefixed command asks for permission.
+    await chooseMode(app, 'Auto')
     await app.send('Map the pause tests with a researcher.')
     const card = await app.approval()
     assert.match(card, /Researcher: /, 'the card names the child that asks')

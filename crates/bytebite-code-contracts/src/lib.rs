@@ -76,8 +76,9 @@ pub struct WorkModes {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 pub enum PermissionLevel {
+    ReadOnly,
     ApprovalRequired,
-    AutoAcceptEdits,
+    Auto,
     FullAccess,
 }
 
@@ -89,6 +90,41 @@ pub struct WorkModeInfo {
     pub description: String,
     pub warning: bool,
     pub level: PermissionLevel,
+}
+
+impl PermissionLevel {
+    /// Runtime IDs are stable across providers. Retain the existing Manual ID for Ask.
+    pub fn mode(self) -> WorkModeInfo {
+        let (id, label, description) = match self {
+            Self::ReadOnly => (
+                "read-only",
+                "Read only",
+                "Inspect files without writing or asking for permission.",
+            ),
+            Self::ApprovalRequired => (
+                "manual",
+                "Ask",
+                "Ask before edits and other actions that need approval.",
+            ),
+            Self::Auto => (
+                "auto",
+                "Auto",
+                "Let the provider review actions. You may still be asked.",
+            ),
+            Self::FullAccess => (
+                "full-access",
+                "Full access",
+                "Skip routine approvals. Provider restrictions still apply.",
+            ),
+        };
+        WorkModeInfo {
+            id: id.into(),
+            label: label.into(),
+            description: description.into(),
+            warning: self == Self::FullAccess,
+            level: self,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]

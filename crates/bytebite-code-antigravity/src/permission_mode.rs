@@ -5,7 +5,7 @@ use bytebite_code_contracts::{InteractionMode, WorkModes};
 pub enum Mode {
     #[default]
     Manual,
-    AcceptEdits,
+    Auto,
     FullAccess,
     Plan,
 }
@@ -17,7 +17,7 @@ impl Mode {
         };
         let execution = match modes.runtime_mode.as_str() {
             "manual" => Self::Manual,
-            "accept-edits" => Self::AcceptEdits,
+            "auto" => Self::Auto,
             "full-access" => Self::FullAccess,
             _ => return Err("Unsupported Antigravity permission mode".into()),
         };
@@ -32,7 +32,7 @@ impl Mode {
     pub(crate) fn native(self) -> &'static str {
         match self {
             Self::Manual | Self::FullAccess => "default",
-            Self::AcceptEdits => "accept-edits",
+            Self::Auto => "auto",
             Self::Plan => "plan",
         }
     }
@@ -44,7 +44,7 @@ impl Mode {
 
     pub(crate) fn runtime_mode(self) -> &'static str {
         match self {
-            Self::AcceptEdits => "accept-edits",
+            Self::Auto => "auto",
             Self::FullAccess => "full-access",
             Self::Manual | Self::Plan => "manual",
         }
@@ -52,8 +52,8 @@ impl Mode {
 
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Manual => "Manual",
-            Self::AcceptEdits => "Accept edits",
+            Self::Manual => "Ask",
+            Self::Auto => "Auto",
             Self::FullAccess => "Full access",
             Self::Plan => "Plan",
         }

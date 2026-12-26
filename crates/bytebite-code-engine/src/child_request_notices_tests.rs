@@ -216,21 +216,25 @@ async fn a_notice_leaves_once_its_request_is_answered_and_is_checked_as_it_start
     let (fixture, _store) = checked_fixture().await;
     let (parent, token) = fixture.session("hold:parent").await;
     let first = fixture
-        .delegate(&token, titled("hold:asking first", "First"))
+        .delegate(&token, titled("question: first", "First"))
         .await
         .unwrap();
     let request = fixture.asks(&first.session_id).await;
     until(|| fixture.notices(&parent).len() == 1).await;
-    fixture.accepted(Command::AnswerRequest {
+    fixture.accepted(Command::AnswerQuestion {
         command_id: id(),
         session_id: first.session_id.clone(),
         request_id: request,
-        option_id: "deny".into(),
+        answers: vec![bytebite_code_contracts::QuestionAnswer {
+            question_id: "crate".into(),
+            option_ids: vec!["engine".into()],
+            text: String::new(),
+        }],
     });
     until(|| fixture.notices(&parent).is_empty()).await;
 
     let second = fixture
-        .delegate(&token, titled("hold:asking second", "Second"))
+        .delegate(&token, titled("question: second", "Second"))
         .await
         .unwrap();
     let request = fixture.asks(&second.session_id).await;
@@ -241,7 +245,11 @@ async fn a_notice_leaves_once_its_request_is_answered_and_is_checked_as_it_start
         let mut state = fixture.engine.0.lock_state().unwrap();
         let session = state.sessions.get_mut(&second.session_id).unwrap();
         let index = session.requests[&request];
-        session.detail.requests[index].selected_option = Some("deny".into());
+        session.detail.requests[index]
+            .question
+            .as_mut()
+            .unwrap()
+            .answers = Some(vec![]);
     }
     fixture.script.release("hold:parent");
     fixture.settled(&parent, 0).await;
@@ -249,7 +257,7 @@ async fn a_notice_leaves_once_its_request_is_answered_and_is_checked_as_it_start
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(fixture.notice_prompts().is_empty(), "no notice started");
     assert_eq!(fixture.latest_status(&parent), TurnStatus::Completed);
-    for prompt in ["hold:asking first", "hold:asking second"] {
+    for prompt in ["question: first", "question: second"] {
         fixture.script.release(prompt);
     }
 }
@@ -266,7 +274,7 @@ async fn a_notice_waits_in_a_held_queue_and_goes_with_the_archive() {
         session_id: parent.clone(),
     });
     let task = fixture
-        .delegate(&token, titled("hold:asking child", "Child"))
+        .delegate(&token, titled("question: child", "Child"))
         .await
         .unwrap();
     let request = fixture.asks(&task.session_id).await;
@@ -307,7 +315,7 @@ async fn the_parents_stop_clears_a_waiting_notice() {
     let (fixture, _store) = checked_fixture().await;
     let (parent, token) = fixture.session("hold:parent").await;
     let task = fixture
-        .delegate(&token, titled("hold:asking child", "Child"))
+        .delegate(&token, titled("question: child", "Child"))
         .await
         .unwrap();
     fixture.asks(&task.session_id).await;
@@ -336,7 +344,7 @@ async fn a_notice_waiting_at_quit_is_dropped_on_relaunch_and_never_repeated() {
     fixture.checked().await;
     let (parent, token) = fixture.session("hold:parent").await;
     let task = fixture
-        .delegate(&token, titled("hold:asking child", "Child"))
+        .delegate(&token, titled("question: child", "Child"))
         .await
         .unwrap();
     let request = fixture.asks(&task.session_id).await;

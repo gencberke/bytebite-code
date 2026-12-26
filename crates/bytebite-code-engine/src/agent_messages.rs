@@ -558,6 +558,17 @@ impl Engine {
         // same way, and the message goes in marked as the task's, not as
         // work the user sent.
         let report = parent_of(state, scope).is_ok_and(|parent| parent == target);
+        if session.summary.delegated_by.is_some()
+            && !report
+            && permission_level(state, instance, target_modes.as_ref())
+                == Some(bytebite_code_contracts::PermissionLevel::ApprovalRequired)
+        {
+            return Err(AgentCallError::new(
+                AgentErrorCode::PermissionEscalationDenied,
+                "A delegated task cannot run in Ask. Choose another task or start a new one.",
+            )
+            .into());
+        }
         if !report
             && (wider(
                 permission_level(state, instance, target_modes.as_ref()),

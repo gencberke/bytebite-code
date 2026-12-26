@@ -186,6 +186,7 @@ function checkCodexWire(wire, expectedModes, native) {
   for (const [i, mode] of expectedModes.entries()) {
     const p = requests[i].message.params
     assert.equal(p.collaborationMode.mode, mode.plan ? 'plan' : 'default')
+    assert.equal(p.approvalsReviewer, mode.reviewer ?? 'user')
     assert.equal(p.approvalPolicy, mode.approval)
     assert.equal(p.sandboxPolicy.type, mode.sandbox)
     assert.equal(p.threadId, native)
@@ -257,7 +258,7 @@ export async function runWorkModesAcceptance({ service, binary, run, only, live 
     try {
       await app.run(async () => {
         await app.setup()
-        const initial = claude ? 'Manual' : 'Read only'
+        const initial = claude ? 'Ask' : 'Read only'
         const initialId = claude ? 'manual' : 'read-only'
         await chooseMode(app, initial)
         assert.equal(await app.browser.$('button=Plan').isExisting(), false, 'Plan has no control (D-60)')
@@ -293,7 +294,7 @@ export async function runWorkModesAcceptance({ service, binary, run, only, live 
         await app.browser.keys('ArrowDown')
         await modeAppearance(app, 'plan-saved-menu')
         await app.browser.keys('Escape')
-        const accepted = live ? 'Accept edits' : 'Full access'
+        const accepted = 'Auto'
         await chooseMode(app, accepted)
         await until(
           () => inspect(app).history.sessions[0].nextWorkModes?.interactionMode === 'default',
@@ -315,30 +316,28 @@ export async function runWorkModesAcceptance({ service, binary, run, only, live 
           await noApprovalWhileSettling(app, 3)
           assert.equal(await readFile(protectedPath, 'utf8'), 'BYTEBITE_CODE full access\n')
         } else {
-          await app.send('Continue the same conversation in full access.')
+          await app.send('Continue with native automatic review.')
           await waitTurn(app, 2)
+          await chooseMode(app, 'Full access')
+          await app.send('Continue the same conversation in full access.')
+          await waitTurn(app, 3)
         }
         await modeAppearance(app, 'full-access')
         const expected = [
           { runtimeMode: initialId, interactionMode: 'default' },
-          ...(live ? [{ runtimeMode: claude ? 'accept-edits' : 'workspace-write', interactionMode: 'default' }] : []),
+          { runtimeMode: 'auto', interactionMode: 'default' },
           { runtimeMode: 'full-access', interactionMode: 'default' }
         ]
         assert.deepEqual(modesInStore(app), expected, 'past Turns retain exact accepted modes')
         assert.equal(inspect(app).history.sessions[0].providerConversationReference, native)
         const wire = await app.records()
-        if (claude)
-          checkClaudeWire(
-            wire,
-            live ? ['default', 'acceptEdits', 'bypassPermissions'] : ['default', 'bypassPermissions'],
-            native
-          )
+        if (claude) checkClaudeWire(wire, ['default', 'auto', 'bypassPermissions'], native)
         else
           checkCodexWire(
             wire,
             [
-              { plan: false, approval: 'on-request', sandbox: 'readOnly' },
-              ...(live ? [{ plan: false, approval: 'on-request', sandbox: 'workspaceWrite' }] : []),
+              { plan: false, approval: 'never', sandbox: 'readOnly' },
+              { plan: false, approval: 'on-request', sandbox: 'workspaceWrite', reviewer: 'auto_review' },
               { plan: false, approval: 'never', sandbox: 'dangerFullAccess' }
             ],
             native

@@ -325,7 +325,7 @@ async fn the_apps_tools_never_ask_in_any_mode() {
     let fixture = Fixture::new("agent-endpoint");
     fixture.ready().await;
     let mut sessions = vec![];
-    for mode in ["read-only", "workspace-write", "full-access"] {
+    for mode in ["read-only", "manual", "auto", "full-access"] {
         fixture.draft_ready().await;
         fixture.select_mode(mode);
         let session = fixture.start(mode).await;

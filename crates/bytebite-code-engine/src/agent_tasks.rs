@@ -53,8 +53,12 @@ fn running_signs(state: &State, task: &DelegatedTask) -> (Option<String>, Option
 /// Open Requests belong to a running child, whose working Turn is resident.
 /// The answer path reloads the latest Turn before checking this again.
 pub(super) fn child_is_wider(state: &State, child: &str, caller: Option<PermissionLevel>) -> bool {
+    wider(child_level(state, child), caller)
+}
+
+pub(super) fn child_level(state: &State, child: &str) -> Option<PermissionLevel> {
     let session = &state.sessions[child];
-    let level = permission_level(
+    permission_level(
         state,
         &session.summary.provider_instance,
         session
@@ -62,8 +66,7 @@ pub(super) fn child_is_wider(state: &State, child: &str, caller: Option<Permissi
             .turns
             .last()
             .and_then(|turn| turn.work_modes.as_ref()),
-    );
-    wider(level, caller)
+    )
 }
 
 impl Engine {

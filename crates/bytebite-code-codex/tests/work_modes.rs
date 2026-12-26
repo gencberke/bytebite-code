@@ -93,8 +93,17 @@ fn assert_plan_final_replaces_stream(events: &[ProviderEvent], mode: &str) {
 
 #[tokio::test]
 async fn modes_are_applied_and_plan_final_replaces_stream_on_first_and_resumed_turns() {
-    for mode in ["read-only", "workspace-write", "full-access"] {
+    for mode in ["read-only", "manual", "auto", "full-access"] {
         let (dir, provider) = setup("modes-ok");
+        std::fs::write(
+            dir.path().join("title-config.json"),
+            serde_json::json!({
+                "config":{"mcp_servers":{"external":{"enabled":true}}},
+                "layers":[{"config":{"mcp_servers":{"workspace-tools":{}}}}]
+            })
+            .to_string(),
+        )
+        .unwrap();
         let (result, events) = run(&provider, dir.path(), mode, InteractionMode::Plan, None).await;
         result.unwrap();
         let reference = events
@@ -130,16 +139,47 @@ async fn modes_are_applied_and_plan_final_replaces_stream_on_first_and_resumed_t
             "default"
         );
         let sandbox = match mode {
-            "read-only" => "read-only",
+            "read-only" | "manual" => "read-only",
             "full-access" => "danger-full-access",
             _ => "workspace-write",
         };
+        for turn in turns {
+            let params = &turn["value"]["params"];
+            assert_eq!(
+                params["approvalsReviewer"],
+                if mode == "auto" {
+                    "auto_review"
+                } else {
+                    "user"
+                }
+            );
+            assert_eq!(
+                params["approvalPolicy"],
+                if matches!(mode, "read-only" | "full-access") {
+                    "never"
+                } else {
+                    "on-request"
+                }
+            );
+        }
         for method in ["thread/start", "thread/resume"] {
             let opened = records
                 .iter()
                 .filter(|e| e["stage"] == "received" && e["value"]["method"] == method)
                 .collect::<Vec<_>>();
             assert_eq!(opened.len(), 1, "{mode}: {method}");
+            let config = &opened[0]["value"]["params"]["config"];
+            for key in [
+                "mcp_servers.external.enabled",
+                "mcp_servers.workspace-tools.enabled",
+                "features.hooks",
+                "features.plugins",
+            ] {
+                assert_eq!(
+                    config[key].as_bool(),
+                    (mode == "read-only").then_some(false)
+                );
+            }
             assert_eq!(
                 opened[0]["value"]["params"]["sandbox"], sandbox,
                 "{mode}: {method}"
@@ -246,7 +286,7 @@ async fn warm_turns(
                     skills: Vec::new(),
                     model_selection: selection.clone(),
                     work_modes: Some(WorkModes {
-                        runtime_mode: "workspace-write".into(),
+                        runtime_mode: "manual".into(),
                         interaction_mode,
                     }),
                     attachments: vec![],
@@ -552,7 +592,7 @@ async fn sends_native_image_and_document_text_blocks() {
                 },
             ],
             work_modes: Some(WorkModes {
-                runtime_mode: "workspace-write".into(),
+                runtime_mode: "manual".into(),
                 interaction_mode: InteractionMode::Default,
             }),
             workspace: dir.path().canonicalize().unwrap(),

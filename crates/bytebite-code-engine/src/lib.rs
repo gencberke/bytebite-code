@@ -2713,7 +2713,10 @@ impl Engine {
                         receipt.error =
                             Some("Work mode target changed; choose the mode again".into());
                     } else if let Some(catalog) = catalog.filter(|c| {
-                        c.runtime_modes.iter().any(|m| m.id == modes.runtime_mode)
+                        let delegated = session_id.as_ref().and_then(|id| state.sessions.get(id))
+                            .is_some_and(|s| s.summary.delegated_by.is_some());
+                        c.runtime_modes.iter().any(|m| m.id == modes.runtime_mode
+                            && !(delegated && m.level == bytebite_code_contracts::PermissionLevel::ApprovalRequired))
                             && (modes.interaction_mode != InteractionMode::Plan || c.supports_plan)
                     }) {
                         if let Some(id) = session_id {

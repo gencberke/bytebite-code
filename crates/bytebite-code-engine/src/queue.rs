@@ -658,7 +658,27 @@ impl Engine {
             ))
         } else {
             // Obstacles only a queued head meets, in the words of its pause.
-            let queued = if !Self::valid_work_modes(
+            // Older versions could queue an agent's follow-up on a delegated
+            // Session in Ask. A restart must not bypass today's admission rule.
+            let delegated_ask = session.summary.delegated_by.is_some() && {
+                session.summary.queue.entries.first().is_some_and(|entry| {
+                    entry.sender_session_id.as_deref().is_some_and(|sender| {
+                        // A child reporting to this Session is not assigning it new work.
+                        state
+                            .sessions
+                            .get(sender)
+                            .and_then(|s| s.summary.delegated_by.as_ref())
+                            .is_none_or(|lineage| lineage.parent_session_id != session_id)
+                    }) && super::agent_calls::permission_level(
+                        &state,
+                        provider_instance,
+                        entry.work_modes.as_ref(),
+                    ) == Some(bytebite_code_contracts::PermissionLevel::ApprovalRequired)
+                })
+            };
+            let queued = if delegated_ask {
+                Some("This delegated message uses Ask. Remove it and delegate again with a supported permission.".into())
+            } else if !Self::valid_work_modes(
                 &state,
                 provider_instance,
                 session

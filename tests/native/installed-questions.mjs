@@ -157,7 +157,7 @@ export async function runInstalledQuestions({ service, binary, run, only }) {
   try {
     await app.run(async () => {
       await app.setup()
-      await chooseMode(app, claude ? 'Manual' : 'Read only')
+      await chooseMode(app, 'Ask')
       await confirmAuthorizedSelection(app, claude)
       await app.send(prompt)
       await answerNativeQuestion(app)

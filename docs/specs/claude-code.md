@@ -114,10 +114,13 @@ following unobserved; the dated verification below supersedes that status:
   plan-mode blocks in `-p` runs (read: kept), and whether non-interactive runs
   show the first-use warning (read: no dialog).
 
-The owner authorized connecting these modes, including Full access, on
-2026-11-16. The adapter now accepts immutable per-Turn WorkModes: execution
-choices Manual, Accept edits and Full access plus a separate Plan flag. Plan
-uses native `plan` permission regardless of the retained execution choice; the
+GEN-399 offers Read only, Ask (default), Auto and Full access. Read only
+launches with `dontAsk`, only Read, Glob and Grep as built-in tools, strict
+MCP configuration and disabled hooks. Changing this tool set requires a new
+process. Ask uses `manual`, reported as `default`. Auto uses native `auto`
+and leaves remaining approvals to the user. The adapter checks the effective
+mode before proceeding. The separate Plan flag uses native `plan` except
+when Read only takes precedence. In Plan the
 UI labels that effective permission as Plan. The app offers no Plan control
 (D-60); a Session saved in Plan leaves it when any permission is chosen, which
 restores the selected execution permission on the next accepted message. Queued messages retain the
@@ -162,7 +165,7 @@ model output, including on a reused process. Verification is therefore split:
 | Step | When | Required behavior |
 | --- | --- | --- |
 | Executable | Before launch | The executable chosen by the latest successful check; its version is re-read before accepting a message (D-33). |
-| Mode | `initialize` reply, before the message | `current_permission_mode` must equal the selected mode (`default` for Manual). Otherwise fail before writing the message. The user's `defaultMode` (here `auto`) is never inherited. |
+| Mode | `initialize` reply, before the message | `current_permission_mode` must equal the selected mode (`default` for Ask). Otherwise fail before writing the message. The user's `defaultMode` (here `auto`) is never inherited. |
 | Workspace | `system/init`, before accepting output | The child's working directory is the Session's workspace. `cwd` must equal it after both are resolved to canonical paths (`/tmp/x` is reported as `/private/tmp/x`). |
 | Model and mode | `system/init`, before accepting output | `model` must equal the Turn's requested model or its resolved id, and `permissionMode` must equal the Turn's selected mode. Later mode reports must also match. Claude does not report effective effort. |
 | Mismatch after the message | — | Send `interrupt`, discard any output, fail the Turn with the mismatch, keep the user's text, and do not store a conversation reference from that run. |
@@ -190,7 +193,7 @@ On a compatible live runtime, a follow-up sends a control request for each
 changed setting before writing the prompt. `set_model` carries the resolved
 model id and `apply_flag_settings` carries `settings.effortLevel`, following
 T3 Code at the pinned commit. `set_permission_mode` carries the provider mode
-(`default` for Manual). Each request has its own id and waits up to 15 seconds
+(`default` for Ask). Each request has its own id and waits up to 15 seconds
 for matching success. An unchanged follow-up sends no settings controls. A
 refused or timed-out value is unconfirmed on that runtime and must be
 acknowledged again before a later prompt can use it. The engine follows the

@@ -7,6 +7,30 @@ pub(crate) struct Approval {
     pub choices: Vec<(String, Value)>,
 }
 
+/// Native children inherit the Ask sandbox. They cannot escalate it.
+pub(crate) async fn decline_child(
+    runtime: &mut crate::TurnConnection,
+    method: &str,
+    id: &Value,
+    params: &Value,
+) -> Result<(), String> {
+    let response = normalize(method, id.clone(), params)
+        .ok()
+        .and_then(|(approval, _)| {
+            approval
+                .choices
+                .into_iter()
+                .find(|(_, value)| kind(value) == Some(ApprovalOptionKind::Deny))
+        });
+    let message = match response {
+        Some((_, result)) => json!({"id":id,"result":result}),
+        None => {
+            json!({"id":id,"error":{"code":-32601,"message":"This task cannot request additional permissions"}})
+        }
+    };
+    runtime.write(&message).await
+}
+
 pub(crate) fn normalize(
     method: &str,
     id: Value,

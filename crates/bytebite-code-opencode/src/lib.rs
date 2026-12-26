@@ -25,7 +25,7 @@ use async_trait::async_trait;
 use bytebite_code_acp::{CallFailure, ConfigOption, Connection, HttpMcpServer, Incoming};
 use bytebite_code_contracts::{
     InteractionMode, ModelInfo, ModelSelection, PermissionLevel, ProviderAvailability,
-    ProviderCapabilities, ProviderCompatibility, WorkModeCatalog, WorkModeInfo, WorkModes,
+    ProviderCapabilities, ProviderCompatibility, WorkModeCatalog, WorkModes,
 };
 use bytebite_code_provider::InspectionError;
 use bytebite_code_provider::{
@@ -197,12 +197,16 @@ impl Provider for OpenCodeProvider {
 
     /// Manual and Full access require different launch policies.
     fn runtime_reuse_key(&self, launch: &RuntimeLaunch) -> Option<RuntimeReuseKey> {
-        let manual = permission_mode::manual(launch.work_modes.as_ref()).ok()?;
+        let level = permission_mode::selected(launch.work_modes.as_ref()).ok()?;
         Some(RuntimeReuseKey {
             executable: self.selected.lock().unwrap().path.clone(),
             workspace: Some(launch.workspace.clone()),
             config_home: None,
-            tool_restrictions: manual.then_some("opencode-manual"),
+            tool_restrictions: match level {
+                PermissionLevel::ReadOnly => Some("opencode-read-only"),
+                PermissionLevel::ApprovalRequired => Some("opencode-manual"),
+                _ => None,
+            },
         })
     }
 
@@ -316,21 +320,9 @@ impl Provider for OpenCodeProvider {
                 interaction_mode: InteractionMode::Default,
             },
             runtime_modes: vec![
-                WorkModeInfo {
-                    id: permission_mode::MANUAL.into(),
-                    label: "Manual".into(),
-                    description: "Ask before edits and commands.".into(),
-                    warning: false,
-                    level: PermissionLevel::ApprovalRequired,
-                },
-                WorkModeInfo {
-                    id: permission_mode::FULL_ACCESS.into(),
-                    label: "Full access".into(),
-                    description: "Allow each action without asking; questions still wait for you."
-                        .into(),
-                    warning: true,
-                    level: PermissionLevel::FullAccess,
-                },
+                PermissionLevel::ReadOnly.mode(),
+                PermissionLevel::ApprovalRequired.mode(),
+                PermissionLevel::FullAccess.mode(),
             ],
             supports_plan: false,
             plan_runtime_label: None,
@@ -438,7 +430,7 @@ impl Provider for OpenCodeProvider {
         launch: RuntimeLaunch,
         events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<Box<dyn ProviderRuntime + '_>, String> {
-        let manual = permission_mode::manual(launch.work_modes.as_ref())?;
+        let level = permission_mode::selected(launch.work_modes.as_ref())?;
         let prepared = self.prepared.lock().unwrap().clone();
         let path = self.resolve_executable().await?;
         let version = match prepared {
@@ -453,10 +445,15 @@ impl Provider for OpenCodeProvider {
         if let Some(message) = compatibility::classify(&version).refusal() {
             return Err(message.into());
         }
-        let rules = if manual {
+        let rules = if level != PermissionLevel::FullAccess {
             Some(
-                launch_rules::read(&path, &launch.workspace, launch.runtime_registry.clone())
-                    .await?,
+                launch_rules::read(
+                    &path,
+                    &launch.workspace,
+                    launch.runtime_registry.clone(),
+                    level == PermissionLevel::ReadOnly,
+                )
+                .await?,
             )
         } else {
             None
@@ -482,7 +479,7 @@ impl Provider for OpenCodeProvider {
         }
         Ok(Box::new(AttachedRuntime {
             connection,
-            manual_policy: rules.map(|rules| (path, rules)),
+            launch_policy: rules.map(|rules| (path, rules)),
             launch,
             version,
             session: None,
@@ -510,7 +507,7 @@ struct AttachedRuntime {
     connection: Connection,
     launch: RuntimeLaunch,
     version: String,
-    manual_policy: Option<(PathBuf, String)>,
+    launch_policy: Option<(PathBuf, String)>,
     /// The conversation this runtime serves, once opened.
     session: Option<String>,
     /// Whether the conversation is new and no prompt has been accepted yet.
@@ -544,8 +541,8 @@ impl AttachedRuntime {
         selection: &ModelSelection,
         modes: Option<&WorkModes>,
     ) -> Result<Settings, String> {
-        if permission_mode::manual(modes)?
-            != permission_mode::manual(self.launch.work_modes.as_ref())?
+        if permission_mode::selected(modes)?
+            != permission_mode::selected(self.launch.work_modes.as_ref())?
         {
             return Err("OpenCode permission changes require a new runtime".into());
         }
@@ -654,16 +651,18 @@ impl AttachedRuntime {
         }
         // ACP has now loaded the workspace. Refuse a policy derived from
         // stale rules if an edit raced launch. No prompt has been sent.
-        if let Some((path, expected)) = self.manual_policy.take() {
+        if let Some((path, expected)) = self.launch_policy.take() {
             let actual = launch_rules::read(
                 &path,
                 &self.launch.workspace,
                 self.launch.runtime_registry.clone(),
+                permission_mode::selected(self.launch.work_modes.as_ref())?
+                    == PermissionLevel::ReadOnly,
             )
             .await?;
             if expected != actual {
                 return Err(
-                    "OpenCode permissions changed during launch. Retry in Manual mode.".into(),
+                    "OpenCode permissions changed during launch. Retry the selected mode.".into(),
                 );
             }
         }

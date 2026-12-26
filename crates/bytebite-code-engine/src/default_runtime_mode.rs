@@ -5,22 +5,22 @@ use bytebite_code_contracts::{
 };
 use std::collections::BTreeMap;
 
-/// The permissions a new draft starts with (GEN-222), one global value on T3 Code's ladder:
-/// `"approval-required"`, `"auto-accept-edits"` or `"full-access"`. Each provider starts in the
-/// runtime mode its catalog places at that level (D-60 keeps the modes themselves provider-native);
-/// a provider without a mode at that level, or no value at all, starts in the catalog's default.
+/// A missing default keeps the provider's original choice.
 pub(super) const SETTING_KEY: &str = "general.defaultRuntimeMode";
 
-/// Refuses anything but one of the three permission levels.
 pub(super) fn validate(setting: &Setting) -> Result<(), String> {
-    level(setting).map(|_| ()).ok_or_else(|| {
-        "Default permissions require approval-required, auto-accept-edits or full-access".into()
-    })
+    serde_json::from_value::<PermissionLevel>(setting.value.clone())
+        .map(|_| ())
+        .map_err(|_| {
+            "Default permissions require read-only, approval-required, auto or full-access".into()
+        })
 }
 
-/// The stored level, or `None` for a value that is not one, such as the earlier per-provider
-/// object, which therefore reads as no choice.
 fn level(setting: &Setting) -> Option<PermissionLevel> {
+    // Accept edits did not authorize an AI reviewer.
+    if setting.value == "auto-accept-edits" {
+        return Some(PermissionLevel::ApprovalRequired);
+    }
     serde_json::from_value(setting.value.clone()).ok()
 }
 
@@ -37,6 +37,12 @@ pub(super) fn start_modes(
             .runtime_modes
             .iter()
             .find(|mode| mode.level == level)
+            .or_else(|| {
+                catalog
+                    .runtime_modes
+                    .iter()
+                    .find(|mode| mode.level == PermissionLevel::ApprovalRequired)
+            })
             .map(|mode| mode.id.clone())
     });
     Some(match chosen {
@@ -48,10 +54,29 @@ pub(super) fn start_modes(
     })
 }
 
-/// A stored Session's next modes and its queued messages' modes, read again against what its
-/// provider offers now: modes it no longer offers become its default modes, with their label.
-/// OpenCode offered Manual, Accept edits and Plan until it kept only Full access (D-76), so a
-/// Session saved in one of them continues in Full access instead of refusing every message.
+/// Keep history intact. Retired execution modes and unsupported Auto must
+/// never silently resume in Full access, including in a saved queue.
+fn restore(catalog: &WorkModeCatalog, modes: &mut WorkModes) {
+    if modes.interaction_mode == InteractionMode::Plan && !catalog.supports_plan {
+        modes.interaction_mode = InteractionMode::Default;
+    }
+    if !offers(catalog, modes) {
+        if catalog.runtime_modes.iter().any(|m| {
+            m.id == catalog.default_modes.runtime_mode && m.level == PermissionLevel::ReadOnly
+        }) {
+            *modes = catalog.default_modes.clone();
+        } else if let Some(ask) = catalog
+            .runtime_modes
+            .iter()
+            .find(|m| m.level == PermissionLevel::ApprovalRequired)
+        {
+            modes.runtime_mode.clone_from(&ask.id);
+        } else {
+            *modes = catalog.default_modes.clone();
+        }
+    }
+}
+
 pub(super) fn offered(providers: &ProviderRegistry, summary: &mut SessionSummary) {
     let Some(catalog) = providers
         .adapter(&summary.provider_instance)
@@ -59,12 +84,8 @@ pub(super) fn offered(providers: &ProviderRegistry, summary: &mut SessionSummary
     else {
         return;
     };
-    if summary
-        .next_work_modes
-        .as_ref()
-        .is_some_and(|modes| !offers(&catalog, modes))
-    {
-        summary.next_work_modes = Some(catalog.default_modes.clone());
+    if let Some(modes) = &mut summary.next_work_modes {
+        restore(&catalog, modes);
     }
     for entry in &mut summary.queue.entries {
         offered_by(&catalog, entry);
@@ -95,13 +116,9 @@ fn offers(catalog: &WorkModeCatalog, modes: &WorkModes) -> bool {
 }
 
 fn offered_by(catalog: &WorkModeCatalog, entry: &mut QueuedMessage) {
-    if entry
-        .work_modes
-        .as_ref()
-        .is_some_and(|modes| !offers(catalog, modes))
-    {
-        entry.work_modes = Some(catalog.default_modes.clone());
-        if let Some(label) = catalog.label(&catalog.default_modes) {
+    if let Some(modes) = &mut entry.work_modes {
+        restore(catalog, modes);
+        if let Some(label) = catalog.label(modes) {
             entry.runtime_mode = label;
         }
     }

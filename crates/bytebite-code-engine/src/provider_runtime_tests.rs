@@ -490,7 +490,7 @@ async fn refused_or_missing_settings_acknowledgement_fails_before_prompt_on_a_pi
                 .provider_instance
                 .clone(),
             modes: WorkModes {
-                runtime_mode: "accept-edits".into(),
+                runtime_mode: "auto".into(),
                 interaction_mode: InteractionMode::Default,
             },
         });

@@ -392,11 +392,11 @@ async fn a_session_keeps_its_runtime_between_turns_and_reopens_its_conversation(
 }
 
 /// New drafts respect the global approval level. An obsolete Plan
-/// combination still falls back to the provider default.
+/// combination keeps Ask instead of widening to Full access.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_session_saved_in_another_mode_continues_in_full_access() {
-    let full_access = WorkModes {
-        runtime_mode: "full-access".into(),
+async fn a_session_saved_in_plan_keeps_ask_without_widening() {
+    let ask = WorkModes {
+        runtime_mode: "manual".into(),
         interaction_mode: InteractionMode::Default,
     };
     let fixture = Fixture::new("text");
@@ -412,7 +412,7 @@ async fn a_session_saved_in_another_mode_continues_in_full_access() {
     configured(&engine, &fixture.workspace).await;
     let draft = engine.subscribe().snapshot.draft.unwrap();
     assert_eq!(draft.work_modes.unwrap().runtime_mode, "manual");
-    assert_eq!(draft.runtime_mode, "Manual");
+    assert_eq!(draft.runtime_mode, "Ask");
     let session = start(&engine);
     wait_turn(&engine, &session, 1).await;
     engine.shutdown().await;
@@ -442,13 +442,13 @@ async fn a_session_saved_in_another_mode_continues_in_full_access() {
         .into_iter()
         .find(|summary| summary.id == session)
         .unwrap();
-    assert_eq!(summary.next_work_modes.as_ref(), Some(&full_access));
+    assert_eq!(summary.next_work_modes.as_ref(), Some(&ask));
     follow(&engine, &session, "second");
     wait_turn(&engine, &session, 2).await;
     assert_completed(&engine, &session, 1);
     let turn = &engine.detail(&session).unwrap().session.turns[1];
-    assert_eq!(turn.work_modes.as_ref(), Some(&full_access));
-    assert_eq!(turn.runtime_mode, "Full access");
+    assert_eq!(turn.work_modes.as_ref(), Some(&ask));
+    assert_eq!(turn.runtime_mode, "Ask");
     engine.shutdown().await;
 }
 

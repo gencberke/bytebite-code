@@ -832,7 +832,7 @@ pub(super) fn caller_level(
     modes: Option<&WorkModes>,
 ) -> Option<PermissionLevel> {
     if caller_interaction(state, provider_instance, modes) == InteractionMode::Plan {
-        return Some(PermissionLevel::ApprovalRequired);
+        return Some(PermissionLevel::ReadOnly);
     }
     permission_level(state, provider_instance, modes)
 }
@@ -859,9 +859,10 @@ pub(super) fn caller_interaction(
 
 pub(super) fn rank(level: PermissionLevel) -> u8 {
     match level {
-        PermissionLevel::ApprovalRequired => 0,
-        PermissionLevel::AutoAcceptEdits => 1,
-        PermissionLevel::FullAccess => 2,
+        PermissionLevel::ReadOnly => 0,
+        PermissionLevel::ApprovalRequired => 1,
+        PermissionLevel::Auto => 2,
+        PermissionLevel::FullAccess => 3,
     }
 }
 
@@ -871,7 +872,7 @@ pub(super) fn rank(level: PermissionLevel) -> u8 {
 pub(super) fn wider(level: Option<PermissionLevel>, caller: Option<PermissionLevel>) -> bool {
     match (level, caller) {
         (None, None) => false,
-        (level, caller) => level.map_or(2, rank) > caller.map_or(0, rank),
+        (level, caller) => level.map_or(3, rank) > caller.map_or(0, rank),
     }
 }
 

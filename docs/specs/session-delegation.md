@@ -517,7 +517,7 @@ asks.
 - **What.** `ended_task_ids`, the tasks of the caller's delivery entries
   still queued and not already offered to this Turn by a wait, and
   `asking_task_ids`, the running tasks whose child has
-  an open Request the caller's agent was not yet told of, each list at most
+  an open question the caller's agent was not yet told of, each list at most
   eight and absent when empty; and `next`: "Call task_wait: it returns
   these at once." An entry being pushed now is left out. The active
   delivery Turn's own result also stays out of this hint. It is already
@@ -571,7 +571,9 @@ Rules (approvals by the owner's answer to [question 7](#open-questions),
   parent cannot grant approval.
 - **A complete question** takes any answer it allows: answering is not a
   permission.
-- **An approval** is denied with the option its adapter marks as a plain
+- **An Auto approval** belongs to the user even when the parent has Full access.
+  The agent cannot allow or deny it. Other approvals follow the rules below.
+- **An approval outside Auto** is denied with the option its adapter marks as a plain
   denial, and allowed with the option it marks as allowing the one action
   once, and only while the caller's working Turn is at full access outside
   Plan: there the caller's provider would run any action unasked, so the
@@ -631,8 +633,8 @@ As built (GEN-69; `crates/bytebite-code-engine/src/agent_task_requests.rs`):
   driver has ended, before its end is recorded, the Turn takes no answer:
   the agent's is `request_not_open` and the user's is refused, so no
   answer or receipt commits that the provider never gets.
-- **Telling the parent's agent:** a Request opened in the child queues
-  one message to the parent; see
+- **Telling the parent's agent.** Only a question queues a message to
+  the parent. See
   [telling the parent's agent](#telling-the-parents-agent-its-child-asks).
 
 ### `task_wait`
@@ -665,9 +667,10 @@ Rules:
 
 - **When it returns.** As soon as a watched task has ended (with `all`,
   once every watched task has), or a watched
-  running task's child has an open, unanswered Request this caller's agent
-  was not yet told of; at once when that already holds or nothing is
-  watched; otherwise at the deadline with `timed_out: true`. The work goes
+  running task's child has an unanswered question this caller's agent
+  has not seen. A permission card alone never ends the wait early. With
+  nothing watched it returns immediately. Otherwise the deadline returns
+  `timed_out: true`. The work goes
   on and the agent calls again. With `all`, results that ended meanwhile
   stay unread and unpushed while the wait is open; at the deadline the
   reply carries those that ended.
@@ -1111,13 +1114,14 @@ child asks. The owner agreed on 2026-12-08 to the cheaper design here,
 which adds a visible queued line in the parent ("fine, no problem").
 As built (GEN-69; `crates/bytebite-code-engine/src/child_request_notices.rs`):
 
-- **One message per Request.** When a running task's child gains an open
-  Request, approval or question, one ordinary queued agent message goes to
+- **One message per question.** Permissions never queue or push a review
+  prompt to the parent (GEN-399). Older pending approval notices expire.
+  When a running task's child gains an open question, one queued message goes to
   the end of the parent's queue, the child as its sender, with the parent's
   next model selection and work modes as an agent's queued message takes
   them. Its text, which is also what the parent's provider receives, is one
-  line starting with `[ByteBite Code]`. The task title and the question or
-  approval preview are limited to 200 characters each. The notice names the
+  line starting with `[ByteBite Code]`. The task title and the question
+  preview are limited to 200 characters each. The notice names the
   task ID and directs the parent to `task_status` for the actual Request,
   its ID and current decisions. The preview alone never supplies an answer ID.
 - **Once, also across a restart.** Its receipt commits with it in
@@ -1140,15 +1144,12 @@ As built (GEN-69; `crates/bytebite-code-engine/src/child_request_notices.rs`):
   the user.", "Delegated task `<task id>` (`<title>`) asks:", the Request
   as `task_status` lists it in one line of JSON, and how to answer:
   "Answering it is yours: call task_answer with task_id `<id>`,
-  request_id `<id>` and" the argument spelled out (`decision "allow" or
-  "deny"` as far as the agent may decide, or `answers` with their shape),
-  "If you cannot decide it, leave it to the user, who sees it too. Then go
-  on with your work." An approval the agent may not decide says "Only the
-  user can answer this one; it is shown to them." A Request over 6,000
+  request_id `<id>` and" the answers argument with its shape. An incomplete
+  question stays with the user. A Request over 6,000
   bytes goes as the queued notice's own line, which points to
   `task_status`. So an agent answers with one call, and no Turn is spent
   on the notice. The history keeps a notice Item in the working Turn,
-  "`<title>` asked a question" or "asked for approval", with
+  "`<title>` asked a question", with
   `child_request` and the child as its sender; drawn as a plain notice
   until the child's line for it is designed. A kept notice starts its own
   Turn later only if the Request is still open then, unmarked: asking an
@@ -1177,8 +1178,8 @@ As built (GEN-69; `crates/bytebite-code-engine/src/child_request_notices.rs`):
 - **What the reader sees.** The text with its ids is for the parent's
   agent. The queued entry and the message it starts carry
   `child_request` (the task's title and whether the child asked for
-  approval or a question), so the queue tray shows "`<title>` asked for
-  approval" or "asked a question", and the Turn opens with the child's line
+  approval or a question), so the queue tray shows "`<title>` asked
+  a question" (older history can still show "asked for approval"), and the Turn opens with the child's line
   in place of a user's message bubble: its mark without a state, its title
   and those words, neutral and past since the Request may long be answered,
   opening the child in the Subagents tab. A child no longer listed leaves
@@ -1229,6 +1230,11 @@ GEN-301's rules are those of `send_message` above. In addition:
   (Antigravity, Claude Code in Plan) do not ask for them; Codex's server
   approval mode and Claude Code's allowed-tools rule already cover every
   tool of the server, and OpenCode's Full access allows every request once.
+- **Delegated tasks skip Ask (GEN-399).** Read only and Ask parents can
+  delegate Read only. Auto adds native Auto where supported. Full access
+  also permits Full access. With no compatible level, refuse the delegation.
+  Agent follow-ups, including queued work after restart, cannot assign Ask
+  to a delegated child. Independent Sessions can use Ask.
 - **A child is never wider than its parent.** `delegate` resolves permission
   level, interaction mode and effort as `start_session` does: an explicit
   wider level is `permission_escalation_denied`; an inherited level the target
@@ -1239,7 +1245,7 @@ GEN-301's rules are those of `send_message` above. In addition:
   `task_cancel` and `task_answer` for a task's child. One exception (owner,
   2026-12-08): a delegated child's `send_message` to the parent that
   delegated it passes whatever their levels.
-- **An agent allows no more than it could do itself.** The parent's agent
+- **An agent allows no more than it could do itself.** Outside Auto the parent's agent
   may deny a child's approval ([`task_answer`](#taskanswer)) and allow it
   once only while its own Turn is at full access outside Plan; otherwise
   the user answers it in the parent's chat or the child Session.
@@ -1388,13 +1394,13 @@ Archive of a parent with running tasks, as built (GEN-69 slice 9;
 | Capability | Codex | Claude Code | Antigravity | OpenCode |
 | --- | --- | --- | --- | --- |
 | Caller (has the endpoint) | Yes | Yes | Yes | Yes (GEN-302 slice 7) |
-| Target of `delegate`, `start_session`, `send_message` | Yes | Yes | Yes | Manual or Full access outside Plan (default Full access); a model offers effort only after a Session reported it (D-74) |
+| Target of `delegate`, `start_session`, `send_message` | Yes | Yes | Yes | Read only, Ask or Full access outside Plan (default Full access); a model offers effort only after a Session reported it (D-74) |
 | A caller in Plan can start a child there | Yes | Yes | Yes | No: it offers no Plan (D-76) |
 | Result pushed into a working parent Turn | Yes (`thread/inject_items`) | Yes (`next` frame, marked synthetic) | Yes (a second `session/prompt`; refused while a Request is open) | Yes (`_session/steering`) |
 | `send_message` with `steer` | Codex Default Turns that accept guidance | Turns that accept guidance (not Plan) | Turns that accept guidance | Turns that accept guidance |
 | The user's own steer in the composer | Yes | Yes (D-83) | Yes (D-83) | Yes, when the agent advertises `_session/steering` (D-83) |
 | Child Requests in the parent's chat | Yes | Yes | Yes | Yes |
-| Own tools approved without a Request | Server approval mode | Allowed-tools rule; by name in Plan | By name | Full access allows what asks once (GEN-302 slice 7); Manual surfaces permission requests |
+| Own tools approved without a Request | Server approval mode | Allowed-tools rule; by name in Plan | By name | Full access allows what asks once (GEN-302 slice 7); Ask surfaces permission requests |
 | Longest waiting call ([call length](#limits)) | 280 s | 240 s | 170 s | 240 s |
 
 The push row follows
