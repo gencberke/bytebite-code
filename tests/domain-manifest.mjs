@@ -138,6 +138,7 @@ export const DOMAINS = [
       'apps/desktop/tests/session-checkouts.test.tsx',
       'apps/desktop/tests/sidebar-view-preferences.test.tsx',
       'apps/desktop/tests/session-archive.test.tsx',
+      'apps/desktop/tests/local-history.test.tsx',
       'apps/desktop/tests/delegated-archive.test.tsx',
       'apps/desktop/tests/session-tabs.test.tsx',
       'apps/desktop/tests/session-working-after-write-failure.test.tsx',
@@ -309,6 +310,7 @@ export const DOMAINS = [
     ],
     componentTests: [
       'apps/desktop/tests/chat-page.test.tsx',
+      'apps/desktop/tests/chat-audio.test.tsx',
       'apps/desktop/tests/chat-markdown-blocks.test.tsx',
       'apps/desktop/tests/chat-markdown-stream-cost.test.tsx',
       'apps/desktop/tests/chat-code-visuals.test.tsx',
@@ -809,7 +811,11 @@ export const DOMAINS = [
       'tests/app/settings-store.test.mjs',
       'tests/app/real-diagnostics-source.test.mjs'
     ],
-    componentTests: ['apps/desktop/tests/settings-action-error.test.tsx', 'apps/desktop/tests/ui-patterns.test.tsx'],
+    componentTests: [
+      'apps/desktop/tests/settings-action-error.test.tsx',
+      'apps/desktop/tests/ui-patterns.test.tsx',
+      'apps/desktop/tests/windows-transparency.test.tsx'
+    ],
     toolingTests: [],
     engineSuites: ['bytebite-code-engine::settings_storage', 'bytebite-code-engine::local_errors'],
     nativeCases: [

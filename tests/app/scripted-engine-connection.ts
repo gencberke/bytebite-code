@@ -50,6 +50,9 @@ export class Channel {
   constructor(callback) { transport().channel = callback }
 }
 export function invoke(name, args) { return transport().invoke(name, args) }
+export function convertFileSrc(filePath, protocol = 'asset') {
+  return protocol + '://localhost/' + encodeURIComponent(filePath)
+}
 `)
 const event = stub(`${transport}
 export async function listen(name, handler) {

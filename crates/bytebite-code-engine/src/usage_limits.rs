@@ -343,9 +343,11 @@ impl Engine {
                         read.confirmed = Some((tokio::time::Instant::now(), checked));
                     }
                 } else if report.unavailable.is_none() {
-                    if !turn_updated_plan && report.plan.is_some() {
-                        limits.plan = report.plan;
-                    }
+                    let merged_plan = if !turn_updated_plan && report.plan.is_some() {
+                        report.plan
+                    } else {
+                        limits.plan.clone()
+                    };
                     // Overlay newer Turn values on the full read, retaining missing reset times.
                     let streamed = limits
                         .windows
@@ -354,11 +356,18 @@ impl Engine {
                         .cloned()
                         .collect();
                     merge_windows(&mut report.windows, streamed, checked);
-                    limits.windows = report.windows;
-                    limits.unavailable = None;
-                    limits.checked_at_ms = Some(checked);
+                    let changed = merged_plan != limits.plan
+                        || report.windows != limits.windows
+                        || limits.unavailable.is_some();
+                    if changed {
+                        limits.plan = merged_plan;
+                        limits.windows = report.windows;
+                        limits.unavailable = None;
+                        limits.checked_at_ms = Some(checked);
+                    }
                     if let Some(read) = state.usage.reads.get_mut(instance) {
-                        read.confirmed = Some((tokio::time::Instant::now(), checked));
+                        let confirmed_at = limits.checked_at_ms.unwrap_or(checked);
+                        read.confirmed = Some((tokio::time::Instant::now(), confirmed_at));
                     }
                 }
             }

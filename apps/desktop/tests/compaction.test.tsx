@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
 import type { Compaction, HistoryItem, SessionSummary } from '../src/generated/contracts'
+
+// Vite serves the provider marks' SVG files as URLs; here they are empty ones.
+registerHooks({
+  load(url, context, nextLoad) {
+    if (url.endsWith('.svg')) return { format: 'module', source: 'export default ""', shortCircuit: true }
+    return nextLoad(url, context)
+  }
+})
 
 /** A compaction Item as the history reads it; an unfinished one carries no saved words. */
 function notice(compaction: Compaction, completed = compaction.state !== 'running'): HistoryItem {
