@@ -9,13 +9,33 @@ import { SelectButton } from '@/components/ui/select-button'
 import { targetName, type Edit } from './extension-edit'
 import type { Assignment, InstalledExtension } from './extension-view'
 
+function accessSummary(item: InstalledExtension, rule: Assignment, miss?: string) {
+  const project = rule.target.project
+  if (project) {
+    const enabled = rule.setting ?? item.enabled
+    if (enabled === undefined) return project.name + ' follows the profile setting.'
+    return (
+      (enabled ? 'On in ' : 'Off in ') +
+      project.name +
+      (rule.setting === undefined ? ' by default.' : '. This project overrides the profile default.')
+    )
+  }
+  const names = rule.target.harnesses.map((p) => p.name).join(', ')
+  if (rule.setting === false) return 'Off for ' + names + '. This preference applies to this exact Skill file.'
+  return miss ?? 'Set a preference for this exact Skill file. The harness decides when to use it.'
+}
+
 export function ExtensionAssignments({
   item,
   assignments,
+  focused,
+  miss,
   change
 }: {
   item: InstalledExtension
   assignments: Assignment[]
+  focused?: boolean
+  miss?: string
   change: (edit: Edit) => void
 }) {
   const skill = item.kind === 'Skill'
@@ -27,14 +47,17 @@ export function ExtensionAssignments({
   return (
     <section className="space-y-3">
       <h2 className="font-medium text-reading">{skill ? 'Access by profile' : 'Project access'}</h2>
-      <p className="text-muted-foreground">
-        {skill
-          ? 'Set a preference for this exact Skill file. The harness decides when to use it.'
-          : 'Each project setting applies to all Codex profiles using that project. Other projects keep their settings.'}
+      <p className={focused ? 'text-secondary-foreground' : 'text-muted-foreground'}>
+        {focused && assignments[0]
+          ? accessSummary(item, assignments[0], miss)
+          : skill
+            ? 'Set a preference for this exact Skill file. The harness decides when to use it.'
+            : 'Each project setting applies to all Codex profiles using that project. Other projects keep their settings.'}
       </p>
       {assignments.map((rule) => {
         const current = options.find((o) => o.enabled === (rule.setting ?? null))!
         const label = targetName(rule.target)
+        const sharedPlugin = !skill && rule.target.harnesses.length > 1
         return (
           <div
             key={rule.target.id}
@@ -54,8 +77,8 @@ export function ExtensionAssignments({
                   }}
                 >
                   {options.map((o) => (
-                    <DropdownMenuRadioItem key={o.key} value={o.key}>
-                      {o.name}
+                    <DropdownMenuRadioItem key={o.key} value={o.key} disabled={sharedPlugin && o.enabled === true}>
+                      {sharedPlugin && o.enabled === true ? 'On · Check each profile in Codex' : o.name}
                     </DropdownMenuRadioItem>
                   ))}
                 </DropdownMenuRadioGroup>

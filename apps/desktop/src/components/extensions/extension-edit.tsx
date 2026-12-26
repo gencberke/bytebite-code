@@ -75,13 +75,17 @@ export function ExtensionEdit({
     wait(true)
     try {
       if ('item' in edit) {
-        if ('rule' in edit) await edit.rule.apply(edit.enabled)
-        else await edit.item.setEnabled!(edit.enabled)
+        if ('rule' in edit) {
+          await edit.rule.apply(edit.enabled)
+          done('Preference saved. Restart the harness to load changes.')
+          return
+        }
+        await edit.item.setEnabled!(edit.enabled)
         done(
           targetName(target) +
             ' · ' +
             edit.item.name +
-            (edit.enabled === null ? ' now follows other settings' : edit.enabled ? ' is on' : ' is off') +
+            (edit.enabled ? ' is on' : ' is off') +
             '. Restart the harness to load changes.'
         )
       } else {

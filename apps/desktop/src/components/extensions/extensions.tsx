@@ -24,15 +24,31 @@ import { serverCollections, serverDirectory, type ServerListing } from './server
 
 function Selection({
   item,
+  filter,
+  lastRule,
+  miss,
   change,
   extra
 }: {
   item: InstalledExtension
+  filter: LibraryFilter
+  lastRule?: string
+  miss?: string
   change: (edit: Edit) => void
   extra?: ServerListing
 }) {
   const { target } = item
   const assignments = item.assignments?.() ?? []
+  const skill = item.kind === 'Skill'
+  const scoped = skill ? filter.harness : filter.project
+  const focused = assignments.find(({ target }) =>
+    scoped
+      ? skill
+        ? target.harnesses.some((p) => p.id === scoped)
+        : target.project?.id === scoped
+      : target.id === lastRule
+  )
+  const remaining = scoped ? [] : assignments.filter((rule) => rule !== focused)
   return (
     <div className="space-y-8">
       <div className="flex items-center gap-4">
@@ -42,6 +58,11 @@ function Selection({
           <p className="text-muted-foreground">{[item.kind, item.version].filter(Boolean).join(' · ')}</p>
         </div>
       </div>
+      {focused ? (
+        <ExtensionAssignments item={item} assignments={[focused]} change={change} focused miss={miss} />
+      ) : miss ? (
+        <p className="text-secondary-foreground">{miss}</p>
+      ) : null}
       <section className="space-y-3">
         <h2 className="text-reading font-medium">Configuration</h2>
         <div className="surface-inset space-y-3 p-4">
@@ -75,26 +96,26 @@ function Selection({
             )}
           </div>
         )}
-        <p className="text-muted-foreground">
-          {item.kind === 'Skill'
-            ? assignments.length
-              ? undefined
-              : 'The harness decides which Skills are available in each session.'
-            : target.project
-              ? 'This project file can be shared. Trust and profile settings affect what loads.'
-              : 'Projects use this setting unless their configuration overrides it.'}
-        </p>
+        {!focused && (!skill || !remaining.length) && (
+          <p className="text-muted-foreground">
+            {skill
+              ? 'The harness decides which Skills are available in each session.'
+              : target.project
+                ? 'This project file can be shared. Trust and profile settings affect what loads.'
+                : 'Projects use this setting unless their configuration overrides it.'}
+          </p>
+        )}
         {extra && (
           <Button size="sm" variant="outline" onClick={() => change({ server: extra })}>
             <PlusIcon />
             Add to another configuration
           </Button>
         )}
-        {!item.setEnabled && !assignments.length && (
+        {!item.setEnabled && !focused && !remaining.length && (
           <p className="text-muted-foreground">Manage this source in the harness.</p>
         )}
       </section>
-      {assignments.length > 0 && <ExtensionAssignments item={item} assignments={assignments} change={change} />}
+      {remaining.length > 0 && <ExtensionAssignments item={item} assignments={remaining} change={change} />}
     </div>
   )
 }
@@ -129,7 +150,7 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
   const [filter, change] = useState(opening ?? allExtensions)
   const [search, type] = useState('')
   const [collection, browse] = useState<Collection<ServerListing>>()
-  const [detail, select] = useState<string>()
+  const [detail, select] = useState<{ id: string; lastRule?: string }>()
   const [edit, review] = useState<Edit>()
   const [notice, notify] = useState('')
   const list = useRef<HTMLDivElement>(null)
@@ -140,7 +161,16 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
   const updates = section === 'Updates'
   const count = library?.versions.filter((v) => v.newer).length ?? 0
   const showing = section === 'Installed' || (!updates && !targets.length)
-  const selected = items.find((i) => i.id === detail)
+  const selected = items.find((i) => i.id === detail?.id)
+  const missedBy =
+    opening?.noMatch &&
+    filter.query &&
+    filter.query === opening.query &&
+    filter.harness === opening.harness &&
+    filter.project === opening.project
+      ? (harnesses.find((p) => p.id === opening.harness)?.name ?? 'The harness')
+      : undefined
+  const miss = missedBy ? missedBy + ' returned no match for /' + filter.query + ' in this session.' : undefined
   const back = () => {
     if (edit) return true
     if (detail) {
@@ -161,11 +191,11 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
       last.current.focus({ preventScroll: true })
       last.current = null
     }
-  }, [detail])
+  }, [detail?.id])
   const open = (item: InstalledExtension) => {
     if (document.activeElement instanceof HTMLElement) last.current = document.activeElement
     notify('')
-    select(item.id)
+    select({ id: item.id })
   }
   const rows: ExtensionRow[] = items
     .filter((i) => inScope(i, filter))
@@ -310,17 +340,11 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
                     This folder has no saved project match. Showing profile sources only.
                   </p>
                 )}
-                {opening?.noMatch &&
-                  filter.query &&
-                  filter.query === opening.query &&
-                  filter.harness === opening.harness &&
-                  filter.project === opening.project &&
-                  rows.length > 0 && (
-                    <p role="status" className="text-muted-foreground">
-                      Found locally. {harnesses.find((p) => p.id === opening.harness)?.name ?? 'The harness'} listed no
-                      matching commands or Skills in this session.
-                    </p>
-                  )}
+                {miss && rows.length > 0 && (
+                  <p role="status" className="text-muted-foreground">
+                    {miss} Select a local result to check access.
+                  </p>
+                )}
                 {notice && (
                   <p role="status" className="text-secondary-foreground">
                     {notice}
@@ -383,7 +407,14 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
             {loading ? (
               <p role="status">Reading local extensions…</p>
             ) : selected ? (
-              <Selection item={selected} change={review} extra={extra} />
+              <Selection
+                item={selected}
+                filter={filter}
+                lastRule={detail.lastRule}
+                miss={selected.kind === 'Skill' ? miss : undefined}
+                change={review}
+                extra={extra}
+              />
             ) : (
               <p role="alert">This source is no longer available. Return to Installed and refresh.</p>
             )}
@@ -400,6 +431,8 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
               switchTo('Installed')
               select(undefined)
               change(allExtensions)
+            } else if ('rule' in edit) {
+              select({ id: edit.item.id, lastRule: edit.rule.target.id })
             }
             review(undefined)
             notify(message)
