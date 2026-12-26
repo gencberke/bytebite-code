@@ -1,6 +1,6 @@
 //! Coalesce invalidations per Session. The index contains no event payloads.
 //! Losing history makes the next reader request the full sanitized projection.
-use bytebite_code_contracts::EngineUpdate;
+use bytebite_code_contracts::{EngineUpdate, ProviderUpdateState, ProviderUpdates};
 use std::collections::{HashMap, HashSet};
 
 /// The host publishes a SessionChanged before its first Turn. Track only
@@ -47,10 +47,35 @@ pub(super) struct Changes {
     pub revision: u64,
     floor: u64,
     latest: HashMap<String, u64>,
+    updating: HashSet<String>,
 }
 
 impl Changes {
-    pub fn reset(&mut self) {
+    fn observe_installers(&mut self, updates: &ProviderUpdates) -> bool {
+        // An installer changes send admission, its progress and logs do not.
+        let active = || {
+            updates
+                .entries
+                .iter()
+                .filter(|entry| entry.state == ProviderUpdateState::Updating)
+        };
+        if active().count() == self.updating.len()
+            && active().all(|entry| self.updating.contains(&entry.provider_instance))
+        {
+            return false;
+        }
+        self.updating = active()
+            .map(|entry| entry.provider_instance.clone())
+            .collect();
+        true
+    }
+
+    pub fn resync(&mut self, updates: &ProviderUpdates) {
+        self.observe_installers(updates);
+        self.reset();
+    }
+
+    fn reset(&mut self) {
         self.revision += 1;
         self.floor = self.revision;
         self.latest.clear();
@@ -81,15 +106,16 @@ impl Changes {
             | ContentAppended { session_id, .. }
             | RestartContinuationChanged { session_id, .. }
             | SessionControlChanged { session_id, .. } => self.session(session_id),
+            // Provider checks change the catalog revision used by remote sends.
+            ProviderUpdatesChanged { updates } if !self.observe_installers(updates) => {
+                return false;
+            }
             // None of these fields are in the remote projection. In
             // particular a resource monitor must not wake idle phones.
-            ProviderUpdatesChanged { .. }
-            | UsageLimitsChanged { .. }
+            UsageLimitsChanged { .. }
             | UsageLimitsRemoved { .. }
             | CommandCatalogChanged { .. }
             | CommandCatalogRemoved { .. }
-            | ProviderCheckRemoved { .. }
-            | ProviderCheckChanged { .. }
             | SettingChanged { .. }
             | SettingRemoved { .. }
             | DraftChanged { .. }
@@ -119,6 +145,43 @@ impl Changes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_catalog_or_admission_change_refreshes_remote_sends_but_install_output_does_not() {
+        use bytebite_code_contracts::{
+            ProviderUpdate, ProviderUpdateState as State, ProviderUpdates,
+        };
+        let event = |state, output: &str| EngineUpdate::ProviderUpdatesChanged {
+            updates: ProviderUpdates {
+                checks_enabled: true,
+                check_state: None,
+                manual_commands: vec![],
+                entries: vec![ProviderUpdate {
+                    provider_instance: "codex".into(),
+                    state,
+                    latest_version: "2".into(),
+                    current_version: None,
+                    output: Some(output.into()),
+                    manual_command: None,
+                    fallback_command: None,
+                }],
+            },
+        };
+        let mut changes = Changes::default();
+        assert!(!changes.observe(&event(State::Available, "")));
+        assert!(changes.observe(&event(State::Updating, "starting")));
+        assert!(changes.since(0).is_none());
+        let paused = changes.revision;
+        assert!(!changes.observe(&event(State::Updating, "downloading")));
+        assert_eq!(changes.revision, paused);
+        assert!(changes.observe(&event(State::Updated, "done")));
+        assert!(changes.since(paused).is_none());
+        let ready = changes.revision;
+        assert!(changes.observe(&EngineUpdate::ProviderCheckRemoved {
+            provider_instance: "codex".into(),
+        }));
+        assert!(changes.since(ready).is_none());
+    }
 
     #[test]
     fn token_bursts_coalesce_and_lost_history_forces_a_complete_refresh() {

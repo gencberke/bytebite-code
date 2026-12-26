@@ -693,13 +693,14 @@ impl RemoteHost {
                 .unwrap_or_else(|| public.clone());
             match peer::bind(live.key.clone(), relay).await {
                 Ok(ep) => {
-                    let accept = live.hub.clone().accept(ep.clone());
+                    let accept = live.hub.clone().accept(ep.socket.clone());
                     let monitor = async {
                         let mut monitor = local_relay::Monitor::default();
                         loop {
-                            let online = tokio::time::timeout(Duration::from_secs(2), ep.online())
-                                .await
-                                .is_ok();
+                            let online =
+                                tokio::time::timeout(Duration::from_secs(2), ep.socket.online())
+                                    .await
+                                    .is_ok();
                             live.bound.store(online, Ordering::Release);
                             if online {
                                 tokio::time::sleep(Duration::from_secs(2)).await;
@@ -715,7 +716,7 @@ impl RemoteHost {
                     let rotate = tokio::select! {_=accept=>false,_=monitor=>true};
                     live.bound.store(false, Ordering::Release);
                     live.hub.rebind();
-                    ep.close().await;
+                    ep.socket.close().await;
                     if rotate {
                         if local {
                             failed = observed;
@@ -848,6 +849,7 @@ impl RemoteHost {
         use tokio::sync::broadcast::error::RecvError;
         let subscribe = || {
             let sub = self.0.engine.subscribe();
+            live.hub.resync(&sub.snapshot.provider_updates);
             (
                 sub.events,
                 super::changes::LocalChats::from_sessions(sub.snapshot.sessions),
@@ -882,7 +884,7 @@ impl RemoteHost {
                             }
                         }
                     }
-                    Err(RecvError::Lagged(_))=>{(events, local_chats) = subscribe(); live.hub.lagged();}
+                    Err(RecvError::Lagged(_))=>{(events, local_chats) = subscribe();}
                     Err(RecvError::Closed)=>break,
                 }
             }

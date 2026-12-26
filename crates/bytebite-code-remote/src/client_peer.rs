@@ -4,7 +4,7 @@ use super::{
     access::Lease,
     client_profile::Account,
     local_relay,
-    peer::{VERSION, relay},
+    peer::{RelayEndpoint, VERSION, relay},
 };
 use bytebite_code_contracts::{
     RemoteDirectoryBinding as Binding, RemoteDirectorySnapshot as Snapshot, RemoteFrame,
@@ -26,7 +26,7 @@ pub(super) const CHANGED: &str = "This pairing changed. Check the computer and i
 const INCOMPATIBLE: &str = "Update ByteBite Code on both computers to reconnect.";
 
 pub(super) struct Peer {
-    endpoint: Endpoint,
+    endpoint: RelayEndpoint,
     connection: Connection,
     account: String,
     grant: Binding,
@@ -72,6 +72,7 @@ impl Peer {
                 let online = !local
                     || peer
                         .endpoint
+                        .socket
                         .home_relay_status()
                         .get()
                         .iter()
@@ -100,7 +101,9 @@ impl Peer {
                 .bind()
                 .await
                 .map_err(|_| INTERRUPTED)?;
+            let endpoint = RelayEndpoint::new(endpoint);
             let connection = endpoint
+                .socket
                 .connect(EndpointAddr::new(id).with_relay_url(relay), ALPN)
                 .await
                 .map_err(|_| INTERRUPTED)?;

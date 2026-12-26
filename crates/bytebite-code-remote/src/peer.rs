@@ -38,7 +38,32 @@ pub(super) const VERSION: u8 = 1;
 const BUSY: &str = "This computer is busy. Try again.";
 const DEADLINE: Duration = Duration::from_secs(35);
 
-pub(super) async fn bind(key: SecretKey, relay: RelayUrl) -> Result<Endpoint, String> {
+/// Owns the relay across dial timeouts, dropped routes and host cancellation.
+/// Closing runs on the binding runtime even when the last owner is synchronous.
+pub(super) struct RelayEndpoint {
+    pub socket: Endpoint,
+    runtime: tokio::runtime::Handle,
+}
+
+impl RelayEndpoint {
+    pub fn new(socket: Endpoint) -> Self {
+        Self {
+            socket,
+            runtime: tokio::runtime::Handle::current(),
+        }
+    }
+}
+
+impl Drop for RelayEndpoint {
+    fn drop(&mut self) {
+        if !self.socket.is_closed() {
+            let socket = self.socket.clone();
+            self.runtime.spawn(async move { socket.close().await });
+        }
+    }
+}
+
+pub(super) async fn bind(key: SecretKey, relay: RelayUrl) -> Result<RelayEndpoint, String> {
     Endpoint::builder(presets::Minimal)
         .clear_ip_transports()
         .secret_key(key)
@@ -46,6 +71,7 @@ pub(super) async fn bind(key: SecretKey, relay: RelayUrl) -> Result<Endpoint, St
         .alpns(vec![ALPN.to_vec()])
         .bind()
         .await
+        .map(RelayEndpoint::new)
         .map_err(|_| "Could not start the encrypted connection.".into())
 }
 
@@ -213,8 +239,8 @@ impl Hub {
         self.updates
             .send_if_modified(|changes| changes.observe(event));
     }
-    pub fn lagged(&self) {
-        self.updates.send_modify(Changes::reset);
+    pub fn resync(&self, updates: &bytebite_code_contracts::ProviderUpdates) {
+        self.updates.send_modify(|changes| changes.resync(updates));
     }
     fn cursor(&self, value: u64) -> String {
         format!("{}-{value}", self.epoch)
@@ -454,5 +480,30 @@ impl Peer {
             }
         };
         outcome.unwrap_or_else(|message| Response::Error { message })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cancelling_the_owner_closes_a_relay_even_with_an_acceptor_still_alive() {
+        let socket = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let acceptor = socket.clone();
+        let owner_socket = RelayEndpoint::new(socket);
+        let owner = tokio::spawn(async move {
+            let _socket = owner_socket;
+            std::future::pending::<()>().await;
+        });
+        owner.abort();
+        let _ = owner.await;
+        timeout(Duration::from_secs(2), acceptor.closed())
+            .await
+            .unwrap();
     }
 }
