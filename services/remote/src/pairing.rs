@@ -59,27 +59,11 @@ impl Claim {
                     .optional()
                     .map_err(unavailable)?
                     .ok_or(Error::Expired)?;
-                devices::actor(db, account, &host_id, time)?;
-                let request_id = random();
-                let expires_at_ms = time + 120000;
-                db.execute(
-                    "INSERT OR REPLACE INTO pending VALUES(?,?,?,?,?,?)",
-                    params![
-                        account,
-                        host_id,
-                        endpoint,
-                        request_id,
-                        serde_json::to_string(&scopes).map_err(unavailable)?,
-                        expires_at_ms
-                    ],
-                )
-                .map_err(unavailable)?;
-                let request = self
-                    .pending(db, time)?
-                    .into_iter()
-                    .find(|r| r.request_id == request_id)
-                    .ok_or(Error::Unavailable)?;
-                Ok(Reply::Pending { request })
+                self.ask(db, host_id, scopes, time)
+            }
+            (Role::Client, Call::Request { host_id, scopes }) => {
+                validate(&scopes)?;
+                self.ask(db, host_id, scopes, time)
             }
             (
                 Role::Host,
@@ -134,6 +118,41 @@ impl Claim {
             }
             _ => Err(Error::Forbidden),
         }
+    }
+
+    /// The computer has to be online: its owner decides there within two minutes.
+    fn ask(
+        &self,
+        db: &Connection,
+        host_id: String,
+        scopes: Vec<Scope>,
+        time: u64,
+    ) -> Result<Reply> {
+        if devices::actor(db, &self.account, &host_id, time)?.role != Role::Host {
+            return Err(Error::Forbidden);
+        }
+        if devices::same(db, &self.account, &self.endpoint, &host_id)? {
+            return Err(Error::Invalid);
+        }
+        let request_id = random();
+        db.execute(
+            "INSERT OR REPLACE INTO pending VALUES(?,?,?,?,?,?)",
+            params![
+                self.account,
+                host_id,
+                self.endpoint,
+                request_id,
+                serde_json::to_string(&scopes).map_err(unavailable)?,
+                time + 120000
+            ],
+        )
+        .map_err(unavailable)?;
+        let request = self
+            .pending(db, time)?
+            .into_iter()
+            .find(|r| r.request_id == request_id)
+            .ok_or(Error::Unavailable)?;
+        Ok(Reply::Pending { request })
     }
 
     pub(super) fn pending(&self, db: &Connection, time: u64) -> Result<Vec<Request>> {

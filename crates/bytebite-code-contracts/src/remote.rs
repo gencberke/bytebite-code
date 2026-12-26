@@ -148,29 +148,11 @@ pub struct RemoteHostStatus {
 )]
 pub enum RemoteHostAction {
     Status,
-    Enable {
-        origin: String,
-        label: String,
-        username: String,
-        password: String,
-        register: bool,
-    },
-    GoogleStatus {
-        origin: String,
-    },
-    GoogleBegin {
-        origin: String,
-    },
-    GoogleEnable {
-        origin: String,
-        label: String,
-        poll_secret: String,
-        code: String,
-    },
+    /// Accept connections. The computer's one sign-in vouches for this key.
+    Allow,
     Resume,
     Disable,
     SignOut,
-    Invite,
     Decide {
         request_id: String,
         client_id: String,
@@ -180,9 +162,6 @@ pub enum RemoteHostAction {
     },
     Revoke {
         client_id: String,
-    },
-    Suspend {
-        endpoint_id: String,
     },
     StopActivity {
         id: String,
@@ -197,31 +176,7 @@ pub enum RemoteHostAction {
     deny_unknown_fields
 )]
 pub enum RemoteHostResult {
-    RegistrationIncomplete {
-        recovery_code: String,
-        message: String,
-    },
-    GoogleStatus {
-        enabled: bool,
-    },
-    GoogleAuthorization {
-        url: String,
-        poll_secret: String,
-        #[ts(type = "number")]
-        expires_at_ms: u64,
-    },
-    Status {
-        status: RemoteHostStatus,
-    },
-    Enabled {
-        recovery_code: Option<String>,
-    },
-    Invitation {
-        code: String,
-        host_id: String,
-        #[ts(type = "number")]
-        expires_at_ms: u64,
-    },
+    Status { status: RemoteHostStatus },
     Ok,
 }
 

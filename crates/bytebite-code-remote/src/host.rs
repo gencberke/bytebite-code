@@ -2,7 +2,7 @@
 //! waits for the directory, relay, credential service or another network call.
 use super::{
     access::{now_ms, verified_pairing},
-    directory::{DENIED, Directory, Membership, OFFLINE, sync_snapshot},
+    directory::{Companion, DENIED, Directory, Membership, OFFLINE, label_of, sync_snapshot},
     local_relay,
     peer::{self, Hub},
     profile::{self, Profile, Store},
@@ -26,8 +26,7 @@ use tokio::sync::{Mutex as AsyncMutex, Notify, watch};
 use zeroize::Zeroizing;
 
 const CHANGED: &str = "Remote access changed. Check the current settings.";
-const EXPIRED: &str =
-    "That request expired or changed. Create a new code and compare both screens.";
+const EXPIRED: &str = "That request expired or changed. Connect again from the other device.";
 const UNAVAILABLE: &str = "Remote access cannot start without a private data directory.";
 const INTERVAL: Duration = Duration::from_secs(4);
 
@@ -258,64 +257,8 @@ impl RemoteHost {
             Action::Status => Ok(Outcome::Status {
                 status: self.state()?.status(),
             }),
-            Action::Enable {
-                origin,
-                label,
-                username,
-                password,
-                register,
-            } => {
-                let call = if register {
-                    Call::Register { username, password }
-                } else {
-                    Call::Login { username, password }
-                };
-                self.enable(origin, label, call).await
-            }
-            Action::GoogleStatus { origin } => {
-                let directory = Directory::new(&origin)?;
-                let Reply::GoogleStatus { enabled, .. } =
-                    directory.call(None, Call::GoogleStatus).await?
-                else {
-                    return Err(CHANGED.into());
-                };
-                Ok(Outcome::GoogleStatus { enabled })
-            }
-            Action::GoogleBegin { origin } => {
-                let directory = Directory::new(&origin)?;
-                let Reply::GoogleAuthorization {
-                    url,
-                    poll_secret,
-                    expires_at_ms,
-                } = directory
-                    .call(
-                        None,
-                        Call::GoogleBegin {
-                            link_password: None,
-                        },
-                    )
-                    .await?
-                else {
-                    return Err(CHANGED.into());
-                };
-                if !url.starts_with("https://accounts.google.com/o/oauth2/v2/auth?") {
-                    return Err(CHANGED.into());
-                }
-                Ok(Outcome::GoogleAuthorization {
-                    url,
-                    poll_secret,
-                    expires_at_ms,
-                })
-            }
-            Action::GoogleEnable {
-                origin,
-                label,
-                poll_secret,
-                code,
-            } => {
-                self.enable(origin, label, Call::GoogleFinish { poll_secret, code })
-                    .await
-            }
+            // Needs this computer's sign-in: see `allow`.
+            Action::Allow => Err(CHANGED.into()),
             Action::Resume => self.resume(true).await,
             Action::Disable => {
                 self.disable(false)?;
@@ -329,44 +272,6 @@ impl RemoteHost {
             Action::StopActivity { id } => {
                 let live = self.state()?.live.clone().ok_or(CHANGED)?;
                 live.hub.io.stop(&id);
-                Ok(Outcome::Ok)
-            }
-            Action::Invite => {
-                let live = self.state()?.online()?;
-                let Reply::Invitation {
-                    code,
-                    host_id,
-                    expires_at_ms,
-                } = live.call(Call::Invite).await?
-                else {
-                    return Err(CHANGED.into());
-                };
-                if host_id != live.host_id || !self.state()?.current(&live) {
-                    return Err(CHANGED.into());
-                }
-                Ok(Outcome::Invitation {
-                    code,
-                    host_id,
-                    expires_at_ms,
-                })
-            }
-            Action::Suspend { endpoint_id } => {
-                let live = self.state()?.online()?;
-                if endpoint_id == live.host_id {
-                    return Err("Use Sign out on this computer.".into());
-                }
-                if self.state()?.profile.as_ref().is_some_and(|p| {
-                    p.grants
-                        .iter()
-                        .chain(&p.approvals)
-                        .any(|g| g.client_id == endpoint_id)
-                }) {
-                    self.revoke(&endpoint_id)?;
-                }
-                if !matches!(live.call(Call::Suspend { endpoint_id }).await?, Reply::Ok) {
-                    return Err(CHANGED.into());
-                }
-                live.wake.notify_one();
                 Ok(Outcome::Ok)
             }
             Action::Decide {
@@ -438,52 +343,53 @@ impl RemoteHost {
         }
     }
 
-    async fn enable(&self, origin: String, label: String, call: Call) -> Result<Outcome, String> {
-        let _lock = self.0.enrollment.try_lock().map_err(|_| CHANGED)?;
+    /// Accept connections under this computer's sign-in. A key that signed in
+    /// separately before keeps its pairings and joins the same device.
+    pub async fn allow(&self, client: &super::RemoteClient) -> Result<Outcome, String> {
         let store = self.store()?;
-        let generation = {
+        let lock = self.0.enrollment.try_lock().map_err(|_| CHANGED)?;
+        let (existing, live, generation) = {
             let state = self.state()?;
-            if state.closed || state.profile.is_some() {
+            if state.closed {
                 return Err(CHANGED.into());
             }
-            state.generation
+            (state.profile.clone(), state.live.clone(), state.generation)
         };
-        let label = label.trim().to_owned();
-        if label.is_empty() || label.len() > 64 || label.chars().any(char::is_control) {
-            return Err("Choose a name for this computer.".into());
+        let sign_in = client.companion().await?;
+        let directory = sign_in.directory;
+        let account = sign_in.account_id;
+        if let Some(profile) = existing {
+            if profile.origin != directory.origin || profile.account_id != account {
+                return Err("This computer accepts connections for another account. Sign out, then sign in again.".into());
+            }
+            let key = match &live {
+                Some(live) => live.key.clone(),
+                None => profile::read_key(profile.host_id.clone()).await?,
+            };
+            directory
+                .prove(&key, &account, &sign_in.label, Some(&sign_in.token))
+                .await?;
+            if let Some(live) = live {
+                live.wake.notify_one();
+                return Ok(Outcome::Ok);
+            }
+            drop(lock);
+            return self.resume_at(Some(generation)).await;
         }
-        let directory = Directory::new(&origin)?;
         let key = profile::create_key().await?;
         let host_id = key.public().to_string();
-        let mut recovery = None;
         let mut acquired = None;
         let enabled = async {
-            let Reply::Account {
-                account_id,
-                token,
-                recovery_code,
-            } = directory.call(None, call).await.map_err(|msg| {
-                if msg == DENIED {
-                    "Check your username and password.".to_owned()
-                } else {
-                    msg
-                }
-            })?
-            else {
-                return Err(CHANGED.to_owned());
-            };
-            recovery = recovery_code;
-            let token = Zeroizing::new(token);
             let member = directory
-                .prove(&key, &account_id, &label, Some(&token))
+                .prove(&key, &account, &sign_in.label, Some(&sign_in.token))
                 .await?;
             acquired = Some(member.token.clone());
             let profile = Profile {
                 version: 1,
                 origin: directory.origin.clone(),
-                account_id,
+                account_id: account,
                 username: member.snapshot.username.clone(),
-                label,
+                label: sign_in.label,
                 host_id: host_id.clone(),
                 enabled: true,
                 grants: Vec::new(),
@@ -493,16 +399,14 @@ impl RemoteHost {
             let live = Live::new(self.0.engine.clone(), &profile, key, Some(member))?;
             let mut state = self.state()?;
             if generation != state.generation || state.closed || state.profile.is_some() {
-                return Err(CHANGED.into());
+                return Err(CHANGED.to_owned());
             }
             store.save(&profile)?;
             self.start(&mut state, profile, live);
-            Ok(Outcome::Enabled {
-                recovery_code: recovery.take(),
-            })
+            Ok(Outcome::Ok)
         }
         .await;
-        if let Err(message) = enabled {
+        if enabled.is_err() {
             if let Some(token) = acquired {
                 let _ = tokio::time::timeout(
                     Duration::from_secs(3),
@@ -516,28 +420,50 @@ impl RemoteHost {
                 .await;
             }
             let _ = profile::erase_key(host_id).await;
-            if let Some(recovery_code) = recovery {
-                return Ok(Outcome::RegistrationIncomplete {
-                    message,
-                    recovery_code,
-                });
-            }
-            return Err(message);
         }
         enabled
     }
+
+    /// Works while access is off too: proving the saved key accepts nobody.
+    pub(super) async fn companion(&self) -> Result<Companion, String> {
+        let (profile, live) = {
+            let state = self.state()?;
+            (state.profile.clone().ok_or(CHANGED)?, state.online().ok())
+        };
+        if let Some(live) = live {
+            return live
+                .directory
+                .companion(&live.token()?, &profile.label)
+                .await;
+        }
+        let directory = Directory::new(&profile.origin)?;
+        let key = profile::read_key(profile.host_id.clone()).await?;
+        let member = directory
+            .prove(&key, &profile.account_id, &profile.label, None)
+            .await?;
+        directory.companion(&member.token, &profile.label).await
+    }
+
     async fn resume(&self, explicit: bool) -> Result<Outcome, String> {
+        if !explicit && !self.state()?.profile.as_ref().is_some_and(|p| p.enabled) {
+            return Err(CHANGED.into());
+        }
+        self.resume_at(None).await
+    }
+
+    /// Turning access off after `expected` was read wins over this.
+    async fn resume_at(&self, expected: Option<u64>) -> Result<Outcome, String> {
         let _lock = self.0.enrollment.try_lock().map_err(|_| CHANGED)?;
         let (mut profile, generation) = {
             let state = self.state()?;
-            if state.closed || state.live.is_some() {
+            if state.closed
+                || state.live.is_some()
+                || expected.is_some_and(|g| g != state.generation)
+            {
                 return Err(CHANGED.into());
             }
             (state.profile.clone().ok_or(CHANGED)?, state.generation)
         };
-        if !profile.enabled && !explicit {
-            return Err(CHANGED.into());
-        }
         let key = profile::read_key(profile.host_id.clone()).await?;
         profile.enabled = true;
         let live = Live::new(self.0.engine.clone(), &profile, key, None)?;
@@ -773,7 +699,13 @@ impl RemoteHost {
             return Err(CHANGED.into());
         }
         let profile = state.profile.as_mut().ok_or(CHANGED)?;
-        let changed = profile.reconcile(&member.snapshot, |client| live.hub.revoke(client));
+        let mut changed = profile.reconcile(&member.snapshot, |client| live.hub.revoke(client));
+        if let Some(label) = label_of(&member.snapshot, &profile.host_id)
+            && label != profile.label
+        {
+            profile.label = label.to_owned();
+            changed = true;
+        }
         if changed {
             self.store()?.save(profile)?;
         }

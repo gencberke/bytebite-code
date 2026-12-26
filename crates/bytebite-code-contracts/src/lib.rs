@@ -33,9 +33,9 @@ pub use remote_agent::{
     RemoteSession, RemoteTemplate, RemoteTurn,
 };
 pub use remote_directory::{
-    RemoteDirectoryBinding, RemoteDirectoryCall, RemoteDirectoryDevice, RemoteDirectoryError,
-    RemoteDirectoryReply, RemoteDirectorySnapshot, RemotePairRequest, RemoteProofPurpose,
-    RemotePushCategory, RemotePushPayload, RemoteRole,
+    RemoteDeviceKind, RemoteDirectoryBinding, RemoteDirectoryCall, RemoteDirectoryDevice,
+    RemoteDirectoryError, RemoteDirectoryReply, RemoteDirectorySnapshot, RemotePairRequest,
+    RemoteProofPurpose, RemotePushCategory, RemotePushPayload, RemoteRole,
 };
 pub use remote_io::{RemoteFileEntry, RemoteIoActivity, RemoteIoCall, RemoteIoReply};
 mod resource_usage;

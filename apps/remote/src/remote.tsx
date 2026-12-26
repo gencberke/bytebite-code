@@ -1,13 +1,13 @@
 import { Button } from '@/components/ui/button'
-import { ChevronDown, CircleUserRound, Laptop, LoaderCircle, Plus, RefreshCw, Unplug, X } from 'lucide-react'
+import { DesktopIcon } from '@/components/ui/icons'
+import { ChevronDown, CircleUserRound, LoaderCircle, RefreshCw, Unplug, X } from 'lucide-react'
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Directory } from './connection/directory'
 import { usePeer } from './connection/transport'
 import type { RemoteDirectorySnapshot, RemoteDirectoryBinding } from './contracts'
 import { Account, Environments, Modal } from './panels'
 import { parseNotice, type Notice } from './notifications'
-import { PairComputer } from './pairing/pair-computer'
-import type { PairLink } from './pairing/pair-link'
+import { ConnectComputer } from './pairing/connect-computer'
 import { EnvironmentContext, ComputerPicker, type EnvironmentMenu } from '@/components/remote/environment'
 import { lazy, Suspense } from 'react'
 
@@ -23,11 +23,10 @@ const statusText = {
   incompatible: 'Update required'
 } as const
 type ConnectionStatus = keyof typeof statusText
-type Panel = 'computers' | 'account' | 'pair'
+type Panel = 'computers' | 'account' | 'connect'
 type Open = (panel: Panel) => void
 type Props = {
   directory: Directory
-  initialPair: PairLink | null
   initialNotice: Notice | null
   signOut: () => Promise<void>
 }
@@ -40,7 +39,7 @@ function Header({ open, label, status }: { open: Open; label?: string; status?: 
         <strong>ByteBite Code</strong>
       </div>
       <Button variant="ghost" className="bb-switch" aria-label="Choose computer" onClick={() => open('computers')}>
-        <Laptop size={16} />
+        <DesktopIcon size={16} />
         <bdi>{label ?? 'Computers'}</bdi>
         <ChevronDown size={14} />
       </Button>
@@ -51,16 +50,6 @@ function Header({ open, label, status }: { open: Open; label?: string; status?: 
         </span>
       )}
       <span className="bb-grow" />
-      <Button
-        variant="ghost"
-        size="icon"
-        className="bb-icon"
-        onClick={() => open('pair')}
-        aria-label="Pair a computer"
-        title="Pair a computer"
-      >
-        <Plus size={18} />
-      </Button>
       <Button
         variant="ghost"
         size="icon"
@@ -160,17 +149,11 @@ function Connected({
   )
 }
 
-function Environment({
-  directory,
-  snapshot,
-  initialPair,
-  initialNotice,
-  signOut
-}: Props & { snapshot: RemoteDirectorySnapshot }) {
+function Environment({ directory, snapshot, initialNotice, signOut }: Props & { snapshot: RemoteDirectorySnapshot }) {
   const deviceId = directory.device.id
   const key = 'bytebite.remote.environment.' + snapshot.accountId + '.' + deviceId
-  const [panel, show] = useState<Panel | undefined>(initialPair ? 'pair' : undefined)
-  const [pair, setPair] = useState(initialPair)
+  const [panel, show] = useState<Panel>()
+  const [target, setTarget] = useState<string>()
   const [notification, notify] = useState(initialNotice?.clientId === deviceId ? initialNotice : null)
   const clearNotification = useCallback(() => notify(null), [])
   const [chosen, choose] = useState<string | undefined>(() => {
@@ -184,9 +167,15 @@ function Environment({
   const grant = snapshot.bindings.find((b) => b.hostId === chosen && b.clientId === deviceId)
   const current = snapshot.devices.find((d) => d.endpointId === grant?.hostId && d.role === 'host' && !d.suspended)
   const computers = snapshot.bindings.filter((b) => b.clientId === deviceId)
+  const hosts = snapshot.devices.filter((d) => d.role === 'host' && !d.suspended)
+  const connecting = hosts.find((d) => d.endpointId === target)
   const close = () => {
     show(undefined)
-    setPair(null)
+    setTarget(undefined)
+  }
+  const connect = (id: string) => {
+    setTarget(id)
+    show('connect')
   }
   function select(id: string) {
     if (!snapshot.bindings.some((b) => b.hostId === id && b.clientId === deviceId)) return
@@ -223,6 +212,7 @@ function Environment({
           label={current.label}
           menu={{
             name: current.label,
+            kind: current.kind,
             busy: false,
             computers: computers.flatMap((binding) => {
               const d = snapshot.devices.find(
@@ -233,6 +223,7 @@ function Environment({
                     {
                       id: d.endpointId,
                       name: d.label,
+                      kind: d.kind,
                       online: binding.active,
                       selected: d.endpointId === current.endpointId
                     }
@@ -241,8 +232,7 @@ function Environment({
             }),
             onShow: () => directory.retry(),
             onSelect: select,
-            onManage: () => show('pair'),
-            onAccount: () => show('account')
+            onManage: () => show('account')
           }}
           notification={notification}
           clear={clearNotification}
@@ -252,27 +242,20 @@ function Environment({
           <Header open={show} />
           <Center>
             <div className="bb-empty-icon">
-              <Laptop size={28} strokeWidth={1.6} />
+              <DesktopIcon size={28} />
             </div>
-            <h1>
-              {chosen ? 'Access unavailable' : computers.length ? 'Choose a computer' : 'Pair your first computer'}
-            </h1>
+            <h1>{chosen ? 'Access unavailable' : hosts.length ? 'Choose a computer' : 'No computers yet'}</h1>
             <p className="bb-muted">
               {chosen
-                ? 'This device no longer has access to the selected computer. Pair it again or choose another one.'
-                : computers.length
+                ? 'This device no longer has access to the selected computer. Connect again or choose another one.'
+                : hosts.length
                   ? 'Choose where to open your sessions.'
-                  : 'On your computer, open Settings → Remote access in ByteBite Code. Sign in with the same account and create a pairing code.'}
+                  : 'On your computer, open Settings → Remote access in ByteBite Code, sign in with this account and allow connections. It appears here by itself.'}
             </p>
-            {computers.length ? (
+            {hosts.length > 0 && (
               <Button className="bb-button primary" onClick={() => show('computers')}>
-                <Laptop size={16} />
+                <DesktopIcon size={16} />
                 Choose a computer
-              </Button>
-            ) : (
-              <Button className="bb-button primary" onClick={() => show('pair')}>
-                <Plus size={17} />
-                Pair a computer
               </Button>
             )}
           </Center>
@@ -281,18 +264,22 @@ function Environment({
       {panel && (
         <Modal
           key={panel}
-          name={panel === 'pair' ? 'Pair a computer' : panel === 'account' ? 'Account and devices' : 'Computers'}
+          name={
+            panel === 'connect' ? 'Connect to a computer' : panel === 'account' ? 'Account and devices' : 'Computers'
+          }
           close={close}
         >
-          {panel === 'pair' ? (
-            <PairComputer
-              initial={pair}
-              deviceId={deviceId}
-              snapshot={snapshot}
-              request={directory.request}
-              onPaired={select}
-              onClose={close}
-            />
+          {panel === 'connect' ? (
+            connecting && (
+              <ConnectComputer
+                host={connecting}
+                deviceId={deviceId}
+                snapshot={snapshot}
+                request={directory.request}
+                onConnected={select}
+                onClose={close}
+              />
+            )
           ) : panel === 'account' ? (
             <Account directory={directory} snapshot={snapshot} close={close} signOut={signOut} />
           ) : (
@@ -301,7 +288,7 @@ function Environment({
               deviceId={deviceId}
               selected={chosen}
               select={select}
-              pair={() => show('pair')}
+              connect={connect}
               close={close}
             />
           )}

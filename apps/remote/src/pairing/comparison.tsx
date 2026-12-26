@@ -10,9 +10,9 @@ function allowed(actual: RemoteScope[], requested: RemoteScope[]) {
 }
 
 // Match the independently computed code shown on the native host.
-export async function compare(pair: RemotePairRequest, deviceId: string, requested: RemoteScope[], hostId?: string) {
+export async function compare(pair: RemotePairRequest, deviceId: string, requested: RemoteScope[], hostId: string) {
   if (
-    (hostId && pair.hostId !== hostId) ||
+    pair.hostId !== hostId ||
     pair.clientId !== deviceId ||
     !endpoint.test(deviceId) ||
     !endpoint.test(pair.hostId) ||
@@ -75,33 +75,29 @@ export function Comparison({
   // only after observing this request or two sequential directory snapshots.
   const gone = !stale && !pending && (observed || (firstUpdate && snapshot !== firstUpdate))
   let issue = ''
-  if (mismatch) issue = 'Pairing details changed. Deny the request on your computer.'
-  else if (host?.suspended) issue = 'This computer is suspended.'
-  else if (!binding && !seconds) issue = 'The pairing request expired. Generate a new code on your computer.'
+  if (mismatch) issue = 'The request changed. Deny the request on your computer.'
+  else if (host?.suspended) issue = 'This computer was signed out.'
+  else if (!binding && !seconds) issue = 'The request expired. Ask again when you are at the computer.'
   else if (!binding && gone) issue = 'The request was denied or withdrawn. Check the computer before trying again.'
   const ready = !!binding?.active && !stale && host?.online && !issue
   return (
     <div className="bbp-comparison">
-      <strong>
-        <bdi>{host?.label || 'Computer'}</bdi>
-      </strong>
-      <code className="bbp-key">{pair.hostId}</code>
       {issue ? (
         <>
           <p role="alert" className="bb-error">
             {issue}
           </p>
           <Button variant="outline" onClick={reset}>
-            Use a new code
+            Ask again
           </Button>
         </>
       ) : binding ? (
         <>
-          <h3>Pairing approved</h3>
+          <h3>Connected</h3>
           <ScopeList scopes={binding.scopes} />
           {!ready && (
             <p role="status" className="bbp-warning">
-              {stale ? 'Waiting for the directory to reconnect.' : 'Paired. Waiting for the computer to come online.'}
+              {stale ? 'Waiting for the directory to reconnect.' : 'Approved. Waiting for the computer to come online.'}
             </p>
           )}
           <Button size="lg" disabled={!ready} onClick={() => onPaired(pair.hostId)}>
@@ -110,12 +106,9 @@ export function Comparison({
         </>
       ) : (
         <>
-          <p>
-            Compare these eight digits with the request on your computer. Approve there only if the digits and device
-            match.
-          </p>
+          <p>Check that the computer shows the same number, then allow the request there.</p>
           <output aria-label="Comparison digits" className="bbp-digits">
-            {pair.digits}
+            {pair.digits.slice(0, 4)} {pair.digits.slice(4)}
           </output>
           <p role="status">
             {stale
@@ -128,7 +121,7 @@ export function Comparison({
           <strong>Requested access</strong>
           <ScopeList scopes={pair.scopes} />
           <p className="bbp-warning">
-            If anything differs, deny the request on your computer. Closing this window leaves the request pending.
+            If the number differs, choose Deny on the computer. The request ends by itself after two minutes.
           </p>
         </>
       )}

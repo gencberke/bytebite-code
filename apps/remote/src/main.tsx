@@ -8,13 +8,11 @@ import { ConnectionModuleError, createDevice, eraseDevice, prepareDevice, restor
 import type { RemoteDirectoryCall } from './contracts'
 import { ClearBoundary } from './startup'
 import { clearNotifications, parseNotice } from './notifications'
-import { parsePairLink } from './pairing/pair-link'
 import { Center, Remote } from './remote'
 import '@/app/fonts'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import './web.css'
 
-const pair = parsePairLink(location.href)
 const notice = parseNotice(Object.fromEntries(new URLSearchParams(location.hash.slice(1))))
 if (location.hash) history.replaceState(null, '', '/')
 document.documentElement.classList.toggle('dark', matchMedia('(prefers-color-scheme: dark)').matches)
@@ -61,7 +59,6 @@ function Application() {
   const [warning, warn] = useState<string>()
   const [failure, fail] = useState<'storage' | ConnectionModuleError>()
   const [restoreAttempt, retryRestore] = useState(0)
-  const [pairing, setPairing] = useState(pair)
   const [initialNotice, setNotice] = useState(notice)
   useEffect(() => {
     let active = true
@@ -79,7 +76,6 @@ function Application() {
   async function signOut() {
     setDirectory(undefined)
     showRecovery(undefined)
-    setPairing(null)
     setNotice(null)
     warn(undefined)
     try {
@@ -129,7 +125,7 @@ function Application() {
             <h2>Device storage unavailable</h2>
             <p>
               Check that this site can use secure browser storage. Removing saved access also clears local drafts and
-              requires a new pairing.
+              requires signing in and connecting again.
             </p>
           </>
         ) : (
@@ -179,10 +175,10 @@ function Application() {
             {warning}
           </div>
         )}
-        <Auth authenticate={authenticate} pairing={!!pairing} />
+        <Auth authenticate={authenticate} />
       </main>
     )
-  return <Remote directory={directory} initialPair={pairing} initialNotice={initialNotice} signOut={signOut} />
+  return <Remote directory={directory} initialNotice={initialNotice} signOut={signOut} />
 }
 
 function start() {

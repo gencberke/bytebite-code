@@ -123,8 +123,13 @@ Monitor restarts and cgroup pressure. Avoid logging bearer tokens, invitation
 URLs, account responses, push subscriptions and project content.
 
 For an update stage a complete sibling release, keep the previous one, then
-replace the link atomically. A directory restart invalidates temporary proofs
-and invitations. Established clients must reauthenticate. Monitor a paired
+replace the link atomically. Update the gateway before the desktops. Current
+desktops use `/api/v2` and ask for a gateway update when it is missing. Older
+desktops keep working through `/api/v1`, but a current computer no longer
+creates the pairing codes they need for a new connection. Device names and
+groups raise the database schema to version 4, which older gateways refuse to
+open. Back up the data directory first if you may need to go back. A directory restart invalidates temporary proofs
+and requests. Established clients must reauthenticate. Monitor a paired
 client after reconnect and verify a fresh sign-in before removing old builds.
 
 ~~~sh

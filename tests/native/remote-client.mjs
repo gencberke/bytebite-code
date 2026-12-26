@@ -5,7 +5,9 @@ import { until, waitForPopoverControl } from './codex-app.mjs'
 import { inspect } from './durable-history.mjs'
 
 const dialog = '[data-slot="dialog-content"][data-state="open"]'
-const local = 'button[aria-label="Environment, This computer"]'
+// Signing in gives this computer the name its owner chose.
+let ownName = 'This computer'
+const local = () => `button[aria-label="Environment, ${ownName}"]`
 const picker = 'button[aria-label^="Environment, "]'
 const menu = '[aria-label="Choose environment"]'
 
@@ -16,53 +18,61 @@ async function showMenu(browser, selector) {
   await waitForPopoverControl(browser, browser.$(menu))
 }
 
-async function pairDialog(browser) {
-  await showMenu(browser, local)
-  await browser.$(menu).$('button=Pair a computer…').click()
+async function devicesDialog(browser) {
+  await showMenu(browser, local())
+  await browser.$(menu).$('button=Devices…').click()
   await waitForPopoverControl(browser, browser.$(dialog))
+}
+
+export async function nameComputer(browser, setup, label, accept) {
+  const name = setup.$('input[name="name"]')
+  await name.waitForExist({ timeout: 45000 })
+  await name.setValue(label)
+  const access = setup.$('button[role="switch"]')
+  if ((await access.getAttribute('aria-checked')) !== String(accept)) await access.click()
+  await setup.$('button=Continue').click()
+  // "Do this later" becomes "Done" once another device is listed.
+  const finish = () => setup.$('//button[normalize-space()="Done" or normalize-space()="Do this later"]')
+  await until(async () => (await finish().isExisting()) && (await finish().isEnabled()), 'last setup step')
+  await finish().click()
+  const own = browser.$('section[aria-label="This computer"]')
+  await until(async () => (await own.isExisting()) && (await own.getText()).includes(label), 'computer named', 15000)
 }
 
 export async function enrollClient(app, config) {
   const { browser } = app
-  await pairDialog(browser)
+  await devicesDialog(browser)
   const form = browser.$(dialog).$('form:has(input[name="password"])')
-  for (const field of ['origin', 'label', 'username', 'password'])
-    await form.$(`input[name="${field}"]`).setValue(config[field])
+  const change = form.$('button=Change server')
+  if (await change.isExisting()) await change.click()
+  for (const field of ['origin', 'username', 'password']) await form.$(`input[name="${field}"]`).setValue(config[field])
   await form.$('button=Sign in').click()
-  await browser.$(dialog).$('button=Request pairing').waitForEnabled({ timeout: 45000 })
+  await nameComputer(browser, browser.$(dialog), config.label, false)
+  ownName = config.label
   return { label: config.label, origin: config.origin }
 }
 
-async function redeem(browser, { code, scopes }, permissions) {
-  assert.ok(typeof code === 'string' && /^[A-Za-z0-9 -]{12,32}$/.test(code))
-  assert.ok(Array.isArray(scopes) && scopes.includes('read') && scopes.every((s) => Object.hasOwn(permissions, s)))
-  const form = browser.$(dialog).$('form:has(input[name="code"])')
-  await form.$('input[name="code"]').setValue(code)
-  const seen = new Set()
-  for (const label of await form.$$('fieldset label')) {
-    const text = await label.getText()
-    const right = Object.keys(permissions).find((key) => permissions[key] === text.trim())
-    assert.ok(right && !seen.has(right))
-    seen.add(right)
-    const box = label.$('[role="checkbox"]')
-    const enabled = String(scopes.includes(right))
-    if ((await box.getAttribute('aria-checked')) !== enabled) await box.click()
-    assert.ok((await box.getAttribute('aria-checked')) === enabled)
-  }
-  assert.ok(seen.size === Object.keys(permissions).length)
-  await form.$('button=Request pairing').click()
-  await browser.$(dialog).$('code[aria-label="Comparison digits"]').waitForExist({ timeout: 30000 })
+const row = (browser, computer) => {
+  assert.ok(typeof computer === 'string' && /^[\w -]+$/.test(computer))
+  return browser.$(dialog).$(`[role="group"][aria-label="${computer}"]`)
 }
 
-async function openComputer(app) {
+async function connect(browser, { computer }) {
+  const other = row(browser, computer)
+  await other.$('button=Connect').waitForEnabled({ timeout: 45000 })
+  await other.$('button=Connect').click()
+  await other.$('[data-slot="comparison-digits"]').waitForExist({ timeout: 30000 })
+}
+
+async function openComputer(app, { computer }) {
   const { browser } = app
-  const open = browser.$(dialog).$('button=Open computer')
+  const open = row(browser, computer).$('button=Open')
   await open.waitForEnabled({ timeout: 45000 })
   await open.click()
   await browser.$(dialog).waitForExist({ reverse: true })
   await browser.$('[data-session-row-id] [role="button"]').waitForDisplayed({ timeout: 30000 })
   await browser.$(picker).waitForEnabled({ timeout: 30000 })
-  assert.ok(!(await browser.$(local).isExisting()))
+  assert.ok(!(await browser.$(local()).isExisting()))
   assert.ok((await browser.getUrl()).split('#')[0] === app.result.origin.split('#')[0])
   assert.ok(inspect(app).history.sessions.length === 0)
   return { opened: true }
@@ -118,12 +128,15 @@ async function send(app, { title, text }) {
 
 async function returnLocal(app) {
   const { browser } = app
-  if (!(await browser.$(local).isExisting())) {
+  if (!(await browser.$(local()).isExisting())) {
     await app.newSession()
     await showMenu(browser, picker)
-    await browser.$(menu).$('bdi=This computer').click()
+    await browser
+      .$(menu)
+      .$('bdi=' + ownName)
+      .click()
   }
-  await browser.$(local).waitForEnabled({ timeout: 30000 })
+  await browser.$(local()).waitForEnabled({ timeout: 30000 })
   await browser.$('[data-session-row-id]').waitForExist({ reverse: true })
   assert.ok(inspect(app).history.sessions.length === 0)
   return { local: true }
@@ -133,40 +146,35 @@ export async function signOutClient(app, settings) {
   const { browser } = app
   if (!(await browser.$(dialog).isExisting())) {
     await returnLocal(app)
-    await pairDialog(browser)
+    await devicesDialog(browser)
   }
   const form = browser.$(dialog)
-  if (await form.$('button=Sign out').isExisting()) {
+  if (await form.$('button=Sign out…').isExisting()) {
+    await form.$('button=Sign out…').click()
     await form.$('button=Sign out').click()
-    await form.$('button=Confirm sign out').click()
-    await until(
-      async () => !(await browser.$(dialog).isExisting()) || (await form.$('input[name="password"]').isExisting()),
-      'client signed out'
-    )
+    await until(() => form.$('input[name="password"]').isExisting(), 'client signed out')
+    ownName = 'This computer'
   }
-  if (await browser.$(dialog).isExisting()) await form.$('button[aria-label="Close"]').click()
+  await form.$('button[aria-label="Close"]').click()
   await browser.$('[data-slot="dialog-overlay"]').waitForExist({ reverse: true })
   await settings(browser)
   await until(
-    async () => (await browser.$('section[aria-label="This computer"]').getText()).includes('Off'),
-    'incoming access stayed off'
+    () => browser.$('section[aria-label="Set up remote access"] input[name="password"]').isExisting(),
+    'no sign-in left'
   )
 }
 
-export async function operateClient(app, request, permissions) {
+export async function operateClient(app, request) {
   switch (request.action) {
-    case 'redeem':
-      return redeem(app.browser, request, permissions)
+    case 'connect':
+      return connect(app.browser, request)
     case 'digits': {
-      const digits = (await app.browser.$(dialog).$('code[aria-label="Comparison digits"]').getText()).replace(
-        /\s/g,
-        ''
-      )
+      const digits = (await app.browser.$(dialog).$('[data-slot="comparison-digits"]').getText()).replace(/\s/g, '')
       assert.ok(/^\d{8}$/.test(digits))
       return { digits }
     }
     case 'openComputer':
-      return openComputer(app)
+      return openComputer(app, request)
     case 'send':
       return send(app, request)
     case 'local':

@@ -33,9 +33,18 @@ pub enum RemoteClientAction {
         label: String,
         code: String,
     },
-    Redeem {
-        code: String,
+    /// Reuse the sign-in of the key that accepts connections.
+    Join,
+    Request {
+        host_id: String,
         scopes: Vec<RemoteScope>,
+    },
+    Rename {
+        endpoint_id: String,
+        label: String,
+    },
+    Forget {
+        endpoint_id: String,
     },
     Connect {
         host_id: String,
@@ -56,6 +65,8 @@ pub struct RemoteClientStatus {
     pub origin: Option<String>,
     pub username: Option<String>,
     pub label: Option<String>,
+    /// This computer's own name, offered before the first sign-in.
+    pub suggested_label: Option<String>,
     pub client_id: Option<String>,
     pub message: Option<String>,
     pub host_id: Option<String>,

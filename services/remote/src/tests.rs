@@ -85,6 +85,7 @@ fn challenge(
         challenge,
         signature,
         label: "Controller".into(),
+        device_kind: None,
     })
 }
 
@@ -472,4 +473,276 @@ fn renewal_keeps_live_activity_exact_without_writing_the_main_database() {
     call(&directory, &latest, Call::Logout).unwrap();
     assert_eq!(durable(), seen);
     assert!(!allowed(&directory, &key));
+}
+
+fn companion(db: &Directory, session: &str) -> String {
+    let Reply::Account { token, .. } = call(db, session, Call::Companion).unwrap() else {
+        panic!()
+    };
+    token
+}
+
+fn device_id(snapshot: &Snapshot, key: &SecretKey) -> Option<String> {
+    let id = key.public().to_string();
+    snapshot
+        .devices
+        .iter()
+        .find(|d| d.endpoint_id == id)
+        .and_then(|d| d.device_id.clone())
+}
+
+#[test]
+fn one_sign_in_covers_both_keys_of_a_device_and_nothing_else() {
+    let root = tempfile::tempdir().unwrap();
+    let db = open(&root);
+    let (account, token, _) = register(&db, "alpha");
+    let client_key = SecretKey::generate();
+    let client = prove(&db, &token, &account, &client_key, Role::Client);
+
+    // The sign-in cannot act on the account, enroll the same role or be reused.
+    let ticket = companion(&db, &client);
+    denied(call(&db, &ticket, Call::Sync), Error::Forbidden);
+    denied(call(&db, &ticket, Call::Companion), Error::Forbidden);
+    let second = challenge(&db, &ticket, &account, &SecretKey::generate(), Role::Client).unwrap();
+    denied(call(&db, &ticket, second), Error::Forbidden);
+    let mut host_key = SecretKey::generate();
+    let mut host = prove(&db, &ticket, &account, &host_key, Role::Host);
+    assert!(challenge(&db, &ticket, &account, &SecretKey::generate(), Role::Host).is_err());
+    // A key left by an interrupted sign-in gives way to the one that is saved.
+    let ticket = companion(&db, &client);
+    let abandoned = std::mem::replace(&mut host_key, SecretKey::generate());
+    let replaced = std::mem::replace(
+        &mut host,
+        prove(&db, &ticket, &account, &host_key, Role::Host),
+    );
+    assert_eq!(device_id(&state(&db, &client), &abandoned), None);
+    denied(call(&db, &replaced, Call::Sync), Error::Unauthorized);
+
+    let snapshot = state(&db, &client);
+    assert_eq!(snapshot.devices.len(), 2);
+    assert_eq!(
+        device_id(&snapshot, &client_key),
+        device_id(&snapshot, &host_key)
+    );
+    // A computer does not ask itself for access.
+    denied(
+        call(
+            &db,
+            &client,
+            Call::Request {
+                host_id: host_key.public().to_string(),
+                scopes: vec![Scope::Read],
+            },
+        ),
+        Error::Invalid,
+    );
+
+    // One name for the whole device.
+    call(
+        &db,
+        &host,
+        Call::Rename {
+            endpoint_id: client_key.public().to_string(),
+            label: " Mac Air ".into(),
+        },
+    )
+    .unwrap();
+    assert!(
+        state(&db, &client)
+            .devices
+            .iter()
+            .all(|d| d.label == "Mac Air")
+    );
+
+    // Turning off incoming access for good leaves outgoing access in place.
+    call(
+        &db,
+        &host,
+        Call::Forget {
+            endpoint_id: host_key.public().to_string(),
+        },
+    )
+    .unwrap();
+    assert_eq!(state(&db, &client).devices.len(), 1);
+    let replacement = SecretKey::generate();
+    prove(
+        &db,
+        &companion(&db, &client),
+        &account,
+        &replacement,
+        Role::Host,
+    );
+
+    // Another device removes both keys and any unused sign-in at once.
+    let phone_key = SecretKey::generate();
+    let phone = prove(
+        &db,
+        &login(&db, "alpha"),
+        &account,
+        &phone_key,
+        Role::Client,
+    );
+    let ticket = companion(&db, &client);
+    call(
+        &db,
+        &phone,
+        Call::Suspend {
+            endpoint_id: client_key.public().to_string(),
+        },
+    )
+    .unwrap();
+    denied(call(&db, &client, Call::Sync), Error::Unauthorized);
+    assert!(challenge(&db, &ticket, &account, &SecretKey::generate(), Role::Host).is_err());
+    let snapshot = state(&db, &phone);
+    assert_eq!(snapshot.devices.iter().filter(|d| d.suspended).count(), 2);
+    assert_ne!(
+        device_id(&snapshot, &phone_key),
+        device_id(&snapshot, &replacement)
+    );
+}
+
+#[test]
+fn separately_enrolled_keys_join_one_device_and_keep_their_pairings() {
+    let root = tempfile::tempdir().unwrap();
+    let db = open(&root);
+    let (account, token, _) = register(&db, "alpha");
+    let (host_key, client_key, phone_key) = (
+        SecretKey::generate(),
+        SecretKey::generate(),
+        SecretKey::generate(),
+    );
+    let host = prove(&db, &token, &account, &host_key, Role::Host);
+    let enroll = |key: &SecretKey| prove(&db, &login(&db, "alpha"), &account, key, Role::Client);
+    let client = enroll(&client_key);
+    let phone = enroll(&phone_key);
+    let Reply::Pending { request } = call(&db, &phone, invite(&db, &host)).unwrap() else {
+        panic!()
+    };
+    call(
+        &db,
+        &host,
+        Call::Decide {
+            request_id: request.request_id,
+            approve: true,
+            scopes: vec![Scope::Read],
+        },
+    )
+    .unwrap();
+    let before = state(&db, &client);
+    assert_ne!(
+        device_id(&before, &host_key),
+        device_id(&before, &client_key)
+    );
+    let host = prove(
+        &db,
+        &companion(&db, &client),
+        &account,
+        &host_key,
+        Role::Host,
+    );
+    let after = state(&db, &host);
+    assert_eq!(after.devices.len(), 3);
+    assert_eq!(device_id(&after, &host_key), device_id(&after, &client_key));
+    assert_eq!(after.bindings.len(), 1);
+}
+
+#[test]
+fn a_direct_request_needs_an_online_computer_on_the_same_account_and_its_approval() {
+    let root = tempfile::tempdir().unwrap();
+    let db = open(&root);
+    let (account, token, _) = register(&db, "alpha");
+    let host_key = SecretKey::generate();
+    let host = prove(&db, &token, &account, &host_key, Role::Host);
+    let phone_key = SecretKey::generate();
+    let phone = prove(
+        &db,
+        &login(&db, "alpha"),
+        &account,
+        &phone_key,
+        Role::Client,
+    );
+    let (other, other_token, _) = register(&db, "beta");
+    let outsider = prove(
+        &db,
+        &other_token,
+        &other,
+        &SecretKey::generate(),
+        Role::Client,
+    );
+    let ask = |host_id: String| Call::Request {
+        host_id,
+        scopes: vec![Scope::Read],
+    };
+    let id = host_key.public().to_string();
+    denied(call(&db, &outsider, ask(id.clone())), Error::Unauthorized);
+    denied(call(&db, &host, ask(id.clone())), Error::Forbidden);
+    denied(
+        call(&db, &phone, ask(phone_key.public().to_string())),
+        Error::Forbidden,
+    );
+    let Reply::Pending { request } = call(&db, &phone, ask(id.clone())).unwrap() else {
+        panic!()
+    };
+    assert_eq!(state(&db, &host).pending[0].digits, request.digits);
+    assert!(state(&db, &phone).bindings.is_empty());
+    assert!(!allowed(&db, &phone_key));
+    call(&db, &host, Call::Logout).unwrap();
+    denied(call(&db, &phone, ask(id)), Error::Unauthorized);
+}
+
+#[test]
+fn a_browser_cannot_enroll_a_second_key() {
+    let root = tempfile::tempdir().unwrap();
+    let db = open(&root);
+    let (account, token, _) = register(&db, "alpha");
+    let browser = prove(&db, &token, &account, &SecretKey::generate(), Role::Client);
+    db.lock()
+        .unwrap()
+        .execute("UPDATE devices SET kind='phone'", [])
+        .unwrap();
+    denied(call(&db, &browser, Call::Companion), Error::Forbidden);
+}
+
+#[test]
+fn a_version_three_directory_opens_with_its_devices_ungrouped() {
+    let root = tempfile::tempdir().unwrap();
+    let db = open(&root);
+    let (account, token, _) = register(&db, "alpha");
+    let (host_key, client_key) = (SecretKey::generate(), SecretKey::generate());
+    prove(&db, &token, &account, &host_key, Role::Host);
+    db.lock()
+        .unwrap()
+        .execute_batch(
+            "ALTER TABLE devices DROP COLUMN device; ALTER TABLE devices DROP COLUMN kind;
+             PRAGMA user_version=3;",
+        )
+        .unwrap();
+    drop(db);
+    let db = open(&root);
+    let client = prove(
+        &db,
+        &login(&db, "alpha"),
+        &account,
+        &client_key,
+        Role::Client,
+    );
+    let snapshot = state(&db, &client);
+    assert_eq!(snapshot.devices.len(), 2);
+    assert_eq!(
+        device_id(&snapshot, &host_key),
+        Some(host_key.public().to_string())
+    );
+    // The old key joins this device without being replaced.
+    prove(
+        &db,
+        &companion(&db, &client),
+        &account,
+        &host_key,
+        Role::Host,
+    );
+    let snapshot = state(&db, &client);
+    assert_eq!(
+        device_id(&snapshot, &host_key),
+        device_id(&snapshot, &client_key)
+    );
 }

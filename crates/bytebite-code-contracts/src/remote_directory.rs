@@ -9,6 +9,17 @@ pub enum RemoteRole {
     Client,
 }
 
+/// What a device looks like in a list. It never changes what the device may do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum RemoteDeviceKind {
+    Desktop,
+    Laptop,
+    Phone,
+    Tablet,
+    Browser,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum RemoteProofPurpose {
@@ -47,6 +58,22 @@ pub enum RemoteDirectoryCall {
         challenge: String,
         signature: String,
         label: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        device_kind: Option<RemoteDeviceKind>,
+    },
+    /// A one-time sign-in for this device's other key, so one computer that
+    /// both opens others and accepts connections signs in once.
+    Companion,
+    Rename {
+        endpoint_id: String,
+        label: String,
+    },
+    /// Ask a computer on the same account for access. Only that computer can
+    /// approve, after its owner compares the digits.
+    Request {
+        host_id: String,
+        scopes: Vec<RemoteScope>,
     },
     Sync,
     Invite,
@@ -104,6 +131,13 @@ pub enum RemoteDirectoryCall {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RemoteDirectoryDevice {
     pub endpoint_id: String,
+    /// Shared by the keys of one device. Absent for clients of the first API.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub device_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<RemoteDeviceKind>,
     pub role: RemoteRole,
     pub label: String,
     pub suspended: bool,
@@ -239,6 +273,7 @@ pub(crate) fn declarations(config: &ts_rs::Config) -> Vec<String> {
         RemotePushCategory::decl(config),
         RemotePushPayload::decl(config),
         RemoteRole::decl(config),
+        RemoteDeviceKind::decl(config),
         RemoteProofPurpose::decl(config),
         RemoteDirectoryCall::decl(config),
         RemoteDirectoryDevice::decl(config),

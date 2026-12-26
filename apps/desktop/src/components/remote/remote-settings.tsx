@@ -1,283 +1,235 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { Enroll } from './enroll'
-import { SettingsGroup, SettingsNote, SettingsRow } from '@/components/settings/settings-rows'
-import { ConnectComputer } from './environment'
-import { Invitation, PairDevice } from './pair-device'
-import { hostLabel, permissions, type HostView } from './remote-view'
+import { SettingsGroup, SettingsNote, SettingsRow, SwitchRow } from '@/components/settings/settings-rows'
+import { CopyButton } from '@/components/session-timeline/copy-button'
+import { DeviceIdentity, DeviceName, DeviceRow } from './device-row'
+import { AddDevice, RemoteSetup } from './remote-setup'
+import type { RemoteView } from './remote-view'
 
-function ConfirmAction({
-  label,
-  description,
-  onConfirm,
-  disabled
-}: {
-  label: string
-  description: string
-  onConfirm(): void
-  disabled: boolean
-}) {
-  const [confirm, setConfirm] = useState(false)
-  if (!confirm)
-    return (
-      <Button size="sm" variant="outline" disabled={disabled} onClick={() => setConfirm(true)}>
-        {label}
-      </Button>
-    )
+function Recovery({ view }: { view: RemoteView }) {
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <p className="basis-full text-xs text-status-warning-text">{description}</p>
-      <Button size="sm" variant="outline" onClick={() => setConfirm(false)}>
-        Cancel
+    <SettingsGroup
+      title="Save your recovery code"
+      description="It is the only way back into the account without your password, and it is shown once."
+    >
+      <SettingsRow label={<code className="select-all">{view.recovery}</code>}>
+        <CopyButton text={view.recovery ?? ''} label="Copy recovery code" />
+        <Button size="sm" onClick={view.saved}>
+          I saved it
+        </Button>
+      </SettingsRow>
+    </SettingsGroup>
+  )
+}
+
+function Problem({ view }: { view: RemoteView }) {
+  if (!view.error) return null
+  return (
+    <div role="alert" className="surface-inset flex flex-wrap items-center gap-3 px-4 py-3">
+      <p className="min-w-0 basis-52 grow text-row text-destructive wrap-anywhere">{view.error}</p>
+      <Button size="sm" variant="outline" disabled={view.busy} onClick={view.refresh}>
+        Try again
       </Button>
-      <Button
-        size="sm"
-        variant="destructive"
-        disabled={disabled}
-        onClick={() => {
-          setConfirm(false)
-          onConfirm()
-        }}
-      >
-        Confirm {label.toLowerCase()}
-      </Button>
+      {view.reset && (
+        <Button size="sm" variant="outline" disabled={view.busy} onClick={view.reset}>
+          Clear saved sign-in
+        </Button>
+      )}
     </div>
   )
 }
 
-export function RemoteSettings({
-  view,
-  clientOrigin,
-  onConnect
-}: {
-  view: HostView
-  clientOrigin: string
-  onConnect(origin: string): Promise<void>
-}) {
-  const busy = !!view.busy
+function ThisComputer({ view }: { view: RemoteView }) {
+  const [renaming, setRenaming] = useState(false)
+  const { computer, startup } = view
   return (
-    <>
-      <SettingsGroup
-        title="This computer"
-        description="Keep ByteBite Code open to accept connections. Turning off disconnects devices and stops remote shells and transfers. Agent work continues locally."
+    <SettingsGroup title="This computer">
+      <DeviceIdentity
+        {...computer}
+        detail={
+          renaming && (
+            <DeviceName
+              name={computer.name}
+              busy={view.busy}
+              onCancel={() => setRenaming(false)}
+              onSave={(name) => {
+                setRenaming(false)
+                computer.rename(name)
+              }}
+            />
+          )
+        }
       >
-        <SettingsRow
-          label={view.label || 'Incoming access'}
-          description={view.mode === 'unknown' && view.enabled ? 'Access status unknown' : hostLabel(view)}
-        >
-          {view.enabled ? (
-            <Button variant="destructive" size="sm" disabled={view.busy === 'disable'} onClick={view.disable}>
-              Turn off remote access
-            </Button>
-          ) : (
-            view.key && (
-              <Button size="sm" onClick={view.resume} disabled={busy}>
-                Turn on remote access
-              </Button>
-            )
-          )}
-        </SettingsRow>
-        {view.key && (
-          <SettingsRow
-            label={
-              <bdi>
-                {view.username} · {view.origin}
-              </bdi>
-            }
-            description={<span className="select-text">{view.key}</span>}
-          >
-            <ConfirmAction
-              label="Sign out"
-              description="Disconnect this computer and remove its local remote sign-in."
-              disabled={busy || !!view.registration}
-              onConfirm={view.signOut}
-            />
-          </SettingsRow>
+        {!renaming && (
+          <Button size="sm" variant="outline" disabled={view.busy} onClick={() => setRenaming(true)}>
+            Rename
+          </Button>
         )}
-        {!view.key && (view.mode === 'unavailable' || view.message) && (
-          <SettingsRow label="Reset remote sign-in">
-            <ConfirmAction
-              label="Sign out"
-              description="Clear the saved remote sign-in for this computer."
-              disabled={busy || !!view.registration}
-              onConfirm={view.signOut}
-            />
-          </SettingsRow>
-        )}
-        {view.registration && !view.recovery && (
-          <SettingsNote>
-            Waiting for the account registration result for {view.registration.username} at {view.registration.origin}.
-            Keep this window open for your recovery code.
-          </SettingsNote>
-        )}
-        {view.message && <SettingsNote>{view.message}</SettingsNote>}
-        {(view.error || (view.mode === 'unknown' && view.enabled) || view.mode === 'unavailable') && (
-          <SettingsRow
-            label={
-              <span role="alert" className="text-destructive">
-                {view.error || 'Remote status is unavailable.'}
-              </span>
-            }
-          >
-            <Button size="sm" variant="outline" disabled={busy} onClick={view.refresh}>
-              Retry status
-            </Button>
-          </SettingsRow>
-        )}
-        {!!view.revocations && (
-          <SettingsNote>
-            Revocations awaiting server confirmation · {view.revocations}. Local access is blocked.{' '}
-            {view.mode === 'off' && 'Sync resumes the next time you turn on remote access.'}
-          </SettingsNote>
-        )}
-      </SettingsGroup>
-      {view.recovery && (
-        <SettingsGroup
-          title="Save your recovery code"
-          description="Keep this code somewhere private. You cannot view it again after dismissal."
-        >
-          {view.registration && (
-            <SettingsNote>
-              {view.registration.username} · {view.registration.origin}
-            </SettingsNote>
-          )}
-          <SettingsRow label={<code className="select-all">{view.recovery}</code>}>
-            <Button size="sm" variant="secondary" onClick={view.dismissRecovery}>
-              I saved it
-            </Button>
-          </SettingsRow>
-        </SettingsGroup>
+      </DeviceIdentity>
+      <SwitchRow
+        label="Allow connections to this computer"
+        description={
+          computer.allowed
+            ? 'Turning this off disconnects other devices and ends their shells and transfers. Agents keep working here.'
+            : 'Your other devices can’t open this computer.'
+        }
+        checked={computer.allowed}
+        disabled={computer.allowBusy}
+        onChange={computer.allow}
+      />
+      {startup && (
+        <SwitchRow
+          label="Open ByteBite Code at sign-in"
+          description="Other devices can only connect while it is open."
+          checked={startup.on}
+          disabled={startup.busy}
+          onChange={startup.change}
+        />
+      )}
+      {computer.message && <SettingsNote>{computer.message}</SettingsNote>}
+    </SettingsGroup>
+  )
+}
+
+function Devices({ view }: { view: RemoteView }) {
+  const [adding, setAdding] = useState(false)
+  return (
+    <SettingsGroup
+      title="Your devices"
+      action={
+        <Button size="sm" variant="secondary" aria-expanded={adding} onClick={() => setAdding(!adding)}>
+          {adding ? 'Hide' : 'Add device'}
+        </Button>
+      }
+    >
+      {adding && (
+        <div className="px-4 py-3">
+          <AddDevice server={view.server} />
+        </div>
       )}
       {view.requests.map((request) => (
-        <PairDevice
-          key={JSON.stringify([request.id, request.key, request.digits, request.requested])}
-          request={request}
-          busy={busy}
-        />
+        <SettingsRow
+          key={request.id}
+          label={
+            <>
+              <bdi>{request.name}</bdi> wants to use this computer
+            </>
+          }
+          description="Compare the number on both devices before you allow it."
+        >
+          <Button size="sm" onClick={request.review}>
+            Review
+          </Button>
+        </SettingsRow>
       ))}
-      {!!view.activity.length && (
-        <SettingsGroup
-          title="Remote activity"
-          description="Shells run as your OS user, including outside the workspace. Stopping a transfer cancels the remaining bytes."
-        >
-          {view.activity.map((item) => (
-            <SettingsRow
-              key={item.id}
-              label={<bdi>{item.label}</bdi>}
-              description={
-                <>
-                  {item.device} · {item.kind} ·{' '}
-                  {item.progress != null ? item.progress + '%' : item.attached ? 'Attached' : 'Detached'}
-                </>
-              }
+      {view.devices.map((device) => (
+        <DeviceRow key={device.id} device={device} busy={view.busy} />
+      ))}
+      {!view.devices.length && !adding && (
+        <SettingsNote>
+          {view.listed
+            ? 'No other devices yet. Add your phone or another computer.'
+            : 'Your devices can’t be loaded right now.'}
+        </SettingsNote>
+      )}
+    </SettingsGroup>
+  )
+}
+
+function Activity({ view }: { view: RemoteView }) {
+  if (!view.activity.length) return null
+  return (
+    <SettingsGroup title="In use from other devices">
+      {view.activity.map((item) => {
+        const action = item.kind === 'terminal' ? 'End shell' : 'Cancel transfer'
+        const state = item.progress != null ? `${item.progress}%` : item.attached ? 'Attached' : 'Detached'
+        return (
+          <SettingsRow
+            key={item.id}
+            label={<bdi>{item.label}</bdi>}
+            description={`${item.device} · ${item.kind === 'terminal' ? 'Shell' : 'File transfer'} · ${state}`}
+          >
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label={`${action} · ${item.label}`}
+              disabled={view.busy}
+              onClick={item.stop}
             >
-              <Button
-                variant="destructive"
-                size="sm"
-                aria-label={`${item.kind === 'terminal' ? 'End shell' : 'Cancel transfer'} · ${item.label}`}
-                disabled={busy}
-                onClick={item.stop}
-              >
-                {item.kind === 'terminal' ? 'End shell' : 'Cancel transfer'}
-              </Button>
-            </SettingsRow>
-          ))}
-        </SettingsGroup>
-      )}
-      {!view.key && !view.registration && view.mode === 'off' && (
-        <Enroll view={view} origin={view.origin || clientOrigin} />
-      )}
-      {view.live && (
-        <SettingsGroup
-          title="Pair a device"
-          description="Only devices signed in to your account can request access. You’ll review their permissions here."
-        >
-          <SettingsRow label="One-time pairing code" description="Valid for two minutes.">
-            <Button size="sm" variant="secondary" disabled={busy || !!view.requests.length} onClick={view.invite}>
-              {view.invitation ? 'Replace code' : 'Create code'}
+              {action}
             </Button>
           </SettingsRow>
-          {view.invitation && (
-            <Invitation key={view.invitation.code} invitation={view.invitation} origin={view.origin} />
-          )}
-        </SettingsGroup>
-      )}
-      {view.key && (
-        <SettingsGroup title="Paired devices" description="Revoke access to disconnect a device from this computer.">
-          {!view.paired.length && <SettingsNote>No devices paired.</SettingsNote>}
-          {view.paired.map((device) => (
-            <SettingsRow
-              key={device.id}
-              label={
-                <>
-                  <bdi>{device.label}</bdi>
-                  {device.connected && ' · Connected'}
-                </>
-              }
-              description={
-                <>
-                  <span className="select-text">{device.id}</span>
-                  <br />
-                  {device.rights.map((scope) => permissions[scope]).join(' · ')}
-                </>
-              }
-            >
-              <Button
-                variant="outline"
-                size="sm"
-                aria-label={`Revoke access for ${device.label}`}
-                disabled={busy}
-                onClick={device.revoke}
-              >
-                Revoke
-              </Button>
-            </SettingsRow>
-          ))}
-        </SettingsGroup>
-      )}
-      {!!view.devices.length && (
-        <SettingsGroup
-          title="Account devices"
-          description="Suspend a lost device across your account. This requires a connection to the server."
-        >
-          {view.devices.map((device) => (
-            <SettingsRow
-              key={device.id}
-              label={
-                <>
-                  <bdi>{device.label}</bdi> · {device.role}
-                </>
-              }
-              description={
-                <>
-                  {device.suspended
-                    ? 'Suspended'
-                    : !view.live
-                      ? 'Status unknown'
-                      : device.online
-                        ? 'Online'
-                        : 'Offline'}{' '}
-                  · <span className="select-text">{device.id}</span>
-                </>
-              }
-            >
-              {!device.suspended && (
-                <ConfirmAction
-                  label="Suspend"
-                  description="This device will lose access across your account."
-                  onConfirm={device.suspend}
-                  disabled={!view.live || busy}
-                />
-              )}
-            </SettingsRow>
-          ))}
-        </SettingsGroup>
-      )}
-      <SettingsGroup title="Another computer">
-        <div className="px-4 py-3">
-          <ConnectComputer origin={clientOrigin || view.origin} onConnect={onConnect} />
-        </div>
-      </SettingsGroup>
+        )
+      })}
+    </SettingsGroup>
+  )
+}
+
+function Account({ view }: { view: RemoteView }) {
+  const [confirm, setConfirm] = useState(false)
+  return (
+    <SettingsGroup title="Account">
+      <SettingsRow
+        label={<bdi>{view.username ?? 'Saved sign-in'}</bdi>}
+        description={
+          confirm
+            ? 'This computer disconnects in both directions and has to be approved again later. Your sessions stay here.'
+            : view.server
+        }
+      >
+        {confirm ? (
+          <>
+            <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
+              Cancel
+            </Button>
+            <Button size="sm" variant="destructive" disabled={view.busy} onClick={view.signOut}>
+              Sign out
+            </Button>
+          </>
+        ) : (
+          <Button size="sm" variant="outline" disabled={view.busy} onClick={() => setConfirm(true)}>
+            Sign out…
+          </Button>
+        )}
+      </SettingsRow>
+    </SettingsGroup>
+  )
+}
+
+/** Remote access from sign-in to the device list. Settings and the devices dialog show the same thing. */
+export function RemoteSettings({ view }: { view: RemoteView }) {
+  if (view.recovery)
+    return (
+      <>
+        <Recovery view={view} />
+        <Problem view={view} />
+      </>
+    )
+  if (view.stage === 'loading')
+    return (
+      <>
+        <Problem view={view} />
+        {!view.error && (
+          <SettingsGroup title="This computer">
+            <SettingsNote>Checking your devices…</SettingsNote>
+          </SettingsGroup>
+        )}
+      </>
+    )
+  if (view.stage !== 'ready')
+    return (
+      <>
+        <Problem view={view} />
+        <RemoteSetup view={view} />
+      </>
+    )
+  return (
+    <>
+      <Problem view={view} />
+      <ThisComputer view={view} />
+      <Devices view={view} />
+      <Activity view={view} />
+      <Account view={view} />
     </>
   )
 }

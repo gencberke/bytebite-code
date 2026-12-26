@@ -3,22 +3,27 @@ import test from 'node:test'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { RemoteAccess } from '../src/app/remote-access'
+import { RemoteClient } from '../src/app/remote-client'
+import { RemoteSettings } from '../src/components/remote/remote-settings'
 import type {
+  RemoteClientAction,
+  RemoteClientStatus,
+  RemoteDirectoryDevice,
   RemoteHostAction,
   RemoteHostResult,
   RemoteHostStatus,
   RemotePairRequest
 } from '../src/generated/contracts'
-import { hostView } from '../src/screens/remote-access'
-import { RemoteSettings } from '../src/components/remote/remote-settings'
+import { needsJoining } from '../src/app/use-remote-devices'
+import { connectionRequests, remoteView } from '../src/screens/remote-access'
 
 const online: RemoteHostStatus = {
   mode: 'online',
   message: null,
   origin: 'https://remote.example',
-  label: 'Workstation',
+  label: 'Mac Air',
   username: 'user',
-  hostId: 'host',
+  hostId: 'air-host',
   grants: [],
   connected: [],
   devices: [],
@@ -27,47 +32,138 @@ const online: RemoteHostStatus = {
   pendingRevocations: 0
 }
 const off: RemoteHostStatus = { ...online, mode: 'off', origin: null, label: null, username: null, hostId: null }
-function settings(source: RemoteAccess) {
-  return renderToStaticMarkup(
-    <RemoteSettings view={hostView(source, source.read())} clientOrigin="" onConnect={source.openClient} />
-  )
+const device = (
+  endpointId: string,
+  deviceId: string,
+  label: string,
+  rest: Partial<RemoteDirectoryDevice> = {}
+): RemoteDirectoryDevice => ({
+  endpointId,
+  deviceId,
+  label,
+  role: 'client',
+  online: true,
+  suspended: false,
+  lastSeenMs: 0,
+  ...rest
+})
+const signedIn: RemoteClientStatus = {
+  origin: online.origin,
+  username: 'user',
+  label: 'Mac Air',
+  suggestedLabel: null,
+  clientId: 'air',
+  message: null,
+  hostId: null,
+  grantId: null,
+  available: true,
+  connected: false,
+  snapshot: {
+    accountId: 'account',
+    username: 'user',
+    version: 1,
+    language: 'en',
+    theme: 'system',
+    leaseUntilMs: Date.now() + 60000,
+    pending: [],
+    bindings: [
+      { clientId: 'air', hostId: 'server-host', requestId: 'grant', scopes: ['read'], active: true },
+      { clientId: 'phone', hostId: 'air-host', requestId: 'pair', scopes: ['read'], active: true }
+    ],
+    devices: [
+      device('air-host', 'air', 'Mac Air', { role: 'host' }),
+      device('air', 'air', 'Mac Air'),
+      device('server-host', 'server', 'Mac Server', { role: 'host' }),
+      device('server', 'server', 'Mac Server'),
+      device('windows-host', 'windows', 'Windows', { role: 'host' }),
+      device('phone', 'phone', 'iPhone', { kind: 'phone', online: false })
+    ]
+  }
 }
 
-test('local use needs no account and opening a client cannot enable incoming access', async () => {
-  const calls: RemoteHostAction[] = []
-  const clients: string[] = []
-  const source = new RemoteAccess({
+async function open(host: RemoteHostStatus, clientStatus: RemoteClientStatus) {
+  const hostCalls: RemoteHostAction[] = []
+  const clientCalls: RemoteClientAction[] = []
+  const incoming = new RemoteAccess({
     host: async (action) => {
-      calls.push(action)
-      return { kind: 'status', status: off }
-    },
-    openAuthorization: async () => assert.fail('Unexpected authorization'),
-    openClient: async (origin) => {
-      clients.push(origin)
+      if (action.kind === 'status') return { kind: 'status', status: host }
+      hostCalls.push(action)
+      return { kind: 'ok' }
     }
   })
-  await source.submit({ kind: 'status' })
-  const page = settings(source)
-  assert.match(page, /Sign in and turn on/)
-  assert.doesNotMatch(page, /Create code|Approve pairing|Turn off remote access/)
-  await source.submit({ kind: 'invite' })
-  for (const invalid of [
-    'http://remote.example',
-    'https://user:pass@remote.example',
-    'https://remote.example/#token',
-    'https://remote.example/path'
-  ])
-    await assert.rejects(source.openClient(invalid))
-  await source.openClient('https://Remote.example:8443/')
-  assert.deepEqual(clients, ['https://remote.example:8443'])
-  assert.deepEqual(calls, [{ kind: 'status' }])
+  const client = new RemoteClient(
+    async (action) => {
+      if (action.kind === 'status') return { kind: 'status', status: clientStatus }
+      clientCalls.push(action)
+      return { kind: 'ok' }
+    },
+    async () => assert.fail('Unexpected authorization')
+  )
+  await incoming.submit({ kind: 'status' })
+  await client.refresh()
+  const view = () => remoteView(incoming, incoming.read(), client, client.read())
+  return { view, page: () => renderToStaticMarkup(<RemoteSettings view={view()} />), hostCalls, clientCalls }
+}
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
+
+test('setup starts at sign-in and offers nothing else until there is an account', async () => {
+  const nobody = { ...signedIn, clientId: null, snapshot: null, label: null, username: null, origin: null }
+  const { view, page } = await open(off, nobody)
+  assert.equal(view().stage, 'signIn')
+  assert.match(page(), /aria-current="step".*Sign in/s)
+  assert.doesNotMatch(page(), /Your devices|Sign out/)
 })
 
-test('pairing shows session creation authority and approves only a requested subset containing Read', async () => {
+test('a sign-in that cannot be read can be cleared', async () => {
+  const broken = { ...signedIn, clientId: null, snapshot: null, message: 'The saved sign-in is damaged.' }
+  const { view, page, clientCalls } = await open(off, broken)
+  assert.match(page(), /damaged/)
+  view().reset?.()
+  await settle()
+  assert.deepEqual(clientCalls, [{ kind: 'signOut' }])
+})
+
+test('each device is one row that offers exactly what it can do', async () => {
+  const grants = [{ clientId: 'phone', label: 'iPhone', requestId: 'pair', scopes: ['read' as const] }]
+  const { view, page, hostCalls, clientCalls } = await open({ ...online, grants }, signedIn)
+  const [server, windows, phone] = view().devices
+  assert.deepEqual(
+    view().devices.map((item) => item.name),
+    ['Mac Server', 'Windows', 'iPhone']
+  )
+  assert.ok(server?.open)
+  assert.ok(windows?.connect && !windows.open)
+  assert.ok(!phone?.open && !phone?.connect && phone?.stopAccess)
+  assert.doesNotMatch(page(), /server-host|air-host/)
+
+  windows.connect(['read'])
+  await settle()
+  assert.deepEqual(clientCalls.pop(), { kind: 'request', hostId: 'windows-host', scopes: ['read'] })
+  phone.remove()
+  await settle()
+  assert.deepEqual(hostCalls, [{ kind: 'revoke', clientId: 'phone' }])
+  assert.deepEqual(clientCalls.pop(), { kind: 'forget', endpointId: 'phone' })
+})
+
+test('keys that signed in separately join one device, and only while this computer is online', async () => {
+  const separate = structuredClone(signedIn)
+  separate.snapshot!.devices[0]!.deviceId = 'air-host'
+  assert.equal(needsJoining({ status: online }, { status: signedIn }), false)
+  assert.equal(needsJoining({ status: online }, { status: separate }), true)
+  assert.equal(needsJoining({ status: { ...online, mode: 'off' } }, { status: separate }), false)
+  assert.equal(needsJoining({ status: online, busy: 'disable' }, { status: separate }), false)
+  const { view } = await open(online, separate)
+  assert.deepEqual(
+    view().devices.map((item) => item.name),
+    ['Mac Server', 'Windows', 'iPhone']
+  )
+})
+
+test('a request is decided with its own digits and only within what it asked for', async () => {
   const request: RemotePairRequest = {
     requestId: 'id',
     clientId: 'client',
-    hostId: 'host',
+    hostId: 'air-host',
     label: 'Phone',
     digits: '02345678',
     scopes: ['read', 'operate', 'terminal'],
@@ -80,18 +176,9 @@ test('pairing shows session creation authority and approves only a requested sub
       if (action.kind === 'status') return { kind: 'status', status }
       calls.push(action)
       return { kind: 'ok' }
-    },
-    openAuthorization: async () => assert.fail('Unexpected authorization'),
-    openClient: async () => {}
+    }
   })
   await source.submit({ kind: 'status' })
-  const page = settings(source)
-  assert.match(page, /02345678/)
-  assert.match(page, /Start new sessions, send messages and stop turns/)
-  assert.match(page, /Run an interactive shell/)
-  assert.match(page, /outside the workspace/)
-  assert.doesNotMatch(page, /Upload and replace/)
-  assert.match(page, /<button[^>]*disabled=""[^>]*>Approve pairing/)
   const decision: Extract<RemoteHostAction, { kind: 'decide' }> = {
     kind: 'decide',
     requestId: 'id',
@@ -105,7 +192,8 @@ test('pairing shows session creation authority and approves only a requested sub
   await source.submit({ ...decision, clientId: 'other' })
   await source.submit({ ...decision, digits: '12345678' })
   assert.deepEqual(calls, [])
-  await source.submit(decision)
+  connectionRequests(source, source.read())[0]!.decide(true, ['read'])
+  await settle()
   assert.deepEqual(calls, [decision])
   status.pending = [{ ...request, expiresAtMs: Date.now() - 1 }]
   await source.submit({ kind: 'status' })
@@ -113,117 +201,69 @@ test('pairing shows session creation authority and approves only a requested sub
   assert.deepEqual(calls, [decision])
 })
 
-test('only confirmed online status permits pairing and a failed read never removes the cutoff', async () => {
-  let status: RemoteHostStatus | undefined = online
+test('a failed status read hides requests and never removes the way to turn access off', async () => {
+  let status: RemoteHostStatus | undefined = {
+    ...online,
+    pending: [
+      {
+        requestId: 'id',
+        clientId: 'client',
+        hostId: 'air-host',
+        label: 'Phone',
+        digits: '02345678',
+        scopes: ['read'],
+        expiresAtMs: Date.now() + 120000
+      }
+    ]
+  }
   const source = new RemoteAccess({
     host: async (action) => {
-      if (action.kind === 'invite')
-        return { kind: 'invitation', code: 'ABCDEF234567', hostId: 'host', expiresAtMs: Date.now() + 120000 }
       if (action.kind === 'disable') {
         status = { ...online, mode: 'off' }
         return { kind: 'ok' }
       }
       if (!status) throw new Error('unreachable')
       return { kind: 'status', status }
-    },
-    openAuthorization: async () => assert.fail('Unexpected authorization'),
-    openClient: async () => {}
+    }
   })
+  const client = new RemoteClient(
+    async () => ({ kind: 'status', status: signedIn }),
+    async () => {}
+  )
+  await client.refresh()
+  const computer = () => remoteView(source, source.read(), client, client.read()).computer
   await source.submit({ kind: 'status' })
-  await source.submit({ kind: 'invite' })
-  assert.equal(hostView(source, source.read()).invitation?.url, 'https://remote.example/#pair=ABCDEF234567&host=host')
-  assert.match(settings(source), /ABCDEF234567/)
+  assert.equal(connectionRequests(source, source.read()).length, 1)
   status = undefined
   await source.submit({ kind: 'status' })
-  assert.doesNotMatch(settings(source), /ABCDEF234567|Create code/)
-  assert.match(settings(source), /Turn off remote access/)
-  await source.submit({ kind: 'disable' })
-  assert.match(settings(source), /Turn on remote access/)
-  assert.doesNotMatch(settings(source), /Turn off remote access/)
+  assert.equal(connectionRequests(source, source.read()).length, 0)
+  assert.equal(computer().allowed, true)
+  assert.equal(computer().allowBusy, false)
+  computer().allow(false)
+  await settle()
+  assert.equal(computer().allowed, false)
 })
 
-test('turning off interrupts an invitation and ignores its late result', async () => {
+test('turning off interrupts a slow command and ignores its late result', async () => {
   let finish!: (result: RemoteHostResult) => void
-  const waiting = new Promise<RemoteHostResult>((resolve) => {
-    finish = resolve
-  })
   let status = online
   const source = new RemoteAccess({
     host: async (action) => {
-      if (action.kind === 'invite') return waiting
-      if (action.kind === 'disable') {
-        status = { ...online, mode: 'off' }
-        return { kind: 'ok' }
-      }
-      return { kind: 'status', status }
-    },
-    openAuthorization: async () => assert.fail('Unexpected authorization'),
-    openClient: async () => {}
+      if (action.kind === 'revoke')
+        return new Promise<RemoteHostResult>((_, reject) => {
+          finish = () => reject(new Error('late'))
+        })
+      if (action.kind === 'disable') status = { ...online, mode: 'off' }
+      return action.kind === 'status' ? { kind: 'status', status } : { kind: 'ok' }
+    }
   })
   await source.submit({ kind: 'status' })
-  const action = source.submit({ kind: 'invite' })
+  const slow = source.submit({ kind: 'revoke', clientId: 'phone' })
   await source.submit({ kind: 'disable' })
-  finish({ kind: 'invitation', hostId: 'host', code: 'EXPIRED', expiresAtMs: Date.now() + 10000 })
-  await action
+  finish({ kind: 'ok' })
+  await slow
   assert.equal(source.read().status?.mode, 'off')
-  assert.equal(source.read().invitation, undefined)
-})
-
-test('recovery is shown once and stopping activity, revoking and suspending target distinct identities', async () => {
-  const actions: RemoteHostAction[] = []
-  const status: RemoteHostStatus = {
-    ...online,
-    connected: ['client'],
-    devices: [{ endpointId: 'client', label: 'Tablet', online: true, role: 'client', suspended: false, lastSeenMs: 0 }],
-    grants: [{ clientId: 'client', label: 'Tablet', requestId: 'pair', scopes: ['read', 'terminal'] }],
-    activity: [
-      {
-        device: 'client',
-        sessionId: 'session',
-        label: 'Build',
-        id: 'shell',
-        kind: 'terminal',
-        attached: false,
-        offset: 0,
-        size: 0
-      }
-    ]
-  }
-  const source = new RemoteAccess({
-    host: async (action) => {
-      if (action.kind === 'status') return { kind: 'status', status }
-      if (action.kind === 'enable') return { kind: 'enabled', recoveryCode: 'one-time-secret' }
-      actions.push(action)
-      return { kind: 'ok' }
-    },
-    openAuthorization: async () => assert.fail('Unexpected authorization'),
-    openClient: async () => {}
-  })
-  await source.submit({
-    kind: 'enable',
-    register: true,
-    label: 'Workstation',
-    origin: online.origin!,
-    username: 'user',
-    password: 'do-not-retain'
-  })
-  assert.match(settings(source), /one-time-secret/)
-  assert.doesNotMatch(JSON.stringify(source.read()), /do-not-retain/)
-  source.dismissRecovery()
-  await source.submit({ kind: 'status' })
-  assert.doesNotMatch(settings(source), /one-time-secret/)
-  assert.match(settings(source), /End shell/)
-  const view = () => hostView(source, source.read())
-  view().activity[0]!.stop()
-  await new Promise<void>((resolve) => setImmediate(resolve))
-  view().paired[0]!.revoke()
-  await new Promise<void>((resolve) => setImmediate(resolve))
-  view().devices[0]!.suspend()
-  assert.deepEqual(actions, [
-    { kind: 'stopActivity', id: 'shell' },
-    { kind: 'revoke', clientId: 'client' },
-    { kind: 'suspend', endpointId: 'client' }
-  ])
+  assert.equal(source.read().error, undefined)
 })
 
 test('the window shares one status poll while enabled, with no polling when off or unmounted', async (t) => {
@@ -238,13 +278,11 @@ test('the window shares one status poll while enabled, with no polling when off 
       }
       status = action.kind === 'resume' ? online : off
       return { kind: 'ok' }
-    },
-    openAuthorization: async () => assert.fail('Unexpected authorization'),
-    openClient: async () => {}
+    }
   })
   const sidebar = source.subscribe(() => {})
   const page = source.subscribe(() => {})
-  await new Promise<void>((resolve) => setImmediate(resolve))
+  await settle()
   t.mock.timers.tick(30000)
   assert.equal(reads, 1)
   await source.submit({ kind: 'resume' })
@@ -263,202 +301,78 @@ test('the window shares one status poll while enabled, with no polling when off 
   assert.equal(reads, 5)
 })
 
-test('Google enrollment is opt-in, origin-bound and single-use even when enrollment fails', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
-  const origin = online.origin!
-  const target = 'https://accounts.google.com/o/oauth2/v2/auth?state=browser-token'
-  const opened: string[] = []
-  let url = target
-  let supported = false
-  let probes = 0
-  let attempts = 0
+test('a request set aside stays reviewable, and each one is set aside on its own', async () => {
+  const request = (id: string): RemotePairRequest => ({
+    requestId: id,
+    clientId: 'client-' + id,
+    hostId: 'air-host',
+    label: 'Phone ' + id,
+    digits: '02345678',
+    scopes: ['read'],
+    expiresAtMs: Date.now() + 120000
+  })
   const source = new RemoteAccess({
-    openClient: async () => {},
-    openAuthorization: async (url) => {
-      opened.push(url)
-    },
-    host: async (action) => {
-      if (action.kind === 'googleStatus') {
-        probes++
-        return { kind: 'googleStatus', enabled: supported }
-      }
-      if (action.kind === 'googleBegin')
-        return {
-          kind: 'googleAuthorization',
-          url,
-          pollSecret: 'poll-secret',
-          expiresAtMs: Date.now() + 60000
-        }
-      if (action.kind === 'googleEnable') {
-        attempts++
-        throw new Error(JSON.stringify(action))
-      }
-      return { kind: 'status', status: off }
-    }
+    host: async () => ({ kind: 'status', status: { ...online, pending: [request('a'), request('b')] } })
   })
   await source.submit({ kind: 'status' })
-  await source.checkGoogle('https://user:password@remote.example')
-  assert.equal(probes, 0)
-  await source.checkGoogle(origin)
-  assert.doesNotMatch(settings(source), /Continue with Google/)
-  supported = true
-  await source.checkGoogle(origin)
-  assert.match(settings(source), /Continue with Google/)
-  for (url of [
-    'https://accounts.google.com.evil.example/o/oauth2/v2/auth',
-    'http://accounts.google.com/o/oauth2/v2/auth',
-    'https://accounts.google.com/other',
-    'https://name@accounts.google.com/o/oauth2/v2/auth'
-  ])
-    await source.beginGoogle()
-  assert.deepEqual(opened, [])
-  url = target
-  await source.beginGoogle()
-  assert.deepEqual(opened, [target])
-  assert.match(settings(source), /8-digit code/)
-  assert.doesNotMatch(JSON.stringify(source.read()), /browser-token|poll-secret/)
-  const finish = (address = origin) => source.finishGoogle(address, 'Home', '01234567')
-  source.cancelGoogle()
-  await finish()
-  await source.checkGoogle(origin)
-  await source.beginGoogle()
-  await finish('https://other.example')
-  await source.checkGoogle(origin)
-  await source.beginGoogle()
-  t.mock.timers.tick(61000)
-  await finish()
-  assert.equal(attempts, 0)
-  assert.match(settings(source), /code expired/)
-  await source.beginGoogle()
-  await finish()
-  await finish()
-  assert.equal(attempts, 1)
-  assert.match(settings(source), /Google sign-in failed/)
-  assert.doesNotMatch(JSON.stringify(source.read()), /browser-token|poll-secret|01234567/)
+  const waiting = () => connectionRequests(source, source.read()).filter((item) => !item.postponed)
+  waiting()[0]!.postpone()
+  waiting()[0]!.postpone()
+  assert.deepEqual(waiting(), [])
+  connectionRequests(source, source.read())[1]!.review()
+  assert.deepEqual(
+    waiting().map((item) => item.id),
+    ['b']
+  )
 })
 
-test('partial registration keeps recovery visible across status refreshes until explicitly saved', async () => {
-  const source = new RemoteAccess({
-    openClient: async () => {},
-    openAuthorization: async () => {},
-    host: async (action) =>
-      action.kind === 'enable'
-        ? { kind: 'registrationIncomplete', recoveryCode: 'private-code', message: 'error containing private-code' }
-        : { kind: 'status', status: off }
-  })
-  await source.submit({
-    kind: 'enable',
-    register: true,
-    origin: online.origin!,
-    label: 'Home',
-    username: 'user',
-    password: 'do-not-retain'
-  })
-  assert.match(settings(source), /account was created/)
-  assert.doesNotMatch(source.read().error ?? '', /private-code|do-not-retain/)
-  await source.submit({ kind: 'status' })
-  assert.match(settings(source), /private-code/)
-  assert.doesNotMatch(settings(source), /Sign in and turn on/)
-  source.dismissRecovery()
-  assert.doesNotMatch(settings(source), /private-code/)
-  assert.match(settings(source), /Sign in and turn on/)
+test('an unreachable directory keeps the known devices and never claims there are none', async () => {
+  let status = signedIn
+  const incoming = new RemoteAccess({ host: async () => ({ kind: 'status', status: online }) })
+  const client = new RemoteClient(
+    async () => ({ kind: 'status', status }),
+    async () => {}
+  )
+  await incoming.submit({ kind: 'status' })
+  await client.refresh()
+  status = { ...signedIn, snapshot: null, available: false, message: 'Cannot reach the ByteBite gateway.' }
+  await client.refresh()
+  const view = remoteView(incoming, incoming.read(), client, client.read())
+  assert.match(view.error ?? '', /Cannot reach/)
+  assert.equal(view.devices.length, 3)
+  assert.ok(view.devices.every((item) => !item.online && !item.open && !item.connect))
+  const page = renderToStaticMarkup(<RemoteSettings view={{ ...view, devices: [] }} />)
+  assert.doesNotMatch(page, /No other devices yet/)
 })
 
-const registration = {
-  kind: 'enable',
-  register: true,
-  origin: 'https://Remote.example/',
-  label: 'Home',
-  username: 'User',
-  password: 'not-in-state'
-} as const
+test('access that is on but unreachable still reads as on and can be turned off', async () => {
+  const { view, hostCalls } = await open({ ...online, mode: 'unavailable', message: 'Cannot reach it.' }, signedIn)
+  assert.equal(view().computer.allowed, true)
+  view().computer.allow(false)
+  await settle()
+  assert.deepEqual(hostCalls, [{ kind: 'disable' }])
+})
 
-function interruptedRegistration() {
-  let complete!: (result: RemoteHostResult) => void
-  let cutoff!: () => void
-  let status = off
-  const calls: string[] = []
-  const source = new RemoteAccess({
-    openClient: async () => {},
-    openAuthorization: async () => {},
-    host: async (action) => {
-      calls.push(action.kind)
-      if (action.kind === 'enable')
-        return new Promise<RemoteHostResult>((resolve) => {
-          complete = resolve
-        })
-      if (action.kind === 'disable')
-        return new Promise<RemoteHostResult>((resolve) => {
-          cutoff = () => resolve({ kind: 'ok' })
-        })
-      return { kind: 'status', status }
-    }
-  })
-  const enrolling = source.submit(registration)
-  assert.match(settings(source), /Turn off remote access/)
-  const disabling = source.submit({ kind: 'disable' })
-  assert.deepEqual(calls, ['enable', 'disable'])
-  return {
-    source,
-    calls,
-    async finish(result: RemoteHostResult) {
-      complete(result)
-      await enrolling
-    },
-    async turnOff(next: RemoteHostStatus) {
-      status = next
-      cutoff()
-      await disabling
-    }
+test('an approval that fails says so', async () => {
+  const request: RemotePairRequest = {
+    requestId: 'id',
+    clientId: 'client',
+    hostId: 'air-host',
+    label: 'Phone',
+    digits: '02345678',
+    scopes: ['read'],
+    expiresAtMs: Date.now() + 120000
   }
-}
-
-test('successful registration can deliver recovery while cutoff is pending without restoring incoming access', async () => {
-  const { source, finish, turnOff, calls } = interruptedRegistration()
-  await finish({ kind: 'enabled', recoveryCode: 'late-code' })
-  assert.equal(source.read().busy, 'disable')
-  assert.match(settings(source), /late-code/)
-  await turnOff({ ...online, mode: 'off' })
-  await source.submit({ kind: 'signOut' })
-  assert.deepEqual(calls, ['enable', 'disable', 'status'])
-  assert.match(settings(source), /late-code/)
-  assert.doesNotMatch(settings(source), /Create code|Turn off remote access/)
-  assert.match(settings(source), /Turn on remote access/)
-  source.dismissRecovery()
-  await source.submit({ kind: 'signOut' })
-  assert.ok(calls.includes('signOut'))
-  assert.doesNotMatch(settings(source), /late-code/)
-})
-
-test('a late partial registration after cutoff and navigation keeps the code for the creating account until saved', async () => {
-  const { source, finish, turnOff, calls } = interruptedRegistration()
-  await turnOff(off)
-  const leave = source.subscribe(() => {})
-  leave()
-  await source.submit({ ...registration, username: 'other' })
-  assert.equal(calls.filter((kind) => kind === 'enable').length, 1)
-  assert.doesNotMatch(settings(source), /Sign in and turn on|Turn off remote access/)
-  await finish({ kind: 'registrationIncomplete', recoveryCode: 'late-code', message: 'not-in-state' })
+  const source = new RemoteAccess({
+    host: async (action) => {
+      if (action.kind === 'decide') throw new Error('That request expired.')
+      return { kind: 'status', status: { ...online, pending: [request] } }
+    }
+  })
   await source.submit({ kind: 'status' })
-  assert.match(settings(source), /late-code/)
-  assert.match(settings(source), /user · https:\/\/remote.example/)
-  assert.doesNotMatch(JSON.stringify(source.read()), /not-in-state/)
-  assert.doesNotMatch(settings(source), /Sign in and turn on|Turn off remote access/)
-  source.dismissRecovery()
-  assert.match(settings(source), /Sign in and turn on/)
-  assert.doesNotMatch(settings(source), /late-code/)
-})
-
-test('a registration result cannot supply recovery for another user or gateway', async () => {
-  for (const other of [
-    { ...online, username: 'other' },
-    { ...online, origin: 'https://other.example' }
-  ]) {
-    const { source, finish, turnOff } = interruptedRegistration()
-    await turnOff(other)
-    await finish({ kind: 'enabled', recoveryCode: 'wrong-account-code' })
-    assert.equal(source.read().recovery, undefined)
-    assert.equal(source.read().registration, undefined)
-    assert.doesNotMatch(settings(source), /wrong-account-code/)
-  }
+  connectionRequests(source, source.read())[0]!.decide(true, ['read'])
+  await settle()
+  assert.equal(source.read().unapproved, 'That request expired.')
+  source.acknowledge()
+  assert.equal(source.read().unapproved, undefined)
 })

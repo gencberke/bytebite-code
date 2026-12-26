@@ -123,7 +123,7 @@ impl Directory {
         db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA temp_store=MEMORY; PRAGMA secure_delete=ON; PRAGMA trusted_schema=OFF;")?;
         let tx = db.transaction()?;
         let version = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))?;
-        anyhow::ensure!(version <= 3, "unsupported directory schema version");
+        anyhow::ensure!(version <= 4, "unsupported directory schema version");
         if version == 0 {
             tx.execute_batch(include_str!("schema.sql"))?;
         }
@@ -137,6 +137,14 @@ impl Directory {
                 subject TEXT NOT NULL UNIQUE
             ) STRICT;
             PRAGMA user_version=3;",
+            )?;
+        }
+        if version < 4 {
+            // `device` groups the keys of one device. A key without it stands alone.
+            tx.execute_batch(
+                "ALTER TABLE devices ADD COLUMN device TEXT;
+            ALTER TABLE devices ADD COLUMN kind TEXT;
+            PRAGMA user_version=4;",
             )?;
         }
         tx.commit()?;
@@ -176,7 +184,9 @@ impl Directory {
             Call::Challenge { .. } | Call::Prove { .. } => {
                 self.limit(format!("proof:{ip}"), 240, time)?
             }
-            Call::Invite | Call::Redeem { .. } => self.limit(format!("pair:{ip}"), 24, time)?,
+            Call::Invite | Call::Redeem { .. } | Call::Request { .. } => {
+                self.limit(format!("pair:{ip}"), 24, time)?
+            }
             _ => {}
         }
         let mut db = self.lock()?;
@@ -215,6 +225,7 @@ impl Directory {
                 challenge,
                 signature,
                 label,
+                device_kind,
             } => devices::prove(
                 &tx,
                 proof.ok_or(Error::Unauthorized)?,
@@ -222,6 +233,7 @@ impl Directory {
                 &challenge,
                 &signature,
                 &label,
+                device_kind,
                 time,
             ),
             other => {
@@ -241,19 +253,41 @@ impl Directory {
                     }),
                     Call::Invite
                     | Call::Redeem { .. }
+                    | Call::Request { .. }
                     | Call::Decide { .. }
                     | Call::Revoke { .. } => {
-                        if matches!(other, Call::Redeem { .. } | Call::Invite) {
+                        if matches!(
+                            other,
+                            Call::Redeem { .. } | Call::Request { .. } | Call::Invite
+                        ) {
                             self.limit(format!("pair-account:{account}"), 24, time)?
+                        }
+                        // A denied device cannot keep reopening the dialog there.
+                        if let Call::Request { host_id, .. } = &other {
+                            self.limit(format!("ask:{endpoint}:{host_id}"), 4, time)?
                         }
                         actor.pair(&tx, other, time)
                     }
+                    Call::Companion => {
+                        self.limit(format!("companion:{account}"), 12, time)?;
+                        if !devices::may_have_companion(&tx, &account, &endpoint)? {
+                            return Err(Error::Forbidden);
+                        }
+                        Ok(Reply::Account {
+                            token: issue_companion(&tx, &account, &endpoint, time)?,
+                            account_id: account,
+                            recovery_code: None,
+                        })
+                    }
+                    Call::Rename { endpoint_id, label } => {
+                        devices::rename(&tx, &account, &endpoint_id, &label)
+                    }
                     Call::Logout => devices::invalidate(&tx, &account, &endpoint, false, false),
                     Call::Suspend { endpoint_id } => {
-                        devices::invalidate(&tx, &account, &endpoint_id, true, false)
+                        devices::remove(&tx, &actor, &endpoint_id, false)
                     }
                     Call::Forget { endpoint_id } => {
-                        devices::invalidate(&tx, &account, &endpoint_id, true, true)
+                        devices::remove(&tx, &actor, &endpoint_id, true)
                     }
                     Call::Preferences {
                         version,
@@ -304,6 +338,21 @@ fn session(db: &Connection, token: Option<&str>, time: u64) -> Result<(String, O
 }
 
 fn issue(db: &Connection, account: &str, endpoint: Option<&str>, time: u64) -> Result<String> {
+    insert_token(db, account, endpoint, None, time)
+}
+
+/// Signs in the other key of `endpoint`'s device, once, and only as such.
+fn issue_companion(db: &Connection, account: &str, endpoint: &str, time: u64) -> Result<String> {
+    insert_token(db, account, None, Some(endpoint), time)
+}
+
+fn insert_token(
+    db: &Connection,
+    account: &str,
+    endpoint: Option<&str>,
+    companion: Option<&str>,
+    time: u64,
+) -> Result<String> {
     db.execute("DELETE FROM tokens WHERE expires<=?", [time])
         .map_err(unavailable)?;
     if db
@@ -315,8 +364,8 @@ fn issue(db: &Connection, account: &str, endpoint: Option<&str>, time: u64) -> R
     }
     let token = random();
     db.execute(
-        "INSERT INTO tokens VALUES(?,?,?,?)",
-        params![digest(&token), account, endpoint, time + 120000],
+        "INSERT INTO tokens VALUES(?,?,?,?,?)",
+        params![digest(&token), account, endpoint, time + 120000, companion],
     )
     .map_err(unavailable)?;
     Ok(token)

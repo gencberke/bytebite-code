@@ -22,10 +22,20 @@ pub(super) fn local_only<R: Runtime>(
 
 #[tauri::command]
 pub(super) async fn remote_host(
+    app: AppHandle,
     host: State<'_, RemoteHost>,
     action: RemoteHostAction,
 ) -> Result<RemoteHostResult, String> {
+    if matches!(action, RemoteHostAction::Allow) {
+        return host.allow(&client(&app)?).await;
+    }
     host.action(action).await
+}
+
+fn client(app: &AppHandle) -> Result<RemoteClient, String> {
+    app.try_state::<RemoteClient>()
+        .map(|client| client.inner().clone())
+        .ok_or_else(|| "Local data is unavailable. Reopen ByteBite Code to reconnect.".into())
 }
 
 pub(super) fn active(app: &AppHandle) -> bool {
@@ -36,10 +46,12 @@ pub(super) fn active(app: &AppHandle) -> bool {
 #[tauri::command]
 pub(super) async fn remote_client(
     app: AppHandle,
+    host: State<'_, RemoteHost>,
     action: RemoteClientAction,
 ) -> Result<RemoteClientResult, String> {
-    let client = app
-        .try_state::<RemoteClient>()
-        .ok_or("Local data is unavailable. Reopen ByteBite Code to reconnect.")?;
+    let client = client(&app)?;
+    if matches!(action, RemoteClientAction::Join) {
+        return client.join(&host).await;
+    }
     client.action(action).await
 }

@@ -13,7 +13,7 @@ const messages: Record<Failure, string> = {
   unauthorized: 'Could not verify your credentials. Check the details and try again.',
   forbidden: 'This device does not have access. Check your account and device status.',
   conflict: 'These details have changed or are already in use. Check and try again.',
-  expired: 'This code or request has expired. Start again to get a new one.',
+  expired: 'This request has expired. Start again.',
   rateLimited: 'Too many attempts. Wait a minute before trying again.',
   unavailable: 'Cannot reach the ByteBite server. Check your connection and try again.'
 }
@@ -27,7 +27,7 @@ export async function requestDirectory(call: Call, token?: string): Promise<Repl
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 12500)
   try {
-    const response = await fetch('/api/v1', {
+    const response = await fetch('/api/v2', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
       body: JSON.stringify(call),
@@ -54,7 +54,7 @@ export async function requestDirectory(call: Call, token?: string): Promise<Repl
 
 type Session = Extract<Reply, { kind: 'session' }>
 export async function prove(device: Device, enrollment?: string): Promise<Session> {
-  const { accountId, identity, id, label } = device
+  const { accountId, identity, id, label, kind } = device
   if (!/^[0-9a-f]{64}$/.test(accountId)) throw new DirectoryError('invalid')
   const result = await requestDirectory(
     { kind: 'challenge', accountId, endpointId: id, role: 'client', purpose: enrollment ? 'enroll' : 'renew' },
@@ -62,7 +62,10 @@ export async function prove(device: Device, enrollment?: string): Promise<Sessio
   )
   if (result.kind !== 'challenge') throw new DirectoryError('invalid')
   const signature = identity.sign(location.origin, accountId, !!enrollment, result.challenge)
-  const session = await requestDirectory({ kind: 'prove', challenge: result.challenge, signature, label }, enrollment)
+  const session = await requestDirectory(
+    { kind: 'prove', challenge: result.challenge, signature, label, deviceKind: kind },
+    enrollment
+  )
   if (session.kind !== 'session' || session.snapshot.accountId !== accountId) throw new DirectoryError('invalid')
   return session
 }
@@ -161,7 +164,7 @@ export class Directory {
           this.publish({
             status: 'denied',
             snapshot: null,
-            message: 'This device was signed out or suspended. Sign in again to pair a new device.'
+            message: 'This device was signed out. Sign in again to use it.'
           })
         } else if (error instanceof DirectoryError && error.code === 'unavailable' && this.valid()) {
           // A missed poll does not invalidate a live grant. Only fresh()
@@ -200,7 +203,7 @@ export class Directory {
     if (!this.valid() || !this.token) throw new DirectoryError('unauthorized')
     const result = await requestDirectory(call, this.token)
     if (this.stopped) throw new DirectoryError('unauthorized')
-    if (['preferences', 'decide', 'forget', 'suspend', 'redeem'].includes(call.kind)) this.retry()
+    if (['preferences', 'decide', 'forget', 'rename', 'request'].includes(call.kind)) this.retry()
     return result
   }
   private wake = () => {

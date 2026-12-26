@@ -126,7 +126,10 @@ async fn guard(State(app): State<App>, mut request: Request, next: Next) -> Resp
             relay::valid_account(account) && matches!(action, "relay" | "ping" | "generate_204")
         })
     } else {
-        matches!(path, "/api/v1" | google::CALLBACK | "/generate_204") || asset(path)
+        matches!(
+            path,
+            "/api/v1" | "/api/v2" | google::CALLBACK | "/generate_204"
+        ) || asset(path)
     };
     if !allowed {
         return StatusCode::NOT_FOUND.into_response();
@@ -317,6 +320,22 @@ async fn google_callback(State(app): State<App>, request: Request) -> Response {
     }
 }
 
+// Desktops from before devices were grouped reject fields they do not know.
+async fn api_v1(
+    app: State<App>,
+    headers: HeaderMap,
+    payload: std::result::Result<Json<Call>, JsonRejection>,
+) -> Json<Reply> {
+    let Json(mut reply) = api(app, headers, payload).await;
+    if let Reply::Session { snapshot, .. } | Reply::Snapshot { snapshot } = &mut reply {
+        for device in &mut snapshot.devices {
+            device.device_id = None;
+            device.kind = None;
+        }
+    }
+    Json(reply)
+}
+
 async fn api(
     State(app): State<App>,
     headers: HeaderMap,
@@ -389,7 +408,8 @@ fn router(
         unix,
     };
     Ok(Router::new()
-        .route("/api/v1", post(api))
+        .route("/api/v1", post(api_v1))
+        .route("/api/v2", post(api))
         .route(google::CALLBACK, get(google_callback))
         .route("/r/{account}/relay", get(upgrade))
         .route("/r/{account}/ping", get(ping))

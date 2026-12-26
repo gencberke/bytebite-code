@@ -4,7 +4,8 @@ use super::{
     access::{Lease, now_ms},
     client_peer::{CHANGED, Peer, Route},
     client_profile::{self, Account, Profile, valid_scopes},
-    directory::{DENIED, Directory},
+    computer,
+    directory::{Companion, DENIED, Directory},
     profile::Store,
 };
 use bytebite_code_contracts::{
@@ -25,6 +26,7 @@ use zeroize::Zeroizing;
 
 const BUSY: &str = "This connection is busy. Try again.";
 const SIGN_IN: &str = "Sign in to connect to another computer.";
+const ABSENT: &str = "This computer is offline or no longer accepts connections.";
 const INVALID: &str = "The gateway did not return a valid response.";
 
 #[derive(Clone)]
@@ -101,7 +103,6 @@ impl RemoteClient {
                 if let Some(p) = &state.profile {
                     status.origin = Some(p.origin.clone());
                     status.username = Some(p.username.clone());
-                    status.label = Some(p.label.clone());
                     status.client_id = Some(p.client_id.clone());
                     match self.refresh(&mut state).await {
                         Ok((account, next)) => {
@@ -121,7 +122,12 @@ impl RemoteClient {
                         Err(message) => status.message = Some(message),
                     }
                 } else {
-                    status.message = state.issue.clone()
+                    status.message = state.issue.clone();
+                    status.suggested_label = computer::name().await;
+                }
+                // The refresh above may have picked up a new name.
+                if let Some(p) = &state.profile {
+                    status.label = Some(p.label.clone());
                 }
                 let route = self.route()?;
                 status.connected = route.current().is_some();
@@ -158,38 +164,41 @@ impl RemoteClient {
                 self.route()?.publish(next, lease, peer)?;
                 Ok(Outcome::Response { response })
             }
-            Action::Redeem { code, scopes } => {
-                if code.len() > 64 || !valid_scopes(&scopes) {
-                    return Err("Check your pairing code and permissions.".into());
-                }
-                let code = code.replace([' ', '-'], "").to_ascii_uppercase();
-                if code.len() != 12
-                    || !code
-                        .bytes()
-                        .all(|b| b"0123456789ABCDEFGHJKMNPQRSTVWXYZ".contains(&b))
-                {
-                    return Err("Enter the 12-character pairing code.".into());
+            Action::Request { host_id, scopes } => {
+                if !valid_scopes(&scopes) {
+                    return Err("Check the permissions you asked for.".into());
                 }
                 let (account, _) = self.refresh(&mut state).await?;
                 let Reply::Pending { request } = account
                     .directory
                     .call(
                         Some(&account.member.token),
-                        Call::Redeem {
-                            code,
+                        Call::Request {
+                            host_id: host_id.clone(),
                             scopes: scopes.clone(),
                         },
                     )
-                    .await?
+                    .await
+                    .map_err(|e| if e == DENIED { ABSENT.into() } else { e })?
                 else {
                     return Err(INVALID.into());
                 };
+                if request.host_id != host_id {
+                    return Err(INVALID.into());
+                }
                 state.profile.as_mut().ok_or(SIGN_IN)?.remember(
                     &self.0.store,
                     &request,
                     &scopes,
                 )?;
                 Ok(Outcome::Pending { request })
+            }
+            Action::Rename { endpoint_id, label } => {
+                self.manage(&mut state, Call::Rename { endpoint_id, label })
+                    .await
+            }
+            Action::Forget { endpoint_id } => {
+                self.manage(&mut state, Call::Forget { endpoint_id }).await
             }
             Action::Enable {
                 origin,
@@ -261,6 +270,7 @@ impl RemoteClient {
                 };
                 self.enable(&mut state, directory, label, call).await
             }
+            Action::Join => Err(SIGN_IN.into()),
             Action::Leave | Action::Exchange { .. } => unreachable!(),
         }
     }
@@ -319,29 +329,50 @@ impl RemoteClient {
         {
             return Err("Choose a name for this computer.".into());
         }
+        let reply = directory.call(None, call).await.map_err(|e| {
+            if e == DENIED {
+                "Check your sign-in details.".to_owned()
+            } else {
+                e
+            }
+        })?;
+        let Reply::Account {
+            account_id,
+            token,
+            recovery_code,
+        } = reply
+        else {
+            return Err("Complete sign-in and try again.".to_owned());
+        };
+        state.google = None;
+        let companion = Companion {
+            directory,
+            account_id,
+            label,
+            token: Zeroizing::new(token),
+        };
+        match (self.enroll(state, companion).await, recovery_code) {
+            (Ok(()), recovery_code) => Ok(Outcome::Enabled { recovery_code }),
+            // The account exists now. Its one-time code must still be shown.
+            (Err(message), Some(recovery_code)) => Ok(Outcome::RegistrationIncomplete {
+                message,
+                recovery_code,
+            }),
+            (Err(message), None) => Err(message),
+        }
+    }
+
+    async fn enroll(&self, state: &mut State, sign_in: Companion) -> Result<(), String> {
+        let Companion {
+            directory,
+            account_id,
+            label,
+            token,
+        } = sign_in;
         let key = client_profile::create_key().await?;
         let id = key.public().to_string();
-        let mut recovery = None;
         let mut acquired = None;
         let result = async {
-            let reply = directory.call(None, call).await.map_err(|e| {
-                if e == DENIED {
-                    "Check your sign-in details.".to_owned()
-                } else {
-                    e
-                }
-            })?;
-            let Reply::Account {
-                account_id,
-                token,
-                recovery_code,
-            } = reply
-            else {
-                return Err("Complete sign-in and try again.".to_owned());
-            };
-            state.google = None;
-            recovery = recovery_code;
-            let token = Zeroizing::new(token);
             let mut profile = Profile::new(&directory, &key, account_id, label, String::new())?;
             let mut member = profile.prove(&directory, &key, Some(&token)).await?;
             acquired = Some(member.token.clone());
@@ -354,26 +385,52 @@ impl RemoteClient {
                 key,
                 member,
             });
-            Ok(Outcome::Enabled {
-                recovery_code: recovery.take(),
-            })
+            Ok(())
         }
         .await;
-        if let Err(message) = result {
+        if result.is_err() {
             if let Some(token) = acquired {
                 client_profile::forget(&directory, &token, &id).await;
             }
             let _ = client_profile::erase_key(id).await;
-            if let Some(recovery_code) = recovery {
-                return Ok(Outcome::RegistrationIncomplete {
-                    message,
-                    recovery_code,
-                });
-            }
-            return Err(message);
         }
         result
     }
+
+    /// Open other computers with the sign-in this one already accepts
+    /// connections with. It grants no access to any of them.
+    pub async fn join(&self, host: &super::RemoteHost) -> Result<Outcome, String> {
+        let mut state = timeout(Duration::from_secs(45), self.0.control.lock())
+            .await
+            .map_err(|_| BUSY)?;
+        if state.profile.is_some() || state.issue.is_some() {
+            return Err("Sign out before changing accounts.".into());
+        }
+        self.enroll(&mut state, host.companion().await?).await?;
+        Ok(Outcome::Ok)
+    }
+
+    pub(super) async fn companion(&self) -> Result<Companion, String> {
+        let mut state = timeout(Duration::from_secs(45), self.0.control.lock())
+            .await
+            .map_err(|_| BUSY)?;
+        let label = state.profile.as_ref().ok_or(SIGN_IN)?.label.clone();
+        let (account, _) = self.refresh(&mut state).await?;
+        account
+            .directory
+            .companion(&account.member.token, &label)
+            .await
+    }
+
+    async fn manage(&self, state: &mut State, call: Call) -> Result<Outcome, String> {
+        let (account, _) = self.refresh(state).await?;
+        let token = account.member.token.clone();
+        let Reply::Ok = account.directory.clone().call(Some(&token), call).await? else {
+            return Err(INVALID.into());
+        };
+        Ok(Outcome::Ok)
+    }
+
     async fn sign_out(&self, state: &mut State) -> Result<Outcome, String> {
         state.google = None;
         let account = state.account.take();

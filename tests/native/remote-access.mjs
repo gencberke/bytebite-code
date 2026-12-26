@@ -8,9 +8,10 @@ import { privateDirectory, privateFile } from '../remote/private-exchange.mjs'
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { enrollClient, operateClient, signOutClient } from './remote-client.mjs'
+import { enrollClient, nameComputer, operateClient, signOutClient } from './remote-client.mjs'
 import { CodexApp, exists, until } from './codex-app.mjs'
 import { inspect } from './durable-history.mjs'
+import { openMenu } from './provider-profiles.mjs'
 import { commitWorkspaceBaseline } from './workspace-changes.mjs'
 
 const permissions = {
@@ -19,11 +20,13 @@ const permissions = {
   respond: 'Answer questions and decide approvals',
   fileRead: 'Browse and download workspace files',
   fileWrite: 'Upload and replace workspace files',
-  terminal: 'Run an interactive shell',
+  terminal: 'Use a terminal',
   import: 'Review and import provider sessions in existing projects'
 }
 const seed = 'Read fixture.txt and summarize this project.'
 const group = (name) => `section[aria-label="${name}"]`
+const allow = 'button[role="switch"][aria-label="Allow connections to this computer"]'
+const requestDialog = '[data-slot="dialog-content"][data-state="open"]'
 const credentials = '[data-slot="settings-content"] form:has(input[name="password"])'
 
 async function publish(path, contents) {
@@ -115,21 +118,16 @@ async function settings(browser) {
   await browser.$('h1=Remote access').waitForExist()
 }
 async function online(browser) {
-  await until(
-    async () =>
-      (await browser.$(group('This computer')).getText()).includes('Online') &&
-      (await browser.$(group('Pair a device')).$('button').isEnabled()),
-    'host online',
-    45000
-  )
+  await until(async () => (await browser.$(group('This computer')).getText()).includes('Online'), 'host online', 45000)
 }
 
 async function enroll(browser, config) {
   await settings(browser)
   await browser.$(credentials).waitForExist()
-  assert.ok((await browser.$(group('This computer')).getText()).includes('Off'))
-  if (!config.secondary) await browser.$(credentials).$('button=Create account').click()
-  for (const field of ['origin', 'label', 'username', 'password'])
+  if (!config.secondary) await browser.$(credentials).$('button=Create an account').click()
+  const change = browser.$(credentials).$('button=Change server')
+  if (await change.isExisting()) await change.click()
+  for (const field of ['origin', 'username', 'password'])
     await browser.$(credentials).$(`input[name="${field}"]`).setValue(config[field])
   await browser.$(credentials).$('button[type="submit"]').click()
   let recoveryCode = null
@@ -141,47 +139,50 @@ async function enroll(browser, config) {
     await recovery.$('button=I saved it').click()
     await recovery.waitForExist({ reverse: true })
   }
+  await nameComputer(browser, browser.$(group('Set up remote access')), config.label, true)
   await online(browser)
-  const hostId = await browser.$(group('This computer')).$('span.select-text').getText()
-  assert.ok(/^[a-f0-9]{64}$/.test(hostId))
-  return { hostId, recoveryCode }
+  return { recoveryCode }
 }
 
-async function named(browser, title, label) {
-  assert.ok(typeof label === 'string' && label.length)
-  const selector = group(title) + (title === 'Pairing request' ? '' : ' > div > div:has(bdi)')
-  const matches = []
-  for (const item of await browser.$$(selector)) {
-    if ((await item.$('bdi').getText()) === label) matches.push(item)
-  }
-  assert.ok(matches.length <= 1, 'Ambiguous client label')
-  return matches[0]
+async function device(browser, label) {
+  assert.ok(typeof label === 'string' && /^[\w -]+$/.test(label))
+  const rows = await browser.$$(`${group('Your devices')} [role="group"][aria-label="${label}"]`)
+  assert.ok((await rows.length) <= 1, 'One device must be one row')
+  return rows[0]
+}
+
+async function chooseForDevice(browser, label, item) {
+  const row = await until(() => device(browser, label), 'listed device')
+  await openMenu(browser, `${group('Your devices')} button[aria-label="More for ${label}"]`)
+  const entry = browser.$(`//*[@role="menuitem"][normalize-space()="${item}"]`)
+  await entry.waitForDisplayed()
+  await entry.click()
+  // The closing menu still covers the row for a moment.
+  await entry.waitForExist({ reverse: true })
+  return row
 }
 
 async function pending(browser, label) {
-  const row = await until(() => named(browser, 'Pairing request', label), 'pending device', 30000)
-  const digits = await row.$('code').getText()
+  const row = browser.$(requestDialog)
+  await row.waitForExist({ timeout: 30000 })
+  assert.equal(await row.$('[data-slot="dialog-title"] bdi').getText(), label)
+  const digits = (await row.$('[data-slot="comparison-digits"]').getText()).replace(/\s/g, '')
   assert.ok(/^\d{8}$/.test(digits))
-  const clientId = await row.$('span.select-text').getText()
   const controls = new Map()
   for (const field of await row.$$('label')) {
     const text = await field.getText()
     const scope = Object.keys(permissions).find((key) => text.startsWith(permissions[key]))
-    if (!scope) assert.ok(text.includes('same eight digits'))
-    controls.set(scope ?? 'matches', field.$('[role="checkbox"]'))
+    assert.ok(scope)
+    controls.set(scope, field.$('[role="checkbox"]'))
   }
-  const scopes = [...controls.keys()].filter((key) => key !== 'matches')
+  const scopes = [...controls.keys()]
   assert.ok(scopes.includes('read') && !(await controls.get('read').isEnabled()))
-  assert.ok(!(await row.$('button=Approve pairing').isEnabled()))
-  return { row, controls, digits, scopes, clientId }
+  return { row, controls, digits, scopes }
 }
 
-async function pairing(browser, request) {
-  const { row, controls, digits, scopes, clientId } = await pending(browser, request.label)
-  if (request.action === 'pending') {
-    await row.scrollIntoView({ block: 'center' })
-    return { digits, scopes, clientId }
-  }
+async function decide(browser, request) {
+  const { row, controls, digits, scopes } = await pending(browser, request.label)
+  if (request.action === 'pending') return { digits, scopes }
   assert.ok(digits === request.digits, 'Confirmation digits differ')
   const approve = request.action === 'approve'
   const chosen = approve ? (request.scopes ?? scopes) : []
@@ -192,18 +193,15 @@ async function pairing(browser, request) {
       if (!chosen.includes(scope)) await box.click()
       assert.ok((await box.getAttribute('aria-checked')) === String(chosen.includes(scope)))
     }
-    await controls.get('matches').click()
   }
-  await row.$(approve ? 'button=Approve pairing' : 'button=Deny').click()
-  await until(async () => !(await named(browser, 'Pairing request', request.label)), 'decision settled')
-  if (approve) {
-    const device = await until(() => named(browser, 'Paired devices', request.label), 'approved device')
-    const text = await device.getText()
-    assert.ok(text.includes(clientId))
-    for (const [scope, description] of Object.entries(permissions))
-      assert.ok(text.includes(description) === chosen.includes(scope))
-  }
-  return { clientId, scopes: chosen }
+  await row.$(approve ? 'button=Numbers match, allow' : 'button=Deny').click()
+  await row.waitForExist({ reverse: true, timeout: 30000 })
+  if (approve)
+    await until(
+      async () => (await (await device(browser, request.label))?.getText())?.includes('Can use this computer'),
+      'approved device'
+    )
+  return { scopes: chosen }
 }
 
 async function expectPrompt(app, session, text) {
@@ -247,13 +245,12 @@ async function expectPrompt(app, session, text) {
 }
 
 async function disable(browser) {
-  const host = browser.$(group('This computer'))
-  const stop = host.$('button=Turn off remote access')
-  if (await stop.isExisting()) await stop.click()
+  const access = browser.$(allow)
+  if ((await access.getAttribute('aria-checked')) === 'true') await access.click()
   await until(
     async () =>
-      (await host.$('button=Turn on remote access').isEnabled()) &&
-      !(await browser.$(group('Pair a device')).isExisting()),
+      (await access.getAttribute('aria-checked')) === 'false' &&
+      (await browser.$(group('This computer')).getText()).includes('Connections off'),
     'incoming access off'
   )
 }
@@ -261,64 +258,35 @@ async function disable(browser) {
 async function operate(app, ready, request, number, dir) {
   const { browser } = app
   switch (request.action) {
-    case 'invite':
-    case 'getCode': {
-      const section = browser.$(group('Pair a device'))
-      const codeField = () => section.$('code[aria-label="Pairing code"]')
-      const previous = (await codeField().isExisting()) ? await codeField().getText() : ''
-      if (request.action === 'invite') {
-        await section.$('button').waitForEnabled()
-        await section.$('button').click()
-      }
-      const code = await until(async () => {
-        if (!(await codeField().isExisting())) return false
-        const value = await codeField().getText()
-        return value && (request.action === 'getCode' || value !== previous) && value
-      }, 'one-use pairing code')
-      assert.ok(await section.$('svg').isExisting())
-      await section.scrollIntoView({ block: 'center' })
-      return {
-        code,
-        hostId: ready.hostId,
-        url: ready.origin + '/#' + new URLSearchParams({ pair: code, host: ready.hostId })
-      }
-    }
     case 'pending':
     case 'approve':
     case 'deny':
-      return pairing(browser, request)
-    case 'revoke': {
-      const device = await until(() => named(browser, 'Paired devices', request.label), 'device to revoke')
-      await device.$('button=Revoke').click()
-      await until(async () => !(await named(browser, 'Paired devices', request.label)), 'device removed')
-      break
-    }
-    case 'suspend': {
-      const device = await until(() => named(browser, 'Account devices', request.label), 'device to suspend')
-      await device.$('button=Suspend').click()
-      await device.$('button=Confirm suspend').click()
-      await until(
-        async () => (await (await named(browser, 'Account devices', request.label)).getText()).includes('Suspended'),
-        'device suspended'
+      return decide(browser, request)
+    case 'revoke':
+      await chooseForDevice(browser, request.label, 'Stop its access to this computer…').then((row) =>
+        row.$('button=Stop access').click()
       )
+      await until(
+        async () => !(await (await device(browser, request.label)).getText()).includes('Can use this computer'),
+        'access stopped'
+      )
+      break
+    case 'remove': {
+      const row = await chooseForDevice(browser, request.label, 'Remove device…')
+      await row.$('button=Remove device').click()
+      await until(async () => !(await device(browser, request.label)), 'device removed')
       break
     }
     case 'activity': {
       const activity = []
-      for (const item of await browser.$$(group('Remote activity') + ' > div > div:has(bdi)'))
+      for (const item of await browser.$$(group('In use from other devices') + ' > div > div:has(bdi)'))
         activity.push({
           label: await item.$('bdi').getText(),
           detail: await item.getText(),
           action: await item.$('button').getText()
         })
-      if (activity.length) await browser.$(group('Remote activity')).scrollIntoView({ block: 'center' })
+      if (activity.length) await browser.$(group('In use from other devices')).scrollIntoView({ block: 'center' })
       return { activity }
-    }
-    case 'stopActivity': {
-      const row = await until(() => named(browser, 'Remote activity', request.label), 'remote activity')
-      await row.$('button').click()
-      await until(async () => !(await named(browser, 'Remote activity', request.label)), 'activity stopped')
-      break
     }
     case 'expectPrompt':
       return expectPrompt(app, ready.session, request.text)
@@ -342,7 +310,7 @@ async function operate(app, ready, request, number, dir) {
       await disable(browser)
       break
     case 'resume':
-      await browser.$(group('This computer')).$('button=Turn on remote access').click()
+      await browser.$(allow).click()
       await online(browser)
       break
     case 'close':
@@ -357,22 +325,28 @@ async function signOut(browser) {
   await settings(browser)
   // A failed enrollment assertion may have left the test account's recovery
   // notice open. It blocks sign-out until acknowledged.
-  const host = browser.$(group('This computer'))
+  const account = browser.$(group('Account'))
   const action = await until(async () => {
     const recovery = browser.$(group('Save your recovery code'))
     if (await recovery.isExisting()) {
       await recovery.$('button=I saved it').click()
       return false
     }
-    if (await host.$('button=Confirm sign out').isExisting()) return 'confirm'
-    const button = host.$('button=Sign out')
+    // Leave a setup that a failed assertion interrupted.
+    const setup = browser.$(group('Set up remote access'))
+    for (const next of (await setup.isExisting()) ? ['Continue', 'Done', 'Do this later'] : [])
+      if (await setup.$('button=' + next).isExisting()) {
+        await setup.$('button=' + next).click()
+        return false
+      }
+    const button = account.$('button=Sign out…')
     if (await button.isExisting()) return (await button.isEnabled()) && 'sign out'
     const form = browser.$(credentials)
     return (await form.isExisting()) && (await form.$('button[type="submit"]').isEnabled()) && 'signed out'
   }, 'host ready to sign out')
   if (action === 'signed out') return
-  if (action === 'sign out') await host.$('button=Sign out').click()
-  await host.$('button=Confirm sign out').click()
+  await account.$('button=Sign out…').click()
+  await account.$('button=Sign out').click()
   await browser.$(credentials).waitForExist({ timeout: 15000 })
 }
 
@@ -418,18 +392,18 @@ async function drive(app, config) {
       phase = 'read request ' + number
       try {
         const request = await privateFile(path)
-        if (request.code || request.digits) secrets.push(path)
+        if (request.digits) secrets.push(path)
         phase = 'execute request ' + number
         const result =
           config.client && request.action !== 'screenshot'
-            ? await operateClient(app, request, permissions)
+            ? await operateClient(app, request)
             : await operate(app, ready, request, number, dir)
         if (request.action === 'close') {
           phase = 'remove test sign-in'
           await leave()
           closed = true
         }
-        if (result?.code || result?.digits) secrets.push(response)
+        if (result?.digits) secrets.push(response)
         await publish(response, { ok: true, ...result })
         app.result.assertions.push('Verified remote action ' + request.action)
         if (closed) return

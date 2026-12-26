@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { privateDirectory, privateFile } from './private-exchange.mjs'
 import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { chromium } from 'playwright-core'
 
@@ -124,7 +124,7 @@ async function login(label, { mobile = false, register = false } = {}) {
     await click(p, 'I saved it')
   }
   await p.locator('.bb-header').waitFor()
-  if (mobile && !register) step('Pairing phone by code')
+  if (mobile && !register) step('Connecting the phone')
   return p
 }
 
@@ -137,30 +137,24 @@ async function approve(label, digits, rights) {
   assert.deepEqual(new Set(approved.scopes), new Set(rights))
 }
 
-async function pair(p, label, qr = false) {
-  const invite = await host.call('invite')
-  await button(p, 'Pair a computer').last().click()
-  if (qr) {
-    const { file } = await host.call('screenshot')
-    assert.ok(dirname(file) === host.dir && /^screenshot-\d+\.png$/.test(basename(file)))
-    await p.getByLabel('Choose QR image').setInputFiles(file)
-    await p.locator('.bbp-target').waitFor()
-    assert.ok((await p.locator('.bbp-target code').innerText()) === host.ready.hostId)
+async function connect(p, label, readOnly = false) {
+  await click(p, 'Choose a computer')
+  await p.getByRole('button', { name: new RegExp(host.ready.label) }).click()
+  if (readOnly)
     for (const name of [/Start sessions/, /Answer questions/]) await p.getByRole('checkbox', { name }).click()
-  } else {
-    await p.getByLabel('One-time pairing code').fill(invite.code)
+  else {
     await p.getByText('Files and terminal', { exact: true }).click()
     for (const name of [/Review and import/, /Browse and download/, /Upload and replace/, /Run an interactive/])
       await p.getByRole('checkbox', { name }).click()
   }
-  await click(p, 'Request pairing')
+  await click(p, 'Ask for access')
   const digits = (await p.getByLabel('Comparison digits').innerText()).replace(/\s/g, '')
-  await approve(label, digits, qr ? ['read'] : scopes)
+  await approve(label, digits, readOnly ? ['read'] : scopes)
   await click(p, 'Open computer')
   await rows(p).first().waitFor()
   assert.ok((await rows(p).first().getAttribute('aria-label')) === host.ready.title)
-  if (!qr) {
-    step('Restoring the paired phone after a failed module download')
+  if (!readOnly) {
+    step('Restoring the connected phone after a failed module download')
     await interruptModule(p, () => p.reload())
     let reloaded = false
     const track = (request) => {
@@ -175,12 +169,12 @@ async function pair(p, label, qr = false) {
       p.off('request', track)
     }
   }
-  await shot(p, qr ? 'desktop-list' : 'mobile-list')
+  await shot(p, readOnly ? 'desktop-list' : 'mobile-list')
   await rows(p).first().click()
   const latest = p.locator('[data-turn-status]').last()
   await latest.waitFor()
   assert.ok((await latest.getAttribute('data-session-id')) === host.ready.session)
-  if (!qr) await latest.getByText(host.ready.prompt, { exact: true }).first().waitFor()
+  if (!readOnly) await latest.getByText(host.ready.prompt, { exact: true }).first().waitFor()
 }
 
 async function followUp(p, text) {
@@ -205,11 +199,10 @@ async function desktop(p) {
   step('Client account ready. Start the second native driver.')
   const client = await driver('client')
   assert.ok(client.ready.label === label && client.ready.origin === host.ready.origin)
-  const { code } = await host.call('invite')
   const rights = ['read', 'operate', 'respond']
-  await client.call('redeem', { scopes: rights, code })
+  await client.call('connect', { computer: host.ready.label })
   await approve(label, (await client.call('digits')).digits, rights)
-  await client.call('openComputer')
+  await client.call('openComputer', { computer: host.ready.label })
   step('Leaving a phone draft open while another device updates the source session')
   await click(p, 'Show sidebar')
   await click(p, 'New session')
@@ -306,21 +299,21 @@ async function terminal(p) {
   await dialog.locator('.xterm-rows').getByText('REMOTE-READY', { exact: true }).first().waitFor()
   step('Missing one directory poll without detaching a healthy shell')
   let missed = false
-  const isSync = (req) => req.url().endsWith('/api/v1') && req.postDataJSON()?.kind === 'sync'
+  const isSync = (req) => req.url().endsWith('/api/v2') && req.postDataJSON()?.kind === 'sync'
   const missOne = async (route) => {
     if (!missed && isSync(route.request())) {
       missed = true
       await route.fulfill({ status: 503 })
     } else await route.continue()
   }
-  await p.route('**/api/v1', missOne)
+  await p.route('**/api/v2', missOne)
   try {
     await p.waitForResponse((res) => res.status() === 503 && isSync(res.request()))
     await p.waitForResponse((res) => res.ok() && isSync(res.request()))
     assert.equal(await button(dialog, 'Paste text').count(), 1)
     assert.equal(await button(dialog, 'Reattach').count(), 0)
   } finally {
-    await p.unroute('**/api/v1', missOne)
+    await p.unroute('**/api/v2', missOne)
   }
   step('Interrupting the phone connection and recovering the original shell')
   await p.context().setOffline(true)
@@ -408,7 +401,7 @@ async function run() {
     args: ['--disable-background-networking', '--disable-dev-shm-usage']
   })
   const phone = await login('Phone', { mobile: true })
-  await pair(phone, 'Phone')
+  await connect(phone, 'Phone')
   step('Checking phone send against the host history')
   const text = 'Can you check fixture.txt again?'
   await composer(phone).fill(text)
@@ -419,9 +412,9 @@ async function run() {
   await transfer(phone)
   await workspace(phone)
   await terminal(phone)
-  step('Pairing a read-only browser from the host QR image')
+  step('Connecting a read-only browser')
   const reader = await login('Reader')
-  await pair(reader, 'Reader', true)
+  await connect(reader, 'Reader', true)
   await composer(reader).waitFor()
   assert.ok(
     !(await composer(reader).isEditable()) &&
@@ -435,16 +428,8 @@ async function run() {
   assert.ok(await composer(phone).isEditable())
   step('Checking account isolation')
   const other = await login('Separate browser', { register: true })
-  await button(other, 'Pair a computer').last().click()
-  const { code } = await host.call('invite')
-  const issued = Date.now()
-  await other.getByLabel('One-time pairing code').fill(code)
-  await click(other, 'Request pairing')
-  await other
-    .locator('.bbp-panel [role=alert]')
-    .filter({ hasText: /This code or request has expired/ })
-    .waitFor()
-  assert.ok(Date.now() - issued < 60000 && !(await other.getByLabel('Comparison digits').count()))
+  await other.getByRole('heading', { name: 'No computers yet' }).waitFor()
+  assert.equal(await other.getByText(host.ready.label).count(), 0)
   if (native) await newSession(phone, true)
   await newSession(phone)
   await revokePhone(phone)

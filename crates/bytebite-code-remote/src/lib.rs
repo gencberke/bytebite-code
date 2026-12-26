@@ -4,6 +4,7 @@ mod changes;
 mod client;
 mod client_peer;
 mod client_profile;
+mod computer;
 mod directory;
 mod host;
 mod local_relay;

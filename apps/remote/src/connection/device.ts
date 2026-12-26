@@ -1,4 +1,5 @@
 import init, { Identity } from '../bridge/protocol.js'
+import type { RemoteDeviceKind } from '../contracts'
 
 type SavedDevice = {
   accountId: string
@@ -13,7 +14,23 @@ export type Device = {
   id: string
   label: string
   identity: Identity
+  /** Sent once, with the sign-in that adds this device. */
+  kind?: RemoteDeviceKind
 }
+
+const agent = globalThis.navigator?.userAgent ?? ''
+export function thisDevice(): { label: string; kind: RemoteDeviceKind } {
+  if (/iPhone/i.test(agent)) return { label: 'iPhone', kind: 'phone' }
+  // iPadOS asks for desktop pages, so Safari there calls itself a Mac.
+  if (/iPad/i.test(agent) || (/Macintosh/i.test(agent) && navigator.maxTouchPoints > 1))
+    return { label: 'iPad', kind: 'tablet' }
+  if (/Android/i.test(agent))
+    return /Mobile/i.test(agent)
+      ? { label: 'Android phone', kind: 'phone' }
+      : { label: 'Android tablet', kind: 'tablet' }
+  return { label: 'Web browser', kind: 'browser' }
+}
+
 export class ConnectionModuleError extends Error {
   constructor() {
     super('Could not load the secure connection module. Check your connection and try again.')
@@ -122,7 +139,7 @@ export async function createDevice(key: CryptoKey, accountId: string, label: str
       key,
       bytes
     )
-    const device: Device = { identity, id, accountId, label }
+    const device: Device = { identity, id, accountId, label, kind: thisDevice().kind }
     const record: SavedDevice = { key, iv, sealed, accountId, label, id }
     return { device, save: () => stored('readwrite', (s) => s.put(record, 'active')) }
   } finally {

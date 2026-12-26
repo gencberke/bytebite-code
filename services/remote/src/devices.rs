@@ -1,6 +1,7 @@
 use super::*;
 use bytebite_code_contracts::{
-    RemoteDirectoryDevice, RemoteDirectorySnapshot as Snapshot, RemoteProofPurpose as Purpose,
+    RemoteDeviceKind as Kind, RemoteDirectoryDevice, RemoteDirectorySnapshot as Snapshot,
+    RemoteProofPurpose as Purpose,
 };
 use iroh::{EndpointId, Signature};
 
@@ -130,6 +131,89 @@ pub(super) fn consume(db: &Connection, challenge: &str) -> Result<Proof> {
     .ok_or(Error::Expired)
 }
 
+fn valid_label(label: &str) -> Result<&str> {
+    let label = label.trim();
+    if label.is_empty()
+        || label.chars().count() > 64
+        || label
+            .chars()
+            .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+    {
+        return Err(Error::Invalid);
+    }
+    Ok(label)
+}
+
+/// The device behind a key: its group, name and kind.
+fn device_of(
+    db: &Connection,
+    account: &str,
+    endpoint: &str,
+) -> Result<(String, String, Option<String>)> {
+    db.query_row(
+        "SELECT coalesce(device,endpoint),label,kind FROM devices WHERE account=? AND endpoint=?",
+        params![account, endpoint],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .optional()
+    .map_err(unavailable)?
+    .ok_or(Error::Forbidden)
+}
+
+pub(super) fn same(db: &Connection, account: &str, a: &str, b: &str) -> Result<bool> {
+    Ok(device_of(db, account, a)?.0 == device_of(db, account, b)?.0)
+}
+
+/// Only a computer has a second key. Records from the first API carry no kind.
+pub(super) fn may_have_companion(db: &Connection, account: &str, endpoint: &str) -> Result<bool> {
+    let kind = device_of(db, account, endpoint)?.2;
+    Ok(kind.is_none_or(|kind| matches!(kind.as_str(), "desktop" | "laptop")))
+}
+
+/// A companion sign-in adds the other key of its device. A key of that role
+/// left by an interrupted sign-in is retired: its computer never saved it.
+fn companion(
+    db: &Connection,
+    claim: &Claim,
+    parent: &str,
+    kind: Option<Kind>,
+    time: u64,
+) -> Result<(String, String, Option<String>)> {
+    if actor(db, &claim.account, parent, time)?.role == claim.role {
+        return Err(Error::Forbidden);
+    }
+    let (device, label, known) = device_of(db, &claim.account, parent)?;
+    let left: Vec<String> = db
+        .prepare(
+            "SELECT endpoint FROM devices WHERE account=? AND coalesce(device,endpoint)=?
+             AND host=? AND endpoint<>? AND forgotten=0",
+        )
+        .and_then(|mut rows| {
+            rows.query_map(
+                params![
+                    claim.account,
+                    device,
+                    claim.role == Role::Host,
+                    claim.endpoint
+                ],
+                |r| r.get(0),
+            )?
+            .collect()
+        })
+        .map_err(unavailable)?;
+    for endpoint in left {
+        invalidate(db, &claim.account, &endpoint, true, true)?;
+    }
+    let kind = known.or(kind.map(kind_name));
+    db.execute(
+        "UPDATE devices SET kind=? WHERE account=? AND coalesce(device,endpoint)=?",
+        params![kind, claim.account, device],
+    )
+    .map_err(unavailable)?;
+    Ok((device, label, kind))
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn prove(
     db: &Connection,
     proof: Proof,
@@ -137,6 +221,7 @@ pub(super) fn prove(
     challenge: &str,
     signature: &str,
     label: &str,
+    kind: Option<Kind>,
     time: u64,
 ) -> Result<Reply> {
     let claim = proof.claim;
@@ -152,15 +237,21 @@ pub(super) fn prove(
         {
             return Err(Error::Unauthorized);
         }
-        let label = label.trim();
-        if label.is_empty()
-            || label.chars().count() > 64
-            || label.chars().any(|c| {
-                c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
-            })
-        {
-            return Err(Error::Invalid);
-        }
+        let parent: Option<String> = db
+            .query_row(
+                "SELECT companion FROM tokens WHERE digest=?",
+                [&enrollment],
+                |r| r.get(0),
+            )
+            .map_err(unavailable)?;
+        let (device, label, kind) = match &parent {
+            Some(parent) => companion(db, &claim, parent, kind, time)?,
+            None => (
+                claim.endpoint.clone(),
+                valid_label(label)?.to_owned(),
+                kind.map(kind_name),
+            ),
+        };
         let (visible, total) = db
             .query_row(
                 "SELECT count(*) FILTER (WHERE forgotten=0), count(*)
@@ -176,14 +267,20 @@ pub(super) fn prove(
         db.execute("DELETE FROM tokens WHERE digest=?", [enrollment])
             .map_err(unavailable)?;
         db.execute(
-            "INSERT INTO devices(account,endpoint,host,label,last_seen) VALUES(?,?,?,?,?)
-             ON CONFLICT(endpoint) DO UPDATE SET signed_in=1,label=excluded.label",
+            "INSERT INTO devices(account,endpoint,host,label,last_seen,device,kind)
+             VALUES(?1,?2,?3,?4,?5,?6,?7)
+             ON CONFLICT(endpoint) DO UPDATE SET signed_in=1,label=excluded.label,
+             device=CASE WHEN ?8 THEN excluded.device ELSE coalesce(device,excluded.device) END,
+             kind=coalesce(excluded.kind,kind)",
             params![
                 claim.account,
                 claim.endpoint,
                 claim.role == Role::Host,
                 label,
-                time
+                time,
+                device,
+                kind,
+                parent.is_some()
             ],
         )
         .map_err(unavailable)?;
@@ -254,7 +351,8 @@ impl Claim {
         let mut stmt = db
             .prepare(
                 "SELECT endpoint,host,label,suspended,
-                    max(last_seen,coalesce(seen,0)),coalesce(expires,0)>?
+                    max(last_seen,coalesce(seen,0)),coalesce(expires,0)>?,
+                    coalesce(device,endpoint),kind
              FROM devices LEFT JOIN leases USING(endpoint)
              WHERE account=? AND forgotten=0 ORDER BY host DESC,label,endpoint",
             )
@@ -272,6 +370,8 @@ impl Claim {
                     suspended: r.get(3)?,
                     last_seen_ms: r.get(4)?,
                     online: r.get(5)?,
+                    device_id: Some(r.get(6)?),
+                    kind: r.get::<_, Option<String>>(7)?.as_deref().and_then(kind_of),
                 })
             })
             .map_err(unavailable)?
@@ -289,6 +389,64 @@ impl Claim {
             bindings: self.bindings(db, time)?,
         })
     }
+}
+
+fn kind_name(kind: Kind) -> String {
+    match kind {
+        Kind::Desktop => "desktop",
+        Kind::Laptop => "laptop",
+        Kind::Phone => "phone",
+        Kind::Tablet => "tablet",
+        Kind::Browser => "browser",
+    }
+    .into()
+}
+fn kind_of(name: &str) -> Option<Kind> {
+    Some(match name {
+        "desktop" => Kind::Desktop,
+        "laptop" => Kind::Laptop,
+        "phone" => Kind::Phone,
+        "tablet" => Kind::Tablet,
+        "browser" => Kind::Browser,
+        _ => return None,
+    })
+}
+
+pub(super) fn rename(db: &Connection, account: &str, endpoint: &str, label: &str) -> Result<Reply> {
+    let label = valid_label(label)?;
+    let (device, ..) = device_of(db, account, endpoint)?;
+    db.execute(
+        "UPDATE devices SET label=? WHERE account=? AND coalesce(device,endpoint)=?",
+        params![label, account, device],
+    )
+    .map_err(unavailable)?;
+    Ok(Reply::Ok)
+}
+
+/// Removing another device ends every key it holds. Within one device each key
+/// signs out by itself, so turning off incoming access keeps outgoing access.
+pub(super) fn remove(
+    db: &Connection,
+    actor: &Claim,
+    endpoint: &str,
+    forget: bool,
+) -> Result<Reply> {
+    let account = &actor.account;
+    if same(db, account, &actor.endpoint, endpoint)? {
+        return invalidate(db, account, endpoint, true, forget);
+    }
+    let (target, ..) = device_of(db, account, endpoint)?;
+    let endpoints = db
+        .prepare("SELECT endpoint FROM devices WHERE account=? AND coalesce(device,endpoint)=?")
+        .and_then(|mut rows| {
+            rows.query_map(params![account, target], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(unavailable)?;
+    for endpoint in endpoints {
+        invalidate(db, account, &endpoint, true, forget)?;
+    }
+    Ok(Reply::Ok)
 }
 
 pub(super) fn invalidate(
@@ -313,6 +471,9 @@ pub(super) fn invalidate(
         db.execute(&format!("DELETE FROM {table} WHERE endpoint=?"), [endpoint])
             .map_err(unavailable)?;
     }
+    // An unused companion sign-in must not outlive the key that asked for it.
+    db.execute("DELETE FROM tokens WHERE companion=?", [endpoint])
+        .map_err(unavailable)?;
     db.execute("DELETE FROM invitations WHERE host=?", [endpoint])
         .map_err(unavailable)?;
     db.execute(

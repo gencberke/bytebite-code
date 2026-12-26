@@ -12,11 +12,14 @@ export const remoteClient = new RemoteClient(
 )
 
 export const realPlatform: PlatformSource = {
-  remote: new RemoteAccess({
-    host: (action) => invoke('remote_host', { action }),
-    openAuthorization: (url) => invoke('open_external_link', { url }),
-    openClient: remoteClient.open
-  }),
+  remote: {
+    incoming: new RemoteAccess({ host: (action) => invoke('remote_host', { action }) }),
+    client: remoteClient,
+    startup: {
+      read: () => invoke('read_launch_at_login'),
+      change: (on) => invoke('set_launch_at_login', { on })
+    }
+  },
   requestWindowClose: isLinuxPlatform ? () => getCurrentWindow().close() : undefined,
   chooseWorkspace: () => open({ directory: true, multiple: false })
 }

@@ -4,7 +4,8 @@ CREATE TEMP TABLE tokens (
     digest TEXT PRIMARY KEY NOT NULL,
     account TEXT NOT NULL,
     endpoint TEXT,
-    expires INTEGER NOT NULL
+    expires INTEGER NOT NULL,
+    companion TEXT
 ) STRICT;
 CREATE INDEX temp.tokens_account ON tokens(account,endpoint);
 

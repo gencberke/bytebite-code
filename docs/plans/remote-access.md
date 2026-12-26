@@ -2,7 +2,7 @@
 
 Status: active. Integrated pilot in qualification. [GEN-380](https://linear.app/gencberke/issue/GEN-380) · [Runbook](../remote-access.md) · [Research and capacity model](../reference/remote-access-findings.md)
 
-The Linux gateway has a live Tailscale Funnel pilot. The owner deferred visual review. Neither storefront distribution nor a signed public desktop release is part of this milestone. The following matrix remains the release checklist.
+The Linux gateway has a live Tailscale Funnel pilot. The owner approved the device flow on 2026-12-26: one sign-in and name per computer, one device list, and requests approved on the destination. Phone screens and several computers at once follow. Neither storefront distribution nor a signed public desktop release is part of this milestone. The following matrix remains the release checklist.
 
 ## Outcome
 
@@ -27,8 +27,8 @@ Run the matrix separately for mobile → PC and PC → PC on assembled, versione
 
 | Capability | Observable success | Required negative or recovery case |
 | --- | --- | --- |
-| 1. QR pairing | Sign in on both ends, scan inside the installed app, compare the displayed devices and approve locally. Reopen without re-pairing. | Expired, reused, wrong-account or substituted invitations fail. A denied attempt never appears as trusted. |
-| 2. Devices and revocation | Desktop shows trusted devices, scopes, activity and a revoke action. The account can also suspend a lost device globally. | Revoke during a live shell and transfer. Cut future access, cancel streams and prevent reconnect. Offline hosts reconcile before accepting calls. |
+| 1. Connection | Sign in on both ends, choose Connect beside the computer, compare the digits and approve locally. Reopen without a new approval. | Expired, repeated, wrong-account or substituted requests fail. A denied attempt never appears as trusted. |
+| 2. Devices and revocation | Desktop shows one row per device with its name, access and activity. Any device can be renamed. Its access can end on one computer or across the account. | Revoke during a live shell and transfer. Cut future access, cancel streams and prevent reconnect. Offline hosts reconcile before accepting calls. |
 | 3. Projects and Sessions | Browse available Projects and Sessions, search and page into long history. Show which host owns the view. | Opening on the phone never changes desktop selection, drafts or window focus. Empty, archived and unavailable states remain distinct. |
 | 4. Live agent output | Follow Turn progress, text, tool results and settlement on two clients. | Drop or duplicate events and pause one reader. State converges without duplicate text, frozen desktop or unbounded buffering. |
 | 5. Send | Send to a selected Session. Show pending, admitted, queued where supported, refused and uncertain outcomes. | Lose the receipt, reload and reconcile the original ID. Exactly one accepted message or queue entry and one intended execution. |
@@ -49,6 +49,9 @@ The approved initial route is the Linux machine behind Tailscale Funnel. Registr
 
 ## Evidence so far
 
+Entries that mention pairing codes, QR admission or suspension predate the device flow and need a new run on Linux and Windows.
+
+- On 2026-12-26 the device flow ran on macOS with two debug Tauri desktops, Chromium and a loopback gateway. One sign-in named each computer. A browser and the second desktop each chose Connect, compared the digits and were approved on the host. Synchronization, drafts, file transfer, shell reattachment, a read-only grant, account isolation, revocation from the device list and sign-out on both desktops passed. Opening at sign-in, a physical phone, Windows, Linux and upgrading the live gateway were not covered.
 - On 2026-12-26 a physical phone paired with the Linux desktop at `03d98075` and sent a follow-up to Codex CLI 0.180.0. After the web client update at `0da546f7`, the same pairing started a separate Session. Linux recorded one completed first Turn and the phone acknowledged the final Session state. The host recorded 5.36 s from receipt to completion in this single run. The phone OS, camera path and network handover were not qualified.
 - In the isolated two-desktop test, the old client reused an outdated source Session when reopening a draft. At `0da546f7` the web client preserved the draft, showed the refusal when settings changed during composition and reopened the original target with fresh settings. Both the global and per-Project New session actions created one distinct first Turn each.
 

@@ -1,43 +1,98 @@
+import { DesktopIcon, LaptopIcon, PhoneIcon } from '@/components/ui/icons'
+
+export type DeviceKind = 'desktop' | 'laptop' | 'phone' | 'tablet' | 'browser'
 export const permissions = {
   read: 'Read projects, sessions, messages and changes',
   operate: 'Start new sessions, send messages and stop turns',
   respond: 'Answer questions and decide approvals',
   fileRead: 'Browse and download workspace files',
   fileWrite: 'Upload and replace workspace files',
-  terminal: 'Run an interactive shell',
+  terminal: 'Use a terminal',
   import: 'Review and import provider sessions in existing projects'
 }
 export type Permission = keyof typeof permissions
+/** Sessions and requests. Files and terminal are a separate choice. */
+export const usualPermissions: Permission[] = ['read', 'operate', 'respond']
+
+export const deviceIcon = (kind?: DeviceKind) =>
+  kind === 'phone' || kind === 'tablet' ? PhoneIcon : kind === 'laptop' ? LaptopIcon : DesktopIcon
+
 export type Enrollment = { origin: string; label: string; username: string; password: string; register: boolean }
-export type Pairing = {
+export type EnrollmentView = {
+  busy: boolean
+  error?: string
+  google?: 'available' | 'opening' | 'code'
+  checkGoogle(origin: string): void
+  beginGoogle(): void
+  cancelGoogle(): void
+  finishGoogle(origin: string, label: string, code: string): void
+  enable(form: Enrollment): void
+}
+
+/** Another device asks to use this computer. */
+export type ConnectionRequest = {
   id: string
-  label: string
-  key: string
+  name: string
   digits: string
   expires: number
   requested: Permission[]
+  postponed: boolean
+  postpone(): void
+  review(): void
   decide(approve: boolean, chosen: Permission[]): void
 }
-export type HostView = {
-  mode: 'unknown' | 'off' | 'connecting' | 'online' | 'unavailable'
-  enabled: boolean
-  live: boolean
-  busy?: string
-  google?: 'available' | 'opening' | 'code'
-  message?: string
+
+export type DeviceView = {
+  id: string
+  name: string
+  kind?: DeviceKind
+  online: boolean
+  status: string
+  /** This device was signed out and has to sign in again. */
+  signedOut?: boolean
+  open?(): void
+  connect?(rights: Permission[]): void
+  /** What this computer may already do there. */
+  granted?: Permission[]
+  /** The request this computer sent and still waits for. */
+  waiting?: { digits: string; expires: number; cancel(): void }
+  /** What the device may do on this computer. */
+  allowed?: Permission[]
+  stopAccess?(): void
+  rename?(name: string): void
+  remove(): void
+}
+
+export type RemoteView = {
+  stage: 'loading' | 'signIn' | 'name' | 'add' | 'ready'
+  busy: boolean
   error?: string
-  registration?: { origin: string; username: string }
+  /** Present when a saved sign-in cannot be used and blocks a new one. */
+  reset?(): void
   recovery?: string
-  origin: string
+  server: string
   username?: string
-  label?: string
-  key?: string
-  connected: number
-  revocations: number
-  invitation?: { code: string; url: string; expires: number }
-  requests: Pairing[]
-  paired: { id: string; label: string; connected: boolean; rights: Permission[]; revoke(): void }[]
-  devices: { id: string; label: string; online: boolean; suspended: boolean; role: string; suspend(): void }[]
+  enrollment: EnrollmentView
+  /** Offered as this computer's name before the first sign-in. */
+  suggestedName: string
+  computer: {
+    name: string
+    kind?: DeviceKind
+    online: boolean
+    status: string
+    message?: string
+    allowed: boolean
+    /** Turning access off always works, even during another request. */
+    allowBusy: boolean
+    allow(on: boolean): void
+    rename(name: string): void
+  }
+  /** Present where the system can open ByteBite Code at sign-in. */
+  startup?: { on: boolean; busy: boolean; change(on: boolean): void }
+  devices: DeviceView[]
+  /** False until a directory answers: an empty list then says nothing. */
+  listed: boolean
+  requests: ConnectionRequest[]
   activity: {
     id: string
     device: string
@@ -47,25 +102,8 @@ export type HostView = {
     progress?: number
     stop(): void
   }[]
-  checkGoogle(origin: string): void
-  beginGoogle(): void
-  cancelGoogle(keepServer?: boolean): void
-  finishGoogle(origin: string, label: string, code: string): void
-  dismissRecovery(): void
-  enable(form: Enrollment): void
-  disable(): void
-  resume(): void
-  signOut(): void
-  invite(): void
+  saved(): void
+  advance(to?: 'add'): void
   refresh(): void
-}
-
-export function hostLabel(view: HostView) {
-  if (view.busy === 'disable') return 'Turning off…'
-  if (view.busy === 'enable' || view.busy === 'googleEnable' || view.busy === 'resume') return 'Connecting…'
-  if (view.mode === 'unknown') return 'Checking access…'
-  if (view.mode === 'off') return 'Off'
-  if (view.mode === 'connecting') return 'Connecting…'
-  if (!view.live) return 'Offline'
-  return view.connected ? `Online · ${view.connected} connected` : 'Online'
+  signOut(): void
 }

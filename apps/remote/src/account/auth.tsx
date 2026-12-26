@@ -3,6 +3,7 @@ import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { useState } from 'react'
 import { ArrowLeftIcon, ArrowRightIcon, ExternalLinkIcon } from '@/components/ui/icons'
+import { thisDevice } from '../connection/device'
 import { requestDirectory } from '../connection/directory'
 import type { RemoteDirectoryCall } from '../contracts'
 import { field, takePassword, takeSecret, useSubmission } from './forms'
@@ -11,7 +12,6 @@ import './account.css'
 
 type Mode = 'login' | 'register' | 'recover'
 type AuthProps = {
-  pairing: boolean
   authenticate(credentials: RemoteDirectoryCall, label: string): Promise<void>
 }
 
@@ -63,7 +63,7 @@ function PasswordFields({ mode }: { mode: Mode }) {
   )
 }
 
-export function Auth({ pairing, authenticate }: AuthProps) {
+export function Auth({ authenticate }: AuthProps) {
   const viewport = useFormViewport()
   const [mode, setMode] = useState<Mode>('login')
   const google = useGoogle(requestDirectory)
@@ -87,9 +87,7 @@ export function Auth({ pairing, authenticate }: AuthProps) {
         ? 'Create account'
         : google.url
           ? 'Confirm Google sign-in'
-          : pairing
-            ? 'Sign in to pair'
-            : 'Sign in'
+          : 'Sign in'
   return (
     <div className="bba-viewport" style={viewport}>
       <section className="bba-auth" aria-labelledby="bba-title">
@@ -104,18 +102,14 @@ export function Auth({ pairing, authenticate }: AuthProps) {
           </h1>
           {mode === 'recover' ? (
             <p className="bba-note">
-              Resetting your password signs out all devices, removes pairings and unlinks Google. Save the new recovery
-              code after signing in.
+              Resetting your password signs out all devices, removes their access and unlinks Google. Save the new
+              recovery code after signing in.
             </p>
           ) : mode === 'register' ? (
-            <p className="bba-note bb-muted">Use this account on your computer and every device you pair with it.</p>
+            <p className="bba-note bb-muted">Use this account on your computer and every device you connect to it.</p>
           ) : (
             !google.url && (
-              <p className="bba-note bb-muted">
-                {pairing
-                  ? 'Use the same account as the computer that showed the pairing code.'
-                  : 'Use the account you set up for remote access on your computer.'}
-              </p>
+              <p className="bba-note bb-muted">Use the account you set up for remote access on your computer.</p>
             )
           )}
         </header>
@@ -135,13 +129,11 @@ export function Auth({ pairing, authenticate }: AuthProps) {
               aria-describedby="bba-label-hint"
               autoComplete="off"
               required
-              defaultValue={
-                /iPhone|Android.+Mobile/i.test(globalThis.navigator?.userAgent ?? '') ? 'My phone' : 'Web browser'
-              }
+              defaultValue={thisDevice().label}
             />
           </label>
           <span id="bba-label-hint" className="bba-hint bb-muted">
-            Shown on your computer when you pair.
+            How this device appears in your list.
           </span>
           {(submit.error || google.expired) && (
             <p className="bb-error" role="alert">

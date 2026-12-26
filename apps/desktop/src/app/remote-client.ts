@@ -11,14 +11,22 @@ import type { RemotePeer } from '../remote-source/peer'
 import { clearRemoteStorage, clearRemovedGrants } from '../remote-source/grant-storage.ts'
 import { remoteOrigin } from './remote-access.ts'
 
+const serverKey = 'bytebite.remoteClientOrigin'
 type Request = (action: RemoteClientAction) => Promise<RemoteClientResult>
 type Target = { hostId: string; grantId: string }
 export type ClientState = {
   status?: RemoteClientStatus
   peer?: RemotePeer
-  dialog?: string
+  /** The devices dialog, open over any Session. */
+  dialog?: boolean
+  /** What a first sign-in still has to ask. */
+  setup?: 'name' | 'add'
   pending?: RemotePairRequest
   error?: string
+  /** The computer whose request was declined or ran out. */
+  declined?: string
+  /** The last list the directory confirmed, shown as unknown while it is out of reach. */
+  known?: RemoteClientStatus['snapshot']
   recovery?: string
   busy?: RemoteClientAction['kind']
   google?: 'available' | 'opening' | 'code'
@@ -44,7 +52,8 @@ export class RemoteClient {
   private timer?: ReturnType<typeof setTimeout>
   private googleOrigin?: string
   private googleAttempt = 0
-  private checking = false
+  private checking?: Promise<void>
+  private viewers = 0
   private signedOut = false
   private directory?: RemoteClientStatus
   private readonly invoke: Request
@@ -72,17 +81,42 @@ export class RemoteClient {
     this.state = { ...this.state, ...patch }
     for (const listener of this.listeners) listener()
   }
-  open = async (origin: string) => {
-    this.publish({ dialog: origin, error: undefined })
+  /** The server of the last sign-in, or the one this build was made for. */
+  server = () => {
+    const preset = import.meta.env?.VITE_BYTEBITE_GATEWAY ?? ''
+    try {
+      return this.state.status?.origin ?? localStorage.getItem(serverKey) ?? preset
+    } catch {
+      return preset
+    }
+  }
+  /** Keeps the device list current while a view shows it. */
+  watchDevices = () => {
+    this.viewers++
+    if (this.shouldRefresh()) void this.refresh()
+    return () => {
+      this.viewers--
+      this.schedule()
+    }
+  }
+  retry = async () => {
+    this.publish({ error: undefined })
+    await this.refresh()
+  }
+  open = async () => {
+    this.publish({ dialog: true, error: undefined })
     if (this.shouldRefresh()) await this.refresh()
   }
   dismiss = () => {
     if (this.state.recovery || this.state.busy) return
     this.cancelGoogle()
-    this.publish({ dialog: undefined, error: undefined })
+    this.publish({ dialog: false, error: undefined })
     if (!this.hasSession()) clearTimeout(this.timer)
   }
   saved = () => this.publish({ recovery: undefined })
+  advance = (setup?: 'add') => this.publish({ setup })
+  /** Stops waiting. Only the other computer can decide a request it already received. */
+  cancelRequest = () => this.publish({ pending: undefined })
   cancelGoogle = () => {
     this.googleAttempt++
     this.googleOrigin = undefined
@@ -129,20 +163,23 @@ export class RemoteClient {
     // Even an offline peer needs lease and revocation checks while hidden.
     return Boolean(this.state.peer || this.state.pending)
   }
+  private listed() {
+    return this.state.dialog || this.viewers > 0
+  }
   private shouldRefresh() {
     return this.hasSession() || !globalThis.document?.hidden
   }
   private visibilityChanged = () => {
     if (this.hasSession()) return
     if (globalThis.document?.hidden) clearTimeout(this.timer)
-    else if (this.state.dialog !== undefined || !this.state.status) void this.refresh()
+    else if (this.listed() || !this.state.status) void this.refresh()
   }
   private schedule() {
     clearTimeout(this.timer)
     if (
       !this.signedOut &&
       this.listeners.size &&
-      (this.hasSession() || (this.state.dialog !== undefined && !globalThis.document?.hidden))
+      (this.hasSession() || (this.listed() && !globalThis.document?.hidden))
     )
       this.timer = setTimeout(() => void this.refresh(), this.state.pending ? 1400 : 4000)
   }
@@ -152,8 +189,8 @@ export class RemoteClient {
       ...patch,
       peer: undefined,
       pending: undefined,
-      error: 'Access to this computer has ended. Pair it again to reconnect.',
-      dialog: patch.status?.origin ?? this.state.status?.origin ?? ''
+      error: 'Access to this computer has ended. Connect again to continue.',
+      dialog: true
     })
     if (!patch.status?.available || !bindingFor(patch.status, peer)) clearRemoteStorage(peer)
   }
@@ -165,22 +202,29 @@ export class RemoteClient {
       clearRemovedGrants(previous.snapshot, status.clientId, status.snapshot)
     }
   }
-  refresh = async () => {
-    if (this.signedOut || this.checking || this.state.busy) return
-    this.checking = true
+  /** Joins a read already under way, so a caller can rely on the result. */
+  refresh = (): Promise<void> => {
+    if (this.signedOut || this.state.busy) return Promise.resolve()
+    return (this.checking ??= this.check())
+  }
+  private async check() {
     const revision = this.revision
     try {
       const result = await this.invoke({ kind: 'status' })
       if (revision !== this.revision || result.kind !== 'status') return
       const { status } = result
       const { peer, pending } = this.state
-      const patch: Partial<ClientState> = { status }
+      const patch: Partial<ClientState> = {
+        status,
+        known: status.snapshot ?? (status.clientId ? this.state.known : undefined)
+      }
       if (pending && status.available) {
         const pair = status.snapshot?.bindings.find(
           (b) => b.requestId === pending.requestId && b.clientId === status.clientId && b.hostId === pending.hostId
         )
-        if (!pair && !status.snapshot?.pending.some((p) => p.requestId === pending.requestId)) {
-          patch.error = 'Pairing was declined or expired. Request a new code on the other computer.'
+        if (pair) patch.pending = undefined
+        else if (!status.snapshot?.pending.some((p) => p.requestId === pending.requestId)) {
+          patch.declined = pending.hostId
           patch.pending = undefined
         }
       }
@@ -225,7 +269,7 @@ export class RemoteClient {
         })
       }
     } finally {
-      this.checking = false
+      this.checking = undefined
       if (this.revision !== revision && !this.state.busy) void this.refresh()
       else this.schedule()
     }
@@ -316,13 +360,23 @@ export class RemoteClient {
       }
     }
     this.stream++
-    this.publish({ peer, dialog: undefined, pending: undefined })
+    this.publish({ peer, dialog: false, pending: undefined })
     void this.watch(peer)
   }
   run = async (
     action: Exclude<RemoteClientAction, { kind: 'exchange' | 'googleBegin' | 'googleStatus' | 'status' }>
-  ) => {
+  ): Promise<void> => {
     if (this.state.busy || this.state.recovery) return
+    // A computer that only accepts connections shares its sign-in the first
+    // time it reaches for the account.
+    if (
+      (action.kind === 'request' || action.kind === 'rename' || action.kind === 'forget') &&
+      !this.state.status?.clientId
+    ) {
+      await this.run({ kind: 'join' })
+      await this.refresh()
+      if (!this.state.status?.clientId) return
+    }
     const revision = ++this.revision
     // Local access ends immediately even if the directory cannot confirm removal.
     if (action.kind === 'signOut') {
@@ -331,10 +385,10 @@ export class RemoteClient {
       clearTimeout(this.timer)
       this.stream++
       this.cancelGoogle()
-      this.publish({ peer: undefined, pending: undefined, status: undefined })
+      this.publish({ peer: undefined, pending: undefined, status: undefined, known: undefined, setup: undefined })
       clearRemoteStorage()
     }
-    this.publish({ busy: action.kind, error: undefined })
+    this.publish({ busy: action.kind, error: undefined, declined: undefined })
     try {
       if (action.kind === 'enable' || action.kind === 'googleEnable')
         action = { ...action, origin: remoteOrigin(action.origin) }
@@ -344,30 +398,40 @@ export class RemoteClient {
         throw new Error('This computer is offline. Try again when it is online.')
       const reply = await this.invoke(action)
       if (revision !== this.revision) return
-      if (reply.kind === 'registrationIncomplete') this.publish({ recovery: reply.recoveryCode, error: reply.message })
-      else if (reply.kind === 'enabled') {
-        this.signedOut = false
+      if (reply.kind === 'registrationIncomplete') {
+        this.publish({ recovery: reply.recoveryCode, error: reply.message })
+        if (action.kind === 'enable') this.remember(action.origin)
+      } else if (reply.kind === 'enabled') {
         this.cancelGoogle()
-        this.publish({ recovery: reply.recoveryCode ?? undefined })
+        this.publish({ recovery: reply.recoveryCode ?? undefined, setup: 'name' })
+        if (action.kind === 'enable' || action.kind === 'googleEnable') this.remember(action.origin)
       } else if (reply.kind === 'pending') this.publish({ pending: reply.request })
       else if (reply.kind === 'response' && grant && current) this.activate(current, grant, reply.response)
       else if (reply.kind === 'ok' && (action.kind === 'signOut' || action.kind === 'leave')) {
         this.stream++
         this.publish({
           peer: undefined,
-          dialog: undefined,
           pending: undefined,
-          ...(action.kind === 'signOut' ? { status: undefined } : {})
+          ...(action.kind === 'signOut' ? { status: undefined } : { dialog: false })
         })
-      } else throw new Error(interrupted)
+      } else if (reply.kind !== 'ok') throw new Error(interrupted)
     } catch (error) {
       if (revision === this.revision)
-        this.publish({ error: problem(error), dialog: this.state.dialog ?? this.state.status?.origin ?? '' })
+        this.publish({ error: problem(error), dialog: this.state.dialog || !this.viewers })
     } finally {
       if (revision === this.revision) {
+        // Settled either way: the next read says whether a sign-in is left.
+        this.signedOut = false
         this.publish({ busy: undefined })
         void this.refresh()
       }
+    }
+  }
+  private remember(origin: string) {
+    try {
+      localStorage.setItem(serverKey, origin)
+    } catch {
+      // Sign-in works without a remembered address.
     }
   }
 }

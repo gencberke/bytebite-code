@@ -22,6 +22,7 @@ const online: RemoteClientStatus = {
   ...target,
   clientId: 'device',
   label: 'Device',
+  suggestedLabel: null,
   username: 'user',
   origin: 'https://example.invalid',
   message: null,
@@ -82,6 +83,7 @@ async function connect(t: test.TestContext) {
         case 'leave':
           return { kind: 'ok' }
         case 'signOut':
+          status = { ...online, clientId: null, snapshot: null, available: false, connected: false }
           throw new Error('Could not confirm remote sign-out.')
         default:
           assert.fail('Unexpected remote operation')
@@ -135,7 +137,7 @@ test('an idle Connect dialog polls only while visible and resumes immediately un
     async () => assert.fail('Unexpected authorization')
   )
   const stop = client.subscribe(() => {})
-  await client.open('')
+  await client.open()
   t.mock.timers.tick(8000)
   await settle()
   assert.equal(reads, 0)
@@ -187,21 +189,21 @@ test('a hidden pending request still learns of a decline on the next pairing che
   let pending = [request]
   const client = new RemoteClient(
     async (action) =>
-      action.kind === 'redeem'
+      action.kind === 'request'
         ? { kind: 'pending', request }
         : { kind: 'status', status: { ...online, snapshot: { ...directory, pending } } },
     async () => assert.fail('Unexpected authorization')
   )
   const stop = client.subscribe(() => {})
-  await client.open('')
-  await client.run({ kind: 'redeem', code: 'code', scopes: ['read'] })
+  await client.open()
+  await client.run({ kind: 'request', hostId: 'host', scopes: ['read'] })
   await settle()
   assert.equal(client.read().pending?.requestId, request.requestId)
   pending = []
   t.mock.timers.tick(1400)
   await settle()
   assert.equal(client.read().pending, undefined)
-  assert.match(client.read().error ?? '', /declined/)
+  assert.equal(client.read().declined, 'host')
   stop()
 })
 
@@ -306,10 +308,127 @@ test('sign-out releases the view and clears only remote storage even if the gate
   await client.refresh()
   await settle()
   assert.equal(client.read().peer, undefined)
-  assert.equal(client.read().status, undefined)
+  // Without a stored sign-in the form can show again.
+  assert.equal(client.read().status?.clientId, null)
+  assert.equal(client.read().known, undefined)
   assert.match(client.read().error ?? '', /sign-out/)
   assert.equal(read(scope), undefined)
   assert.equal(read(other), undefined)
   assert.equal(storage.getItem('bytebite.remoteClientOrigin'), 'local preference')
   assert.equal(read(), 'draft')
+})
+
+test('an approved request stops waiting and offers the computer', async (t) => {
+  hiddenPage(t)
+  const request = {
+    ...directory.bindings[0]!,
+    requestId: 'new-request',
+    label: 'Device',
+    digits: '1234',
+    expiresAtMs: Date.now() + 60000
+  }
+  let snapshot: RemoteDirectorySnapshot = { ...directory, bindings: [], pending: [request] }
+  const client = new RemoteClient(
+    async (action) =>
+      action.kind === 'request' ? { kind: 'pending', request } : { kind: 'status', status: { ...online, snapshot } },
+    async () => assert.fail('Unexpected authorization')
+  )
+  const stop = client.subscribe(() => {})
+  await client.open()
+  await client.run({ kind: 'request', hostId: 'host', scopes: ['read'] })
+  await settle()
+  assert.equal(client.read().pending?.digits, '1234')
+  snapshot = { ...directory, bindings: [{ ...directory.bindings[0]!, requestId: 'new-request' }] }
+  t.mock.timers.tick(1400)
+  await settle()
+  assert.equal(client.read().pending, undefined)
+  assert.equal(client.read().error, undefined)
+  stop()
+})
+
+test('a computer that only accepts connections joins with that sign-in before it asks for access', async () => {
+  const calls: string[] = []
+  let joined = false
+  const client = new RemoteClient(
+    async (action) => {
+      // A real status read crosses to the host and back.
+      if (action.kind === 'status') await settle()
+      if (action.kind === 'status')
+        return { kind: 'status', status: joined ? online : { ...online, clientId: null, snapshot: null } }
+      calls.push(action.kind)
+      if (action.kind === 'join') {
+        joined = true
+        return { kind: 'ok' }
+      }
+      assert.ok(joined)
+      return { kind: 'ok' }
+    },
+    async () => assert.fail('Unexpected authorization')
+  )
+  await client.refresh()
+  await client.run({ kind: 'rename', endpointId: 'host', label: 'Mac Server' })
+  await client.run({ kind: 'rename', endpointId: 'host', label: 'Mac Server' })
+  assert.deepEqual(calls, ['join', 'rename', 'rename'])
+  assert.equal(client.read().error, undefined)
+})
+
+test('a failed first sign-in keeps the one-time code until it is saved and never keeps the password', async (t) => {
+  hiddenPage(t)
+  const client = new RemoteClient(
+    async (action) =>
+      action.kind === 'enable'
+        ? { kind: 'registrationIncomplete', recoveryCode: 'one-time', message: 'Sign in with your new account.' }
+        : { kind: 'status', status: { ...online, clientId: null, snapshot: null } },
+    async () => assert.fail('Unexpected authorization')
+  )
+  const enable = {
+    kind: 'enable',
+    register: true,
+    origin: 'https://Remote.example/',
+    label: 'Home',
+    username: 'user',
+    password: 'do-not-retain'
+  } as const
+  await client.run(enable)
+  await settle()
+  client.dismiss()
+  await client.refresh()
+  assert.equal(client.read().recovery, 'one-time')
+  assert.doesNotMatch(JSON.stringify(client.read()), /do-not-retain/)
+  client.saved()
+  assert.equal(client.read().recovery, undefined)
+})
+
+test('Google sign-in opens only the real Google page', async (t) => {
+  hiddenPage(t)
+  const opened: string[] = []
+  const target = 'https://accounts.google.com/o/oauth2/v2/auth?state=token'
+  let url = target
+  const client = new RemoteClient(
+    async (action) => {
+      if (action.kind === 'googleStatus') return { kind: 'googleStatus', enabled: true }
+      if (action.kind === 'googleBegin') return { kind: 'googleAuthorization', url, expiresAtMs: Date.now() + 60000 }
+      return { kind: 'status', status: online }
+    },
+    async (address) => {
+      opened.push(address)
+    }
+  )
+  await client.checkGoogle('https://user:password@remote.example')
+  assert.equal(client.read().google, undefined)
+  for (url of [
+    'https://accounts.google.com.evil.example/o/oauth2/v2/auth',
+    'http://accounts.google.com/o/oauth2/v2/auth',
+    'https://accounts.google.com/other',
+    'https://name@accounts.google.com/o/oauth2/v2/auth'
+  ]) {
+    await client.checkGoogle('https://remote.example')
+    await client.beginGoogle()
+  }
+  assert.deepEqual(opened, [])
+  url = target
+  await client.checkGoogle('https://remote.example')
+  await client.beginGoogle()
+  assert.deepEqual(opened, [target])
+  assert.equal(client.read().google, 'code')
 })

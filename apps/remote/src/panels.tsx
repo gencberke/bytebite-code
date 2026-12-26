@@ -3,10 +3,12 @@ import { RowButton } from '@/components/ui/row-button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { useFormViewport } from './account/form-viewport'
 import { Button } from '@/components/ui/button'
-import { CheckLgIcon, ExclamationMarkCircleIcon, PlusIcon, WarningIcon, XIcon } from '@/components/ui/icons'
-import { Laptop, LogOut, Monitor, Smartphone } from 'lucide-react'
+import { CheckLgIcon, ExclamationMarkCircleIcon, WarningIcon, XIcon } from '@/components/ui/icons'
+import { Input } from '@/components/ui/input'
+import { deviceIcon } from '@/components/remote/remote-view'
+import { LogOut } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
-import { useSubmission } from './account/forms'
+import { field, useSubmission } from './account/forms'
 import { GoogleAccount } from './account/google'
 import type { Directory, DirectoryRequest } from './connection/directory'
 import type { RemoteDirectorySnapshot as Snapshot, RemoteDirectoryDevice as Device, RemoteScope } from './contracts'
@@ -59,14 +61,14 @@ export function Environments({
   deviceId,
   selected,
   select,
-  pair,
+  connect,
   close
 }: {
   snapshot: Snapshot
   deviceId: string
   selected?: string
   select: (id: string) => void
-  pair: () => void
+  connect: (id: string) => void
   close: () => void
 }) {
   const hosts = snapshot.devices.filter((d) => d.role === 'host' && !d.suspended)
@@ -77,113 +79,155 @@ export function Environments({
       <div className="bb-list">
         {hosts.map((host) => {
           const grant = snapshot.bindings.find((b) => b.hostId === host.endpointId && b.clientId === deviceId)
+          const Icon = deviceIcon(host.kind)
           return (
-            <RowButton
-              key={host.endpointId}
-              current={selected === host.endpointId}
-              type="button"
-              className="bb-item bb-computer"
-              disabled={!grant}
-              aria-current={selected === host.endpointId}
-              onClick={() => select(host.endpointId)}
-            >
-              <Monitor size={18} />
-              <span className="bb-grow">
-                <strong>
-                  <bdi>{host.label}</bdi>
-                </strong>
-                <span className="bb-muted">
-                  {grant ? grant.scopes.map((s) => scopeNames[s]).join(' · ') : 'Pair this computer to connect'}
+            <div key={host.endpointId} className="flex items-center gap-1">
+              <RowButton
+                current={selected === host.endpointId}
+                type="button"
+                className="bb-item bb-computer"
+                disabled={!grant && !host.online}
+                aria-current={selected === host.endpointId}
+                onClick={() => (grant ? select : connect)(host.endpointId)}
+              >
+                <Icon size={18} />
+                <span className="bb-grow">
+                  <strong>
+                    <bdi>{host.label}</bdi>
+                  </strong>
+                  <span className="bb-muted">
+                    {grant
+                      ? grant.scopes.map((s) => scopeNames[s]).join(' · ')
+                      : host.online
+                        ? 'Connect…'
+                        : 'Open ByteBite Code there to connect'}
+                  </span>
                 </span>
-              </span>
-              <span className="bb-presence" data-online={host.online}>
-                {host.online ? 'Online' : 'Offline'}
-              </span>
-              {selected === host.endpointId && <CheckLgIcon size={15} />}
-            </RowButton>
+                <span className="bb-presence" data-online={host.online}>
+                  {host.online ? 'Online' : 'Offline'}
+                </span>
+                {selected === host.endpointId && <CheckLgIcon size={15} />}
+              </RowButton>
+              {grant && host.online && (
+                <Button variant="ghost" size="sm" onClick={() => connect(host.endpointId)}>
+                  Change access
+                </Button>
+              )}
+            </div>
           )
         })}
       </div>
-      <Button variant="outline" className="w-full" onClick={pair}>
-        <PlusIcon size={16} /> Pair a computer
-      </Button>
     </>
   )
 }
 
+type Listed = { id: string; keys: Device[]; name: Device; mine: boolean }
+function listed(devices: Device[], deviceId: string): Listed[] {
+  const groups = new Map<string, Device[]>()
+  for (const device of devices) {
+    const id = device.deviceId ?? device.endpointId
+    groups.set(id, [...(groups.get(id) ?? []), device])
+  }
+  return [...groups].map(([id, keys]) => ({
+    id,
+    keys,
+    name: keys[0]!,
+    mine: keys.some((key) => key.endpointId === deviceId)
+  }))
+}
+
 function Devices({ snapshot, deviceId, request }: { snapshot: Snapshot; deviceId: string; request: DirectoryRequest }) {
-  const [choice, choose] = useState<{ target: Device; action: 'suspend' | 'forget' }>()
+  const [choice, choose] = useState<{ id: string; action: 'rename' | 'remove' }>()
   const submit = useSubmission()
-  const current = snapshot.devices.find((d) => d.endpointId === deviceId)
-  async function confirm() {
-    if (!choice) return
-    const result = await request({ kind: choice.action, endpointId: choice.target.endpointId })
+  async function change(call: Parameters<DirectoryRequest>[0]) {
+    const result = await request(call)
     if (result.kind !== 'ok') throw new Error('This device could not be updated.')
     choose(undefined)
   }
   return (
     <section className="bb-section">
       <h3>Devices</h3>
-      <p className="bb-muted">
-        This browser is signed in as <bdi>{current?.label}</bdi>. Suspending a device removes its pairings. An offline
-        computer may take up to 45 seconds to disconnect.
-      </p>
       <div className="bb-list">
-        {snapshot.devices.map((d) => (
-          <div className="bb-item" key={d.endpointId}>
-            {d.role === 'host' ? <Laptop size={18} /> : <Smartphone size={18} />}
-            <div className="bb-grow">
-              <strong>
-                <bdi>{d.label}</bdi>
-                {d.endpointId === deviceId && ' (this device)'}
-              </strong>
-              <span className="bb-muted">
-                {d.suspended
-                  ? 'Suspended'
-                  : d.online
-                    ? 'Online'
-                    : 'Last seen ' + new Date(d.lastSeenMs).toLocaleString()}{' '}
-                · {d.endpointId.slice(0, 8)}
-              </span>
+        {listed(snapshot.devices, deviceId).map(({ id, keys, name, mine }) => {
+          const Icon = deviceIcon(name.kind)
+          const action = choice?.id === id ? choice.action : undefined
+          const start = (next: 'rename' | 'remove') => {
+            submit.clear()
+            choose({ id, action: next })
+          }
+          return (
+            <div key={id} role="group" aria-label={name.label}>
+              <div className="bb-item">
+                <Icon size={18} />
+                <div className="bb-grow">
+                  <strong>
+                    <bdi>{name.label}</bdi>
+                    {mine && ' (this device)'}
+                  </strong>
+                  <span className="bb-muted">
+                    {keys.every((key) => key.suspended)
+                      ? 'Signed out'
+                      : keys.some((key) => key.online)
+                        ? 'Online'
+                        : 'Last seen ' + new Date(Math.max(...keys.map((key) => key.lastSeenMs))).toLocaleString()}
+                  </span>
+                </div>
+                <Button variant="ghost" size="sm" disabled={submit.busy} onClick={() => start('rename')}>
+                  Rename
+                </Button>
+                {!mine && (
+                  <Button variant="ghost" size="sm" disabled={submit.busy} onClick={() => start('remove')}>
+                    Remove
+                  </Button>
+                )}
+              </div>
+              {action === 'rename' && (
+                <form
+                  className="bb-confirm"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    const label = field(event.currentTarget, 'name').trim()
+                    void submit.run(() => change({ kind: 'rename', endpointId: name.endpointId, label }))
+                  }}
+                >
+                  <Input name="name" aria-label="Device name" defaultValue={name.label} maxLength={64} required />
+                  <div className="bb-row">
+                    <Button variant="outline" disabled={submit.busy} onClick={() => choose(undefined)}>
+                      Cancel
+                    </Button>
+                    <Button type="submit" disabled={submit.busy}>
+                      Save
+                    </Button>
+                  </div>
+                </form>
+              )}
+              {action === 'remove' && (
+                <div className="bb-confirm">
+                  <strong>
+                    <WarningIcon size={16} /> Remove <bdi>{name.label}</bdi>?
+                  </strong>
+                  <p>
+                    It is signed out everywhere, and its shells and transfers end. To come back it has to sign in and be
+                    approved again.
+                  </p>
+                  <div className="bb-row">
+                    <Button variant="outline" disabled={submit.busy} onClick={() => choose(undefined)}>
+                      Cancel
+                    </Button>
+                    <Button
+                      variant="destructive"
+                      disabled={submit.busy}
+                      onClick={() => void submit.run(() => change({ kind: 'forget', endpointId: name.endpointId }))}
+                    >
+                      Remove device
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
-            {d.endpointId !== deviceId && (
-              <Button
-                variant="link"
-                size="sm"
-                className="px-0"
-                disabled={submit.busy}
-                onClick={() => {
-                  submit.clear()
-                  choose({ target: d, action: d.suspended ? 'forget' : 'suspend' })
-                }}
-              >
-                {d.suspended ? 'Forget' : 'Suspend'}
-              </Button>
-            )}
-          </div>
-        ))}
+          )
+        })}
       </div>
-      {choice && (
-        <div className="bb-confirm" role="group" aria-label="Confirm device action">
-          <strong>
-            <WarningIcon size={16} /> {choice.action === 'suspend' ? 'Suspend' : 'Forget'}{' '}
-            <bdi>{choice.target.label}</bdi>?
-          </strong>
-          <p>
-            {choice.action === 'suspend'
-              ? 'Active shells and file transfers on this device will end. Sign in and pair again to restore access.'
-              : 'Remove this device from the list. Its old key will remain blocked.'}
-          </p>
-          <div className="bb-row">
-            <Button variant="outline" disabled={submit.busy} onClick={() => choose(undefined)}>
-              Cancel
-            </Button>
-            <Button variant="destructive" disabled={submit.busy} onClick={() => void submit.run(confirm)}>
-              {choice.action === 'suspend' ? 'Suspend device' : 'Forget device'}
-            </Button>
-          </div>
-        </div>
-      )}
       {submit.error && (
         <p className="bb-error" role="alert">
           {submit.error}
@@ -252,8 +296,7 @@ export function Account({
               <ExclamationMarkCircleIcon size={16} /> Sign out of this browser?
             </strong>
             <p>
-              This removes its pairings, notifications and local drafts. Work already sent to a computer continues
-              there.
+              This removes its access, notifications and local drafts. Work already sent to a computer continues there.
             </p>
             <div className="bb-row">
               <Button variant="outline" disabled={submit.busy} onClick={() => setConfirm(false)}>

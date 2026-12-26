@@ -22,8 +22,8 @@ export default defineConfig({
           source: [
             license('../../LICENSE'),
             license('../../THIRD_PARTY_NOTICES.md'),
-            'jsQR (https://github.com/cozmo/jsQR), Iroh and iroh-relay, Apache-2.0',
-            license('./node_modules/jsqr/LICENSE')
+            'Iroh and iroh-relay, Apache-2.0',
+            license('./node_modules/typescript/LICENSE')
           ].join('\n\n')
         })
         this.emitFile({

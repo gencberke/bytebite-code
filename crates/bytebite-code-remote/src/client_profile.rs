@@ -1,8 +1,9 @@
 //! A directory cannot add a paired host by itself. Bindings must match a
-//! locally redeemed invitation, including its device keys and scope ceiling.
+//! request made here, including its device keys and scope ceiling.
 use super::{
     access::{Lease, now_ms, verified_pairing},
-    directory::{DENIED, Directory, Membership, OFFLINE, origin, sync_snapshot},
+    computer,
+    directory::{DENIED, Directory, Membership, OFFLINE, label_of, origin, sync_snapshot},
     peer::relay,
     profile::{self, Store},
 };
@@ -92,8 +93,19 @@ impl Profile {
         key: &SecretKey,
         enrollment: Option<&str>,
     ) -> Result<Membership, String> {
+        let kind = match enrollment {
+            Some(_) => Some(computer::kind().await),
+            None => None,
+        };
         directory
-            .prove_role(key, &self.account_id, &self.label, enrollment, Role::Client)
+            .prove_role(
+                key,
+                &self.account_id,
+                &self.label,
+                enrollment,
+                Role::Client,
+                kind,
+            )
             .await
     }
     fn valid_request(&self, r: &Request) -> bool {
@@ -111,7 +123,7 @@ impl Profile {
     ) -> Result<(), String> {
         if !self.valid_request(r) || r.scopes != requested || self.grants.len() >= 64 {
             return Err(
-                "Invalid pairing response. Create a new code and compare both screens.".into(),
+                "Invalid pairing response. Deny the request on the other computer and connect again.".into(),
             );
         }
         self.grants.push(Binding {
@@ -178,6 +190,12 @@ impl Profile {
             true
         });
         let mut changed = false;
+        if let Some(label) = label_of(s, &self.client_id)
+            && label != self.label
+        {
+            self.label = label.to_owned();
+            changed = true;
+        }
         self.grants.retain_mut(|g| {
             if let Some(b) = s
                 .bindings
@@ -314,6 +332,8 @@ mod tests {
                 online: true,
                 suspended: false,
                 last_seen_ms: now_ms(),
+                device_id: None,
+                kind: None,
             }],
             pending: vec![],
             bindings: vec![],
@@ -374,6 +394,8 @@ mod tests {
             online: true,
             suspended: false,
             last_seen_ms: now_ms(),
+            device_id: None,
+            kind: None,
         };
         let approved = Binding {
             host_id: host.clone(),

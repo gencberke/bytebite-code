@@ -1,6 +1,7 @@
+use super::computer;
 use bytebite_code_contracts::{
-    RemoteDirectoryCall as Call, RemoteDirectoryError as Error, RemoteDirectoryReply as Reply,
-    RemoteDirectorySnapshot, RemoteProofPurpose, RemoteRole,
+    RemoteDeviceKind, RemoteDirectoryCall as Call, RemoteDirectoryError as Error,
+    RemoteDirectoryReply as Reply, RemoteDirectorySnapshot, RemoteProofPurpose, RemoteRole,
 };
 use iroh::SecretKey;
 use reqwest::{Client, redirect::Policy};
@@ -11,6 +12,7 @@ use zeroize::Zeroizing;
 pub(super) const OFFLINE: &str = "Cannot reach the gateway. Check the address and your connection.";
 pub(super) const DENIED: &str =
     "Access has expired or this device is suspended. Sign out and sign in again.";
+const OUTDATED: &str = "Update the ByteBite gateway, then try again.";
 const INVALID: &str = "The gateway did not return a valid response.";
 
 pub fn origin(input: &str) -> Result<String, String> {
@@ -107,13 +109,16 @@ impl Directory {
     pub async fn call(&self, token: Option<&str>, call: Call) -> Result<Reply, String> {
         let mut request = self
             .http
-            .post(format!("{}/api/v1", self.origin))
+            .post(format!("{}/api/v2", self.origin))
             .json(&call);
         if let Some(token) = token {
             request = request.bearer_auth(token);
         }
         let mut response = request.send().await.map_err(|_| OFFLINE)?;
         let success = response.status().is_success();
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Err(OUTDATED.into());
+        }
         let mut data = Zeroizing::new(Vec::new());
         while let Some(bytes) = response.chunk().await.map_err(|_| OFFLINE)? {
             if data.len() + bytes.len() > 256 * 1024 {
@@ -135,7 +140,11 @@ impl Directory {
         label: &str,
         enrollment: Option<&str>,
     ) -> Result<Membership, String> {
-        self.prove_role(key, account, label, enrollment, RemoteRole::Host)
+        let kind = match enrollment {
+            Some(_) => Some(computer::kind().await),
+            None => None,
+        };
+        self.prove_role(key, account, label, enrollment, RemoteRole::Host, kind)
             .await
     }
 
@@ -146,6 +155,7 @@ impl Directory {
         label: &str,
         enrollment: Option<&str>,
         role: RemoteRole,
+        device_kind: Option<RemoteDeviceKind>,
     ) -> Result<Membership, String> {
         let endpoint_id = key.public().to_string();
         let purpose = if enrollment.is_some() {
@@ -186,6 +196,7 @@ impl Directory {
                     challenge,
                     signature,
                     label: label.to_owned(),
+                    device_kind,
                 },
             )
             .await?
@@ -205,6 +216,40 @@ impl Directory {
             snapshot,
         })
     }
+}
+
+/// One sign-in handed from one key of this computer to the other.
+pub(super) struct Companion {
+    pub directory: Directory,
+    pub account_id: String,
+    pub label: String,
+    pub token: Zeroizing<String>,
+}
+
+impl Directory {
+    pub async fn companion(&self, session: &str, label: &str) -> Result<Companion, String> {
+        let Reply::Account {
+            account_id, token, ..
+        } = self.call(Some(session), Call::Companion).await?
+        else {
+            return Err(INVALID.into());
+        };
+        Ok(Companion {
+            directory: self.clone(),
+            account_id,
+            label: label.to_owned(),
+            token: Zeroizing::new(token),
+        })
+    }
+}
+
+/// The name another device may have given this one.
+pub(super) fn label_of<'a>(snapshot: &'a RemoteDirectorySnapshot, id: &str) -> Option<&'a str> {
+    snapshot
+        .devices
+        .iter()
+        .find(|d| d.endpoint_id == id)
+        .map(|d| d.label.as_str())
 }
 
 #[cfg(test)]

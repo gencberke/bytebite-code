@@ -1,11 +1,30 @@
 import { useSyncExternalStore } from 'react'
 import type { RemoteClient } from '@/app/remote-client'
 import type { SessionController } from '@/app/session-controller'
-import { ConnectDialog, type ConnectView } from '@/components/remote/connect-dialog'
+import type { RemoteDevices, RemoteSource } from '@/app-source/remote-source'
+import { ConnectionRequests } from '@/components/remote/connection-request'
+import { DevicesDialog } from '@/components/remote/devices-dialog'
 import { EnvironmentContext, type EnvironmentMenu } from '@/components/remote/environment'
 import type { RemoteDirectoryBinding } from '@/generated/contracts'
+import { connectionRequests, useRemoteView } from './remote-access'
 import { SessionScreen, useSessionWorkspace } from './session-screen'
 import { ConnectedWorkspace } from './connected-workspace'
+
+function IncomingRequests({ source }: { source: RemoteSource }) {
+  const state = useSyncExternalStore(source.subscribe, source.read)
+  return (
+    <ConnectionRequests
+      requests={connectionRequests(source, state)}
+      busy={!!state.busy}
+      unapproved={state.unapproved}
+      onAcknowledge={source.acknowledge}
+    />
+  )
+}
+
+function Devices({ remote }: { remote: RemoteDevices }) {
+  return <DevicesDialog view={useRemoteView(remote)} onClose={remote.client.dismiss} />
+}
 
 export function EnvironmentWorkspace({
   controller,
@@ -20,25 +39,37 @@ export function EnvironmentWorkspace({
   // selected environment mounts screens, shortcuts and file viewers.
   const local = useSessionWorkspace(controller)
   const state = useSyncExternalStore(client.subscribe, client.read)
-  const { peer, status, pending } = state
-  const directory = status?.snapshot
-  const devices = directory?.devices ?? []
-  const grants = directory?.bindings.filter((b) => b.clientId === status?.clientId) ?? []
-  const nameOf = (id: string) => devices.find((d) => d.role === 'host' && d.endpointId === id && !d.suspended)?.label
+  const { peer, status } = state
+  const remote = controller.platform.remote
+  const devices = status?.snapshot?.devices ?? []
+  const own = devices.find((device) => device.endpointId === status?.clientId)
+  const ownName = own?.label ?? status?.label ?? 'This computer'
+  const grants = status?.snapshot?.bindings.filter((b) => b.clientId === status.clientId) ?? []
+  const hostOf = (id: string) => devices.find((d) => d.role === 'host' && d.endpointId === id && !d.suspended)
   const select = (binding?: RemoteDirectoryBinding) => {
     if (!binding) void client.run({ kind: 'leave' })
     else if (binding.requestId !== peer?.grantId)
       void client.run({ kind: 'connect', hostId: binding.hostId, grantId: binding.requestId })
   }
-  const origin = status?.origin ?? state.dialog ?? controller.platform.remote?.clientOrigin() ?? ''
   const menu: EnvironmentMenu = {
-    name: peer?.label ?? 'This computer',
+    name: peer?.label ?? ownName,
+    kind: peer ? hostOf(peer.hostId)?.kind : own?.kind,
     busy: !!state.busy,
     computers: [
-      { id: 'local', name: 'This computer', selected: !peer, online: true },
+      { id: 'local', name: ownName, kind: own?.kind, selected: !peer, online: true },
       ...grants.flatMap((b) => {
-        const name = nameOf(b.hostId)
-        return name ? [{ id: b.requestId, name, selected: peer?.grantId === b.requestId, online: b.active }] : []
+        const host = hostOf(b.hostId)
+        return host
+          ? [
+              {
+                id: b.requestId,
+                name: host.label,
+                kind: host.kind,
+                selected: peer?.grantId === b.requestId,
+                online: b.active
+              }
+            ]
+          : []
       })
     ],
     error: state.error ?? status?.message ?? undefined,
@@ -51,44 +82,7 @@ export function EnvironmentWorkspace({
       const binding = grants.find((b) => b.requestId === id)
       if (binding) select(binding)
     },
-    onManage: () => void client.open(origin),
-    onAccount: status?.clientId ? () => void client.open(origin) : undefined
-  }
-  const approved = pending && grants.find((g) => g.requestId === pending.requestId && g.hostId === pending.hostId)
-  const view: ConnectView = {
-    origin,
-    available: !!status?.available,
-    account: status?.clientId ?? undefined,
-    label: status?.label ?? undefined,
-    username: status?.username ?? undefined,
-    message: state.error ?? status?.message ?? undefined,
-    busy: !!state.busy,
-    recovery: state.recovery,
-    offer: pending
-      ? {
-          name: nameOf(pending.hostId) ?? 'Other computer',
-          digits: pending.digits,
-          approved: !!approved,
-          online: !!approved?.active,
-          rights: approved?.scopes ?? pending.scopes,
-          open: () => {
-            if (approved) select(approved)
-          }
-        }
-      : undefined,
-    enrollment: {
-      busy: state.busy,
-      google: state.google,
-      cancelGoogle: client.cancelGoogle,
-      checkGoogle: client.checkGoogle,
-      beginGoogle: client.beginGoogle,
-      enable: (form) => void client.run({ kind: 'enable', ...form }),
-      finishGoogle: (origin, label, code) => void client.run({ kind: 'googleEnable', origin, label, code })
-    },
-    signOut: () => void client.run({ kind: 'signOut' }),
-    dismiss: client.dismiss,
-    saved: client.saved,
-    redeem: (code, scopes) => void client.run({ kind: 'redeem', code, scopes })
+    onManage: () => void client.open()
   }
   return (
     <EnvironmentContext.Provider value={menu}>
@@ -97,7 +91,8 @@ export function EnvironmentWorkspace({
       ) : (
         <SessionScreen controller={controller} retainedWorkspace={local} />
       )}
-      {state.dialog !== undefined && <ConnectDialog view={view} />}
+      {remote && (state.dialog || state.recovery) && <Devices remote={remote} />}
+      {remote && <IncomingRequests source={remote.incoming} />}
     </EnvironmentContext.Provider>
   )
 }

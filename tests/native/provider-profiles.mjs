@@ -73,7 +73,7 @@ export async function addProfile(app, { name, home, provider = 'Codex' }) {
   await finishAccountDialog(app, editor)
 }
 
-async function openMenu(browser, selector) {
+export async function openMenu(browser, selector) {
   await browser.$(selector).waitForEnabled()
   // Resolve the trigger in the webview: this driver does not deserialize remote elements.
   const focused = await browser.execute((selector) => {

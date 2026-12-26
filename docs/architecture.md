@@ -409,7 +409,7 @@ Start with the fewest that keep the boundaries enforceable. Split further only w
 | adapter crates | `bytebite-code-codex`, `bytebite-code-claude`, `bytebite-code-antigravity` and `bytebite-code-opencode`: provider protocol and policy translation. The Antigravity and OpenCode adapters also use `bytebite-code-acp` (GEN-302). | contracts, provider, runtime |
 | `bytebite-code-remote-wire` | Shared ALPN, stream limits, compression and bounded response decoding for native and WebAssembly clients. | none |
 | `bytebite-code-remote-io` | Host-owned PTY leases and workspace-relative file transfers with cancellation, bounded memory and verified publication. | contracts, checkpoint, runtime on Unix, owned-process on Windows |
-| `bytebite-code-remote` | Separate host and outbound identities, local approval, device membership and lease checks, event cursors and authenticated calls into one selected engine. | contracts, engine, remote-wire, remote-io |
+| `bytebite-code-remote` | Separate host and outbound identities joined as one device by a single sign-in, local approval, device membership and lease checks, event cursors and authenticated calls into one selected engine. | contracts, engine, remote-wire, remote-io |
 | `services/remote` | Standalone account directory, web assets, per-account Iroh relay and opt-in push dispatcher. No engine, adapter or Tauri dependency. | contracts |
 | `apps/desktop/src-tauri` | The binary: wires adapters into the engine and exposes it to the web view.                | everything above         |
 

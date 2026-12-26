@@ -58,6 +58,7 @@ mod editor;
 mod external_link;
 mod folder_window;
 mod keep_awake;
+mod launch_at_login;
 #[cfg(feature = "measure")]
 mod measurement;
 mod named_provider;
@@ -985,6 +986,8 @@ fn main() {
             #[cfg(windows)]
             window_snap::set_maximize_target,
             external_link::open_external_link,
+            launch_at_login::read_launch_at_login,
+            launch_at_login::set_launch_at_login,
             keep_awake::read_keep_awake,
             connect,
             window_close::confirm_window_close,
