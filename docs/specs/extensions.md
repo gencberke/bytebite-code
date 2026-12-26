@@ -6,9 +6,11 @@ Status: draft
 the handoff to the [slash menu](slash-menu.md). The owner chose an Extensions
 page from the sidebar below Dashboard, assignments by Project and harness,
 update visibility and native configuration that can also affect the CLI
-(2026-12-26). The layout, rules below and changes to the agreed slash behavior
-are proposals. The [gallery](../../apps/desktop/src/components/extensions/extensions.fixture.tsx)
-uses fixed examples. No provider writes or live checks are connected.
+(2026-12-26). The owner chose the standalone layout in `ce1ab270` with grouped
+types, clearer filters and larger stacked harness marks. See the
+[visual reference](../design/ui-implementation-checkpoint.md#extensions).
+The write rules and changes to the agreed slash behavior remain proposals. The [gallery](../../apps/desktop/src/components/extensions/extensions.fixture.tsx)
+uses fixed examples. Fixture controls never change native settings.
 
 ## Purpose
 
@@ -37,7 +39,7 @@ out of this page. Its sidebar entry remains available from a conversation.
 - A profile has a default across projects. A Project can inherit, enable or
   disable a resource for each compatible profile. Inherit removes only that
   override. Choosing a Project filters the view and never changes access by
-  itself. Without a Project, show profile defaults. Never turn an unavailable
+  itself. All projects summarizes matches. Profile defaults are a separate edit target. Never turn an unavailable
   project-level change into a global one. Policies and provider precedence
   determine what actually wins. An unsupported override explains the limit.
 - Use the narrowest supported native operation. Preview the affected profile,
@@ -54,8 +56,7 @@ out of this page. Its sidebar entry remains available from a conversation.
 
 ### Discovery and installation
 
-Open Discover from the sidebar on first visit. Group available additions by
-what they help someone do. Collections narrow the list and never install a
+Open Discover from the sidebar on first visit. Group available additions by type. Keep the task collections above them. Collections narrow the list and never install a
 bundle on their own. The plus button opens a review. Installed shows existing
 copies, including disabled ones. Keep each list's search and type filter when
 switching views. Going back from details restores position and keyboard focus.
@@ -81,10 +82,13 @@ reinstalling a package or widening its access.
 
 ### Installed and configuration
 
-Keep the current Project and profile above the list while scrolling. The
-switch changes access for that target. A named source opens its own page
-with the inherited rule and a way to restore it. Leave other copies alone.
-Show a gap between configured and active access until the Session catches up.
+Keep Project, harness and type filters together above the list. Each starts
+at All and can be reset. Group Plugins, MCP servers and Skills under separate
+headings. The combined view summarizes matching harnesses with overlapping
+marks and names their scope on hover or keyboard focus. It offers no bulk
+switch. Only show an access switch for a specific, supported target. Describe
+where the default comes from in details. Keep the list free of routine status
+labels. Leave other copies alone. Show a gap between configured and active access until the Session catches up.
 
 Expose only the controls supported by the selected target. Examples include
 plugin components, Skill invocation, the MCP endpoint and per-tool access.
@@ -165,7 +169,7 @@ approved preview in the assembled app.
 ## Open questions
 
 The owner replaced the Session tab proposal with a standalone destination
-on 2026-12-26. The current candidates are `discover`, `installed`,
+on 2026-12-26. The gallery states include `discover`, `installed`,
 `configuration`, `install`, `narrow`, `updates`, `reviewUpdate` and
 `slashMenu`. They use example listings, capabilities and versions.
 Before enabling changes, establish which operations each installed harness

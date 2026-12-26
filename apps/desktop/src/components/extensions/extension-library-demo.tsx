@@ -1,43 +1,11 @@
-// GEN-386. Browsing shows only installable samples. Management has one explicit target.
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
-import { ChevronDownMdIcon, ChevronRightMdIcon, PlusIcon, UpgradeIcon } from '@/components/ui/icons'
+import { ChevronRightMdIcon, PlusIcon } from '@/components/ui/icons'
 import { RowButton } from '@/components/ui/row-button'
-import { Switch } from '@/components/ui/switch'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger
-} from '@/components/ui/dropdown-menu'
-import { cn } from '@/lib/class-names'
-import { ProfileChoice, ProjectChoice, type AccessDemo } from './extension-access-demo'
+import type { AccessDemo } from './extension-access-demo'
 import { CollectionArtwork, ResourceIcon } from './extension-artwork'
-import { collections, directory, types, type Collection, type ExtensionSample } from './extension-samples'
-
-export function KindChoice({ kind, setKind }: { kind: string; setKind: (kind: string) => void }) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button size="sm" variant="ghost" className="font-normal text-secondary-foreground">
-          {kind || 'All types'}
-          <ChevronDownMdIcon />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-40">
-        <DropdownMenuRadioGroup value={kind} onValueChange={setKind}>
-          <DropdownMenuRadioItem value="">All types</DropdownMenuRadioItem>
-          {types.map((type) => (
-            <DropdownMenuRadioItem value={type + 's'} key={type}>
-              {type}s
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-}
+import { InstalledList, LibraryFilters, kinds, type ExtensionRow, type LibraryFilter } from './extension-library'
+import { collections, directory, folders, profiles, type Collection, type ExtensionSample } from './extension-samples'
 
 type CatalogProps = {
   items: ExtensionSample[]
@@ -48,7 +16,7 @@ type CatalogProps = {
 }
 function matches(item: ExtensionSample, query: string, kind: string) {
   return (
-    (!kind || kind === item.kind + 's') &&
+    (!kind || kind === item.kind) &&
     [item.name, item.source, item.kind, item.description, ...(item.bundled ?? [])]
       .join(' ')
       .toLowerCase()
@@ -82,12 +50,13 @@ export function Discover({
   selectCollection: (collection: Collection) => void
   install: (item: ExtensionSample) => void
 }) {
-  const groups = (collection ? [{ title: collection.name, items: collection.items }] : directory)
-    .map((group) => ({
-      ...group,
-      items: group.items.filter((item) => !items.includes(item) && matches(item, query, kind))
+  const candidates = collection?.items ?? directory.flatMap((group) => group.items)
+  const groups = kinds
+    .map((type) => ({
+      title: type + 's',
+      items: candidates.filter((item) => item.kind === type && !items.includes(item) && matches(item, query, kind))
     }))
-    .filter((group) => group.items.length)
+    .filter((g) => g.items.length)
   if (!groups.length) return <Empty clear={clear} installed={false} />
   return (
     <div className="flex flex-col gap-8">
@@ -122,10 +91,15 @@ export function Discover({
           })}
         </div>
       )}
+      {collection && (
+        <div className="space-y-1">
+          <h2 className="text-title">{collection.name}</h2>
+          <p className="text-muted-foreground">{collection.description}</p>
+        </div>
+      )}
       {groups.map((group) => (
         <section key={group.title} className="space-y-3">
           <h2 className="font-medium text-reading">{group.title}</h2>
-          {collection && <p className="text-muted-foreground">{collection.description}</p>}
           <div className="grid gap-x-12 gap-y-1 @2xl/panel:grid-cols-2">
             {group.items.map((item) => (
               <div
@@ -137,9 +111,6 @@ export function Discover({
                   <span className="flex min-w-0 flex-col gap-0.5">
                     <span className="flex min-w-0 items-center gap-2">
                       <span className="truncate font-medium">{item.name}</span>
-                      <span className="shrink-0 text-xs text-muted-foreground">
-                        {item.kind === 'MCP server' ? 'MCP' : item.kind}
-                      </span>
                     </span>
                     <span className="truncate text-row text-muted-foreground">{item.description}</span>
                   </span>
@@ -161,101 +132,97 @@ export function Discover({
   )
 }
 
+const projectOptions = folders.map((name) => ({ name, id: name }))
+const harnessOptions = profiles.map((provider) => ({ name: provider.name, id: provider.mark, provider }))
+
 export function Installed({
   items,
-  query,
-  kind,
-  clear,
   open,
   access,
   updated,
-  review
-}: CatalogProps & { access: AccessDemo; updated: Set<string>; review: (item: ExtensionSample) => void }) {
-  const { profile, project, global } = access
-  const visible = items.filter((item) => matches(item, query, kind))
+  review,
+  filter,
+  change
+}: Pick<CatalogProps, 'items' | 'open'> & {
+  access: AccessDemo
+  updated: Set<string>
+  review: (item: ExtensionSample) => void
+  filter: LibraryFilter
+  change: (next: LibraryFilter) => void
+}) {
+  const { project, harness, query, kind } = filter
+  const rows: ExtensionRow[] = []
+  for (const item of items) {
+    if (!matches(item, query, kind) || (item.projectOnly && project && project !== 'ledger-api')) continue
+    const supported = profiles.filter((p) => (!harness || p.mark === harness) && item.defaults[p.mark])
+    if (!supported.length) continue
+    const active = supported
+      .map((profile) => ({
+        profile,
+        projects: (item.projectOnly ? ['ledger-api'] : project ? [project] : folders).filter(
+          (folder) => access.read({ item, profile }, folder).enabled
+        )
+      }))
+      .filter((p) => p.projects.length)
+    const profile = supported[0]!
+    const target = { item, profile }
+    const { enabled, pendingReload } = access.read(target, project)
+    const other = access.otherCopy(target, project)
+    const single = !!harness && !!project
+    const bundled =
+      query.trim() && item.bundled?.find((child) => child.toLowerCase().includes(query.trim().toLowerCase()))
+    const hasUpdate =
+      item.update &&
+      (!harness || item.update.profile === harness) &&
+      (item.name !== 'PostgreSQL' || !project || project === 'ledger-api')
+    const choose = () => {
+      access.choose(project)
+      access.chooseProfile(profile)
+    }
+    rows.push({
+      ...item,
+      id: item.name,
+      description: bundled ? 'Includes ' + bundled : item.description,
+      providers: active.map((p) => p.profile),
+      summary: active.length
+        ? 'Enabled in\n' + active.map((p) => p.profile.name + ' · ' + p.projects.join(', ')).join('\n')
+        : 'Off for this selection',
+      open: () => {
+        if (single) choose()
+        open(item)
+      },
+      review: hasUpdate && !updated.has(item.name) ? () => review(item) : undefined,
+      hint: single
+        ? [!enabled && other, (pendingReload || (hasUpdate && updated.has(item.name))) && 'Reload needed']
+            .filter(Boolean)
+            .join(' · ')
+        : undefined,
+      access: single
+        ? {
+            label: [item.name, profile.name, project].join(' · '),
+            enabled,
+            change: (on) => {
+              choose()
+              access.setChange({ ...target, next: on ? 'On' : 'Off' })
+            }
+          }
+        : undefined
+    })
+  }
   return (
     <div className="space-y-4">
-      <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 bg-panel py-1">
-        <h2 className="font-medium text-reading">{global ? 'Profile defaults' : 'Project access'}</h2>
-        <div className="flex flex-wrap items-center gap-2">
-          <ProjectChoice project={project} onChoose={access.choose} />
-          <ProfileChoice profile={profile} choose={access.chooseProfile} />
-        </div>
-      </div>
+      <LibraryFilters value={filter} change={change} projects={projectOptions} harnesses={harnessOptions} />
       {access.notice && (
         <p role="status" className="text-row text-secondary-foreground">
           {access.notice}
         </p>
       )}
-      {!visible.length && <Empty clear={clear} installed />}
-      <div>
-        {visible.map((item) => {
-          const target = { item, profile }
-          const { enabled, base, rule, pendingReload } = access.read(target)
-          const other = access.otherCopy(target)
-          const bundled =
-            query.trim() && item.bundled?.find((child) => child.toLowerCase().includes(query.toLowerCase()))
-          const hasUpdate = item.update?.profile === profile.mark && !updated.has(item.name)
-          const updatedHere = item.update && updated.has(item.name) && item.update.profile === profile.mark
-          const hint = !base
-            ? 'Unavailable for ' + profile.name
-            : pendingReload || updatedHere
-              ? (!enabled && other ? other + ' · ' : '') + 'Reload needed'
-              : !enabled && other
-                ? other
-                : rule === 'Default'
-                  ? 'Inherited'
-                  : ''
-          return (
-            <div key={item.name} className="flex items-center gap-3 border-b last:border-b-0 @max-md/panel:gap-1">
-              <RowButton
-                variant="quiet"
-                className="-ml-2 min-h-19 flex-1 gap-3 px-2 py-3 hover:bg-accent"
-                onClick={() => open(item)}
-              >
-                <ResourceIcon item={item} />
-                <span className="flex min-w-0 flex-col gap-1">
-                  <span className="flex min-w-0 flex-wrap items-center gap-2">
-                    <span className="truncate font-medium">{item.name}</span>
-                    <span className="text-xs text-muted-foreground">{item.kind}</span>
-                  </span>
-                  <span className="truncate text-row text-muted-foreground">
-                    {bundled ? 'Includes ' + bundled : item.description}
-                  </span>
-                  {hint && <span className="text-xs text-muted-foreground @lg/panel:hidden">{hint}</span>}
-                </span>
-              </RowButton>
-              {hasUpdate && (
-                <IconButton
-                  label={'Review update for ' + item.name}
-                  onClick={() => review(item)}
-                  className="text-status-warning-text"
-                >
-                  <UpgradeIcon />
-                </IconButton>
-              )}
-              <span
-                className={cn(
-                  'hidden text-xs text-muted-foreground @lg/panel:inline',
-                  pendingReload && 'text-status-warning-text'
-                )}
-              >
-                {hint}
-              </span>
-              {base ? (
-                <Switch
-                  checked={enabled}
-                  aria-label={[item.name, profile.name, project, rule].join(' · ')}
-                  onCheckedChange={(on) => access.setChange({ ...target, next: on ? 'On' : 'Off' })}
-                />
-              ) : null}
-              <IconButton label={'Configure ' + item.name} onClick={() => open(item)} className="text-muted-foreground">
-                <ChevronRightMdIcon />
-              </IconButton>
-            </div>
-          )
-        })}
-      </div>
+      {!rows.length && (
+        <p role="status" className="py-16 text-center text-muted-foreground">
+          No matching installed extensions
+        </p>
+      )}
+      <InstalledList rows={rows} />
     </div>
   )
 }

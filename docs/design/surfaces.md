@@ -70,6 +70,17 @@ After the user archives a Session, the Archived heading offers Undo for a few se
 
 Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberke/issue/GEN-45), [spec](../specs/session-archive.md)): Archive sits in its own group before Delete in every Session menu, and an archived Session leaves both active lists and moves to the fixed, collapsible Archived section above the sidebar footer (GEN-310). Open reads the Session and Restore returns it to the active list. The sidebar and Settings share a paged archive. On either surface, a refusal shows where other sidebar action failures show. Settings → Archive contains independent archive and deletion period menus ([GEN-335](https://linear.app/gencberke/issue/GEN-335), pending visual review) and Archived sessions (title, Project and archive time, newest first, Show more, and Open and Restore on each row); these choices are proposed, built as the default. An archived Session opened to read keeps its history and offers Restore in place of sending. The original composites are `session-list/session-archive` and `settings/session-archive-settings`.
 
+## Extensions
+
+[Behavior](../specs/extensions.md) · [Visual reference](ui-implementation-checkpoint.md#extensions).
+
+Open the page from the sidebar below Dashboard, outside the Session tabs.
+Keep the header, local search and task collections. Separate Discover,
+Installed and Updates. Group entries under Plugins, MCP servers and Skills.
+Installed starts with All projects, All harnesses and All types together.
+Show overlapping harness marks with their scope on hover and focus. Keep
+ordinary defaults in details. A combined view has no bulk access switch.
+
 ## Dashboard
 
 [First design, D-89](../decisions.md#d-89-keep-recent-project-recaps-visible-while-asking-questions)

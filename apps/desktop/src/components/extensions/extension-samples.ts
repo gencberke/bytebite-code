@@ -134,8 +134,6 @@ export const inventory: ExtensionSample[] = [
   }
 ]
 
-export const types = ['Plugin', 'MCP server', 'Skill'] as const
-
 // Fixed offerings for the design, never fetched or run. Availability belongs to a specific profile.
 const allOff: Access = { codex: 'Off', claude: 'Off', antigravity: 'Off', opencode: 'Off' }
 function listing(

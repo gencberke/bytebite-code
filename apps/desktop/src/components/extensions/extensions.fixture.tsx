@@ -9,3 +9,5 @@ export const updates = defineFixture({ width: 1320, render: () => <ExtensionsDem
 export const reviewUpdate = defineFixture({ width: 1320, render: () => <ExtensionsDemo start="review" /> })
 export const slashMenu = defineFixture({ width: 1320, render: () => <ExtensionsDemo start="slash" /> })
 export const narrow = defineFixture({ width: 556, render: () => <ExtensionsDemo narrow /> })
+export const filtered = defineFixture({ width: 1320, render: () => <ExtensionsDemo start="filtered" /> })
+export const installedNarrow = defineFixture({ width: 465, render: () => <ExtensionsDemo start="installed" narrow /> })
