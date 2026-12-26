@@ -24,6 +24,17 @@ one selected model returns a DashboardReply with Project IDs, suggested
 questions, answer, relevant note indices or draft. Delivery uses the existing
 Session commands and their receipts.
 
+## Side chat
+
+The [Side chat proposal](../specs/side-chat.md) needs availability for the
+parent Session, the effective model and permissions, the snapshot boundary
+and any omissions. Keep the side draft, quoted passage, ordered messages,
+active Turn, tool receipts, Requests and outcome separate from the parent.
+Stop targets side work alone. Distinguish hiding the panel from discarding
+a chat. Undo needs the closed chat's identity and deadline. Restoring it
+does not restart a command.
+Returning a quote needs the result of saving it to the original draft.
+
 ## Sessions and the sidebar
 
 `components/session-list/`. [O2, O4, R3] M1; the activity view is M2.

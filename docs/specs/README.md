@@ -25,6 +25,7 @@ For example, Session fork defers Bring back and History disk space separates shi
 ### Conversation and controls
 
 - [Session continuation](session-continuation.md)
+- [Side chat](side-chat.md)
 - [Queued messages](queued-messages-draft.md)
 - [Question Requests](question-requests-draft.md)
 - [Message attachments](message-attachments.md)

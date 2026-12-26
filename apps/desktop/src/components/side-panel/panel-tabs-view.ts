@@ -11,6 +11,8 @@ export type PanelTabView =
   | { id: string; kind: 'file'; title: string; path: string }
   /** A subagent opened from a compact row in the parent Turn (GEN-308). */
   | { id: string; kind: 'subagent'; title: string }
+  /** A disposable conversation beside its parent (GEN-374 preview). */
+  | { id: 'side-chat'; kind: 'side-chat'; title: string }
   /** The page "+" opens, and the panel's only tab when nothing else is open. */
   | { id: 'new'; kind: 'new'; title: string }
 

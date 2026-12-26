@@ -211,7 +211,9 @@ function PanelTab({
           data-slot="panel-tab"
           data-current={current ? 'true' : undefined}
           className={cn(
-            'group/tab relative flex h-control-sm min-w-32 max-w-36 shrink-0 items-center rounded-md transition-control',
+            'group/tab relative flex h-control-sm max-w-36 shrink-0 items-center rounded-md transition-control',
+            // Keep the disposable chat's close action visible beside Changes at 320 px.
+            tab.kind === 'side-chat' ? 'min-w-24' : 'min-w-32',
             current ? 'bg-inset text-foreground' : 'text-muted-foreground can-hover:hover:text-foreground'
           )}
         >
@@ -244,7 +246,7 @@ function PanelTab({
           <IconButton
             size="2xs"
             label={`Close ${tab.title}`}
-            tooltip="Close tab"
+            tooltip={tab.kind === 'side-chat' ? 'Discard side chat' : 'Close tab'}
             onClick={(event) => onClose(event.detail === 0)}
             className="absolute right-1 can-hover:opacity-0 can-hover:group-hover/tab:opacity-100 can-hover:group-focus-within/tab:opacity-100 can-hover:group-data-[current=true]/tab:opacity-100"
           >
@@ -253,7 +255,9 @@ function PanelTab({
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent data-panel-tab-menu>
-        <ContextMenuItem onSelect={() => onClose(true)}>Close</ContextMenuItem>
+        <ContextMenuItem onSelect={() => onClose(true)}>
+          {tab.kind === 'side-chat' ? 'Discard side chat' : 'Close'}
+        </ContextMenuItem>
         {drag ? (
           <>
             <ContextMenuItem disabled={!left} onSelect={() => left && onMove(left)}>

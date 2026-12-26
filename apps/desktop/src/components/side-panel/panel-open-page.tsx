@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import {
+  ChatsIcon,
   CompareIcon,
   FoldersIcon,
   RobotIcon,
@@ -24,10 +25,12 @@ export function PanelOpenPage({
   items,
   onOpen,
   paths = [],
-  onOpenFile
+  onOpenFile,
+  sideChat
 }: {
   items: PanelOpenItemView[]
   onOpen: (id: PanelOpenItemView['id']) => void
+  sideChat?: { summary: string; onOpen: () => void }
   paths?: string[]
   onOpenFile?: (path: string) => void
 }) {
@@ -80,6 +83,15 @@ export function PanelOpenPage({
               </li>
             )
           })}
+          {sideChat && (
+            <li className="min-w-0">
+              <RowButton onClick={sideChat.onOpen} className="h-control-lg px-2 text-row">
+                <ChatsIcon className="size-4 shrink-0 text-muted-foreground" />
+                <span className="shrink-0">Side chat</span>
+                <span className="ml-auto truncate text-xs text-muted-foreground">{sideChat.summary}</span>
+              </RowButton>
+            </li>
+          )}
         </ul>
       )}
       {query && onOpenFile && (

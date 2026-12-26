@@ -2191,3 +2191,15 @@ sessions stays off by default.
 
 Why data rather than plug-in code: a drawing needs no code, and code from a
 friend's agent inside the app would.
+
+## D-99: Side chats inherit permissions and are discarded on close
+
+Status: accepted
+
+Owner, 2026-12-26, [GEN-374](https://linear.app/gencberke/issue/GEN-374).
+A [side chat](specs/side-chat.md) is quick to open and throw away. It
+inherits the main Session's permissions and can edit files and run commands
+in the same workspace where those permissions allow. Closing the chat
+discards its conversation without keeping a history list. Offer a short
+chance to undo the close, around ten seconds. Discarding a conversation
+does not undo file edits or commands.
