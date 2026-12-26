@@ -10,11 +10,13 @@ export function useLocalHistory(source?: LocalHistory) {
   const refresh = source?.attached ? undefined : source?.refresh
   const key = id && 'bytebite.localHistory.' + id
   const [enabled, setEnabled] = useState(false)
+  const [loadedKey, setLoadedKey] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState({ message: '', error: false })
   const generation = useRef(0)
   const pending = useRef(false)
   const queued = useRef(false)
+  const returnDue = useRef(true)
 
   useEffect(() => {
     try {
@@ -22,6 +24,7 @@ export function useLocalHistory(source?: LocalHistory) {
     } catch {
       setEnabled(false)
     }
+    setLoadedKey(key)
   }, [key])
 
   useEffect(() => {
@@ -65,15 +68,22 @@ export function useLocalHistory(source?: LocalHistory) {
     }
   }, [refresh])
 
+  // The pane is keyed by Session: one check belongs to this mount when its
+  // preference loads. Availability changes under the same mount do not scan.
   useEffect(() => {
-    if (!enabled || !refresh) return
+    if (loadedKey !== key || !returnDue.current) return
+    returnDue.current = false
+    if (enabled) void check()
+  }, [check, enabled, key, loadedKey])
+
+  useEffect(() => {
+    if (!enabled || loadedKey !== key || !refresh) return
     const onReturn = () => {
       void check()
     }
-    onReturn()
     window.addEventListener('focus', onReturn)
     return () => window.removeEventListener('focus', onReturn)
-  }, [enabled, refresh, check])
+  }, [check, enabled, key, loadedKey, refresh])
 
   if (!key) return
   return {
@@ -93,6 +103,7 @@ export function useLocalHistory(source?: LocalHistory) {
           setBusy(false)
         }
         setEnabled(value)
+        if (value && !enabled && loadedKey === key && refresh) void check()
       } catch {
         setResult({ message: 'Could not save this preference. Check manually instead.', error: true })
       }

@@ -111,10 +111,12 @@ export function FileViewer({
     const anchor = current?.anchor
     const line = plainLine ?? anchor?.line
     if (!line) return
-    const row = node.querySelector<HTMLElement>(`[data-file-line="${Math.min(plainTo, Math.max(plainFrom, line))}"]`)
-    if (row) node.scrollTop = row.offsetTop + (plainLine ? -node.clientHeight / 2 : (anchor?.offset ?? 0))
+    const shown = Math.min(plainTo, Math.max(plainFrom, line))
+    const row = node.querySelector<HTMLElement>(`[data-file-line="${shown}"]`)
+    const offset = plainLine ? -node.clientHeight / 2 : (anchor?.offset ?? 0)
+    if (row) node.scrollTop = row.offsetTop + offset
     node.scrollLeft = anchor?.left ?? 0
-    if (plainLine) current?.remember(anchor, plainReveal)
+    if (plainLine) current?.remember({ line: shown, offset: row ? offset : 0, left: node.scrollLeft }, plainReveal)
   }, [plainFrom, plainTo, plainLine, plainReveal, view.wrap])
   const editor = view.editor === 'default app' ? 'the default app' : view.editor
 

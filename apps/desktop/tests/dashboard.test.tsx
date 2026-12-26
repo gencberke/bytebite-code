@@ -349,6 +349,83 @@ test('automatic recap requires focus and stops on blur, hiding, coverage or unmo
   }
 })
 
+test('Dashboard holds the usage-limit watch only while focused and uncovered', async () => {
+  const { flow, controller } = setup()
+  let acquires = 0
+  let releases = 0
+  let active = 0
+  controller.watchUsageLimits = () => {
+    acquires++
+    active++
+    let done = false
+    return () => {
+      if (done) return
+      done = true
+      releases++
+      active--
+    }
+  }
+  let visibility: 'visible' | 'hidden' = 'visible'
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility })
+  const root = createRoot(document.body.appendChild(document.createElement('div')))
+  function Screen({ covered }: { covered: boolean }) {
+    const state = useSyncExternalStore(flow.view.subscribe, flow.view.read)
+    useDashboardRefresh(
+      controller as unknown as SessionController,
+      flow,
+      state,
+      selection,
+      [project('active')],
+      covered
+    )
+    return null
+  }
+  try {
+    await act(async () => root.render(<Screen covered={false} />))
+    assert.equal(acquires, 1)
+    assert.equal(active, 1)
+    await act(async () => root.render(<Screen covered />))
+    assert.equal(releases, 1)
+    assert.equal(active, 0)
+    await act(async () => root.render(<Screen covered={false} />))
+    assert.equal(acquires, 2)
+    assert.equal(active, 1)
+    document.hasFocus = () => false
+    await act(async () => {
+      window.dispatchEvent(new window.Event('blur'))
+    })
+    assert.equal(releases, 2)
+    assert.equal(active, 0)
+    document.hasFocus = () => true
+    await act(async () => {
+      window.dispatchEvent(new window.Event('focus'))
+    })
+    assert.equal(acquires, 3)
+    assert.equal(active, 1)
+    visibility = 'hidden'
+    await act(async () => {
+      document.dispatchEvent(new window.Event('visibilitychange'))
+    })
+    assert.equal(releases, 3)
+    assert.equal(active, 0)
+    visibility = 'visible'
+    await act(async () => {
+      document.dispatchEvent(new window.Event('visibilitychange'))
+    })
+    assert.equal(acquires, 4)
+    assert.equal(active, 1)
+    await act(async () => {
+      window.dispatchEvent(new window.Event('focus'))
+    })
+    assert.equal(acquires, 4, 'an already held lease is not acquired again')
+    assert.equal(active, 1)
+  } finally {
+    await act(async () => root.unmount())
+  }
+  assert.equal(active, 0)
+  assert.equal(releases, 4)
+})
+
 test('automatic cancellation leaves explicit requests alone and Undo clear survives a late answer', async () => {
   const { flow, source, requests } = setup()
   source.cancel = async () => assert.fail('explicit request cancelled')

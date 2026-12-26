@@ -87,9 +87,11 @@ function endedTaskHeader(item: HistoryItem, active: boolean, task: BackgroundTas
   if (state.kind !== 'ended') return header
   const status =
     state.reason === 'exited'
-      ? state.exitCode
-        ? 'failed'
-        : 'succeeded'
+      ? state.exitCode == null
+        ? 'unknown'
+        : state.exitCode === 0
+          ? 'succeeded'
+          : 'failed'
       : state.reason === 'unknown'
         ? 'unknown'
         : 'interrupted'

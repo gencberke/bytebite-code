@@ -63,19 +63,27 @@ export function useFindHighlight(
         if (currentNavigation.finish(true) !== false) latestReveal.current(range)
       }
     }
+    function waitingForNavigation() {
+      const current = latestNavigation.current
+      return !!current && finishedNavigation.current !== current
+    }
     function schedule() {
       if (stopped || frame !== undefined || hiddenPaint !== undefined) return
-      // WebKit suspends animation frames for an occluded window. An explicit
-      // jump must still repaint when its content arrives.
-      if (document.hidden) hiddenPaint = setTimeout(paint, 0)
-      else frame = requestAnimationFrame(paint)
+      if (document.hidden) {
+        // WebKit suspends animation frames for an occluded window. An explicit
+        // jump still repaints when its content arrives; settled text waits.
+        if (waitingForNavigation()) hiddenPaint = setTimeout(paint, 0)
+      } else frame = requestAnimationFrame(paint)
     }
     function visibilityChanged() {
       if (frame !== undefined) cancelAnimationFrame(frame)
       frame = undefined
+      if (hiddenPaint !== undefined) clearTimeout(hiddenPaint)
+      hiddenPaint = undefined
       schedule()
     }
     const observer = new MutationObserver((changes) => {
+      if (document.hidden && !waitingForNavigation()) return
       // Most mutations during a live Turn are unrelated to a settled search hit.
       if (
         changes.some(

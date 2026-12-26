@@ -23,7 +23,10 @@ export class WorkspacePreviewBudget {
     const inactive: BudgetedPreview[] = []
     for (const collect of this.panes) collect(inactive)
     let remaining = inactivePreviewBytes
-    for (const file of inactive.sort((a, b) => b.used - a.used)) {
+    // Prefer the verified body that a pending image response can reuse.
+    // It still counts toward the same limit across every pane.
+    const revalidating = (file: BudgetedPreview) => Number(file.pending && file.result?.content.kind === 'image')
+    for (const file of inactive.sort((a, b) => revalidating(b) - revalidating(a) || b.used - a.used)) {
       const content = file.result?.content
       if (!content) continue
       const bytes =

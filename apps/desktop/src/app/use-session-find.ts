@@ -53,32 +53,47 @@ export function useSessionFind(controller: SessionController, view: SelectedSess
     const id = ++ticket.current
     const sessionId = opening.sessionId
     let running = false
-    let dirty = false
+    let dirty = true
     let timer: ReturnType<typeof setTimeout> | undefined
     const origin = request.hit?.target
     const start = controller.readingItem()
     const current = () => ticket.current === id && controller.read().timeline === history && !history.refreshing()
+    const schedule = (delay: number) => {
+      if (!dirty || document.hidden || running || timer !== undefined) return
+      timer = setTimeout(() => void read(), delay)
+    }
     const changed = () => {
       dirty = true
-      if (!timer && !running) timer = setTimeout(() => void read(true), 250)
+      schedule(250)
     }
-    async function read(refresh: boolean) {
+    async function read() {
       timer = undefined
-      if (!current()) return
+      if (!current() || document.hidden) return
+      // A window hidden during a jump still owes the user its offset and
+      // expected text. Only a completed request becomes a live refresh.
+      const refresh = consumed.current === request
       running = true
       dirty = false
       const previous = selected.current
       try {
-        const rows = await readSearch(source!.find, current, () =>
-          source!.find({
-            sessionId,
-            query,
-            start: previous?.position ?? origin?.position ?? (start ? { itemId: start, occurrence: 0 } : null),
-            offset: refresh || consumed.current === request ? 0 : request.offset,
-            expectedText: !refresh && consumed.current !== request && origin ? origin.textRef : null
-          })
+        const rows = await readSearch(
+          source!.find,
+          () => !document.hidden && current(),
+          () =>
+            source!.find({
+              sessionId,
+              query,
+              start: previous?.position ?? origin?.position ?? (start ? { itemId: start, occurrence: 0 } : null),
+              offset: refresh ? 0 : request.offset,
+              expectedText: !refresh && origin ? origin.textRef : null
+            })
         )
-        if (!current() || !rows) return
+        if (!current()) return
+        if (document.hidden) {
+          dirty = true
+          return
+        }
+        if (!rows) return
         if (rows.epoch !== history!.scope.epoch || rows.sessionId !== sessionId) {
           setStatus({ kind: 'error' })
           return
@@ -127,21 +142,32 @@ export function useSessionFind(controller: SessionController, view: SelectedSess
         }
         navigate(next)
       } catch (error) {
-        if (current()) {
-          navigate(undefined)
-          showMatch(undefined)
-          setStatus({ kind: String(error).includes('no longer available') ? 'missing' : 'error' })
+        if (!current()) return
+        if (document.hidden) {
+          dirty = true
+          return
         }
+        navigate(undefined)
+        showMatch(undefined)
+        setStatus({ kind: String(error).includes('no longer available') ? 'missing' : 'error' })
       } finally {
         running = false
-        if (dirty && current()) changed()
+        if (current()) schedule(250)
       }
     }
-    timer = setTimeout(() => void read(false), request.offset || request.hit ? 0 : 100)
+    const visibilityChanged = () => {
+      if (document.hidden) {
+        clearTimeout(timer)
+        timer = undefined
+      } else schedule(0)
+    }
+    schedule(request.offset || request.hit ? 0 : 100)
+    document.addEventListener('visibilitychange', visibilityChanged)
     const stop = history.watchFind(changed)
     return () => {
       ticket.current++
       clearTimeout(timer)
+      document.removeEventListener('visibilitychange', visibilityChanged)
       stop()
     }
   }, [opening, controller, source, history, query, request])

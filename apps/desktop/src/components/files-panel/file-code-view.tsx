@@ -156,7 +156,17 @@ export function FileCodeView({
     })
     const node = container.current
     if (node) node.scrollLeft = anchor?.left ?? 0
-    if (revealLine) current?.remember(anchor, reveal)
+    if (revealLine) {
+      // Keep the revealed line centered when the stored anchor is restored
+      // with align start: its offset is negative of the line's distance below
+      // the viewport top.
+      const height = lineHeight ?? (node ? Number.parseFloat(getComputedStyle(node).lineHeight) : NaN)
+      const centered =
+        node && Number.isFinite(height) && height > 0 && node.clientHeight > 0
+          ? Math.max(0, (node.clientHeight - height) / 2)
+          : 0
+      current?.remember({ line: Math.min(total, revealLine), offset: -centered, left: node?.scrollLeft ?? 0 }, reveal)
+    }
   }, [path, items, total, wrap, lineHeight, reveal, revealLine])
 
   return (

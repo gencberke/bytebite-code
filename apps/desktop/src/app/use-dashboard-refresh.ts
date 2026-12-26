@@ -12,11 +12,13 @@ export function useDashboardRefresh(
   covered: boolean,
   onSelect?: (id: string) => void
 ) {
-  useEffect(() => controller.watchUsageLimits(), [controller])
   useEffect(() => {
     void flow.usage(false)
   }, [flow])
   const [focused, setFocused] = useState(dashboardFocused)
+  const usageWatched = focused && !covered
+  // Limits refresh only while Dashboard is foreground and uncovered.
+  useEffect(() => (usageWatched ? controller.watchUsageLimits() : undefined), [controller, usageWatched])
   useLayoutEffect(() => {
     const sync = () => {
       const active = dashboardFocused()

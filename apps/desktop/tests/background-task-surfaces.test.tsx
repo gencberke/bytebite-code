@@ -471,14 +471,20 @@ test('a saved reply folds commands that ended with its Turn and keeps later resu
   const engine = new ScriptedEngine({})
   const { id } = engine.addSession('build', { summary: {} })
   const turn = engine.latestTurn(id)!
-  const tasks = ['build', 'lint', 'serve'].map<BackgroundTask>((label, index) => ({
+  const tasks = ['build', 'lint', 'serve', 'probe'].map<BackgroundTask>((label, index) => ({
     id: label,
     turnId: turn.id,
     itemId: `command-${label}`,
     kind: 'command',
     label,
     startedAtMs: 2,
-    state: { kind: 'ended', reason: 'exited', exitCode: index === 0 ? 1 : 0, atMs: 11 - index, afterTurn: index === 2 },
+    state: {
+      kind: 'ended',
+      reason: 'exited',
+      exitCode: index === 3 ? null : index === 0 ? 1 : 0,
+      atMs: 11 - index,
+      afterTurn: index === 2
+    },
     outputRevision: 'done',
     outputWhileRunning: false
   }))
@@ -494,9 +500,9 @@ test('a saved reply folds commands that ended with its Turn and keeps later resu
       }
     })
   )
-  const answer = historyItem(id, turn.id, 'answer', 4, { text: textValue('reply', 'Build failed.') })
+  const answer = historyItem(id, turn.id, 'answer', 5, { text: textValue('reply', 'Build failed.') })
   engine.items.set(turn.id, [...commands, answer])
-  engine.changeTurn({ ...turn, settledAtMs: 10, itemCount: 5, finalAssistantMessage: answer })
+  engine.changeTurn({ ...turn, settledAtMs: 10, itemCount: 6, finalAssistantMessage: answer })
   engine.handlers.set('read_background_tasks', () => ({
     epoch: engine.snapshot.epoch,
     sequence: engine.snapshot.sequence,
@@ -521,7 +527,7 @@ test('a saved reply folds commands that ended with its Turn and keeps later resu
   const work = shown.querySelector('[data-slot="turn-work"]')!
   // Ended commands share one run; the task's own end counts, not how the call was reported.
   assert.equal(work.querySelectorAll('[data-slot="tool-run"]').length, 1)
-  assert.match(work.textContent!, /Ran 3 commands\s*· 1 failed/)
+  assert.match(work.textContent!, /Ran 4 commands\s*· 1 outcome unconfirmed\s*· 1 failed/)
   assert.equal(work.querySelector('[data-background-task-id]'), null)
   await ui.act(async () => {
     work.querySelector<HTMLButtonElement>('[data-slot="tool-run"] button')!.click()

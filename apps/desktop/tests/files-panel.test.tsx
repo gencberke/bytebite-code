@@ -12,6 +12,7 @@ import { codeFile, codeTheme } from '../src/components/files-panel/file-code-vie
 import { FileTree } from '../src/components/files-panel/file-tree'
 import { FileMarkdownPreview } from '../src/components/files-panel/file-markdown-preview'
 import { FileViewer } from '../src/components/files-panel/file-viewer'
+import type { FileCodePosition } from '../src/components/files-panel/files-view'
 import type { DirectoryRead } from '../src/app-source/workspace-files-source'
 import { workspaceFileView } from '../src/screens/file-viewer-mapping'
 import { workspaceTreeReader, workspaceTreeView } from '../src/screens/workspace-files-mapping'
@@ -361,6 +362,76 @@ function mountFilesPanel() {
   }
   return { window, root, container, close }
 }
+
+test('a positioned reveal remembers the revealed line so returning to the tab restores it', async () => {
+  const { window, root, container, close } = mountFilesPanel()
+  const lines = Array.from({ length: 40 }, (_, index) => ({ number: index + 1, text: `line ${index + 1}` }))
+  const rows = window.HTMLElement.prototype
+  const offsetTop = Object.getOwnPropertyDescriptor(rows, 'offsetTop')
+  const clientHeight = Object.getOwnPropertyDescriptor(rows, 'clientHeight')
+  Object.defineProperty(rows, 'offsetTop', {
+    configurable: true,
+    get() {
+      const line = (this as unknown as HTMLElement).getAttribute('data-file-line')
+      return line ? (Number(line) - 1) * 20 : 0
+    }
+  })
+  Object.defineProperty(rows, 'clientHeight', {
+    configurable: true,
+    get() {
+      return (this as unknown as HTMLElement).classList.contains('overflow-auto') ? 200 : 0
+    }
+  })
+  const calls: [Parameters<FileCodePosition['remember']>[0], number | undefined][] = []
+  const remember = (anchor: Parameters<FileCodePosition['remember']>[0], reveal?: number) => {
+    calls.push([anchor, reveal])
+  }
+  const show = (position: Omit<FileCodePosition, 'remember'>, highlight: number) =>
+    React.act(async () =>
+      root.render(
+        <TooltipProvider>
+          <FileViewer
+            view={{
+              path: 'large.txt',
+              wrap: false,
+              editor: 'Cursor',
+              state: {
+                kind: 'text',
+                lines,
+                plain: { from: 1, to: 40 },
+                highlight: { from: highlight, to: highlight }
+              }
+            }}
+            position={{ ...position, remember }}
+          />
+        </TooltipProvider>
+      )
+    )
+  const scroller = () => container.querySelector<HTMLElement>('div.overflow-auto')!
+  try {
+    await show({ reveal: 1 }, 20)
+    assert.deepEqual(calls, [[{ line: 20, offset: -100, left: 0 }, 1]])
+    assert.equal(scroller().scrollTop, 280)
+    const first = calls[0]![0]!
+    await show({ anchor: first, reveal: 2 }, 30)
+    assert.deepEqual(calls[1], [{ line: 30, offset: -100, left: 0 }, 2], 'a new link replaces the old anchor')
+    assert.equal(scroller().scrollTop, 480)
+    const second = calls[1]![0]!
+    await show({ anchor: second }, 30)
+    assert.equal(scroller().scrollTop, 480, 'handling the reveal keeps the revealed line in place')
+    assert.equal(calls.length, 2)
+    await React.act(async () => root.render(<></>))
+    await show({ anchor: second }, 30)
+    assert.equal(scroller().scrollTop, 480, 'a fresh mount restores the revealed line')
+    assert.equal(calls.length, 2)
+  } finally {
+    if (offsetTop) Object.defineProperty(rows, 'offsetTop', offsetTop)
+    else Reflect.deleteProperty(rows, 'offsetTop')
+    if (clientHeight) Object.defineProperty(rows, 'clientHeight', clientHeight)
+    else Reflect.deleteProperty(rows, 'clientHeight')
+    await close()
+  }
+})
 
 test('a preview URL remains usable until its bytes change or the viewer closes', async () => {
   const { root, container, close } = mountFilesPanel()

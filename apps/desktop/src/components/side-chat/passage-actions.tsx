@@ -51,6 +51,7 @@ export function PassageActions({
   const [passage, setPassage] = useState<Passage>()
   const [editing, setEditing] = useState(false)
   const bar = useRef<HTMLDivElement>(null)
+  const showing = !!passage
 
   useEffect(() => {
     if (editing) return
@@ -89,6 +90,13 @@ export function PassageActions({
     }
     document.addEventListener('pointerup', release)
     document.addEventListener('keyup', keyReleased)
+    const stopReading = () => {
+      document.removeEventListener('pointerup', release)
+      document.removeEventListener('keyup', keyReleased)
+    }
+    // A closed bar has nothing to reposition or dismiss on every scroll,
+    // selection, focus change or keystroke in the application.
+    if (!showing) return stopReading
     document.addEventListener('pointerdown', dismiss, true)
     document.addEventListener('focusin', dismiss)
     document.addEventListener('selectionchange', changed)
@@ -96,8 +104,7 @@ export function PassageActions({
     document.addEventListener('scroll', follow, true)
     window.addEventListener('resize', follow)
     return () => {
-      document.removeEventListener('pointerup', release)
-      document.removeEventListener('keyup', keyReleased)
+      stopReading()
       document.removeEventListener('pointerdown', dismiss, true)
       document.removeEventListener('focusin', dismiss)
       document.removeEventListener('selectionchange', changed)
@@ -105,7 +112,7 @@ export function PassageActions({
       document.removeEventListener('scroll', follow, true)
       window.removeEventListener('resize', follow)
     }
-  }, [editing])
+  }, [editing, showing])
 
   // The editor takes the selection with the focus; the passage stays marked while it is open.
   useEffect(() => {

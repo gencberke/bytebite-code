@@ -1072,3 +1072,55 @@ test('reopening an image revalidates its bytes and rejects an unmatched response
     close()
   }
 })
+
+test('a preview being revalidated keeps its verified body when inactive previews are trimmed', async () => {
+  const reads = []
+  let finishRevalidation
+  const { source, open, close } = harness(dir, (request) => {
+    reads.push(request.path)
+    if (request.path === 'big.png') {
+      if (reads.filter((path) => path === 'big.png').length === 1)
+        return result(request, {
+          kind: 'image',
+          mimeType: 'image/png',
+          sourceSha256: 'digest',
+          // 6 MiB in either the binary or UTF-16 fallback cache.
+          dataBase64: 'A'.repeat(
+            ('fromBase64' in Uint8Array && typeof Uint8Array.fromBase64 === 'function' ? 8 : 3) * 1024 * 1024
+          ),
+          width: 1,
+          height: 1
+        })
+      return new Promise((resolve) => {
+        finishRevalidation = () => resolve(result(request, { kind: 'imageUnchanged', sourceSha256: 'digest' }))
+      })
+    }
+    if (request.path === 'notes.md') return result(request, piece('n'.repeat(3 * 1024 * 1024)))
+    return result(request, piece('small'))
+  })
+  try {
+    open({ path: 'big.png' })
+    await tick()
+    assert.equal(source.file('s', 'big.png').result.content.kind, 'image')
+    source.invalidateSession('s')
+    await tick()
+    assert.equal(reads.filter((path) => path === 'big.png').length, 2, 'the image revalidation is in flight')
+    open({ path: 'notes.md' })
+    await tick()
+    open({ path: 'small.md' })
+    await tick()
+    assert.ok(source.file('s', 'big.png').result, 'the pending revalidation keeps its previous verified body')
+    assert.equal(source.file('s', 'notes.md').result, undefined, 'both bodies still share one 10 MiB budget')
+    open({ path: 'big.png' })
+    await tick()
+    finishRevalidation()
+    await tick()
+    const kept = source.file('s', 'big.png')
+    assert.equal(kept.failed, false)
+    assert.equal(kept.stale, false)
+    assert.equal(kept.result.content.kind, 'image')
+    assert.equal(reads.filter((path) => path === 'big.png').length, 2, 'the kept preview needs no second read')
+  } finally {
+    close()
+  }
+})

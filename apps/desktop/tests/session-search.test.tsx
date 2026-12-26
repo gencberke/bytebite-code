@@ -249,6 +249,75 @@ test('Find restores navigation to the same occurrence after a failed live refres
   }
 })
 
+test('hidden Find defers live refreshes until the window is visible again', async (t) => {
+  const { ScriptedEngine, openRealController, historyItem, settle } = (await import(harnessUrl)) as Harness
+  const { useSessionFind } = await import('@/app/use-session-find')
+  const ui = await mountSearch()
+  const engine = new ScriptedEngine()
+  engine.addSession('active')
+  const app = await openRealController(engine)
+  try {
+    const { controller } = app
+    await controller.select('active')
+    await settle()
+    const turnId = 'active-t1'
+    const item = historyItem('active', turnId, 'match', 1, { kind: 'assistantMessage' })
+    let hidden = false
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
+    const results = (total: number) => ({
+      epoch: engine.snapshot.epoch,
+      sequence: engine.snapshot.sequence,
+      sessionId: 'active',
+      query: 'reply',
+      totalMatches: total,
+      target: {
+        turnId,
+        position: { itemId: item.id, occurrence: 0 },
+        index: 0,
+        textRef: item.text.textRef
+      }
+    })
+    let finds = 0
+    engine.handlers.set('find_in_session', () => results(++finds))
+    const opening = { sessionId: 'active', hit: results(1), close() {} }
+    function FindHarness() {
+      const view = React.useSyncExternalStore(controller.selectedSession.subscribe, controller.selectedSession.read)
+      const find = useSessionFind(controller, view, opening)
+      return (
+        <output>
+          {find.bar?.view.kind === 'ready' ? `${find.bar.view.current}/${find.bar.view.total}` : find.bar?.view.kind}
+        </output>
+      )
+    }
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    await React.act(() => ui.root.render(<FindHarness />))
+    await React.act(async () => t.mock.timers.tick(1))
+    assert.equal(finds, 1)
+    assert.equal(document.querySelector('output')?.textContent, '1/1')
+    await React.act(async () => {
+      hidden = true
+      document.dispatchEvent(new window.Event('visibilitychange'))
+    })
+    await React.act(async () => {
+      engine.emit({ kind: 'itemChanged', sessionId: 'active', item })
+      await settle()
+    })
+    await React.act(async () => t.mock.timers.tick(1_000))
+    assert.equal(finds, 1, 'a hidden Find does not call the engine')
+    assert.equal(document.querySelector('output')?.textContent, '1/1')
+    await React.act(async () => {
+      hidden = false
+      document.dispatchEvent(new window.Event('visibilitychange'))
+    })
+    await React.act(async () => t.mock.timers.tick(1))
+    assert.equal(finds, 2, 'returning to the window refreshes once')
+    assert.equal(document.querySelector('output')?.textContent, '1/2')
+  } finally {
+    app.close()
+    await ui.close()
+  }
+})
+
 test('Find still reveals an occurrence when the message body loads after five seconds', async (t) => {
   const { useFindHighlight } = await import('@/components/session-search/find-highlight')
   const ui = await mountSearch()
@@ -295,6 +364,72 @@ test('Find still reveals an occurrence when the message body loads after five se
     assert.equal(revealed, 'needle')
     assert.deepEqual(outcomes, [true])
   } finally {
+    await ui.close()
+  }
+})
+
+test('settled Find highlighting does not repaint while the window is hidden', async (t) => {
+  const { useFindHighlight } = await import('@/components/session-search/find-highlight')
+  const ui = await mountSearch()
+  const previousHighlight = Object.getOwnPropertyDescriptor(globalThis, 'Highlight')
+  const painted: unknown[] = []
+  try {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    Object.defineProperty(document, 'hidden', { value: true })
+    Object.defineProperty(ui.dom.window.Range.prototype, 'getClientRects', { value: () => [{}] })
+    const css = (globalThis as unknown as { CSS: object }).CSS
+    Object.defineProperty(css, 'highlights', {
+      configurable: true,
+      value: {
+        set: (_name: string, range: unknown) => painted.push(range),
+        delete() {}
+      }
+    })
+    Object.defineProperty(globalThis, 'Highlight', {
+      configurable: true,
+      value: class {
+        constructor() {}
+      }
+    })
+    let finishes = 0
+    const target: FindNavigation = {
+      turnId: 'turn',
+      itemId: 'reply',
+      query: 'needle',
+      occurrence: 0,
+      textRevision: 'match',
+      sequence: 5,
+      finish() {
+        finishes++
+        return true
+      },
+      cancel() {}
+    }
+    const reveal = () => {}
+    function Transcript({ text }: { text: string }) {
+      const scroller = React.useRef<HTMLDivElement>(null)
+      useFindHighlight(scroller, target, target, reveal)
+      return (
+        <div ref={scroller} data-turn-id="outer">
+          <div data-turn-id="turn">
+            <div data-item-id="reply">
+              <span hidden data-find-body="ready" data-find-revision="match" />
+              <p data-slot="chat-markdown">{text}</p>
+            </div>
+          </div>
+        </div>
+      )
+    }
+    await React.act(() => ui.root.render(<Transcript text="A needle here." />))
+    await React.act(async () => t.mock.timers.tick(1))
+    assert.equal(finishes, 1)
+    assert.equal(painted.length, 1)
+    await React.act(() => ui.root.render(<Transcript text="A needle later." />))
+    await React.act(async () => t.mock.timers.tick(1))
+    assert.equal(painted.length, 1, 'a settled hidden highlight does not paint on later text')
+  } finally {
+    if (previousHighlight) Object.defineProperty(globalThis, 'Highlight', previousHighlight)
+    else Reflect.deleteProperty(globalThis, 'Highlight')
     await ui.close()
   }
 })

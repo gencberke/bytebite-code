@@ -680,6 +680,9 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
         if (!current()) return
         if (result.revision && file.location?.revision !== result.revision)
           file.location = { revision: result.revision, index: 0, zoom: 1 }
+        // Several revalidations can exceed the shared budget. An evicted
+        // inactive tab will read its body on activation, not report a failure.
+        if (result.content.kind === 'imageUnchanged' && file.stale && !file.result) return
         file.result = previewResult(result, file.result)
         file.positionedReveal = target.line === undefined ? undefined : (target.reveal ?? 0)
         const kind = file.result.content.kind
