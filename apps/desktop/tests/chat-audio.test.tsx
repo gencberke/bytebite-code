@@ -96,6 +96,7 @@ test('linked recordings play one at a time, seek on release and can be retried',
 
   await render('[First](out/a.mp3)\n\n[Second](out/b.WAV)')
   assert.equal(cards().length, 2)
+  assert.equal(cards()[0]!.querySelector('[title="out/a.mp3"]')?.textContent, 'a.mp3')
   const [first, second] = [...main.querySelectorAll('audio')]
   assert.equal(first!.getAttribute('preload'), 'none')
   assert.deepEqual(calls, [], 'nothing loads before Play')
@@ -135,7 +136,7 @@ test('linked recordings play one at a time, seek on release and can be retried',
   assert.deepEqual(volumes(), [0, 0, 0])
   await press('Unmute')
   assert.deepEqual(volumes(), [0.45, 0.45, 0.45])
-  assert.ok(!cards()[0]!.querySelector('button:enabled[data-slot="chat-file-link"]'), 'the name takes no focus')
+  assert.ok(!cards()[0]!.querySelector('button:enabled[data-slot="chat-file-link"]'), 'the link takes no focus')
 
   await React.act(async () => second!.dispatchEvent(new window.Event('error')))
   assert.match(cards()[1]!.textContent!, /Could not play this file/)
