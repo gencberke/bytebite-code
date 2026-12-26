@@ -95,6 +95,7 @@ export function usageView(
           bucket: window.scope === null ? null : window.id,
           label: [several ? name : undefined, window.scope ?? undefined].filter(Boolean).join(' · ') || undefined,
           ...(failure ? { stale: true } : {}),
+          ...(expired ? { awaitingRefresh: true } : {}),
           left: expired ? 1 : 1 - window.usedPercent / 100,
           resetLabel: resetsAtMs !== null ? refillLabel(resetsAtMs, nowMs) : undefined,
           elapsed: elapsed === undefined ? undefined : Math.min(Math.max(elapsed, 0), 1)

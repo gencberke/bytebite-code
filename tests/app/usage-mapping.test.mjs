@@ -185,7 +185,7 @@ test('distinct buckets on one account never pool even when their family names ma
   assert.notEqual(gemini.id, argon.id)
 })
 
-test('a window past its reset reads full, without a refill time, and turns nothing red', () => {
+test('a window past its reset reads full, without a refill time, and marks awaiting refresh', () => {
   const view = usageView(
     [limits('claude', 'Claude', [window('session', 97, -0.5, 300), window('weekly', 40, 81, 10080)])],
     [],
@@ -196,7 +196,12 @@ test('a window past its reset reads full, without a refill time, and turns nothi
   assert.equal(session.lowest, 1, 'the status bar icon stays neutral')
   assert.equal(session.meters[0].resetLabel, undefined)
   assert.equal(session.meters[0].elapsed, undefined)
+  assert.equal(session.meters[0].awaitingRefresh, true)
   assert.equal(week.meters[0].resetLabel, '3d 9h', 'a window still running keeps its refill time')
+  assert.equal(week.meters[0].awaitingRefresh, undefined)
+
+  const allExpired = usageView([limits('claude', 'Claude', [window('session', 97, -0.5, 300)])], [], now)
+  assert.match(closestLimit(allExpired).hint, /100% left · awaiting refresh/)
 })
 
 test('a failed account refresh stays visible beside new readings and never invents a refill', () => {

@@ -5,7 +5,7 @@ import { ProviderMark } from '@/components/session-list/provider-mark'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/class-names'
 import { CRITICAL_LEFT, useUsageLimits } from '@/components/usage/usage-limit-cards'
-import { percent } from '@/components/usage/usage-limits-wording'
+import { awaitingRefreshLabel, percent } from '@/components/usage/usage-limits-wording'
 import {
   formatTokens,
   formatUsd,
@@ -72,7 +72,15 @@ export const DashboardUsage = memo(function DashboardUsage({
                 const stale = w.meters.some((m) => m.stale)
                 const details = w.meters
                   .map((m) =>
-                    [m.label, percent(m.left) + '%', m.resetLabel, m.stale && 'last known'].filter(Boolean).join(' · ')
+                    [
+                      m.label,
+                      percent(m.left) + '%',
+                      m.resetLabel,
+                      m.stale && 'last known',
+                      !m.stale && m.awaitingRefresh && awaitingRefreshLabel
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
                   )
                   .join('\n')
                 return (
@@ -98,6 +106,9 @@ export const DashboardUsage = memo(function DashboardUsage({
                       />
                     </span>
                     {amount}%{stale && <span className="sr-only"> last known</span>}
+                    {!stale && w.meters.some((m) => m.awaitingRefresh) && (
+                      <span className="sr-only"> {awaitingRefreshLabel}</span>
+                    )}
                   </span>
                 )
               })}

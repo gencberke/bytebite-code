@@ -10,6 +10,8 @@ export type UsageMeterView = {
   /** Names the account or model when a window holds more than one, e.g. "Work" or "Opus". */
   label?: string
   stale?: boolean
+  /** True when the window's reset time has passed and the next provider read has not confirmed the new balance yet. */
+  awaitingRefresh?: boolean
   left: number
   /** When the window refills, e.g. "1h 38m". */
   resetLabel?: string

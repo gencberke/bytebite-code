@@ -4,7 +4,7 @@ import { ChevronRightMdIcon } from '@/components/ui/icons'
 import { RowButton } from '@/components/ui/row-button'
 import { cn } from '@/lib/class-names'
 import type { ProviderUsageView, UsageView } from './usage-limits-view'
-import { noProviderLimitsLabel, percent } from './usage-limits-wording'
+import { allModelsLabel, awaitingRefreshLabel, noProviderLimitsLabel, percent } from './usage-limits-wording'
 
 export function LowestBalances({ usage }: { usage: UsageView }) {
   if (!usage.providers.length) return <p className="px-3 pb-3 text-muted-foreground">{noProviderLimitsLabel}</p>
@@ -65,7 +65,11 @@ function LowestBalance({ entry }: { entry: ProviderUsageView }) {
             <BalanceBar left={meter.left} />
             <span className="flex justify-between gap-2 text-muted-foreground">
               <span className="min-w-0 truncate">{[window.label, meter.label].filter(Boolean).join(' · ')}</span>
-              {meter.resetLabel && <span className="shrink-0">Refills in {meter.resetLabel}</span>}
+              {meter.resetLabel ? (
+                <span className="shrink-0">Refills in {meter.resetLabel}</span>
+              ) : meter.awaitingRefresh ? (
+                <span className="shrink-0">{awaitingRefreshLabel}</span>
+              ) : null}
             </span>
           </>
         )}
@@ -84,13 +88,23 @@ function LowestBalance({ entry }: { entry: ProviderUsageView }) {
               {w.meters.map((m, index) => (
                 <div key={m.id ?? index} className="flex items-center gap-3 tabular-nums">
                   <span title={m.label} className="w-16 shrink-0 truncate">
-                    {m.label ?? 'All models'}
+                    {m.label ?? allModelsLabel}
                   </span>
                   <BalanceBar left={m.left} />
                   <span className="w-8 shrink-0 text-right font-medium">
                     {percent(m.left)}%<span className="sr-only"> left</span>
                   </span>
-                  <span className="w-14 shrink-0 text-right text-muted-foreground">{m.resetLabel ?? '—'}</span>
+                  <span
+                    className="w-14 shrink-0 text-right text-muted-foreground"
+                    title={!m.resetLabel && m.awaitingRefresh ? awaitingRefreshLabel : undefined}
+                  >
+                    {m.resetLabel ?? (
+                      <>
+                        <span aria-hidden="true">—</span>
+                        {m.awaitingRefresh && <span className="sr-only">{awaitingRefreshLabel}</span>}
+                      </>
+                    )}
+                  </span>
                 </div>
               ))}
             </section>

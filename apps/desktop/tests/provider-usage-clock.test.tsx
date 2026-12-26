@@ -125,6 +125,9 @@ test('Usage wakes at reset across views and preserves pricing and provider color
       await React.act(async () => t.mock.timers.tick(5_000))
       assert.match(panel.textContent!, /Session.*100% left/)
       assert.doesNotMatch(panel.textContent!, /Refills in/)
+      const refill = panel.querySelector('[title="Awaiting refresh"]')!
+      assert.equal(refill.querySelector('[aria-hidden="true"]')?.textContent, '—')
+      assert.equal(refill.querySelector('.sr-only')?.textContent, 'Awaiting refresh')
       assert.doesNotMatch(trigger.className, /text-destructive/)
       assert.deepEqual(refreshes, ['open'])
 
@@ -155,6 +158,7 @@ test('Usage wakes at reset across views and preserves pricing and provider color
       await React.act(async () => t.mock.timers.tick(5_000))
       assert.match(settings.textContent!, /Session100%left/)
       assert.doesNotMatch(settings.textContent!, /Refills in/)
+      assert.match(settings.textContent!, /100%Awaiting refresh/)
       const cost = [...settings.querySelectorAll('button')].find((button) => button.textContent === 'Cost')!
       await React.act(async () => cost.click())
       const count = sampled.length
@@ -178,6 +182,66 @@ test('Usage wakes at reset across views and preserves pricing and provider color
       assert.match(dashboard.textContent!, /Unpriced/)
       await React.act(async () => t.mock.timers.tick(5000))
       assert.match(dashboard.textContent!, /100%/)
+      assert.ok(dashboard.querySelector('[title*="Awaiting refresh"][aria-label*="Awaiting refresh"]'))
+      assert.match(dashboard.textContent!, /100% Awaiting refresh/)
+
+      const { UsageGlance } = await import('../src/components/dashboard/usage-glance')
+      const scopedUsage: React.ComponentProps<typeof UsageGlance>['usage'] = (now) =>
+        usageView(
+          [
+            {
+              provider: 'Claude',
+              providerInstance: 'claude',
+              windows: [
+                {
+                  id: 'five_hour',
+                  kind: 'session',
+                  scope: null,
+                  usedPercent: 35,
+                  resetsAtMs: now + 3_600_000,
+                  windowDurationMins: 300
+                },
+                {
+                  id: 'seven_day',
+                  kind: 'weekly',
+                  scope: null,
+                  usedPercent: 20,
+                  resetsAtMs: now + 86_400_000,
+                  windowDurationMins: 10080
+                },
+                {
+                  id: 'seven_day_sonnet',
+                  kind: 'weekly',
+                  scope: 'Sonnet',
+                  usedPercent: 97,
+                  resetsAtMs: now + 86_400_000,
+                  windowDurationMins: 10080
+                }
+              ],
+              checkedAtMs: now,
+              plan: 'Max',
+              unavailable: null,
+              reading: false
+            }
+          ],
+          [],
+          now
+        )
+      await React.act(async () =>
+        root.render(
+          <TooltipProvider>
+            <UsageGlance
+              usage={scopedUsage}
+              history={sampleHistory}
+              folded={false}
+              retry={() => {}}
+              onFold={() => {}}
+            />
+          </TooltipProvider>
+        )
+      )
+      const glance = document.querySelector('section[aria-label="Usage"]')!
+      assert.match(glance.textContent!, /3%.*Sonnet · Weekly/)
 
       // Force the second series to rank first without changing chart order.
       const providers = sampleHistory.providers.map((entry, index) => ({ ...entry, costUsd: index + 1 }))

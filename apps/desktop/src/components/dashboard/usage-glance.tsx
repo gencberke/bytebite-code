@@ -4,7 +4,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { ChevronDownMdIcon } from '@/components/ui/icons'
 import { RowButton } from '@/components/ui/row-button'
 import { CRITICAL_LEFT, useUsageLimits } from '@/components/usage/usage-limit-cards'
-import { percent } from '@/components/usage/usage-limits-wording'
+import { allModelsLabel, awaitingRefreshLabel, percent } from '@/components/usage/usage-limits-wording'
 import { apiEstimateLabel, bucketLabel, formatUsd, unpricedLabel } from '@/components/usage/usage-wording'
 import { cn } from '@/lib/class-names'
 import { DashboardUsage } from './dashboard-usage'
@@ -33,9 +33,19 @@ export const UsageGlance = memo(function UsageGlance({
   const max = Math.max(...(history?.buckets.map((bucket) => bucket.costUsd) ?? []), 0)
   const limits = usage.providers.flatMap(({ provider, windows }) => {
     const tightest = [...windows].sort((a, b) => a.lowest - b.lowest)[0]
-    return tightest
-      ? [{ provider, label: tightest.label, left: tightest.lowest, stale: tightest.meters.some((m) => m.stale) }]
-      : []
+    if (!tightest) return []
+    const meter = tightest.meters.find((m) => m.left === tightest.lowest) ?? tightest.meters[0]
+    const scope = meter?.label && meter.label !== allModelsLabel ? meter.label : undefined
+    const label = scope ? `${scope} · ${tightest.label}` : tightest.label
+    return [
+      {
+        provider,
+        label,
+        left: tightest.lowest,
+        stale: Boolean(meter?.stale ?? tightest.meters.some((m) => m.stale)),
+        awaitingRefresh: Boolean(meter?.awaitingRefresh)
+      }
+    ]
   })
   const closest = [...limits].sort((a, b) => a.left - b.left)[0]
   return (
@@ -62,7 +72,7 @@ export const UsageGlance = memo(function UsageGlance({
             <RowButton aria-label="Usage details" className="flex-col items-stretch gap-3">
               <span className="grid grid-cols-2 gap-x-6 gap-y-2 @3xl:grid-cols-1">
                 {!limits.length && <span className="col-span-full">No plan limits reported yet.</span>}
-                {limits.map(({ provider, label, left, stale }) => (
+                {limits.map(({ provider, label, left, stale, awaitingRefresh }) => (
                   <span key={provider.name} className="flex min-w-0 items-center gap-2">
                     <ProviderMark provider={provider} />
                     <span className="min-w-0 flex-1 truncate text-row @3xl:w-20 @3xl:flex-none text-foreground">
@@ -80,8 +90,11 @@ export const UsageGlance = memo(function UsageGlance({
                     </span>
                     <span className="w-8 text-right text-foreground tabular-nums">
                       {percent(left)}%{stale && <span className="sr-only"> last known</span>}
+                      {!stale && awaitingRefresh && <span className="sr-only"> {awaitingRefreshLabel}</span>}
                     </span>
-                    <span className="w-12">{label}</span>
+                    <span className="w-2/5 max-w-28 shrink-0 truncate text-right @3xl:w-28" title={label}>
+                      {label}
+                    </span>
                   </span>
                 ))}
               </span>

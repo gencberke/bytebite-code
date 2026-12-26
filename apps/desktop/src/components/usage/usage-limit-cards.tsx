@@ -4,7 +4,7 @@ import { MAX_TIMER_DELAY_MS } from '@/lib/clock'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { cn } from '@/lib/class-names'
 import type { ProviderUsageView, UsageMeterView, UsageView, UsageWindowView } from './usage-limits-view'
-import { noProviderLimitsLabel, percent, refillsInLabel } from './usage-limits-wording'
+import { awaitingRefreshLabel, noProviderLimitsLabel, percent, refillsInLabel } from './usage-limits-wording'
 
 /** At or under this share left a limit reads as nearly spent, as the context ring does. */
 export const CRITICAL_LEFT = 0.1
@@ -82,6 +82,8 @@ function UsageLimitMeter({ meter }: { meter: UsageMeterView }) {
             <span className="sr-only">{refillsInLabel}</span>
             {meter.resetLabel}
           </span>
+        ) : meter.awaitingRefresh ? (
+          <span className="ml-auto shrink-0 text-muted-foreground">{awaitingRefreshLabel}</span>
         ) : null}
       </div>
       <div className="relative">
