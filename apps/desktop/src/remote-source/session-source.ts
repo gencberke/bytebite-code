@@ -77,19 +77,40 @@ export function createRemoteSessionSource(
     start = undefined
     if (snapshot?.draft) publish({ ...snapshot, draft: null })
   }
+  function matchesStart(requested: SessionSummary, view: Reply<'sessionView'>) {
+    const matches = (row: SessionSummary) =>
+      row.id === requested.id &&
+      !row.archive &&
+      row.projectId === requested.projectId &&
+      row.provider === requested.provider &&
+      row.providerInstance === requested.providerInstance &&
+      row.workspace === requested.workspace
+    return (
+      !requested.archive &&
+      snapshot?.epoch === view.control.epoch &&
+      snapshot.sessions.some(matches) &&
+      view.control.sessionId === requested.id &&
+      matches(view.control.summary) &&
+      view.template?.folder === requested.workspace &&
+      view.template.provider === requested.provider
+    )
+  }
   async function prepareStart(sessionId: string) {
     clearStart()
     if (!peer.scopes.includes('operate')) throw new Error('This connection cannot start sessions.')
+    const requested = snapshot?.sessions.find((row) => row.id === sessionId)
+    if (!requested || requested.archive) throw new Error('Choose an available session on the host.')
     const attempt = preparation
     const view = await request({ kind: 'sessionView', sessionId }, 'sessionView').catch(() => {
       throw new Error('Could not confirm the session settings on the host.')
     })
     if (
       attempt !== preparation ||
-      view.control.sessionId !== sessionId ||
+      !peer.scopes.includes('operate') ||
+      !peer.scopes.includes('read') ||
       !snapshot ||
-      snapshot.epoch !== view.control.epoch ||
-      !view.template
+      !view.template ||
+      !matchesStart(requested, view)
     )
       throw new Error('Review the session settings on the host before starting.')
     const draft = remoteDraft(view)
@@ -200,14 +221,43 @@ export function createRemoteSessionSource(
     let children: SessionControl[] = []
     let connected = false
     let active = false
+    let selectedId: string | undefined
     const commands = remoteCommands(
       () => peer,
       request,
       () => current,
       () => children,
       () => start,
-      invalidate
+      invalidate,
+      refreshRefusedStart
     )
+    async function refreshRefusedStart(original: Reply<'sessionView'>) {
+      // Keep the reviewed draft visible throughout the read. Clearing it would let
+      // the launch picker fall back to a different session while the request runs.
+      const ownsDraft = () =>
+        active &&
+        !selectedId &&
+        start === original &&
+        peer.online &&
+        peer.scopes.includes('read') &&
+        peer.scopes.includes('operate')
+      const refused = 'The host did not start a session.'
+      if (!ownsDraft()) return refused
+      const { sessionId, summary } = original.control
+      const requested = snapshot?.sessions.find((row) => row.id === sessionId)
+      const unavailable = refused + ' Reselect the source session to check its settings.'
+      if (!requested || !matchesStart(summary, original)) return unavailable
+      const view = await request({ kind: 'sessionView', sessionId }, 'sessionView')
+      if (!ownsDraft()) return refused
+      if (!snapshot || !matchesStart(requested, view)) return unavailable
+      if (view.revision === original.revision)
+        return refused + ' Check the project and provider on the host before trying again.'
+      const draft = remoteDraft(view)
+      start = view
+      publish({ ...snapshot, draft })
+      return refused + ' Review the refreshed settings before sending again.'
+    }
+
     const conversation = createRealConversationSource(commands.submit, answers)
     function importTarget() {
       const draft = snapshot?.draft
@@ -372,7 +422,8 @@ export function createRemoteSessionSource(
         if (snapshot) pane.snapshot(snapshot)
         else if (!loading) invalidate()
         return {
-          async select() {
+          async select(id) {
+            selectedId = id
             current = undefined
             children = []
             conversation.control(undefined, false)

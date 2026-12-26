@@ -32,7 +32,7 @@ export function RemoteLaunchPane({
   const { scene, movement, strength } = useChosenScene(controller.source)
   const remote = useContext(RemoteSessionContext)
   const source = controller.source
-  const { draftProjectId, selectionPending } = useSyncExternalStore(controller.frame.subscribe, controller.frame.read)
+  const { connected, selectionPending } = useSyncExternalStore(controller.frame.subscribe, controller.frame.read)
   const project = projects.find((row) => row.id === setup?.projectId)
   const external = source.externalSessions
   const choices = useMemo(() => {
@@ -47,13 +47,10 @@ export function RemoteLaunchPane({
         folder: (row.projectId && names.get(row.projectId)) || row.workspace
       }))
   }, [sessions, projects])
-  const preferred = draftProjectId ? choices.find((row) => row.projectId === draftProjectId)?.id : choices[0]?.id
   const allowed = !!remote?.peer.online && remote.peer.scopes.includes('operate')
   const { failure, onSelect } = useRemoteLaunch(
-    source,
-    preferred,
-    allowed && !setup && !selectionPending,
-    draftProjectId
+    controller,
+    active && !covered && connected && allowed && !setup && !selectionPending && choices.length > 0
   )
   const folder = setup?.workspace || ''
   return (

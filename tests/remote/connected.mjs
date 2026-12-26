@@ -216,6 +216,8 @@ async function followUp(p, text) {
   return receipt
 }
 
+const firstMessage = 'Open a separate conversation about the fixture.'
+
 async function desktop(p) {
   step('Preparing paired desktop')
   const label = 'Travel laptop'
@@ -232,6 +234,22 @@ async function desktop(p) {
   await client.call('redeem', { scopes: rights, code })
   await approve(label, (await client.call('digits')).digits, rights)
   await client.call('openComputer')
+  step('Leaving a phone draft open while another device updates the source session')
+  await click(p, 'Show sidebar')
+  await click(p, 'New session')
+  await composer(p).fill(firstMessage)
+  await p.locator('[data-slot="headline-project"]').filter({ hasText: 'remote-workbench' }).waitFor()
+  const update = 'Review the fixture while the phone has an unsent draft.'
+  await client.call('send', { title: host.ready.title, text: update })
+  await host.call('expectPrompt', { text: update })
+  await click(p, 'Send')
+  await p.getByText(/Review the refreshed settings before sending again/).waitFor()
+  assert.equal(await composer(p).inputValue(), firstMessage)
+  // Change the source once more while the phone is elsewhere. Reopening
+  // the draft must read its original source again before enabling Send.
+  await click(p, 'Show sidebar')
+  await rows(p).first().click()
+  await p.locator('[data-turn-status="completed"]').first().waitFor()
   step('Checking desktop send and phone synchronization')
   const text = 'Confirm this file from the paired desktop.'
   const sent = await client.call('send', { title: host.ready.title, text })
@@ -342,12 +360,17 @@ async function terminal(p) {
   assert.equal(await composer(p).inputValue(), draft)
 }
 
-async function newSession(p) {
-  step('Starting a new session in the host project from the phone')
+async function newSession(p, resumeDraft = false) {
+  step(
+    resumeDraft
+      ? 'Opening a saved phone draft after the source changed'
+      : 'Starting a new session in the host project from the phone'
+  )
   await click(p, 'Show sidebar')
-  await click(p, 'New session in remote-workbench')
-  const text = 'Summarize the existing fixture in a new session.'
-  await composer(p).fill(text)
+  await click(p, resumeDraft ? 'New session' : 'New session in remote-workbench')
+  const text = resumeDraft ? firstMessage : 'Summarize the existing fixture in a new session.'
+  if (resumeDraft) assert.equal(await composer(p).inputValue(), text)
+  else await composer(p).fill(text)
   await click(p, 'Send')
   const turn = p.locator('[data-turn-status="completed"]').filter({ has: p.getByText(text, { exact: true }) })
   await turn.first().waitFor()
@@ -432,6 +455,7 @@ async function run() {
     .filter({ hasText: /This code or request has expired/ })
     .waitFor()
   assert.ok(Date.now() - issued < 60000 && !(await other.getByLabel('Comparison digits').count()))
+  if (native) await newSession(phone, true)
   await newSession(phone)
   await revokePhone(phone)
   await host.call('close')

@@ -232,6 +232,9 @@ export class SessionController {
   private desiredProjectId: string | null = null
   /** The Project's model the New session draft last started with; a pick made since then is the user's. */
   private draftModel?: ProjectModel
+  // The visible desktop launch can choose once. Later host rows must not
+  // replace the template the user has reviewed.
+  private remoteDraft?: { id?: string; projectId: string | null }
   private pendingSelections = new Set<SelectionRequest>()
   private knownProjects = new Set<string>()
   private sessionIds: string[] = []
@@ -2057,6 +2060,43 @@ export class SessionController {
     return this.configureQueue
   }
 
+  prepareRemoteDraft = async (choice: 'initial' | 'open' | { id: string }, project?: Project | null) => {
+    const owner = this.owner ?? this
+    const previous = owner.remoteDraft
+    const { snapshot } = this.state
+    if (!this.source.prepareStart || !snapshot || this.closed || this.source.canOperate?.() === false) return
+    if (choice === 'initial' && (previous?.id || snapshot.draft)) return
+
+    const target = { kind: 'draft', id: 'new' } as const
+    const picked = typeof choice === 'object'
+    const retained = !project || project.id === previous?.projectId ? previous : undefined
+    const id = picked ? choice.id : retained?.id
+    const projectId = retained ? retained.projectId : (project?.id ?? this.state.draftProjectId)
+    const rows = snapshot.sessions.filter((row) => !row.archive)
+    // Match the picker's newest-first order only for a new choice. An existing
+    // template that disappeared or moved must not redirect an unsent message.
+    const row = id
+      ? rows.find((row) => row.id === id && (picked || row.projectId === projectId))
+      : rows
+          .filter((row) => !projectId || row.projectId === projectId)
+          .sort((a, b) => b.createdAtMs - a.createdAtMs || a.id.localeCompare(b.id))[0]
+    const request = { id: row?.id ?? id, projectId: row ? row.projectId : projectId }
+    owner.remoteDraft = request
+    this.setActionError(target)
+    if (!row) {
+      this.source.clearStart?.()
+      if (id) this.setActionError(target, 'Choose a session and review its settings before starting.')
+      else if (projectId) this.setActionError(target, 'Start a session in this project on the host first.')
+      return
+    }
+    try {
+      await this.source.prepareStart(row.id)
+    } catch (error) {
+      if (!this.closed && owner.remoteDraft === request)
+        this.setActionError(target, error instanceof Error ? error.message : 'Check the project on the other computer.')
+    }
+  }
+
   openDraft = async (project?: Project | null): Promise<void> => {
     const other = this.paneNavigation?.redirect()
     if (other) return other.openDraft(project)
@@ -2064,15 +2104,7 @@ export class SessionController {
     const generation = this.selectionGeneration
     await pending
     if (generation !== this.selectionGeneration || this.state.selected !== undefined) return
-    if (this.source.prepareStart) {
-      if (project) {
-        // The remote launch view is the single owner of template reads. Publish
-        // the requested project before clearing any previously approved template.
-        this.update({ draftProjectId: project.id })
-        this.source.clearStart?.()
-      }
-      return
-    }
+    if (this.source.prepareStart) return this.prepareRemoteDraft('open', project)
     const returning = project === undefined
     if (returning) {
       if (this.composer.readDraft() || this.composer.readSkills().length || this.draftAttachments.length) return

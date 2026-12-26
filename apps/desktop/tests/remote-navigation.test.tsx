@@ -101,6 +101,7 @@ test('a phone opens a read-only notification and starts in the chosen remote pro
   const stamp = { epoch: 'host', sequence: 1 }
   const calls: string[] = []
   const templates: string[] = []
+  let sessions = [summary, otherSession]
   const peer: RemotePeer = {
     hostId: 'host',
     deviceId: 'device',
@@ -118,13 +119,13 @@ test('a phone opens a read-only notification and starts in the chosen remote pro
           kind: 'overview',
           ...stamp,
           projects: [project, other],
-          sessions: call.archived ? [archived] : [summary, otherSession],
+          sessions: call.archived ? [archived] : sessions,
           nextOffset: null
         }
       if (call.kind === 'sessionView') {
         templates.push(call.sessionId)
-        const row =
-          call.sessionId === archived.id ? archived : call.sessionId === otherSession.id ? otherSession : summary
+        const row = [archived, ...sessions].find((row) => row.id === call.sessionId)
+        assert.ok(row)
         return {
           kind: 'sessionView',
           revision: 'r1',
@@ -227,6 +228,49 @@ test('a phone opens a read-only notification and starts in the chosen remote pro
       other.root
     )
     assert.equal(window.localStorage.getItem('bytebite.lastProject'), 'local-only')
+
+    const openNew = async (label?: string) => {
+      if (document.querySelector('[data-mobile-page="session"]')) {
+        const sidebar = document.querySelector<HTMLButtonElement>('button[aria-label="Show sidebar"]')
+        assert.ok(sidebar)
+        await React.act(async () => sidebar.click())
+      }
+      const button = label
+        ? document.querySelector<HTMLButtonElement>('button[aria-label="' + label + '"]')
+        : Array.from(document.querySelectorAll('button')).find((node) => node.textContent?.trim() === 'New session')
+      assert.ok(button)
+      await React.act(async () => {
+        button.click()
+        await settle()
+      })
+    }
+    templates.length = 0
+    await openNew('New session in Another project')
+    await openNew()
+    assert.deepEqual(templates, [otherSession.id, otherSession.id])
+
+    // Pair before any sessions exist. The mobile list must not pin the
+    // working template or reuse the first review on a later explicit open.
+    const phone: RemotePeer = { ...peer, grantId: 'empty-host', scopes: ['read', 'operate'] }
+    sessions = []
+    templates.length = 0
+    await render(undefined, phone)
+    sessions = [{ ...summary, latestTurnStatus: 'working' }]
+    await render(undefined, { ...phone, cursor: 'working' })
+    sessions = [{ ...summary, workspace: 'Settled' }]
+    await render(undefined, { ...phone, cursor: 'settled' })
+    assert.deepEqual(templates, [])
+    await openNew()
+    const review = () => document.querySelector('button[aria-label="Choose project and session settings"]')?.textContent
+    assert.equal(review(), 'Settled')
+    sessions = [{ ...summary, workspace: 'Updated' }, otherSession]
+    await render(undefined, { ...phone, cursor: 'updated' })
+    assert.equal(review(), 'Settled')
+    await openNew()
+    assert.equal(review(), 'Updated')
+    await openNew('New session in Another project')
+    assert.equal(review(), other.root)
+    assert.deepEqual(templates, [summary.id, summary.id, otherSession.id])
   } finally {
     await React.act(async () => root.unmount())
     window.close()

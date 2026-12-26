@@ -9,7 +9,8 @@ export function remoteCommands(
   selected: () => Reply<'sessionView'> | undefined,
   children: () => SessionControl[],
   draft: () => Reply<'sessionView'> | undefined,
-  refresh: () => void
+  refresh: () => void,
+  refreshRefusedStart?: (original: Reply<'sessionView'>) => Promise<string>
 ) {
   // The composer saves a command before dispatch. Only a newly minted ID may
   // admit work. A retry (even after a reload) only looks up its durable receipt.
@@ -44,13 +45,13 @@ export function remoteCommands(
     // A retried message looks up an existing receipt even after the session was archived.
     if (target?.summary.archive && (!message || first)) return result('Archived sessions are read-only.')
     if (message) {
+      const start = command.kind === 'startSession' ? draft() : undefined
       let call: RemoteAgentCall = { kind: 'receipt', intentId: commandId }
       if (first) {
         const { text } = command
         if (!text.trim() || new TextEncoder().encode(text).length > 65536)
           return result('Send a non-empty message of up to 64 KiB.')
         if (command.kind === 'startSession') {
-          const start = draft()
           if (!start?.template || start.control.summary.archive || start.revision !== command.expectedDraftRevision)
             return result('Choose and review a session on this computer first.')
           call = {
@@ -75,8 +76,15 @@ export function remoteCommands(
       try {
         const reply = await request(call, 'receipt')
         if (reply.intentId !== commandId) throw new Error('The host returned a different receipt.')
-        if (reply.status === 'refused')
-          return result('The host refused this message. Review the refreshed session before sending again.')
+        if (reply.status === 'refused') {
+          if (command.kind !== 'startSession')
+            return result('The host refused this message. Review the refreshed session before sending again.')
+          // A failed settings read cannot turn a definitive refusal into an uncertain delivery.
+          const unavailable = 'The host did not start a session. Reselect the source session to check its settings.'
+          if (!start || start.revision !== command.expectedDraftRevision || !refreshRefusedStart)
+            return result(unavailable)
+          return result(await refreshRefusedStart(start).catch(() => unavailable))
+        }
         if (reply.status !== 'admitted' && reply.status !== 'queued')
           throw new Error(`Receipt ${reply.status}. Verify delivery on the host.`)
         if (command.kind === 'startSession' && !reply.sessionId) throw new Error('The new session was not identified.')

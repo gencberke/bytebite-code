@@ -83,6 +83,7 @@ function host() {
     unread: true,
     loseReply: false,
     working: false,
+    waitForView: undefined as Promise<void> | undefined,
     waitForReply: undefined as Promise<void> | undefined
   }
   const peer: RemotePeer = {
@@ -111,6 +112,7 @@ function host() {
         case 'overview':
           return { kind: 'overview', ...stamp, projects: [], sessions: [summary], nextOffset: null }
         case 'sessionView':
+          if (state.waitForView) await state.waitForView
           return {
             kind: 'sessionView',
             revision: 'revision-' + sequence,
@@ -150,7 +152,9 @@ function host() {
         case 'receipt':
         case 'start':
           if (state.waitForReply) await state.waitForReply
-          if (state.loseReply && call.kind === 'send') throw new Error('Connection interrupted')
+          if (state.loseReply && call.kind !== 'receipt') throw new Error('Connection interrupted')
+          if (call.kind === 'start' && call.revision !== 'revision-' + sequence)
+            return { kind: 'receipt', intentId: call.intentId, status: 'refused', sessionId: null, turnId: null }
           return {
             kind: 'receipt',
             intentId: call.intentId,
@@ -336,16 +340,117 @@ test('late remote failures cannot restore a cleared grant or overwrite a replace
   }
 })
 
-test('a new session is pinned to the reviewed host template and cannot silently use updated settings', async (t) => {
-  const { source, controller, state, calls } = await open(t)
-  await source.prepareStart(session.id)
+test('preparing a session cannot follow a template moved to another project', async (t) => {
+  const { source, controller, peer, calls } = await open(t)
   await controller.select()
+  source.updatePeer({
+    ...peer,
+    async agent(call) {
+      const reply = await peer.agent(call)
+      if (reply.kind === 'sessionView') reply.control.summary.projectId = 'another-project'
+      return reply
+    }
+  })
+  await assert.rejects(source.prepareStart(session.id), /Review the session settings/)
+  assert.equal(controller.read().snapshot?.draft, null)
+  assert.ok(!calls.some((call) => call.kind === 'start'))
+})
+
+test('a refused start refreshes only the reviewed template and waits for a new Send', async (t) => {
+  const { source, controller, state, calls } = await open(t)
+  await controller.select()
+  await source.prepareStart(session.id)
+  calls.length = 0
   state.sequence++
   controller.setDraft('New conversation')
   await controller.send()
-  const call = calls.find((c) => c.kind === 'start')
-  assert.equal(call?.sessionId, session.id)
-  assert.equal(call?.revision, 'revision-1')
+  const first = calls.find((c) => c.kind === 'start')
+  assert.ok(first)
+  assert.equal(first.sessionId, session.id)
+  assert.equal(first.revision, 'revision-1')
+  assert.equal(calls.filter((c) => c.kind === 'start').length, 1)
+  assert.deepEqual(
+    calls.filter((c) => c.kind === 'sessionView'),
+    [{ kind: 'sessionView', sessionId: session.id }]
+  )
+  assert.equal(controller.composer.readDraft(), 'New conversation')
+  assert.equal(controller.read().snapshot?.draft?.workModeRevision, 'revision-2')
+  assert.match(controller.composerStatus.error ?? '', /Review the refreshed settings/)
+  await controller.send()
+  const starts = calls.filter((c) => c.kind === 'start')
+  assert.equal(starts.length, 2)
+  assert.equal(starts[1]!.revision, 'revision-2')
+  assert.equal(starts[1]!.text, 'New conversation')
+  assert.notEqual(starts[1]!.intentId, first.intentId)
+})
+
+test('a late settings read after refusal cannot replace a newer choice or text', async (t) => {
+  const { source, controller, state, calls } = await open(t)
+  await controller.select()
+  await source.prepareStart(session.id)
+  calls.length = 0
+  state.sequence++
+  let release!: () => void
+  state.waitForView = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  controller.setDraft('Original')
+  const pending = controller.send()
+  await until(() => calls.some((c) => c.kind === 'sessionView'))
+  state.waitForView = undefined
+  state.sequence++
+  await source.prepareStart(session.id)
+  controller.setDraft('Edited while checking')
+  release()
+  await pending
+  assert.equal(controller.read().snapshot?.draft?.workModeRevision, 'revision-3')
+  assert.equal(controller.composer.readDraft(), 'Edited while checking')
+  assert.equal(calls.filter((c) => c.kind === 'start').length, 1)
+})
+
+test('a failed template refresh keeps the draft and a definite refusal stays retryable by reselection', async (t) => {
+  const { source, controller, state, calls, peer } = await open(t)
+  await controller.select()
+  await source.prepareStart(session.id)
+  state.sequence++
+  source.updatePeer({
+    ...peer,
+    async agent(call) {
+      if (call.kind === 'sessionView') throw new Error('private host diagnostic')
+      return peer.agent(call)
+    }
+  })
+  controller.setDraft('Keep this draft')
+  await controller.send()
+  assert.match(controller.composerStatus.error ?? '', /Reselect the source session/)
+  assert.doesNotMatch(controller.composerStatus.error ?? '', /private host diagnostic/)
+  assert.equal(controller.composer.retryPrimaryMode(), undefined)
+  assert.equal(controller.composer.readDraft(), 'Keep this draft')
+  assert.equal(controller.read().snapshot?.draft?.workModeRevision, 'revision-1')
+  source.updatePeer(peer)
+  await source.prepareStart(session.id)
+  assert.equal(controller.read().snapshot?.draft?.workModeRevision, 'revision-2')
+  assert.equal(controller.composer.readDraft(), 'Keep this draft')
+  assert.equal(calls.filter((c) => c.kind === 'start').length, 1)
+})
+
+test('losing a start reply keeps the original intent until receipt lookup', async (t) => {
+  const { source, controller, state, calls } = await open(t)
+  await controller.select()
+  await source.prepareStart(session.id)
+  calls.length = 0
+  state.loseReply = true
+  controller.setDraft('Only once')
+  await controller.send()
+  const first = calls.find((c) => c.kind === 'start')
+  assert.ok(first)
+  assert.ok(!calls.some((c) => c.kind === 'sessionView'))
+  state.sequence++
+  await controller.send()
+  assert.deepEqual(
+    calls.filter((c) => c.kind === 'start' || c.kind === 'receipt'),
+    [first, { kind: 'receipt', intentId: first.intentId }]
+  )
 })
 
 test('disconnect fences late reads and a read-only grant cannot stop work', async (t) => {
