@@ -75,6 +75,12 @@ def snapshot(source):
             closing(sqlite3.connect(":memory:")) as copy:
         db.execute("PRAGMA trusted_schema=OFF")
         db.backup(copy, pages=64, sleep=0.05)
+        # Optional usage must not outlive its window through recovery copies.
+        copy.execute("PRAGMA trusted_schema=OFF")
+        if copy.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='daily_usage'").fetchone():
+            copy.execute("PRAGMA secure_delete=ON")
+            copy.execute("DELETE FROM daily_usage")
+            copy.commit()
         return copy.serialize()
 
 

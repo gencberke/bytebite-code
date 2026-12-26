@@ -473,3 +473,63 @@ fn renewal_keeps_live_activity_exact_without_writing_the_main_database() {
     assert_eq!(durable(), seen);
     assert!(!allowed(&directory, &key));
 }
+
+#[test]
+fn usage_is_host_only_idempotent_limited_and_forgotten_on_logout() {
+    let root = tempfile::tempdir().unwrap();
+    let db = open(&root);
+    let (account, token, _) = register(&db, "alpha");
+    let key = SecretKey::generate();
+    let host = prove(&db, &token, &account, &key, Role::Host);
+    let client = prove(
+        &db,
+        &login(&db, "alpha"),
+        &account,
+        &SecretKey::generate(),
+        Role::Client,
+    );
+    let day = (now() / 86_400_000) as u32;
+    let report = |model: &str, turns, day| Call::ReportUsage {
+        day,
+        run: "00000000000000000000000000000001".into(),
+        totals: vec![bytebite_code_contracts::RemoteModelUsage {
+            model: model.to_owned(),
+            turns,
+            input_tokens: 100 * u64::from(turns),
+            output_tokens: 20 * u64::from(turns),
+        }],
+    };
+    denied(
+        call(&db, &client, report("other", 1, day)),
+        Error::Forbidden,
+    );
+    denied(
+        call(&db, &host, report("private-alias", 1, day)),
+        Error::Invalid,
+    );
+    denied(
+        call(&db, &host, report("other", 1, day - 2)),
+        Error::Invalid,
+    );
+    for turns in [1, 2, 2, 1] {
+        assert!(matches!(
+            call(&db, &host, report("gpt-5.4", turns, day)),
+            Ok(Reply::Ok)
+        ));
+    }
+    let read =
+        |db: &Directory| {
+            db.lock().unwrap().query_row(
+        "SELECT count(*),coalesce(sum(turns),0),coalesce(sum(input_tokens+output_tokens),0)
+         FROM daily_usage WHERE host IN (SELECT endpoint FROM devices WHERE account=?)",
+        [&account],|r|Ok((r.get::<_,u32>(0)?,r.get::<_,u32>(1)?,r.get::<_,u32>(2)?))
+    ).unwrap()
+        };
+    assert_eq!(read(&db), (1, 2, 240));
+    drop(db);
+    let db = open(&root);
+    assert_eq!(read(&db), (1, 2, 240));
+    let host = prove(&db, "", &account, &key, Role::Host);
+    call(&db, &host, Call::Logout).unwrap();
+    assert_eq!(read(&db), (0, 0, 0));
+}

@@ -37,6 +37,31 @@ The directory stores password hashes, recovery verifiers, public device IDs, lab
 
 The host stores durable work and local grant decisions. The OS credential store protects desktop keys. Browser site data holds a device key wrapped with a non-exportable Web Crypto key, local drafts and display choices. Clearing site data loses enrollment. Never share the browser profile. Protect access to the web origin since it delivers the client software.
 
+### Optional usage counters
+
+Sharing is off by default. To participate, the computer owner can start an
+updated desktop with `BYTEBITE_REMOTE_USAGE_HOST` set to the exact public
+host ID shown under **Settings → Remote access → This computer**. This is
+specific to that enrollment. Only opt in if the gateway operator may see
+your counts. Quit and relaunch without the variable to stop sharing. A
+successful host logout, suspension or account recovery deletes its live totals.
+
+While incoming access runs, the host counts new completed ByteBite Turns
+with complete main-agent reports, including local and remote work. It skips
+Side chats and never scans transcripts or calls a model. It sends cumulative
+UTC-day totals per public model name (unknown names become `other`), completed
+Turns, input tokens including cache, and output tokens including reasoning.
+No prompts, paths, project names, Session IDs or Turn IDs are sent. The
+gateway ties these counters to the authenticated host and its account.
+Random run IDs keep retries from adding the same totals twice.
+
+Counts are best effort. An offline host, app exit, missing usage report or
+overload can leave them incomplete. Never use them for billing. The gateway
+keeps today and six prior UTC days, sweeping hourly and at startup. The
+packaged online backup excludes these counters.
+
+### Transport
+
 Both peers authenticate over Iroh using pinned endpoint IDs. The per-account relay forwards encrypted streams. It can observe routing identifiers, sizes, timing and addresses. Public HTTPS uses [Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel). Its bandwidth limits and availability apply. A same-user Linux host can take a private loopback shortcut to its own relay. Authentication and renewal still use HTTPS. There is no dependency on a public Iroh development relay.
 
 See [Linux gateway operation](../packaging/remote/README.md) for setup and recovery and the [qualification plan](plans/remote-access.md) for outstanding evidence.

@@ -35,11 +35,15 @@ class Maintenance(unittest.TestCase):
                 CREATE TABLE devices(id INTEGER PRIMARY KEY);
                 CREATE TABLE bindings(value TEXT);
                 INSERT INTO bindings VALUES('synthetic-approval');
+                CREATE TABLE daily_usage(model TEXT);
+                INSERT INTO daily_usage VALUES('synthetic-model');
             """)
             source.execute("DELETE FROM bindings")
             first = backup.create(self.base, self.key)
             source.rollback()
+            self.assertEqual(source.execute("SELECT count(*) FROM daily_usage").fetchone(), (1,))
         self.assertNotIn(b"synthetic-approval", first.read_bytes())
+        self.assertNotIn(b"synthetic-model", backup.crypt(self.key, first.read_bytes(), decrypt=True))
         target = self.base / "offline"
         backup.restore(self.key, first, target)
         with closing(sqlite3.connect(target / "directory.sqlite3")) as restored:

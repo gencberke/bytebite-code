@@ -485,6 +485,7 @@ pub async fn serve(options: Options) -> anyhow::Result<()> {
     tokio::select! {
      result=server=>result,
      result=push::run(directory.clone())=>result,
+     _=usage::maintain(directory.clone())=>unreachable!(),
      result=rooms.prune()=>result,
      result=tokio::signal::ctrl_c()=>Ok(result?),
     }

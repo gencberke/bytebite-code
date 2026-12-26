@@ -1,5 +1,5 @@
 //! Single-process account directory. Authority and presence are memory-only.
-//! Only public identities, approvals, password verifiers and preferences persist.
+//! Durable account data and optional aggregate usage live in the private directory.
 mod accounts;
 mod devices;
 mod google;
@@ -13,6 +13,7 @@ mod relay;
 mod socket;
 #[cfg(test)]
 mod tests;
+mod usage;
 mod web;
 
 pub use web::{Options, serve};
@@ -139,6 +140,7 @@ impl Directory {
             PRAGMA user_version=3;",
             )?;
         }
+        usage::open(&tx)?;
         tx.commit()?;
         db.execute_batch(include_str!("transient.sql"))?;
         Ok(Self {
@@ -242,6 +244,10 @@ impl Directory {
                     | Call::Notify { .. } => {
                         self.limit(format!("push:{endpoint}"), 120, time)?;
                         push::command(&tx, &actor, self.push.as_deref(), other, time)
+                    }
+                    Call::ReportUsage { day, run, totals } => {
+                        self.limit(format!("usage:{endpoint}"), 6, time)?;
+                        usage::report(&tx, &actor, time, day, run, totals)
                     }
                     Call::Sync => Ok(Reply::Snapshot {
                         snapshot: actor.snapshot(&tx, time)?,

@@ -144,6 +144,11 @@ the service back. To roll back binaries, switch to a known compatible
 release using the same link procedure. Do not downgrade a newer database
 schema or discard a user's recent work.
 
+Before reverting to a binary without [usage expiry](../../docs/remote-access.md#optional-usage-counters),
+stop the directory and purge the optional `daily_usage` rows offline with
+secure deletion enabled. Otherwise the older binary cannot enforce the
+retention window. Leave the directory schema version and trust data intact.
+
 ## Monitor and back up the Linux gateway
 
 The services restart after unexpected exits with a delay increasing from
@@ -193,6 +198,22 @@ for integrity before rotation. Preserve `$base/recovery/backup.key` privately
 away from this disk. Same-disk snapshots cannot survive disk loss and anyone
 with access to this account can read both the key and data. They do not
 include the tunnel identity, gateway environment or desktop workspaces.
+The backup removes optional model usage only from the in-memory copy.
+
+Participating hosts send at most one cumulative update per minute plus
+one retry on a transport failure. The server accepts up to 32 runs per
+host per UTC day. Each run counts up to 4,096 distinct eligible Turns.
+Use a private read-only SQLite connection for operator analysis. For example,
+to get per-account totals for the current seven-day window without device
+labels, credentials or individual events, run the following query locally.
+
+~~~sql
+SELECT d.account, date(u.day * 86400, 'unixepoch') AS utc_day, u.model,
+       sum(u.turns), sum(u.input_tokens), sum(u.output_tokens)
+FROM daily_usage AS u JOIN devices AS d ON d.endpoint = u.host
+WHERE u.day BETWEEN unixepoch()/86400 - 6 AND unixepoch()/86400
+GROUP BY d.account, u.day, u.model;
+~~~
 
 To rehearse recovery, use a private, empty parent and a new target path.
 The command creates a **plaintext** offline database. Never serve an old
