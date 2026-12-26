@@ -172,4 +172,24 @@ test('linked recordings play one at a time, seek on release and can be retried',
   calls.length = 0
   await render('Gone')
   assert.match(calls.join(), /pause audio:out\/b.WAV/, 'a removed player stops')
+
+  await render('[a](file:///C:/work/a%20b.mp3)')
+  assert.equal(main.querySelector('audio')?.getAttribute('src'), 'audio:C:/work/a b.mp3')
+
+  // An emoji and the file's own path add nothing the player does not say. Words and other files do.
+  const file = '[a.mp3](file:///C:/work/a.mp3)'
+  for (const text of [`🎧 ${file}`, `▶️ **${file}** →`, `🎧 ${file}\n\`C:\\work\\a.mp3\``]) {
+    await render(text)
+    assert.equal(cards().length, 1, text)
+  }
+  for (const text of [
+    `🎧 Take 2 ${file}`,
+    `${file} \`ffplay a.mp3 -loop\``,
+    `${file} ${file}`,
+    `${file} [b](b.md)`,
+    `- 🎧 ${file}`
+  ]) {
+    await render(text)
+    assert.equal(cards().length, 0, text)
+  }
 })

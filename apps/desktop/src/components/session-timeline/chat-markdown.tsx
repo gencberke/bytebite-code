@@ -15,6 +15,7 @@ import {
 import Markdown, { defaultUrlTransform, type Components, type ExtraProps, type UrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { cn } from '@/lib/class-names'
+import { fileNameOf } from '@/lib/path-names'
 import { prepareCoveredMarkdown, type CoveredMarkdown } from './covered-markdown'
 import { CanvasTable, CanvasTableCell, CanvasTableHeaderCell } from './canvas-table'
 import { ChatAudio, ChatAudioContext } from './chat-audio'
@@ -69,13 +70,34 @@ function linkedFile(paragraph: MarkdownElement | undefined): string | undefined 
   }
 }
 
+/** The one recording a paragraph links, beside nothing but symbols such as an emoji and the file's own path in code. */
+function linkedRecording(paragraph: MarkdownElement | undefined): string | undefined {
+  let recording: string | undefined
+  const beside: MarkdownElement['children'] = []
+  for (const child of paragraph?.children ?? []) {
+    const file = linkedFile({ ...paragraph!, children: [child] })
+    if (!file) beside.push(child)
+    else if (recording || !/\.(mp3|wav|m4a)$/i.test(file)) return undefined
+    else recording = file
+  }
+  const name = recording && fileNameOf(recording)
+  const adds = (child: MarkdownElement['children'][number]) => {
+    if (child.type === 'text') return /[\p{L}\p{N}]/u.test(child.value)
+    if (child.type !== 'element' || child.tagName === 'br') return false
+    const [code] = child.children
+    return child.tagName !== 'code' || code?.type !== 'text' || fileNameOf(code.value) !== name
+  }
+  return beside.some(adds) ? undefined : recording
+}
+
 function MarkdownParagraph({ node, ...props }: ComponentProps<'p'> & ExtraProps) {
   const enhance = useContext(RichReply)
   const canOpenPage = !!useContext(OpenPageContext)
   const canPlay = !!useContext(ChatAudioContext)
-  const file = enhance && (canOpenPage || canPlay) ? linkedFile(node) : undefined
-  if (file && canOpenPage && /\.html?$/i.test(file)) return <ChatPage path={file}>{props.children}</ChatPage>
-  if (file && canPlay && /\.(mp3|wav|m4a)$/i.test(file)) return <ChatAudio path={file}>{props.children}</ChatAudio>
+  const file = enhance && canOpenPage ? linkedFile(node) : undefined
+  if (file && /\.html?$/i.test(file)) return <ChatPage path={file}>{props.children}</ChatPage>
+  const recording = enhance && canPlay ? linkedRecording(node) : undefined
+  if (recording) return <ChatAudio path={recording}>{props.children}</ChatAudio>
   return <p className="my-4 first:mt-0 last:mb-0" {...props} />
 }
 

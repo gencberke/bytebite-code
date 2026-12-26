@@ -282,6 +282,8 @@ routing. Retain today's local Markdown destinations and positioned inline-code
 references, including workspace-relative paths, POSIX absolute paths and
 positions of the form `path:line[:column]` and the inclusive ranges
 `path#L18-L20` and `path#L18-20`. Range endpoints are positive and ordered.
+A `file:///` address is read as the absolute path it names. One that names a
+host is not a file link.
 Decode a Markdown filename once after separating the position so encoded
 spaces, colons and hash signs stay literal. Keep ordinary web links in their current flow.
 Validate line numbers and paths again at the host. A relative path starts

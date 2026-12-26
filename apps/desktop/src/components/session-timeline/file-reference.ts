@@ -22,6 +22,8 @@ const urlScheme = /^[a-z][a-z0-9+.-]*:/i
 /** A drive (`C:/`, `C:\`, or its Markdown encoding `C:%5C`), which looks like a one-letter URL scheme. */
 export const windowsDriveHref = /^[a-z]:(?:[\\/]|%5c|%2f)/i
 const windowsDrivePath = /^[a-z]:[\\/]/i
+/** `file:///C:/a` and `file:///a` name `C:/a` and `/a`. A URL that names a host is left alone. */
+const fileUrlPrefix = /^file:\/\/(?:\/(?=[a-z](?::|%3a)[\\/])|(?=\/[^\\/]))/i
 const nonLocal = (value: string) => /^\s*[/\\]{2}/.test(value) || value.includes('://')
 const position = (value: string) => {
   const number = Number(value)
@@ -36,7 +38,8 @@ function withPosition(path: string, lineText: string, columnText?: string): File
 }
 
 /** Markdown destinations can encode literal colons, hash signs and spaces in the filesystem path. */
-export function parseFileHref(href: string | undefined): FileReference | undefined {
+export function parseFileHref(destination: string | undefined): FileReference | undefined {
+  const href = destination?.replace(fileUrlPrefix, '')
   if (!href || /^\s*#/.test(href) || nonLocal(href)) return undefined
   const anchor = /^(.*)#L(\d+)(?:-L?(\d+))?$/.exec(href)
   if (!anchor && /#L(?:[+-]?\d|$)/.test(href)) return undefined
