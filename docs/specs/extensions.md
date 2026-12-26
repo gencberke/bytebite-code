@@ -1,0 +1,151 @@
+# Extensions
+
+Status: draft
+
+[GEN-386](https://linear.app/gencberke/issue/GEN-386) covers management and
+the handoff to the [slash menu](slash-menu.md). The owner chose an Extensions
+tab from the sidebar below Dashboard, assignments by Project and harness,
+update visibility and native configuration that can also affect the CLI
+(2026-12-26). The layout, rules below and changes to the agreed slash behavior
+are proposals. The [gallery](../../apps/desktop/src/components/extensions/extensions.fixture.tsx)
+uses fixed examples. No provider writes or live checks are connected.
+
+## Purpose
+
+See what a Session can use, change access for a specific Project and provider
+profile, and review what an update will affect. Settings can hold preferences.
+The Extensions tab is the place to manage the resources themselves.
+
+## Behavior
+
+- Open one tab per window. Opening it from a Session brings the actual folder,
+  including its worktree, the profile and any search text. Switching tabs or
+  going Back keeps the draft, caret and place. Do not restore a queued edit
+  over a newer draft if the queued message has moved on.
+- One local inventory includes disabled, inherited, shadowed, policy-managed
+  and unresolved sources. A plugin owns its bundled components. Searching
+  for one leads back to its parent. Group matching products for browsing
+  only when the publisher and source support it. Names alone never identify
+  a deployment. Keep different memberships, versions and logins separate.
+- Provider adapters supply supported operations and configuration provenance.
+  The engine retains a source identity, installation and revision, provider
+  binding, actual scope and last observation. It distinguishes configured
+  sources, the effective result for this folder and what a particular live
+  Session has loaded. Unknown stays unknown. A running Session's observation
+  belongs to that attachment and generation, even on a shared Codex process.
+- A profile has a default across projects. A Project can inherit, enable or
+  disable a resource for each compatible profile. Inherit removes only that
+  override. Choosing a Project filters the view and never changes access by
+  itself. Without a Project, show profile defaults. Never turn an unavailable
+  project-level change into a global one. Policies and provider precedence
+  determine what actually wins. An unsupported override explains the limit.
+- Use the narrowest supported native operation. Preview the affected profile,
+  local or shared file, other readers and any CLI impact before writing.
+  A Project choice is not permission to commit a file. Resolve the actual
+  folder again at launch. A linked worktree can have a different configuration.
+  Reconcile the result with the provider and report any remaining active copy.
+  A shared directory is not a means of isolating a single harness.
+- Enabling a Skill makes it available. It cannot guarantee that a model will
+  invoke it. Where supported, distinguish automatic discovery from explicit
+  invocation. Connecting an MCP server grants no extra tool approvals.
+  Keep authentication with the target provider. Never transfer credentials
+  between profiles or inherit the internal ByteBite endpoint's permissions.
+
+### Discovery and installation
+
+Start with what is installed. A later Discover view can search sources that
+the user chooses. Keep the publisher, source, installation method, compatible
+profiles and revision visible through review. Use the configured marketplaces
+for [Codex plugins](https://developers.openai.com/codex/plugins) and
+[Claude Code plugins](https://code.claude.com/docs/en/plugins/install).
+For independent Skills, start with a local folder or a repository and ref.
+For public MCP discovery, use a curated catalog compatible with the
+[MCP Registry](https://modelcontextprotocol.io/registry/about). An index
+entry alone says nothing about the safety of the code. Support private
+services by direct configuration without publishing their addresses.
+
+Keep search local until the user chooses an external source. Never include
+private paths, project names or installed entries in a public search. Before
+installing, review the exact source, files, executable components, new access
+and target. A shared install and a project assignment have distinct effects.
+Inspect each outcome separately so a failed assignment can be retried without
+reinstalling a package or widening its access.
+
+### Updates
+
+| Source            | Compare                                                            | Show or do                                                                                                                                  |
+| ----------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Native plugin     | Installed revision and compatible release from its own marketplace | Report the native update policy and review changes to the whole bundle. A bundled Skill follows its plugin.                                 |
+| Independent Skill | Recorded source and installed commit against the selected ref      | Show local edits before replacing files. A loose folder without an upstream is local, with no inferred latest release.                      |
+| Local MCP server  | Identified package or image against its registry                   | Show the package version or digest and changes to executable, arguments and requested access. Never launch a server to check for a release. |
+| Remote MCP server | Service identity and last observed capabilities                    | The operator deploys it. Show connection and changed access separately. A protocol version does not establish software freshness.           |
+
+Opening a tab reads local data. Start with explicit update checks. Optionally
+check trusted metadata once a day on active use, coalesced across Projects by
+source and authorization scope. Honor cache validators, retry limits and
+offline status. Distinguish last successful check from an attempt. A failed
+source retains its last result with the age and reason. No model request,
+installation, credentials in a URL, or command-based catalog refresh on this
+path. The harness may update independently. Do not promise version pinning
+unless it provides it. See [Claude updates](https://code.claude.com/docs/en/plugins/install),
+[OpenCode packages](https://opencode.ai/docs/plugins) and
+[Skill metadata](https://agentskills.io/specification).
+
+Review updates per installation, showing current and offered versions, source,
+affected Projects, additional access and activation time. Block unattended
+changes with uncertain contents, a new hook, changed server, required login
+or modified local files. Preserve active work. When a version or permission
+change awaits a reload, explicitly show any continued access.
+
+### Composer
+
+Only offer commands, callable prompts and Skills from this Session's harness.
+Keep the existing command/text and Skill/pill distinction. Show source labels
+for collisions. Offer two choices only if they can be addressed independently.
+Bind a selection through queue, restart, steering and dispatch to its original
+source and folder. Never silently rebind by name in a moved worktree.
+
+Keep the last good rows during refresh. Invalidate affected catalogs on changes
+and ignore late answers from a different target or revision. Do not move the
+highlight to another entry when a result disappears. While the initial query
+menu is visibly loading or empty, Enter keeps the draft. Escape dismisses it
+so normal sending works again. The harness may still parse typed commands.
+A true no-match offers Manage extensions. Keep file paths, IME composition,
+file mentions and multiline input intact.
+
+## Invariants and failure modes
+
+- No new process, HTTP connection, background polling or model demand for
+  opening the inventory. Separate discovery from a connection test. Do not
+  start project helpers, hooks or servers in an untrusted folder via slash.
+- Keep raw configuration, tokens and credential-bearing replies out of
+  renderer data, generic settings, logs and receipts. Refuse collisions with
+  the reserved agent endpoint. Apply the original Session permission policy.
+- Check the expected revision before a write, preserve unrelated values,
+  use conditional writes where supported and read back. On an external
+  change, present a new comparison. Recover an interrupted operation by
+  inspecting the target before retry. Report partial success per target.
+  Reverse only owned changes still matching the applied revision.
+- A missing selection keeps the draft or pauses the queue. A failed reload
+  never marks a Session as current. Explicitly surface any required sign-in.
+
+## Acceptance
+
+Use the same resource in two Projects and two profiles. Override one cell,
+restore inheritance, then change a default. Verify actual access and CLI
+effects including a shared config, a policy lock, an untrusted repo, a moved
+worktree, two Sessions sharing a runtime, restart, resume and fork. Confirm
+an unavailable scope cannot write more broadly. Exercise a failed check,
+changed permissions, local edits, a conflicting writer and an older active
+Session. Verify a deleted Skill cannot resolve to a namesake on dispatch.
+Check keyboard return, both themes and narrow layouts against the eventual
+approved preview in the assembled app.
+
+## Open questions
+
+The proposed entry is the per-Project grid (`byProject`), with the library's
+details (`library`) one click away. Compare both with the same resources.
+The initial preview also covers `narrow`, `updates`, `reviewUpdate` and
+`slashMenu`. Discovery and installation are outside these previews.
+Before enabling changes, establish which operations each installed harness
+can perform and verify independently at each scope.
