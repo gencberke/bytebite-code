@@ -75,7 +75,7 @@ export const OpenSession = memo(function OpenSession({
     [conversation?.questions, selected]
   )
   const block = useMemo(() => shownBlock(view.block, !!control), [view.block, control])
-  const { inSessions, scene, movement, strength } = useChosenScene(controller.source)
+  const { inSessions, scene, movement, strength } = useChosenScene(controller.source, 'session')
   return (
     <SenderSessions.Provider value={controller}>
       <SessionScene

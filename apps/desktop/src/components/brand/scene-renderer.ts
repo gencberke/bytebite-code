@@ -7,11 +7,11 @@
 // covers the visible strip of the grid. Each pixel finds its cell, reads that one value and copies
 // its pixel of the character from a sheet. Only the time and figures change from frame to frame, and
 // each strip takes its own horizontal offset into that grid. A painted scene (painted-scene.ts) brings
-// its cells ready made, so for it the first pass only keeps the quiet zone clear.
+// its cells ready made, with the quiet zone already clear.
 import { CELL_CHARACTERS, CellCanvas } from './cell-canvas'
 import type { Scene } from './scene-definition'
 import { sceneFieldShaders } from './scene-fields'
-import { isPainted, type AnyScene, type ScenePicture } from './scene-picture'
+import { isPainted, type AnyScene, type ScenePicture, type SceneGrid, type QuietZone } from './scene-picture'
 import { drawShapes, EXTENT, ORIGIN_N, ORIGIN_S, PLAIN_TONE, REACH, SIZE, type ShapeSheet } from './scene-shapes'
 
 /** Ink from faint to dense: the ramp of the ASCII hammerhead. */
@@ -287,7 +287,7 @@ export type SceneRenderer = {
   /** Draws the scene `time` seconds along, as `picture` has it. */
   draw(time: number, picture: ScenePicture): void
   /** Columns and rows of characters, and how wide the scene is for its height. */
-  grid(): { cols: number; rows: number; aspect: number }
+  grid(): SceneGrid
   dispose(): void
 }
 
@@ -360,8 +360,8 @@ type CellPass = {
   /** The characters the cells count from. */
   glyphs: string
   /** Fits the grid, whose texture has just been given its size. */
-  resize(grid: CellGrid, texture: WebGLTexture): void
-  setCalm(calm: SceneCalm | undefined): void
+  resize?(grid: CellGrid, texture: WebGLTexture): void
+  setCalm?(calm: QuietZone | undefined): void
   /** Fills at least the columns from `first` to `end`. */
   draw(time: number, picture: ScenePicture, first: number, end: number): void
 }
@@ -402,47 +402,19 @@ function computedCells(gl: WebGL2RenderingContext, definition: Scene, sheet: Sha
   }
 }
 
-/** A painted scene's cells, uploaded as they are but for the quiet zone. */
+// Painted cells are shared by both sides. Upload just the visible columns
+// with the full row stride, without repacking them into another buffer.
 function paintedCells(gl: WebGL2RenderingContext): CellPass {
-  let grid: CellGrid = { cols: 0, rows: 0, cellAspect: 1 }
-  let calm: SceneCalm | undefined
-  // The cells the quiet zone reaches, and the share of its ink each of them keeps.
-  let faded = new Uint32Array(0)
-  let shares = new Float32Array(0)
-  let shown = new Uint8Array(0)
-  const keepQuiet = () => {
-    const { cols, rows, cellAspect } = grid
-    const reached: number[] = []
-    const kept: number[] = []
-    for (let y = 0; calm && y < rows; y++)
-      for (let x = 0; x < cols; x++) {
-        // The same superellipse as in `sceneShader`.
-        const across = (((x + 0.5) * cellAspect) / rows - calm.x) / calm.width
-        const down = ((rows - y - 0.5) / rows - calm.y) / calm.height
-        const edge = Math.max(0, (Math.sqrt(Math.hypot(across ** 2, down ** 2)) - 0.9) / 0.45)
-        if (edge >= 1) continue
-        reached.push(y * cols + x)
-        kept.push(edge * edge * (3 - 2 * edge))
-      }
-    faded = Uint32Array.from(reached)
-    shares = Float32Array.from(kept)
-  }
   return {
     glyphs: CELL_CHARACTERS,
-    resize(next) {
-      grid = next
-      shown = new Uint8Array(grid.cols * grid.rows * 4)
-    },
-    setCalm(next) {
-      calm = next
-      keepQuiet()
-    },
-    draw(_time, picture) {
-      if (!(picture instanceof CellCanvas) || picture.pixels.length !== shown.length) return
-      shown.set(picture.pixels)
-      for (let i = 0; i < faded.length; i++) shown[faded[i]! * 4 + 1]! *= shares[i]!
+    draw(_time, picture, first, end) {
+      if (!(picture instanceof CellCanvas)) return
+      const { cols, rows, pixels } = picture
       gl.activeTexture(gl.TEXTURE1)
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, grid.cols, grid.rows, gl.RGBA, gl.UNSIGNED_BYTE, shown)
+      const strip = end - first < cols
+      if (strip) gl.pixelStorei(gl.UNPACK_ROW_LENGTH, cols)
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, first, 0, end - first, rows, gl.RGBA, gl.UNSIGNED_BYTE, pixels, first * 4)
+      if (strip) gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0)
     }
   }
 }
@@ -477,11 +449,15 @@ function setUpScene(
   /** The scene's width for its height; the grid may reach a little past the canvas. */
   const aspect = () => (cols * cell.width) / (rows * cell.height)
 
+  let quiet: QuietZone | undefined
   const placeCalm = () => {
-    if (!calm || !rows) return pass.setCalm(undefined)
     // The ellipse in scene heights, the scene's own unit.
     const height = rows * cell.height
-    pass.setCalm({ x: calm.x * aspect(), y: calm.y, width: calm.width / height, height: calm.height / height })
+    quiet =
+      calm && height
+        ? { x: calm.x * aspect(), y: calm.y, width: calm.width / height, height: calm.height / height }
+        : undefined
+    pass.setCalm?.(quiet)
   }
 
   return {
@@ -521,7 +497,7 @@ function setUpScene(
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, cols, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
         gridChanged = true
       }
-      if (gridChanged) pass.resize({ cols, rows, cellAspect: cell.width / cell.height }, sceneTexture)
+      if (gridChanged) pass.resize?.({ cols, rows, cellAspect: cell.width / cell.height }, sceneTexture)
       placeCalm()
       gl.useProgram(characters)
       gl.uniform4f(charactersAt.uCell, cell.width, cell.height, 1 / cell.width, 1 / cell.height)
@@ -556,7 +532,7 @@ function setUpScene(
         edges.right.transferFromImageBitmap(edges.buffer.transferToImageBitmap())
       }
     },
-    grid: () => ({ cols, rows, aspect: aspect() }),
+    grid: () => ({ cols, rows, aspect: aspect(), calm: quiet }),
     dispose() {
       gl.getExtension('WEBGL_lose_context')?.loseContext()
     }

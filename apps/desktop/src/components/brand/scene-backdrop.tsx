@@ -225,6 +225,7 @@ function startScene(
     if (key === calmed) return false
     calmed = key
     for (const surface of surfaces) surface.renderer?.setCalm(calm)
+    if (primary.renderer) grid = primary.renderer.grid()
     return true
   }
   // The colors come from the theme; channels are read again only when the theme's strings change.

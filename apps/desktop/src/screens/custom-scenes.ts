@@ -38,9 +38,14 @@ export function chosenScene(
 }
 
 /** The scene as Appearance has it, for the surfaces that draw it. */
-export function useChosenScene({ appearance: source, customScenes }: SessionSource) {
+export function useChosenScene(
+  { appearance: source, customScenes }: SessionSource,
+  surface: 'launch' | 'session' = 'launch'
+) {
   const appearance = useAppearance(source)?.draft
-  const scene = chosenScene(appearance?.newSessionScene, useCustomScenes(customScenes))
+  const choice = appearance?.newSessionScene
+  const needed = typeof choice === 'object' && (surface === 'launch' || appearance?.sceneInSessions)
+  const scene = chosenScene(choice, useCustomScenes(needed ? customScenes : undefined))
   return {
     scene,
     movement: appearance?.sceneMovement,

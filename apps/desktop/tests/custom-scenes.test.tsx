@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
+import React, { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { JSDOM } from 'jsdom'
+import type { SessionSource } from '../src/app-source/session-source'
 import { readSceneFile } from '../src/components/brand/scene-definition'
 import { scenePrompt } from '../src/components/brand/scene-prompt'
 import { drawShapes } from '../src/components/brand/scene-shapes'
@@ -16,7 +20,7 @@ registerHooks({
   }
 })
 const { appearanceFromSettings, appearanceSettingsValue } = await import('../src/screens/appearance-mapping')
-const { chosenScene, ownScenesView } = await import('../src/screens/custom-scenes')
+const { chosenScene, ownScenesView, useChosenScene } = await import('../src/screens/custom-scenes')
 
 const prompt = scenePrompt('/data/scenes')
 const example = prompt.slice(prompt.indexOf('\n{\n'), prompt.lastIndexOf('\n}\n') + 2)
@@ -77,4 +81,57 @@ test('the folder offers its good files, explains the others and keeps an unchang
 test('a scene of the user’s own goes through Settings and back unchanged', () => {
   const saved = { ...defaultAppearance, newSessionScene: { custom: 'bay.json' } }
   assert.deepEqual(appearanceFromSettings(appearanceSettingsValue(saved)), saved)
+})
+
+test('only visible custom choices read the folder, once across panes and once on focus', async () => {
+  const dom = new JSDOM('', { pretendToBeVisual: true })
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true })
+  let reads = 0
+  const customScenes = new RealCustomScenes(
+    async () => {
+      reads++
+      return { folder: '/data/scenes', files: [{ file: 'bay.json', text: example, error: null }] }
+    },
+    async () => {}
+  )
+  const root = createRoot(document.body.appendChild(document.createElement('div')))
+  function Pane({ custom }: { custom: boolean }) {
+    const state = {
+      draft: custom ? { ...defaultAppearance, newSessionScene: { custom: 'bay.json' } } : defaultAppearance
+    }
+    const { scene } = useChosenScene({
+      appearance: { read: () => state, subscribe: () => () => {} },
+      customScenes
+    } as unknown as SessionSource)
+    return <span>{typeof scene === 'object' ? scene.name : scene}</span>
+  }
+  const show = (custom: boolean) =>
+    act(async () =>
+      root.render(
+        <>
+          <Pane custom={custom} />
+          <Pane custom={custom} />
+        </>
+      )
+    )
+  const focus = () =>
+    act(async () => {
+      window.dispatchEvent(new window.Event('focus'))
+    })
+  try {
+    await show(false)
+    await focus()
+    assert.equal(reads, 0, 'built-in choices need no files')
+    await show(true)
+    assert.equal(reads, 1)
+    assert.equal(document.body.textContent, 'Lighthouse BayLighthouse Bay')
+    await focus()
+    assert.equal(reads, 2)
+    await show(false)
+    await focus()
+    assert.equal(reads, 2, 'the final pane releases the focus listener')
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
 })

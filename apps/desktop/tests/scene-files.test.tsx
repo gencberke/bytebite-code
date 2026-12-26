@@ -144,3 +144,30 @@ test('a cut empties what it covers and a tone only shades it', () => {
   assert.deepEqual(middle([disc, { ellipse: [0.5, 0, 0.1, 0.1], cut: true }]).inside, false)
   assert.deepEqual(middle([disc, { ellipse: [0.5, 0, 0.1, 0.1], tone: 2 }]), { inside: true, tone: 254 })
 })
+
+test('a painted frame fades once for both strips and restores the ink when the quiet zone moves', () => {
+  const frame = pictureOf({
+    characters: 5,
+    ink: 1,
+    moments: [0],
+    layOut: (cols, rows) => (cells) => {
+      for (let x = 0; x < cols; x++) for (let y = 0; y < rows; y++) cells.put(x, y, '*')
+    }
+  })
+  const grid = { cols: 21, rows: 11, aspect: 21 / 11, calm: { x: 10.5 / 11, y: 0.5, width: 4 / 11, height: 3 / 11 } }
+  const ink = () => {
+    const picture = frame(0, grid)
+    assert.ok(picture instanceof CellCanvas)
+    return [0, 6, 10, 14, 20].map((x) => picture.pixels[(5 * 21 + x) * 4 + 1]!)
+  }
+  const start = ink()
+  assert.equal(start[0], 255)
+  assert.equal(start[2], 0)
+  assert.equal(start[4], 255)
+  assert.ok(start[1]! > 0 && start[1]! < 255)
+  assert.equal(start[1], start[3])
+  assert.deepEqual(ink(), start)
+  grid.calm = { ...grid.calm, x: 0 }
+  assert.equal(ink()[2], 255)
+  assert.equal(ink()[0], 0)
+})

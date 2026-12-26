@@ -296,10 +296,10 @@ export function SettingsScreen({
   const sidebar = useSidebarPreferences(controller)
   const appearanceSource = controller.source.appearance
   const appearance = useAppearance(appearanceSource)
-  const scenesSource = controller.source.customScenes
-  const scenes = useCustomScenes(scenesSource)
   const pages = settingsPages(controller)
   const shown = pages.includes(page) ? page : 'providers'
+  const scenesSource = shown === 'scene' ? controller.source.customScenes : undefined
+  const scenes = useCustomScenes(scenesSource)
   const general = shown === 'general'
   const sessions = shown === 'sessions'
   const archive = shown === 'archive'
