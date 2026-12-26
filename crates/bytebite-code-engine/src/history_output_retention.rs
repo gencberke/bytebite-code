@@ -40,7 +40,9 @@ impl State {
     }
 }
 
-const ELIGIBLE: &str = "FROM paging_texts t JOIN paging_items i
+// Start with the sparse large-output index. Only those candidates need
+// JSON checks, both for the preview and on subsequent idle passes.
+const ELIGIBLE: &str = "FROM paging_texts t CROSS JOIN paging_items i
            ON i.id=t.owner_id AND i.session_id=t.session_id
          WHERE t.session_id=?1 AND t.field='output' AND t.byte_length>4096
            AND i.completed=1
@@ -91,7 +93,9 @@ impl State {
         let mut changed = Vec::new();
         {
             let mut lookup = tx
-                .prepare(&format!("SELECT i.turn_id,i.kind {ELIGIBLE} AND i.id=?2"))
+                .prepare(&format!(
+                    "SELECT i.turn_id,i.kind {ELIGIBLE} AND t.owner_id=?2"
+                ))
                 .map_err(|e| e.to_string())?;
             for id in candidates.iter().take(BATCH) {
                 let Some((turn, kind)) = lookup
@@ -236,6 +240,13 @@ fn current(state: &State) -> bool {
             .is_some_and(|w| w.id == thread::current().id())
 }
 
+fn cleanup_candidates(reader: &Connection) -> rusqlite::Result<rusqlite::Statement<'_>> {
+    reader.prepare(&format!(
+        "SELECT t.owner_id {ELIGIBLE}
+        AND t.owner_id>?2 ORDER BY t.owner_id LIMIT {BATCH}"
+    ))
+}
+
 fn run_pass(inner: &Weak<Inner>, wait: &mpsc::Receiver<()>) -> Result<(), String> {
     let (path, sessions) = {
         let Some(engine) = inner.upgrade() else {
@@ -272,14 +283,11 @@ fn run_pass(inner: &Weak<Inner>, wait: &mpsc::Receiver<()>) -> Result<(), String
     // can advance even while removing a large backlog.
     let reader = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| e.to_string())?;
-    let mut query = reader
-        .prepare(&format!(
-            "SELECT i.id,i.position {ELIGIBLE}
-        AND i.position>?2 ORDER BY i.position LIMIT {BATCH}"
-        ))
-        .map_err(|e| e.to_string())?;
+    let mut query = cleanup_candidates(&reader).map_err(|e| e.to_string())?;
     for session in sessions {
-        let mut position = -1_i64;
+        // Item IDs are unique and stable while deleting text. A pass
+        // never has to walk back over previously examined outputs.
+        let mut after = String::new();
         loop {
             if wait
                 .try_recv()
@@ -290,16 +298,16 @@ fn run_pass(inner: &Weak<Inner>, wait: &mpsc::Receiver<()>) -> Result<(), String
             let mut ids = Vec::new();
             {
                 let mut rows = query
-                    .query(params![session, position])
+                    .query(params![session, after])
                     .map_err(|e| e.to_string())?;
                 while let Some(row) = rows.next().map_err(|e| e.to_string())? {
                     ids.push(row.get::<_, String>(0).map_err(|e| e.to_string())?);
-                    position = row.get(1).map_err(|e| e.to_string())?;
                 }
             }
-            if ids.is_empty() {
+            let Some(last) = ids.last() else {
                 break;
-            }
+            };
+            after.clone_from(last);
             let rest = {
                 let Some(inner) = inner.upgrade() else {
                     return Ok(());

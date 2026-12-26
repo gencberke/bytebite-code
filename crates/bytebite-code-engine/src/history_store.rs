@@ -585,6 +585,8 @@ impl HistoryStore {
                ON paging_turns(json_extract(header,'$.settledAtMs'))
                WHERE json_valid(header)
                  AND json_extract(header,'$.modelProvider.preview') IN ('Antigravity','OpenCode');
+             CREATE INDEX IF NOT EXISTS paging_texts_large_output
+               ON paging_texts(session_id,owner_id) WHERE field='output' AND byte_length>4096;
              CREATE INDEX IF NOT EXISTS paging_items_own
                ON paging_items(session_id,turn_id,position) WHERE child_item_id IS NULL;
              CREATE INDEX IF NOT EXISTS paging_subagent_priority

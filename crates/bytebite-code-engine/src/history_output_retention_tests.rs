@@ -73,6 +73,25 @@ fn fixture() -> (tempfile::TempDir, Engine, String) {
 }
 
 #[test]
+fn an_idle_pass_with_no_large_output_skips_the_session_history() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut store = HistoryStore::open(directory.path()).unwrap();
+    let (session, _, _) = populated(&mut store);
+    let mut candidates = cleanup_candidates(&store.connection).unwrap();
+    assert!(
+        candidates
+            .query(params![session, ""])
+            .unwrap()
+            .next()
+            .unwrap()
+            .is_none()
+    );
+    let steps = candidates.get_status(rusqlite::StatementStatus::VmStep);
+    eprintln!("Idle pass: {steps} SQLite steps");
+    assert!(steps < 500, "empty hourly scan took {steps} SQLite steps");
+}
+
+#[test]
 fn preview_counts_only_eligible_bytes_without_changing_history() {
     let (_directory, engine, id) = fixture();
     let history = || {
