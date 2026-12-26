@@ -712,6 +712,12 @@ impl Peer {
                 }
             }
             // GEN-68: a child launches its own child while the parent's reply streams.
+            "foreign-update" => {
+                send(
+                    json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"different","update":text("agent_message_chunk","Elsewhere")}}),
+                );
+                self.end(id, "end_turn");
+            }
             "nested-launch" => {
                 notify(
                     json!({"sessionUpdate":"tool_call","toolCallId":"launch-1","name":"invoke_subagent",
@@ -721,8 +727,11 @@ impl Peer {
                 notify(text("agent_message_chunk", "Part one"));
                 notify(
                     json!({"sessionUpdate":"tool_call","toolCallId":"child-7:launch-2","name":"invoke_subagent",
-                              "title":"Invoke subagent","kind":"other","status":"completed",
+                              "title":"Invoke subagent","kind":"other","status":"in_progress",
                               "rawInput":{"Prompt":"Check one test.","Role":"Checker"}}),
+                );
+                notify(
+                    json!({"sessionUpdate":"tool_call_update","toolCallId":"child-7:launch-2","status":"completed"}),
                 );
                 notify(text("agent_message_chunk", " and part two."));
                 self.end(id, "end_turn");

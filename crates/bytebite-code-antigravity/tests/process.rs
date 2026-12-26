@@ -1528,6 +1528,19 @@ async fn a_second_push_can_steer_the_handed_over_prompt_after_the_receipt_deadli
 }
 
 #[tokio::test]
+async fn an_unrelated_session_does_not_open_steering() {
+    let fixture = Fixture::new("foreign-update");
+    let (_controls, events, task) = fixture.start();
+    let (events, result) = finish(events, task).await;
+    result.unwrap();
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, ProviderEvent::SteeringReady))
+    );
+}
+
+#[tokio::test]
 async fn a_plan_turn_never_offers_steering() {
     let fixture = Fixture::new("text");
     let (_controls, events, task) = fixture.start_turn(

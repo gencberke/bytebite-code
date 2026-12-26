@@ -485,7 +485,6 @@ impl Turn<'_> {
                 Event::Frame(Ok(Incoming::Notification { method, params })) => {
                     // Updates after a Stop still settle the calls it ended.
                     if method == "session/update" {
-                        self.ready_to_steer();
                         self.update(&params)?;
                     }
                 }
@@ -544,6 +543,16 @@ impl Turn<'_> {
         if session != self.session {
             return Ok(());
         }
+        // Settings and catalog notifications can still be arriving from setup.
+        if matches!(
+            update,
+            SessionUpdate::MessageChunk { .. }
+                | SessionUpdate::ThoughtChunk { .. }
+                | SessionUpdate::ToolCall { .. }
+                | SessionUpdate::Plan(_)
+        ) {
+            self.ready_to_steer();
+        }
         match update {
             SessionUpdate::MessageChunk { text, message_id } => {
                 self.produced |= !text.is_empty();
@@ -577,16 +586,16 @@ impl Turn<'_> {
                     self.steps_tools.insert(id.into());
                 }
                 // A launch carrying a child's prefix is that child's own child.
-                let parent = (fields["name"] == subagent::LAUNCH_TOOL
-                    && !self.subagents.launched(id))
-                .then(|| self.subagents.owner(id))
-                .flatten()
-                .map(|(child, recorded)| {
-                    if let Some(event) = recorded {
-                        let _ = self.events.send(event);
-                    }
-                    child
-                });
+                let new_launch =
+                    fields["name"] == subagent::LAUNCH_TOOL && !self.subagents.launched(id);
+                let parent = new_launch.then(|| self.subagents.owner(id)).flatten().map(
+                    |(child, recorded)| {
+                        if let Some(event) = recorded {
+                            let _ = self.events.send(event);
+                        }
+                        child
+                    },
+                );
                 if self.steps_tools.contains(id) {
                     if let Some(tasks) = tasks_from_steps_tool(fields) {
                         self.emit_tasks(tasks);
@@ -594,7 +603,7 @@ impl Turn<'_> {
                 } else if let Some(launched) = self.subagents.launch(id, fields, parent.clone()) {
                     // A child's own launch, like any call of a child, leaves the parent's
                     // streaming reply open (Gemini round 2, partial #15).
-                    if parent.is_none() {
+                    if new_launch && parent.is_none() {
                         self.streams.finish(self.events);
                     }
                     self.produced = true;
