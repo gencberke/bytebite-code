@@ -2,6 +2,7 @@ import { FindSelection } from '@/components/session-search/find-highlight'
 import { useContext, useSyncExternalStore, type ReactNode } from 'react'
 import type { SessionHistoryState } from '@/app/session-history-state'
 import type { TurnOverview } from '@/generated/contracts'
+import { TurnFiles } from '@/components/session-timeline/turn-files'
 import { TurnChangesLine } from '@/components/session-timeline/turn-changes-line'
 import { SessionTurn } from '@/components/session-timeline/session-turn'
 import { PlainNotice } from '@/components/session-timeline/notice-row'
@@ -37,7 +38,7 @@ import {
   SubagentEndLine
 } from './subagent-lines'
 import { turnTokens } from './conversation-mapping'
-import { turnChangesView } from './turn-changes-mapping'
+import { turnChangesView, turnFilesView } from './turn-changes-mapping'
 import { automaticCompaction } from './compaction-notice-mapping'
 
 const noContinuedTasks: ReadonlySet<string> = new Set()
@@ -311,7 +312,12 @@ function FullHistoryTurn({
               {lastTasks}
             </>
           }
-          changes={onOpenChanges && <TurnChangesLine changes={turnChangesView(turn.changes)} onOpen={onOpenChanges} />}
+          changes={
+            <>
+              <TurnFiles files={turnFilesView(turn.changes)} />
+              {onOpenChanges && <TurnChangesLine changes={turnChangesView(turn.changes)} onOpen={onOpenChanges} />}
+            </>
+          }
           answer={
             final ? (
               <AnswerReplySlot key={final.id} id={final.id}>

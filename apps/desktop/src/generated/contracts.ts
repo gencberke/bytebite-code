@@ -523,9 +523,16 @@ export type IdleCompaction = "beforeCacheExpires" | "onReturn" | "off";
 
 export type TurnChangesKind = "added" | "deleted" | "edited";
 
+export type TurnFile = { path: string, size: number, };
+
 export type TurnChangesUnavailableReason = "missingBaseline" | "nonGit" | "unsupportedWorkspace" | "captureFailed" | "lostBoundary" | "backgroundWork" | "branchSwitch";
 
-export type TurnChanges = { "status": "pending" } | { "status": "measured", fileCount: number, additions: number, deletions: number, kind?: TurnChangesKind, singlePath?: string, } | { "status": "unavailable", reason: TurnChangesUnavailableReason, } | { "status": "ambiguous" };
+export type TurnChanges = { "status": "pending" } | { "status": "measured", fileCount: number, additions: number, deletions: number, kind?: TurnChangesKind, singlePath?: string,
+/**
+ * Documents, pictures and recordings the Turn made or changed. The other
+ * fields leave them out. Absent on older records.
+ */
+files?: Array<TurnFile>, } | { "status": "unavailable", reason: TurnChangesUnavailableReason, } | { "status": "ambiguous" };
 
 export type Turn = { nativeBoundary?: string, changes?: TurnChanges, backgroundTaskId?: string,
 /**

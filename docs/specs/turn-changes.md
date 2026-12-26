@@ -177,7 +177,18 @@ to the Turn while Changes shows the workspace as it is now
 ([GEN-286](https://linear.app/gencberke/issue/GEN-286)). No row appears for
 zero, pending, absent, unavailable, or ambiguous results.
 
-Click, Enter or Space opens or focuses Changes for that Session through the
+Documents, pictures and recordings that the Turn added or changed are named one
+by one instead (owner, 2026-12-26): a card each above that button, with the
+name, type and size it had when the Turn ended. A card opens the file where the
+conversation's file links go. Four show at first and “Show all N files” reveals
+the rest. The button's counts, verb and path leave these files out, so nothing
+is listed twice; without other changes it is absent. The comparison names at
+most 24 files and 4 KiB of paths. Files past that, deleted files and symlinks
+stay ordinary changes. Markdown stays an ordinary change. Older records name
+no files. Ignored files and folders without Git are not measured, so they get
+no card.
+
+Click, Enter or Space on the button opens or focuses Changes for that Session through the
 existing side-panel action. Use the Changes tab where the tabbed panel is
 connected. Keep conversation position and normal focus behavior. Changes
 reads and refreshes the current shared working tree, even when its contents

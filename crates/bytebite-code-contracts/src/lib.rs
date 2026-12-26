@@ -227,6 +227,15 @@ pub enum TurnChangesUnavailableReason {
     BranchSwitch,
 }
 
+/// A file a Turn made or changed, with the size it had when the Turn ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnFile {
+    pub path: String,
+    #[ts(type = "number")]
+    pub size: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "status",
@@ -247,6 +256,11 @@ pub enum TurnChanges {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         single_path: Option<String>,
+        /// Documents, pictures and recordings the Turn made or changed. The other
+        /// fields leave them out. Absent on older records.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(optional, as = "Option<Vec<TurnFile>>")]
+        files: Vec<TurnFile>,
     },
     Unavailable {
         reason: TurnChangesUnavailableReason,
@@ -2268,6 +2282,7 @@ pub fn typescript() -> String {
         Compaction::decl(&config),
         IdleCompaction::decl(&config),
         TurnChangesKind::decl(&config),
+        TurnFile::decl(&config),
         TurnChangesUnavailableReason::decl(&config),
         TurnChanges::decl(&config),
         Turn::decl(&config),

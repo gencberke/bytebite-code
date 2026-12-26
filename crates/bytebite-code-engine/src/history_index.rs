@@ -210,8 +210,10 @@ impl TurnHeader {
                 deletions,
                 kind,
                 single_path,
+                files,
             }) => {
                 !self.status.is_active()
+                    && files.iter().all(|file| !file.path.is_empty())
                     && match file_count {
                         0 => {
                             *additions == 0

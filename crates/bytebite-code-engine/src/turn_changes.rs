@@ -648,6 +648,14 @@ impl Engine {
                         }
                     }),
                     single_path: summary.single_path,
+                    files: summary
+                        .files
+                        .into_iter()
+                        .map(|file| bytebite_code_contracts::TurnFile {
+                            path: file.path,
+                            size: file.size,
+                        })
+                        .collect(),
                 },
                 Err(reason) => unavailable(reason),
             };

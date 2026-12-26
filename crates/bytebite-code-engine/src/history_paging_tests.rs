@@ -2508,6 +2508,10 @@ fn startup_resolves_pending_turn_changes_and_keeps_measured_and_legacy_rows() {
         deletions: 0,
         kind: None,
         single_path: None,
+        files: vec![bytebite_code_contracts::TurnFile {
+            path: "out/deck.pptx".into(),
+            size: 7,
+        }],
     });
     let mut pending = turn(&session, 2);
     pending.changes = Some(TurnChanges::Pending);

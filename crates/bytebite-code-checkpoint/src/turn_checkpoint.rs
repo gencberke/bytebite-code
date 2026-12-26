@@ -26,6 +26,14 @@ use std::{
 const SCRATCH_PREFIX: &str = "attempt-";
 const MAX_ENDPOINTS: usize = 16;
 const MAX_HISTORY_COMMITS: usize = 256;
+/// Bounds on what one Turn's saved record names. Files beyond them count as ordinary changes.
+const MAX_FILES: usize = 24;
+const MAX_FILE_PATH_BYTES: usize = 4096;
+/// Files a reader looks at rather than reads as a diff.
+const VIEWED_EXTENSIONS: &[&str] = &[
+    "pdf", "docx", "pptx", "xlsx", "csv", "tsv", "png", "apng", "jpg", "jpeg", "gif", "webp",
+    "svg", "mp4", "mov", "m4v", "webm", "ogv", "mp3", "m4a", "wav", "flac", "ogg", "opus", "aac",
+];
 const DIFF_OPTIONS: &[&str] = &[
     "--no-ext-diff",
     "--no-textconv",
@@ -41,6 +49,14 @@ pub enum TurnChangesKind {
     Edited,
 }
 
+/// A document, picture or recording a Turn made or changed, as the Turn left it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnFile {
+    pub path: String,
+    pub size: u64,
+}
+
+/// `files` are named one by one; every other field describes the remaining changes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TurnChangesSummary {
     pub file_count: u32,
@@ -48,6 +64,7 @@ pub struct TurnChangesSummary {
     pub deletions: u64,
     pub kind: Option<TurnChangesKind>,
     pub single_path: Option<String>,
+    pub files: Vec<TurnFile>,
 }
 
 /// Application-owned scratch storage. Open once at startup under a private
@@ -556,18 +573,73 @@ impl Comparison {
         turn_budget::charge_object_bytes(objects.into_values())
     }
 
+    /// Take the files a reader looks at out of `changes`.
+    fn take_files(
+        &self,
+        tree: &str,
+        changes: &mut BTreeMap<Vec<u8>, TurnChangesKind>,
+    ) -> Result<Vec<TurnFile>> {
+        let mut bytes = 0;
+        let paths: Vec<String> = changes
+            .iter()
+            .filter(|(_, kind)| **kind != TurnChangesKind::Deleted)
+            .filter_map(|(path, _)| std::str::from_utf8(path).ok())
+            // A leading colon is Git pathspec syntax, not a literal name.
+            .filter(|path| is_viewed(path) && !path.starts_with(':'))
+            .filter(|path| {
+                let fits = bytes + path.len() <= MAX_FILE_PATH_BYTES;
+                if fits {
+                    bytes += path.len();
+                }
+                fits
+            })
+            .take(MAX_FILES)
+            .map(str::to_owned)
+            .collect();
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut args = vec!["ls-tree", "-lz", tree, "--"];
+        args.extend(paths.iter().map(String::as_str));
+        let output = self.run(&args, None)?;
+        let mut files = Vec::new();
+        for entry in nul_records(&output)? {
+            let (metadata, path) = split_byte(entry, b'\t')?;
+            let metadata = std::str::from_utf8(metadata)
+                .map_err(|_| invalid("Invalid Git Turn file entry"))?;
+            let fields: Vec<_> = metadata.split_ascii_whitespace().collect();
+            // A symlink or a submodule is not a file the reader can open.
+            let ["100644" | "100755", "blob", _, size] = fields.as_slice() else {
+                continue;
+            };
+            let size = size
+                .parse()
+                .map_err(|_| invalid("Invalid Git Turn file size"))?;
+            if changes.remove(path).is_none() {
+                return Err(invalid("Unexpected Git Turn file"));
+            }
+            let path =
+                String::from_utf8(path.to_vec()).map_err(|_| invalid("Turn path is not UTF-8"))?;
+            files.push(TurnFile { path, size });
+        }
+        Ok(files)
+    }
+
     fn summarize(
         &self,
         before: &TurnCheckpoint,
         after: &TurnCheckpoint,
-        changes: BTreeMap<Vec<u8>, TurnChangesKind>,
+        mut changes: BTreeMap<Vec<u8>, TurnChangesKind>,
     ) -> Result<TurnChangesSummary> {
+        let mut summary = TurnChangesSummary {
+            files: self.take_files(&after.tree, &mut changes)?,
+            ..Default::default()
+        };
         if changes.is_empty() {
-            return Ok(TurnChangesSummary::default());
+            return Ok(summary);
         }
         let mut seen = BTreeSet::new();
         let output = self.diff("--numstat", &before.tree, &after.tree)?;
-        let mut summary = TurnChangesSummary::default();
         for record in nul_records(&output)? {
             let (added, rest) = split_byte(record, b'\t')?;
             let (deleted, path) = split_byte(rest, b'\t')?;
@@ -604,6 +676,17 @@ impl Comparison {
         }
         Ok(summary)
     }
+}
+
+fn is_viewed(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|extension| {
+            VIEWED_EXTENSIONS
+                .iter()
+                .any(|viewed| extension.eq_ignore_ascii_case(viewed))
+        })
 }
 
 fn isolated_git(directory: &Path) -> std::process::Command {

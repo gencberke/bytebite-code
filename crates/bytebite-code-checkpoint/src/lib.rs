@@ -32,7 +32,7 @@ mod turn_capture;
 mod turn_checkpoint;
 pub use turn_budget::TurnCheckpointBudget;
 pub use turn_checkpoint::{
-    TurnChangesKind, TurnChangesSummary, TurnCheckpoint, TurnCheckpointStore,
+    TurnChangesKind, TurnChangesSummary, TurnCheckpoint, TurnCheckpointStore, TurnFile,
     compare_turn_checkpoints, compare_turn_checkpoints_with_budget,
 };
 mod working_changes;

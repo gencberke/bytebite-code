@@ -11,7 +11,18 @@ class ResizeObserverStub {
   unobserve() {}
   disconnect() {}
 }
-const browser = ['navigator', 'Node', 'Element', 'HTMLElement', 'Event', 'CustomEvent', 'DOMRect', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame'] as const
+const browser = [
+  'navigator',
+  'Node',
+  'Element',
+  'HTMLElement',
+  'Event',
+  'CustomEvent',
+  'DOMRect',
+  'getComputedStyle',
+  'requestAnimationFrame',
+  'cancelAnimationFrame'
+] as const
 const globals: Record<string, unknown> = {
   ...Object.fromEntries(browser.map((name) => [name, (window as unknown as Record<string, unknown>)[name]])),
   window,
@@ -35,7 +46,9 @@ const React = await import('react')
 const { renderToStaticMarkup } = await import('react-dom/server')
 const { TurnChangesLine } = await import('../src/components/session-timeline/turn-changes-line')
 const { TooltipProvider } = await import('../src/components/ui/tooltip')
-const { turnChangesView } = await import('../src/screens/turn-changes-mapping')
+const { TurnFiles } = await import('../src/components/session-timeline/turn-files')
+const { OpenFileContext } = await import('../src/components/session-timeline/file-reference')
+const { turnChangesView, turnFilesView } = await import('../src/screens/turn-changes-mapping')
 
 const edited = {
   status: 'measured',
@@ -129,5 +142,44 @@ test('the Changes line says what it opens on keyboard focus and activates by cli
     }
   } finally {
     await React.act(async () => root.unmount())
+  }
+})
+
+test('files a Turn made open by path, fold past four and leave the changes line to the rest', async () => {
+  const { createRoot } = await import('react-dom/client')
+  const container = window.document.createElement('div')
+  window.document.body.append(container)
+  const root = createRoot(container)
+  const names = ['deck.pptx', 'a.pdf', 'b.xlsx', 'c.png', 'd.mp4']
+  const changes: TurnChanges = {
+    status: 'measured',
+    fileCount: 0,
+    additions: 0,
+    deletions: 0,
+    files: names.map((name) => ({ path: `out/${name}`, size: 2048 }))
+  }
+  const opened: string[] = []
+  try {
+    await React.act(async () =>
+      root.render(
+        <OpenFileContext.Provider value={{ destination: 'side-panel', open: ({ path }) => opened.push(path) }}>
+          <TurnFiles files={turnFilesView(changes)} />
+        </OpenFileContext.Provider>
+      )
+    )
+    const cards = () => [...container.querySelectorAll<HTMLButtonElement>('li button')]
+    assert.equal(cards().length, 4)
+    assert.equal(cards()[0]!.textContent, 'deck.pptxPowerPoint · 2 KB')
+    assert.equal(cards()[0]!.getAttribute('aria-label'), 'Open deck.pptx in the side panel, PowerPoint · 2 KB')
+    await React.act(async () => cards()[0]!.click())
+    assert.deepEqual(opened, ['out/deck.pptx'])
+    const all = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Show all 5 files')!
+    await React.act(async () => all.click())
+    assert.equal(cards().length, 5)
+    assert.equal(markup(changes), '')
+    assert.deepEqual(turnFilesView(edited), [], 'older records name no files')
+  } finally {
+    await React.act(async () => root.unmount())
+    container.remove()
   }
 })

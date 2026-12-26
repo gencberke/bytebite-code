@@ -296,6 +296,7 @@ fn measured(
         deletions,
         kind,
         single_path: path.map(str::to_owned),
+        files: Vec::new(),
     }
 }
 
@@ -329,6 +330,17 @@ async fn git_turns_measure_net_changes_and_survive_a_cold_history_read() {
         measured(1, 0, 1, Some(TurnChangesKind::Deleted), Some("other.txt"))
     );
 
+    let (made, started) = h.start("make a deck").await;
+    std::fs::write(h.workspace.join("deck.pptx"), b"\0deck").unwrap();
+    let mut made_summary = measured(0, 0, 0, None, None);
+    if let TurnChanges::Measured { files, .. } = &mut made_summary {
+        files.push(bytebite_code_contracts::TurnFile {
+            path: "deck.pptx".into(),
+            size: 5,
+        });
+    }
+    assert_eq!(finish(&h.engine, &made, started).await, made_summary);
+
     let (empty, started) = h.start("empty").await;
     assert_eq!(
         finish(&h.engine, &empty, started).await,
@@ -342,6 +354,10 @@ async fn git_turns_measure_net_changes_and_survive_a_cold_history_read() {
         .read_session_history(&added, HistoryWindow::Latest)
         .unwrap();
     assert_eq!(page.entries[0].changes, Some(added_summary));
+    let page = cold
+        .read_session_history(&made, HistoryWindow::Latest)
+        .unwrap();
+    assert_eq!(page.entries[0].changes, Some(made_summary));
 }
 
 #[tokio::test]

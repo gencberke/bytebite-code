@@ -4,7 +4,7 @@
 //! of symbolic links, are at the end.
 use bytebite_code_checkpoint::{
     GitRepository, TurnChangesKind, TurnChangesSummary, TurnCheckpoint, TurnCheckpointBudget,
-    TurnCheckpointStore, compare_turn_checkpoints, compare_turn_checkpoints_with_budget,
+    TurnCheckpointStore, TurnFile, compare_turn_checkpoints, compare_turn_checkpoints_with_budget,
 };
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -206,6 +206,7 @@ fn summary(
         deletions,
         kind: Some(kind),
         single_path: path.map(str::to_owned),
+        files: Vec::new(),
     }
 }
 
@@ -227,6 +228,54 @@ fn dirty_baseline_excludes_preexisting_edits_and_counts_only_net_change() {
     );
     f.put("tracked", "before turn\n");
     assert_eq!(f.summary(&before), TurnChangesSummary::default());
+}
+
+#[test]
+fn files_to_look_at_are_named_apart_from_the_other_changes() {
+    let f = Fixture::new();
+    fs::create_dir(f.root.join("out")).unwrap();
+    f.put("out/chart.png", b"\0old");
+    f.put("gone.pdf", b"\0gone");
+    f.put("code.rs", "one\n");
+    f.commit("initial", OLD);
+    let before = f.snapshot();
+    f.put("out/chart.png", b"\0newer");
+    f.put("out/The [final] deck.PPTX", b"\0deck bytes");
+    let file = |path: &str, size| TurnFile {
+        path: path.into(),
+        size,
+    };
+    let files = vec![
+        file("out/The [final] deck.PPTX", 11),
+        file("out/chart.png", 6),
+    ];
+    let only_files = TurnChangesSummary {
+        files: files.clone(),
+        ..Default::default()
+    };
+    assert_eq!(f.summary(&before), only_files);
+
+    f.put("code.rs", "one\ntwo\n");
+    let mut expected = summary(1, 1, 0, TurnChangesKind::Edited, Some("code.rs"));
+    expected.files = files.clone();
+    assert_eq!(f.summary(&before), expected);
+
+    // A deleted document has nothing to open, so it stays an ordinary change.
+    fs::remove_file(f.root.join("gone.pdf")).unwrap();
+    let mut expected = summary(2, 1, 0, TurnChangesKind::Edited, None);
+    expected.files = files;
+    assert_eq!(f.summary(&before), expected);
+}
+
+#[test]
+fn files_beyond_the_saved_bound_count_as_ordinary_changes() {
+    let f = Fixture::new();
+    let before = f.snapshot();
+    for index in 0..30 {
+        f.put(&format!("{index:02}.png"), b"\0");
+    }
+    let found = f.summary(&before);
+    assert_eq!((found.files.len(), found.file_count), (24, 6));
 }
 
 #[test]
