@@ -90,6 +90,9 @@ pub(crate) fn describe(params: &Value) -> Result<Elicitation<'_>, String> {
         let no_persistence = Value::Bool(false);
         let default = &field["default"];
         let persistence = is_persistence(name)
+            || options
+                .iter()
+                .any(|value| value.as_str().is_some_and(is_persistence))
             || default.as_str().is_some_and(is_persistence)
             || [&field["title"], &field["description"]]
                 .iter()
@@ -186,9 +189,9 @@ fn is_session(value: &Value) -> bool {
 fn is_persistence(value: &str) -> bool {
     let value = value.to_ascii_lowercase();
     let compact = value.replace(['-', '_', ' '], "");
-    compact.contains("savechoice")
-        || compact.contains("saveapproval")
-        || compact.contains("savedecision")
+    ["choice", "approval", "permission", "decision", "consent"]
+        .iter()
+        .any(|word| compact.contains("save") && compact.contains(word))
         || value.contains("session")
         || value.contains("remember")
         || value.contains("persist")
@@ -227,6 +230,15 @@ mod tests {
         params["requestedSchema"]["properties"] =
             json!({"approvalScope":{"type":"string","default":"permanent"}});
         assert!(describe(&params).is_err());
+        params["requestedSchema"]["properties"] =
+            json!({"approvalScope":{"type":"string","enum":["allow","always"],"default":"allow"}});
+        assert!(describe(&params).is_err());
+        params["requestedSchema"]["properties"] =
+            json!({"savePermission":{"type":"boolean","default":true}});
+        assert_eq!(
+            describe(&params).unwrap().once["content"]["savePermission"],
+            false
+        );
         for field in [
             json!({"type":"string","enum":["allow","deny"],"default":"allow"}),
             json!({"type":"string","default":"yes"}),
