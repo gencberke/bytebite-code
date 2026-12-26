@@ -576,11 +576,16 @@ fn decode(
                 .ok_or_else(|| protocol("reply to a request this client did not send"))?;
             let error = frame.remove("error").filter(|error| !error.is_null());
             let result = match (error, frame.remove("result")) {
-                (Some(mut error), _) => Err(RpcError {
-                    code: error["code"].as_i64().unwrap_or(0),
-                    message: error["message"].as_str().unwrap_or("").into(),
-                    data: error["data"].take(),
+                (Some(Value::Object(mut error)), _) => Err(RpcError {
+                    code: error.get("code").and_then(Value::as_i64).unwrap_or(0),
+                    message: error
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .into(),
+                    data: error.remove("data").unwrap_or(Value::Null),
                 }),
+                (Some(_), _) => return Err(protocol("reply error is not an object")),
                 (None, Some(result)) => Ok(result),
                 (None, None) => return Err(protocol("reply has neither a result nor an error")),
             };
@@ -662,6 +667,9 @@ mod tests {
     fn frames_outside_the_protocol_are_failures() {
         for line in [
             "not json",
+            r#"{"id":1,"error":"bad"}"#,
+            r#"{"id":1,"error":[]}"#,
+            r#"{"id":1,"error":42}"#,
             "[1]",
             r#"{"jsonrpc":"2.0"}"#,
             r#"{"jsonrpc":"2.0","id":1}"#,
