@@ -65,10 +65,20 @@ streams when counting processes or idle connections.
   `succeeded`, `failed` or `cancelled`. A discarded result can be cancelled
   after an attempt. A title succeeds on valid output even if a manual rename
   wins. `joined` and `reused` are standalone events without a new read.
+- `dashboardRecap`, `dashboardAsk` and `dashboardDraft` cover isolated
+  Dashboard generation requests. Each starts with `started`, marks
+  `attempted` at the provider boundary and ends with `succeeded`, `failed`
+  or `cancelled`. A timeout counts as a failure and Stop as cancellation.
 - `limitResume`, `restartResume` and `delegatedTurn` mark admission
   (`admitted`), with automatic recovery taking precedence for a child.
   `nativeChild` and `nativeChildReopened` mark a new child observation
   and a transition from terminal back to active (`observed`).
+
+For quota audits, `event.limitReading` records up to 16 content-free window
+readings per limit read or Turn stream update. Each carries `source`, `kind`,
+a boolean `scoped`, `usedPercentTenths` and an optional reset time in Unix
+seconds (`resetsAtS`). The reading contains no account, model or provider
+identifiers.
 
 Count attempts by operation and phase, never by line count. These events
 cannot establish model acceptance, token use, quota charges or whether a

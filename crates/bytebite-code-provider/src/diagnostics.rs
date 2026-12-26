@@ -37,10 +37,40 @@ pub enum Frame {
     Unknown,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LimitWindowKind {
+    Session,
+    Weekly,
+    Monthly,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LimitSource {
+    Check,
+    Open,
+    Manual,
+    Interval,
+    Stream,
+}
+
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Event {
-    Activity { operation: Operation, phase: Phase },
+    Activity {
+        operation: Operation,
+        phase: Phase,
+    },
+    #[serde(rename_all = "camelCase")]
+    LimitReading {
+        source: LimitSource,
+        kind: LimitWindowKind,
+        scoped: bool,
+        used_percent_tenths: u16,
+        resets_at_s: Option<i64>,
+    },
     Opened,
     LaunchFailed,
     TransportFailed,
@@ -78,6 +108,9 @@ pub fn next_connection() -> u64 {
 #[serde(rename_all = "camelCase")]
 pub enum Operation {
     Title,
+    DashboardRecap,
+    DashboardAsk,
+    DashboardDraft,
     LimitsCheck,
     LimitsOpen,
     LimitsManual,

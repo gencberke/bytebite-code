@@ -7,9 +7,9 @@ use bytebite_code_contracts::{
     CommandReceipt, EngineUpdate, ProviderUsageLimits, UsageLimitsReport, UsageLimitsUnavailable,
     UsageWindow, UsageWindowKind,
 };
-use bytebite_code_provider::diagnostics::{Operation, Phase};
+use bytebite_code_provider::diagnostics::{LimitSource, Operation, Phase};
 use bytebite_code_provider::{Provider, RuntimeRegistry};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinHandle;
@@ -24,7 +24,21 @@ struct UsageRead {
     /// updates can advance the display timestamp independently.
     confirmed: Option<(tokio::time::Instant, f64)>,
     job: JoinHandle<()>,
-    superseded_by_turn: bool,
+    /// Window IDs updated by a running Turn while this read was in flight.
+    /// Their newer streamed values win, while untouched windows from the full
+    /// read (such as model-scoped limits absent from streams) still apply.
+    turn_updated_windows: HashSet<String>,
+    turn_updated_plan: bool,
+}
+
+fn limit_source(operation: Operation) -> LimitSource {
+    match operation {
+        Operation::LimitsCheck => LimitSource::Check,
+        Operation::LimitsOpen => LimitSource::Open,
+        Operation::LimitsManual => LimitSource::Manual,
+        Operation::LimitsInterval => LimitSource::Interval,
+        _ => LimitSource::Manual,
+    }
 }
 
 #[derive(Default)]
@@ -255,12 +269,17 @@ impl Engine {
             {
                 return;
             }
-            let superseded = state
+            let (turn_updated_windows, turn_updated_plan) = state
                 .usage
                 .reads
                 .get(&job_instance)
-                .is_some_and(|read| read.superseded_by_turn);
-            match result.filter(|_| !superseded) {
+                .map(|read| (read.turn_updated_windows.clone(), read.turn_updated_plan))
+                .unwrap_or_default();
+            let superseded_by_turn = !turn_updated_windows.is_empty() || turn_updated_plan;
+            match result {
+                Some(Err(_)) if superseded_by_turn => {
+                    engine.skip_usage_read(&mut state, &job_instance, placeholder)
+                }
                 Some(result) => {
                     if let Some(activity) = &activity {
                         activity.record(if result.is_ok() {
@@ -269,7 +288,14 @@ impl Engine {
                             Phase::Failed
                         });
                     }
-                    engine.settle_usage_read(&mut state, &job_instance, result)
+                    engine.settle_usage_read(
+                        &mut state,
+                        &job_instance,
+                        result,
+                        limit_source(operation),
+                        &turn_updated_windows,
+                        turn_updated_plan,
+                    )
                 }
                 None => engine.skip_usage_read(&mut state, &job_instance, placeholder),
             }
@@ -279,7 +305,8 @@ impl Engine {
             UsageRead {
                 confirmed: None,
                 job,
-                superseded_by_turn: false,
+                turn_updated_windows: HashSet::new(),
+                turn_updated_plan: false,
             },
         );
         self.start_usage_refresh(state);
@@ -290,6 +317,9 @@ impl Engine {
         state: &mut State,
         instance: &str,
         result: Result<UsageLimitsReport, String>,
+        source: LimitSource,
+        turn_updated_windows: &HashSet<String>,
+        turn_updated_plan: bool,
     ) {
         let Some(mut limits) = state.usage.entries.get(instance).cloned() else {
             return;
@@ -298,17 +328,38 @@ impl Engine {
         match result {
             Ok(mut report) => {
                 sort_windows(&mut report.windows);
-                limits.plan = report.plan;
-                limits.windows = report.windows;
-                limits.unavailable = report.unavailable;
+                self.record_limit_readings(&limits.provider, source, &report.windows);
                 let checked = now();
-                limits.checked_at_ms = Some(checked);
-                if !matches!(
-                    limits.unavailable,
-                    Some(UsageLimitsUnavailable::ReadFailed { .. })
-                ) && let Some(read) = state.usage.reads.get_mut(instance)
-                {
-                    read.confirmed = Some((tokio::time::Instant::now(), checked));
+                if turn_updated_windows.is_empty() && !turn_updated_plan {
+                    limits.plan = report.plan;
+                    limits.windows = report.windows;
+                    limits.unavailable = report.unavailable;
+                    limits.checked_at_ms = Some(checked);
+                    if !matches!(
+                        limits.unavailable,
+                        Some(UsageLimitsUnavailable::ReadFailed { .. })
+                    ) && let Some(read) = state.usage.reads.get_mut(instance)
+                    {
+                        read.confirmed = Some((tokio::time::Instant::now(), checked));
+                    }
+                } else if report.unavailable.is_none() {
+                    if !turn_updated_plan && report.plan.is_some() {
+                        limits.plan = report.plan;
+                    }
+                    // Overlay newer Turn values on the full read, retaining missing reset times.
+                    let streamed = limits
+                        .windows
+                        .iter()
+                        .filter(|w| turn_updated_windows.contains(&w.id))
+                        .cloned()
+                        .collect();
+                    merge_windows(&mut report.windows, streamed, checked);
+                    limits.windows = report.windows;
+                    limits.unavailable = None;
+                    limits.checked_at_ms = Some(checked);
+                    if let Some(read) = state.usage.reads.get_mut(instance) {
+                        read.confirmed = Some((tokio::time::Instant::now(), checked));
+                    }
                 }
             }
             // A failed read keeps the last windows and when they were confirmed.
@@ -383,8 +434,14 @@ impl Engine {
         if plan.is_none() && windows.is_empty() {
             return;
         }
+        self.record_limit_readings(&limits.provider, LimitSource::Stream, &windows);
         if let Some(read) = state.usage.reads.get_mut(instance) {
-            read.superseded_by_turn = true;
+            if plan.is_some() {
+                read.turn_updated_plan = true;
+            }
+            for window in &windows {
+                read.turn_updated_windows.insert(window.id.clone());
+            }
         }
         // Only a complete update can certify all the balances retained
         // through a failed read. Merge useful partial numbers, keeping the

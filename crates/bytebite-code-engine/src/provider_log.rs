@@ -2,7 +2,11 @@
 //! Only the worker touches the filesystem. A producer never waits for it.
 mod directory;
 use super::Engine;
-use bytebite_code_provider::diagnostics::{Activity, Agent, Operation, Phase, Record, Sink};
+use bytebite_code_contracts::{UsageWindow, UsageWindowKind};
+use bytebite_code_provider::diagnostics::{
+    Activity, Agent, Event, LimitSource, LimitWindowKind, Operation, Phase, Record, Sink,
+    next_connection,
+};
 use directory::Directory;
 use serde::Serialize;
 use std::{
@@ -90,6 +94,16 @@ impl ProviderLog {
 }
 
 impl Engine {
+    fn diagnostic_agent(provider: &str) -> Option<Agent> {
+        match provider {
+            "Codex" => Some(Agent::Codex),
+            "Claude" => Some(Agent::Claude),
+            "Antigravity" => Some(Agent::Antigravity),
+            "OpenCode" => Some(Agent::OpenCode),
+            _ => None,
+        }
+    }
+
     pub(super) fn activity(
         &self,
         provider: &str,
@@ -97,16 +111,57 @@ impl Engine {
         phase: Phase,
     ) -> Option<Arc<Activity>> {
         let log = self.0.provider_log.as_ref()?;
-        let agent = match provider {
-            "Codex" => Agent::Codex,
-            "Claude" => Agent::Claude,
-            "Antigravity" => Agent::Antigravity,
-            "OpenCode" => Agent::OpenCode,
-            _ => return None,
-        };
+        let agent = Self::diagnostic_agent(provider)?;
         let activity = Arc::new(Activity::new(log.sink.clone(), agent, operation));
         activity.record(phase);
         Some(activity)
+    }
+
+    /// Record bounded, content-free limit readings (window kind, scoped flag,
+    /// used percent in tenths, and reset epoch seconds) for quota auditing.
+    pub(super) fn record_limit_readings(
+        &self,
+        provider: &str,
+        source: LimitSource,
+        windows: &[UsageWindow],
+    ) {
+        let Some(log) = self.0.provider_log.as_ref() else {
+            return;
+        };
+        let Some(agent) = Self::diagnostic_agent(provider) else {
+            return;
+        };
+        let connection = next_connection();
+        for (index, window) in windows.iter().take(16).enumerate() {
+            let kind = match window.kind {
+                UsageWindowKind::Session => LimitWindowKind::Session,
+                UsageWindowKind::Weekly => LimitWindowKind::Weekly,
+                UsageWindowKind::Monthly => LimitWindowKind::Monthly,
+                UsageWindowKind::Other => LimitWindowKind::Other,
+            };
+            let clamped = if window.used_percent.is_finite() {
+                window.used_percent.clamp(0.0, 100.0)
+            } else {
+                0.0
+            };
+            let used_percent_tenths = (clamped * 10.0).round() as u16;
+            let resets_at_s = window
+                .resets_at_ms
+                .filter(|ms| ms.is_finite() && *ms > 0.0 && *ms < 8.64e15)
+                .map(|ms| (ms / 1000.0).trunc() as i64);
+            (log.sink)(Record {
+                agent,
+                connection,
+                sequence: (index as u64) + 1,
+                event: Event::LimitReading {
+                    source,
+                    kind,
+                    scoped: window.scope.is_some(),
+                    used_percent_tenths,
+                    resets_at_s,
+                },
+            });
+        }
     }
 
     pub fn flush_provider_log(&self) -> Result<(), String> {

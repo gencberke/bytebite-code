@@ -3,7 +3,10 @@ use super::{
     session_title::{Generation, TitleWorkspace, generation_choice},
 };
 use bytebite_code_contracts::{DashboardQuery, DashboardReply, TitleModelSelection};
-use bytebite_code_provider::title::TitleRequest;
+use bytebite_code_provider::{
+    diagnostics::{Operation, Phase},
+    title::TitleRequest,
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{sync::Arc, time::Duration};
@@ -98,9 +101,15 @@ impl Engine {
                 .as_object_mut()
                 .and_then(|fields| fields.remove("history"))
                 .is_some_and(|history| history.is_array());
+        let operation = match context["task"].as_str() {
+            Some("recap") => Operation::DashboardRecap,
+            Some("draft") => Operation::DashboardDraft,
+            _ => Operation::DashboardAsk,
+        };
         let (
             _finished,
             provider,
+            provider_kind,
             folder,
             selection,
             expected_version,
@@ -125,11 +134,16 @@ impl Engine {
             }
             let (selection, available) =
                 generation_choice(&state, query.selection.clone(), Generation::Dashboard)?;
-            let provider = state
+            let adapter = state
                 .providers
                 .adapter(&instance)
-                .ok_or("Provider unavailable")?
-                .for_turn();
+                .ok_or("Provider unavailable")?;
+            let provider_kind = state
+                .provider_checks
+                .get(&instance)
+                .map(|check| check.provider.clone())
+                .unwrap_or_else(|| adapter.descriptor().name.to_owned());
+            let provider = adapter.for_turn();
             let folder = state.providers.profile_folder(&instance);
             let version = available.version.clone();
             let executable = available.executable.clone();
@@ -143,6 +157,7 @@ impl Engine {
             (
                 finish,
                 provider,
+                provider_kind,
                 folder,
                 selection,
                 version,
@@ -157,6 +172,8 @@ impl Engine {
             )
         };
         let _slot = Slot(self.clone());
+        let activity = self.activity(&provider_kind, operation, Phase::Started);
+        let work_activity = activity.clone();
         let work = async {
             if !folder.unchanged().await {
                 return Err("Provider folder changed. Recheck the provider.".into());
@@ -198,7 +215,7 @@ impl Engine {
             let (mut reply, next) = provider
                 .dashboard(
                     TitleRequest {
-                        activity: None,
+                        activity: work_activity,
                         workspace: workspace.0.clone(),
                         first_message,
                         selection,
@@ -225,13 +242,21 @@ impl Engine {
             }
             Ok(reply)
         };
-        tokio::select! {
+        let result = tokio::select! {
             biased;
-            _ = &mut stopped => Err("Dashboard request stopped.".into()),
-            reply = tokio::time::timeout(Duration::from_secs(75),work) => {
-                reply.map_err(|_|"Dashboard request timed out.".to_string())?
+            _ = &mut stopped => return Err("Dashboard request stopped.".into()),
+            reply = tokio::time::timeout(Duration::from_secs(75), work) => {
+                reply.unwrap_or_else(|_| Err("Dashboard request timed out.".into()))
             }
+        };
+        if let Some(activity) = &activity {
+            activity.record(if result.is_ok() {
+                Phase::Succeeded
+            } else {
+                Phase::Failed
+            });
         }
+        result
     }
 }
 
