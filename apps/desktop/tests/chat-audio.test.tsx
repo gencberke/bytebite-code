@@ -172,4 +172,7 @@ test('linked recordings play one at a time, seek on release and can be retried',
   calls.length = 0
   await render('Gone')
   assert.match(calls.join(), /pause audio:out\/b.WAV/, 'a removed player stops')
+
+  await render('[a](file:///C:/work/a%20b.mp3)')
+  assert.equal(main.querySelector('audio')?.getAttribute('src'), 'audio:C:/work/a b.mp3')
 })
