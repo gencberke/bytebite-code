@@ -135,12 +135,18 @@ export async function extensions(app, { shot, openMenu, viewport }) {
     await button('Apply change').waitForDisplayed()
     await button('Apply change').click()
     await named('ledger-api · Codex: Off').waitForDisplayed()
+    assert.match(
+      await screen().getText(),
+      /Off in ledger-api\. This project overrides the profile default\.[\s\S]*Enabled by default/
+    )
+    assert.equal(await named('Enable review@local').getAttribute('aria-checked'), 'true')
     await shot(app, 'project-access')
     await openMenu(app, 'button[aria-label="ledger-api · Codex: Off"]')
     await browser.$('//*[@role="menuitemradio" and normalize-space(.)="Use profile setting"]').click()
     await button('Apply change').waitForDisplayed()
     await button('Apply change').click()
     await named('ledger-api · Codex: Use profile setting').waitForDisplayed()
+    assert.match(await screen().getText(), /On in ledger-api by default\./)
     assert.doesNotMatch(await readFile(join(project, '.codex', 'config.toml'), 'utf8'), /review@local/)
     await named('Back').click()
   }
@@ -157,16 +163,21 @@ export async function extensions(app, { shot, openMenu, viewport }) {
   assert.equal(await named('Harness: Codex').isDisplayed(), true)
   assert.equal(await screen().$('input[aria-label="Search extensions"]').getValue(), 'release-check')
   assert.equal(await configured('Linear').isExisting(), false)
-  assert.match(await screen().getText(), /Found locally.*Codex listed no matching/)
+  const missedSkill = 'Codex returned no match for /release-check in this session.'
+  assert.ok((await screen().getText()).includes(missedSkill))
   await shot(app, 'filtered')
   if (process.platform !== 'win32') {
     await configured('release-check').click()
     await named('Profile defaults · Codex: Use harness rules').waitForDisplayed()
+    assert.ok((await screen().getText()).includes(missedSkill))
+    await shot(app, 'skill-miss')
     await openMenu(app, 'button[aria-label="Profile defaults · Codex: Use harness rules"]')
     await browser.$('//*[@role="menuitemradio" and normalize-space(.)="Off"]').click()
     await button('Apply change').waitForDisplayed()
     await button('Apply change').click()
     await named('Profile defaults · Codex: Off').waitForDisplayed()
+    assert.match(await screen().getText(), /Off for Codex\./)
+    await shot(app, 'skill-access')
     assert.match(await readFile(join(app.environment.CODEX_HOME, 'config.toml'), 'utf8'), /release-check\/SKILL.md/)
     await openMenu(app, 'button[aria-label="Profile defaults · Codex: Off"]')
     await browser.$('//*[@role="menuitemradio" and normalize-space(.)="Use harness rules"]').click()
