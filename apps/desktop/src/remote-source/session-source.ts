@@ -151,7 +151,6 @@ export function createRemoteSessionSource(
       }
       const reload = same && !reconnecting
       reconnecting = false
-      retryDelay = 0
       const removed = new Set<string>()
       if (reload && snapshot) {
         const present = new Set(value.sessions.map((row) => row.id))
@@ -172,6 +171,8 @@ export function createRemoteSessionSource(
             .filter((pane) => !resyncing.has(pane) && (!changed || pane.affected(changed)))
             .map((pane) => pane.observer.refresh?.())
         )
+      // A readable list alone does not mean the selected Session recovered.
+      if (version === generation && !closed) retryDelay = 0
     } catch {
       if (version === generation && !closed) {
         // A failed partial fetch must not leave a hole, even if the host

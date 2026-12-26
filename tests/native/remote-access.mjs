@@ -395,6 +395,7 @@ async function drive(app, config) {
       const response = join(dir, 'response-' + number + '.json')
       const deadline = Date.now() + 15 * 60 * 1000
       while (!(await exists(path))) {
+        if (await exists(join(dir, 'stop'))) return
         if (Date.now() >= deadline) throw new Error()
         await delay(100)
       }

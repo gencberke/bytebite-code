@@ -64,6 +64,14 @@ function instance(id: string, check?: ProviderCheck, profile?: ProviderProfile):
   const compatibility = availability?.compatibility
   const lastCatalog = check?.lastSuccessfulCatalog
   const stale = !!lastCatalog && (!availability || !!check.checking || !!check.error)
+  // A fresh check can confirm a terminal login after the browser attempt failed.
+  // Neither a retained catalog nor an in-progress check settles that attempt.
+  const ready =
+    availability &&
+    !check?.checking &&
+    !check?.error &&
+    compatibility?.status !== 'broken' &&
+    compatibility?.status !== 'unsupported'
   return {
     id,
     profile: profile
@@ -97,7 +105,8 @@ function instance(id: string, check?: ProviderCheck, profile?: ProviderProfile):
       !check.checking &&
       !check.error &&
       availability.titleUnavailableReason == null &&
-      compatibility?.status !== 'broken',
+      compatibility?.status !== 'broken' &&
+      compatibility?.status !== 'unsupported',
     dashboardGeneration: check?.capabilities.dashboardGeneration,
     titleUnavailableReason: availability?.titleUnavailableReason,
     capabilities: {
@@ -105,7 +114,7 @@ function instance(id: string, check?: ProviderCheck, profile?: ProviderProfile):
       steer: check?.capabilities.steering ?? false,
       plan: check?.workModeCatalog?.supportsPlan ?? false
     },
-    signIn: check?.signIn ?? undefined,
+    signIn: ready && !check?.signIn?.running ? undefined : (check?.signIn ?? undefined),
     runtimeModes: check?.workModeCatalog
       ? {
           modes: check.workModeCatalog.runtimeModes.map(({ id, label, level }) => ({ id, label, level })),

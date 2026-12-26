@@ -271,10 +271,17 @@ impl Inventory {
                 continue;
             };
             let profile = adapter.extension_home();
+            // Projects already use canonical spelling. Use it for profile
+            // comparisons too, but keep no-follow reads on the original path.
+            let profile_key = profile
+                .as_deref()
+                .and_then(|home| bytebite_code_contracts::path_spelling::canonical(home).ok());
             if matches!(scope, Scope::Packages(_))
-                && profile
-                    .as_ref()
-                    .is_some_and(|home| self.projects.iter().any(|p| home == Path::new(&p.root)))
+                && profile.as_ref().is_some_and(|home| {
+                    self.projects.iter().any(|p| {
+                        bytebite_code_contracts::path_spelling::same_path(home, Path::new(&p.root))
+                    })
+                })
             {
                 // A Project config is never a global package update target.
                 return false;
@@ -320,7 +327,15 @@ impl Inventory {
                         partial = true;
                         return;
                     }
-                    let path = root.join(relative);
+                    let key_root = if location == Location::Profile {
+                        profile_key.as_deref().unwrap_or(root)
+                    } else {
+                        root
+                    };
+                    // Adapter paths use '/' on every platform. Appending raw
+                    // text on Windows can spell the same file with mixed separators.
+                    let mut path = key_root.to_owned();
+                    path.extend(Path::new(relative).components());
                     let alternatives = variants
                         .iter()
                         .copied()

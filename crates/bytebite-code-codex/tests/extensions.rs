@@ -520,3 +520,33 @@ async fn a_large_skill_inventory_does_not_disable_profile_plugins() {
     assert_eq!(entries.len(), 1);
     assert!(entries[0].actions.is_empty());
 }
+
+#[test]
+fn a_profile_inside_its_project_cannot_offer_two_writable_views_of_one_config() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = bytebite_code_contracts::path_spelling::canonical(temp.path()).unwrap();
+    let project = root.join("code");
+    let home = project.join(".codex");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(
+        home.join("config.toml"),
+        "[plugins.'shared@local']\nenabled=true\n",
+    )
+    .unwrap();
+    let provider = Arc::new(CodexProvider::new(root.join("absent")).with_home(home));
+    let engine = Engine::open(project.clone(), provider, root.join("store"));
+    engine
+        .dispatch(Command::AddProject {
+            command_id: "overlap".into(),
+            folder: project.to_string_lossy().into_owned(),
+        })
+        .project_id
+        .unwrap();
+    let view = engine.extension_inventory().unwrap();
+    assert!(
+        view.files
+            .iter()
+            .all(|file| !file.source.ends_with("config.toml") || file.writer.is_none())
+    );
+    assert!(view.partial);
+}

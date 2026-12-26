@@ -2123,6 +2123,9 @@ export class SessionController {
     const picked = typeof choice === 'object'
     const retained = !project || project.id === previous?.projectId ? previous : undefined
     const id = picked ? choice.id : retained?.id
+    // The grant restores the text after a reload or host switch, but the reviewed
+    // template lives only in this window. Never bind that text to the newest Session.
+    if (!id && !project && this.composer.readDraft(target)) return
     const projectId = retained ? retained.projectId : (project?.id ?? this.state.draftProjectId)
     const rows = snapshot.sessions.filter((row) => !row.archive)
     // Match the picker's newest-first order only for a new choice. An existing

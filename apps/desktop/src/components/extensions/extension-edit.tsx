@@ -1,3 +1,4 @@
+import { isWindowsPlatform } from '@/lib/desktop-platform'
 import { useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
@@ -224,7 +225,11 @@ export function ExtensionEdit({
                 : 'Starts disabled with a unique server ID. Keep secrets out of the URL.'}
           </p>
           {target && (
-            <p className="text-muted-foreground">The saved file is readable and writable by your account only.</p>
+            <p className="text-muted-foreground">
+              {isWindowsPlatform
+                ? 'Existing files keep their Windows access permissions.'
+                : 'The saved file is readable and writable by your account only.'}
+            </p>
           )}
         </div>
         {error && (

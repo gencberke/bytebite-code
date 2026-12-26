@@ -35,7 +35,8 @@ export function OnboardingScreen({ controller }: { controller: SessionController
   }
   const checkAgain = () => {
     for (const instance of providers?.instances ?? [])
-      if (instance.canCheck) void providerSource?.recheck(instance.id, controller.commandId())
+      if (instance.canCheck && !instance.signIn?.running && instance.status !== 'checking')
+        void providerSource?.recheck(instance.id, controller.commandId())
   }
   const changeBasics = (value: OnboardingBasicsValue) => {
     if (value.theme !== basics.theme || value.palette !== basics.palette)

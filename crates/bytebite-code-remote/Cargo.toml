@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Only the disposable acceptance host uses a local HTTP directory in release mode.
+acceptance = []
+
 [dependencies]
 bytebite-code-remote-wire = { path = "../bytebite-code-remote-wire" }
 bytebite-code-contracts = { path = "../bytebite-code-contracts" }

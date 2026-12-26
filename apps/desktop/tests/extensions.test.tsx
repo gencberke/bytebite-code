@@ -25,6 +25,7 @@ async function withDom(run: (window: JSDOM['window'], flush: () => Promise<void>
     pretendToBeVisual: true
   })
   const window = dom.window
+  Object.defineProperty(window.navigator, 'platform', { value: 'Win32' })
   class ObserverStub {
     observe() {}
     unobserve() {}
@@ -323,6 +324,7 @@ test('a failed native server add refreshes the target and preserves the server f
       await React.act(async () => option.click())
       await flush()
       assert.ok(dialog().querySelector('button[aria-label="Configuration target: Profile defaults · Codex"]'))
+      assert.match(dialog().textContent ?? '', /Existing files keep their Windows access permissions/)
       await writeInput(window, React, fields()[1]!, 'https://example.org/mcp')
       assert.equal(button(dialog(), 'Add disabled')!.disabled, false)
       await React.act(async () => button(dialog(), 'Add disabled')!.click())

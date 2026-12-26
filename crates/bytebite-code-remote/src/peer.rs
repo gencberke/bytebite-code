@@ -99,20 +99,52 @@ struct Access {
     closed: bool,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Refusal {
+    Offline,
+    Denied,
+}
+
+impl Refusal {
+    fn response(self) -> Response {
+        match self {
+            Self::Offline => Response::Error {
+                message: "The computer is offline.".into(),
+            },
+            Self::Denied => Response::Denied,
+        }
+    }
+}
+
 impl Access {
     fn current(&self) -> bool {
         !self.closed && self.lease.as_ref().is_some_and(Lease::valid)
     }
-    fn authorize(&self, device: &str, id: &str, grant_id: &str, scope: RemoteScope) -> bool {
-        self.current()
-            && self
-                .connections
-                .get(device)
-                .is_some_and(|link| link.id == id && link.grant_id == grant_id)
+    fn authorize(
+        &self,
+        device: &str,
+        id: &str,
+        grant_id: &str,
+        scope: RemoteScope,
+    ) -> Result<(), Refusal> {
+        // A device may outlive our directory lease. It must reconnect,
+        // not discard its draft as it would on a definitive revocation.
+        if !self.current() {
+            return Err(Refusal::Offline);
+        }
+        if self
+            .connections
+            .get(device)
+            .is_some_and(|link| link.id == id && link.grant_id == grant_id)
             && self
                 .active
                 .get(device)
                 .is_some_and(|g| g.request_id == grant_id && g.scopes.contains(&scope))
+        {
+            Ok(())
+        } else {
+            Err(Refusal::Denied)
+        }
     }
     fn close(&mut self, device: &str) {
         if let Some(link) = self.connections.remove(device) {
@@ -310,7 +342,7 @@ impl Hub {
                         let grant=frame.grant_id.clone();
                         let Ok(answer)=timeout(DEADLINE,peer.handle(frame)).await else{return};
                         if !matches!(answer,Response::Denied|Response::Incompatible) &&
-                            !peer.authorized(&grant,RemoteScope::Read){return}
+                            peer.authorize(&grant,RemoteScope::Read).is_err(){return}
                         let Ok(bytes)=serde_json::to_vec(&answer) else{return};
                         let response=if bytes.len()<=MAX_RESPONSE{
                             // Compress each independent file block to avoid paying
@@ -349,11 +381,12 @@ struct Peer {
     hello: AtomicBool,
 }
 impl Peer {
-    fn authorized(&self, grant: &str, scope: RemoteScope) -> bool {
+    fn authorize(&self, grant: &str, scope: RemoteScope) -> Result<(), Refusal> {
         self.hub
             .access
             .lock()
-            .is_ok_and(|a| a.authorize(&self.device, &self.id, grant, scope))
+            .map_err(|_| Refusal::Offline)?
+            .authorize(&self.device, &self.id, grant, scope)
     }
     async fn handle(&self, frame: RemoteFrame) -> Response {
         let hub = &self.hub;
@@ -362,10 +395,12 @@ impl Peer {
         }
         if frame.host_id != hub.host
             || frame.account_id != hub.account
-            || !self.authorized(&frame.grant_id, frame.operation.scope())
             || (!matches!(frame.operation, Op::Hello) && !self.hello.load(Ordering::Acquire))
         {
             return Response::Denied;
+        }
+        if let Err(reason) = self.authorize(&frame.grant_id, frame.operation.scope()) {
+            return reason.response();
         }
         let Ok(_capacity) = hub.total.try_acquire() else {
             return Response::Error {
@@ -434,6 +469,7 @@ impl Peer {
                     .remote_call_if(&principal, &hub.account, call, move |scope| {
                         guard.access.lock().is_ok_and(|a| {
                             a.authorize(&device, &connection, &frame.grant_id, scope)
+                                .is_ok()
                         })
                     })
                     .await;
@@ -462,8 +498,8 @@ impl Peer {
                         message: "This Session’s workspace is unavailable.".into(),
                     };
                 };
-                if !self.authorized(&frame.grant_id, call.scope()) {
-                    return Response::Denied;
+                if let Err(reason) = self.authorize(&frame.grant_id, call.scope()) {
+                    return reason.response();
                 }
                 let scope = call.scope();
                 hub.io
@@ -473,7 +509,7 @@ impl Peer {
                         &workspace,
                         reservation,
                         call,
-                        || self.authorized(&frame.grant_id, scope),
+                        || self.authorize(&frame.grant_id, scope).is_ok(),
                     )
                     .await
                     .map(|reply| Response::Io { reply })
@@ -486,6 +522,36 @@ impl Peer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_expired_host_lease_does_not_revoke_a_clients_draft() {
+        let mut snapshot = RemoteDirectorySnapshot {
+            username: "user".into(),
+            account_id: "account".into(),
+            version: 1,
+            theme: "system".into(),
+            language: "en".into(),
+            devices: vec![],
+            pending: vec![],
+            bindings: vec![],
+            lease_until_ms: 0,
+        };
+        let mut access = Access {
+            lease: Some(Lease::from_snapshot(&snapshot)),
+            ..Access::default()
+        };
+        let wait = |access: &Access| {
+            access
+                .authorize("client", "link", "grant", RemoteScope::Read)
+                .unwrap_err()
+                .response()
+        };
+        assert!(matches!(wait(&access), Response::Error { .. }));
+        // An authoritative snapshot with no grant is a real denial.
+        snapshot.lease_until_ms = super::super::access::now_ms() + 45_000;
+        access.lease = Some(Lease::from_snapshot(&snapshot));
+        assert!(matches!(wait(&access), Response::Denied));
+    }
 
     #[tokio::test]
     async fn cancelling_the_owner_closes_a_relay_even_with_an_acceptor_still_alive() {

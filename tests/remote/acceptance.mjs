@@ -16,7 +16,7 @@ import {
   realpathSync,
   statSync
 } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { createPrivateRoot, privateDirectory } from './private-exchange.mjs'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
@@ -95,6 +95,7 @@ function environment(name) {
     'PATH',
     ...(windows
       ? [
+          'BYTEBITE_CODE_ACCEPTANCE_ORIGIN',
           'SystemRoot',
           'WINDIR',
           'SystemDrive',
@@ -164,7 +165,7 @@ function launch(name, command, args, env) {
       windowsHide: true,
       stdio: ['ignore', log, log]
     })
-    const job = { pid: child.pid, done: false }
+    const job = { name, pid: child.pid, done: false }
     groups.push(job)
     child.once('error', () => {
       failure ??= name + ' startup'
@@ -403,6 +404,15 @@ async function cleanup() {
     } catch {
       // The browser may not have started.
     }
+  }
+  if (failure && root) {
+    // Let both drivers sign out of their temporary accounts before killing
+    // processes. On Windows the system credential store survives a test home.
+    const drivers = groups.filter(({ name, done }) => !done && (name === 'primary' || name === 'client'))
+    for (const { name } of drivers)
+      await writeFile(join(root, name, 'stop'), '', { flag: 'wx', mode: 0o600 }).catch(() => {})
+    const deadline = Date.now() + 15000
+    while (drivers.some((job) => !job.done) && Date.now() < deadline) await wait(100)
   }
   if (windows) {
     // Only stop still-running children owned by this driver. The native runner

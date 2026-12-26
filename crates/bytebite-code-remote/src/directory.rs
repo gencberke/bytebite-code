@@ -28,7 +28,7 @@ fn gateway_url(input: &str) -> Result<Url, String> {
         return Err(MESSAGE.into());
     }
     let url = Url::parse(input.trim()).map_err(|_| MESSAGE)?;
-    let local = cfg!(debug_assertions)
+    let local = cfg!(any(debug_assertions, feature = "acceptance"))
         && url.scheme() == "http"
         && matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"));
     if (url.scheme() != "https" && !local)
@@ -250,7 +250,15 @@ mod tests {
             origin("https://Gate.Example.org:443/").unwrap(),
             "https://gate.example.org"
         );
+        #[cfg(feature = "acceptance")]
+        assert_eq!(
+            origin("http://127.0.0.1:8123/").unwrap(),
+            "http://127.0.0.1:8123"
+        );
+        #[cfg(not(any(debug_assertions, feature = "acceptance")))]
+        assert!(origin("http://127.0.0.1:8123").is_err());
         for bad in [
+            "http://127.0.0.1.invalid:8123",
             "https://evil.test@gate.example.org",
             "http://example.org",
             "https://gate.example.org/path",

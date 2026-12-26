@@ -22,34 +22,35 @@ export function CopyButton({
   disabled?: boolean
 }) {
   const writeText = useContext(ClipboardWriter)
-  const [copied, setCopied] = useState(false)
+  const [feedback, setFeedback] = useState<'Copied' | 'Copy failed'>()
   const [hinted, setHinted] = useState(false)
 
   useEffect(() => {
-    if (!copied) return
-    const timer = window.setTimeout(() => setCopied(false), 1200)
+    if (!feedback) return
+    const timer = window.setTimeout(() => setFeedback(undefined), 1200)
     return () => window.clearTimeout(timer)
-  }, [copied])
+  }, [feedback])
 
   return (
     <IconButton
       size="xs"
       side="top"
-      label={copied ? 'Copied' : label}
-      // Clicking closes a tooltip; the confirmation keeps it open until it has been read.
-      tooltipOpen={copied || hinted}
+      label={feedback ?? label}
+      // Clicking closes a tooltip; keep the result visible long enough to read.
+      tooltipOpen={!!feedback || hinted}
       onTooltipOpenChange={setHinted}
       disabled={disabled}
-      onClick={() => {
-        const value = typeof text === 'function' ? text() : text
-        void writeText(value).then(
-          () => setCopied(true),
-          () => setCopied(false)
-        )
+      onClick={async () => {
+        try {
+          await writeText(typeof text === 'function' ? text() : text)
+          setFeedback('Copied')
+        } catch {
+          setFeedback('Copy failed')
+        }
       }}
       className={cn('text-chat-foreground-faint hover:text-chat-foreground', className)}
     >
-      {copied ? <CheckLgIcon className="text-status-success" /> : <CopyIcon />}
+      {feedback === 'Copied' ? <CheckLgIcon className="text-status-success" /> : <CopyIcon />}
     </IconButton>
   )
 }

@@ -73,11 +73,11 @@ container.addEventListener('mousedown', (event) => {
 const root = createRoot(container)
 function render(ready: boolean) {
   const app = ready && (
-    <FirstRunGate controller={controller}>
-      <ClipboardWriter.Provider value={writeClipboardText}>
+    <ClipboardWriter.Provider value={writeClipboardText}>
+      <FirstRunGate controller={controller}>
         <EnvironmentWorkspace controller={controller} client={remoteClient} saveDownload={saveRemoteDownload} />
-      </ClipboardWriter.Provider>
-    </FirstRunGate>
+      </FirstRunGate>
+    </ClipboardWriter.Provider>
   )
   root.render(
     <StrictMode>

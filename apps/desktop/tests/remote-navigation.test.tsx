@@ -271,6 +271,40 @@ test('a phone opens a read-only notification and starts in the chosen remote pro
     await openNew('New session in Another project')
     assert.equal(review(), other.root)
     assert.deepEqual(templates, [summary.id, summary.id, otherSession.id])
+
+    // The same window remembers the chosen template. A new controller can
+    // restore the draft text but must ask where to send it.
+    const message = () => {
+      const field = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')
+      assert.ok(field)
+      return field
+    }
+    const text = 'Only for the other project'
+    await React.act(async () => {
+      const field = message()
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!.call(field, text)
+      field.dispatchEvent(new window.Event('input', { bubbles: true }))
+    })
+    await openNew()
+    assert.equal(review(), other.root)
+    assert.equal(message().value, text)
+    await render(undefined, peer)
+    sessions = [{ ...summary, createdAtMs: otherSession.createdAtMs + 1 }, otherSession]
+    templates.length = 0
+    await render(undefined, phone)
+    await openNew()
+    assert.equal(message().value, text)
+    assert.deepEqual(templates, [])
+    await React.act(async () => {
+      message().dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      await settle()
+    })
+    assert.equal(calls.includes('start'), false)
+    await openNew('New session in Another project')
+    assert.equal(review(), other.root)
+    assert.equal(message().value, text)
+    assert.equal(message().readOnly, false)
+    assert.deepEqual(templates, [otherSession.id])
   } finally {
     await React.act(async () => root.unmount())
     window.close()

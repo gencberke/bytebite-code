@@ -336,6 +336,45 @@ const noAgentActions = {
   onAdd: async () => undefined
 }
 
+test('first-run install commands report a failed copy and can be copied again', async (t) => {
+  await withDom(t, async () => {
+    const React = await import('react')
+    const { Onboarding } = await import('../src/components/onboarding/onboarding')
+    const { ClipboardWriter } = await import('../src/components/session-timeline/copy-button')
+    const command = 'npm install -g @openai/codex'
+    const writes: string[] = []
+    const write = (text: string) => {
+      writes.push(text)
+      if (writes.length === 1) throw new Error('Clipboard unavailable')
+      return Promise.resolve()
+    }
+    const ui = await mount(
+      <ClipboardWriter.Provider value={write}>
+        <Onboarding
+          initialStep="agents"
+          agents={[{ id: 'default', provider: { name: 'Codex', mark: 'codex' }, status: 'missing', command }]}
+          agentActions={noAgentActions}
+          basics={{ theme: 'system', palette: 'neutral', editor: 'system' }}
+          onCheckAgain={() => undefined}
+          onBasicsChange={() => undefined}
+          onFinish={() => undefined}
+        />
+      </ClipboardWriter.Provider>
+    )
+    try {
+      const copy = document.querySelector<HTMLButtonElement>('[aria-label="Copy the Codex command"]')!
+      await ui.act(async () => copy.click())
+      assert.equal(copy.getAttribute('aria-label'), 'Copy failed')
+      assert.equal(document.querySelector('code')?.textContent, command)
+      await ui.act(async () => copy.click())
+      assert.equal(copy.getAttribute('aria-label'), 'Copied')
+      assert.deepEqual(writes, [command, command])
+    } finally {
+      await ui.unmount()
+    }
+  })
+})
+
 test('the first run signs in, removes and adds an agent in place, and a refusal stays on its row (GEN-352)', async (t) => {
   await withDom(t, async () => {
     const React = await import('react')
@@ -385,7 +424,9 @@ test('the first run signs in, removes and adds an agent in place, and a refusal 
       await ui.act(async () => remove().click())
       await ui.rerender(render([], [{ ...codex, maker: 'OpenAI’s coding agent' }]))
       assert.ok(
-        [...document.querySelectorAll('[role="status"]')].some((entry) => entry.textContent === 'Codex removed from your list')
+        [...document.querySelectorAll('[role="status"]')].some(
+          (entry) => entry.textContent === 'Codex removed from your list'
+        )
       )
       assert.ok(button(document, 'Continue without an agent'), 'an empty list does not hold the first run')
       const removed = document.querySelector('section[aria-label="Removed agents"]')!

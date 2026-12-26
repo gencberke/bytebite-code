@@ -29,14 +29,7 @@ import type {
   RemovedProviderView
 } from './provider-management-view'
 import { installGuides, providerMakers } from './provider-management-wording'
-import {
-  CommandToCopy,
-  ProviderTile,
-  RowError,
-  SignInPageLink,
-  UpdateCommand,
-  UpdateStatus
-} from './provider-parts'
+import { CommandToCopy, ProviderTile, RowError, SignInPageLink, UpdateCommand, UpdateStatus } from './provider-parts'
 
 type Provider = ProviderEntryInput['provider']
 type AccountProvider = 'Codex' | 'Claude'
@@ -410,7 +403,7 @@ const toolDetail = (instance: ProviderEntryView | undefined) => {
     case 'checking':
       return 'Looking for it…'
     case 'missing':
-      return 'Not installed'
+      return instance.profile?.executablePath ? 'Path not found' : 'Not installed'
     case 'incompatible':
       return 'Needs an update'
     default:
@@ -474,14 +467,18 @@ export function ProviderSetup({
   const updatable = !!onUpdate && !!update && !update.manualCommand && !updating
   const lines = setupLines(instance)
   const missing = instance?.status === 'missing' && !signIn?.running
-  const command = missing && takesAccounts(instance.provider) ? installCommands[instance.provider] : undefined
+  const missingPath = missing && instance.profile?.executablePath
+  const command =
+    missing && !missingPath && takesAccounts(instance.provider) ? installCommands[instance.provider] : undefined
   return (
     <>
       <DialogHeader>
         <DialogTitle>
           {ready
             ? `${name} ${instance?.status === 'unsupported' ? 'can be used' : 'is ready'}`
-            : instance?.profile ? `Set up ${name} · ${instance.name}` : `Set up ${name}`}
+            : instance?.profile
+              ? `Set up ${name} · ${instance.name}`
+              : `Set up ${name}`}
         </DialogTitle>
         <DialogDescription>
           {ready
@@ -507,6 +504,10 @@ export function ProviderSetup({
             </p>
             <SignInPageLink url={signIn.url} />
           </div>
+        ) : missingPath ? (
+          <p className="text-xs text-muted-foreground">
+            Choose Finish later, then edit this account to correct or clear the executable path.
+          </p>
         ) : signInFailure || checkFailure ? (
           <>
             <RowError>{signInFailure ?? checkFailure}</RowError>
@@ -540,12 +541,14 @@ export function ProviderSetup({
             <Button variant="outline" onClick={() => onCheck(id)}>
               Check again
             </Button>
-            <Button asChild>
-              <a href={installGuides[instance.provider]} target="_blank" rel="noreferrer">
-                Install guide
-                <ExternalLinkIcon />
-              </a>
-            </Button>
+            {!missingPath ? (
+              <Button asChild>
+                <a href={installGuides[instance.provider]} target="_blank" rel="noreferrer">
+                  Install guide
+                  <ExternalLinkIcon />
+                </a>
+              </Button>
+            ) : null}
           </>
         ) : !ready && id && !signIn?.running && (signInFailure || ((signedOut || rejected) && onSignIn)) ? (
           <Button onClick={() => start(id)}>{signInFailure ? 'Try again' : 'Sign in'}</Button>

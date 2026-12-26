@@ -118,12 +118,18 @@ test('signed-out Antigravity offers a recheck and terminal guidance without an i
       reason: 'Sign in to Antigravity in a terminal.'
     }
     try {
-      await React.act(async () => root.render(
-        <TooltipProvider>
-          <ProviderManagement instances={[instance]} onCheck={() => undefined}
-            onRetryCheck={id => checks.push(id)} onSignIn={async () => assert.fail('No browser login')} />
-        </TooltipProvider>
-      ))
+      await React.act(async () =>
+        root.render(
+          <TooltipProvider>
+            <ProviderManagement
+              instances={[instance]}
+              onCheck={() => undefined}
+              onRetryCheck={(id) => checks.push(id)}
+              onSignIn={async () => assert.fail('No browser login')}
+            />
+          </TooltipProvider>
+        )
+      )
       assert.equal(button(document, 'Sign in'), undefined)
       assert.match(document.body.textContent!, /Sign in to Antigravity in a terminal/)
       await React.act(async () => button(document, 'Check again')!.click())
@@ -256,9 +262,7 @@ test('Add provider brings a removed one back and follows it from missing to read
       await React.act(async () => button(dialog(), 'Check again')!.click())
       // A CLI too broken to use offers its update, and a refused account a new sign-in: neither is a dead end.
       await React.act(async () =>
-        setInstances([
-          { ...builtIn, status: 'incompatible', update: { state: 'available', latestVersion: '9.9.9' } }
-        ])
+        setInstances([{ ...builtIn, status: 'incompatible', update: { state: 'available', latestVersion: '9.9.9' } }])
       )
       await React.act(async () => button(dialog(), 'Update to 9.9.9')!.click())
       assert.equal(calls.pop(), 'update claude')
@@ -288,6 +292,49 @@ test('Add provider brings a removed one back and follows it from missing to read
       assert.deepEqual(calls.slice(3), ['sign in claude', 'remove claude'])
       assert.equal(document.activeElement, button(document, 'Add provider'), 'focus lands where it can be undone')
       assert.match(document.body.textContent!, /No providers in your list/)
+    } finally {
+      await React.act(async () => root.unmount())
+    }
+  })
+})
+
+test('an account with a missing executable path offers a correction instead of a global install', async (t) => {
+  await withDom(t, async () => {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { AddProviderDialog } = await import('../src/components/settings/add-provider-dialog')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const command = 'C:\\Tools\\claude.exe'
+    const account: ProviderEntryView = {
+      ...builtIn,
+      id: 'work',
+      command,
+      profile: { id: 'p1', revision: '1', executablePath: command },
+      status: 'missing'
+    }
+    const root = createRoot(document.body.appendChild(document.createElement('div')))
+    const checks: string[] = []
+    try {
+      await React.act(async () =>
+        root.render(
+          <TooltipProvider>
+            <AddProviderDialog
+              initialStep={{ kind: 'setup', find: (instance) => instance.id === account.id }}
+              instances={[account]}
+              removed={[]}
+              onRestore={async () => undefined}
+              onSave={async () => ({})}
+              onCheck={(id) => checks.push(id)}
+              onClose={() => undefined}
+            />
+          </TooltipProvider>
+        )
+      )
+      const dialog = document.querySelector('[role="dialog"]')!
+      assert.match(dialog.textContent!, /correct or clear the executable path/)
+      assert.doesNotMatch(dialog.textContent!, /npm install|Install guide|Not installed/)
+      await React.act(async () => button(dialog, 'Check again')!.click())
+      assert.deepEqual(checks, ['work'])
     } finally {
       await React.act(async () => root.unmount())
     }

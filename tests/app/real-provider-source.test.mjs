@@ -668,6 +668,21 @@ test('a sign-in shows on its instance and its commands target that instance (GEN
   assert.equal(sent.length, 2)
 })
 
+test('a fresh usable check supersedes a failed browser login, while a cached catalog does not', () => {
+  const source = new RealProviders(() => assert.fail('No additional login or check is needed'))
+  const signIn = { running: false, url: null, error: 'Browser login failed' }
+  source.update(snapshot({ availability: null, failure: 'signedOut', error: 'Sign in required', signIn }))
+  const account = () => source.read().instances[0]
+  assert.equal(account().catalogStale, true)
+  assert.deepEqual(account().signIn, signIn)
+  source.update(snapshot({ signIn }))
+  assert.equal(account().status, 'ready')
+  assert.equal(account().signIn, undefined)
+  const running = { running: true, url: 'https://example.test/login', error: null }
+  source.update(snapshot({ signIn: running }))
+  assert.deepEqual(account().signIn, running)
+})
+
 test('Antigravity maps its agy command fallback and provider mark', () => {
   const source = new RealProviders(async () => partialWire({ accepted: true }))
   source.update(

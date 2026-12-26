@@ -278,6 +278,36 @@ test('a continuous cursor reads only changed sessions and a skipped cursor reloa
   assert.equal(calls.filter((c) => c.kind === 'overview').length, 1)
 })
 
+test('a failing selected session backs off even when the host keeps returning a healthy list', async (t) => {
+  const { source, controller, peer, state, calls } = await open(t)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  calls.length = 0
+  state.sequence++
+  let failing = true
+  source.updatePeer({
+    ...peer,
+    cursor: 'changed',
+    async agent(call) {
+      if (failing && call.kind === 'sessionView') throw new Error('History unavailable')
+      return peer.agent(call)
+    }
+  })
+  const advance = async (ms: number) => {
+    t.mock.timers.tick(ms)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    return calls.filter((call) => call.kind === 'overview').length
+  }
+  assert.equal(await advance(0), 1)
+  assert.equal(await advance(1000), 2)
+  assert.equal(await advance(1999), 2)
+  assert.equal(await advance(1), 3)
+  assert.equal(await advance(3999), 3)
+  failing = false
+  assert.equal(await advance(1), 4)
+  assert.equal(controller.read().control?.sequence, state.sequence)
+  assert.equal(await advance(30000), 4)
+})
+
 test('a remote composer never dispatches if persisting its receipt identity fails', async (t) => {
   const { calls, controller } = await open(t)
   const { ComposerDraftStorage } = await import('../src/app/composer-draft-storage.ts')
