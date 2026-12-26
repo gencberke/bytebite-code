@@ -379,6 +379,16 @@ pub(crate) fn failure_message(stderr: &[u8]) -> String {
     }
 }
 
+/// Git stops walking at a mount boundary as well as at the filesystem root.
+/// A corrupt or inaccessible .git marker must still surface as a failure.
+pub(crate) fn outside_repository(output: &Output) -> bool {
+    !output.status.success()
+        && String::from_utf8_lossy(&output.stderr).lines().any(|line| {
+            line == "fatal: not a git repository (or any of the parent directories): .git"
+                || line.starts_with("fatal: not a git repository (or any parent up to mount point ")
+        })
+}
+
 pub(crate) fn check(operation: String, output: Output) -> Result<Vec<u8>> {
     if !output.status.success() {
         return Err(CheckpointError::Git {

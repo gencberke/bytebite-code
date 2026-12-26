@@ -66,6 +66,7 @@ Captured in the macOS app with scripted providers. The other screenshots use sam
 ## Build from source
 
 For Windows, follow [Building on Windows](docs/platforms.md#building-on-windows).
+For Linux x86_64, follow [Building on Linux](docs/platforms.md#building-on-linux). The experimental Debian package is built locally and updated manually.
 For macOS, use the steps below. Installed builds need no development toolchain.
 
 ## Run on macOS

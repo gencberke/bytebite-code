@@ -14,17 +14,13 @@ import { SessionScreen } from '@/screens/session-screen'
 import { FirstRunGate } from '@/screens/onboarding-screen'
 import { SessionController } from './session-controller'
 import { createRealSessionSource } from '@/real-source/session-source'
-import { realPlatform } from '@/real-source/platform-source'
+import { realPlatform, writeClipboardText } from '@/real-source/platform-source'
 import { RealWindowClose } from '@/real-source/window-close-source'
 import { WindowCloseConfirmation } from '@/screens/window-close-confirmation'
 import { createSystemClock } from '@/lib/clock'
 import { PresentationClock } from '@/lib/presentation-clock'
 import { followAppearance } from './appearance-root'
 import { openWebLinksInBrowser } from '@/real-source/external-links'
-
-// WebView2 rewrites bare LF to CRLF, losing the distinction in mixed-line-ending output.
-const writeText = (text: string) =>
-  isWindowsPlatform ? invoke<void>('copy_text', { text }) : navigator.clipboard.writeText(text)
 
 const source = createRealSessionSource()
 const stopAppearance = followAppearance(source.appearance)
@@ -77,7 +73,7 @@ const root = createRoot(container)
 function render(ready: boolean) {
   const app = ready && (
     <FirstRunGate controller={controller}>
-      <ClipboardWriter.Provider value={writeText}>
+      <ClipboardWriter.Provider value={writeClipboardText}>
         <SessionScreen controller={controller} />
       </ClipboardWriter.Provider>
     </FirstRunGate>

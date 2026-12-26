@@ -12,6 +12,9 @@ const CATALOG: &str = "https://api.github.com/repos/gencberke/bytebite-code/rele
 const DOWNLOADS: &str = "https://github.com/gencberke/bytebite-code/releases/download";
 const NETWORK: &str = "Could not check GitHub Releases. Try again later.";
 const BUSY: &str = "Finish active work, sign-ins and provider updates before restarting.";
+#[cfg(target_os = "linux")]
+const UNSUPPORTED: &str = "Use your package manager to update ByteBite Code on Linux.";
+#[cfg(not(target_os = "linux"))]
 const UNSUPPORTED: &str = "Install a release build to receive app updates.";
 
 #[derive(Deserialize)]

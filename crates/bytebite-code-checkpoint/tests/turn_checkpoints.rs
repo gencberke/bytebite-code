@@ -577,7 +577,9 @@ fn byte_limit_timeout_and_cancellation_clean_up_and_preserve_user_state() {
         f.put(&format!("file-{index}"), "data\n");
     }
     let start = Instant::now();
-    let budget = TurnCheckpointBudget::new(start + Duration::from_millis(65));
+    // A tmpfs checkout can complete this entire capture in under 65 ms.
+    // Give it less than the cost of starting the required Git processes.
+    let budget = TurnCheckpointBudget::new(start + Duration::from_millis(1));
     let result = f.store.capture(&f.repository, &budget);
     assert!(result.unwrap_err().to_string().contains("timed out"));
     assert!(start.elapsed() < Duration::from_secs(2));

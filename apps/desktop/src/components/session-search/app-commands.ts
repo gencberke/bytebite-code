@@ -1,3 +1,4 @@
+import { supportsWindowTransparency } from '@/lib/desktop-platform'
 import {
   sessionMenuEntries,
   type SessionMenuActions,
@@ -59,7 +60,7 @@ const providerKeywords = 'codex claude antigravity agy opencode'
 
 /** What a reader may type for a page besides its name. */
 const settingsKeywords: Partial<Record<SettingsPageId, string>> = {
-  appearance: 'theme color dark light font text size transparency motion contrast',
+  appearance: `theme color dark light font text size motion contrast${supportsWindowTransparency ? ' transparency' : ''}`,
   notifications: 'alerts sound',
   dashboard: 'layout balanced overview priorities reading chat focus model effort automatic recap interval',
   sessions: 'worktree title follow-up compaction',

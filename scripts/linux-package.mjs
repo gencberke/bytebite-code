@@ -1,0 +1,133 @@
+// Local Debian builds use the production identity and a sibling process launcher.
+// Installation and publication are separate operations.
+import { execFileSync } from 'node:child_process'
+import { constants } from 'node:fs'
+import { access, copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, join, resolve } from 'node:path'
+import { fileSha256 } from './process-staging.mjs'
+import { sourceChanged, sourceIdentity } from './source-identity.mjs'
+import { runTool, toolEnvironment } from './toolchain.mjs'
+
+const output = (name, ...args) => execFileSync(name, args, { encoding: 'utf8' }).trim()
+
+// dpkg sorts a hyphenated beta *after* the final release. Keep the application
+// version untouched and use Debian's pre-release ordering in control metadata.
+export const debianVersion = (version) => version.replace('-', '~')
+
+export async function packageForLinux(channel) {
+  if (channel) throw new Error('Linux packages are installed manually. Omit --channel.')
+  const triple = /host: (\S+)/.exec(output('rustc', '-vV'))?.[1]
+  if (triple !== 'x86_64-unknown-linux-gnu') throw new Error('Build this package on Linux x86_64 with glibc.')
+  const source = sourceIdentity()
+  const env = toolEnvironment(
+    {},
+    Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.toUpperCase().includes('BYTEBITE_CODE')))
+  )
+  const run = (name, args) => {
+    const result = runTool(name, args, { stdio: 'inherit', env })
+    if (result.status !== 0) throw new Error(`${name} ${args.join(' ')} failed: ${result.error ?? result.status}`)
+  }
+  const root = 'apps/desktop/src-tauri'
+  const { version } = JSON.parse(await readFile(join(root, 'tauri.conf.json'), 'utf8'))
+  const started = Date.now()
+  run('cargo', ['build', '--locked', '--release', '-p', 'bytebite-code-runtime', '--bin', 'bytebite-code-launcher'])
+  const launcher = 'bytebite-code-launcher'
+  await mkdir(join(root, 'binaries'), { recursive: true })
+  await copyFile(join('target/release', launcher), join(root, 'binaries', `${launcher}-${triple}`))
+  run('pnpm', [
+    '--dir',
+    'apps/desktop',
+    'tauri',
+    'build',
+    '--config',
+    'src-tauri/tauri.package.conf.json',
+    '--config',
+    'src-tauri/tauri.package.linux.conf.json',
+    '--bundles',
+    'deb',
+    '--',
+    '--locked'
+  ])
+  const bundle = resolve('target/release/bundle/deb')
+  const fresh = []
+  for (const name of await readdir(bundle)) {
+    const file = join(bundle, name)
+    if (name.endsWith('.deb') && (await stat(file)).mtimeMs >= started) fresh.push(file)
+  }
+  if (fresh.length !== 1) throw new Error('Expected one newly built Debian package.')
+  const [file] = fresh
+  const folder = resolve('artifacts/package', new Date().toISOString().replaceAll(':', '-'))
+  await mkdir(folder, { recursive: true })
+  const stage = await mkdtemp(join(bundle, '.inspect-'))
+  try {
+    const unpacked = join(stage, 'app')
+    run('dpkg-deb', ['--raw-extract', file, unpacked])
+    const control = join(unpacked, 'DEBIAN/control')
+    const fields = await readFile(control, 'utf8')
+    if (!fields.split('\n').includes(`Version: ${version}`)) throw new Error('Unexpected Debian package version.')
+    if (!/^Package: byte-?bite-code$/m.test(fields)) throw new Error('Unexpected Debian package name.')
+    // Tauri derives the package name from the display name and appends the
+    // legacy WebKit and GTK dependencies. Keep one install identity across
+    // upgrades, with the time64 GTK package first on current distributions.
+    const { bundle: config } = JSON.parse(await readFile(join(root, 'tauri.package.linux.conf.json'), 'utf8'))
+    const dependencies = config.linux.deb.depends
+    const original = fields.match(/^Depends: (.+)$/m)?.[1].split(', ') ?? []
+    const known = new Set(dependencies.flatMap((group) => [group, ...group.split(' | ')]))
+    if (!original.length || original.some((dependency) => !known.has(dependency)))
+      throw new Error('Review the dependencies added by the Linux bundler.')
+    const updated = fields
+      .replace(/^Package: .*$/m, 'Package: bytebite-code')
+      .replace(/^Version: .*$/m, `Version: ${debianVersion(version)}`)
+      .replace(/^Depends: .*$/m, `Depends: ${dependencies.join(', ')}`)
+    await writeFile(control, updated)
+    const normalized = join(stage, 'package.deb')
+    run('dpkg-deb', ['--build', '--root-owner-group', unpacked, normalized])
+    await rename(normalized, file)
+    for (const [field, expected] of Object.entries({
+      Package: 'bytebite-code',
+      Version: debianVersion(version),
+      Architecture: 'amd64'
+    })) {
+      if (output('dpkg-deb', '--field', file, field) !== expected) throw new Error(`Unexpected ${field}.`)
+    }
+    const bin = join(unpacked, 'usr/bin')
+    const names = (await readdir(bin)).sort()
+    if (names.join(',') !== `bytebite-code,${launcher}`) throw new Error(`Unexpected executables: ${names}`)
+    for (const name of names) await access(join(bin, name), constants.X_OK)
+    if ((await fileSha256(join(bin, launcher))) !== (await fileSha256(join('target/release', launcher))))
+      throw new Error('The packaged launcher differs from the release build.')
+    const files = await readdir(unpacked, { recursive: true })
+    for (const name of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) {
+      const resource = files.find((path) => basename(path) === name)
+      if (!resource || (await fileSha256(join(unpacked, resource))) !== (await fileSha256(name)))
+        throw new Error(`Missing or mismatched ${name}.`)
+    }
+    const desktop = files.find((name) => name.endsWith('.desktop'))
+    if (
+      !desktop ||
+      !/^Exec=(?:\/usr\/bin\/)?bytebite-code(?:\s|$)/m.test(await readFile(join(unpacked, desktop), 'utf8'))
+    )
+      throw new Error('The application menu cannot start ByteBite Code.')
+    const binary = await readFile(join(bin, 'bytebite-code'))
+    for (const marker of ['wdio-webdriver', 'bytebite-code-fake-provider', 'BYTEBITE_CODE_TEST_DRIVER'])
+      if (binary.includes(marker)) throw new Error(`Test marker in the production host: ${marker}`)
+    const dist = 'apps/desktop/dist'
+    for (const path of await readdir(dist, { recursive: true })) {
+      if (
+        /fixture/i.test(path) ||
+        (path.endsWith('.js') && /__BYTEBITE_CODE_|defineFixture/.test(await readFile(join(dist, path), 'utf8')))
+      )
+        throw new Error(`Test code in production page: ${path}`)
+    }
+    if (sourceChanged(source, sourceIdentity())) throw new Error('Source changed during packaging.')
+    const sha256 = await fileSha256(file)
+    await writeFile(join(bundle, 'SHA256SUMS'), `${sha256}  ${basename(file)}\n`)
+    await writeFile(
+      join(folder, 'package.json'),
+      JSON.stringify({ source, triple, version, file, sha256, files }, null, 2)
+    )
+    console.log(`Verified ${file}\nSHA-256 ${sha256}`)
+  } finally {
+    await rm(stage, { recursive: true, force: true })
+  }
+}

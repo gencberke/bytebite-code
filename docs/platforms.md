@@ -8,7 +8,7 @@ a cell describes the build named under it.
 The [Windows port](plans/windows-phase.md) is integrated. Stable 0.3.0
 (`34dfafc4`) shipped for macOS arm64 and experimental Windows x64.
 Published assets and updater signatures do not establish an installed
-upgrade on either platform. Linux is not built or checked. For a new candidate
+upgrade on either platform. [Linux x86_64](#building-on-linux) is an experimental local target. For a new candidate
 use [per-target package and installation checks](workflows/release.md#verify-each-package).
 
 ## macOS performance baseline, 2026-12-25
@@ -152,3 +152,59 @@ type-checks the macOS variant of a crate without a C build dependency
 (contracts, queue, provider, runtime, checkpoint, ACP, agent endpoint). It
 cannot check the engine, the adapters' tests or the desktop host, which build
 SQLite, and it runs nothing: macOS behavior is verified only on macOS.
+
+## Building on Linux
+
+Target x86_64 Linux with glibc, GTK 3, WebKitGTK 4.1, a desktop session bus
+and a current kernel with pidfds and procfs. The local target is Debian 13.
+Use rustup with the pinned toolchain, Node.js 26.9.0 and pnpm 12.18.0.
+Install the build dependencies from your distribution, for example on Debian:
+
+```sh
+sudo apt-get install build-essential git pkg-config curl file libssl-dev libgtk-3-dev \
+  libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+`pnpm package` builds the release host and its sibling process launcher, then
+checks the executables, menu, notices, version and production page. In
+`target/release/bundle/deb`, verify `sha256sum -c SHA256SUMS` and use
+`sudo apt install ./<package>.deb` with the exact filename. Update by
+installing a newer package. No Linux release or automatic update feed is
+published by that command. The development and package identities use
+separate XDG data directories. Do not launch either as root.
+
+### Linux desktop behavior
+
+- The native frame owns move, resize and minimize. Closing the last window
+  quits and asks before interrupting work. Use minimize to keep work going.
+  The desktop has no macOS-style background window, translucency or app badge.
+- The host uses the desktop login environment for provider discovery. Linux
+  runs one subreaper per owned process tree, with startup gated by the durable
+  record. Losing the host closes its control channel. The supervisor stops
+  descendants and recovery checks process identity before taking action.
+  A simultaneous loss of the supervisor can leave detached descendants.
+- The app uses GTK for plain text, GIO for system file handling, the desktop
+  notification service for alerts and logind for idle inhibition. Delivery
+  and inhibition depend on desktop policy. Linked HTML opens as a file link
+  until isolation for embedded HTML is verified on WebKitGTK.
+- For X11 native checks use `wmctrl`, `x11-utils`, `xdotool` and `xclip`,
+  a window manager and an isolated desktop bus. Run `pnpm native:build`, then
+  a focused scripted case such as `pnpm test:native --built --case C1-stream`.
+  The X11 automation is separate from ordinary use.
+
+### Linux verification
+
+On 2026-12-26 the x86_64 Linux acceptance build based on `d9469ef1`
+with the port changes passed scripted Codex streaming, approval, Stop,
+shutdown with a detached grandchild, window quit, close confirmation,
+layout restoration, workspace changes and history ownership (H4) on
+Debian 13, WebKitGTK 2.52.6, Xvfb and Xfwm. Window placement belongs to
+the compositor. The layout check verified restored dimensions and pane
+sizes. The workspace check exercised the X11 clipboard and Git. H4
+included a refused second writer and recovery after a killed host.
+
+Real provider sign-in, Wayland, physical input, desktop notification
+delivery, idle inhibition, other distributions and a system install or
+upgrade are unverified on that build.

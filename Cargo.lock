@@ -586,6 +586,7 @@ dependencies = [
  "bytebite-code-provider",
  "bytebite-code-provider-test-support",
  "bytebite-code-runtime",
+ "gtk",
  "libc",
  "objc2",
  "objc2-app-kit",

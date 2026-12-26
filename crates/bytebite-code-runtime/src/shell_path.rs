@@ -1,23 +1,23 @@
 use std::ffi::OsString;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::sync::OnceLock;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use tokio::sync::watch;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 static HOST_PATH: OnceLock<watch::Receiver<Option<OsString>>> = OnceLock::new();
 
 /// Start background discovery once in the ordinary desktop host. Acceptance
 /// programs and other callers use their inherited environment unless opted in.
 pub fn prepare_provider_path() {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     HOST_PATH.get_or_init(|| {
         let (sender, receiver) = watch::channel(None);
         let _ = std::thread::Builder::new()
             .name("provider-path".into())
             .spawn(move || {
-                sender.send_replace(Some(mac::login_path()));
+                sender.send_replace(Some(unix::login_path()));
             });
         receiver
     });
@@ -25,7 +25,7 @@ pub fn prepare_provider_path() {
 
 /// Binary discovery and the native launcher wait for the same bounded result.
 pub async fn provider_path() -> Option<OsString> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     if let Some(receiver) = HOST_PATH.get() {
         let mut receiver = receiver.clone();
         if let Ok(path) = receiver.wait_for(Option::is_some).await {
@@ -35,8 +35,8 @@ pub async fn provider_path() -> Option<OsString> {
     std::env::var_os("PATH")
 }
 
-#[cfg(target_os = "macos")]
-mod mac {
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod unix {
     use super::*;
     use std::{
         collections::HashSet,
@@ -88,17 +88,19 @@ mod mac {
             }
             shell_path(&shell, deadline)
         };
-        shell
-            .map(PathBuf::from)
-            .and_then(&mut read)
-            .or_else(|| {
-                (Instant::now() < deadline)
-                    .then(user_shell)
-                    .flatten()
-                    .and_then(&mut read)
-            })
-            .or_else(|| read("/bin/zsh".into()))
-            .or_else(|| {
+        let preferred = shell.map(PathBuf::from).and_then(&mut read).or_else(|| {
+            (Instant::now() < deadline)
+                .then(user_shell)
+                .flatten()
+                .and_then(&mut read)
+        });
+        #[cfg(target_os = "linux")]
+        {
+            preferred.or_else(|| read("/bin/bash".into()))
+        }
+        #[cfg(target_os = "macos")]
+        {
+            preferred.or_else(|| read("/bin/zsh".into())).or_else(|| {
                 let output = capture(
                     Path::new("/bin/launchctl"),
                     &["getenv", "PATH"],
@@ -106,6 +108,7 @@ mod mac {
                 )?;
                 path_value(output.trim_ascii())
             })
+        }
     }
 
     fn user_shell() -> Option<PathBuf> {
@@ -189,7 +192,10 @@ mod mac {
             )
             .chain(
                 [
+                    #[cfg(target_os = "macos")]
                     "/opt/homebrew/bin",
+                    #[cfg(target_os = "linux")]
+                    "/snap/bin",
                     "/usr/local/bin",
                     "/usr/bin",
                     "/bin",

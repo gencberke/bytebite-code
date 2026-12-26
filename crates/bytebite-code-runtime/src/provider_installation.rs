@@ -420,7 +420,7 @@ fn ttl(version: &Option<String>) -> Duration {
 
 fn clean_output(bytes: &[u8]) -> Option<String> {
     let value = String::from_utf8_lossy(bytes);
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     let value = crate::stderr_tail::terminal_text(&value);
     let value: String = value
         .trim_start_matches('�')
@@ -1470,7 +1470,7 @@ mod tests {
 
     /// Installer and mise cases drive owned jobs with scripted package managers
     /// in a temporary prefix; no real brew, npm or mise runs.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     mod scripted {
         use super::*;
         use std::{fs, os::unix::fs::PermissionsExt, sync::Mutex as StdMutex};

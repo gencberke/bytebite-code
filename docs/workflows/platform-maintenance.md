@@ -15,7 +15,7 @@ Packaging and acceptance happen separately for each [release target](release.md)
 | --- | --- |
 | macOS | The daily app, its native behavior, installed identity and existing user data. |
 | Windows 11 x64 | The experimental port. Preserve working paths and record missing behavior or checks for the next Windows batch. |
-| Linux | Future portability. Keep shared Unix code reusable. No Linux implementation, build or support claim is required today. |
+| Linux x86_64 | Keep Unix code shared. Isolate Linux process ownership, GTK/WebKitGTK integration and Debian packaging. See [local verification and limits](../platforms.md#building-on-linux). |
 
 1. **Trace the change.** Identify the user action and what it touches on
    each platform. A queue rule belongs in the shared engine. A notification

@@ -1,3 +1,4 @@
+import { supportsWindowTransparency } from '@/lib/desktop-platform'
 import type { SceneId } from '@/components/brand/scenes'
 import type { SceneMovement, SceneStrength } from '@/components/brand/scene-backdrop'
 import type { TimelineDetail } from '@/components/session-timeline/timeline-detail'
@@ -254,15 +255,17 @@ export function AppearanceSettings({
           onChange={(size) => onChange({ ...value, codeFontSize: Number(size) })}
         />
       </SettingsGroup>
-      <SettingsGroup title="Transparency" showTitle={false}>
-        <ChoiceRow
-          label="Transparency"
-          description="Show the desktop through the window. Conversations stay more opaque for readability."
-          value={value.translucency}
-          options={{ off: 'Off', min: '10%', low: '20%', mediumLow: '30%', medium: '40%', high: '60%', max: '80%' }}
-          onChange={(translucency) => onChange({ ...value, translucency })}
-        />
-      </SettingsGroup>
+      {supportsWindowTransparency && (
+        <SettingsGroup title="Transparency" showTitle={false}>
+          <ChoiceRow
+            label="Transparency"
+            description="Show the desktop through the window. Conversations stay more opaque for readability."
+            value={value.translucency}
+            options={{ off: 'Off', min: '10%', low: '20%', mediumLow: '30%', medium: '40%', high: '60%', max: '80%' }}
+            onChange={(translucency) => onChange({ ...value, translucency })}
+          />
+        </SettingsGroup>
+      )}
     </>
   )
 }

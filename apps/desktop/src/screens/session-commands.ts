@@ -84,6 +84,10 @@ export function useSessionShortcuts(
     onShowShortcuts?: () => void
   }
 ) {
+  const requestClose = controller.platform.requestWindowClose
+  const closeWindow = requestClose
+    ? () => void requestClose().catch(() => controller.setError('Could not close the window.'))
+    : undefined
   useShortcuts(
     {
       'open-settings': onOpenSettings,
@@ -94,7 +98,7 @@ export function useSessionShortcuts(
         void controller.openDraft()
       },
       'new-tab': onNewTab,
-      'close-tab': onCloseTab,
+      'close-tab': onCloseTab ?? closeWindow,
       'show-shortcuts': onShowShortcuts,
       'next-waiting': () => {
         const next = nextWaitingSession(controller, selected)
@@ -115,12 +119,13 @@ export function useSessionShortcuts(
 
 export function sessionIdActions(
   controller: SessionController,
+  writeText: (text: string) => Promise<void>,
   id: string,
   threadId?: string | null
 ): SessionIdActions {
   const copy = async (value: string) => {
     try {
-      await navigator.clipboard.writeText(value)
+      await writeText(value)
     } catch {
       controller.setError(copyIdFailed(value))
     }
@@ -139,10 +144,14 @@ export function sessionIdActions(
  */
 export function sessionMenuActions(
   controller: SessionController,
-  frame: { onRename: (row: SessionSummary) => void; onDelete: (row: SessionSummary) => void }
+  frame: {
+    writeText: (text: string) => Promise<void>
+    onRename: (row: SessionSummary) => void
+    onDelete: (row: SessionSummary) => void
+  }
 ) {
   return (row: SessionSummary): SessionMenuActions => ({
-    ids: sessionIdActions(controller, row.id, row.providerConversationReference),
+    ids: sessionIdActions(controller, frame.writeText, row.id, row.providerConversationReference),
     onFork: controller.canFork(row) ? () => void controller.createFork(row.id) : undefined,
     onRename: () => frame.onRename(row),
     onTogglePin: () => {

@@ -1,9 +1,12 @@
+import { ClipboardWriter } from '@/components/session-timeline/copy-button'
+import { supportsWindowTransparency } from '@/lib/desktop-platform'
 import { ImageGalleryContext, useImageGallery } from '@/components/attachments/image-gallery'
 import { OpenPageContext, PageScopeContext } from '@/components/session-timeline/chat-page'
 import { ChatImageContext } from '@/components/session-timeline/chat-workspace-image'
 import { OpenFileContext, type FileReference } from '@/components/session-timeline/file-reference'
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useImperativeHandle,
@@ -282,7 +285,9 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
         : undefined,
     onShowShortcuts: showShortcuts
   })
+  const writeText = useContext(ClipboardWriter)
   const sessionActions = sessionMenuActions(controller, {
+    writeText,
     onRename: (row) => {
       if (!document.querySelector('[data-slot="sidebar-peek"]')) setCollapsed(false)
       setRenaming(row.id)
@@ -394,7 +399,7 @@ export function SessionScreen({ controller: root }: { controller: SessionControl
         shellRef={shellRef}
         rememberLayout
         className="h-dvh"
-        translucent={appearance ? appearance.translucency !== 'off' : false}
+        translucent={supportsWindowTransparency && appearance ? appearance.translucency !== 'off' : false}
         covered={modalCovered}
         navigation={
           <NavigationButtons

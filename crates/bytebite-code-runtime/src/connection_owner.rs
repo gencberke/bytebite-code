@@ -1,6 +1,6 @@
 //! Which process holds a loopback TCP connection (GEN-300): the agent endpoint
 //! accepts a credential only on a connection its runtime's root process, or
-//! a process the root started, holds. Both platforms walk down from the root
+//! a process the root started, holds. All platforms walk down from the root
 //! with the same bounds, at most [`DESCENDANT_DEPTH`] levels and
 //! [`PROCESSES_INSPECTED`] processes, and name every process by its PID with
 //! a unique ID, so a later process reusing a PID is never taken for it. They
@@ -19,6 +19,8 @@
 //!   than that room, and each child listed costs one identity read, so a
 //!   refusal that walks the whole budget makes at most 64 descriptor reads,
 //!   63 listings and 63 identity reads.
+//! - Linux matches the TCP tuple to its socket inode in procfs, then checks
+//!   the descriptors of the root and its descendants with pidfds held.
 //! - Windows reads the system's TCP table, which names the process that
 //!   opened the connection and when, then looks for that process below the
 //!   root. Windows records only a parent's PID, so a child counts when that
@@ -66,7 +68,10 @@ pub fn holds_connection(root: RootProcess, client: SocketAddr, server: SocketAdd
 /// it is listed, so a listing asks for no more children than the budget has
 /// room for, and once it is spent nothing more is listed. `children` returns
 /// at most the number of processes it is given.
-#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "macos", target_os = "linux", windows)),
+    allow(dead_code)
+)]
 fn walk(
     root: RootProcess,
     mut holds: impl FnMut(RootProcess) -> bool,
@@ -643,7 +648,100 @@ mod imp {
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+/// Linux lists established endpoints with their socket inode. Only inspect
+/// descriptors below the credential's root. A connection seen in the
+/// opposite direction belongs to the endpoint server, never its client.
+#[cfg(target_os = "linux")]
+mod imp {
+    use super::{RootProcess, walk};
+    use crate::linux::process::Process;
+    use std::{
+        fs,
+        io::{BufRead, BufReader},
+        net::SocketAddrV4,
+        path::Path,
+    };
+
+    pub(super) fn running_process(pid: u32) -> Option<RootProcess> {
+        Some(Process::open(pid).ok()?.id.root_process())
+    }
+
+    fn endpoint(address: SocketAddrV4, dual: bool) -> String {
+        // /proc/net/tcp6 prints each 32-bit word in host byte order.
+        let prefix = if dual {
+            format!("{:016X}{:08X}", 0, u32::from_ne_bytes([0, 0, 255, 255]))
+        } else {
+            String::new()
+        };
+        format!(
+            "{prefix}{:08X}:{:04X}",
+            u32::from_ne_bytes(address.ip().octets()),
+            address.port()
+        )
+    }
+    fn socket(client: SocketAddrV4, server: SocketAddrV4) -> Option<String> {
+        for (table, dual) in [("/proc/net/tcp", false), ("/proc/net/tcp6", true)] {
+            let Ok(file) = fs::File::open(table) else {
+                continue;
+            };
+            let local = endpoint(client, dual);
+            let remote = endpoint(server, dual);
+            for line in BufReader::new(file).lines().map_while(Result::ok) {
+                let mut fields = line.split_ascii_whitespace();
+                if fields.nth(1) == Some(local.as_str())
+                    && fields.next() == Some(remote.as_str())
+                    && fields.next() == Some("01")
+                    && let Some(inode) = fields.nth(5)
+                    && inode != "0"
+                {
+                    return Some(format!("socket:[{inode}]"));
+                }
+            }
+        }
+        None
+    }
+
+    fn current(id: RootProcess) -> Option<Process> {
+        Process::open(id.pid)
+            .ok()
+            .filter(|p| p.id.unique_id == id.unique_id)
+    }
+    pub(super) fn holds_connection(
+        root: RootProcess,
+        client: SocketAddrV4,
+        server: SocketAddrV4,
+    ) -> bool {
+        let Some(origin) = current(root) else {
+            return false;
+        };
+        let Some(socket) = socket(client, server) else {
+            return false;
+        };
+        walk(
+            root,
+            |id| {
+                let Some(process) = current(id) else {
+                    return false;
+                };
+                fs::read_dir(format!("/proc/{}/fd", id.pid)).is_ok_and(|entries| {
+                    entries.flatten().any(|fd| {
+                        fs::read_link(fd.path()).is_ok_and(|link| link == Path::new(&socket))
+                    })
+                }) && !process.exited()
+            },
+            |id, room| {
+                current(id)
+                    .and_then(|p| p.children(room).ok())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|p| p.id.root_process())
+                    .collect()
+            },
+        ) && !origin.exited()
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 mod imp {
     use super::RootProcess;
     use std::net::SocketAddrV4;

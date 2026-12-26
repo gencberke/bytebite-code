@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useSyncExternalStore } from 'react'
+import { ClipboardWriter } from '@/components/session-timeline/copy-button'
+import { useCallback, useContext, useMemo, useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
 import { SessionTabStrip } from '@/components/session-tabs/session-tab-strip'
 import { settingsTabTitle } from '@/components/session-tabs/session-tab-wording'
@@ -113,11 +114,12 @@ function SidebarArchive({
   selected?: string
   onOpen: (id: string) => void
 }) {
+  const writeText = useContext(ClipboardWriter)
   const { view, watch } = useArchivedSessions(source)
   const justArchived = useSyncExternalStore(controller.archiveUndo.subscribe, controller.archiveUndo.read)
   return (
     <ArchiveTray
-      idActions={(row) => sessionIdActions(controller, row.id, row.threadId)}
+      idActions={(row) => sessionIdActions(controller, writeText, row.id, row.threadId)}
       watch={watch}
       view={view}
       selected={selected}

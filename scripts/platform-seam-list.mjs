@@ -13,6 +13,9 @@ export const SEAMS = [
     seam: 'Owned process tree',
     files: [
       'crates/bytebite-code-runtime/src/lib.rs',
+      'crates/bytebite-code-runtime/src/linux.rs',
+      'crates/bytebite-code-runtime/src/linux/process.rs',
+      'crates/bytebite-code-runtime/src/linux/supervisor.rs',
       'crates/bytebite-code-runtime/src/probe.rs',
       'crates/bytebite-code-runtime/src/sign_in.rs',
       'crates/bytebite-code-runtime/src/windows.rs'
@@ -89,6 +92,7 @@ export const SEAMS = [
   {
     seam: 'Private files',
     files: [
+      'apps/desktop/src-tauri/src/private_data.rs',
       'crates/bytebite-code-engine/src/attachments.rs',
       'crates/bytebite-code-opencode/src/usage_limits.rs',
       'crates/bytebite-code-opencode/src/usage_limits/windows.rs',
@@ -109,9 +113,16 @@ export const SEAMS = [
   },
   {
     seam: 'Notifications and badge',
-    files: ['apps/desktop/src-tauri/src/notifications.rs', 'apps/desktop/src-tauri/src/notifications/windows.rs']
+    files: [
+      'apps/desktop/src-tauri/src/notifications.rs',
+      'apps/desktop/src-tauri/src/notifications/windows.rs',
+      'apps/desktop/src-tauri/src/notifications/linux.rs'
+    ]
   },
-  { seam: 'Exact clipboard text', files: ['apps/desktop/src-tauri/src/clipboard.rs'] },
+  {
+    seam: 'Exact clipboard text',
+    files: ['apps/desktop/src-tauri/src/clipboard.rs', 'apps/desktop/src-tauri/src/clipboard_gtk.rs']
+  },
   { seam: 'Standalone Codex process environment', files: ['crates/bytebite-code-codex/src/runtime.rs'] },
   { seam: 'App update installation and relaunch', files: ['apps/desktop/src-tauri/src/app_updates.rs'] },
   { seam: 'Keep awake', files: ['apps/desktop/src-tauri/src/keep_awake.rs'] },
@@ -120,6 +131,7 @@ export const SEAMS = [
     files: [
       'apps/desktop/src-tauri/src/window_appearance.rs',
       'apps/desktop/src-tauri/src/window_appearance/frame.rs',
+      'apps/desktop/src-tauri/src/window_appearance/gtk_frame.rs',
       'apps/desktop/src-tauri/src/window_close.rs',
       'apps/desktop/src-tauri/src/window_snap.rs'
     ]
@@ -143,7 +155,8 @@ export const SEAMS = [
 export const CONFINED_LATER = [
   {
     file: 'apps/desktop/src-tauri/src/main.rs',
-    reason: 'wires the macOS menu, terminate routing and the Windows single-instance guard; belongs to the window seam'
+    reason:
+      'wires the macOS menu, terminate routing and the Windows and Linux single-instance guard; belongs to the window seam'
   },
   {
     file: 'apps/desktop/src-tauri/src/attachment_commands.rs',
@@ -161,6 +174,10 @@ export const CONFINED_LATER = [
  * Windows run does not cover; a file leaves when its tests run on both.
  */
 export const TESTS_OF_ONE_PLATFORM = [
+  {
+    reason: 'Linux launch gates, reparenting, socket ownership and crash cleanup through the subreaper',
+    files: ['crates/bytebite-code-runtime/tests/linux_owned_processes.rs']
+  },
   {
     reason:
       'the Windows twins of bytebite-code-runtime’s macOS tests on real processes: Job Object ownership, launch gate, cleanup and reaping; which process holds a connection; process usage; sign-in with its two streams joined; npm detection and update through node.exe (W2)',

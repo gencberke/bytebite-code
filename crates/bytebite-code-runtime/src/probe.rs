@@ -257,7 +257,7 @@ async fn collect<T>(
     cleanup.map(|()| value)
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod tests {
     use super::*;
 

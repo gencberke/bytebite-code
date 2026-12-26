@@ -162,11 +162,11 @@ pub(crate) fn confirm_window_close(app: AppHandle) {
     app.exit(0);
 }
 
-/// On Windows opening the application again starts a second process, which would meet a
+/// On Windows and Linux opening the application again starts a second process, which would meet a
 /// history store the first one owns. It hands the launch to the running application, which
 /// shows its window as on activation, and ends. A test build has one store per run, so two
 /// of them are two applications and stay apart.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn hand_second_launch_to_first(
     builder: tauri::Builder<tauri::Wry>,
 ) -> tauri::Builder<tauri::Wry> {
@@ -179,13 +179,6 @@ pub(crate) fn hand_second_launch_to_first(
 }
 
 /// Dock activation or opening the application again shows the window on the current state.
-#[cfg_attr(
-    not(any(target_os = "macos", windows)),
-    allow(
-        dead_code,
-        reason = "only macOS and Windows report opening a running application again"
-    )
-)]
 pub(crate) fn reopen(app: &AppHandle) {
     // While Quit waits for cleanup, activation opens nothing.
     if app.state::<Lifetime>().closing() {

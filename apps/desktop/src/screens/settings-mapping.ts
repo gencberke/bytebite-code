@@ -1,4 +1,4 @@
-import { isWindowsPlatform } from '../lib/desktop-platform.ts'
+import { isLinuxPlatform, isWindowsPlatform } from '../lib/desktop-platform.ts'
 import type { SettingsState, TitleModelSelection } from '@/app-source/settings-source'
 import type { ProviderState } from '@/app-source/provider-source'
 import type { SidebarPreferences } from '@/app-source/sidebar-preferences-source'
@@ -98,8 +98,8 @@ export function applicationSettingsView(
   const { draft, load } = settings
   return {
     sidebar: sidebar && { sidebarView: sidebar.view },
-    // Closing the last Windows window always exits after confirming active work.
-    keepRunning: isWindowsPlatform ? undefined : draft.keepRunning,
+    // Closing the last window on Windows or Linux always exits after confirming active work.
+    keepRunning: isWindowsPlatform || isLinuxPlatform ? undefined : draft.keepRunning,
     autoContinue: draft.autoContinue,
     autoResumeLimited: draft.autoResumeLimited,
     followUpBehavior: draft.followUpBehavior,
@@ -118,7 +118,7 @@ export function applicationSettingsView(
   }
 }
 
-/** The Notifications page from the saved preferences and macOS's permission. */
+/** The Notifications page from the saved preferences and the desktop's permission. */
 export function notificationSettingsView(state: NotificationSettingsState): NotificationSettingsView {
   const { permission } = state
   return {

@@ -18,6 +18,9 @@ jobs:
           - runner: windows-2025
             target: windows-x64
             triple: x86_64-pc-windows-msvc
+          - runner: ubuntu-24.04
+            target: linux-x64
+            triple: x86_64-unknown-linux-gnu
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     defaults:
@@ -35,6 +38,11 @@ jobs:
         with:
           node-version: 26.9.0
           package-manager-cache: false
+      - name: Install WebKitGTK and Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf
       - name: Install pinned tools and dependencies
         run: |
           set -euo pipefail
@@ -53,6 +61,8 @@ jobs:
           name="ByteBite-Code-dev-$TARGET-${GITHUB_SHA:0:12}"
           if [[ "$RUNNER_OS" == macOS ]]; then
             tar -czf "development/$name.app.tar.gz" -C target/release/bundle/macos "ByteBite Code.app"
+          elif [[ "$RUNNER_OS" == Linux ]]; then
+            cp target/release/bundle/deb/*.deb "development/$name.deb"
           else
             cp target/release/bundle/nsis/*-setup.exe "development/$name-setup.exe"
           fi

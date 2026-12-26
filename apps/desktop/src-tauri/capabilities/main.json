@@ -19,5 +19,11 @@
       "core:window:allow-toggle-maximize",
       "core:window:allow-close"
     ]
+  },
+  {
+    "identifier": "linux-frame",
+    "platforms": ["linux"],
+    "windows": ["main"],
+    "permissions": ["core:window:allow-close"]
   }
 ]

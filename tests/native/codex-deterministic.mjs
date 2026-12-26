@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { executableName } from '../../scripts/toolchain.mjs'
 import { execFileSync } from 'node:child_process'
 import { startSentinel, windowsParent } from './os-processes.mjs'
-import { copyFile, readFile, writeFile, mkdir } from 'node:fs/promises'
+import { copyFile, readFile, realpath, writeFile, mkdir } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { fileDiffRows, copyFileDiff } from './file-diff.mjs'
 import { CodexApp, until, exists, jsonLines, alive } from './codex-app.mjs'
@@ -24,9 +24,9 @@ const peerJournal = (app) => jsonLines(join(app.control, 'peer.jsonl'))
 const occurrences = (text, part) => text.split(part).length - 1
 export async function runCodexAcceptance({ service, binary, run, only }) {
   await mkdir(run, { recursive: true })
-  const windowsHost = process.platform === 'win32'
-  const quitCase = windowsHost ? 'C6-window-quit' : 'C6-menu'
-  const backgroundCase = windowsHost ? 'C7-minimize' : 'C7-window-close'
+  const quitOnClose = process.platform === 'win32' || process.platform === 'linux'
+  const quitCase = quitOnClose ? 'C6-window-quit' : 'C6-menu'
+  const backgroundCase = quitOnClose ? 'C7-minimize' : 'C7-window-close'
   const results = [
     'C1',
     'C1-stream',
@@ -661,9 +661,33 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
         app.result.ownership.beforeQuit = { detachedPid: detached, provider, childPid: peer }
       } else {
         birth = execFileSync('/bin/ps', ['-p', String(detached), '-o', 'lstart='], { encoding: 'utf8' })
-        const before = processState(detached)
-        assert.equal(Number(before.split(/\s+/)[1]), 1)
-        app.result.ownership.beforeQuit = { detachedPid: detached, detachedProcess: before, separateGroupPid: peer }
+        if (process.platform === 'linux') {
+          // Each provider has its own launcher subreaper. Match it to this
+          // Turn and the staged host before checking the orphan's new parent.
+          const provider = (await peerJournal(app)).find((row) => row.stage === 'turn-started').pid
+          assert.ok((await app.records()).some((r) => r.direction === 'spawn' && r.message.pid === provider))
+          const parent = (pid) => Number(processState(pid).split(/\s+/)[1])
+          const supervisor = parent(provider)
+          assert.equal(parent(supervisor), await hostPid(app.control))
+          assert.equal(
+            await realpath(`/proc/${supervisor}/exe`),
+            await realpath(join(app.binary, '..', 'bytebite-code-launcher'))
+          )
+          assert.equal(parent(peer), provider)
+          // The grandchild may have published its PID just before the intermediate parent exited.
+          await until(() => parent(detached) === supervisor, 'the provider launcher adopts the detached work')
+          app.result.ownership.beforeQuit = {
+            detachedPid: detached,
+            detachedProcess: processState(detached),
+            separateGroupPid: peer,
+            provider,
+            supervisor
+          }
+        } else {
+          const before = processState(detached)
+          assert.equal(Number(before.split(/\s+/)[1]), 1)
+          app.result.ownership.beforeQuit = { detachedPid: detached, detachedProcess: before, separateGroupPid: peer }
+        }
       }
       const closing = Date.now()
       await app.close()
@@ -728,7 +752,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     await app.partial()
     const peer = (await peerJournal(app)).find((r) => r.stage === 'turn-started').pid
     assert.equal(alive(peer), true)
-    if (windowsHost) {
+    if (quitOnClose) {
       const host = await hostPid(app.control)
       await hostWindow(app.control, 'close')
       const quit = app.browser.$('button=Quit')
@@ -807,7 +831,14 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       await app.close()
       await app.open()
       await app.browser.$('button[aria-label="Show sidebar"]').waitForDisplayed()
-      assert.deepEqual(await app.browser.getWindowRect(), frame)
+      const restoredFrame = await app.browser.getWindowRect()
+      app.result.layout = { frame, restoredFrame, sidebar, panel }
+      if (process.platform === 'linux') {
+        // GTK restores the size. The compositor owns placement, so retain
+        // both observed positions without requiring a global origin.
+        assert.equal(restoredFrame.width, frame.width)
+        assert.equal(restoredFrame.height, frame.height)
+      } else assert.deepEqual(restoredFrame, frame)
       await app.capture('after-relaunch')
       await app.browser.$('button[aria-label="Show sidebar"]').click()
       assert.equal(await width('sidebar'), sidebar)
@@ -821,7 +852,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
         async () => (await width('panel')) === panel && (await width('sidebar')) === sidebar,
         'preferred widths return'
       )
-      if (windowsHost) {
+      if (process.platform === 'win32') {
         await hostWindow(app.control, 'maximize')
         await until(async () => (await hostWindow(app.control)).maximized, 'window maximized')
         await hostWindow(app.control, 'hide')
@@ -833,8 +864,11 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
         await until(async () => (await app.browser.getWindowRect()).width === frame.width, 'normal width restored')
         assert.deepEqual(await app.browser.getWindowRect(), frame)
       }
-      app.result.layout = { frame, sidebar, panel }
-      app.result.assertions.push('Window frame, hidden sidebar and both panel widths survive Quit and relaunch.')
+      app.result.assertions.push(
+        process.platform === 'linux'
+          ? 'Window size, hidden sidebar and both panel widths survive Quit and relaunch.'
+          : 'Window frame, hidden sidebar and both panel widths survive Quit and relaunch.'
+      )
     },
     (app) => {
       app.environment = { BYTEBITE_CODE_ACCEPTANCE_LAYOUT: `Layout-${Date.now()}` }
@@ -854,12 +888,12 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       app.browser.execute(() =>
         [...document.querySelectorAll('[data-slot="assistant-message"]')].map((node) => node.textContent).join('')
       )
-    const close = await hostWindow(app.control, windowsHost ? 'hide' : 'close')
-    assert.equal(windowsHost ? close.requested.minimize : close.requested.close, true)
+    const close = await hostWindow(app.control, quitOnClose ? 'hide' : 'close')
+    assert.equal(quitOnClose ? close.requested.minimize : close.requested.close, true)
     await until(async () => (await pageWindow(app.browser)).visibility === 'hidden', 'the closed window reports hidden')
     const closed = await hostWindow(app.control)
     assert.equal(closed.running, true, 'the application keeps running')
-    if (windowsHost) assert.equal(closed.minimized, true)
+    if (quitOnClose) assert.equal(closed.minimized, true)
     else assert.equal(closed.windows, 0, 'no window is left on screen')
     assert.equal(alive(host), true)
     assert.equal(alive(peer), true, 'the provider keeps working')
@@ -872,8 +906,8 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     await app.gate('continue')
     await until(async () => (await app.state()) === 'completed', 'the Turn settles while the window is closed')
     app.result.whileClosed = { host: closed, page: await pageWindow(app.browser), text: await shownText() }
-    const reopen = await hostWindow(app.control, windowsHost ? 'restore' : 'reopen')
-    assert.equal(windowsHost ? reopen.requested.restore : reopen.requested.dock, true)
+    const reopen = await hostWindow(app.control, quitOnClose ? 'restore' : 'reopen')
+    assert.equal(quitOnClose ? reopen.requested.restore : reopen.requested.dock, true)
     await until(async () => (await pageWindow(app.browser)).visibility === 'visible', 'the window is visible again')
     assert.equal(alive(host), true, 'the same host process')
     assert.equal(
@@ -890,7 +924,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       'reopening starts no provider process'
     )
     await app.capture('reopened')
-    if (windowsHost) {
+    if (quitOnClose) {
       app.result.assertions.push('Minimizing and restoring preserves the working provider and its completed response.')
       return
     }
@@ -918,8 +952,12 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     await app.browser.$('button[aria-label="Settings"]').click()
     await app.browser.$('aside[aria-label="Settings pages"]').$('button=Sessions').click()
     await app.browser.$('h1=Sessions').waitForDisplayed()
-    if (process.platform === 'win32') {
-      assert.equal(await keepRunning().isExisting(), false, 'Windows cannot reopen a hidden last window')
+    if (quitOnClose) {
+      assert.equal(
+        await keepRunning().isExisting(),
+        false,
+        'a host that quits on close cannot continue in the background'
+      )
     } else {
       assert.equal(await keepRunning().getAttribute('aria-checked'), 'true', 'work keeps running by default')
       await keepRunning().click()
@@ -977,10 +1015,10 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       'Closing the last window under the quit policy during a working Turn asked "Stop running work and quit?"; Cancel kept the window and the working Turn and provider; Quit in the confirmation took the awaited shutdown, reaped every owned provider process and ended the host'
     )
   })
-  // On Windows the last window cannot close in the background. Minimize
+  // On Windows and Linux the last window cannot close in the background. Minimize
   // it while the Turn runs. Acceptance records delivery on both platforms.
   const backgroundForNotification = async (app) => {
-    if (process.platform === 'win32') {
+    if (quitOnClose) {
       const minimized = await hostWindow(app.control, 'hide')
       assert.equal(minimized.requested.minimize, true)
       await until(async () => (await hostWindow(app.control)).minimized, 'the owned window minimizes')
@@ -1018,7 +1056,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     assert.equal(delivered.shown.length, 1)
     assert.equal(delivered.badge, 1, 'the app badge counts the shown notification')
     app.result.whileClosed = delivered
-    if (process.platform === 'win32') {
+    if (quitOnClose) {
       const restored = await hostWindow(app.control, 'restore')
       assert.equal(restored.requested.restore, true)
       await until(async () => (await hostWindow(app.control)).active, 'the restored window takes focus')

@@ -1,3 +1,4 @@
+import { supportsWindowTransparency } from '@/lib/desktop-platform'
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { SidebarNavButton } from '@/components/app-shell/sidebar-nav-button'
 import { RowButton } from '@/components/ui/row-button'
@@ -22,7 +23,7 @@ type SettingsPageProps = {
 }
 
 const defaultSections: Partial<Record<SettingsPageId, string[]>> = {
-  appearance: ['Theme', 'Scene', 'Text', 'Transparency']
+  appearance: ['Theme', 'Scene', 'Text', ...(supportsWindowTransparency ? ['Transparency'] : [])]
 }
 
 function sectionLabel(title: string) {

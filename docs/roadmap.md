@@ -184,7 +184,7 @@ ByteBite Code on Windows from the same codebase, with rules that keep macOS
 and Windows working as development continues. It does not change the order
 above. The experimental [Windows phase](plans/windows-phase.md) is active.
 Follow [platform maintenance](workflows/platform-maintenance.md) for shared
-changes and separate release checks. Linux remains a future target.
+changes and separate release checks. The experimental [Linux build](platforms.md#building-on-linux) uses the same boundaries.
 
 ## M2 delivery order
 

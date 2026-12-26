@@ -203,6 +203,13 @@ export async function crash(app) {
   await app.service.cleanupWdioSession(app.browser)
   app.browser = undefined
   app.result.crashFixtureCleanup ??= []
+  if (process.platform === 'linux') {
+    // A closed owner pipe wakes the supervisor. Let the runtime do the
+    // cleanup and check that all recorded provider PIDs really disappear.
+    app.result.crashFixtureCleanup.push({ mechanism: 'supervisor observed host loss', released: [] })
+    await app.gone()
+    return
+  }
   if (process.platform === 'win32') {
     // Each owned runtime is a Job Object that ends every member when the host's handle
     // closes, so a killed host leaves no job to release; `gone` below proves each recorded
@@ -695,7 +702,7 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
           await symlink(app.dataDir, second.dataDir, kind)
           if (kind) app.result.folderAlias = kind
         } else {
-          await mkdir(second.dataDir)
+          await mkdir(second.dataDir, { mode: 0o700 })
           await link(database(app), database(second))
         }
       }
@@ -705,8 +712,14 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
       await second
         .run(async (other) => {
           await other.browser.$('[data-slot="storage-error"]').waitForDisplayed()
-          assert.match(await other.browser.$('[data-slot="storage-error"]').getText(), /already open|cannot be locked/)
-          assert.ok((await other.browser.$('[data-slot="storage-error"]').getText()).includes('history.sqlite3'))
+          const error = await other.browser.$('[data-slot="storage-error"]').getText()
+          if (process.platform === 'linux' && alias === 'symlink') {
+            // Linux refuses a redirected data directory before opening SQLite.
+            assert.match(error, /private data directory/)
+          } else {
+            assert.match(error, /already open|cannot be locked/)
+            assert.ok(error.includes('history.sqlite3'))
+          }
           assert.equal(await other.browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
           assert.equal((await other.records()).length, 0)
           assert.deepEqual(await app.identity(), identity)

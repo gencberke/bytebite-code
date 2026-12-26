@@ -125,7 +125,25 @@ impl EditorLocations {
         })
     }
 
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(target_os = "linux")]
+    fn of_this_system(search_path: Option<OsString>) -> Result<Self, String> {
+        use gtk::gio::{AppInfo, DesktopAppInfo, prelude::Cast};
+        // Resolve the registered plain-text editor independently of the target file.
+        // Opening the target via its own MIME association could execute it.
+        let system_open = AppInfo::default_for_type("text/plain", false)
+            .and_then(|app| app.downcast::<DesktopAppInfo>().ok())
+            .and_then(|app| app.filename())
+            .filter(|path| path.is_absolute());
+        let (search_path, current_directory) = search_locations(search_path);
+        Ok(Self {
+            system_open,
+            applications: Vec::new(),
+            search_path,
+            current_directory,
+        })
+    }
+
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     fn of_this_system(search_path: Option<OsString>) -> Result<Self, String> {
         let _ = search_locations(search_path);
         Err("Opening file links in an editor is not available on this platform yet.".into())
@@ -178,16 +196,31 @@ impl EditorLocations {
                 );
             };
             if request.line.is_some() {
-                let platform = if cfg!(windows) { "Windows" } else { "macOS" };
+                let platform = if cfg!(windows) {
+                    "Windows"
+                } else if cfg!(target_os = "linux") {
+                    "Linux"
+                } else {
+                    "macOS"
+                };
                 result.notice = Some(format!(
                     "The system text editor was asked to open the file. {platform} cannot pass it a line or column from this link."
                 ));
             }
             return Ok(EditorLaunch {
+                #[cfg(target_os = "linux")]
+                executable: "/usr/bin/gio".into(),
+                #[cfg(target_os = "linux")]
+                args: vec![
+                    "launch".into(),
+                    system_open.clone().into_os_string(),
+                    path.into_os_string(),
+                ],
+                #[cfg(not(target_os = "linux"))]
                 executable: system_open.clone(),
                 #[cfg(windows)]
                 args: vec![path.into_os_string()],
-                #[cfg(not(windows))]
+                #[cfg(not(any(windows, target_os = "linux")))]
                 args: vec!["-t".into(), "--".into(), path.into_os_string()],
                 editor_name: "the system text editor",
                 result,
@@ -617,7 +650,7 @@ mod detached_start {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod tests {
     use super::*;
     use std::{
@@ -762,6 +795,42 @@ exit {status}
         assert!(!fixture.workspace.join("bin/argv").exists());
     }
 
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn system_sends_an_executable_to_the_text_handler_as_a_document() {
+        let mut fixture = Fixture::new();
+        let editor = fixture.launcher("system/editor", 0);
+        let desktop = fixture.root.join("system/Test Editor.desktop");
+        fs::write(
+            &desktop,
+            format!(
+                "[Desktop Entry]\nType=Application\nName=Test Editor\nExec=\"{}\" %f\n",
+                editor.display()
+            ),
+        )
+        .unwrap();
+        fixture.locations.system_open = Some(desktop);
+        let target = fixture.launcher("workspace/run 'this'.sh", 19);
+        let result = fixture
+            .prepare(EditorPreference::System, "run 'this'.sh", Some(3), None)
+            .unwrap()
+            .run()
+            .await
+            .unwrap();
+        assert!(!result.position_forwarded);
+        assert!(result.notice.unwrap().contains("Linux"));
+        let expected = format!("{}\0", target.display()).into_bytes();
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while fs::read(fixture.root.join("system/argv")).ok().as_ref() != Some(&expected) {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the editor did not receive the file");
+        assert!(!fixture.workspace.join("argv").exists());
+    }
+
+    #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn system_opens_a_script_as_text_and_unrepresentable_positions_are_explained() {
         let fixture = Fixture::new();

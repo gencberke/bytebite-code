@@ -1,0 +1,21 @@
+{
+  "mainBinaryName": "bytebite-code",
+  "bundle": {
+    "targets": ["deb"],
+    "publisher": "ByteBite Code",
+    "shortDescription": "Desktop workspace for coding agents",
+    "linux": {
+      "deb": {
+        "section": "devel",
+        "depends": [
+          "libwebkit2gtk-4.1-0",
+          "libgtk-3-0t64 | libgtk-3-0",
+          "libssl3t64 | libssl3",
+          "libglib2.0-bin",
+          "xdg-utils",
+          "git"
+        ]
+      }
+    }
+  }
+}

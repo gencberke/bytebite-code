@@ -17,7 +17,10 @@ use tokio::sync::broadcast::error::RecvError;
 
 #[cfg(windows)]
 mod frame;
-#[cfg(windows)]
+#[cfg(target_os = "linux")]
+#[path = "window_appearance/gtk_frame.rs"]
+mod frame;
+#[cfg(any(windows, target_os = "linux"))]
 pub use frame::{FrameStore, save_frame, show_restored};
 
 /// Minimizing the HWND alone leaves WebView2 drawing and reporting a

@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { setTimeout } from 'node:timers/promises'
 import { hostPid } from './app-quit.mjs'
+import { linuxWindow } from './linux-window.mjs'
 
 const run = promisify(execFile)
 const nativeWindow = fileURLToPath(new URL('./macos-window-visibility.swift', import.meta.url))
@@ -30,6 +31,7 @@ export const pageWindow = (browser) =>
  */
 export async function hostWindow(control, mode = 'state') {
   const pid = await hostPid(control)
+  if (process.platform === 'linux') return linuxWindow(pid, mode)
   if (process.platform === 'win32') {
     // A hidden HWND may keep drawing. Minimize the owned window and
     // let the caller verify WebView2 visibility independently.

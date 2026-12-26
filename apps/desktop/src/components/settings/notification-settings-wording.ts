@@ -1,4 +1,4 @@
-import { isWindowsPlatform } from '../../lib/desktop-platform.ts'
+import { isLinuxPlatform, isWindowsPlatform } from '../../lib/desktop-platform.ts'
 // The words of Settings → Notifications (notifications spec, GEN-41).
 
 export const notificationLabels = {
@@ -9,12 +9,20 @@ export const notificationLabels = {
   workCompletesDescription: 'A turn finishes or fails.',
   inputNeeded: 'Input is needed',
   inputNeededDescription: 'An agent asks for approval or an answer.',
-  asking: isWindowsPlatform ? 'Checking Windows notification settings…' : 'Asking macOS for permission…',
+  asking: isLinuxPlatform
+    ? 'Checking desktop notifications…'
+    : isWindowsPlatform
+      ? 'Checking Windows notification settings…'
+      : 'Asking macOS for permission…',
   // The settings path wraps as one piece, never leaving "›" or "Code." alone on a line.
-  denied: isWindowsPlatform
-    ? `Notifications are off for ByteBite Code in Windows. Allow them in ${unbroken('Settings › System › Notifications › ByteBite Code')}.`
-    : `Notifications are off for ByteBite Code in macOS. Allow them in ${unbroken('System Settings › Notifications › ByteBite Code')}.`,
-  unavailable: 'Unavailable in this build. The installed app shows notifications.'
+  denied: isLinuxPlatform
+    ? 'Allow notifications for ByteBite Code in your desktop notification settings.'
+    : isWindowsPlatform
+      ? `Notifications are off for ByteBite Code in Windows. Allow them in ${unbroken('Settings › System › Notifications › ByteBite Code')}.`
+      : `Notifications are off for ByteBite Code in macOS. Allow them in ${unbroken('System Settings › Notifications › ByteBite Code')}.`,
+  unavailable: isLinuxPlatform
+    ? 'The desktop notification service is unavailable.'
+    : 'Unavailable in this build. The installed app shows notifications.'
 }
 
 /** A notification preference the engine did not save; the saved preferences are still in use. */

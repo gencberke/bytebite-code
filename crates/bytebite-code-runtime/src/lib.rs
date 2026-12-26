@@ -1,5 +1,5 @@
-//! macOS runtime ownership: a private launchd job gives fork/exec descendants an
-//! inherited kernel coalition, independent of current parents and process groups.
+//! Provider lifetime and launch authorization across macOS launchd jobs,
+//! Linux subreapers and Windows Job Objects.
 pub const FRAME_LIMIT: usize = 8 * 1024 * 1024;
 pub mod communication;
 mod connection_owner;
@@ -14,7 +14,7 @@ mod provider_database;
 pub mod provider_installation;
 mod shell_path;
 mod sign_in;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod stderr_tail;
 #[cfg(windows)]
 mod windows;
@@ -133,8 +133,278 @@ pub struct VersionStatus {
     pub error: Option<String>,
 }
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::{Input, Job, Output, launcher};
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod unix {
+    use super::*;
+    /// Refuse environment values the launcher could not set as given, before
+    /// anything launches, and any value that would replace the provider
+    /// directory checked at launch.
+    pub(super) fn check_launch_values(
+        home_environment: Option<(&str, &Path)>,
+        values: &[(&str, &str)],
+    ) -> Result<(), String> {
+        for (key, value) in values {
+            if key.is_empty() || key.contains(['=', '\0']) {
+                return Err(format!(
+                    "Provider launch environment name {key:?} is not usable"
+                ));
+            }
+            if value.contains('\0') {
+                return Err(format!(
+                    "Provider launch environment value for {key} contains a NUL byte"
+                ));
+            }
+            if home_environment.is_some_and(|(home, _)| home == *key) {
+                return Err(format!(
+                    "Provider launch environment {key} would replace the provider directory"
+                ));
+            }
+        }
+        Ok(())
+    }
+    pub(super) enum JobMode {
+        Protocol,
+        Probe,
+        Request,
+        CapturedProbe,
+    }
+    impl Job {
+        pub async fn spawn(
+            executable: &Path,
+            workspace: &Path,
+            arguments: &[&str],
+            registry: Option<Arc<dyn RuntimeRegistry>>,
+            home_environment: Option<(&str, &Path)>,
+        ) -> Result<(Self, Input, Output), String> {
+            Self::spawn_mode(
+                executable,
+                workspace,
+                arguments,
+                registry,
+                home_environment,
+                &[],
+                JobMode::Protocol,
+                ProcessPolicy::default(),
+            )
+            .await
+        }
+        /// Like `spawn`, with a provider's own `policy` for the process.
+        pub async fn spawn_with_policy(
+            executable: &Path,
+            workspace: &Path,
+            arguments: &[&str],
+            registry: Option<Arc<dyn RuntimeRegistry>>,
+            home_environment: Option<(&str, &Path)>,
+            policy: ProcessPolicy,
+        ) -> Result<(Self, Input, Output), String> {
+            Self::spawn_mode(
+                executable,
+                workspace,
+                arguments,
+                registry,
+                home_environment,
+                &[],
+                JobMode::Protocol,
+                policy,
+            )
+            .await
+        }
+        /// Like `spawn`, and also set each of `values` in the child's environment,
+        /// after the inherited environment, so a value replaces an inherited one
+        /// of the same name. A value is a string, unlike `home_environment`'s
+        /// checked directory (GEN-302: `OPENCODE_CONFIG_CONTENT`), and may not
+        /// replace it. A name or value the launcher cannot set is refused
+        /// before launch.
+        pub async fn spawn_with_environment(
+            executable: &Path,
+            workspace: &Path,
+            arguments: &[&str],
+            registry: Option<Arc<dyn RuntimeRegistry>>,
+            home_environment: Option<(&str, &Path)>,
+            values: &[(&str, &str)],
+        ) -> Result<(Self, Input, Output), String> {
+            Self::spawn_mode(
+                executable,
+                workspace,
+                arguments,
+                registry,
+                home_environment,
+                values,
+                JobMode::Protocol,
+                ProcessPolicy::default(),
+            )
+            .await
+        }
+        /// Run a bounded, noninteractive probe and retain its exit status.
+        pub async fn spawn_probe(
+            executable: &Path,
+            workspace: &Path,
+            arguments: &[&str],
+            registry: Option<Arc<dyn RuntimeRegistry>>,
+            home_environment: Option<(&str, &Path)>,
+            policy: ProcessPolicy,
+        ) -> Result<(Self, Input, Output), String> {
+            Self::spawn_mode(
+                executable,
+                workspace,
+                arguments,
+                registry,
+                home_environment,
+                &[],
+                JobMode::Probe,
+                policy,
+            )
+            .await
+        }
+
+        /// Run a bounded request with prompt input and retain the child's exit status.
+        pub async fn spawn_request(
+            executable: &Path,
+            workspace: &Path,
+            arguments: &[&str],
+            registry: Arc<dyn RuntimeRegistry>,
+            home_environment: Option<(&str, &Path)>,
+            policy: ProcessPolicy,
+        ) -> Result<(Self, Input, Output), String> {
+            Self::spawn_mode(
+                executable,
+                workspace,
+                arguments,
+                Some(registry),
+                home_environment,
+                &[],
+                JobMode::Request,
+                policy,
+            )
+            .await
+        }
+
+        pub(super) async fn spawn_captured_probe(
+            executable: &Path,
+            directory: &Path,
+            arguments: &[&str],
+            registry: Option<Arc<dyn RuntimeRegistry>>,
+            home_environment: Option<(&str, &Path)>,
+            values: &[(&str, &str)],
+        ) -> Result<(Self, Input, Output), String> {
+            Self::spawn_mode(
+                executable,
+                directory,
+                arguments,
+                registry,
+                home_environment,
+                values,
+                JobMode::CapturedProbe,
+                ProcessPolicy::default(),
+            )
+            .await
+        }
+
+        /// `cleanup` on a blocking thread, so its waits and system calls do
+        /// not hold an async worker. The job is moved there and back. A job
+        /// with an exit grace first gets that long to end by itself; Drop,
+        /// which follows a cancellation, asks it to end at once (`terminate`)
+        /// before the kill sweep.
+        ///
+        /// Dropped before the cleanup finishes, as when Quit aborts the task
+        /// awaiting it, this still waits for it, so whoever awaited that task
+        /// waits for the process to end rather than leaving it to a thread
+        /// the app's exit cuts off (GEN-298, sixth outside review).
+        pub async fn cleanup_async(&mut self) -> Result<(), String> {
+            if self.cleaned {
+                return Ok(());
+            }
+            let mut job = std::mem::replace(self, Self::released());
+            let mut cleaning = Cleaning(Some(tokio::task::spawn_blocking(move || {
+                if let Some(grace) = job.exit_grace {
+                    job.let_exit(grace);
+                }
+                let result = job.cleanup();
+                // The caller can be canceled after this task completes, before taking the Job.
+                job.retry_off_worker = result.is_err();
+                (job, result)
+            })));
+            let handle = cleaning.0.as_mut().expect("the cleanup just started");
+            let finished = handle.await;
+            cleaning.0 = None;
+            let (job, result) =
+                finished.unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()));
+            *self = job;
+            result
+        }
+    }
+    impl Drop for Job {
+        fn drop(&mut self) {
+            if self.cleaned {
+                return;
+            }
+            // A job is dropped uncleaned when the work that owned it was
+            // cancelled, such as a probe Stop or Quit cut short (GEN-302), or
+            // after a failed `cleanup_async`. Its waits, system calls and
+            // registry write (the engine lock) never hold an async worker. On
+            // the multi-threaded runtime the worker hands its other tasks on
+            // while this one cleans up, so whoever awaited the dropping task,
+            // Quit included, still waits for the cleanup.
+            match tokio::runtime::Handle::try_current() {
+                Ok(runtime)
+                    if matches!(
+                        runtime.runtime_flavor(),
+                        tokio::runtime::RuntimeFlavor::MultiThread
+                    ) =>
+                {
+                    let _ = tokio::task::block_in_place(|| self.end_cancelled());
+                }
+                // A single-threaded runtime cannot hand its tasks on; a failed
+                // cleanup's retry then runs on a blocking thread. Its runtime
+                // record stays until a cleanup succeeds, so startup recovery
+                // still reaps it.
+                Ok(runtime) if self.retry_off_worker => {
+                    let mut job = std::mem::replace(self, Self::released());
+                    job.retry_off_worker = false;
+                    runtime.spawn_blocking(move || drop(job));
+                }
+                _ => {
+                    let _ = self.end_cancelled();
+                }
+            }
+        }
+    }
+    /// A job's cleanup moved to a blocking thread, which a dropped
+    /// `cleanup_async` waits for.
+    struct Cleaning(Option<tokio::task::JoinHandle<(Job, Result<(), String>)>>);
+    impl Drop for Cleaning {
+        fn drop(&mut self) {
+            let Some(handle) = self.0.take() else { return };
+            // Finished, its job is dropped with the handle, as before.
+            if handle.is_finished() {
+                return;
+            }
+            match tokio::runtime::Handle::try_current() {
+                Ok(runtime)
+                    if matches!(
+                        runtime.runtime_flavor(),
+                        tokio::runtime::RuntimeFlavor::MultiThread
+                    ) =>
+                {
+                    let _ = tokio::task::block_in_place(|| runtime.block_on(handle));
+                }
+                // A single-threaded runtime cannot wait here without stopping
+                // the tasks the cleanup may need, such as the registry's; the
+                // cleanup finishes on its own thread.
+                _ => {}
+            }
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod mac {
+    use super::unix::{JobMode, check_launch_values};
     use super::*;
     use crate::stderr_tail::StderrCapture;
     use std::{
@@ -284,32 +554,6 @@ mod mac {
             .replace('"', "&quot;")
             .replace('\'', "&apos;")
     }
-    /// Refuse environment values the launcher could not set as given, before
-    /// anything launches, and any value that would replace the provider
-    /// directory checked at launch.
-    fn check_launch_values(
-        home_environment: Option<(&str, &Path)>,
-        values: &[(&str, &str)],
-    ) -> Result<(), String> {
-        for (key, value) in values {
-            if key.is_empty() || key.contains(['=', '\0']) {
-                return Err(format!(
-                    "Provider launch environment name {key:?} is not usable"
-                ));
-            }
-            if value.contains('\0') {
-                return Err(format!(
-                    "Provider launch environment value for {key} contains a NUL byte"
-                ));
-            }
-            if home_environment.is_some_and(|(home, _)| home == *key) {
-                return Err(format!(
-                    "Provider launch environment {key} would replace the provider directory"
-                ));
-            }
-        }
-        Ok(())
-    }
     fn launchctl(arguments: &[&str]) -> Result<(), String> {
         let mut child = Command::new("/bin/launchctl")
             .args(arguments)
@@ -403,26 +647,20 @@ mod mac {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
-    enum JobMode {
-        Protocol,
-        Probe,
-        Request,
-        CapturedProbe,
-    }
     pub struct Job {
         pub root: Identity,
         directory: PathBuf,
         target: String,
         started: bool,
-        cleaned: bool,
+        pub(super) cleaned: bool,
         boot: String,
         registry: Option<Arc<dyn RuntimeRegistry>>,
         stderr: Option<StderrCapture>,
         /// `cleanup_async` failed, so Drop on a single-threaded runtime
         /// retries on a blocking thread.
-        retry_off_worker: bool,
+        pub(super) retry_off_worker: bool,
         /// How long `cleanup_async` lets the process end by itself (GEN-298).
-        exit_grace: Option<ExitGrace>,
+        pub(super) exit_grace: Option<ExitGrace>,
     }
     impl Job {
         fn record(&self) -> Result<(), String> {
@@ -486,139 +724,8 @@ mod mac {
             };
             job.cleanup_with_observer(observer)
         }
-        pub async fn spawn(
-            executable: &Path,
-            workspace: &Path,
-            arguments: &[&str],
-            registry: Option<Arc<dyn RuntimeRegistry>>,
-            home_environment: Option<(&str, &Path)>,
-        ) -> Result<(Self, Input, Output), String> {
-            Self::spawn_mode(
-                executable,
-                workspace,
-                arguments,
-                registry,
-                home_environment,
-                &[],
-                JobMode::Protocol,
-                ProcessPolicy::default(),
-            )
-            .await
-        }
-        /// Like `spawn`, with a provider's own `policy` for the process.
-        pub async fn spawn_with_policy(
-            executable: &Path,
-            workspace: &Path,
-            arguments: &[&str],
-            registry: Option<Arc<dyn RuntimeRegistry>>,
-            home_environment: Option<(&str, &Path)>,
-            policy: ProcessPolicy,
-        ) -> Result<(Self, Input, Output), String> {
-            Self::spawn_mode(
-                executable,
-                workspace,
-                arguments,
-                registry,
-                home_environment,
-                &[],
-                JobMode::Protocol,
-                policy,
-            )
-            .await
-        }
-        /// Like `spawn`, and also set each of `values` in the child's environment,
-        /// after the inherited environment, so a value replaces an inherited one
-        /// of the same name. A value is a string, unlike `home_environment`'s
-        /// checked directory (GEN-302: `OPENCODE_CONFIG_CONTENT`), and may not
-        /// replace it. A name or value the launcher cannot set is refused
-        /// before launch.
-        pub async fn spawn_with_environment(
-            executable: &Path,
-            workspace: &Path,
-            arguments: &[&str],
-            registry: Option<Arc<dyn RuntimeRegistry>>,
-            home_environment: Option<(&str, &Path)>,
-            values: &[(&str, &str)],
-        ) -> Result<(Self, Input, Output), String> {
-            Self::spawn_mode(
-                executable,
-                workspace,
-                arguments,
-                registry,
-                home_environment,
-                values,
-                JobMode::Protocol,
-                ProcessPolicy::default(),
-            )
-            .await
-        }
-        /// Run a bounded, noninteractive probe and retain its exit status.
-        pub async fn spawn_probe(
-            executable: &Path,
-            workspace: &Path,
-            arguments: &[&str],
-            registry: Option<Arc<dyn RuntimeRegistry>>,
-            home_environment: Option<(&str, &Path)>,
-            policy: ProcessPolicy,
-        ) -> Result<(Self, Input, Output), String> {
-            Self::spawn_mode(
-                executable,
-                workspace,
-                arguments,
-                registry,
-                home_environment,
-                &[],
-                JobMode::Probe,
-                policy,
-            )
-            .await
-        }
-
-        /// Run a bounded request with prompt input and retain the child's exit status.
-        pub async fn spawn_request(
-            executable: &Path,
-            workspace: &Path,
-            arguments: &[&str],
-            registry: Arc<dyn RuntimeRegistry>,
-            home_environment: Option<(&str, &Path)>,
-            policy: ProcessPolicy,
-        ) -> Result<(Self, Input, Output), String> {
-            Self::spawn_mode(
-                executable,
-                workspace,
-                arguments,
-                Some(registry),
-                home_environment,
-                &[],
-                JobMode::Request,
-                policy,
-            )
-            .await
-        }
-
-        pub(super) async fn spawn_captured_probe(
-            executable: &Path,
-            directory: &Path,
-            arguments: &[&str],
-            registry: Option<Arc<dyn RuntimeRegistry>>,
-            home_environment: Option<(&str, &Path)>,
-            values: &[(&str, &str)],
-        ) -> Result<(Self, Input, Output), String> {
-            Self::spawn_mode(
-                executable,
-                directory,
-                arguments,
-                registry,
-                home_environment,
-                values,
-                JobMode::CapturedProbe,
-                ProcessPolicy::default(),
-            )
-            .await
-        }
-
         #[allow(clippy::too_many_arguments)]
-        async fn spawn_mode(
+        pub(super) async fn spawn_mode(
             executable: &Path,
             workspace: &Path,
             arguments: &[&str],
@@ -869,41 +976,9 @@ mod mac {
         pub fn cleanup(&mut self) -> Result<(), String> {
             self.cleanup_with_observer(&mut |_, _, _| {})
         }
-        /// `cleanup` on a blocking thread, so its waits and launchctl calls do
-        /// not hold an async worker. The job is moved there and back. A job
-        /// with an exit grace first gets that long to end by itself; Drop,
-        /// which follows a cancellation, asks it to end at once (`terminate`)
-        /// before the kill sweep.
-        ///
-        /// Dropped before the cleanup finishes, as when Quit aborts the task
-        /// awaiting it, this still waits for it, so whoever awaited that task
-        /// waits for the process to end rather than leaving it to a thread
-        /// the app's exit cuts off (GEN-298, sixth outside review).
-        pub async fn cleanup_async(&mut self) -> Result<(), String> {
-            if self.cleaned {
-                return Ok(());
-            }
-            let mut job = std::mem::replace(self, Self::released());
-            let mut cleaning = Cleaning(Some(tokio::task::spawn_blocking(move || {
-                if let Some(grace) = job.exit_grace {
-                    job.let_exit(grace);
-                }
-                let result = job.cleanup();
-                // The caller can be canceled after this task completes, before taking the Job.
-                job.retry_off_worker = result.is_err();
-                (job, result)
-            })));
-            let handle = cleaning.0.as_mut().expect("the cleanup just started");
-            let finished = handle.await;
-            cleaning.0 = None;
-            let (job, result) =
-                finished.unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()));
-            *self = job;
-            result
-        }
         /// An already cleaned job that owns nothing; it stands in while the
         /// real job is cleaned on a blocking thread.
-        fn released() -> Self {
+        pub(super) fn released() -> Self {
             Self {
                 root: Identity {
                     pid: 0,
@@ -925,7 +1000,7 @@ mod mac {
         /// Let the job end by itself within its exit grace: wait for the root
         /// to exit, its input already closed by the caller, then `terminate`.
         /// The kill sweep that follows ends whatever is left (GEN-298).
-        fn let_exit(&self, grace: ExitGrace) {
+        pub(super) fn let_exit(&self, grace: ExitGrace) {
             if self.root.coalition == 0 {
                 return;
             }
@@ -1052,48 +1127,12 @@ mod mac {
             Ok(())
         }
     }
-    impl Drop for Job {
-        fn drop(&mut self) {
-            if self.cleaned {
-                return;
-            }
-            // A job is dropped uncleaned when the work that owned it was
-            // cancelled, such as a probe Stop or Quit cut short (GEN-302), or
-            // after a failed `cleanup_async`. Its waits, launchctl calls and
-            // registry write (the engine lock) never hold an async worker. On
-            // the multi-threaded runtime the worker hands its other tasks on
-            // while this one cleans up, so whoever awaited the dropping task,
-            // Quit included, still waits for the cleanup.
-            match tokio::runtime::Handle::try_current() {
-                Ok(runtime)
-                    if matches!(
-                        runtime.runtime_flavor(),
-                        tokio::runtime::RuntimeFlavor::MultiThread
-                    ) =>
-                {
-                    let _ = tokio::task::block_in_place(|| self.end_cancelled());
-                }
-                // A single-threaded runtime cannot hand its tasks on; a failed
-                // cleanup's retry then runs on a blocking thread. Its runtime
-                // record stays until a cleanup succeeds, so startup recovery
-                // still reaps it.
-                Ok(runtime) if self.retry_off_worker => {
-                    let mut job = std::mem::replace(self, Self::released());
-                    job.retry_off_worker = false;
-                    runtime.spawn_blocking(move || drop(job));
-                }
-                _ => {
-                    let _ = self.end_cancelled();
-                }
-            }
-        }
-    }
     impl Job {
         /// End a job whose work was cancelled. One with an exit grace, a
         /// Claude process's, is asked to end first, as a busy one is, since
         /// closing its input would not end it: the kill sweep at once could
         /// cut a login renewal short (GEN-298, sixth outside review).
-        fn end_cancelled(&mut self) -> Result<(), String> {
+        pub(super) fn end_cancelled(&mut self) -> Result<(), String> {
             if let Some(grace) = self.exit_grace {
                 self.terminate(grace.after_terminate);
             }
@@ -1102,32 +1141,6 @@ mod mac {
     }
     /// How often a job's processes are checked while it ends by itself.
     const EXIT_POLL: Duration = Duration::from_millis(10);
-    /// A job's cleanup moved to a blocking thread, which a dropped
-    /// `cleanup_async` waits for.
-    struct Cleaning(Option<tokio::task::JoinHandle<(Job, Result<(), String>)>>);
-    impl Drop for Cleaning {
-        fn drop(&mut self) {
-            let Some(handle) = self.0.take() else { return };
-            // Finished, its job is dropped with the handle, as before.
-            if handle.is_finished() {
-                return;
-            }
-            match tokio::runtime::Handle::try_current() {
-                Ok(runtime)
-                    if matches!(
-                        runtime.runtime_flavor(),
-                        tokio::runtime::RuntimeFlavor::MultiThread
-                    ) =>
-                {
-                    let _ = tokio::task::block_in_place(|| runtime.block_on(handle));
-                }
-                // A single-threaded runtime cannot wait here without stopping
-                // the tasks the cleanup may need, such as the registry's; the
-                // cleanup finishes on its own thread.
-                _ => {}
-            }
-        }
-    }
     pub fn launcher() -> Result<(), String> {
         let mut arguments = std::env::args_os().skip(1);
         let directory = PathBuf::from(
@@ -1826,7 +1839,7 @@ pub use mac::{Input, Job, Output};
 #[cfg(windows)]
 pub use windows::{Input, Job, Output, launcher};
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 mod unsupported {
     use super::*;
     // Never constructed. Callers close a runtime's input by dropping it, so the
@@ -1932,9 +1945,9 @@ mod unsupported {
         Err("Provider runtime ownership is currently supported only on macOS".into())
     }
 }
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub use unsupported::launcher;
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub use unsupported::{Input, Job, Output};
 
 /// Pass private input on stdin and collect bounded stdout after an owned

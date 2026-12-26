@@ -50,6 +50,9 @@ mod attachment_commands;
 mod background_worker;
 #[cfg(windows)]
 mod clipboard;
+#[cfg(target_os = "linux")]
+#[path = "clipboard_gtk.rs"]
+mod clipboard;
 mod custom_scenes;
 mod editor;
 mod external_link;
@@ -60,6 +63,8 @@ mod measurement;
 mod named_provider;
 mod notifications;
 mod page_preview;
+#[cfg(target_os = "linux")]
+mod private_data;
 mod provider_logs;
 mod renderer_events;
 mod window_appearance;
@@ -611,6 +616,7 @@ fn application_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<t
 fn main() {
     #[cfg(feature = "measure")]
     measurement::host_started();
+    #[cfg(not(target_os = "linux"))]
     if !acceptance::ENABLED {
         bytebite_code_runtime::prepare_provider_path();
     }
@@ -655,7 +661,7 @@ fn main() {
     let context = acceptance::configure_context(tauri::generate_context!());
     // Restore the native frame before showing the main window.
     // A deliberately hidden acceptance window stays hidden.
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
     let (context, show_main) = {
         let mut context = context;
         let show = context
@@ -670,7 +676,7 @@ fn main() {
     // Test scenario selection and gates are deliberately unavailable to ordinary builds.
     let builder = tauri::Builder::default();
     // Registered before every other plugin, so a second launch ends before it opens anything.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     let builder = window_close::hand_second_launch_to_first(builder);
     let builder = if context.config().plugins.0.contains_key("updater") {
         builder.plugin(tauri_plugin_updater::Builder::new().build())
@@ -685,7 +691,7 @@ fn main() {
         .manage(window_close::Lifetime::default())
         .on_window_event(|window, event| {
             attachment_commands::on_window_event(window, event);
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             if window.label() == "main"
                 && matches!(event, tauri::WindowEvent::CloseRequested { .. })
             {
@@ -703,6 +709,18 @@ fn main() {
             }
         })
         .setup(move |app| {
+            // Linux's login shell belongs only to the instance that won the
+            // D-Bus name. Provider discovery starts after this setup step.
+            #[cfg(target_os = "linux")]
+            if !acceptance::ENABLED {
+                bytebite_code_runtime::prepare_provider_path();
+            }
+            #[cfg(target_os = "linux")]
+            let directory = match acceptance::data_directory() {
+                Some(store) => store.and_then(private_data::acceptance),
+                None => private_data::application(app.handle()),
+            };
+            #[cfg(not(target_os = "linux"))]
             let directory = acceptance::data_directory()
                 .unwrap_or_else(|| app.path().app_local_data_dir().map_err(|e| e.to_string()));
             let errors = directory
@@ -712,7 +730,7 @@ fn main() {
             if let Some(log) = &errors {
                 let _ = setup_errors.set(log.clone());
             }
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             if let Ok(folder) = &directory {
                 app.manage(window_appearance::FrameStore::new(folder));
             }
@@ -744,7 +762,7 @@ fn main() {
                 app.handle().clone(),
             ));
             if let Some(window) = app.get_webview_window("main") {
-                #[cfg(any(target_os = "macos", windows))]
+                #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
                 if show_main {
                     window_appearance::show_restored(&window)?;
                 }
@@ -764,7 +782,7 @@ fn main() {
             // macOS's center gets its click delegate while the app finishes launching; clicks
             // need the app handle before the delegate exists.
             notifications::report_clicks_to(app.handle());
-            app.manage(notifications::Notifications::for_this_build());
+            app.manage(notifications::Notifications::for_this_build(app.handle()));
             acceptance::record_host_started();
             Ok(())
         })
@@ -819,7 +837,7 @@ fn main() {
             cancel_dashboard_request,
             read_usage_history,
             open_editor,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             clipboard::copy_text,
             #[cfg(windows)]
             window_snap::set_maximize_target,
@@ -857,6 +875,13 @@ fn main() {
             }
         })
         .expect("build ByteBite Code");
+    // On Linux Tauri creates WebKit's app-local data directory before
+    // calling setup. Secure it before the first webview can write there.
+    #[cfg(target_os = "linux")]
+    if let Err(error) = private_data::application(app.handle()) {
+        eprintln!("Cannot start ByteBite Code. {error}");
+        std::process::exit(1);
+    }
     app.run(move |app, event| match event {
         tauri::RunEvent::ExitRequested { api, .. } => {
             let step = app_updates::exit_transition(app, window_close::Lifetime::exit_requested);
@@ -865,7 +890,7 @@ fn main() {
             }
             api.prevent_exit();
             if step == window_close::ExitStep::Start {
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "linux"))]
                 window_appearance::save_frame(app);
                 let app = app.clone();
                 // No sleep assertion outlives the app (Keep awake, GEN-44).
@@ -884,8 +909,8 @@ fn main() {
                     if !clean && let Some(log) = &errors {
                         log.record(LocalError::HostOperation);
                     }
-                    // Windows click routing belongs to this process. Retire its toasts on Quit.
-                    #[cfg(windows)]
+                    // Retire notifications whose click routing belongs to this process.
+                    #[cfg(any(windows, target_os = "linux"))]
                     {
                         let host = app.clone();
                         let _ = tauri::async_runtime::spawn_blocking(move || {

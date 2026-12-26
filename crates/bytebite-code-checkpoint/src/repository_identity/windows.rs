@@ -134,10 +134,7 @@ fn locate(workspace: &File) -> Result<Option<(PathBuf, PathBuf, PathBuf, String)
         "--show-ref-format",
     ];
     let output = git_process::discovery_output(workspace, &args)?;
-    if !output.status.success()
-        && String::from_utf8_lossy(&output.stderr)
-            .contains("not a git repository (or any of the parent directories): .git")
-    {
+    if git_process::outside_repository(&output) {
         return Ok(None);
     }
     let output = git_process::check(args.join(" "), output)?;
