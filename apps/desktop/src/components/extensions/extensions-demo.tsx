@@ -10,13 +10,13 @@ import { SidebarViewToggle, type SidebarView } from '@/components/app-shell/side
 import { ActivityByAttentionSample, ProjectViewSample } from '@/components/session-list/sidebar-samples'
 import { StatusBarDemo } from '@/components/status-bar/status-bar-demo'
 import { Button } from '@/components/ui/button'
-import { ArrowLeftIcon, ComposeEditSquareIcon, GridIcon, PluginIcon, SearchIcon } from '@/components/ui/icons'
-import { Input } from '@/components/ui/input'
+import { ArrowLeftIcon, ComposeEditSquareIcon, GridIcon, PluginIcon } from '@/components/ui/icons'
+import { allExtensions, LibraryHeader, KindChoice } from './extension-library'
 import { cn } from '@/lib/class-names'
 import { useAccessDemo } from './extension-access-demo'
 import { Configuration } from './extension-configuration-demo'
 import { AddMenu, InstallDemo, type InstallTarget } from './extension-install-demo'
-import { Discover, Installed, KindChoice } from './extension-library-demo'
+import { Discover, Installed } from './extension-library-demo'
 import {
   inventory,
   profiles,
@@ -29,7 +29,7 @@ import { ExtensionSlashDemo } from './extension-slash-demo'
 import { available, ReviewUpdateDemo, UpdatesDemo } from './extension-updates-demo'
 
 type Section = 'Discover' | 'Installed' | 'Updates'
-type Sample = 'discover' | 'installed' | 'updates' | 'configuration' | 'review' | 'install' | 'slash'
+type Sample = 'discover' | 'installed' | 'updates' | 'configuration' | 'review' | 'install' | 'slash' | 'filtered'
 export function ExtensionsDemo({ start = 'discover', narrow = false }: { start?: Sample; narrow?: boolean }) {
   const [collapsed, collapse] = useState(narrow)
   const [view, setView] = useState<SidebarView>('projects')
@@ -44,7 +44,7 @@ export function ExtensionsDemo({ start = 'discover', narrow = false }: { start?:
   const [section, go] = useState<Section>(
     start === 'updates' || start === 'review'
       ? 'Updates'
-      : start === 'installed' || start === 'configuration'
+      : start === 'installed' || start === 'configuration' || start === 'filtered'
         ? 'Installed'
         : 'Discover'
   )
@@ -59,11 +59,17 @@ export function ExtensionsDemo({ start = 'discover', narrow = false }: { start?:
   const [checked, check] = useState(false)
   const [values, save] = useState<Record<string, string | boolean>>({})
   const access = useAccessDemo()
-  const installed = items.filter((item) => !item.projectOnly || access.project === 'ledger-api')
-  const [filters, filter] = useState({ Discover: { query: '', kind: '' }, Installed: { query: '', kind: '' } })
+  const [filters, filter] = useState({
+    Discover: allExtensions,
+    Installed:
+      start === 'filtered' || start === 'configuration'
+        ? { ...allExtensions, project: 'ledger-api', harness: 'codex' }
+        : allExtensions
+  })
   const searchArea = section === 'Installed' ? 'Installed' : 'Discover'
   const { query, kind } = filters[searchArea]
-  const changeFilters = (query: string, kind: string) => filter({ ...filters, [searchArea]: { query, kind } })
+  const changeFilters = (query: string, kind: string) =>
+    filter({ ...filters, [searchArea]: { ...filters[searchArea], query, kind } })
   const scroll = useRef<HTMLDivElement>(null)
   const previous = useRef<{ element: HTMLElement | null; offset: number }>({ element: null, offset: 0 })
   const backButton = useRef<HTMLButtonElement>(null)
@@ -154,23 +160,13 @@ export function ExtensionsDemo({ start = 'discover', narrow = false }: { start?:
     >
       <div ref={scroll} className={cn('min-h-0 flex-1 overflow-y-auto', selected && 'hidden')}>
         <div className="mx-auto flex max-w-248 flex-col gap-6 px-16 pt-12 pb-16 @max-4xl/panel:px-8 @max-xl/panel:px-4 @max-xl/panel:pt-6">
-          <header data-tauri-drag-region className="flex flex-wrap items-center gap-3">
-            <h1 className="mr-auto text-title">Extensions</h1>
-            {section !== 'Updates' && (
-              <div className="relative w-60 max-w-full @max-xl/panel:order-last @max-xl/panel:w-full">
-                <SearchIcon className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  className="rounded-full pl-8"
-                  aria-label="Search extensions"
-                  type="search"
-                  placeholder={section === 'Installed' ? 'Search installed' : 'Search extensions'}
-                  value={query}
-                  onChange={(e) => changeFilters(e.currentTarget.value, kind)}
-                />
-              </div>
-            )}
+          <LibraryHeader
+            installed={section === 'Installed'}
+            query={query}
+            search={section === 'Updates' ? undefined : (value) => changeFilters(value, kind)}
+          >
             <AddMenu start={install} />
-          </header>
+          </LibraryHeader>
           <nav aria-label="Extensions" className="-mx-1 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1">
               {(['Discover', 'Installed', 'Updates'] as const).map((name) => (
@@ -184,13 +180,13 @@ export function ExtensionsDemo({ start = 'discover', narrow = false }: { start?:
                   {name}
                   {name !== 'Discover' && (
                     <span className="font-normal tabular-nums text-muted-foreground">
-                      {name === 'Updates' ? available.length - updated.size : installed.length}
+                      {name === 'Updates' ? available.length - updated.size : items.length}
                     </span>
                   )}
                 </Button>
               ))}
             </div>
-            {section !== 'Updates' && <KindChoice kind={kind} setKind={(value) => changeFilters(query, value)} />}
+            {section === 'Discover' && <KindChoice kind={kind} setKind={(value) => changeFilters(query, value)} />}
           </nav>
           {section === 'Discover' ? (
             <>
@@ -203,7 +199,18 @@ export function ExtensionsDemo({ start = 'discover', narrow = false }: { start?:
               <Discover {...shared} install={install} collection={collection} selectCollection={selectCollection} />
             </>
           ) : section === 'Installed' ? (
-            <Installed {...shared} items={installed} updated={updated} access={access} review={review} />
+            <Installed
+              items={items}
+              open={open}
+              updated={updated}
+              access={access}
+              review={review}
+              filter={filters.Installed}
+              change={(next) => {
+                access.clearNotice()
+                filter({ ...filters, Installed: next })
+              }}
+            />
           ) : (
             <UpdatesDemo review={review} updated={updated} checked={checked} check={() => check(true)} />
           )}
@@ -218,6 +225,7 @@ export function ExtensionsDemo({ start = 'discover', narrow = false }: { start?:
             </Button>
             <Configuration
               item={selected}
+              scope={filters.Installed}
               access={access}
               installed={items.includes(selected)}
               updated={updated.has(selected.name)}
@@ -232,15 +240,16 @@ export function ExtensionsDemo({ start = 'discover', narrow = false }: { start?:
       {installing && (
         <InstallDemo
           target={installing}
+          scope={filters.Installed}
           access={access}
           items={items}
           cancel={() => install(undefined)}
-          finish={(item) => {
+          finish={(item, project, harness) => {
             list([item, ...items])
             install(undefined)
             select(undefined)
             previous.current.element = null
-            filter({ ...filters, Installed: { query: '', kind: '' } })
+            filter({ ...filters, Installed: { ...allExtensions, project, harness } })
             switchSection('Installed')
           }}
         />
@@ -274,7 +283,10 @@ export function ExtensionsDemo({ start = 'discover', narrow = false }: { start?:
           <ExtensionSlashDemo
             active={route === 'chat'}
             manage={(text) => {
-              filter({ ...filters, Installed: { query: text, kind: '' } })
+              filter({
+                ...filters,
+                Installed: { ...allExtensions, query: text, project: 'ledger-api', harness: 'codex' }
+              })
               access.choose('ledger-api')
               access.chooseProfile(profiles[0]!)
               select(undefined)

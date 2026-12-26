@@ -111,7 +111,8 @@ export function useAccessDemo() {
   const [change, setChange] = useState<Assignment & { next: Rule }>()
   const [notice, setNotice] = useState('')
   const global = project === all
-  function read(target: Assignment) {
+  function read(target: Assignment, folder = project) {
+    const global = folder === all
     const {
       item,
       profile: { mark }
@@ -119,18 +120,19 @@ export function useAccessDemo() {
     const base = item.projectOnly ? item.defaults[mark] : (rules[key(target, all)] ?? item.defaults[mark])
     const rule = global
       ? base
-      : (rules[key(target, project)] ??
-        (project === 'ledger-api' ? item.ledger?.[mark] : undefined) ??
+      : (rules[key(target, folder)] ??
+        (folder === 'ledger-api' ? item.ledger?.[mark] : undefined) ??
         (item.projectOnly ? base : 'Default'))
     const enabled = (rule === 'Default' ? base : rule) === 'On'
     const original =
-      !global && project === 'ledger-api' ? (item.ledger?.[mark] ?? item.defaults[mark]) : item.defaults[mark]
+      !global && folder === 'ledger-api' ? (item.ledger?.[mark] ?? item.defaults[mark]) : item.defaults[mark]
     return { base, rule, enabled, pendingReload: !global && enabled !== (original === 'On') }
   }
-  function otherCopy(target: Assignment) {
-    if (project !== 'ledger-api' || target.profile.mark !== 'codex') return
+  function otherCopy(target: Assignment, folder = project) {
+    if (folder !== 'ledger-api' || target.profile.mark !== 'codex') return
     const item = target.item === reviewSkill ? projectReview : target.item === projectReview ? reviewSkill : undefined
-    if (item && read({ ...target, item }).enabled) return item === reviewSkill ? 'User copy on' : 'Project copy on'
+    if (item && read({ ...target, item }, folder).enabled)
+      return item === reviewSkill ? 'User copy on' : 'Project copy on'
   }
   const apply = () => {
     if (!change) return
@@ -170,6 +172,7 @@ export function useAccessDemo() {
     otherCopy,
     setChange,
     notice,
+    clearNotice: () => setNotice(''),
     global,
     confirmation: change && (
       <Dialog

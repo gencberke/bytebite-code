@@ -12,9 +12,18 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
-import { all, AccessChoice, ProfileChoice, ProjectChoice, providerName, type AccessDemo } from './extension-access-demo'
+import {
+  all,
+  ProfileLabel,
+  AccessChoice,
+  ProfileChoice,
+  ProjectChoice,
+  providerName,
+  type AccessDemo
+} from './extension-access-demo'
+import type { LibraryFilter } from './extension-library'
 import { ResourceIcon } from './extension-artwork'
-import { projectReview, reviewSkill, type ExtensionSample } from './extension-samples'
+import { folders, profiles, projectReview, reviewSkill, type ExtensionSample } from './extension-samples'
 
 export function publicSource(value: string) {
   try {
@@ -58,6 +67,7 @@ type SettingChange = { key: string; name: string; value: string | boolean }
 export function Configuration({
   item,
   access,
+  scope: filter,
   installed,
   install,
   updated,
@@ -66,6 +76,7 @@ export function Configuration({
   save
 }: {
   item: ExtensionSample
+  scope: LibraryFilter
   access: AccessDemo
   installed: boolean
   install: () => void
@@ -74,6 +85,7 @@ export function Configuration({
   values: Record<string, string | boolean>
   save: (setting: SettingChange) => void
 }) {
+  const [chooseTarget, showTargets] = useState(installed && (!filter.harness || !filter.project))
   const { project, profile } = access
   const target = { item, profile }
   const { base, pendingReload } = access.read(target)
@@ -82,10 +94,10 @@ export function Configuration({
   const applied = Object.keys(values).some((key) => key.startsWith(scope + '/'))
   const defaults = [item.name, profile.mark, all].join('/')
   const key = scope + '/endpoint'
-  const override = values[key] ?? values[defaults + '/endpoint']
+  const override = chooseTarget ? undefined : (values[key] ?? values[defaults + '/endpoint'])
   const needsSignIn = item.kind === 'MCP server' && typeof override === 'string'
   const endpoint = needsSignIn ? override : item.name === 'Linear' ? 'https://mcp.linear.app/mcp' : item.source
-  const version = updated && item.update?.profile === profile.mark ? item.update.next : item.version
+  const version = !chooseTarget && updated && item.update?.profile === profile.mark ? item.update.next : item.version
   const kind = item.kind
   const local = item === reviewSkill || item === projectReview
   const source = local
@@ -94,7 +106,7 @@ export function Configuration({
       : '~/.agents/skills/code-review'
     : item.source
   const other = access.otherCopy(target)
-  const canEdit = installed && base && (!item.projectOnly || project === 'ledger-api')
+  const canEdit = installed && !chooseTarget && base && (!item.projectOnly || project === 'ledger-api')
   return (
     <div className="space-y-8">
       <div className="space-y-4">
@@ -109,7 +121,7 @@ export function Configuration({
           </div>
           {!installed ? (
             <Button onClick={install}>Install</Button>
-          ) : item.update?.profile === profile.mark && !updated ? (
+          ) : !chooseTarget && item.update?.profile === profile.mark && !updated ? (
             <Button variant="outline" onClick={review}>
               Review update · {providerName(item.update.profile)}
             </Button>
@@ -117,7 +129,42 @@ export function Configuration({
         </div>
         <p className="text-reading text-secondary-foreground">{item.description}</p>
       </div>
-      {installed ? (
+      {chooseTarget ? (
+        <section className="space-y-3">
+          <h2 className="font-medium text-reading">Configure access</h2>
+          {profiles
+            .filter((p) => (!filter.harness || p.mark === filter.harness) && item.defaults[p.mark])
+            .map((p) => (
+              <div key={p.mark} className="space-y-3 border-b py-3 last:border-b-0">
+                <ProfileLabel profile={p} />
+                <div className="flex flex-wrap gap-2">
+                  {(item.projectOnly ? ['ledger-api'] : filter.project ? [filter.project] : [...folders, all]).map(
+                    (folder) => {
+                      const enabled = access.read({ item, profile: p }, folder).enabled
+                      return (
+                        <Button
+                          key={folder}
+                          size="sm"
+                          variant="outline"
+                          className="font-normal"
+                          aria-label={p.name + ' · ' + folder + ' · ' + (enabled ? 'On' : 'Off')}
+                          onClick={() => {
+                            access.choose(folder)
+                            access.chooseProfile(p)
+                            showTargets(false)
+                          }}
+                        >
+                          {folder}
+                          <span className="text-muted-foreground">{enabled ? 'On' : 'Off'}</span>
+                        </Button>
+                      )
+                    }
+                  )}
+                </div>
+              </div>
+            ))}
+        </section>
+      ) : installed ? (
         <section className="space-y-3">
           <h2 className="text-reading font-medium">Access</h2>
           <div className="surface-inset space-y-3 p-4">

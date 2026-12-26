@@ -13,6 +13,7 @@ import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuIte
 import { ChevronDownMdIcon, McpIcon, PluginIcon, ToolsSkillsIcon, PlusIcon } from '@/components/ui/icons'
 import { Input } from '@/components/ui/input'
 import { ProfileChoice, ProjectChoice, all, type AccessDemo } from './extension-access-demo'
+import type { LibraryFilter } from './extension-library'
 import { ResourceIcon } from './extension-artwork'
 import { publicSource } from './extension-configuration-demo'
 import { directory, profiles, type ExtensionSample } from './extension-samples'
@@ -49,19 +50,21 @@ export function AddMenu({ start }: { start: (item: Kind) => void }) {
 
 export function InstallDemo({
   target,
+  scope,
   items,
   access,
   finish,
   cancel
 }: {
+  scope: LibraryFilter
   target: InstallTarget
   items: ExtensionSample[]
   access: AccessDemo
-  finish: (item: ExtensionSample) => void
+  finish: (item: ExtensionSample, project: string, harness: string) => void
   cancel: () => void
 }) {
-  const [project, choose] = useState(access.project)
-  const [profile, chooseProfile] = useState(access.profile)
+  const [project, choose] = useState(scope.project || 'ledger-api')
+  const [profile, chooseProfile] = useState(profiles.find((p) => p.mark === scope.harness) ?? profiles[0]!)
   const [name, rename] = useState('')
   const [address, edit] = useState('')
   const custom = typeof target === 'string'
@@ -87,7 +90,7 @@ export function InstallDemo({
         }
       : target
     access.install({ item, profile }, project)
-    finish(item)
+    finish(item, project === all ? '' : project, profile.mark)
   }
   return (
     <Dialog
@@ -162,7 +165,7 @@ export function InstallDemo({
             {custom
               ? 'Access starts off. Review the source before enabling it.'
               : project === all
-                ? 'Projects using this profile default will inherit access.'
+                ? 'Enabled for projects that use this default.'
                 : 'Enabled only in ' + project + '.'}{' '}
             Includes the {profile.name} CLI. Open sessions keep their current setup.
           </p>

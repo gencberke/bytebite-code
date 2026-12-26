@@ -236,6 +236,18 @@ Launch provider checks and setup failures still use `new-session/launch-connecti
 The old Connection details states retired under
 [GEN-140](https://linear.app/gencberke/issue/GEN-140).
 
+## Extensions
+
+The owner selected the standalone page on 2026-12-26
+([GEN-386](https://linear.app/gencberke/issue/GEN-386)). The baseline is
+`ce1ab270`, `components/extensions/extensions` at 1320 × 864, dark and light,
+`discover`, `installed`, `configuration`, `install`, `updates` and `reviewUpdate`.
+Use `narrow` at 556 × 864. The owner's [filter and grouping changes](surfaces.md#extensions)
+supersede the mixed lists and old filter placement. Check combined, filtered
+and narrow Installed separately. The example capabilities and slash menu
+are not evidence of native support. App parity and owner acceptance of
+the implementation remain open.
+
 ## Dashboard
 
 The owner approved two chat-first layouts from interactive drafts on

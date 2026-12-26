@@ -24,7 +24,7 @@ import {
   ToolsSkillsIcon
 } from '@/components/ui/icons'
 import { cn } from '@/lib/class-names'
-import type { ExtensionSample } from './extension-samples'
+import type { ExtensionIdentity } from './extension-library'
 
 const mono: Record<string, string> = {
   GitHub: github,
@@ -44,7 +44,7 @@ const color: Record<string, string> = {
   n8n,
   Figma: figma
 }
-export function ResourceIcon({ item, size = 'row' }: { item: ExtensionSample; size?: 'row' | 'tiny' | 'large' }) {
+export function ResourceIcon({ item, size = 'row' }: { item: ExtensionIdentity; size?: 'row' | 'tiny' | 'large' }) {
   const Icon =
     item.name === 'Playwright'
       ? GlobeIcon
