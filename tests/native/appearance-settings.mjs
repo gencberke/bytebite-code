@@ -168,7 +168,7 @@ export async function appearanceSettings(app) {
     await captureText(`app-text-${theme}`)
   }
   await openScene()
-  for (const scene of ['Orbit', 'Koi pond', 'Meadow', 'Migration', 'Ocean']) {
+  for (const scene of ['Orbit', 'Koi pond', 'Meadow', 'Migration', 'Worm Road', 'Ocean']) {
     await chooseSetting(browser, 'New session scene', scene)
     await saved()
     await closeSettings()

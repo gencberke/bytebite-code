@@ -3,8 +3,8 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'rea
 import { cn } from '@/lib/class-names'
 import { motionReduced } from '@/lib/motion-preference'
 import { isMacPlatform } from '@/lib/platform-keys'
-import { figureBuffer, placeFigures } from './scene-cast'
 import type { Scene } from './scene-definition'
+import { isPainted, pictureOf, type AnyScene } from './scene-picture'
 import { createSceneRenderer, sceneEdges, type SceneLook } from './scene-renderer'
 import { sceneOf, type SceneId } from './scenes'
 
@@ -124,7 +124,7 @@ function startScene(
   view: HTMLElement,
   canvas: HTMLCanvasElement,
   right: HTMLCanvasElement | null,
-  scene: Scene,
+  scene: AnyScene,
   initial: SceneSettings,
   listener: () => ((frame: SceneFrame) => void) | undefined,
   changed: (state: SceneState) => void
@@ -165,7 +165,8 @@ function startScene(
   }
 
   let settings = initial
-  const figures = figureBuffer(scene.cast)
+  const pictureAt = pictureOf(scene)
+  const { characters, ink: weight } = isPainted(scene) ? scene : { characters: FONT_SIZE, ink: 1 }
   let grid = { cols: 0, rows: 0, aspect: 1 }
   let scale = 1
   let time = settings.start
@@ -186,8 +187,8 @@ function startScene(
   const draw = () => {
     if (!ready()) return
     const started = performance.now()
-    placeFigures(scene.cast, time, grid.aspect, figures)
-    for (const surface of surfaces) surface.renderer?.draw(time, figures)
+    const picture = pictureAt(time, grid)
+    for (const surface of surfaces) surface.renderer?.draw(time, picture)
     frames++
     if (showingLost) {
       showingLost = false
@@ -236,8 +237,8 @@ function startScene(
     const look = lookOf(canvas)
     const colors = {
       ...look,
-      fieldStrength: look.fieldStrength * settings.ink,
-      inkStrength: look.inkStrength * settings.ink
+      fieldStrength: Math.min(1, look.fieldStrength * settings.ink * weight),
+      inkStrength: Math.min(1, look.inkStrength * settings.ink * weight)
     }
     for (const surface of surfaces) surface.renderer?.setLook(colors)
     return true
@@ -267,7 +268,7 @@ function startScene(
       fitted = key
       for (const { target, renderer } of surfaces) {
         const x = target === right ? width - edge : 0
-        renderer?.resize(width, height, font, FONT_SIZE * scale, { x, width: edge })
+        renderer?.resize(width, height, font, characters * scale, { x, width: edge })
       }
       for (const target of right ? [canvas, right] : [canvas]) {
         // The canvas may be larger than its strip; one pixel stays one device pixel.
@@ -463,11 +464,11 @@ export function SceneBackdrop({ scene: chosen = 'ocean', ...props }: SceneBackdr
   return <SceneCanvas key={`${keyOf(scene)}-${!!props.sides}`} {...props} scene={scene} />
 }
 
-const keys = new WeakMap<Scene, number>()
+const keys = new WeakMap<AnyScene, number>()
 let lastKey = 0
 
 /** A key that stays with the scene for as long as it is the same object. */
-function keyOf(scene: Scene) {
+function keyOf(scene: AnyScene) {
   const key = keys.get(scene) ?? ++lastKey
   keys.set(scene, key)
   return key
@@ -487,7 +488,7 @@ function SceneCanvas({
   fallback,
   onFallbackChange,
   className
-}: SceneBackdropProps & { scene: Scene }) {
+}: Omit<SceneBackdropProps, 'scene'> & { scene: AnyScene }) {
   const viewRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const rightRef = useRef<HTMLCanvasElement>(null)

@@ -6,7 +6,7 @@ import { NewSessionDemo } from '@/components/new-session/new-session-demo'
 import { gitProject } from '@/components/new-session/new-session-samples'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { lookOf, SceneBackdrop, type SceneFrame } from './scene-backdrop'
-import { figureBuffer, placeFigures } from './scene-cast'
+import { pictureOf } from './scene-picture'
 import { createSceneRenderer } from './scene-renderer'
 import { sceneOf, type SceneId } from './scenes'
 
@@ -78,11 +78,11 @@ function Cost() {
       // Inked as the visible scenes are: with no look, every character is transparent.
       renderer.setLook(lookOf(canvas))
       renderer.setCalm({ ...CALM, width: CALM.width * scale, height: CALM.height * scale })
-      const { cols, rows, aspect } = renderer.grid()
-      const figures = figureBuffer(scene.cast)
+      const grid = renderer.grid()
+      const pictureAt = pictureOf(scene)
       const pixel = new Uint8Array(4)
       const frame = (time: number) => {
-        renderer.draw(time, placeFigures(scene.cast, time, aspect, figures))
+        renderer.draw(time, pictureAt(time, grid))
         // Reading a pixel back makes the GPU finish the frame before the clock is read.
         gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
       }
@@ -91,7 +91,7 @@ function Cost() {
       for (let i = 0; i < RUNS; i++) frame(i / 12)
       const each = (performance.now() - started) / RUNS
       setResult(
-        `${canvas.width} × ${canvas.height} device pixels · ${cols} × ${rows} characters · ${each.toFixed(2)} ms a frame, script and GPU · ${((each * 12) / 10).toFixed(1)}% of one core at 12 frames a second`
+        `${canvas.width} × ${canvas.height} device pixels · ${grid.cols} × ${grid.rows} characters · ${each.toFixed(2)} ms a frame, script and GPU · ${((each * 12) / 10).toFixed(1)}% of one core at 12 frames a second`
       )
     }
     measure()
@@ -152,6 +152,8 @@ export const meadow = behindMoving('meadow')
 
 export const migration = behindMoving('migration')
 
+export const wormRoad = behindMoving('wormRoad')
+
 /** Every composed moment a visit may show, behind New session. */
 const momentsOf = (scene: SceneId) =>
   defineFixture({
@@ -173,3 +175,5 @@ export const koiPondMoments = momentsOf('koiPond')
 export const meadowMoments = momentsOf('meadow')
 
 export const migrationMoments = momentsOf('migration')
+
+export const wormRoadMoments = momentsOf('wormRoad')

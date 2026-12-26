@@ -77,7 +77,7 @@ export type Translucency = "off" | "min" | "low" | "mediumLow" | "medium" | "hig
 
 export type MotionPreference = "system" | "full" | "reduced";
 
-export type NewSessionScene = "none" | "ocean" | "orbit" | "koiPond" | "meadow" | "migration" | { "custom": string };
+export type NewSessionScene = "none" | "ocean" | "orbit" | "koiPond" | "meadow" | "migration" | "wormRoad" | { "custom": string };
 
 export type SceneMovement = "still" | "slow" | "normal" | "lively";
 

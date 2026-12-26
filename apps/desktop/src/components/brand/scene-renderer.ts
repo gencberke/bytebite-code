@@ -6,9 +6,12 @@
 // outline's direction, so a small or far figure still reads as a drawn shape. The second pass
 // covers the visible strip of the grid. Each pixel finds its cell, reads that one value and copies
 // its pixel of the character from a sheet. Only the time and figures change from frame to frame, and
-// each strip takes its own horizontal offset into that grid.
+// each strip takes its own horizontal offset into that grid. A painted scene (painted-scene.ts) brings
+// its cells ready made, so for it the first pass only keeps the quiet zone clear.
+import { CELL_CHARACTERS, CellCanvas } from './cell-canvas'
 import type { Scene } from './scene-definition'
 import { sceneFieldShaders } from './scene-fields'
+import { isPainted, type AnyScene, type ScenePicture } from './scene-picture'
 import { drawShapes, EXTENT, ORIGIN_N, ORIGIN_S, PLAIN_TONE, REACH, SIZE, type ShapeSheet } from './scene-shapes'
 
 /** Ink from faint to dense: the ramp of the ASCII hammerhead. */
@@ -234,14 +237,18 @@ function texture(gl: WebGL2RenderingContext, unit: number, filter: number): WebG
 }
 
 /** The glyphs side by side, white on black, each in a cell of whole device pixels. */
-function glyphSheet(face: string, fontPixels: number): { sheet: HTMLCanvasElement; width: number; height: number } {
+function glyphSheet(
+  glyphs: string,
+  face: string,
+  fontPixels: number
+): { sheet: HTMLCanvasElement; width: number; height: number } {
   const sheet = document.createElement('canvas')
   const context = sheet.getContext('2d')
   if (!context) throw new Error('no 2d context')
   context.font = face
   const width = Math.max(1, Math.round(context.measureText('M').width))
   const height = Math.max(1, Math.round(fontPixels * LINE_HEIGHT))
-  sheet.width = width * GLYPHS.length
+  sheet.width = width * glyphs.length
   sheet.height = height
   context.font = face
   context.fillStyle = 'black'
@@ -249,7 +256,7 @@ function glyphSheet(face: string, fontPixels: number): { sheet: HTMLCanvasElemen
   context.fillStyle = 'white'
   context.textBaseline = 'middle'
   context.textAlign = 'center'
-  for (let i = 0; i < GLYPHS.length; i++) context.fillText(GLYPHS.charAt(i), (i + 0.5) * width, height / 2)
+  for (let i = 0; i < glyphs.length; i++) context.fillText(glyphs.charAt(i), (i + 0.5) * width, height / 2)
   return { sheet, width, height }
 }
 
@@ -277,8 +284,8 @@ export type SceneRenderer = {
   resize(width: number, height: number, font: string, fontPixels: number, strip?: { x: number; width: number }): void
   setLook(look: SceneLook): void
   setCalm(calm: SceneCalm | undefined): void
-  /** Draws the scene `time` seconds along, with every figure as `figures` places it. */
-  draw(time: number, figures: Float32Array): void
+  /** Draws the scene `time` seconds along, as `picture` has it. */
+  draw(time: number, picture: ScenePicture): void
   /** Columns and rows of characters, and how wide the scene is for its height. */
   grid(): { cols: number; rows: number; aspect: number }
   dispose(): void
@@ -330,13 +337,14 @@ export function sceneEdges(left: HTMLCanvasElement, right: HTMLCanvasElement): S
 /** Sets the scene up on the canvas, or returns nothing where WebGL 2 is unavailable. */
 export function createSceneRenderer(
   canvas: HTMLCanvasElement,
-  scene: Scene,
+  scene: AnyScene,
   edges?: SceneEdges
 ): SceneRenderer | undefined {
   const gl: WebGL2RenderingContext | null = edges?.gl ?? canvas.getContext('webgl2', contextOptions)
   if (!gl) return undefined
   try {
-    return setUpScene(edges?.buffer ?? canvas, gl, scene, sheetOf(scene), edges)
+    const pass = isPainted(scene) ? paintedCells(gl) : computedCells(gl, scene, sheetOf(scene))
+    return setUpScene(edges?.buffer ?? canvas, gl, pass, edges)
   } catch (error) {
     // Whatever was made before the failure goes with the context, which the scene gives up.
     gl.getExtension('WEBGL_lose_context')?.loseContext()
@@ -344,29 +352,116 @@ export function createSceneRenderer(
   }
 }
 
+/** The grid of character cells, and the quiet zone in the scene's own unit, its height. */
+type CellGrid = { cols: number; rows: number; cellAspect: number }
+
+/** The first pass: fills the texture on unit 1 with one pixel for each character cell. */
+type CellPass = {
+  /** The characters the cells count from. */
+  glyphs: string
+  /** Fits the grid, whose texture has just been given its size. */
+  resize(grid: CellGrid, texture: WebGLTexture): void
+  setCalm(calm: SceneCalm | undefined): void
+  /** Fills at least the columns from `first` to `end`. */
+  draw(time: number, picture: ScenePicture, first: number, end: number): void
+}
+
+/** A scene file's cells, worked out on the GPU from its field and figures. */
+function computedCells(gl: WebGL2RenderingContext, definition: Scene, sheet: ShapeSheet): CellPass {
+  const scene = compile(gl, sceneShader(definition, sheet.deepest))
+  const at = uniforms(gl, scene, ['uGrid', 'uCellAspect', 'uTime', 'uCalm', 'uShapes', 'uFigures'])
+  texture(gl, 0, gl.LINEAR)
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, sheet.width, SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, sheet.pixels)
+  const target = gl.createFramebuffer()
+  gl.useProgram(scene)
+  gl.uniform1i(at.uShapes, 0)
+  let rows = 0
+  return {
+    glyphs: GLYPHS,
+    resize(grid, cells) {
+      rows = grid.rows
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target)
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, cells, 0)
+      gl.useProgram(scene)
+      gl.uniform2f(at.uGrid, grid.cols, rows)
+      gl.uniform1f(at.uCellAspect, grid.cellAspect)
+    },
+    setCalm(calm) {
+      gl.useProgram(scene)
+      gl.uniform4f(at.uCalm, calm?.x ?? 0, calm?.y ?? 0, calm?.width ?? 0, calm?.height ?? 0)
+    },
+    draw(time, picture, first, end) {
+      if (picture instanceof CellCanvas) return
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target)
+      gl.viewport(first, 0, end - first, rows)
+      gl.useProgram(scene)
+      gl.uniform1f(at.uTime, time)
+      gl.uniform4fv(at.uFigures, picture)
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+    }
+  }
+}
+
+/** A painted scene's cells, uploaded as they are but for the quiet zone. */
+function paintedCells(gl: WebGL2RenderingContext): CellPass {
+  let grid: CellGrid = { cols: 0, rows: 0, cellAspect: 1 }
+  let calm: SceneCalm | undefined
+  // The cells the quiet zone reaches, and the share of its ink each of them keeps.
+  let faded = new Uint32Array(0)
+  let shares = new Float32Array(0)
+  let shown = new Uint8Array(0)
+  const keepQuiet = () => {
+    const { cols, rows, cellAspect } = grid
+    const reached: number[] = []
+    const kept: number[] = []
+    for (let y = 0; calm && y < rows; y++)
+      for (let x = 0; x < cols; x++) {
+        // The same superellipse as in `sceneShader`.
+        const across = (((x + 0.5) * cellAspect) / rows - calm.x) / calm.width
+        const down = ((rows - y - 0.5) / rows - calm.y) / calm.height
+        const edge = Math.max(0, (Math.sqrt(Math.hypot(across ** 2, down ** 2)) - 0.9) / 0.45)
+        if (edge >= 1) continue
+        reached.push(y * cols + x)
+        kept.push(edge * edge * (3 - 2 * edge))
+      }
+    faded = Uint32Array.from(reached)
+    shares = Float32Array.from(kept)
+  }
+  return {
+    glyphs: CELL_CHARACTERS,
+    resize(next) {
+      grid = next
+      shown = new Uint8Array(grid.cols * grid.rows * 4)
+    },
+    setCalm(next) {
+      calm = next
+      keepQuiet()
+    },
+    draw(_time, picture) {
+      if (!(picture instanceof CellCanvas) || picture.pixels.length !== shown.length) return
+      shown.set(picture.pixels)
+      for (let i = 0; i < faded.length; i++) shown[faded[i]! * 4 + 1]! *= shares[i]!
+      gl.activeTexture(gl.TEXTURE1)
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, grid.cols, grid.rows, gl.RGBA, gl.UNSIGNED_BYTE, shown)
+    }
+  }
+}
+
 function setUpScene(
   canvas: HTMLCanvasElement | OffscreenCanvas,
   gl: WebGL2RenderingContext,
-  definition: Scene,
-  sheet: ShapeSheet,
+  pass: CellPass,
   edges?: SceneEdges
 ): SceneRenderer {
-  const scene = compile(gl, sceneShader(definition, sheet.deepest))
   const characters = compile(gl, CHARACTERS)
-  const sceneAt = uniforms(gl, scene, ['uGrid', 'uCellAspect', 'uTime', 'uCalm', 'uShapes', 'uFigures'])
   const charactersAt = uniforms(gl, characters, ['uScene', 'uGlyphs', 'uCell', 'uFlip', 'uInk', 'uField', 'uStrength'])
 
-  // Unit 0 holds the shapes, unit 1 the scene, unit 2 the glyphs; nothing rebinds them.
-  texture(gl, 0, gl.LINEAR)
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, sheet.width, SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, sheet.pixels)
+  // Unit 0 holds a scene file's shapes, unit 1 the scene, unit 2 the glyphs; nothing rebinds them.
   const sceneTexture = texture(gl, 1, gl.NEAREST)
   texture(gl, 2, gl.NEAREST)
-  const target = gl.createFramebuffer()
   gl.bindVertexArray(gl.createVertexArray())
   gl.disable(gl.BLEND)
 
-  gl.useProgram(scene)
-  gl.uniform1i(sceneAt.uShapes, 0)
   gl.useProgram(characters)
   gl.uniform1i(charactersAt.uScene, 1)
   gl.uniform1i(charactersAt.uGlyphs, 2)
@@ -383,24 +478,25 @@ function setUpScene(
   const aspect = () => (cols * cell.width) / (rows * cell.height)
 
   const placeCalm = () => {
-    gl.useProgram(scene)
-    if (!calm || !rows) return gl.uniform4f(sceneAt.uCalm, 0, 0, 0, 0)
+    if (!calm || !rows) return pass.setCalm(undefined)
     // The ellipse in scene heights, the scene's own unit.
     const height = rows * cell.height
-    gl.uniform4f(sceneAt.uCalm, calm.x * aspect(), calm.y, calm.width / height, calm.height / height)
+    pass.setCalm({ x: calm.x * aspect(), y: calm.y, width: calm.width / height, height: calm.height / height })
   }
 
   return {
     resize(width, height, font, fontPixels, strip) {
       const face = `500 ${fontPixels}px ${font}`
       // A font that loads after the sheet was drawn with its stand-in needs a new sheet.
-      const wanted = `${face} ${document.fonts.check(face, GLYPHS)}`
+      let gridChanged = false
+      const wanted = `${face} ${document.fonts.check(face, pass.glyphs)}`
       if (wanted !== drawnFace) {
         // The sheet first: if it cannot be drawn, the canvas keeps its size and nothing has changed.
-        const made = glyphSheet(face, fontPixels)
+        const made = glyphSheet(pass.glyphs, face, fontPixels)
         gl.activeTexture(gl.TEXTURE2)
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, made.sheet)
         cell = { width: made.width, height: made.height }
+        gridChanged = true
         drawnFace = wanted
       }
       // Assigning either side makes the browser replace the drawing buffer, even with the same number.
@@ -423,12 +519,9 @@ function setUpScene(
         rows = nextRows
         gl.activeTexture(gl.TEXTURE1)
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, cols, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
-        gl.bindFramebuffer(gl.FRAMEBUFFER, target)
-        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sceneTexture, 0)
+        gridChanged = true
       }
-      gl.useProgram(scene)
-      gl.uniform2f(sceneAt.uGrid, cols, rows)
-      gl.uniform1f(sceneAt.uCellAspect, cell.width / cell.height)
+      if (gridChanged) pass.resize({ cols, rows, cellAspect: cell.width / cell.height }, sceneTexture)
       placeCalm()
       gl.useProgram(characters)
       gl.uniform4f(charactersAt.uCell, cell.width, cell.height, 1 / cell.width, 1 / cell.height)
@@ -443,16 +536,11 @@ function setUpScene(
       calm = next
       placeCalm()
     },
-    draw(time, figures) {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, target)
+    draw(time, picture) {
       // Keep the original cell coordinates even when the strip starts partway through a glyph.
       const first = Math.floor(view.x / cell.width)
       const end = edges ? cols : Math.ceil((view.x + view.width) / cell.width)
-      gl.viewport(first, 0, end - first, rows)
-      gl.useProgram(scene)
-      gl.uniform1f(sceneAt.uTime, time)
-      gl.uniform4fv(sceneAt.uFigures, figures)
-      gl.drawArrays(gl.TRIANGLES, 0, 3)
+      pass.draw(time, picture, first, end)
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, null)
       // The view is the buffer's top left corner; WebGL counts rows from the bottom.

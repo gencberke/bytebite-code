@@ -40,3 +40,4 @@ function Behind({ scene, strength }: { scene: SceneId; strength?: SceneStrength 
 export const ocean = defineFixture({ width: 1120, render: () => <Behind scene="ocean" /> })
 export const orbit = defineFixture({ width: 1120, render: () => <Behind scene="orbit" /> })
 export const bold = defineFixture({ width: 1120, render: () => <Behind scene="orbit" strength="bold" /> })
+export const wormRoad = defineFixture({ width: 1400, render: () => <Behind scene="wormRoad" /> })
