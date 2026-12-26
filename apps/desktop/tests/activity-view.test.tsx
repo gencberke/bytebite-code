@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
+import type { ActivityGrouping } from '../src/lib/activity-grouping'
 import type { Project, SessionSummary, WorkspaceCheckout } from '../src/generated/contracts'
 
 registerHooks({
@@ -61,10 +62,13 @@ const background = new Map([
   ['run', { hasAgent: false, hasCommand: true }]
 ])
 
+const attentionOnly = { attention: true, lastActivity: false }
+const datesOnly = { attention: false, lastActivity: true }
+
 type ShownProps = {
   readPreview?: (id: string) => Promise<{ prompt: string; reply: string }>
   view?: 'projects' | 'activity'
-  order?: 'attention' | 'last-activity'
+  grouping?: ActivityGrouping
   rows?: SessionSummary[]
   readAtMs?: Record<string, number>
   background?: typeof background
@@ -83,7 +87,7 @@ async function withSidebar(
     selected: string[]
     commands: string[]
     viewChanges: string[]
-    orderChanges: string[]
+    groupingChanges: ActivityGrouping[]
     act: (run: () => void) => Promise<void>
   }) => Promise<void>
 ) {
@@ -138,7 +142,7 @@ async function withSidebar(
     const selected: string[] = []
     const commands: string[] = []
     const viewChanges: string[] = []
-    const orderChanges: string[] = []
+    const groupingChanges: ActivityGrouping[] = []
     const noOp = () => {}
     let current: ShownProps = {}
     const show = (props: typeof current) => {
@@ -156,9 +160,9 @@ async function withSidebar(
                 selected={'selected' in current ? current.selected : 'loose'}
                 renaming={current.renaming}
                 view={current.view}
-                activityOrder={current.order}
+                activityGrouping={current.grouping}
                 onViewChange={(view) => viewChanges.push(view)}
-                onActivityOrderChange={(order) => orderChanges.push(order)}
+                onActivityGroupingChange={(grouping) => groupingChanges.push(grouping)}
                 checkouts={current.checkouts}
                 onRenameDone={noOp}
                 onNew={noOp}
@@ -209,7 +213,7 @@ async function withSidebar(
         selected,
         commands,
         viewChanges,
-        orderChanges,
+        groupingChanges,
         act: (run) => React.act(async () => run())
       })
     } finally {
@@ -228,7 +232,7 @@ const listed = (groups: [string, string[]][]) => groups.flatMap(([, ids]) => ids
 
 test('Attention puts errors, then approvals, then questions in Needs you, running work in Working and the rest in Recent', async () => {
   await withSidebar(async ({ show, sections, card, container }) => {
-    await show({ view: 'activity', order: 'attention' })
+    await show({ view: 'activity', grouping: attentionOnly })
     assert.deepEqual(sections(), [
       ['Needs you', ['err', 'approve', 'approve-old', 'question']],
       ['Working', ['run']],
@@ -287,7 +291,7 @@ test('a preview stays in Recent as Done gives way to the background ring 30 seco
   await withSidebar(async ({ show, sections, card, tick }) => {
     const preview = session('bg', { lastActivityAtMs: now, unread: true })
     const mark = () => card('bg').querySelector('[data-slot="session-state-icon"]')?.textContent
-    await show({ view: 'activity', order: 'attention', rows: [preview] })
+    await show({ view: 'activity', grouping: attentionOnly, rows: [preview] })
     await tick(now + 60_000)
     assert.equal(mark(), 'Done', 'unread completion does not expire')
     assert.deepEqual(sections(), [['Recent', ['bg']]])
@@ -304,7 +308,7 @@ test('a preview stays in Recent as Done gives way to the background ring 30 seco
 
 test('Last activity shows Working, then local dates newest first, and turns its labels over at midnight', async () => {
   await withSidebar(async ({ show, sections, tick }) => {
-    await show({ view: 'activity', order: 'last-activity' })
+    await show({ view: 'activity', grouping: datesOnly })
     const groups = sections()
     assert.deepEqual(groups.slice(0, 3), [
       ['Working', ['run']],
@@ -313,7 +317,8 @@ test('Last activity shows Working, then local dates newest first, and turns its 
     ])
     const [older, oldest] = groups.slice(3)
     assert.deepEqual(older![1], ['tie-a', 'tie-b'], 'equal times keep their order by Session ID')
-    assert.doesNotMatch(older![0], /Today|Yesterday|2026/)
+    const friday = new Date(at(11, 27, 12))
+    assert.equal(older![0], friday.toLocaleDateString(undefined, { weekday: 'long' }))
     assert.match(oldest![0], /2025/, 'a date in another year names its year')
     assert.deepEqual(oldest![1], ['old'])
     assert.equal(groups.length, 5)
@@ -324,7 +329,40 @@ test('Last activity shows Working, then local dates newest first, and turns its 
     const after = sections()
     assert.deepEqual(after[1], ['Yesterday', ['approve', 'question', 'err', 'bg', 'approve-old', 'loose']])
     assert.equal(after[2]![1][0], 'pinned')
-    assert.doesNotMatch(after[2]![0], /Today|Yesterday/, 'the day before yesterday is named by its date')
+    assert.equal(
+      after[3]![0],
+      friday.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }),
+      'Monday brings back the full date for Friday even though it is only three days ago'
+    )
+  })
+})
+
+test('both groups start on and an older approval stays above Working until answered', async () => {
+  await withSidebar(async ({ show, sections }) => {
+    const approval = session('approval', { pendingRequests: 1, lastActivityAtMs: at(11, 28, 16) })
+    const rest = [
+      session('running', { latestTurnStatus: 'working' }),
+      session('today'),
+      session('earlier', { lastActivityAtMs: at(11, 28, 9) })
+    ]
+    await show({ view: 'activity', rows: [approval, ...rest] })
+    assert.deepEqual(sections(), [
+      ['Needs you', ['approval']],
+      ['Working', ['running']],
+      ['Today', ['today']],
+      ['Yesterday', ['earlier']]
+    ])
+    await show({ rows: [{ ...approval, pendingRequests: 0 }, ...rest] })
+    assert.deepEqual(sections(), [
+      ['Working', ['running']],
+      ['Today', ['today']],
+      ['Yesterday', ['approval', 'earlier']]
+    ])
+    await show({ grouping: { attention: false, lastActivity: false }, rows: [approval, ...rest] })
+    assert.deepEqual(sections(), [
+      ['Working', ['running']],
+      ['Recent', ['today', 'approval', 'earlier']]
+    ])
   })
 })
 
@@ -336,12 +374,12 @@ test('running work keeps its place while its Turns produce events, and moves whe
         latestTurnStartedAtMs: now - startedAgo * minute,
         lastActivityAtMs: now - activeAgo * minute
       })
-    for (const order of ['attention', 'last-activity'] as const) {
-      await show({ view: 'activity', order, rows: [working('first', 9, 5), working('second', 4, 3)] })
+    for (const grouping of [attentionOnly, datesOnly]) {
+      await show({ view: 'activity', grouping, rows: [working('first', 9, 5), working('second', 4, 3)] })
       assert.deepEqual(sections(), [['Working', ['second', 'first']]])
       // A message or tool call in the older Turn is newer activity, not a newer Turn.
       await show({ rows: [working('first', 9, 0), working('second', 4, 3)] })
-      assert.deepEqual(sections(), [['Working', ['second', 'first']]], order)
+      assert.deepEqual(sections(), [['Working', ['second', 'first']]])
       await show({ rows: [working('first', 1, 0), working('second', 4, 3)] })
       assert.deepEqual(sections(), [['Working', ['first', 'second']]], 'a new Turn leads')
     }
@@ -350,7 +388,7 @@ test('running work keeps its place while its Turns produce events, and moves whe
 
 test('a Session whose state changes moves once to its new section and keeps keyboard focus', async () => {
   await withSidebar(async ({ show, sections, card, act, container }) => {
-    await show({ view: 'activity', order: 'attention' })
+    await show({ view: 'activity', grouping: attentionOnly })
     await act(() => card('run').focus())
     assert.equal(container.ownerDocument.activeElement, card('run'))
     const finished = sessions.map((row) =>
@@ -383,9 +421,9 @@ test('switching views and reordering select nothing, mark nothing read and keep 
     await act(() => toggle().click())
     assert.deepEqual(viewChanges, ['activity'])
 
-    await show({ view: 'activity', order: 'attention' })
+    await show({ view: 'activity', grouping: attentionOnly })
     assert.equal(toggle().getAttribute('aria-pressed'), 'true')
-    await show({ order: 'last-activity' })
+    await show({ grouping: datesOnly })
     await show({ rows: sessions.map((row) => (row.id === 'err' ? { ...row, unread: true } : row)) })
     assert.equal(listed(sections()).length, sessions.length)
     await act(() => toggle().click())
@@ -441,7 +479,7 @@ test('renaming a Session waits for the input method to finish composing', async 
 })
 
 test("an activity card shows its worktree beside its Project; the view button's right-click orders Activity", async () => {
-  await withSidebar(async ({ show, card, container, act, orderChanges, commands, selected }) => {
+  await withSidebar(async ({ show, card, container, act, groupingChanges, commands, selected }) => {
     const rows = [
       session('in-worktree', { workspace: '/worktrees/feature' }),
       session('on-main', { projectId: null, workspace: '/plain', lastActivityAtMs: now - minute }),
@@ -454,7 +492,7 @@ test("an activity card shows its worktree beside its Project; the view button's 
       ['/bisect', { label: 'a1b2c3d', isWorktree: false, detached: true }]
     ])
     const text = (id: string) => container.querySelector(`[data-session-row-id="${id}"]`)!.textContent!
-    await show({ view: 'activity', order: 'attention', rows, checkouts })
+    await show({ view: 'activity', grouping: attentionOnly, rows, checkouts })
     assert.match(card('in-worktree').getAttribute('aria-description')!, /app, Worktree feature\/cards/)
     assert.match(
       text('in-worktree'),
@@ -477,16 +515,16 @@ test("an activity card shows its worktree beside its Project; the view button's 
     await act(() => {
       toggle.dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }))
     })
-    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')]
     assert.deepEqual(
       items.map((item) => [item.textContent, item.getAttribute('aria-checked')]),
       [
-        ['By attention', 'true'],
-        ['By last activity', 'false']
+        ['Attention', 'true'],
+        ['Last activity', 'false']
       ]
     )
     await act(() => items[1]!.click())
-    assert.deepEqual(orderChanges, ['last-activity'])
+    assert.deepEqual(groupingChanges, [{ attention: true, lastActivity: true }])
     assert.deepEqual(selected, [], 'choosing an order opens no Session')
     assert.deepEqual(commands, [])
   })

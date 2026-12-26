@@ -29,30 +29,28 @@ export const activityLabels = {
   withoutProject: 'Without a project'
 }
 
-const dayMs = 86_400_000
+// Reuse the three formats across sidebar updates. Format the local calendar fields in UTC
+// so the formatters do not retain a stale time zone when the user travels.
+const dateFields = { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' } as const
+const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'long', timeZone: 'UTC' })
+const date = new Intl.DateTimeFormat(undefined, dateFields)
+const dateWithYear = new Intl.DateTimeFormat(undefined, { ...dateFields, year: 'numeric' })
 
-/**
- * The heading of a date group in Activity: Today, Yesterday, then the local date, with its year only
- * when it is not this year. Both arguments are the local midnight that starts the day.
- */
+function calendarDate(local: Date) {
+  return Date.UTC(local.getFullYear(), local.getMonth(), local.getDate())
+}
+
+/** Count local calendar days, including 23- and 25-hour days at daylight saving changes. */
 export function activityDateLabel(dayStartMs: number, todayStartMs: number): string {
   if (dayStartMs >= todayStartMs) return activityLabels.today
-  // Daylight saving makes a day 23 or 25 hours long, so compare calendar dates, not hours.
-  const yesterday = new Date(todayStartMs - dayMs / 2)
+  const today = new Date(todayStartMs)
   const day = new Date(dayStartMs)
-  if (
-    day.getFullYear() === yesterday.getFullYear() &&
-    day.getMonth() === yesterday.getMonth() &&
-    day.getDate() === yesterday.getDate()
-  )
-    return activityLabels.yesterday
-  const sameYear = day.getFullYear() === new Date(todayStartMs).getFullYear()
-  return day.toLocaleDateString(undefined, {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-    ...(sameYear ? {} : { year: 'numeric' })
-  })
+  const stamp = calendarDate(day)
+  const daysAgo = (calendarDate(today) - stamp) / 86_400_000
+  if (daysAgo === 1) return activityLabels.yesterday
+  const daysSinceMonday = (today.getDay() + 6) % 7
+  if (daysAgo <= daysSinceMonday) return weekday.format(stamp)
+  return (day.getFullYear() === today.getFullYear() ? date : dateWithYear).format(stamp)
 }
 
 /** The menu may belong to a different Session than the one showing the notice. */

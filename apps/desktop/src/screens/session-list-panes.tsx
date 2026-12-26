@@ -82,10 +82,12 @@ export function SidebarPane({
         )
       }
       view={preferences?.view}
-      activityOrder={preferences?.activityOrder}
+      activityGrouping={preferences?.activityGrouping}
       onViewChange={preferences ? (view) => chooseSidebar(controller, { view }) : undefined}
-      onActivityOrderChange={
-        preferences ? (activityOrder) => chooseSidebar(controller, { view: 'activity', activityOrder }) : undefined
+      onActivityGroupingChange={
+        preferences
+          ? (activityGrouping) => chooseSidebar(controller, { view: 'activity', activityGrouping })
+          : undefined
       }
       checkouts={checkouts}
       backgroundTaskSessions={backgroundTaskSessions}

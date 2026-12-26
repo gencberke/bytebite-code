@@ -1,15 +1,31 @@
+import { defaultActivityGrouping, type ActivityGrouping } from '../lib/activity-grouping.ts'
 import type { CommandReceipt } from '../generated/contracts'
 
 /** What the sidebar lists: Sessions under their Projects, or every Session by activity. */
 export type SidebarView = 'projects' | 'activity'
-/** How Activity orders Sessions: Needs you, Working and Recent; or Working, then date groups. */
-export type ActivityOrder = 'attention' | 'last-activity'
 
 /** The user's saved sidebar choices (activity-view.md). */
-export type SidebarPreferences = { view: SidebarView; activityOrder: ActivityOrder }
+export type SidebarPreferences = { view: SidebarView; activityGrouping: ActivityGrouping }
 
-/** Projects until the user picks Activity; Attention on first entering Activity. */
-export const defaultSidebarPreferences: SidebarPreferences = { view: 'projects', activityOrder: 'attention' }
+export const defaultSidebarPreferences: SidebarPreferences = {
+  view: 'projects',
+  activityGrouping: defaultActivityGrouping
+}
+
+/** Keep an existing single choice until the user changes it. No write is needed on startup. */
+function readGrouping(stored: Record<string, unknown>): ActivityGrouping {
+  const grouping = stored.activityGrouping
+  if (grouping && typeof grouping === 'object' && !Array.isArray(grouping)) {
+    const { attention, lastActivity } = grouping as Record<string, unknown>
+    return {
+      attention: typeof attention === 'boolean' ? attention : defaultActivityGrouping.attention,
+      lastActivity: typeof lastActivity === 'boolean' ? lastActivity : defaultActivityGrouping.lastActivity
+    }
+  }
+  if (stored.activityOrder === 'attention') return { attention: true, lastActivity: false }
+  if (stored.activityOrder === 'last-activity') return { attention: false, lastActivity: true }
+  return defaultActivityGrouping
+}
 
 /** Reads a stored value leniently: a field that does not decode keeps its default. */
 export function sidebarPreferencesFromSetting(value: unknown): SidebarPreferences {
@@ -17,12 +33,12 @@ export function sidebarPreferencesFromSetting(value: unknown): SidebarPreference
   const stored = value as Record<string, unknown>
   return {
     view: stored.view === 'activity' ? 'activity' : 'projects',
-    activityOrder: stored.activityOrder === 'last-activity' ? 'last-activity' : 'attention'
+    activityGrouping: readGrouping(stored)
   }
 }
 
 /**
- * The sidebar view and Activity order. A choice shows at once and is saved; a refused or failed save
+ * The sidebar view and Activity grouping. A choice shows at once and is saved; a refused or failed save
  * returns the sidebar to the last saved choice, and the returned receipt says why.
  */
 export interface SidebarPreferencesSource {

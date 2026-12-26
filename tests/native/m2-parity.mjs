@@ -24,6 +24,7 @@ const archiveSettings = 'settings/session-archive-settings'
 // [app capture, app region, fixture file, fixture state, fixture region, approved]
 const pairStates = [
   ['m2-projects-view', 'sidebar', sidebarViews, 'projectView', 'root', true],
+  ['m2-activity-combined', 'sidebar', activityView, 'combined', 'root', false],
   ['m2-activity-attention', 'sidebar', sidebarViews, 'activityByAttention', 'root', true],
   ['m2-activity-last', 'sidebar', sidebarViews, 'activityByLastActivity', 'root', true],
   ['m2-activity-attention', 'sidebar', activityView, 'projectlessCards', 'root', false],
@@ -286,16 +287,15 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
       (selector) => document.querySelector(selector)?.scrollIntoView({ block: 'start' }),
       `${settingsPageSelector} section[aria-label="${label}"]`
     )
-  /** Right-clicks the view button, which opens the Activity order menu, and lists its orders. */
   /**
-   * Right-clicks the view button for the Activity order menu. The embedded web view may not turn a
+   * Right-clicks the view button for the Activity grouping menu. The embedded web view may not turn a
    * driver's right-click into a contextmenu event (as ui-focus F4 records); then the event is sent
    * directly and the observation says so.
    */
-  const openOrderMenu = async () => {
+  const openGroupingMenu = async () => {
     await browser().$(toggleSelector).click({ button: 'right' })
     try {
-      await until(async () => (await orders()).length === 2, 'a real right-click opens the order menu', 2000)
+      await until(async () => (await groupings()).length === 2, 'a real right-click opens the grouping menu', 2000)
       observed.activity.orderMenuOpenedBy = 'right-click'
       return
     } catch {
@@ -313,18 +313,20 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
         })
       )
     }, toggleSelector)
-    await until(async () => (await orders()).length === 2, 'the Activity order menu opens')
+    await until(async () => (await groupings()).length === 2, 'the Activity grouping menu opens')
   }
-  const orders = () =>
+  const groupings = () =>
     browser().execute(() =>
-      [...document.querySelectorAll('[role="menuitemradio"]')].map((item) => [
+      [...document.querySelectorAll('[role="menuitemcheckbox"]')].map((item) => [
         item.textContent,
         item.getAttribute('aria-checked')
       ])
     )
-  const chooseOrder = (label) =>
+  const toggleGrouping = (label) =>
     browser().execute((label) => {
-      const item = [...document.querySelectorAll('[role="menuitemradio"]')].find((entry) => entry.textContent === label)
+      const item = [...document.querySelectorAll('[role="menuitemcheckbox"]')].find(
+        (entry) => entry.textContent === label
+      )
       item.click()
     }, label)
   const chosen = (group, label) => browser().$(`button[aria-label="${group}, ${label}"]`).isExisting()
@@ -474,10 +476,47 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     Object.entries(state.unread).every(([id, value]) => unread[id] === value) && Object.keys(state.unread).length > 0
 
   await shortcut('2', true)
-  const attention = await sidebar()
-  observed.activity.attention = attention
   const section = (state, label) => state.sections.find((entry) => entry.label === label)
   const listedOnce = (state) => isDeepStrictEqual([...state.rows].sort(), [...active].sort())
+  const combined = await sidebar()
+  observed.activity.combined = combined
+  expect(
+    isDeepStrictEqual(
+      combined.sections.slice(0, 3).map((entry) => entry.label),
+      ['Needs you', 'Working', 'Today']
+    ) &&
+      isDeepStrictEqual(section(combined, 'Needs you')?.sessions, [ids.approval]) &&
+      listedOnce(combined),
+    'Activity starts with attention above working and local days, listing each Session once',
+    combined.sections
+  )
+  await capture('m2-activity-combined')
+  await openGroupingMenu()
+  observed.activity.initialGroups = await groupings()
+  expect(
+    isDeepStrictEqual(observed.activity.initialGroups, [
+      ['Attention', 'true'],
+      ['Last activity', 'true']
+    ]),
+    'both groups start checked',
+    observed.activity.initialGroups
+  )
+  await capture('m2-activity-menu', { keepFocus: true })
+  expect(
+    !(await browser().$('[data-slot="tooltip-content"]').isExisting()),
+    'the view button tooltip is hidden while the grouping menu is open',
+    'visible tooltip'
+  )
+  await toggleGrouping('Last activity')
+  await observe('the menu stays open and Attention stays selected', async () =>
+    isDeepStrictEqual(await groupings(), [
+      ['Attention', 'true'],
+      ['Last activity', 'false']
+    ])
+  )
+  await browser().keys('Escape')
+  const attention = await sidebar()
+  observed.activity.attention = attention
   expect(
     isDeepStrictEqual(
       attention.sections.map((entry) => entry.label),
@@ -550,19 +589,6 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   // From here on the failed Session is unread by that mark, not by a view change.
   unread[ids.failed] = 'true'
   await capture('m2-activity-attention')
-  // The view button's right-click marks the order in use.
-  await openOrderMenu()
-  observed.activity.ordersAtStart = await orders()
-  expect(
-    isDeepStrictEqual(observed.activity.ordersAtStart, [
-      ['By attention', 'true'],
-      ['By last activity', 'false']
-    ]),
-    'Activity starts in Attention order',
-    observed.activity.ordersAtStart
-  )
-  await browser().keys('Escape')
-
   // Settings → General: the Sidebar rows, the default Archive rows and the empty archived list.
   await openSettingsPage('General')
   await observe('Settings shows the Activity view chosen by shortcut', () => chosen('Sidebar view', 'Activity'))
@@ -580,15 +606,27 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   )
   await capture('m2-archive-list-empty')
   await closeSettings()
-  await openOrderMenu()
-  await chooseOrder('By last activity')
-  await observe(
-    'By last activity is saved',
-    async () => (await savedSettings())['general.sidebar']?.activityOrder === 'last-activity'
+  await openGroupingMenu()
+  await toggleGrouping('Attention')
+  await observe('with both groups off, Working and Recent remain', async () => {
+    const state = await sidebar()
+    return (
+      listedOnce(state) &&
+      isDeepStrictEqual(
+        state.sections.map((entry) => entry.label),
+        ['Working', 'Recent']
+      )
+    )
+  })
+  await toggleGrouping('Last activity')
+  await browser().keys('Escape')
+  const datesOnly = { view: 'activity', activityGrouping: { attention: false, lastActivity: true } }
+  await observe('Last activity alone is saved', async () =>
+    isDeepStrictEqual((await savedSettings())['general.sidebar'], datesOnly)
   )
   observed.activity.savedAfterOrder = (await savedSettings())['general.sidebar']
   expect(
-    isDeepStrictEqual(observed.activity.savedAfterOrder, { view: 'activity', activityOrder: 'last-activity' }),
+    isDeepStrictEqual(observed.activity.savedAfterOrder, datesOnly),
     'general.sidebar saves the view and order',
     observed.activity.savedAfterOrder
   )
@@ -725,7 +763,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   observed.activity.afterRelaunch = { sidebar: relaunched, saved: (await savedSettings())['general.sidebar'] }
   expect(relaunched.activity, 'the saved Activity view comes back after relaunch', relaunched.activity)
   expect(
-    isDeepStrictEqual(observed.activity.afterRelaunch.saved, { view: 'activity', activityOrder: 'last-activity' }),
+    isDeepStrictEqual(observed.activity.afterRelaunch.saved, datesOnly),
     'the saved view and order survive relaunch and the refused save',
     observed.activity.afterRelaunch.saved
   )

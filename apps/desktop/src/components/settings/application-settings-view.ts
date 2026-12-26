@@ -6,7 +6,7 @@ export type TitleChoiceView = { id: string; label: string; disabled?: boolean }
 /** The permissions every new session starts in; `provider` leaves each provider in its own default. */
 export type DefaultPermissionView = 'provider' | 'read-only' | 'approval-required' | 'auto' | 'full-access'
 export type ApplicationSettingsView = {
-  /** The sidebar view, where the app can save it; the view button's right-click chooses the order. */
+  /** The sidebar view, where the app can save it; the view button's right-click chooses the Activity groups. */
   sidebar?: SidebarSettingsValue
   keepRunning?: boolean
   autoContinue: boolean

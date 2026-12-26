@@ -66,7 +66,7 @@ export function GeneralSettings({ appUpdate, view, onSidebar, onFileLinkTarget, 
           {sidebar && onSidebar ? (
             <ChoiceRow
               label="Sidebar view"
-              description={`Switch with ${shortcutLabel('projects-view')} and ${shortcutLabel('activity-view')}. Right-click the sidebar’s view button to sort Activity.`}
+              description={`Switch with ${shortcutLabel('projects-view')} and ${shortcutLabel('activity-view')}. Right-click the sidebar’s view button to group Activity by attention or day, or both.`}
               value={sidebar.sidebarView}
               options={{ projects: 'Projects', activity: 'Activity' }}
               onChange={(sidebarView) => onSidebar({ sidebarView })}

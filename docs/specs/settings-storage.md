@@ -209,12 +209,13 @@ or enforce that restriction on arbitrary values.
   use and says so. No secrets.
 
 - `general.sidebar` ([GEN-77](https://linear.app/gencberke/issue/GEN-77)): the
-  sidebar's `{ view, activityOrder }`, `view` `"projects"` or `"activity"` and
-  `activityOrder` `"attention"` or `"last-activity"`
-  ([Activity view](activity-view.md)). An absent key or a field that does not
-  decode uses its default, Projects and Attention. The window reads it; the
-  engine does not apply it. The toggle, ⌘1/⌘2 and Settings → General choose the
-  view; the toggle's right-click chooses the order. Each saves the whole value in the order chosen and shows the choice at once. A refused or
+  sidebar's `{ view, activityGrouping: { attention, lastActivity } }`. The view
+  is `"projects"` (default) or `"activity"`. Both grouping flags default to true.
+  Read a legacy `activityOrder` of `"attention"` or `"last-activity"` as that
+  choice alone. Write the new shape only on a change ([Activity view](activity-view.md)).
+  The window applies it. The toggle, ⌘1/⌘2 and Settings → General choose the
+  view. Right-click the toggle to change the grouping. Each change shows at once
+  and saves the whole value in the order chosen. A refused or
   failed save returns the sidebar to the last saved value and says so where the
   user is. No secrets.
 

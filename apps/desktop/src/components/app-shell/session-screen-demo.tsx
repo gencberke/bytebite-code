@@ -4,7 +4,7 @@ import { createContext, useContext, useState, type ReactNode } from 'react'
 import { SessionInspector } from '@/components/session-inspector/session-inspector'
 import { inspector } from '@/components/session-inspector/session-inspector-samples'
 import { ComposerDemo, type ComposerDemoProps } from '@/components/composer/composer-demo'
-import { ActivityByAttentionSample, ActivityByLastActivitySample } from '@/components/session-list/sidebar-samples'
+import { ActivityGroupingSample } from '@/components/session-list/sidebar-samples'
 import { SessionActions } from '@/components/session-view/session-actions'
 import { SessionView } from '@/components/session-view/session-view'
 import { AssistantMessage } from '@/components/session-timeline/assistant-message'
@@ -34,7 +34,8 @@ import { NavigationButtons } from './navigation-buttons'
 import { SidebarContent } from './sidebar-content'
 import { SidebarNavButton } from './sidebar-nav-button'
 import { SidebarSearchButton } from './sidebar-search-button'
-import { SidebarViewToggle, type ActivityOrder, type SidebarView } from './sidebar-view-toggle'
+import { defaultActivityGrouping } from '@/lib/activity-grouping'
+import { SidebarViewToggle, type SidebarView } from './sidebar-view-toggle'
 import { SessionTabsDemo } from '@/components/session-tabs/session-tabs-demo'
 import { StatusBarDemo } from '@/components/status-bar/status-bar-demo'
 
@@ -88,7 +89,7 @@ export function SessionScreen({
   const compact = useContext(CompactPreview)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(collapsed || (compact && !statusPreview))
   const [view, setView] = useState(initialView)
-  const [activityOrder, setActivityOrder] = useState<ActivityOrder>('attention')
+  const [activityGrouping, setActivityGrouping] = useState(defaultActivityGrouping)
   const panel = useSidePanel('fixture', {
     initial:
       initialPanel === 'changes'
@@ -137,9 +138,9 @@ export function SessionScreen({
                 <SidebarViewToggle
                   view={view}
                   onViewChange={setView}
-                  activityOrder={activityOrder}
-                  onActivityOrderChange={(order) => {
-                    setActivityOrder(order)
+                  activityGrouping={activityGrouping}
+                  onActivityGroupingChange={(grouping) => {
+                    setActivityGrouping(grouping)
                     setView('activity')
                   }}
                 />
@@ -157,13 +158,7 @@ export function SessionScreen({
               />
             }
           >
-            {view !== 'activity' ? (
-              sidebar
-            ) : activityOrder === 'attention' ? (
-              <ActivityByAttentionSample />
-            ) : (
-              <ActivityByLastActivitySample />
-            )}
+            {view === 'activity' ? <ActivityGroupingSample grouping={activityGrouping} /> : sidebar}
           </SidebarContent>
         }
         tabs={center && !newSessionOpen ? undefined : <SessionTabsDemo draft={newSessionOpen} />}

@@ -1,5 +1,5 @@
 import type { BackgroundSessions } from '@/app-source/background-tasks-source'
-import type { ActivityOrder } from '@/app-source/sidebar-preferences-source'
+import type { ActivityGrouping } from '@/lib/activity-grouping'
 import type { SessionState } from '@/components/session-list/session-list-view'
 import { activityDateLabel, activityLabels } from '@/components/session-list/session-list-wording'
 import type { SessionSummary } from '@/generated/contracts'
@@ -54,7 +54,7 @@ const byTurnStart = (a: SessionSummary, b: SessionSummary) => turnStart(b) - tur
  */
 export function activitySections(
   sessions: SessionSummary[],
-  order: ActivityOrder,
+  grouping: ActivityGrouping,
   backgroundTaskSessions: BackgroundSessions | undefined,
   todayStartMs: number
 ): ActivitySection[] {
@@ -66,13 +66,13 @@ export function activitySections(
     // A failed Turn is news until read, as its mark is (GEN-290); a waiting Request lasts until answered.
     const rank = state === 'failed' && !session.unread ? undefined : needsYouRank[state]
     if (workingStates.has(state)) working.push(session)
-    else if (order === 'attention' && rank !== undefined) needsYou.push({ session, rank })
+    else if (grouping.attention && rank !== undefined) needsYou.push({ session, rank })
     else rest.push(session)
   }
   working.sort(byTurnStart)
   rest.sort(byActivity)
   const sections: ActivitySection[] = []
-  if (order === 'attention' && needsYou.length)
+  if (needsYou.length)
     sections.push({
       id: 'needs-you',
       label: activityLabels.needsYou,
@@ -83,18 +83,19 @@ export function activitySections(
     })
   if (working.length)
     sections.push({ id: 'working', label: activityLabels.working, count: working.length, sessions: working })
-  if (order === 'attention') {
+  if (!grouping.lastActivity) {
     if (rest.length) sections.push({ id: 'recent', label: activityLabels.recent, sessions: rest })
     return sections
   }
   // Last activity: the rest by local calendar day, newest day first. Activity dated after today
   // (a clock set back) counts as today.
   let day: ActivitySection | undefined
+  let start = todayStartMs
   for (const session of rest) {
-    const start = Math.min(localDayStart(session.lastActivityAtMs), todayStartMs)
-    const id = `day-${start}`
-    if (day?.id !== id) {
-      day = { id, label: activityDateLabel(start, todayStartMs), sessions: [] }
+    // Already newest first, so only crossing midnight requires another calendar conversion.
+    if (!day || session.lastActivityAtMs < start) {
+      start = Math.min(localDayStart(session.lastActivityAtMs), todayStartMs)
+      day = { id: `day-${start}`, label: activityDateLabel(start, todayStartMs), sessions: [] }
       sections.push(day)
     }
     day.sessions.push(session)

@@ -2,6 +2,8 @@
 // show, built from the same composites for the owner's review.
 import { defineFixture } from '@/fixtures/define-fixture'
 import { SidebarFrame } from '@/fixtures/sidebar-frame'
+import { defaultActivityGrouping } from '@/lib/activity-grouping'
+import { ActivityGroupingSample } from './sidebar-samples'
 import { SessionCard } from './session-card'
 import { SessionSection } from './session-list-groups'
 import { sessions } from './session-list-samples'
@@ -10,6 +12,15 @@ import { activityDateLabel, activityLabels } from './session-list-wording'
 const today = new Date(2026, 10, 29).getTime()
 const dateLabel = (year: number, month: number, day: number) =>
   activityDateLabel(new Date(year, month - 1, day).getTime(), today)
+
+/** Combined grouping, with attention taking priority over day headings (GEN-400). */
+export const combined = defineFixture({
+  render: () => (
+    <SidebarFrame>
+      <ActivityGroupingSample grouping={defaultActivityGrouping} />
+    </SidebarFrame>
+  )
+})
 
 /** A Session without a Project, in Needs you and in Recent: its card says so where the Project would be. */
 export const projectlessCards = defineFixture({
@@ -26,7 +37,7 @@ export const projectlessCards = defineFixture({
   )
 })
 
-/** Last activity past Yesterday: older days by their local date, with the year only for another year. */
+/** Last activity past Yesterday: weekdays this week, then dates with the year only for another year. */
 export const olderDateGroups = defineFixture({
   render: () => (
     <SidebarFrame>

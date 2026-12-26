@@ -19,7 +19,7 @@ function sidebarOrder(controller: SessionController) {
   if (preferences?.view === 'activity')
     return activitySections(
       sessions,
-      preferences.activityOrder,
+      preferences.activityGrouping,
       controller.source.backgroundTasks?.backgroundTaskSessions(),
       localDayStart(Date.now())
     ).flatMap((section) => section.sessions)
@@ -36,7 +36,7 @@ function sidebarOrder(controller: SessionController) {
 export function waitingSessions(controller: SessionController) {
   const sections = activitySections(
     listedSessions(controller.sidebar.read().sessions),
-    'attention',
+    { attention: true, lastActivity: false },
     controller.source.backgroundTasks?.backgroundTaskSessions(),
     localDayStart(Date.now())
   )

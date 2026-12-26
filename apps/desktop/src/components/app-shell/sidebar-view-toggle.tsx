@@ -1,31 +1,32 @@
+import { useState } from 'react'
+import { defaultActivityGrouping, type ActivityGrouping } from '@/lib/activity-grouping'
 import { FilterIcon } from '@/components/ui/icons'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
 import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuLabel,
-  ContextMenuRadioGroup,
-  ContextMenuRadioItem,
+  ContextMenuCheckboxItem,
+  ContextMenuItem,
+  ContextMenuSeparator,
   ContextMenuTrigger
 } from '@/components/ui/context-menu'
 import { IconButton } from '@/components/ui/icon-button'
 
 export type SidebarView = 'projects' | 'activity'
-/** How Activity orders Sessions: Needs you, Working and Recent; or Working, then date groups. */
-export type ActivityOrder = 'attention' | 'last-activity'
 
-const activityOrders: { value: ActivityOrder; label: string }[] = [
-  { value: 'attention', label: 'By attention' },
-  { value: 'last-activity', label: 'By last activity' }
-]
+const groupings = [
+  { key: 'attention', label: 'Attention' },
+  { key: 'lastActivity', label: 'Last activity' }
+] as const
 
 type SidebarViewToggleProps = {
   view: SidebarView
   /** Absent while Activity view is not connected: the toggle holds its place and says so. */
   onViewChange?: (view: SidebarView) => void
-  activityOrder?: ActivityOrder
-  /** Right-click chooses the order; choosing one also shows Activity in it. */
-  onActivityOrderChange?: (order: ActivityOrder) => void
+  activityGrouping?: ActivityGrouping
+  /** Right-click changes the grouping and shows Activity. */
+  onActivityGroupingChange?: (grouping: ActivityGrouping) => void
 }
 
 /**
@@ -36,9 +37,10 @@ type SidebarViewToggleProps = {
 export function SidebarViewToggle({
   view,
   onViewChange,
-  activityOrder = 'attention',
-  onActivityOrderChange
+  activityGrouping = defaultActivityGrouping,
+  onActivityGroupingChange
 }: SidebarViewToggleProps) {
+  const [overlay, setOverlay] = useState<'hint' | 'menu' | null>(null)
   const activity = view === 'activity'
   if (!onViewChange)
     return (
@@ -55,6 +57,10 @@ export function SidebarViewToggle({
     <IconButton
       label="Activity view"
       hint={<ShortcutHint id={activity ? 'projects-view' : 'activity-view'} />}
+      tooltipOpen={overlay === 'hint'}
+      onTooltipOpenChange={(open) => {
+        setOverlay((current) => (current === 'menu' ? current : open ? 'hint' : null))
+      }}
       aria-pressed={activity}
       onClick={() => onViewChange(activity ? 'projects' : 'activity')}
       className="text-sidebar-secondary-foreground"
@@ -62,22 +68,29 @@ export function SidebarViewToggle({
       <FilterIcon />
     </IconButton>
   )
-  if (!onActivityOrderChange) return toggle
+  if (!onActivityGroupingChange) return toggle
   return (
-    <ContextMenu modal={false}>
+    <ContextMenu modal={false} onOpenChange={(open) => setOverlay(open ? 'menu' : null)}>
       <ContextMenuTrigger asChild>{toggle}</ContextMenuTrigger>
       <ContextMenuContent className="min-w-44">
-        <ContextMenuLabel>Activity order</ContextMenuLabel>
-        <ContextMenuRadioGroup
-          value={activityOrder}
-          onValueChange={(value) => onActivityOrderChange(value as ActivityOrder)}
+        <ContextMenuLabel>Group by</ContextMenuLabel>
+        {groupings.map(({ key, label }) => (
+          <ContextMenuCheckboxItem
+            key={key}
+            checked={activityGrouping[key]}
+            onSelect={(event) => event.preventDefault()}
+            onCheckedChange={(checked) => onActivityGroupingChange({ ...activityGrouping, [key]: checked })}
+          >
+            {label}
+          </ContextMenuCheckboxItem>
+        ))}
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          disabled={groupings.every(({ key }) => activityGrouping[key] === defaultActivityGrouping[key])}
+          onSelect={() => onActivityGroupingChange(defaultActivityGrouping)}
         >
-          {activityOrders.map((order) => (
-            <ContextMenuRadioItem key={order.value} value={order.value}>
-              {order.label}
-            </ContextMenuRadioItem>
-          ))}
-        </ContextMenuRadioGroup>
+          Reset filters
+        </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
   )

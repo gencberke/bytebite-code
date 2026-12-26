@@ -1,5 +1,6 @@
 // Fixture support: the owner's reference sidebar compositions, built from the session list
 // composites. Ordering logic belongs to the engine and the screen layer.
+import type { ActivityGrouping } from '@/lib/activity-grouping'
 import { PlusIcon } from '@/components/ui/icons'
 import { IconButton } from '@/components/ui/icon-button'
 import { SessionCard } from './session-card'
@@ -90,6 +91,30 @@ export function ActivityByLastActivitySample() {
       <SessionSection label="Yesterday">
         <SessionCard session={{ ...sessions.flakyTest, timeLabel: '1d' }} />
       </SessionSection>
+    </>
+  )
+}
+
+/** Keep the same cards in the interactive shell while combining the two grouping choices. */
+export function ActivityGroupingSample({ grouping }: { grouping: ActivityGrouping }) {
+  const approval = <SessionCard session={sessions.idempotency} current />
+  const yesterday = <SessionCard session={{ ...sessions.flakyTest, timeLabel: '1d' }} />
+  return (
+    <>
+      {grouping.attention && (
+        <SessionSection label="Needs you" count={1}>
+          {approval}
+        </SessionSection>
+      )}
+      <SessionSection label="Working" count={1}>
+        <SessionCard session={sessions.literature} />
+      </SessionSection>
+      <SessionSection label={grouping.lastActivity ? 'Today' : 'Recent'}>
+        <SessionCard session={sessions.designReference} />
+        {!grouping.attention && approval}
+        {!grouping.lastActivity && yesterday}
+      </SessionSection>
+      {grouping.lastActivity && <SessionSection label="Yesterday">{yesterday}</SessionSection>}
     </>
   )
 }

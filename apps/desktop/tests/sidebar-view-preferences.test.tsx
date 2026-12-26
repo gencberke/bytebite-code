@@ -36,9 +36,11 @@ registerHooks({
 })
 
 const key = 'general.sidebar'
+const datesOnly = { attention: false, lastActivity: true }
+const combined = { attention: true, lastActivity: true }
 const isSidebarSave = (command: Command | undefined) => command?.kind === 'saveSetting' && command.setting.key === key
 
-test('the sidebar view and Activity order are saved, restored, and a refused save returns the saved choice', async () => {
+test('the sidebar view and Activity groups are saved, restored, and a refused save returns the saved choice', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true })
   const window = dom.window
   window.HTMLElement.prototype.scrollTo = function () {}
@@ -107,7 +109,8 @@ test('the sidebar view and Activity order are saved, restored, and a refused sav
   let stored: unknown = { view: 'activity', activityOrder: 'last-activity' }
   let refuse = false
   const engine = new ScriptedEngine()
-  engine.addSession('done', { summary: { lastActivityAtMs: Date.now() - 60_000 } })
+  engine.addSession('done', { summary: { lastActivityAtMs: Date.now() } })
+  engine.addSession('waiting', { summary: { pendingRequests: 1, lastActivityAtMs: 1 } })
   engine.addSession('running', { status: 'working', summary: { latestTurnStatus: 'working' } })
   engine.handlers.set('read_settings', () => ({
     sequence: engine.snapshot.sequence,
@@ -203,33 +206,58 @@ test('the sidebar view and Activity order are saved, restored, and a refused sav
       'Settings no longer chooses the order; the view button does'
     )
 
-    // ⌘1 shows Projects and saves it with the order kept.
+    assert.equal(sidebarSaves().length, 0, 'opening a legacy choice never rewrites it')
+
+    // ⌘1 shows Projects and saves it with the grouping kept.
     await press('1')
     assert.equal(toggle().getAttribute('aria-pressed'), 'false')
     await flush()
-    assert.deepEqual(stored, { view: 'projects', activityOrder: 'last-activity' })
+    assert.deepEqual(stored, { view: 'projects', activityGrouping: datesOnly })
     assert.equal(sidebarView(), 'Projects', 'Settings agrees')
 
     // The view button's right-click marks the saved order; choosing another shows Activity in it.
     await React.act(async () => {
       toggle().dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }))
     })
-    const orders = () => [...window.document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+    const checks = () => [...window.document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')]
     assert.deepEqual(
-      orders().map((item) => [item.textContent, item.getAttribute('aria-checked')]),
+      checks().map((item) => [item.textContent, item.getAttribute('aria-checked')]),
       [
-        ['By attention', 'false'],
-        ['By last activity', 'true']
+        ['Attention', 'false'],
+        ['Last activity', 'true']
       ]
     )
-    await React.act(async () => orders()[0]!.click())
+    await React.act(async () => checks()[0]!.click())
     await flush()
     assert.equal(toggle().getAttribute('aria-pressed'), 'true')
+    assert.deepEqual(sectionLabels(), ['Needs you', 'Working', 'Today'])
+    assert.deepEqual(
+      checks().map((item) => item.getAttribute('aria-checked')),
+      ['true', 'true']
+    )
+    assert.deepEqual(stored, { view: 'activity', activityGrouping: combined })
+    // Multiple changes use one menu and preserve the previous tick, even before the save returns.
+    const pending = engine.hold((call) => call.name === 'dispatch' && isSidebarSave(call.args.command))
+    await React.act(async () => checks()[1]!.click())
+    await React.act(async () => checks()[0]!.click())
+    assert.deepEqual(
+      checks().map((item) => item.getAttribute('aria-checked')),
+      ['false', 'false']
+    )
     assert.deepEqual(sectionLabels(), ['Working', 'Recent'])
-    assert.deepEqual(stored, { view: 'activity', activityOrder: 'attention' })
+    pending.release()
+    await flush()
+    assert.deepEqual(stored, { view: 'activity', activityGrouping: { attention: false, lastActivity: false } })
+    const reset = window.document.querySelector<HTMLElement>('[role="menuitem"]')!
+    assert.equal(reset.textContent, 'Reset filters')
+    await React.act(async () => reset.click())
+    await flush()
+    assert.equal(checks().length, 0)
+    assert.deepEqual(sectionLabels(), ['Needs you', 'Working', 'Today'])
+    assert.deepEqual(stored, { view: 'activity', activityGrouping: combined })
     await press('2')
     await flush()
-    assert.equal(sidebarSaves().length, 2, 'one save for the order and its view; the view already shown saves nothing')
+    assert.equal(sidebarSaves().length, 5, 'one save per change, none for the view already shown')
 
     // A refused save shows the choice while it is pending, then returns to the saved one and says so.
     const savedMessage = () => window.document.body.textContent?.includes('All changes saved')
@@ -242,7 +270,7 @@ test('the sidebar view and Activity order are saved, restored, and a refused sav
     await flush()
     assert.equal(toggle().getAttribute('aria-pressed'), 'true', 'the last saved view is back')
     assert.equal(sidebarView(), 'Activity')
-    assert.deepEqual(stored, { view: 'activity', activityOrder: 'attention' })
+    assert.deepEqual(stored, { view: 'activity', activityGrouping: combined })
     assert.match(
       controller.actionError ?? '',
       /^Settings storage is read-only\. The sidebar view could not be saved\. Your last saved choice is still in use\.$/
@@ -268,6 +296,9 @@ test('the sidebar view and Activity order are saved, restored, and a refused sav
       engine.dispatched.slice(startup).every((command) => isSidebarSave(command)),
       'only the choices were saved; nothing was marked read'
     )
+    await press('ArrowDown')
+    await flush()
+    assert.equal(controller.read().selected, 'waiting', 'next follows the combined sidebar, even for an old request')
   } finally {
     await React.act(async () => root.unmount())
     app.close()
@@ -279,7 +310,7 @@ test('the sidebar view and Activity order are saved, restored, and a refused sav
     await reopened.source.settingsStore.load()
     assert.deepEqual(reopened.controller.source.sidebarPreferences?.read(), {
       view: 'activity',
-      activityOrder: 'attention'
+      activityGrouping: combined
     })
   } finally {
     reopened.close()
@@ -289,6 +320,18 @@ test('the sidebar view and Activity order are saved, restored, and a refused sav
     }
     window.close()
   }
+})
+
+test('saved Attention stays separate and an invalid flag leaves the other choice intact', async () => {
+  const { sidebarPreferencesFromSetting } = await import('../src/app-source/sidebar-preferences-source')
+  assert.deepEqual(sidebarPreferencesFromSetting({ activityOrder: 'attention' }).activityGrouping, {
+    attention: true,
+    lastActivity: false
+  })
+  assert.deepEqual(
+    sidebarPreferencesFromSetting({ activityGrouping: { attention: false, lastActivity: 'bad' } }).activityGrouping,
+    datesOnly
+  )
 })
 
 test('an accepted sidebar save does not undo a newer choice another window saved meanwhile', async () => {
@@ -307,5 +350,5 @@ test('an accepted sidebar save does not undo a newer choice another window saved
   preferences.setting(3, { view: 'projects', activityOrder: 'last-activity' })
   resolve({ commandId: 'command-1', accepted: true, sessionId: null, turnId: null, projectId: null, error: null })
   await save
-  assert.deepEqual(preferences.read(), { view: 'projects', activityOrder: 'last-activity' })
+  assert.deepEqual(preferences.read(), { view: 'projects', activityGrouping: datesOnly })
 })

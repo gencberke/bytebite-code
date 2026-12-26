@@ -2,38 +2,38 @@
 
 Status: agreed
 
-[Activity package](https://linear.app/gencberke/issue/GEN-77).
+[Activity package](https://linear.app/gencberke/issue/GEN-77) · [Combined groups](https://linear.app/gencberke/issue/GEN-400).
 
 Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `apps/web/src/components/Sidebar.tsx`, `apps/web/src/sidebarProjectGrouping.ts`.
 
 ## Purpose
 
-GEN-77 (R3) makes Sessions discoverable by attention or recent activity across Projects. `screens/session-list-mapping.ts` supplies each Session's state, `screens/activity-sections.ts` groups and orders the summaries, and the Session card composite draws them. The shell toggle, ⌘1/⌘2 and Settings → General choose the view; the toggle's right-click chooses the order (owner, 2026-11-30). Both are saved as the `general.sidebar` setting ([settings storage](settings-storage.md#defined-keys)).
+GEN-77 (R3) makes Sessions discoverable by attention or recent activity across Projects. `screens/session-list-mapping.ts` supplies each Session's state, `screens/activity-sections.ts` groups and orders the summaries, and the Session card composite draws them. The shell toggle, ⌘1/⌘2 and Settings → General choose the view. Right-click the toggle to change the grouping. Both are saved as the `general.sidebar` setting ([settings storage](settings-storage.md#defined-keys)).
 
 ## Entities
 
-The default is Projects with Attention on first entering Activity. One saved sidebar view (Projects or Activity) and Activity order (Last activity or Attention) belong to the user. A card has a Session ID, Project when present, the workspace's worktree when the Session runs in one, title, last meaningful activity, latest reply or actionable reason, state and existing unread marker. A card without a Project says "Without a project" where the Project would be. A worktree shows its mark before the branch it has checked out. A plain checkout shows no branch: it moves with every switch, and the composer shows it (owner, 2026-11-30).
+The sidebar starts in Projects. Activity starts with both Attention and Last activity checked. Existing single choices stay as saved. A card has a Session ID, Project when present, the workspace's worktree when the Session runs in one, title, last meaningful activity, latest reply or actionable reason, state and existing unread marker. A card without a Project says "Without a project" where the Project would be. A worktree shows its mark before the branch it has checked out. A plain checkout shows no branch: it moves with every switch, and the composer shows it (owner, 2026-11-30).
 
 ## States and transitions
 
 | Current state | Trigger | Result |
 | --- | --- | --- |
 | Projects | Toggle, ⌘2 or Settings | Show Activity in its saved order without changing the selected Session. |
-| Any view | Right-click the toggle, choose an order | Save the order and show Activity in it; the menu marks the saved order. |
-| Activity | Choose Last activity | Show Working separately. Group remaining Sessions by local calendar date, newest group and activity first. |
-| Activity | Choose Attention | Place actionable Sessions in Needs you, running work in Working, and the rest in Recent. Rank errors, unread failures and limits first, then approvals, questions and paused queues. Sort newest first within each rank. |
+| Any view | Right-click the toggle and change a checkbox | Show Activity and save the view and both choices together. Keep the menu open for further changes. Reset filters restores both checks. |
+| Activity | Toggle Attention | When checked, lift actionable Sessions into Needs you above Working. Rank errors, unread failures and limits first, then approvals, questions and paused queues. Sort newest first within each rank. |
+| Activity | Toggle Last activity | Below Working, show the remaining Sessions by local day when checked, or in Recent when unchecked. Newest activity comes first. With both off only Working and Recent remain. |
 | Visible card | State changes | Move once to its new section. On completion leave Working and use the completion time. Use Today, Yesterday and descending older local dates. Refresh date labels across local midnight. |
 | Working card | Its Turn produces a message, a tool call or any other event | Keep its place. Working lists the newest Turn first, so a card moves when a Turn starts or ends, not while one runs (owner, 2026-12-14). |
 | Any view | Open card, or switch back with ⌘1 | Open the same Session through existing navigation or restore Projects ordering. Settings and keyboard changes agree. |
 
-- A Session's state is the sidebar row's state. When the engine reports that a Session cannot continue, it shows Error in place of Done or Idle until the block clears. Needs you holds these errors, a failed latest Turn while the Session is unread (a read failure is in Recent unless the queue is still waiting for Resume, GEN-290), pending approval Requests or questions, a Limited Session whether read or not ([limit recovery](limit-recovery.md), GEN-72), and, after them, a held queue whose messages wait for Resume (GEN-245); Working holds a working or stopping Turn and running provider or delegated agents, which show the Working mark after their Turn ends too (owner, 2026-12-22, GEN-319). A Session with an unpaused follow-up waiting behind a live task keeps the background ring in Working. A background command alone leaves the Turn result intact. Recent holds the rest. Last activity has no Needs you: those Sessions sit in their date group.
+- A Session's state is the sidebar row's state. When the engine reports that a Session cannot continue, it shows Error in place of Done or Idle until the block clears. Needs you holds these errors, a failed latest Turn while the Session is unread (a read failure returns to Recent or its day unless the queue is still waiting for Resume, GEN-290), pending approval Requests or questions, a Limited Session whether read or not ([limit recovery](limit-recovery.md), GEN-72), and, after them, a held queue whose messages wait for Resume (GEN-245); Working holds a working or stopping Turn and running provider or delegated agents, which show the Working mark after their Turn ends too (owner, 2026-12-22, GEN-319). A Session with an unpaused follow-up waiting behind a live task keeps the background ring in Working. A background command alone leaves the Turn result intact. With Attention off, actionable Sessions stay in Recent or their day.
 - Needs you and Working show their counts. A card shows its state as an icon. The top row includes a relative last activity time unless working or awaiting a question or approval (GEN-304). When the completion mark expires, a still-running task takes its place as a grey ring on the card, Project row and tab. This does not move the Session back to Working. Stop remains in Session details. Project rows omit the time (GEN-290); the icon's name is for assistive technology. Done and Failed keep their mark while unread and for 30 seconds after the Session is read ([surfaces](../design/surfaces.md#shell-and-sidebar)).
-- Date groups are Today, Yesterday, then the local date with its weekday, and the year only when it is not the current year. Activity dated after today counts as today. Labels follow the minute clock, so they change within a minute of local midnight.
+- Today and Yesterday take precedence. Use just the weekday for other days since local Monday. Earlier headings include the weekday, month and day, adding the year outside the current year. Activity dated after today counts as today. Labels follow the minute clock, so they change within a minute of local midnight.
 - ⌘↑/⌘↓ step through Sessions in the order the current view lists them.
 
 ## Commands and events
 
-Set sidebar view(view), set Activity order(order), open Session(id). Read session checkouts returns the checkout of each active Session's workspace, read from its Git HEAD once per workspace. The window reads them only while Activity shows: when it opens, when a workspace not read before appears, after a branch switch or a settled Turn, and when the window takes focus. Reads do not overlap, and a read that finds what is shown changes nothing on screen. Projects view reads none. The window shows a choice at once and saves the whole `general.sidebar` value in the order the choices were made; choosing what is already shown saves nothing. Reconcile summary events with their sequence. Opening a card uses existing selection and read acknowledgement. Focus traversal and keyboard activation follow the card when its group changes.
+Set sidebar view(view), set Activity grouping(attention, lastActivity), open Session(id). Read session checkouts returns the checkout of each active Session's workspace, read from its Git HEAD once per workspace. The window reads them only while Activity shows: when it opens, when a workspace not read before appears, after a branch switch or a settled Turn, and when the window takes focus. Reads do not overlap, and a read that finds what is shown changes nothing on screen. Projects view reads none. The window shows a choice at once and saves the whole `general.sidebar` value in the order the choices were made; choosing what is already shown saves nothing. Reconcile summary events with their sequence. Opening a card uses existing selection and read acknowledgement. Focus traversal and keyboard activation follow the card when its group changes.
 
 ## Invariants
 
@@ -49,8 +49,8 @@ R3 specifies an Activity layout beyond T3's Project grouping. Follow the card de
 
 ## Open questions
 
-None for the ordering and defaults agreed on [GEN-77](https://linear.app/gencberke/issue/GEN-77).
+None for the independent checkboxes.
 
 ## Acceptance
 
-Switch between Projects and Activity and reopen the saved order. With a working Session and one awaiting an answer, check grouping and navigation to the correct Session.
+Try all four combinations. Switch between Projects and Activity and reopen the saved grouping. With a working Session and one awaiting an answer, check grouping and navigation to the correct Session.

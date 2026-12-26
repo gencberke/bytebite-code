@@ -3,7 +3,8 @@ import { foldedGroups, rememberFoldedGroups } from '@/app/project-preferences'
 import { ComposeEditSquareIcon, GridIcon, PluginIcon, PlusIcon } from '@/components/ui/icons'
 import { type ReactNode, memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { Command, Project, SessionSummary, WorkspaceCheckout } from '@/generated/contracts'
-import type { ActivityOrder, SidebarView } from '@/app-source/sidebar-preferences-source'
+import type { SidebarView } from '@/app-source/sidebar-preferences-source'
+import { defaultActivityGrouping, type ActivityGrouping } from '@/lib/activity-grouping'
 import { SidebarContent } from '@/components/app-shell/sidebar-content'
 import { SidebarNavButton } from '@/components/app-shell/sidebar-nav-button'
 import { SidebarSearchButton } from '@/components/app-shell/sidebar-search-button'
@@ -55,11 +56,11 @@ type Props = {
   onCommand: (command: Command) => Promise<boolean>
   /** Projects unless Activity was chosen. */
   view?: SidebarView
-  activityOrder?: ActivityOrder
+  activityGrouping?: ActivityGrouping
   /** Absent while the view cannot be chosen: the toggle holds its place and says so. */
   onViewChange?: (view: SidebarView) => void
-  /** The view toggle's right-click; choosing an order also shows Activity. */
-  onActivityOrderChange?: (order: ActivityOrder) => void
+  /** The view toggle's right-click; changing the grouping also shows Activity. */
+  onActivityGroupingChange?: (grouping: ActivityGrouping) => void
   /** Each workspace's checkout, read while Activity shows; a card shows its worktree. */
   checkouts?: ReadonlyMap<string, WorkspaceCheckout>
 }
@@ -210,9 +211,9 @@ export function SessionSidebar({
   onCommand,
   commandId,
   view = 'projects',
-  activityOrder = 'attention',
+  activityGrouping = defaultActivityGrouping,
   onViewChange,
-  onActivityOrderChange,
+  onActivityGroupingChange,
   checkouts
 }: Props) {
   const [collapsed, setCollapsed] = useState(foldedGroups)
@@ -263,8 +264,8 @@ export function SessionSidebar({
   const shelvesByProject = useMemo(() => (activity ? undefined : sidebarSessions(sessions)), [activity, sessions])
   const todayStart = useTodayStart()
   const sections = useMemo(
-    () => (activity ? activitySections(sessions, activityOrder, backgroundTaskSessions, todayStart) : []),
-    [activity, sessions, activityOrder, backgroundTaskSessions, todayStart]
+    () => (activity ? activitySections(sessions, activityGrouping, backgroundTaskSessions, todayStart) : []),
+    [activity, sessions, activityGrouping, backgroundTaskSessions, todayStart]
   )
   const renderSession = (session: SessionSummary, underProject = false, card?: SidebarSessionItemProps['card']) => (
     <SidebarSessionItem
@@ -325,8 +326,8 @@ export function SessionSidebar({
           <SidebarViewToggle
             view={view}
             onViewChange={onViewChange}
-            activityOrder={activityOrder}
-            onActivityOrderChange={onActivityOrderChange}
+            activityGrouping={activityGrouping}
+            onActivityGroupingChange={onActivityGroupingChange}
           />
           <SidebarSearchButton onOpen={onSearch} />
         </>
