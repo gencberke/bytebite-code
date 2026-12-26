@@ -1491,6 +1491,11 @@ ablation measurements on Apple M2 (`artifacts/measure-matrix/2026-11-25T13-07-58
    *Proposed 2026-12-25, pending owner review: add `10%` (`min`).* Windows shows the
    desktop without blur, so sharp text behind the window still competes at 20%.
    The conversation lets 6% through.
+   *Proposed 2026-12-26, pending owner review: on Windows only, offer `20%`, `40%`,
+   `60%` and `80%`, each letting through a quarter of the amount it names.* Without
+   blur even 10% was too much there. The chrome lets 5%, 10%, 15% and 20% through and
+   the conversation 3%, 6%, 9% and 12%. A saved `min` shows as `20%` and a saved
+   `mediumLow` as `40%`; the stored value stays. macOS is unchanged.
 3. **Migration.** Saved `translucent` and `liquidGlass` values decode to `medium`
    (40%), matching the prior tuned opacity without regressing readability.
 

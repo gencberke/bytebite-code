@@ -4,6 +4,7 @@ import type { TimelineDetail } from '@/components/session-timeline/timeline-deta
 import { ClipboardWriter } from '@/components/session-timeline/copy-button'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
+import { isWindowsPlatform } from '@/lib/desktop-platform'
 import { shortcutLabel } from '@/lib/shortcuts'
 import { useContext, useEffect, useState } from 'react'
 import { RowError } from './provider-parts'
@@ -144,6 +145,12 @@ function OwnScenes({ prompt, problems, onOpenFolder }: OwnScenesView) {
   )
 }
 
+/** Windows offers no 10% or 30% (D-66); main.css paints a saved one as the next level up. */
+function windowsTranslucency(value: TranslucencySetting) {
+  if (value === 'min') return 'low'
+  return value === 'mediumLow' ? 'medium' : value
+}
+
 export function AppearanceSettings({
   value,
   ownScenes,
@@ -154,6 +161,11 @@ export function AppearanceSettings({
   ownScenes?: OwnScenesView
   onValueChange: (value: AppearanceSettingsValue) => void
 }) {
+  const transparency = {
+    label: 'Transparency',
+    description: 'Show the desktop through the window. Conversations stay more opaque for readability.',
+    onChange: (translucency: TranslucencySetting) => onChange({ ...value, translucency })
+  }
   return (
     <>
       <SettingsGroup title="Theme" showTitle={false}>
@@ -255,13 +267,19 @@ export function AppearanceSettings({
         />
       </SettingsGroup>
       <SettingsGroup title="Transparency" showTitle={false}>
-        <ChoiceRow
-          label="Transparency"
-          description="Show the desktop through the window. Conversations stay more opaque for readability."
-          value={value.translucency}
-          options={{ off: 'Off', min: '10%', low: '20%', mediumLow: '30%', medium: '40%', high: '60%', max: '80%' }}
-          onChange={(translucency) => onChange({ ...value, translucency })}
-        />
+        {isWindowsPlatform ? (
+          <ChoiceRow
+            {...transparency}
+            value={windowsTranslucency(value.translucency)}
+            options={{ off: 'Off', low: '20%', medium: '40%', high: '60%', max: '80%' }}
+          />
+        ) : (
+          <ChoiceRow
+            {...transparency}
+            value={value.translucency}
+            options={{ off: 'Off', min: '10%', low: '20%', mediumLow: '30%', medium: '40%', high: '60%', max: '80%' }}
+          />
+        )}
       </SettingsGroup>
     </>
   )

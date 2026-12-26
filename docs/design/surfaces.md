@@ -588,7 +588,8 @@ expand the implementation scope above.
   the sidebar, the conversation, the composer (glass over the transcript) and
   Settings together, keeping the conversation panel more opaque than the chrome
   (94%, 88%, 82%, 75%, 60% or 45% opaque, measured over the desktop with the chrome's tint
-  beneath it) so text keeps its contrast. Legacy `translucent` and `liquidGlass`
+  beneath it) so text keeps its contrast. Windows has no blur, so it offers Off,
+  20%, 40%, 60% or 80% and lets a quarter of the named amount through. Legacy `translucent` and `liquidGlass`
   values and earlier per-surface switches migrate
   to the nearest offered level. The window has no native title bar: the traffic lights sit
   on the sidebar's top row, in the inset the shell reserves, and the top rows drag the

@@ -58,7 +58,7 @@ function WindowsFrame() {
 }
 
 const container = document.getElementById('root')!
-if (isWindowsPlatform) container.dataset.windowsFrame = ''
+if (isWindowsPlatform) document.documentElement.dataset.windowsFrame = ''
 // Tauri listens on document for presses on drag regions. Leave native scrollbars
 // on scrollable drag headers (tab strips, Dashboard header) to the WebView.
 container.addEventListener('mousedown', (event) => {
