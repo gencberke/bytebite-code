@@ -101,6 +101,8 @@ type UnconfirmedSend = {
   /** A receipt stays on the shortcut that submitted it. */
   viaAlternate?: true
   text: string
+  /** The draft text sent, before comments and Skills; words typed after it stay for the next message. */
+  draftText?: string
   attachmentIds: string[]
   /** The Skills sent, by name; a changed selection is another message. */
   skillNames?: string[]
@@ -125,6 +127,7 @@ function validAttempt(key: string, pending: UnconfirmedSend) {
     typeof pending.text !== 'string' ||
     command.text !== pending.text ||
     !ids(pending.attachmentIds) ||
+    (pending.draftText !== undefined && typeof pending.draftText !== 'string') ||
     (pending.skillNames !== undefined && !ids(pending.skillNames))
   )
     return false
@@ -382,7 +385,18 @@ export class ComposerFlow {
     if (this.closed || archivedTarget(context) || (this.state.drafts[key]?.text ?? '') === value) return
     // A remote edit can be undone even after a reload. retryOf checks the actual
     // payload before using the saved ID, so different text still starts a new send.
-    if (!this.source.draftScope) this.forgetAll(key)
+    const attempts = this.store.unconfirmed.get(key)
+    if (attempts && !this.source.draftScope) {
+      for (const pending of [...attempts.values()]) {
+        // Keep an uncertain send only while the draft still starts with what it sent;
+        // editing the sent text still starts another message.
+        if (
+          pending.restoredRefused ||
+          typedAfter({ text: value }, { text: pending.draftText ?? pending.text }) === undefined
+        )
+          this.forget(key, pending)
+      }
+    }
     this.store.storage.write(key, value)
     this.update({ drafts: { ...this.state.drafts, [key]: { ...this.state.drafts[key], text: value } } }, key)
   }
@@ -855,7 +869,7 @@ export class ComposerFlow {
           pending.mode !== 'steer' &&
           !pending.restoredRefused &&
           !pending.viaAlternate &&
-          this.unchanged(target, pending)
+          this.retriable(target, pending)
         )
           mode = pending.mode
       }
@@ -974,6 +988,7 @@ export class ComposerFlow {
           mode,
           viaAlternate: viaAlternate ? true : undefined,
           text,
+          draftText: capturedText?.comments?.length ? capturedText.text : undefined,
           attachmentIds: attachments.map((item) => item.id),
           skillNames: skills.length ? skills.map((skill) => skill.name) : undefined,
           consumeIds,
@@ -1070,10 +1085,7 @@ export class ComposerFlow {
     } catch (error) {
       if (this.store.closed) return
       if (pending) {
-        if (
-          error instanceof UnconfirmedCommand &&
-          (this.source.draftScope || this.state.drafts[key] === capturedText)
-        ) {
+        if (error instanceof UnconfirmedCommand) {
           pending.command = error.command
           if (this.store.unconfirmed.get(key)?.get(mode) === pending) this.rememberUnconfirmed(key, pending)
         } else this.forget(key, pending)
@@ -1111,20 +1123,18 @@ export class ComposerFlow {
 
   private retryOf(target: AttachmentTarget, mode: ComposerSendMode, steerTurnId?: string) {
     const pending = this.store.unconfirmed.get(attachmentTargetKey(target))?.get(mode)
-    if (!pending || pending.restoredRefused || !this.unchanged(target, pending)) return undefined
+    if (!pending || pending.restoredRefused || !this.retriable(target, pending)) return undefined
     // A restored image retry only ever replays the saved command with its original Turn and id.
     if (pending.mode === 'steer' && pending.steerTurnId !== steerTurnId && !this.store.restoredFiles.has(pending))
       return undefined
     return pending
   }
 
-  private unchanged(target: AttachmentTarget, unconfirmed: UnconfirmedSend) {
-    const draft = this.state.drafts[attachmentTargetKey(target)]
+  private samePayload(target: AttachmentTarget, unconfirmed: UnconfirmedSend) {
     const ids = this.source.attachments?.draft(target).map((item) => item.id) ?? []
     const skills = this.readSkills(target).map((skill) => skill.name)
     const sent = unconfirmed.skillNames ?? []
     return (
-      outgoingText(draft) === unconfirmed.text &&
       skills.length === sent.length &&
       skills.every((name, index) => name === sent[index]) &&
       ((ids.length === 0 && this.store.restoredFiles.has(unconfirmed)) ||
@@ -1133,11 +1143,39 @@ export class ComposerFlow {
     )
   }
 
+  private unchanged(target: AttachmentTarget, unconfirmed: UnconfirmedSend) {
+    const draft = this.state.drafts[attachmentTargetKey(target)]
+    return this.samePayload(target, unconfirmed) && outgoingText(draft) === unconfirmed.text
+  }
+
+  private retriable(target: AttachmentTarget, unconfirmed: UnconfirmedSend) {
+    if (!this.samePayload(target, unconfirmed)) return false
+    const draft = this.state.drafts[attachmentTargetKey(target)]
+    if (outgoingText(draft) === unconfirmed.text) return true
+    const original = { ...draft, text: unconfirmed.draftText ?? unconfirmed.text }
+    // Only words appended to the original draft may follow its receipt.
+    // A changed quote or removed Session reference is an edit.
+    const refs = splitSessionReferences(draft?.text ?? '').ids
+    return (
+      outgoingText(original) === unconfirmed.text &&
+      splitSessionReferences(original.text).ids.every((id) => refs.includes(id)) &&
+      typedAfter(draft, original) !== undefined
+    )
+  }
+
   /** Resolve an unconfirmed send with its original command id, content and target. */
   private async resend(unconfirmed: UnconfirmedSend, context: ComposerContext) {
     const key = attachmentTargetKey(context.target)
     context.beforeSend(unconfirmed.mode)
-    const capturedText = this.state.drafts[key]
+    const current = this.state.drafts[key]
+    // Remember what was sent so words typed after it stay in the draft once this resolves.
+    // Older saved attempts have no raw sent text; an unchanged draft still leaves comments to clear.
+    const capturedText =
+      unconfirmed.draftText !== undefined
+        ? { text: unconfirmed.draftText }
+        : this.unchanged(context.target, unconfirmed)
+          ? current
+          : { text: unconfirmed.text }
     this.patch(key, { sending: true, error: undefined })
     try {
       const receipt = await this.source.submit(unconfirmed.command)

@@ -6,8 +6,12 @@ use bytebite_code_contracts::{
 use sha2::{Digest, Sha256};
 use std::{
     collections::VecDeque,
+    future::Future,
     time::{Duration, Instant},
 };
+
+const DELIVERY_ATTEMPTS: usize = 3;
+const DELIVERY_RETRY: Duration = Duration::from_secs(1);
 
 pub struct Notice {
     session: String,
@@ -106,9 +110,38 @@ impl Addresses {
     }
 }
 
+/// Deliver one notice with bounded retries. Reuse the same opaque reference and
+/// event ID so a lost reply cannot create a second push.
+pub(super) async fn deliver<F, Fut>(
+    call: RemoteDirectoryCall,
+    mut authorized: impl FnMut() -> bool,
+    mut send: F,
+) -> bool
+where
+    F: FnMut(RemoteDirectoryCall) -> Fut,
+    Fut: Future<Output = Result<(), String>>,
+{
+    for attempt in 0..DELIVERY_ATTEMPTS {
+        if !authorized() {
+            return false;
+        }
+        match send(call.clone()).await {
+            Ok(()) => return true,
+            Err(message) if message == super::directory::DENIED => return false,
+            Err(_) if attempt + 1 < DELIVERY_ATTEMPTS => {
+                tokio::time::sleep(DELIVERY_RETRY * (1u32 << attempt)).await;
+            }
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::directory::OFFLINE;
+    use std::cell::{Cell, RefCell};
     #[test]
     fn a_notice_only_navigates_the_current_grant_and_deduplicates() {
         let mut addresses = Addresses::default();
@@ -138,5 +171,92 @@ mod tests {
             Some(notice.session.clone())
         );
         assert!(addresses.insert(&notice, &grant).is_none());
+    }
+
+    fn notice_call(event: &str) -> RemoteDirectoryCall {
+        RemoteDirectoryCall::Notify {
+            client_id: "phone".into(),
+            reference: "a".repeat(32),
+            category: Category::Approval,
+            event_id: format!("{event:0>64}"),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn transient_failures_retry_the_same_id_within_a_bound() {
+        let call = notice_call("1");
+        let calls = RefCell::new(Vec::new());
+        let failures = Cell::new(2);
+        let started = tokio::time::Instant::now();
+        let delivered = deliver(
+            call.clone(),
+            || true,
+            |value| {
+                calls
+                    .borrow_mut()
+                    .push(serde_json::to_value(&value).unwrap());
+                let failed = failures.get() > 0;
+                if failed {
+                    failures.set(failures.get() - 1);
+                }
+                std::future::ready(if failed {
+                    Err(OFFLINE.to_owned())
+                } else {
+                    Ok(())
+                })
+            },
+        )
+        .await;
+        assert!(delivered);
+        assert!(started.elapsed() >= Duration::from_secs(3));
+        let calls = calls.into_inner();
+        assert_eq!(calls.len(), 3);
+        let first = serde_json::to_value(&call).unwrap();
+        assert!(calls.iter().all(|value| value == &first));
+
+        let exhausted = Cell::new(0);
+        let delivered = deliver(
+            call,
+            || true,
+            |_| {
+                exhausted.set(exhausted.get() + 1);
+                std::future::ready(Err(OFFLINE.to_owned()))
+            },
+        )
+        .await;
+        assert!(!delivered);
+        assert_eq!(exhausted.get(), DELIVERY_ATTEMPTS);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn revoked_grants_and_denied_deliveries_stop_without_retrying() {
+        let call = notice_call("2");
+        let permitted = Cell::new(true);
+        let calls = Cell::new(0);
+        let delivered = deliver(
+            call.clone(),
+            || permitted.get(),
+            |_| {
+                calls.set(calls.get() + 1);
+                permitted.set(false);
+                std::future::ready(Err(OFFLINE.to_owned()))
+            },
+        )
+        .await;
+        assert!(!delivered);
+        assert_eq!(calls.get(), 1);
+
+        let calls = Cell::new(0);
+        let delivered = deliver(
+            call,
+            || true,
+            |_| {
+                calls.set(calls.get() + 1);
+                std::future::ready(Err(super::super::directory::DENIED.to_owned()))
+            },
+        )
+        .await;
+        assert!(!delivered);
+        assert_eq!(calls.get(), 1);
     }
 }

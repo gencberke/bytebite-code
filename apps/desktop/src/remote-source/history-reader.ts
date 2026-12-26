@@ -7,9 +7,21 @@ export type Request = <K extends RemoteAgentReply['kind']>(call: RemoteAgentCall
 export function remoteHistory(request: Request, remember: (view: Reply<'sessionView'>) => void): HistoryReader {
   return {
     async control(sessionId) {
-      const view = await request({ kind: 'sessionView', sessionId }, 'sessionView')
-      remember(view)
-      return view.control
+      try {
+        const view = await request({ kind: 'sessionView', sessionId }, 'sessionView')
+        remember(view)
+        return view.control
+      } catch (error) {
+        if (
+          typeof error === 'object' &&
+          error !== null &&
+          'message' in error &&
+          String(error.message) === 'Session unavailable'
+        ) {
+          throw Object.assign(new Error('Session unavailable'), { code: 'sessionNotFound', sessionId })
+        }
+        throw error
+      }
     },
     async turns(sessionId, window) {
       return (await request({ kind: 'timeline', sessionId, window }, 'timeline')).page

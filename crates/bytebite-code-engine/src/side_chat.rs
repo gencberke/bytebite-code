@@ -11,6 +11,19 @@ pub(super) const ROLE: &str = "You are in a temporary side chat. Answer only the
 const LIMIT: usize = 8000;
 const OMITTED: &str = "[Earlier text omitted]\n";
 
+/// Characters one character occupies inside a JSON string literal, matching serde_json.
+fn json_char_len(ch: char) -> usize {
+    match ch {
+        '"' | '\\' | '\u{08}' | '\u{0c}' | '\n' | '\r' | '\t' => 2,
+        c if (c as u32) < 0x20 => 6,
+        _ => 1,
+    }
+}
+
+fn json_chars_len(text: &str) -> usize {
+    text.chars().map(json_char_len).sum()
+}
+
 impl State {
     pub(super) fn is_side_chat(&self, id: &str) -> bool {
         self.sessions
@@ -136,7 +149,9 @@ impl State {
                 ))
             })
             .map_err(|e| e.to_string())?;
-        let mut remaining = LIMIT - OMITTED.len();
+        // The JSON string literal (including its two quotes) must fit the same character
+        // budget as the labels and omission marker.
+        let mut remaining = LIMIT - 2 - json_chars_len(OMITTED);
         let mut lines = vec![];
         for (index, row) in rows.enumerate() {
             let (id, kind, done) = row.map_err(|e| e.to_string())?;
@@ -147,43 +162,55 @@ impl State {
             } else {
                 "Assistant (partial)"
             };
-            if index == 100 || remaining <= label.len() + 3 {
+            let prefix = format!("{label}: ");
+            let fixed = json_chars_len(&prefix) + json_char_len('\n');
+            if index == 100 || remaining <= fixed {
                 lines.push(OMITTED.to_owned());
                 break;
             }
-            let budget = remaining - label.len() - 3;
+            let budget = remaining - fixed;
             let live = session
                 .items
                 .get(&id)
                 .and_then(|i| session.detail.items.get(*i));
             let mut tail = Vec::new();
-            if let Some(item) = live {
-                tail.extend(item.text.chars().rev().take(budget + 1));
+            let mut used = 0;
+            let mut take_tail = |text: &str| {
+                for ch in text.chars().rev() {
+                    let width = json_char_len(ch);
+                    if used + width > budget {
+                        return false;
+                    }
+                    tail.push(ch);
+                    used += width;
+                }
+                true
+            };
+            let truncated = if let Some(item) = live {
+                !take_tail(&item.text)
             } else {
                 let chunks = parts
                     .query_map(params![id, parent], |r| r.get::<_, String>(0))
                     .map_err(|e| e.to_string())?;
+                let mut full = false;
                 for chunk in chunks {
-                    tail.extend(
-                        chunk
-                            .map_err(|e| e.to_string())?
-                            .chars()
-                            .rev()
-                            .take(budget + 1 - tail.len()),
-                    );
-                    if tail.len() > budget {
+                    if !take_tail(&chunk.map_err(|e| e.to_string())?) {
+                        full = true;
                         break;
                     }
                 }
-            }
-            if tail.is_empty() {
+                full
+            };
+            if tail.is_empty() && !truncated {
                 continue;
             }
-            let truncated = tail.len() > budget;
-            tail.truncate(budget);
-            remaining -= label.len() + 3 + tail.len();
+            if tail.is_empty() {
+                lines.push(OMITTED.to_owned());
+                break;
+            }
+            remaining -= fixed + used;
             let text: String = tail.into_iter().rev().collect();
-            lines.push(format!("{label}: {text}\n"));
+            lines.push(format!("{prefix}{text}\n"));
             if truncated {
                 lines.push(OMITTED.to_owned());
                 break;

@@ -11,6 +11,7 @@ type SideState = {
   sent?: SideChatDraft
   focus: number
   sending?: boolean
+  stopping?: boolean
   closing?: boolean
   confirm?: boolean
   error?: string
@@ -74,7 +75,9 @@ export class SideChats {
         if (!snapshot.sessions.some((row) => row.id === id && row.pendingRequests)) this.questions.delete(id)
       }
       for (const [parent, summary] of active) {
-        if (this.read(parent).summary !== summary) this.patch(parent, { summary })
+        const previous = this.read(parent)
+        if (previous.summary !== summary)
+          this.patch(parent, { summary, stopping: previous.summary?.id === summary.id && previous.stopping })
       }
       for (const [parent, chat] of this.entries) {
         if (!parents.has(parent)) {
@@ -82,7 +85,7 @@ export class SideChats {
           clearTimeout(this.timers.get(parent))
           this.timers.delete(parent)
           for (const listener of this.listeners) listener()
-        } else if (chat.summary && !active.has(parent)) this.patch(parent, { summary: undefined })
+        } else if (chat.summary && !active.has(parent)) this.patch(parent, { summary: undefined, stopping: false })
       }
     }
     return this.visible.length === snapshot.sessions.length ? snapshot : { ...snapshot, sessions: this.visible }
@@ -108,6 +111,32 @@ export class SideChats {
   }
   error(parent: string, error: string) {
     this.patch(parent, { error })
+  }
+  /** Stop the side Turn through its control, even before the visible pane has loaded one. */
+  async stop(parent: string) {
+    const chat = this.read(parent)
+    const id = chat.summary?.id
+    if (!id || chat.stopping || chat.sending || chat.closing || chat.summary?.latestTurnStatus !== 'working') return
+    this.patch(parent, { stopping: true, error: undefined })
+    try {
+      const control = await this.source.historyReader.control(id)
+      if (this.read(parent).summary?.id !== id) return
+      const turn = control.latestTurn
+      if (!turn) throw Error('The side task is not available yet.')
+      if (turn.status !== 'working' || chat.summary?.latestTurnStartedAtMs !== control.summary.latestTurnStartedAtMs)
+        return
+      const receipt = await this.source.submit({
+        kind: 'interrupt',
+        sessionId: id,
+        turnId: turn.id,
+        commandId: this.source.commandId()
+      })
+      if (!receipt.accepted) throw Error(receipt.error ?? 'Could not stop Side chat.')
+    } catch (error) {
+      if (this.read(parent).summary?.id === id) this.patch(parent, { error: String(error) })
+    } finally {
+      if (this.read(parent).summary?.id === id) this.patch(parent, { stopping: false })
+    }
   }
   async send(parent: string, retry?: SideChatDraft) {
     const chat = this.read(parent)

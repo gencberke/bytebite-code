@@ -329,6 +329,40 @@ for (const [mode, change] of /** @type {const} */ ([
   })
 }
 
+test('words typed while a send reply is lost resolve the original before sending them', async () => {
+  const engine = startEngine({ sessions: [session] })
+  engine.loseReply = (_, attempt) => attempt === 1
+  const { flow, close } = await composerFor(engine, () => ({ target }))
+  try {
+    flow.setDraft('Check the failing test')
+    const sending = flow.send()
+    flow.setDraft('Check the failing test and run lint')
+    await sending
+    assert.equal(engine.messages.length, 1)
+    assert.equal(engine.dispatched.length, 1)
+    assert.match(flow.status().error, /may not have been sent/)
+    assert.equal(flow.readDraft(), 'Check the failing test and run lint')
+    assert.equal(flow.retryPrimaryMode(), 'send')
+
+    // Enter resolves the uncertain original by its command id and keeps the typed words.
+    await flow.send(flow.retryPrimaryMode())
+    assert.equal(engine.dispatched.length, 2)
+    assert.deepEqual(engine.dispatched[1], engine.dispatched[0])
+    assert.equal(engine.messages.length, 1)
+    assert.equal(flow.readDraft(), 'and run lint')
+    assert.equal(flow.status().error, undefined)
+
+    engine.loseReply = () => false
+    await flow.send()
+    assert.equal(engine.messages.length, 2)
+    assert.equal(engine.messages[1].kind, 'sendMessage')
+    assert.equal(engine.messages[1].text, 'and run lint')
+    assert.equal(flow.readDraft(), '')
+  } finally {
+    close()
+  }
+})
+
 test('an edited draft restored after a reload is a new message', async (t) => {
   keepStorage(t)
   const engine = startEngine({ sessions: [session] })

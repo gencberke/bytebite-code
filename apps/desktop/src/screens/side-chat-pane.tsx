@@ -151,7 +151,7 @@ function Conversation({ controller, parent, modelLabelFor, side }: PaneProps & {
       ),
     [side, history, latest, sent, comments, controller, parent, store, label]
   )
-  const status = summary?.latestTurnStatus
+  const status = chat.stopping ? 'stopping' : summary?.latestTurnStatus
   return (
     <SideChat
       view={{
@@ -163,14 +163,12 @@ function Conversation({ controller, parent, modelLabelFor, side }: PaneProps & {
       focusRequest={chat.focus}
       onDraftChange={(draft) => store.change(parent, draft)}
       status={status}
-      pending={chat.sending || chat.closing || !!chat.unconfirmed}
+      pending={chat.sending || chat.closing || !!chat.unconfirmed || chat.stopping}
       error={chat.error ?? (selected ? view.error : undefined)}
       reconcile={chat.unconfirmed ? () => void store.send(parent) : undefined}
       stopTarget={selected ? view.control?.latestTurn?.id : undefined}
       onSend={() => void store.send(parent)}
-      onStop={() => {
-        if (selected) void side.stop()
-      }}
+      onStop={() => void store.stop(parent)}
       onRetry={retry}
       onEditStopped={() => {
         if (chat.sent && !chat.draft.text && !chat.draft.quotes.length) store.change(parent, chat.sent)

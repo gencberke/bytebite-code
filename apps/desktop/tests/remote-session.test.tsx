@@ -81,6 +81,8 @@ function host() {
   const state = {
     sequence: 1,
     unread: true,
+    present: true,
+    viewMissing: false,
     loseReply: false,
     working: false,
     waitForView: undefined as Promise<void> | undefined,
@@ -108,10 +110,21 @@ function host() {
       const latestTurn: TurnOverview = working ? { ...turn, status: 'working', settledAtMs: null } : turn
       switch (call.kind) {
         case 'sessionRows':
-          return { kind: 'sessionRows', ...stamp, sessions: call.sessionIds.includes(summary.id) ? [summary] : [] }
+          return {
+            kind: 'sessionRows',
+            ...stamp,
+            sessions: state.present && call.sessionIds.includes(summary.id) ? [summary] : []
+          }
         case 'overview':
-          return { kind: 'overview', ...stamp, projects: [], sessions: [summary], nextOffset: null }
+          return {
+            kind: 'overview',
+            ...stamp,
+            projects: [],
+            sessions: state.present ? [summary] : [],
+            nextOffset: null
+          }
         case 'sessionView':
+          if (!state.present || state.viewMissing) throw new Error('Session unavailable')
           if (state.waitForView) await state.waitForView
           return {
             kind: 'sessionView',
@@ -468,6 +481,53 @@ test('disconnect fences late reads and a read-only grant cannot stop work', asyn
   assert.equal(receipt.accepted, false)
   assert.equal(
     calls.some((c) => c.kind === 'stop'),
+    false
+  )
+})
+
+test('deleting the selected remote session clears it and its draft without a refresh error loop', async (t) => {
+  const { source, controller, peer, state, calls } = await open(t)
+  const target = { kind: 'session' as const, id: session.id }
+  controller.setDraft('Draft kept for a deleted session')
+  assert.equal(controller.composer.readDraft(target), 'Draft kept for a deleted session')
+  calls.length = 0
+  state.present = false
+  state.sequence++
+  source.updatePeer({ ...peer, cursor: 'deleted', change: { from: peer.cursor, sessionIds: [session.id] } })
+  await until(() => controller.read().selected === undefined)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(controller.read().selected, undefined)
+  assert.equal(controller.read().error, undefined)
+  assert.equal(controller.composer.readDraft(target), undefined)
+  assert.equal(
+    controller.read().snapshot?.sessions.some((row) => row.id === session.id),
+    false
+  )
+  assert.equal(
+    calls.some((call) => call.kind === 'overview'),
+    false
+  )
+})
+
+test('a session deleted between snapshot and control refresh clears without reporting a refresh loop', async (t) => {
+  const { source, controller, peer, state, calls } = await open(t)
+  const target = { kind: 'session' as const, id: session.id }
+  controller.setDraft('Removed during refresh')
+  calls.length = 0
+  state.viewMissing = true
+  state.sequence++
+  source.updatePeer({ ...peer, cursor: 'missing-view', change: { from: peer.cursor, sessionIds: [session.id] } })
+  await until(() => controller.read().selected === undefined)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(controller.read().selected, undefined)
+  assert.equal(controller.read().error, undefined)
+  assert.equal(controller.composer.readDraft(target), undefined)
+  assert.equal(
+    calls.some((call) => call.kind === 'sessionView'),
+    true
+  )
+  assert.equal(
+    calls.some((call) => call.kind === 'overview'),
     false
   )
 })

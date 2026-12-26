@@ -216,7 +216,7 @@ export function SideChat({
             return true
           }}
           onRemoveComment={(index) => setQuotes(draft.quotes.filter((_, at) => at !== index))}
-          turn={working ? 'working' : 'idle'}
+          turn={current === 'stopping' ? 'stopping' : working ? 'working' : 'idle'}
           pending={pending}
           stopTarget={stopTarget ?? last?.id}
           sendMode="send"

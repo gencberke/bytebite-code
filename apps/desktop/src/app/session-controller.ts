@@ -459,7 +459,22 @@ export class SessionController {
         const current = this.currentHistory
         if (this.closed || !current) return
         const id = current.scope.sessionId
-        const changed = await current.control.refresh(() => this.source.historyReader.control(id))
+        let changed = false
+        try {
+          changed = await current.control.refresh(() => this.source.historyReader.control(id))
+        } catch (error) {
+          if (
+            !this.closed &&
+            current === this.currentHistory &&
+            id === this.state.selected &&
+            missingSession(error, id)
+          ) {
+            if (!this.owner) this.forgetSession(id)
+            this.leave(id)
+            return
+          }
+          throw error
+        }
         if (!changed || this.closed || current !== this.currentHistory || id !== this.state.selected) return
         this.childRequests.clear()
         this.childHistories.reset()

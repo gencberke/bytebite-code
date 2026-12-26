@@ -36,6 +36,7 @@ type Pane = {
   snapshot(value: Snapshot): void
   observer: SessionObserver
   affected(changed: ReadonlySet<string>): boolean
+  removed(ids: ReadonlySet<string>): boolean
   tools?: PaneTools
   close(): void
 }
@@ -151,10 +152,25 @@ export function createRemoteSessionSource(
       const reload = same && !reconnecting
       reconnecting = false
       retryDelay = 0
+      const removed = new Set<string>()
+      if (reload && snapshot) {
+        const present = new Set(value.sessions.map((row) => row.id))
+        for (const row of snapshot.sessions) if (!present.has(row.id)) removed.add(row.id)
+      }
+      const resyncing = new Set<Pane>()
+      if (removed.size) {
+        for (const pane of panes) {
+          if (!pane.removed(removed)) continue
+          resyncing.add(pane)
+          pane.observer.resync()
+        }
+      }
       publish(value)
       if (reload)
         await Promise.all(
-          [...panes].filter((pane) => !changed || pane.affected(changed)).map((pane) => pane.observer.refresh?.())
+          [...panes]
+            .filter((pane) => !resyncing.has(pane) && (!changed || pane.affected(changed)))
+            .map((pane) => pane.observer.refresh?.())
         )
     } catch {
       if (version === generation && !closed) {
@@ -400,6 +416,9 @@ export function createRemoteSessionSource(
           observer,
           affected: (ids) =>
             !current || ids.has(current.control.sessionId) || children.some((child) => ids.has(child.sessionId)),
+          removed: (ids) =>
+            (selectedId !== undefined && ids.has(selectedId)) ||
+            (current !== undefined && ids.has(current.control.sessionId)),
           tools: panel,
           snapshot(value) {
             updateWork(value)

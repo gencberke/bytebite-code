@@ -417,3 +417,77 @@ async fn assert_only_parent_is_remote(engine: &Engine, parent: &str, side: &str)
     );
     assert!(engine.remote_workspace(side).is_err());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn side_snapshot_serialized_block_stays_within_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let engine = Engine::new(dir.path().into(), Arc::new(Peer(tx)));
+    let escaped = format!("{} ending", "\"\\\n".repeat(2000));
+    let parent = engine
+        .dispatch(Command::StartSession {
+            command_id: "main".into(),
+            text: escaped,
+            expected_draft_revision: None,
+        })
+        .session_id
+        .unwrap();
+    rx.recv().await.unwrap();
+    wait_for(|| {
+        engine
+            .read_session_control(&parent)
+            .unwrap()
+            .summary
+            .latest_turn_status
+            == TurnStatus::Completed
+    })
+    .await;
+    let sent = engine.dispatch(Command::StartSideChat {
+        command_id: "side".into(),
+        session_id: parent,
+        text: "side question".into(),
+    });
+    assert!(sent.accepted, "{sent:?}");
+    let request = rx.recv().await.unwrap();
+    let marker = "Recent main messages (quoted JSON):\n";
+    let start = request.text.find(marker).expect("snapshot marker") + marker.len();
+    let end = request.text[start..]
+        .find("\n\nSide request:\n")
+        .map(|offset| start + offset)
+        .expect("side request marker");
+    let block = &request.text[start..end];
+    assert!(
+        block.chars().count() <= 8000,
+        "serialized snapshot is {} characters",
+        block.chars().count()
+    );
+    let snapshot: String = serde_json::from_str(block).expect("quoted JSON snapshot");
+    assert!(
+        snapshot.contains("[Earlier text omitted]"),
+        "the oversized older prompt must be marked omitted"
+    );
+    assert!(
+        snapshot.ends_with(": side answer\n") && snapshot.contains(" ending\nAssistant"),
+        "newest text stays in chronological order"
+    );
+    let side = sent.session_id.unwrap();
+    assert!(
+        engine
+            .dispatch(Command::Interrupt {
+                command_id: "stop".into(),
+                session_id: side.clone(),
+                turn_id: sent.turn_id.unwrap(),
+            })
+            .accepted
+    );
+    wait_for(|| {
+        engine
+            .read_session_control(&side)
+            .unwrap()
+            .summary
+            .latest_turn_status
+            == TurnStatus::Interrupted
+    })
+    .await;
+    engine.shutdown().await;
+}

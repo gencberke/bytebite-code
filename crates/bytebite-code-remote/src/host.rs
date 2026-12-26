@@ -59,6 +59,7 @@ pub(super) struct Live {
     label: String,
     membership: Mutex<Option<Membership>>,
     sync: AsyncMutex<()>,
+    lease: watch::Sender<u64>,
     bound: AtomicBool,
     fresh: AtomicBool,
     wake: Notify,
@@ -82,6 +83,7 @@ impl Live {
             label: p.label.clone(),
             membership: Mutex::new(member),
             sync: AsyncMutex::new(()),
+            lease: watch::channel(0u64).0,
             bound: AtomicBool::new(false),
             fresh: AtomicBool::new(false),
             wake: Notify::new(),
@@ -675,9 +677,10 @@ impl RemoteHost {
             return;
         };
         let mut failed = None;
+        let mut lease = live.lease.subscribe();
         loop {
-            while !live.hub.valid() {
-                tokio::time::sleep(Duration::from_millis(200)).await;
+            if !await_leased(|| live.hub.valid(), &mut lease).await {
+                return;
             }
             let observed = local_relay::discover(origin, &live.account).await;
             if observed != failed {
@@ -776,6 +779,8 @@ impl RemoteHost {
         live.hub.sync(profile, &member.snapshot);
         *live.membership.lock().map_err(|_| CHANGED)? = Some(member);
         live.fresh.store(true, Ordering::Release);
+        live.lease
+            .send_modify(|value| *value = value.wrapping_add(1));
         if !profile.revocations.is_empty() {
             live.revocations.notify_one();
         }
@@ -825,6 +830,20 @@ impl RemoteHost {
         acknowledge_revocation(self.store()?, profile, client_id)
     }
 
+    fn can_notify(&self, live: &Arc<Live>, grant: &RemoteGrant) -> bool {
+        if !live.hub.valid() {
+            return false;
+        }
+        let Ok(state) = self.state() else {
+            return false;
+        };
+        state.current(live)
+            && state
+                .profile
+                .as_ref()
+                .is_some_and(|profile| grant_notifiable(profile, grant))
+    }
+
     async fn events(&self, live: &Arc<Live>) {
         use tokio::sync::broadcast::error::RecvError;
         let subscribe = || {
@@ -849,8 +868,17 @@ impl RemoteHost {
                             for grant in &profile.grants{
                                 if deliveries.len()>=48 {break}
                                 let Some(call)=live.hub.notification(&notice,grant)else{continue};
+                                let host=self.clone();
                                 let sender=live.clone();
-                                deliveries.spawn(async move{let _=sender.call(call).await;});
+                                let grant=grant.clone();
+                                deliveries.spawn(async move{
+                                    let allowed=||host.can_notify(&sender,&grant);
+                                    let call_sender=sender.clone();
+                                    let _=super::notices::deliver(call, allowed, move |call| {
+                                        let sender=call_sender.clone();
+                                        async move { sender.call(call).await.map(|_| ()) }
+                                    }).await;
+                                });
                             }
                         }
                     }
@@ -860,6 +888,23 @@ impl RemoteHost {
             }
         }
     }
+}
+
+async fn await_leased(valid: impl Fn() -> bool, lease: &mut watch::Receiver<u64>) -> bool {
+    while !valid() {
+        if lease.changed().await.is_err() {
+            return false;
+        }
+    }
+    true
+}
+
+fn grant_notifiable(profile: &Profile, grant: &RemoteGrant) -> bool {
+    profile.enabled
+        && !profile.revocations.contains(&grant.client_id)
+        && profile.grants.iter().any(|current| {
+            current.client_id == grant.client_id && current.request_id == grant.request_id
+        })
 }
 
 // Keep the approval guard in effect if committing the acknowledgement fails.
@@ -939,5 +984,86 @@ mod tests {
         assert_eq!(remaining.revocations, ["tablet"]);
         assert!(remaining.grants.is_empty());
         assert!(remaining.approvals.is_empty());
+    }
+
+    fn grant() -> RemoteGrant {
+        RemoteGrant {
+            client_id: "phone".into(),
+            request_id: "pairing".into(),
+            label: "Phone".into(),
+            scopes: vec![RemoteScope::Read],
+        }
+    }
+
+    fn profile_with(grant: RemoteGrant) -> Profile {
+        Profile {
+            version: 1,
+            origin: "https://remote.example".into(),
+            username: "user".into(),
+            account_id: "account".into(),
+            label: "Host".into(),
+            host_id: SecretKey::generate().public().to_string(),
+            enabled: true,
+            grants: vec![grant],
+            approvals: vec![],
+            revocations: vec![],
+        }
+    }
+
+    #[test]
+    fn notification_retry_stops_when_its_grant_is_no_longer_current() {
+        let current = grant();
+        let profile = profile_with(current.clone());
+        assert!(grant_notifiable(&profile, &current));
+
+        let mut disabled = profile.clone();
+        disabled.enabled = false;
+        assert!(!grant_notifiable(&disabled, &current));
+
+        let mut revoked = profile.clone();
+        revoked.revocations.push("phone".into());
+        assert!(!grant_notifiable(&revoked, &current));
+
+        let replacement = RemoteGrant {
+            request_id: "replacement".into(),
+            ..current.clone()
+        };
+        assert!(!grant_notifiable(&profile, &replacement));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_invalid_lease_waits_for_renewal_without_polling() {
+        let (changes, mut lease) = watch::channel(0u64);
+        let valid = Arc::new(AtomicBool::new(false));
+        let polls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let observed = valid.clone();
+        let count = polls.clone();
+        let mut wait = tokio::spawn(async move {
+            await_leased(
+                || {
+                    count.fetch_add(1, Ordering::Acquire);
+                    observed.load(Ordering::Acquire)
+                },
+                &mut lease,
+            )
+            .await
+        });
+        tokio::task::yield_now().await;
+        tokio::time::advance(Duration::from_secs(60)).await;
+        tokio::task::yield_now().await;
+        assert!(!wait.is_finished());
+        assert_eq!(
+            polls.load(Ordering::Acquire),
+            1,
+            "invalid lease must wait for renewal, not poll"
+        );
+        valid.store(true, Ordering::Release);
+        changes.send_modify(|value| *value = value.wrapping_add(1));
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), &mut wait)
+                .await
+                .unwrap()
+                .unwrap()
+        );
     }
 }
