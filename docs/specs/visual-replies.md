@@ -65,7 +65,8 @@ A paragraph in a settled reply that contains only a link to a workspace `.mp3`,
 time and the volume. The file name stands above it; the link's words stay for Find and
 screen readers. Every player shares one volume, kept for the next start, and
 the speaker mutes it. The volume slider opens beside the speaker on hover or
-keyboard focus and stays open on touch devices. Links inside a sentence or a list,
+keyboard focus and stays open on touch devices. Symbols such as an emoji and the
+file's own path in code may stand beside the link. Links inside a sentence or a list,
 and files outside the workspace, are unchanged or fail on the card.
 
 Nothing is read before the first Play, so the length appears then. The host
