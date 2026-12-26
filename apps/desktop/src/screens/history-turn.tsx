@@ -36,6 +36,7 @@ import {
   SubagentLines,
   SubagentEndLine
 } from './subagent-lines'
+import { turnTokens } from './conversation-mapping'
 import { turnChangesView } from './turn-changes-mapping'
 import { automaticCompaction } from './compaction-notice-mapping'
 
@@ -119,7 +120,6 @@ function FullHistoryTurn({
   turn,
   active,
   modelLabel,
-  tokensLabel,
   attachments,
   continuedTasks = noContinuedTasks,
   workFooter,
@@ -138,7 +138,6 @@ function FullHistoryTurn({
   turn: TurnOverview
   active: boolean
   modelLabel(id: string): string
-  tokensLabel?: string
   attachments?: ReactNode
   continuedTasks?: ReadonlySet<string>
   workFooter?: ReactNode
@@ -263,7 +262,7 @@ function FullHistoryTurn({
             limited: !!limit,
             duration,
             model: model.text === undefined ? undefined : modelLabel(model.text),
-            tokensLabel,
+            ...turnTokens(turn.progress?.usage),
             ...(creatingWorktree ? { phase: 'creatingWorktree' as const } : {})
           }}
           work={

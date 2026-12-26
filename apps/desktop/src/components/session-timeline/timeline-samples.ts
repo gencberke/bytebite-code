@@ -211,7 +211,7 @@ export const bars = {
     status: 'completed',
     durationLabel: '70m 44s',
     model: 'Claude Opus 5.5 (1M context)',
-    tokensLabel: '1,482,306 tokens reported (partial)'
+    tokensLabel: '1.5M tokens reported (partial)'
   }
 } satisfies Record<string, TurnBarView>
 

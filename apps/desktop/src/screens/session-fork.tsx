@@ -8,7 +8,6 @@ import { SteerAttachments, LatestSteer } from './steer-mapping'
 import { SubagentNavigation } from './child-work-mapping'
 import { HistoryTurn } from './history-turn'
 import { HistoryCollection } from './history-collection'
-import { turnTokensLabel } from './conversation-mapping'
 import type { ModelLabel } from './model-labels'
 
 export function ForkReply({ controller, turn }: { controller: SessionController; turn: TurnOverview }) {
@@ -98,7 +97,6 @@ function InheritedTurns({
                       attachments={row.userMessage ? attachments(row.userMessage) : undefined}
                       active={false}
                       modelLabel={modelLabel}
-                      tokensLabel={turnTokensLabel(row.progress?.usage)}
                     />
                   </HistoryEntry>
                 ))}

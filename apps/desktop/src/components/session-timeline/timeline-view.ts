@@ -72,6 +72,8 @@ export type TurnBarView = {
   /** Shown after the turn settles. */
   model?: string
   tokensLabel?: string
+  /** What the tokens were, shown when the reader points at the count. */
+  tokensBreakdown?: readonly { label: string; value: string }[]
   /** A working Turn that waits for its new worktree before the agent starts (GEN-74). */
   phase?: 'creatingWorktree'
 }

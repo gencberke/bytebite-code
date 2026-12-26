@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { contextUsageView, turnTaskList, turnTokensLabel } from '../../apps/desktop/src/screens/conversation-mapping.ts'
+import { contextUsageView, turnTaskList, turnTokens } from '../../apps/desktop/src/screens/conversation-mapping.ts'
 /** @import { TurnTask, TurnUsage, TurnUsageCoverage } from '../../apps/desktop/src/generated/contracts.ts' */
 
 /** @type {(inputTokens: number | null, outputTokens: number | null, coverage?: TurnUsageCoverage) => TurnUsage} */
@@ -18,12 +18,29 @@ const usage = (inputTokens, outputTokens, coverage = 'partial') => ({
 })
 
 test('Turn labels distinguish complete, partial and unavailable reports without counting subsets again', () => {
-  assert.equal(turnTokensLabel(usage(20, 5, 'complete')), '25 tokens')
-  assert.equal(turnTokensLabel(usage(20, 5)), '25 tokens reported (partial)')
-  assert.equal(turnTokensLabel(usage(20, null)), '20 input tokens (partial)')
-  assert.equal(turnTokensLabel(usage(null, 0)), '0 output tokens (partial)')
-  assert.equal(turnTokensLabel(usage(null, null)), 'Usage not reported')
-  assert.equal(turnTokensLabel(undefined), 'Usage not reported')
+  assert.equal(turnTokens(usage(20, 5, 'complete')).tokensLabel, '25 tokens')
+  assert.equal(turnTokens(usage(20, 5)).tokensLabel, '25 tokens reported (partial)')
+  assert.equal(turnTokens(usage(20, null)).tokensLabel, '20 input tokens (partial)')
+  assert.equal(turnTokens(usage(null, 0)).tokensLabel, '0 output tokens (partial)')
+  assert.equal(turnTokens(usage(null, null)).tokensLabel, 'Usage not reported')
+  assert.equal(turnTokens(undefined).tokensLabel, 'Usage not reported')
+})
+
+test('large Turn counts are shortened and keep cached input apart from new input', () => {
+  const report = usage(900_000, 5440, 'complete')
+  report.counts.cachedInputTokens = 861_184
+  assert.deepEqual(turnTokens(report), {
+    tokensLabel: '905k tokens',
+    tokensBreakdown: [
+      { label: 'Read from cache', value: '861,184' },
+      { label: 'New input', value: '38,816' },
+      { label: 'Output', value: '5,440' }
+    ]
+  })
+  assert.equal(turnTokens(usage(999_400, 0, 'complete')).tokensLabel, '999k tokens')
+  assert.equal(turnTokens(usage(999_600, 0, 'complete')).tokensLabel, '1M tokens')
+  assert.equal(turnTokens(usage(9200, 0, 'complete')).tokensLabel, '9.2k tokens')
+  assert.equal(turnTokens(undefined).tokensBreakdown, undefined)
 })
 
 test('tasks retain stable IDs and status, and an empty snapshot clears the list', () => {

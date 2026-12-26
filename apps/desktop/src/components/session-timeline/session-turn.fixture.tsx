@@ -174,6 +174,31 @@ export const lineStates = defineFixture({
   )
 })
 
+/** Pointing at the token count tells cached input from new input and output. */
+export const lineTokens = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <div className="h-28">
+        <TurnLine
+          bar={{
+            status: 'completed',
+            durationLabel: '1m 31s',
+            model: 'GPT-6.1',
+            tokensLabel: '905k tokens',
+            tokensBreakdown: [
+              { label: 'Read from cache', value: '861,184' },
+              { label: 'New input', value: '38,816' },
+              { label: 'Output', value: '5,440' }
+            ]
+          }}
+          onToggle={() => {}}
+          tokensOpen
+        />
+      </div>
+    </ChatFrame>
+  )
+})
+
 /** The longest line at a narrow column: it ends in an ellipsis, and the chevron stays. */
 export const lineNarrow = defineFixture({
   render: () => (

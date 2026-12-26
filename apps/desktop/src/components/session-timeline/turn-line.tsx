@@ -1,6 +1,8 @@
+import { Fragment } from 'react'
 import { ActivityMark } from '@/components/ui/activity-mark'
 import { ChevronRightMdIcon } from '@/components/ui/icons'
 import { RowButton } from '@/components/ui/row-button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/class-names'
 import { usePresentationTime } from '@/lib/presentation-clock'
 import type { TurnBarView } from './timeline-view'
@@ -23,6 +25,38 @@ type TurnLineProps = {
   /** Settled Turns fold their work behind the line. Omit both to render a static line. */
   expanded?: boolean
   onToggle?: () => void
+  /** Holds the token tooltip open, for a fixture that shows it. */
+  tokensOpen?: boolean
+}
+
+/** The token count; pointing at it says how much was read from the cache, was new, or was written. */
+function TurnTokens({
+  label,
+  breakdown,
+  open
+}: {
+  label: string
+  breakdown: TurnBarView['tokensBreakdown']
+  open?: boolean
+}) {
+  if (!breakdown) return label
+  return (
+    <Tooltip open={open}>
+      <TooltipTrigger asChild>
+        <span data-slot="turn-tokens">{label}</span>
+      </TooltipTrigger>
+      <TooltipContent side="bottom" align="start">
+        <span className="grid grid-cols-[auto_auto] gap-x-4 tabular-nums">
+          {breakdown.map((part) => (
+            <Fragment key={part.label}>
+              <span>{part.label}</span>
+              <span className="text-right">{part.value}</span>
+            </Fragment>
+          ))}
+        </span>
+      </TooltipContent>
+    </Tooltip>
+  )
 }
 
 /**
@@ -31,7 +65,7 @@ type TurnLineProps = {
  * keeps its time still and does not fold; a settled one is a disclosure whose text and chevron answer the
  * pointer. Only a failed or limited Turn carries a mark: "Worked for" already says it finished.
  */
-export function TurnLine({ bar, expanded = false, onToggle }: TurnLineProps) {
+export function TurnLine({ bar, expanded = false, onToggle, tokensOpen }: TurnLineProps) {
   const live = bar.status === 'working' || bar.status === 'stopping'
   const { duration } = bar
   const now = usePresentationTime('tick', duration?.settledAtMs === null)
@@ -42,8 +76,17 @@ export function TurnLine({ bar, expanded = false, onToggle }: TurnLineProps) {
     bar.status === 'working' && bar.phase === 'creatingWorktree' ? creatingWorktree : statusText[bar.status]
   const parts = [durationLabel ? `${label} ${beforeDuration} ${durationLabel}` : label]
   if (!live && bar.model) parts.push(bar.model)
-  if (!live && bar.tokensLabel) parts.push(bar.tokensLabel)
-  const text = parts.join(' · ')
+  const text = (
+    <span className="min-w-0 truncate">
+      {parts.join(' · ')}
+      {!live && bar.tokensLabel ? (
+        <>
+          {' · '}
+          <TurnTokens label={bar.tokensLabel} breakdown={bar.tokensBreakdown} open={tokensOpen} />
+        </>
+      ) : null}
+    </span>
+  )
   const className = cn(
     // The padding is room for the focus ring; the margin keeps the text on the reply's edge.
     '-mx-1 flex min-h-control-md min-w-0 items-center gap-1 px-1 text-sm tabular-nums',
@@ -56,7 +99,7 @@ export function TurnLine({ bar, expanded = false, onToggle }: TurnLineProps) {
     return (
       <div data-slot="turn-line" className={cn(className, 'w-full justify-start text-left')}>
         {mark}
-        <span className="min-w-0 truncate">{text}</span>
+        {text}
       </div>
     )
   }
@@ -70,7 +113,7 @@ export function TurnLine({ bar, expanded = false, onToggle }: TurnLineProps) {
       className={cn(className, 'w-auto max-w-full self-start hover:text-chat-foreground')}
     >
       {mark}
-      <span className="min-w-0 truncate">{text}</span>
+      {text}
       <ChevronRightMdIcon
         aria-hidden="true"
         className={cn('size-3.5 shrink-0 transition-transform motion-reduce:transition-none', expanded && 'rotate-90')}

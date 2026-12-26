@@ -4,7 +4,7 @@ import type { TaskListView, TaskStatus } from '@/components/session-timeline/tim
 import type { QuestionRequest } from '@/app-source/conversation-source'
 import type { RequestReceiptView } from '@/components/session-requests/request-view'
 import { questionAnswerLine, questionFallbackTitle } from '../components/session-requests/request-wording.ts'
-import { turnUsageLabel } from '../components/session-timeline/turn-wording.ts'
+import { turnUsageBreakdown, turnUsageLabel } from '../components/session-timeline/turn-wording.ts'
 
 export function questionReceipt(request: QuestionRequest): RequestReceiptView {
   return {
@@ -36,8 +36,10 @@ export function turnTaskList(tasks: TurnTasks | null | undefined): TaskListView 
   return { tasks: tasks.steps.map((task) => ({ ...task, status: taskStatuses[task.status] })) }
 }
 
-export function turnTokensLabel(usage: TurnUsage | null | undefined): string {
-  return turnUsageLabel(usage ? { ...usage.counts, complete: usage.coverage === 'complete' } : undefined)
+/** The Turn line's token count, with the exact counts behind it. */
+export function turnTokens(usage: TurnUsage | null | undefined) {
+  const counts = usage ? { ...usage.counts, complete: usage.coverage === 'complete' } : undefined
+  return { tokensLabel: turnUsageLabel(counts), tokensBreakdown: turnUsageBreakdown(counts) }
 }
 
 export function contextUsageView(context: TurnContextUsage | null | undefined): ContextUsageView | undefined {

@@ -13,7 +13,7 @@ import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
 import { TurnActivityLine } from '@/components/session-timeline/turn-activity-line'
 import { turnStoppingLabel } from '@/components/session-timeline/turn-wording'
 import type { HistoryItem } from '@/generated/contracts'
-import { turnTaskList, turnTokensLabel } from './conversation-mapping'
+import { turnTaskList } from './conversation-mapping'
 import { localDayStart } from './activity-sections'
 import { useTodayStart } from './use-today-start'
 import { SessionBackgroundTasks, subscribeToNothing } from './session-background-tasks'
@@ -200,7 +200,6 @@ export const OpenSessionTimeline = memo(function OpenSessionTimeline({
                           }
                           continuedTasks={continuedTasks}
                           modelLabel={modelLabel}
-                          tokensLabel={turnTokensLabel(row.progress?.usage)}
                           attachments={row.userMessage ? savedMessageAttachments(row.userMessage) : undefined}
                           workFooter={
                             <>
