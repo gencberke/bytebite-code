@@ -14,8 +14,10 @@ import { useMobileBack, useNarrowWeb } from '@/components/app-shell/mobile-navig
 import type { Permission } from '@/components/remote/remote-view'
 import { parseNotice, type Notice } from './notifications'
 import { ConnectComputer } from './pairing/connect-computer'
-import { EnvironmentContext, ComputerPicker, type EnvironmentMenu } from '@/components/remote/environment'
+import { EnvironmentContext, type EnvironmentMenu } from '@/components/remote/environment'
 import { lazy, Suspense } from 'react'
+import { EnvironmentListsContext, useEnvironmentLists } from '@/app/environment-lists'
+import { useListSummaries } from '@/screens/merged-lists'
 
 const ConnectedWorkspace = lazy(() =>
   import('@/screens/connected-workspace').then(({ ConnectedWorkspace }) => ({ default: ConnectedWorkspace }))
@@ -44,7 +46,8 @@ export function Center({ children }: { children: ReactNode }) {
 
 function Connected({
   directory,
-  menu,
+  shown,
+  narrow,
   tabs,
   grant,
   label,
@@ -52,7 +55,9 @@ function Connected({
   clear
 }: {
   directory: Directory
-  menu: EnvironmentMenu
+  /** Every computer stays connected. One of them is on screen. */
+  shown: boolean
+  narrow: boolean
   tabs: ReactNode
   grant: RemoteDirectoryBinding
   label: string
@@ -63,7 +68,17 @@ function Connected({
   const [target, setTarget] = useState<string>()
   const [alert, setAlert] = useState('')
   useEffect(() => {
-    if (!notification || !peer.online || notification.hostId !== peer.hostId || notification.clientId !== peer.deviceId)
+    // A notification opens its Session once. Coming back later keeps the user's own choice.
+    if (!shown) setTarget(undefined)
+  }, [shown])
+  useEffect(() => {
+    if (
+      !shown ||
+      !notification ||
+      !peer.online ||
+      notification.hostId !== peer.hostId ||
+      notification.clientId !== peer.deviceId
+    )
       return
     let cancelled = false
     setTarget(undefined)
@@ -84,13 +99,25 @@ function Connected({
     return () => {
       cancelled = true
     }
-  }, [notification, peer.online, peer.openNotification, peer.hostId, peer.deviceId, clear])
+  }, [shown, notification, peer.online, peer.openNotification, peer.hostId, peer.deviceId, clear])
+  if (peer.status === 'incompatible')
+    return shown ? (
+      <Place narrow={narrow} tabs={tabs}>
+        <Unplug />
+        <h2>Update required</h2>
+        <p>
+          Update ByteBite Code on this device and on <bdi>{label}</bdi> to use it from here.
+        </p>
+      </Place>
+    ) : null
   return (
     <>
-      <span className="sr-only" role="status">
-        {statusText[peer.status]}
-      </span>
-      {alert && (
+      {shown && (
+        <span className="sr-only" role="status">
+          {statusText[peer.status]}
+        </span>
+      )}
+      {shown && alert && (
         <div className="bb-banner" role="alert">
           {alert}
           <Button variant="ghost" size="icon" className="bb-icon" onClick={() => setAlert('')} aria-label="Dismiss">
@@ -98,35 +125,30 @@ function Connected({
           </Button>
         </div>
       )}
-      {peer.status === 'incompatible' ? (
-        <Center>
-          <Unplug />
-          <h2>Update required</h2>
-          <p>Update ByteBite Code on both devices before reconnecting to this computer.</p>
-        </Center>
-      ) : (
-        <EnvironmentContext.Provider value={menu}>
-          <Suspense
-            fallback={
-              <Center>
-                <LoaderCircle className="bb-loader" aria-label="Loading sessions" />
-              </Center>
-            }
-          >
-            <ConnectedWorkspace
-              peer={peer}
-              initialSessionId={target}
-              mobileAccount={
-                <div className="px-2 pb-2">
-                  <ComputerPicker menu={menu} />
-                </div>
-              }
-              mobileTabs={tabs}
-            />
-          </Suspense>
-        </EnvironmentContext.Provider>
-      )}
+      <Suspense
+        fallback={
+          shown && (
+            <Place narrow={narrow} tabs={tabs}>
+              <LoaderCircle className="bb-loader" aria-label="Loading sessions" />
+            </Place>
+          )
+        }
+      >
+        <ConnectedWorkspace peer={peer} shown={shown} initialSessionId={target} mobileTabs={tabs} />
+      </Suspense>
     </>
+  )
+}
+
+/** What stands in for the Session list. A phone keeps its tabs, so the other places stay reachable. */
+function Place({ narrow, tabs, children }: { narrow: boolean; tabs: ReactNode; children: ReactNode }) {
+  const content = <section className="bb-center">{children}</section>
+  return narrow ? (
+    <MobilePage title="Sessions" tabs={tabs}>
+      {content}
+    </MobilePage>
+  ) : (
+    <main className="bb-scroll">{content}</main>
   )
 }
 
@@ -145,6 +167,7 @@ function Environment({
   // A wide window shows its Sessions all the time. The other places open over them.
   const [tab, setTab] = useState<MobileTab>('sessions')
   const [asking, ask] = useState<Asking>()
+  const lists = useEnvironmentLists()
   const [notification, notify] = useState(initialNotice?.clientId === deviceId ? initialNotice : null)
   const clearNotification = useCallback(() => notify(null), [])
   const [chosen, choose] = useState<string | undefined>(() => {
@@ -159,7 +182,14 @@ function Environment({
     const device = snapshot.devices.find((d) => d.endpointId === binding.hostId && d.role === 'host' && !d.suspended)
     return binding.clientId === deviceId && device ? [{ binding, device }] : []
   })
-  const current = computers.find(({ device }) => device.endpointId === chosen)
+  const idOf = (hostId: string) => computers.find(({ device }) => device.endpointId === hostId)?.binding.requestId
+  // Every computer is in the list. One has to be on screen: a reachable one until the user chooses.
+  // It stays when it goes offline, and nothing takes its place when its access ends, so a message
+  // never lands on another computer than the one the user was looking at.
+  const current = chosen
+    ? computers.find(({ device }) => device.endpointId === chosen)
+    : (computers.find(({ binding }) => binding.active) ?? computers[0])
+  if (!chosen && current) choose(current.device.endpointId)
   const connecting = snapshot.devices.find((d) => d.role === 'host' && d.endpointId === asking?.hostId && !d.suspended)
   const close = () => {
     ask(undefined)
@@ -179,10 +209,29 @@ function Environment({
     },
     [key]
   )
+  const menu: EnvironmentMenu | undefined = current && {
+    id: current.binding.requestId,
+    name: current.device.label,
+    kind: current.device.kind,
+    busy: false,
+    computers: computers.map(({ binding, device }) => ({
+      id: binding.requestId,
+      name: device.label,
+      kind: device.kind,
+      online: binding.active && !stale,
+      selected: device === current.device
+    })),
+    onShow: () => directory.retry(),
+    onSelect: (id) => {
+      const next = computers.find(({ binding }) => binding.requestId === id)
+      if (next) select(next.device.endpointId)
+    },
+    onManage: () => setTab('devices')
+  }
   const layers = []
   if (tab !== 'sessions') layers.push(() => setTab('sessions'))
   if (asking) layers.push(() => ask(undefined))
-  useMobileBack(narrow ? 'list' : undefined, layers)
+  useMobileBack(narrow, layers, 1)
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return
     function click(event: MessageEvent) {
@@ -200,13 +249,19 @@ function Environment({
     return () => navigator.serviceWorker.removeEventListener('message', click)
   }, [deviceId, directory])
 
+  const summaries = useListSummaries(lists)
   const tabs = <MobileTabs current={tab} onSelect={setTab} />
   const devices = (
     <Devices
       directory={directory}
       snapshot={snapshot}
       stale={stale}
-      open={select}
+      open={(hostId) => {
+        // Its Sessions on a phone. The list then says whose they are.
+        lists.narrow(computers.length > 1 ? idOf(hostId) : undefined)
+        select(hostId)
+      }}
+      working={(hostId) => summaries.get(idOf(hostId) ?? '')}
       connect={(hostId, rights) => ask({ hostId, rights })}
     />
   )
@@ -214,6 +269,7 @@ function Environment({
   const request = connecting && asking && (
     <ConnectComputer
       key={asking.hostId}
+      narrow={narrow}
       host={connecting}
       rights={asking.rights}
       deviceId={deviceId}
@@ -223,31 +279,24 @@ function Environment({
       onClose={() => ask(undefined)}
     />
   )
-  const sessions = current ? (
-    <Connected
-      key={current.binding.requestId}
-      directory={directory}
-      grant={current.binding}
-      label={current.device.label}
-      tabs={tabs}
-      menu={{
-        name: current.device.label,
-        kind: current.device.kind,
-        busy: false,
-        computers: computers.map(({ binding, device }) => ({
-          id: device.endpointId,
-          name: device.label,
-          kind: device.kind,
-          online: binding.active,
-          selected: device === current.device
-        })),
-        onShow: () => directory.retry(),
-        onSelect: select,
-        onManage: () => setTab('devices')
-      }}
-      notification={notification}
-      clear={clearNotification}
-    />
+  const sessions = menu ? (
+    <EnvironmentListsContext.Provider value={lists}>
+      <EnvironmentContext.Provider value={menu}>
+        {computers.map(({ binding, device }) => (
+          <Connected
+            key={binding.requestId}
+            directory={directory}
+            grant={binding}
+            label={device.label}
+            shown={binding === current?.binding}
+            narrow={narrow}
+            tabs={tabs}
+            notification={notification}
+            clear={clearNotification}
+          />
+        ))}
+      </EnvironmentContext.Provider>
+    </EnvironmentListsContext.Provider>
   ) : (
     <NoComputer
       narrow={narrow}
@@ -277,7 +326,9 @@ function Environment({
   return (
     <>
       {/* The list keeps its place while another tab shows. */}
-      <div hidden={shown !== 'sessions'}>{sessions}</div>
+      <div className="bb-page" hidden={shown !== 'sessions'}>
+        {sessions}
+      </div>
       {shown === 'devices' && (
         <MobilePage title="Devices" tabs={tabs}>
           {devices}
@@ -311,8 +362,8 @@ function NoComputer({
   any: boolean
   choose: () => void
 }) {
-  const content = (
-    <section className="bb-center">
+  return (
+    <Place narrow={narrow} tabs={tabs}>
       <div className="bb-empty-icon">
         <DesktopIcon size={28} />
       </div>
@@ -326,17 +377,10 @@ function NoComputer({
       </p>
       {(any || !narrow) && (
         <Button variant={any ? 'default' : 'outline'} onClick={choose}>
-          {any ? 'Choose a computer' : 'Devices and settings'}
+          {any ? (narrow ? 'Open Devices' : 'See your devices') : 'Devices and settings'}
         </Button>
       )}
-    </section>
-  )
-  return narrow ? (
-    <MobilePage title="Sessions" tabs={tabs}>
-      {content}
-    </MobilePage>
-  ) : (
-    <main className="bb-scroll">{content}</main>
+    </Place>
   )
 }
 
@@ -414,7 +458,9 @@ export function Remote(props: Props) {
           </Button>
         </div>
       )}
-      <Environment {...props} snapshot={snapshot} stale={status === 'offline'} />
+      <div className="bb-page">
+        <Environment {...props} snapshot={snapshot} stale={status === 'offline'} />
+      </div>
     </>
   )
 }

@@ -1,3 +1,5 @@
+import type { RemotePeer } from '../src/remote-source/peer'
+import type { SessionSummary } from '../src/generated/contracts'
 import type { ClientState, RemoteClient } from '../src/app/remote-client'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
@@ -92,8 +94,17 @@ async function mountScreen(paired = false) {
   const { SessionScreen } = await import('../src/screens/session-screen')
   const { EnvironmentWorkspace } = await import('../src/screens/environment-workspace')
   const listeners = new Set<() => void>()
-  let clientState: ClientState = {}
+  let clientState: ClientState = { peers: [] }
+  const chosen: (string | undefined)[] = []
+  const publish = (next: ClientState) => {
+    clientState = next
+    for (const listener of listeners) listener()
+  }
   const client = {
+    choose: (grantId?: string) => {
+      chosen.push(grantId)
+      publish({ ...clientState, peer: clientState.peers.find((peer) => peer.grantId === grantId) })
+    },
     read: () => clientState,
     subscribe: (listener: () => void) => {
       listeners.add(listener)
@@ -212,27 +223,27 @@ async function mountScreen(paired = false) {
     composer,
     type,
     dragRow,
+    chosen,
+    setPeers: (peers: RemotePeer[], status: ClientState['status']) =>
+      act(() => publish({ status, peers, peer: peers.find((peer) => peer.grantId === clientState.peer?.grantId) })),
     switchEnvironment: (paired: boolean) =>
       act(() => {
         const offline = async (): Promise<never> => {
           throw new Error('offline')
         }
-        clientState = paired
-          ? {
-              peer: {
-                accountId: 'account',
-                hostId: 'host',
-                deviceId: 'client',
-                grantId: 'grant',
-                label: 'Other computer',
-                cursor: '1',
-                online: false,
-                scopes: ['read'],
-                agent: offline,
-                io: offline
-              }
-            }
-          : {}
+        const peer = {
+          accountId: 'account',
+          hostId: 'host',
+          deviceId: 'client',
+          grantId: 'grant',
+          label: 'Other computer',
+          cursor: '1',
+          online: false,
+          scopes: ['read' as const],
+          agent: offline,
+          io: offline
+        }
+        clientState = paired ? { peers: [peer], peer } : { peers: [] }
         for (const listener of listeners) listener()
       }),
     act,
@@ -772,6 +783,95 @@ test('switching computers preserves the local split, focus and both unsent draft
     assert.equal(composer(pane('a')).value, 'Local draft A')
     assert.equal(composer(pane('b')).value, 'Local draft B')
     assert.equal(selected(), 'b')
+  } finally {
+    await screen.close()
+  }
+})
+
+test('one list holds the Sessions of every connected computer and opens each on its own', async () => {
+  const screen = await mountScreen(true)
+  const { sessionSummary } = (await import(harnessUrl)) as {
+    sessionSummary(id: string, patch: Partial<SessionSummary>): SessionSummary
+  }
+  const asked: string[] = []
+  const computer = (name: string, online = true): RemotePeer => ({
+    accountId: 'account',
+    hostId: name + '-host',
+    deviceId: 'device',
+    grantId: name,
+    label: name,
+    cursor: '1',
+    online,
+    scopes: ['read'],
+    io: async () => assert.fail('Unexpected file access'),
+    async agent(call) {
+      asked.push(`${name}:${call.kind}`)
+      if (call.kind !== 'overview') throw new Error('offline')
+      return {
+        kind: 'overview',
+        epoch: name,
+        sequence: 1,
+        projects: [],
+        sessions: call.archived ? [] : [sessionSummary(name + '-session', { title: `Work on ${name}` })],
+        nextOffset: null
+      }
+    }
+  })
+  const status = {
+    clientId: 'device',
+    label: 'Mac Air',
+    connections: [],
+    snapshot: {
+      devices: ['server', 'studio'].map((name) => ({
+        endpointId: name + '-host',
+        role: 'host',
+        kind: 'desktop',
+        label: name,
+        online: true,
+        suspended: false
+      })),
+      bindings: ['server', 'studio'].map((name) => ({
+        clientId: 'device',
+        hostId: name + '-host',
+        requestId: name,
+        active: true,
+        scopes: ['read']
+      }))
+    }
+  } as unknown as ClientState['status']
+  const { act, open, document } = screen
+  const ids = () =>
+    [...document.querySelectorAll<HTMLElement>('[data-session-row-id]')].map((row) => row.dataset.sessionRowId)
+  const parts = () =>
+    [...document.querySelectorAll('[data-slot="device-section"]')].map((part) => part.getAttribute('aria-label'))
+  try {
+    const local = ids()
+    assert.deepEqual(parts(), [], 'one computer needs no name in the list')
+    await screen.setPeers([computer('server'), computer('studio')], status)
+    await act(async () => {})
+    assert.deepEqual(parts(), ['Mac Air', 'server', 'studio'])
+    assert.deepEqual(ids(), [...local, 'server/server-session', 'studio/studio-session'])
+    // A split shows another pane of this computer, which is still one computer.
+    await open('a')
+    await screen.dragRow('b')
+    assert.deepEqual(parts(), ['Mac Air', 'server', 'studio'])
+    assert.equal(ids().length, local.length + 2)
+    await open('studio/studio-session')
+    assert.deepEqual(screen.chosen, ['studio'])
+    assert.equal(screen.selected(), 'studio-session')
+    assert.ok(asked.includes('studio:sessionView'))
+    assert.ok(!asked.includes('server:sessionView'), 'only the opened computer reads the Session')
+    // The list keeps its order whichever computer is on screen.
+    assert.deepEqual(parts(), ['Mac Air', 'server', 'studio'])
+    await open('local/a')
+    assert.equal(screen.chosen.at(-1), undefined)
+    assert.equal(screen.selected(), 'a')
+    // A computer that drops keeps what it last sent and says so.
+    await screen.setPeers([computer('server', false), computer('studio')], status)
+    assert.ok(ids().includes('server/server-session'))
+    assert.match(document.querySelector('[data-slot="device-section"][aria-label="server"]')!.textContent!, /Offline/)
+    await screen.setPeers([computer('studio')], status)
+    assert.ok(!ids().includes('server/server-session'))
   } finally {
     await screen.close()
   }

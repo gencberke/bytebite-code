@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
-import type { Session } from '../bridge/protocol.js'
+import type { Line, Session } from '../bridge/protocol.js'
 import type { RemoteDirectoryBinding, RemoteFrame, RemoteOperation, RemoteResponse } from '../contracts'
+import type { Device } from './device'
 import type { Directory } from './directory'
 import type { RemotePeer } from './peer'
 
@@ -17,29 +18,93 @@ function deadline<T>(pending: Promise<T>, ms: number): Promise<T> {
   })
 }
 // A JS deadline cannot cancel a wasm-bindgen borrow. Close the transport
-// immediately, then release the handle only when all raw calls have returned.
-class Connection {
-  private readonly calls = new Set<Promise<unknown>>()
-  private closed = false
-  constructor(private readonly session: Session) {}
-  private track<T>(call: Promise<T>, ms: number) {
-    this.calls.add(call)
-    const settled = () => this.calls.delete(call)
+// immediately, then release a handle only when all raw calls have returned.
+class Calls {
+  private readonly pending = new Set<Promise<unknown>>()
+  track<T>(call: Promise<T>, ms: number) {
+    this.pending.add(call)
+    const settled = () => this.pending.delete(call)
     void call.then(settled, settled)
     return deadline(call, ms)
   }
-  connect(hostId: string) {
-    return this.track(this.session.connect(hostId), 14000)
-  }
+  settled = () => Promise.allSettled(this.pending)
+}
+class Connection {
+  private readonly calls = new Calls()
+  private closed = false
+  constructor(
+    private readonly session: Session,
+    private readonly release: () => void
+  ) {}
   exchange(bytes: Uint8Array, ms: number) {
-    return this.track(this.session.exchange(bytes), ms)
+    return this.calls.track(this.session.exchange(bytes), ms)
   }
   async close() {
     if (this.closed) return
     this.closed = true
-    await Promise.allSettled([this.session.close(), ...this.calls])
+    this.session.close()
+    this.release()
+    await this.calls.settled()
     this.session.free()
   }
+}
+
+type Shared = { line: Promise<Line>; calls: Calls; users: number }
+
+/** The browser's one relay connection. It opens with the first computer and closes after the last,
+ * so a line nobody answers on is replaced and a working one is never cut by another computer. */
+class Endpoint {
+  private shared?: Shared
+  constructor(private readonly device: Device) {}
+  private join() {
+    const shared = (this.shared ??= {
+      line: this.device.identity.open(location.origin + '/r/' + this.device.accountId + '/'),
+      calls: new Calls(),
+      users: 0
+    })
+    shared.users++
+    let left = false
+    const leave = () => {
+      if (left) return
+      left = true
+      if (--shared.users) return
+      if (this.shared === shared) this.shared = undefined
+      void shared.line
+        .then(async (line) => {
+          await Promise.allSettled([line.close(), shared.calls.settled()])
+          line.free()
+        })
+        .catch(() => {})
+    }
+    return { shared, leave }
+  }
+  async connect(hostId: string) {
+    const { shared, leave } = this.join()
+    let abandoned = false
+    try {
+      const line = await deadline(shared.line, 14000)
+      const call = line.connect(hostId)
+      void call.then(
+        (session) => {
+          if (!abandoned) return
+          session.close()
+          session.free()
+        },
+        () => {}
+      )
+      return new Connection(await shared.calls.track(call, 14000), leave)
+    } catch (error) {
+      abandoned = true
+      leave()
+      throw error
+    }
+  }
+}
+const endpoints = new WeakMap<Device, Endpoint>()
+function endpointOf(device: Device) {
+  let endpoint = endpoints.get(device)
+  if (!endpoint) endpoints.set(device, (endpoint = new Endpoint(device)))
+  return endpoint
 }
 
 const encoder = new TextEncoder()
@@ -177,17 +242,14 @@ class Link {
     const epoch = ++this.epoch
     this.publish('connecting')
     try {
-      const { hostId, accountId, scopes } = this.value
-      const session = new Connection(
-        await this.directory.device.identity.open(location.origin + '/r/' + accountId + '/')
-      )
+      const { hostId, scopes } = this.value
+      const session = await endpointOf(this.directory.device).connect(hostId)
       if (epoch !== this.epoch) {
         void session.close()
         return
       }
       this.session = session
-      await session.connect(hostId)
-      if (this.session !== session || !this.allowed()) throw new Error(interrupted)
+      if (!this.allowed()) throw new Error(interrupted)
       const ready = await this.exchange(session, { kind: 'hello' })
       if (
         ready.kind !== 'ready' ||

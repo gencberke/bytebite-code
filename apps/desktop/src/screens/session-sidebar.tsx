@@ -9,12 +9,19 @@ import { SidebarContent } from '@/components/app-shell/sidebar-content'
 import { SidebarNavButton } from '@/components/app-shell/sidebar-nav-button'
 import { SidebarSearchButton } from '@/components/app-shell/sidebar-search-button'
 import { SidebarViewToggle } from '@/components/app-shell/sidebar-view-toggle'
-import { MoreSessions, ProjectGroup, SessionSection } from '@/components/session-list/session-list-groups'
+import {
+  DeviceSection,
+  MoreSessions,
+  ProjectGroup,
+  SessionSection
+} from '@/components/session-list/session-list-groups'
 import { RemoveProjectDialog } from '@/components/session-list/remove-project-dialog'
 import { SessionGroupMenu, SessionMenuButton, type SessionMenuActions } from '@/components/session-list/session-menu'
 import { SessionCard } from '@/components/session-list/session-card'
 import { SessionFocusKeeper } from '@/components/session-list/session-focus-keeper'
 import { SessionRow } from '@/components/session-list/session-row'
+import type { SessionDevice } from '@/components/session-list/session-list-view'
+import type { ListMemory } from '@/lib/list-memory'
 import type { SessionPreviewView } from '@/components/session-list/session-preview-view'
 import { sidebarLabels } from '@/components/session-list/session-list-wording'
 import { IconButton } from '@/components/ui/icon-button'
@@ -31,33 +38,49 @@ import {
 } from './session-list-mapping'
 import { worktreeView } from './session-checkouts'
 
-type Props = {
-  readPreview?: SessionPreviewView['read']
-  archive?: ReactNode
+/** One computer's Sessions and what its rows can do. */
+export type SidebarPart = {
+  id?: string
+  /** Named once the list holds more than this computer. */
+  device?: SessionDevice
+  /** Another computer's Sessions, wherever they are shown. */
   remote?: boolean
   canOperate?: boolean
-  mobile?: boolean
-  mobileAccount?: ReactNode
-  commandId: () => string
+  readPreview?: SessionPreviewView['read']
   projects: Project[]
   sessions: SessionSummary[]
   backgroundTaskSessions?: BackgroundSessions
   /** When this run saw each Session read; a read Done or Failed keeps its mark for a while after. */
   readAtMs?: Readonly<Record<string, number>>
-  dashboard?: boolean
-  onDashboard?: () => void
-  extensions?: boolean
-  onExtensions?: () => void
+  /** Each workspace's checkout, read while Activity shows; a card shows its worktree. */
+  checkouts?: ReadonlyMap<string, WorkspaceCheckout>
   selected?: string
   renaming?: string
   onRenameDone: () => void
   onSelect: (id: string) => void
-  onSearch?: () => void
   onNew: (project?: Project | null) => void
   /** Absent while projects cannot be added. */
   onAddProject?: () => void
   sessionActions: (session: SessionSummary) => SessionMenuActions
   onCommand: (command: Command) => Promise<boolean>
+  commandId: () => string
+}
+
+/** The computer on screen is the list's own part; `others` stand around it in a fixed order. */
+type Props = SidebarPart & {
+  others?: SidebarPart[]
+  /** How many of the others come before the computer on screen. */
+  before?: number
+  /** Kept while the list mounts again for another computer. */
+  memory?: ListMemory
+  archive?: ReactNode
+  mobile?: boolean
+  mobileAccount?: ReactNode
+  dashboard?: boolean
+  onDashboard?: () => void
+  extensions?: boolean
+  onExtensions?: () => void
+  onSearch?: () => void
   /** Projects unless Activity was chosen. */
   view?: SidebarView
   activityGrouping?: ActivityGrouping
@@ -65,11 +88,13 @@ type Props = {
   onViewChange?: (view: SidebarView) => void
   /** The view toggle's right-click; changing the grouping also shows Activity. */
   onActivityGroupingChange?: (grouping: ActivityGrouping) => void
-  /** Each workspace's checkout, read while Activity shows; a card shows its worktree. */
-  checkouts?: ReadonlyMap<string, WorkspaceCheckout>
 }
 
 type SidebarSessionItemProps = {
+  /** Names the row in the list. Two computers can hold a Session with the same id. */
+  rowId: string
+  /** It runs on a computer that is not on screen. */
+  elsewhere: boolean
   readPreview?: SessionPreviewView['read']
   session: SessionSummary
   backgroundActivity?: BackgroundActivity
@@ -77,7 +102,7 @@ type SidebarSessionItemProps = {
   current: boolean
   underProject: boolean
   /** In Activity: a three-line card with its Project and worktree. */
-  card?: { project?: Project; checkout?: WorkspaceCheckout }
+  card?: { project?: Project; checkout?: WorkspaceCheckout; device?: SessionDevice }
   renaming: boolean
   onSelect: (id: string) => void
   onRenameDone: () => void
@@ -89,6 +114,8 @@ type SidebarSessionItemProps = {
 /** One memoized sidebar row so live updates to one Session do not re-render every other row. */
 const SidebarSessionItem = memo(
   function SidebarSessionItem({
+    rowId,
+    elsewhere,
     readPreview,
     session,
     backgroundActivity,
@@ -126,7 +153,8 @@ const SidebarSessionItem = memo(
     const agentsWork = row.state === 'working' && turnStatus !== 'stopping'
     return (
       <div
-        data-session-row-id={session.id}
+        data-session-row-id={rowId}
+        data-session-elsewhere={elsewhere || undefined}
         data-session-state={
           session.pendingRequests || session.childRequests || agentsWork || row.state === 'background'
             ? row.state
@@ -140,7 +168,8 @@ const SidebarSessionItem = memo(
             session={{
               ...row,
               project: card.project && { id: card.project.id, name: card.project.name },
-              branch: worktreeView(card.checkout)
+              branch: worktreeView(card.checkout),
+              device: card.device
             }}
             current={current}
             onSelect={() => onSelect(session.id)}
@@ -176,6 +205,9 @@ const SidebarSessionItem = memo(
     !previous.card === !next.card &&
     previous.card?.project === next.card?.project &&
     previous.card?.checkout === next.card?.checkout &&
+    previous.card?.device?.name === next.card?.device?.name &&
+    previous.card?.device?.kind === next.card?.device?.kind &&
+    previous.card?.device?.online === next.card?.device?.online &&
     previous.renaming === next.renaming
 )
 
@@ -188,63 +220,67 @@ function groupOf(sessions: SessionSummary[], id: string | undefined): string | n
   return session && !session.pinned ? (session.projectId ?? recentsShelf) : undefined
 }
 
+type GroupKey = string | null
+/** This computer's keys are the ones its folds are saved under; another computer's carry its id. */
+const groupKey = (part: SidebarPart, key: GroupKey): GroupKey => (part.remote ? `${part.id}/${key ?? ''}` : key)
+
 /**
  * Projects view or Activity view. Folds are remembered on this device. How many Sessions each group
  * shows is deliberately local view state. Both are kept while Activity shows, so a round trip returns
  * the Projects the user left.
  */
 export function SessionSidebar({
-  readPreview,
+  others,
+  before = 0,
+  memory,
   archive,
-  remote,
-  canOperate = true,
   mobile,
   mobileAccount,
   dashboard,
   onDashboard,
   extensions,
   onExtensions,
-  projects,
-  sessions,
-  backgroundTaskSessions,
-  readAtMs,
-  selected,
-  renaming,
-  onRenameDone,
-  onSelect,
-  onNew,
   onSearch,
-  onAddProject,
-  sessionActions,
-  onCommand,
-  commandId,
   view = 'projects',
   activityGrouping = defaultActivityGrouping,
   onViewChange,
   onActivityGroupingChange,
-  checkouts
+  ...own
 }: Props) {
-  const [collapsed, setCollapsed] = useState(() => (remote ? new Set<string | null>() : foldedGroups()))
-  const projectsById = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects])
+  const { sessions, selected, renaming, backgroundTaskSessions, canOperate = true, onNew } = own
+  const parts = others ? [...others.slice(0, before), own, ...others.slice(before)] : [own]
+  const local = parts.find((part) => !part.remote)
+  const [collapsed, setCollapsed] = useState<ReadonlySet<GroupKey>>(
+    () => memory?.collapsed ?? (local ? foldedGroups() : new Set())
+  )
+  const localProjects = local?.projects
   useEffect(() => {
-    if (remote) return
-    const persisted =
-      projectsById.size > 0 ? new Set([...collapsed].filter((key) => key === null || projectsById.has(key))) : collapsed
-    rememberFoldedGroups(persisted)
-  }, [collapsed, projectsById, remote])
-  const [shelves, setShelves] = useState<ReadonlyMap<string | null, number>>(new Map())
-  const [renamingProject, setRenamingProject] = useState<string>()
-  const [removing, setRemoving] = useState<Project>()
-  const selectedGroup = useMemo(() => groupOf(sessions, selected), [sessions, selected])
-  const renamingGroup = useMemo(() => groupOf(sessions, renaming), [sessions, renaming])
-  const unfold = (key: string | null) =>
+    if (memory) memory.collapsed = collapsed
+    if (!localProjects) return
+    const known = new Set<GroupKey>(localProjects.map((project) => project.id))
+    const mine = [...collapsed].filter((key) => !key?.includes('/'))
+    rememberFoldedGroups(new Set(known.size ? mine.filter((key) => key === null || known.has(key)) : mine))
+  }, [collapsed, localProjects, memory])
+  const [shelves, setShelves] = useState<ReadonlyMap<GroupKey, number>>(() => memory?.shelves ?? new Map())
+  useEffect(() => {
+    if (memory) memory.shelves = shelves
+  }, [shelves, memory])
+  const [renamingProject, setRenamingProject] = useState<GroupKey>()
+  const [removing, setRemoving] = useState<{ part: SidebarPart; project: Project }>()
+  const ownGroup = (id: string | undefined) => {
+    const group = groupOf(sessions, id)
+    return group === undefined ? undefined : groupKey(own, group)
+  }
+  const selectedGroup = ownGroup(selected)
+  const renamingGroup = ownGroup(renaming)
+  const unfold = (key: GroupKey) =>
     setCollapsed((current) => {
       if (!current.has(key)) return current
       const next = new Set(current)
       next.delete(key)
       return next
     })
-  const toggle = (key: string | null) =>
+  const toggle = (key: GroupKey) =>
     setCollapsed((current) => {
       const next = new Set(current)
       if (!next.delete(key)) next.add(key)
@@ -268,53 +304,85 @@ export function SessionSidebar({
     if (renamingGroup !== undefined && shownView.current !== 'activity') unfold(renamingGroup)
   }, [renaming, renamingGroup])
   const activity = view === 'activity'
-  // Activity has its own ordering. Skip the creation-time sort and shelves while it is showing.
-  const groups = useMemo(() => (activity ? [] : sidebarProjects(projects)), [activity, projects])
-  const shelvesByProject = useMemo(() => (activity ? undefined : sidebarSessions(sessions)), [activity, sessions])
   const todayStart = useTodayStart()
-  const sections = useMemo(
-    () => (activity ? activitySections(sessions, activityGrouping, backgroundTaskSessions, todayStart) : []),
-    [activity, sessions, activityGrouping, backgroundTaskSessions, todayStart]
-  )
-  const renderSession = (session: SessionSummary, underProject = false, card?: SidebarSessionItemProps['card']) => (
+  const sections = useMemo(() => {
+    if (!activity) return []
+    const background = new Map<SessionSummary, BackgroundActivity | undefined>()
+    for (const part of others ?? [])
+      for (const session of part.sessions) background.set(session, part.backgroundTaskSessions?.get(session.id))
+    return activitySections(
+      others ? [...sessions, ...others.flatMap((part) => part.sessions)] : sessions,
+      activityGrouping,
+      (session) => (background.has(session) ? background.get(session) : backgroundTaskSessions?.get(session.id)),
+      todayStart
+    )
+  }, [activity, sessions, others, activityGrouping, backgroundTaskSessions, todayStart])
+  const cardOwners = useMemo(() => {
+    const owners = new Map<SessionSummary, SidebarPart>()
+    if (activity) for (const part of others ?? []) for (const session of part.sessions) owners.set(session, part)
+    return owners
+  }, [activity, others])
+  const rowId = (part: SidebarPart, session: SessionSummary) => (part === own ? session.id : `${part.id}/${session.id}`)
+  const renderSession = (
+    part: SidebarPart,
+    session: SessionSummary,
+    underProject = false,
+    card?: SidebarSessionItemProps['card']
+  ) => (
     <SidebarSessionItem
-      readPreview={readPreview}
-      key={session.id}
+      readPreview={part.readPreview}
+      key={rowId(part, session)}
+      rowId={rowId(part, session)}
+      elsewhere={part !== own}
       session={session}
-      backgroundActivity={backgroundTaskSessions?.get(session.id)}
-      readAtMs={readAtMs?.[session.id]}
-      current={selected === session.id}
+      backgroundActivity={part.backgroundTaskSessions?.get(session.id)}
+      readAtMs={part.readAtMs?.[session.id]}
+      current={part.selected === session.id}
       underProject={underProject}
       card={card}
-      renaming={renaming === session.id}
-      onSelect={onSelect}
-      onRenameDone={onRenameDone}
-      onCommand={onCommand}
-      commandId={commandId}
-      sessionActions={sessionActions}
+      renaming={part.renaming === session.id}
+      onSelect={part.onSelect}
+      onRenameDone={part.onRenameDone}
+      onCommand={part.onCommand}
+      commandId={part.commandId}
+      sessionActions={part.sessionActions}
     />
   )
-  const renderGroup = (members: SessionSummary[], render: (session: SessionSummary) => ReactNode) =>
+  const renderGroup = (
+    members: SessionSummary[],
+    owner: (session: SessionSummary) => SidebarPart,
+    render: (session: SessionSummary) => ReactNode
+  ) =>
     members.length ? (
       <SessionGroupMenu
         resolve={(id) => {
-          const session = members.find((member) => member.id === id)
-          return session && { title: session.title, view: session, actions: sessionActions(session) }
+          const session = members.find((member) => rowId(owner(member), member) === id)
+          return session && { title: session.title, view: session, actions: owner(session).sessionActions(session) }
         }}
       >
         {members.map(render)}
       </SessionGroupMenu>
     ) : null
-  // A group lists its newest Sessions; the selected, the renamed and any waiting Session stay listed.
-  const keep = (session: SessionSummary) =>
-    session.id === selected || session.id === renaming || keepsListed(session, backgroundTaskSessions?.get(session.id))
-  const showShelf = (key: string | null, shown: number) => setShelves((current) => new Map(current).set(key, shown))
-  const renderShelf = (key: string | null, members: SessionSummary[], underProject = false) => {
+  const showShelf = (key: GroupKey, shown: number) => setShelves((current) => new Map(current).set(key, shown))
+  const renderShelf = (part: SidebarPart, id: GroupKey, members: SessionSummary[], underProject = false) => {
+    const key = groupKey(part, id)
     const shown = shelves.get(key) ?? sessionShelf.initial
-    const { listed, more, nextShown, canShowLess } = shelvedSessions(members, shown, keep)
+    // A group lists its newest Sessions; the selected, the renamed and any waiting Session stay listed.
+    const { listed, more, nextShown, canShowLess } = shelvedSessions(
+      members,
+      shown,
+      (session) =>
+        session.id === part.selected ||
+        session.id === part.renaming ||
+        keepsListed(session, part.backgroundTaskSessions?.get(session.id))
+    )
     return (
       <>
-        {renderGroup(listed, (session) => renderSession(session, underProject))}
+        {renderGroup(
+          listed,
+          () => part,
+          (session) => renderSession(part, session, underProject)
+        )}
         {more || canShowLess ? (
           <MoreSessions
             more={more}
@@ -327,9 +395,106 @@ export function SessionSidebar({
       </>
     )
   }
+  const renderProjects = (part: SidebarPart) => {
+    const { remote, onAddProject, onCommand, commandId } = part
+    const groups = sidebarProjects(part.projects)
+    const shelved = sidebarSessions(part.sessions)
+    const recents = groupKey(part, recentsShelf)
+    return (
+      <>
+        {shelved.pinned.length ? (
+          <SessionSection label={sidebarLabels.pinned} count={shelved.pinned.length}>
+            {renderGroup(
+              shelved.pinned,
+              () => part,
+              (session) => renderSession(part, session)
+            )}
+          </SessionSection>
+        ) : null}
+        {groups.length ? (
+          <SessionSection
+            label={sidebarLabels.projects}
+            action={
+              onAddProject ? (
+                <IconButton size="xs" label={sidebarLabels.addProject} onClick={onAddProject}>
+                  <PlusIcon />
+                </IconButton>
+              ) : undefined
+            }
+          >
+            {groups.map(({ project, view, previous, next }) => {
+              const key = groupKey(part, project.id)
+              const expanded = !collapsed.has(key)
+              const move = (neighbor: Project) =>
+                void onCommand({
+                  kind: 'moveProject',
+                  commandId: commandId(),
+                  projectId: project.id,
+                  position: neighbor.position
+                })
+              return (
+                <ProjectGroup
+                  key={project.id}
+                  project={view}
+                  expanded={expanded}
+                  onToggle={() => toggle(key)}
+                  renaming={renamingProject === key}
+                  onRenameCancel={() => setRenamingProject(undefined)}
+                  onRenameCommit={(name) => {
+                    void onCommand({ kind: 'renameProject', commandId: commandId(), projectId: project.id, name }).then(
+                      () => setRenamingProject(undefined)
+                    )
+                  }}
+                  onNewSession={part.canOperate === false ? undefined : () => part.onNew(project)}
+                  actions={
+                    remote
+                      ? undefined
+                      : {
+                          pinned: project.pinned,
+                          onRename: () => setRenamingProject(key),
+                          onPin: () => {
+                            void onCommand({
+                              kind: 'pinProject',
+                              commandId: commandId(),
+                              projectId: project.id,
+                              pinned: !project.pinned
+                            })
+                          },
+                          onMoveUp: previous && (() => move(previous)),
+                          onMoveDown: next && (() => move(next)),
+                          onRemove: () => setRemoving({ part, project })
+                        }
+                  }
+                >
+                  {expanded ? renderShelf(part, project.id, shelved.byProject.get(project.id) ?? [], true) : null}
+                </ProjectGroup>
+              )
+            })}
+          </SessionSection>
+        ) : null}
+        {parts.length === 1 || shelved.folders.length || !remote ? (
+          <SessionSection
+            label={sidebarLabels.recents}
+            expanded={!collapsed.has(recents)}
+            onToggle={() => toggle(recents)}
+            action={
+              !remote && (
+                <IconButton size="xs" label={sidebarLabels.newProjectless} onClick={() => part.onNew(null)}>
+                  <PlusIcon />
+                </IconButton>
+              )
+            }
+          >
+            {collapsed.has(recents) ? null : renderShelf(part, recentsShelf, shelved.folders)}
+          </SessionSection>
+        ) : null}
+      </>
+    )
+  }
   return (
     <SidebarContent
       footer={archive}
+      memory={memory}
       actions={
         <>
           <SidebarViewToggle
@@ -388,105 +553,42 @@ export function SessionSidebar({
         <SessionFocusKeeper>
           {sections.map((section) => (
             <SessionSection key={section.id} label={section.label} count={section.count}>
-              {renderGroup(section.sessions, (session) =>
-                renderSession(session, false, {
-                  project: session.projectId ? projectsById.get(session.projectId) : undefined,
-                  checkout: worktreeOf(checkouts, session.workspace)
-                })
+              {renderGroup(
+                section.sessions,
+                (session) => cardOwners.get(session) ?? own,
+                (session) => {
+                  const part = cardOwners.get(session) ?? own
+                  return renderSession(part, session, false, {
+                    project: part.projects.find((project) => project.id === session.projectId),
+                    checkout: worktreeOf(part.checkouts, session.workspace),
+                    device: part.device
+                  })
+                }
               )}
             </SessionSection>
           ))}
         </SessionFocusKeeper>
-      ) : null}
-      {shelvesByProject?.pinned.length ? (
-        <SessionSection label={sidebarLabels.pinned} count={shelvesByProject.pinned.length}>
-          {renderGroup(shelvesByProject.pinned, (session) => renderSession(session))}
-        </SessionSection>
-      ) : null}
-      {shelvesByProject && groups.length ? (
-        <SessionSection
-          label={sidebarLabels.projects}
-          action={
-            onAddProject ? (
-              <IconButton size="xs" label={sidebarLabels.addProject} onClick={onAddProject}>
-                <PlusIcon />
-              </IconButton>
-            ) : undefined
-          }
-        >
-          {groups.map(({ project, view, previous, next }) => {
-            const expanded = !collapsed.has(project.id)
-            const move = (neighbor: Project) =>
-              void onCommand({
-                kind: 'moveProject',
-                commandId: commandId(),
-                projectId: project.id,
-                position: neighbor.position
-              })
-            return (
-              <ProjectGroup
-                key={project.id}
-                project={view}
-                expanded={expanded}
-                onToggle={() => toggle(project.id)}
-                renaming={renamingProject === project.id}
-                onRenameCancel={() => setRenamingProject(undefined)}
-                onRenameCommit={(name) => {
-                  void onCommand({ kind: 'renameProject', commandId: commandId(), projectId: project.id, name }).then(
-                    () => setRenamingProject(undefined)
-                  )
-                }}
-                onNewSession={canOperate ? () => onNew(project) : undefined}
-                actions={
-                  remote
-                    ? undefined
-                    : {
-                        pinned: project.pinned,
-                        onRename: () => setRenamingProject(project.id),
-                        onPin: () => {
-                          void onCommand({
-                            kind: 'pinProject',
-                            commandId: commandId(),
-                            projectId: project.id,
-                            pinned: !project.pinned
-                          })
-                        },
-                        onMoveUp: previous && (() => move(previous)),
-                        onMoveDown: next && (() => move(next)),
-                        onRemove: () => setRemoving(project)
-                      }
-                }
-              >
-                {expanded ? renderShelf(project.id, shelvesByProject.byProject.get(project.id) ?? [], true) : null}
-              </ProjectGroup>
-            )
-          })}
-        </SessionSection>
-      ) : null}
-      {shelvesByProject ? (
-        <SessionSection
-          label={sidebarLabels.recents}
-          expanded={!collapsed.has(recentsShelf)}
-          onToggle={() => toggle(recentsShelf)}
-          action={
-            !remote && (
-              <IconButton size="xs" label={sidebarLabels.newProjectless} onClick={() => onNew(null)}>
-                <PlusIcon />
-              </IconButton>
-            )
-          }
-        >
-          {collapsed.has(recentsShelf) ? null : renderShelf(recentsShelf, shelvesByProject.folders)}
-        </SessionSection>
-      ) : null}
+      ) : parts.length === 1 ? (
+        renderProjects(own)
+      ) : (
+        parts.map((part) =>
+          part.device && (part === own || part.projects.length || part.sessions.length) ? (
+            <DeviceSection key={part.id} device={part.device}>
+              {renderProjects(part)}
+            </DeviceSection>
+          ) : null
+        )
+      )}
       <RemoveProjectDialog
         open={!!removing}
         onOpenChange={(open) => {
           if (!open) setRemoving(undefined)
         }}
-        name={removing?.name ?? ''}
+        name={removing?.project.name ?? ''}
         onConfirm={() => {
-          if (removing) void onCommand({ kind: 'removeProject', commandId: commandId(), projectId: removing.id })
+          if (!removing) return
+          const { part, project } = removing
+          void part.onCommand({ kind: 'removeProject', commandId: part.commandId(), projectId: project.id })
         }}
       />
     </SidebarContent>

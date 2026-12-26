@@ -23,7 +23,9 @@ import { RowButton } from '@/components/ui/row-button'
 import { cn } from '@/lib/class-names'
 import { SessionTitleEditor } from './session-title-editor'
 import { ProjectIcon } from './project-icon'
-import type { ProjectView } from './session-list-view'
+import { deviceIcon } from '@/components/remote/remote-view'
+import { activityLabels } from './session-list-wording'
+import type { ProjectView, SessionDevice } from './session-list-view'
 import { showMoreSessions, sidebarLabels } from './session-list-wording'
 
 /**
@@ -82,6 +84,27 @@ export function SessionSection({
           {children}
         </div>
       ) : null}
+    </section>
+  )
+}
+
+/** One computer's part of the project view, once the list holds several. Its sections follow. */
+export function DeviceSection({ device, children }: { device: SessionDevice; children: ReactNode }) {
+  const Icon = deviceIcon(device.kind)
+  return (
+    <section
+      aria-label={device.name}
+      data-slot="device-section"
+      className="flex flex-col not-first:mt-4 not-first:border-t not-first:pt-3"
+    >
+      <h3 className="flex h-control-sm items-center gap-2 px-2 text-label">
+        <Icon aria-hidden="true" className="size-4 shrink-0 text-sidebar-secondary-foreground" />
+        <bdi className="min-w-0 truncate">{device.name}</bdi>
+        {!device.online && (
+          <span className="text-xs font-normal text-sidebar-secondary-foreground">{activityLabels.offline}</span>
+        )}
+      </h3>
+      {children}
     </section>
   )
 }

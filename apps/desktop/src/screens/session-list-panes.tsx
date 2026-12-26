@@ -1,5 +1,11 @@
 import { ClipboardWriter } from '@/components/session-timeline/copy-button'
-import { type ReactNode, useCallback, useContext, useMemo, useSyncExternalStore } from 'react'
+import { useContext, useSyncExternalStore } from 'react'
+import { EnvironmentListsContext, type EnvironmentLists } from '@/app/environment-lists'
+import { DeviceFilter } from '@/components/remote/device-filter'
+import { EnvironmentContext } from '@/components/remote/environment'
+import { listOwner, useMergedLists, type ListedEnvironment } from './merged-lists'
+import { SessionArchiveChoice } from './session-archive-choice'
+import { SessionDeletion } from './session-deletion'
 import type { SessionController } from '@/app/session-controller'
 import { MobileSessionTitle } from '@/components/app-shell/mobile-session-title'
 import { SessionTabStrip } from '@/components/session-tabs/session-tab-strip'
@@ -11,21 +17,39 @@ import type { SessionSummary } from '@/generated/contracts'
 import { ArchiveTray } from '@/components/session-list/archive-tray'
 import { useArchivedSessions } from './use-archived-sessions'
 import type { ArchivedSessionsSource } from '@/app-source/session-archive-source'
-import { sessionIdActions } from './session-commands'
-import { SessionSidebar } from './session-sidebar'
+import { sessionIdActions, sessionMenuActions } from './session-commands'
+import { SessionSidebar, type SidebarPart } from './session-sidebar'
 import { subscribeToNothing } from './session-background-tasks'
-import { listedSessions, sessionTabs } from './session-list-mapping'
+import { sessionTabs } from './session-list-mapping'
 import { chooseSidebar, useSidebarPreferences } from './sidebar-preferences'
-import { useSessionCheckouts } from './session-checkouts'
 
-/** The sidebar's Session list; it renders when the listed Sessions or projects change. */
+/** Reads what a row's hover card shows of a Session. */
+function previewReader(controller: SessionController) {
+  return async (id: string, signal: AbortSignal) => {
+    const release = await controller.historyReads.wait(signal)
+    if (!release) return {}
+    try {
+      const { latestTurn } = await controller.source.historyReader.control(id)
+      return {
+        prompt: latestTurn?.userMessage?.text.preview.trim(),
+        reply: latestTurn?.finalAssistantMessage?.text.preview.trim(),
+        model: latestTurn?.resolvedModel || latestTurn?.modelId.preview
+      }
+    } finally {
+      release()
+    }
+  }
+}
+
+const noView = {}
+
+/** The sidebar's Session list; it renders when the listed Sessions or projects of a computer change. */
 export function SidebarPane({
   controller,
   ...props
 }: {
   controller: SessionController
   mobile?: boolean
-  mobileAccount?: ReactNode
   onOpenSession?: () => void
   dashboard?: boolean
   extensions?: boolean
@@ -39,86 +63,131 @@ export function SidebarPane({
   onAddProject: () => void
   sessionActions: (row: SessionSummary) => SessionMenuActions
 }) {
-  const {
-    sessions: all,
-    projects,
-    readAtMs
-  } = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
-  // Delegated children stay in the store for selection and notifications, off the list (D-77).
-  const sessions = useMemo(() => listedSessions(all), [all])
+  const menu = useContext(EnvironmentContext)
+  const environments = useContext(EnvironmentListsContext)
+  const writeText = useContext(ClipboardWriter)
   const archive = controller.source.sessionArchive ?? controller.source.archivedSessions
-  const source = controller.source.backgroundTasks
-  const backgroundTaskSessions = useSyncExternalStore(source?.subscribe ?? subscribeToNothing, () =>
-    source?.backgroundTaskSessions()
+  const owner = listOwner(environments, menu, controller)
+  const preferences = useSidebarPreferences(owner)
+  const lists = useMergedLists(controller, preferences?.view === 'activity')
+  // A row's menu acts on its own computer, so its editor and dialogs do too.
+  const { only, change }: ReturnType<EnvironmentLists['view']['read']> = useSyncExternalStore(
+    environments?.view.subscribe ?? subscribeToNothing,
+    () => environments?.view.read() ?? noView
   )
-  const preferences = useSidebarPreferences(controller)
-  const checkouts = useSessionCheckouts(controller, preferences?.view === 'activity')
-  const readPreview = useCallback(
-    async (id: string, signal: AbortSignal) => {
-      const release = await controller.historyReads.wait(signal)
-      if (!release) return {}
-      try {
-        const { latestTurn } = await controller.source.historyReader.control(id)
-        return {
-          prompt: latestTurn?.userMessage?.text.preview.trim(),
-          reply: latestTurn?.finalAssistantMessage?.text.preview.trim(),
-          model: latestTurn?.resolvedModel || latestTurn?.modelId.preview
+  const narrow = props.mobile && lists.length > 1
+  const chosen = narrow && lists.some((list) => list.id === only) ? only : undefined
+  const arrive = (id: string, act: () => void) => {
+    if (!menu || !environments) return
+    act()
+    environments.arriving = true
+    menu.onSelect(id)
+  }
+  const part = ({ id, controller: from, device, other, ...list }: ListedEnvironment): SidebarPart => ({
+    id,
+    device,
+    remote: from.source.draftScope !== undefined,
+    canOperate: from.source.canOperate?.(),
+    readPreview: props.mobile ? undefined : previewReaderOf(from),
+    projects: list.projects,
+    sessions: list.sessions,
+    readAtMs: list.readAtMs,
+    backgroundTaskSessions: list.background,
+    checkouts: list.checkouts,
+    onCommand: from.action,
+    commandId: from.commandId,
+    ...(other
+      ? {
+          renaming: change?.kind === 'rename' && change.list === other ? change.session.id : undefined,
+          onRenameDone: () => environments?.edit(),
+          onSelect: (session) => arrive(id, () => other.open(session)),
+          onNew: (project) => arrive(id, () => other.draft(project)),
+          sessionActions: sessionMenuActions(from, {
+            writeText,
+            onRename: (session) => environments?.edit({ list: other, session, kind: 'rename' }),
+            onDelete: (session) => {
+              if (session.worktree) from.worktrees.previewDeletion(session.id)
+              environments?.edit({ list: other, session, kind: 'delete' })
+            }
+          })
         }
-      } finally {
-        release()
-      }
-    },
-    [controller]
-  )
+      : {
+          selected: props.selected,
+          renaming: props.renaming,
+          onRenameDone: props.onRenameDone,
+          onSelect: props.onSelect,
+          onNew: props.onNew,
+          onAddProject: from.source.draftScope === undefined ? props.onAddProject : undefined,
+          sessionActions: props.sessionActions
+        })
+  })
+  const shown = lists.filter((list) => !chosen || list.id === chosen)
+  const own = lists.find((list) => !list.other)!
+  const others = shown.filter((list) => list.other)
+  // Narrowed to another computer, the one on screen lists nothing and New session starts there.
+  const ownPart = shown.includes(own)
+    ? part(own)
+    : { ...part({ ...own, sessions: [], projects: [] }), onNew: part(shown[0]!).onNew }
   return (
-    <SessionSidebar
-      remote={controller.source.draftScope !== undefined}
-      mobile={props.mobile}
-      mobileAccount={props.mobileAccount}
-      readPreview={props.mobile ? undefined : readPreview}
-      dashboard={props.dashboard}
-      extensions={props.extensions}
-      onExtensions={props.onExtensions}
-      onDashboard={!props.mobile && controller.source.dashboard ? controller.openDashboard : undefined}
-      archive={
-        archive && (
-          <SidebarArchive
-            controller={controller}
-            source={archive}
-            selected={props.selected}
-            onOpen={(id) => {
-              props.onOpenSession?.()
-              void controller.openArchived(id)
-            }}
-          />
-        )
-      }
-      view={preferences?.view}
-      activityGrouping={preferences?.activityGrouping}
-      onViewChange={preferences ? (view) => chooseSidebar(controller, { view }) : undefined}
-      onActivityGroupingChange={
-        preferences
-          ? (activityGrouping) => chooseSidebar(controller, { view: 'activity', activityGrouping })
-          : undefined
-      }
-      checkouts={checkouts}
-      backgroundTaskSessions={backgroundTaskSessions}
-      readAtMs={readAtMs}
-      projects={projects}
-      sessions={sessions}
-      selected={props.selected}
-      renaming={props.renaming}
-      onRenameDone={props.onRenameDone}
-      onSelect={props.onSelect}
-      canOperate={controller.source.canOperate?.()}
-      onNew={props.onNew}
-      onSearch={props.onSearch}
-      onAddProject={controller.source.draftScope === undefined ? props.onAddProject : undefined}
-      sessionActions={props.sessionActions}
-      onCommand={controller.action}
-      commandId={controller.commandId}
-    />
+    <>
+      <SessionSidebar
+        {...ownPart}
+        others={others.length ? others.map(part) : undefined}
+        before={shown.indexOf(own) < 0 ? 0 : shown.indexOf(own)}
+        memory={environments?.memory}
+        mobile={props.mobile}
+        mobileAccount={
+          narrow ? (
+            <DeviceFilter
+              devices={lists.flatMap(({ id, device }) => (device ? [{ id, name: device.name }] : []))}
+              only={chosen}
+              onChange={environments?.narrow ?? (() => {})}
+            />
+          ) : undefined
+        }
+        dashboard={props.dashboard}
+        extensions={props.extensions}
+        onExtensions={props.onExtensions}
+        onDashboard={!props.mobile && controller.source.dashboard ? controller.openDashboard : undefined}
+        archive={
+          archive && (
+            <SidebarArchive
+              controller={controller}
+              source={archive}
+              selected={props.selected}
+              onOpen={(id) => {
+                props.onOpenSession?.()
+                void controller.openArchived(id)
+              }}
+            />
+          )
+        }
+        view={preferences?.view}
+        activityGrouping={preferences?.activityGrouping}
+        onViewChange={preferences ? (view) => chooseSidebar(owner, { view }) : undefined}
+        onActivityGroupingChange={
+          preferences ? (activityGrouping) => chooseSidebar(owner, { view: 'activity', activityGrouping }) : undefined
+        }
+        onSearch={props.onSearch}
+      />
+      {lists.map(({ id, other }) => other && <SessionArchiveChoice key={id} controller={other.controller} />)}
+      {change && (
+        <SessionDeletion
+          controller={change.list.controller}
+          session={change.kind === 'delete' ? change.session : undefined}
+          onClose={() => environments?.edit()}
+        />
+      )}
+    </>
   )
+}
+
+const readers = new WeakMap<SessionController, ReturnType<typeof previewReader>>()
+/** One reader per computer, so a list update leaves its rows alone. */
+function previewReaderOf(controller: SessionController) {
+  let reader = readers.get(controller)
+  if (!reader) readers.set(controller, (reader = previewReader(controller)))
+  return reader
 }
 
 function SidebarArchive({

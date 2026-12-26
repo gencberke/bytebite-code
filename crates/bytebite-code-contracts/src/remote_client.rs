@@ -46,6 +46,8 @@ pub enum RemoteClientAction {
     Forget {
         endpoint_id: String,
     },
+    /// Tries one computer again now. The client otherwise connects to every
+    /// computer that granted access and is online.
     Connect {
         host_id: String,
         grant_id: String,
@@ -55,7 +57,6 @@ pub enum RemoteClientAction {
         grant_id: String,
         operation: RemoteOperation,
     },
-    Leave,
     SignOut,
 }
 
@@ -69,11 +70,23 @@ pub struct RemoteClientStatus {
     pub suggested_label: Option<String>,
     pub client_id: Option<String>,
     pub message: Option<String>,
-    pub host_id: Option<String>,
-    pub grant_id: Option<String>,
     pub snapshot: Option<RemoteDirectorySnapshot>,
     pub available: bool,
+    /// One entry per computer that granted access.
+    pub connections: Vec<RemoteClientConnection>,
+}
+
+#[derive(Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoteClientConnection {
+    pub host_id: String,
+    pub grant_id: String,
     pub connected: bool,
+    /// Where the change stream of the current connection started.
+    pub cursor: String,
+    /// The computer itself refused the grant. Only an explicit connect retries.
+    pub ended: bool,
+    pub message: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize, TS)]
@@ -115,6 +128,7 @@ pub(crate) fn declarations(config: &ts_rs::Config) -> Vec<String> {
     vec![
         RemoteClientAction::decl(config),
         RemoteClientStatus::decl(config),
+        RemoteClientConnection::decl(config),
         RemoteClientResult::decl(config),
     ]
 }

@@ -47,6 +47,24 @@ export const recent = defineFixture({
   )
 })
 
+/** The list holds several computers: each card names its own after the Project. */
+export const devices = defineFixture({
+  render: () => (
+    <SidebarFrame>
+      <SessionCard
+        session={{ ...sessions.idempotency, device: { name: 'Mac Server', kind: 'desktop', online: true } }}
+      />
+      <SessionCard
+        session={{ ...sessions.engineIpc, device: { name: 'Mac Air', kind: 'laptop', online: true } }}
+        current
+      />
+      <SessionCard
+        session={{ ...sessions.designReference, device: { name: 'Windows', kind: 'desktop', online: false } }}
+      />
+    </SidebarFrame>
+  )
+})
+
 export const shortPreviewAndLongTitle = defineFixture({
   render: () => (
     <SidebarFrame>

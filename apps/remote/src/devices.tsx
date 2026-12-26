@@ -17,6 +17,7 @@ export function Devices({
   snapshot,
   stale,
   open,
+  working,
   connect
 }: {
   directory: Directory
@@ -24,6 +25,8 @@ export function Devices({
   /** The directory is out of reach, so nobody can say who is online. */
   stale: boolean
   open(hostId: string): void
+  /** What runs and waits on a connected computer. */
+  working(hostId: string): string | undefined
   connect(hostId: string, rights: Permission[]): void
 }) {
   const submit = useSubmission()
@@ -51,7 +54,7 @@ export function Devices({
           ? 'Status unknown'
           : presence === 'Online' && target && !grant
             ? 'Online · Not connected yet'
-            : presence,
+            : [presence, presence === 'Online' && target && working(target.endpointId)].filter(Boolean).join(' · '),
       granted: grant?.scopes,
       open: grant && target ? () => open(target.endpointId) : undefined,
       connect: target?.online && !stale ? (rights) => connect(target.endpointId, rights) : undefined,
@@ -73,6 +76,12 @@ export function Devices({
       )}
       <SettingsGroup title="Computers">
         {computers.length ? rows(computers) : <SettingsNote>{emptyAccount}</SettingsNote>}
+        {computers.length > 0 && (
+          <SettingsNote>
+            To add another computer, sign in to ByteBite Code there with this account and allow connections in Settings
+            → Remote access.
+          </SettingsNote>
+        )}
       </SettingsGroup>
       <SettingsGroup title="This device">
         <DeviceIdentity

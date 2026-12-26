@@ -3,128 +3,201 @@
 use super::{
     access::Lease,
     client_profile::Account,
+    directory::DENIED,
     local_relay,
     peer::{RelayEndpoint, VERSION, relay},
 };
 use bytebite_code_contracts::{
-    RemoteDirectoryBinding as Binding, RemoteDirectorySnapshot as Snapshot, RemoteFrame,
-    RemoteOperation as Op, RemoteResponse as Response, RemoteScope as Scope,
+    RemoteClientConnection as Connected, RemoteDirectoryBinding as Binding,
+    RemoteDirectorySnapshot as Snapshot, RemoteFrame, RemoteOperation as Op,
+    RemoteResponse as Response, RemoteScope as Scope,
 };
 use bytebite_code_remote_wire::{
     ALPN, BULK_PRIORITY, BULK_THRESHOLD, MAX_REQUEST, MAX_RESPONSE, decode_response,
 };
 use iroh::{
-    Endpoint, EndpointAddr, RelayMode, RelayUrl,
+    Endpoint, EndpointAddr, RelayMode, RelayUrl, SecretKey,
     endpoint::{Connection, presets},
 };
-use std::{sync::Arc, time::Duration};
-use tokio::time::timeout;
+use std::{
+    collections::HashMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tokio::{sync::Semaphore, time::timeout};
 
 pub(super) const INTERRUPTED: &str =
     "Connection interrupted. Check the result on the computer before trying again.";
 pub(super) const CHANGED: &str = "This pairing changed. Check the computer and its permissions.";
 const INCOMPATIBLE: &str = "Update ByteBite Code on both computers to reconnect.";
 
-pub(super) struct Peer {
+/// The one relay connection of this device key. A relay delivers to a single
+/// endpoint per key, so every computer has to be reached from the same one.
+pub(super) struct Line {
     endpoint: RelayEndpoint,
-    connection: Connection,
-    account: String,
-    grant: Binding,
+    relay: RelayUrl,
+    observed: Option<RelayUrl>,
+    local: bool,
 }
 
-impl Peer {
-    pub async fn open(account: &Account, grant: Binding) -> Result<(Arc<Self>, Response), String> {
-        let origin = &account.directory.origin;
-        let account_id = &account.member.snapshot.account_id;
-        let public = relay(origin, account_id)?;
-        let observed = local_relay::discover(origin, account_id).await;
-        if let Some(local) = observed.clone() {
-            match Self::connect(account, grant.clone(), local, 4).await {
-                Ok((peer, reply)) => {
-                    peer.monitor(origin, observed, true);
-                    return Ok((peer, reply));
-                }
-                Err(error) if error == INTERRUPTED => {}
-                Err(error) => return Err(error),
-            }
-        }
-        let (peer, reply) = Self::connect(account, grant, public, 13).await?;
-        peer.monitor(origin, observed, false);
-        Ok((peer, reply))
+impl Line {
+    pub fn closed(&self) -> bool {
+        self.endpoint.socket.is_closed()
+    }
+    /// Ends every connection on it. The next dial binds a new one.
+    pub fn close(&self) {
+        let socket = self.endpoint.socket.clone();
+        tokio::spawn(async move { socket.close().await });
+    }
+    pub fn is_local(&self) -> bool {
+        self.local
     }
 
-    fn monitor(self: &Arc<Self>, origin: &str, observed: Option<RelayUrl>, local: bool) {
+    fn monitor(self: &Arc<Self>, origin: &str, account: &str) {
         if !local_relay::supported(origin) {
             return;
         }
         let weak = Arc::downgrade(self);
         let origin = origin.to_owned();
+        let account = account.to_owned();
         tokio::spawn(async move {
             use iroh::Watcher;
             let mut monitor = local_relay::Monitor::default();
             loop {
                 tokio::time::sleep(Duration::from_secs(2)).await;
-                let Some(peer) = weak.upgrade() else { break };
-                if peer.connection.close_reason().is_some() {
+                let Some(line) = weak.upgrade() else { break };
+                if line.closed() {
                     break;
                 }
-                let latest = local_relay::discover(&origin, &peer.account).await;
-                let online = !local
-                    || peer
+                let latest = local_relay::discover(&origin, &account).await;
+                let online = !line.local
+                    || line
                         .endpoint
                         .socket
                         .home_relay_status()
                         .get()
                         .iter()
                         .any(|r| r.is_connected());
-                if monitor.rebind(&observed, &latest, local, online) {
-                    peer.close();
+                if monitor.rebind(&line.observed, &latest, line.local, online) {
+                    line.close();
                     break;
                 }
             }
         });
     }
+}
 
-    async fn connect(
-        account: &Account,
-        grant: Binding,
+/// What a dial needs of the account, so it never holds the account's lock.
+#[derive(Clone)]
+pub(super) struct Dialer {
+    origin: String,
+    account: String,
+    key: SecretKey,
+}
+
+impl Dialer {
+    pub fn new(account: &Account) -> Self {
+        Self {
+            origin: account.directory.origin.clone(),
+            account: account.member.snapshot.account_id.clone(),
+            key: account.key.clone(),
+        }
+    }
+
+    /// Prefers a relay of the same user on this machine.
+    pub async fn bind(&self) -> Result<Arc<Line>, String> {
+        let observed = local_relay::discover(&self.origin, &self.account).await;
+        match observed.clone() {
+            Some(relay) => self.line(relay, observed, true).await,
+            None => self.bind_public(None).await,
+        }
+    }
+
+    /// Leaves a local relay that did not answer.
+    pub async fn bind_public(&self, failed: Option<&Line>) -> Result<Arc<Line>, String> {
+        let relay = relay(&self.origin, &self.account)?;
+        self.line(relay, failed.and_then(|line| line.observed.clone()), false)
+            .await
+    }
+
+    async fn line(
+        &self,
         relay: RelayUrl,
-        seconds: u64,
-    ) -> Result<(Arc<Self>, Response), String> {
+        observed: Option<RelayUrl>,
+        local: bool,
+    ) -> Result<Arc<Line>, String> {
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .clear_ip_transports()
+            .secret_key(self.key.clone())
+            .relay_mode(RelayMode::custom([relay.clone()]))
+            .bind()
+            .await
+            .map_err(|_| INTERRUPTED)?;
+        let line = Arc::new(Line {
+            endpoint: RelayEndpoint::new(endpoint),
+            relay,
+            observed,
+            local,
+        });
+        line.monitor(&self.origin, &self.account);
+        Ok(line)
+    }
+
+    pub async fn connect(&self, line: &Arc<Line>, grant: Binding) -> Result<Greeting, String> {
         let id = grant.host_id.parse().map_err(|_| CHANGED)?;
-        let account_id = &account.member.snapshot.account_id;
-        timeout(Duration::from_secs(seconds), async {
-            let endpoint = Endpoint::builder(presets::Minimal)
-                .clear_ip_transports()
-                .secret_key(account.key.clone())
-                .relay_mode(RelayMode::custom([relay.clone()]))
-                .bind()
-                .await
-                .map_err(|_| INTERRUPTED)?;
-            let endpoint = RelayEndpoint::new(endpoint);
-            let connection = endpoint
-                .socket
-                .connect(EndpointAddr::new(id).with_relay_url(relay), ALPN)
-                .await
-                .map_err(|_| INTERRUPTED)?;
-            if connection.remote_id() != id {
-                return Err(CHANGED.into());
-            }
-            let peer = Arc::new(Self {
-                endpoint,
-                connection,
-                account: account_id.clone(),
-                grant,
-            });
-            let response = peer.exchange(Op::Hello).await?;
-            if !ready(&peer.grant, &response) {
-                return Err(INCOMPATIBLE.into());
-            }
-            Ok((peer, response))
-        })
+        timeout(
+            Duration::from_secs(if line.local { 4 } else { 13 }),
+            async {
+                let connection = line
+                    .endpoint
+                    .socket
+                    .connect(
+                        EndpointAddr::new(id).with_relay_url(line.relay.clone()),
+                        ALPN,
+                    )
+                    .await
+                    .map_err(|_| INTERRUPTED)?;
+                if connection.remote_id() != id {
+                    return Err(CHANGED.into());
+                }
+                let peer = Arc::new(Peer {
+                    line: line.clone(),
+                    connection,
+                    account: self.account.clone(),
+                    grant,
+                    capacity: Semaphore::new(12),
+                });
+                match peer.exchange(Op::Hello).await? {
+                    Response::Ready { cursor, .. } => Ok((peer, cursor)),
+                    Response::Denied => Err(DENIED.into()),
+                    _ => Err(INCOMPATIBLE.into()),
+                }
+            },
+        )
         .await
         .map_err(|_| INTERRUPTED)?
     }
+}
+
+/// An accepted connection and the cursor its change stream starts from.
+pub(super) type Greeting = (Arc<Peer>, String);
+
+pub(super) struct Peer {
+    line: Arc<Line>,
+    connection: Connection,
+    account: String,
+    grant: Binding,
+    /// A busy computer never takes the slots of another one.
+    pub capacity: Semaphore,
+}
+
+impl Drop for Peer {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+impl Peer {
     fn close(&self) {
         self.connection.close(0u32.into(), b"left");
     }
@@ -177,103 +250,250 @@ fn ready(grant: &Binding, response: &Response) -> bool {
             && grant.scopes.iter().all(|s|scopes.contains(s)) && scopes.contains(&Scope::Read))
 }
 
-#[derive(Default)]
-pub(super) struct Route {
-    pub generation: u64,
-    pub target: Option<Binding>,
+struct Route {
+    target: Binding,
     peer: Option<Arc<Peer>>,
-    lease: Option<Lease>,
+    cursor: String,
+    /// The dial that may publish. A replaced or forgotten one cannot.
+    dialing: Option<u64>,
+    failures: u32,
+    retry: Option<Instant>,
+    ended: bool,
+    message: Option<String>,
 }
+
 impl Route {
-    pub fn leave(&mut self) {
-        self.target = None;
-        self.begin_switch();
-    }
-    // The endpoint identity can only dial one host at a time. Keep the last
-    // accepted grant pinned until publish commits the replacement handshake.
-    pub fn begin_switch(&mut self) -> u64 {
-        self.generation = self.generation.wrapping_add(1);
-        self.disconnect();
-        self.generation
-    }
-    pub fn sync_failed(&mut self, denied: bool) {
-        if denied {
-            self.leave();
-        } else if !self.lease.as_ref().is_some_and(Lease::valid) {
-            self.disconnect();
+    fn new(target: Binding) -> Self {
+        Self {
+            target,
+            peer: None,
+            cursor: String::new(),
+            dialing: None,
+            failures: 0,
+            retry: None,
+            ended: false,
+            message: None,
         }
     }
-    pub fn disconnect(&mut self) {
-        self.lease = None;
+    fn disconnect(&mut self) {
         if let Some(peer) = self.peer.take() {
             peer.close()
         }
     }
-    pub fn current(&self) -> Option<Arc<Peer>> {
-        self.peer
+    fn postpone(&mut self, message: String) {
+        self.failures += 1;
+        let wait = Duration::from_secs(2 << self.failures.min(5));
+        self.retry = Some(Instant::now() + wait);
+        self.message = Some(message);
+    }
+}
+
+pub(super) struct Dial {
+    pub binding: Binding,
+    pub id: u64,
+}
+
+/// Every computer that granted access, each pinned to its own grant. One that
+/// fails or refuses never touches another. The directory lease covers them all.
+#[derive(Default)]
+pub(super) struct Routes {
+    pub generation: u64,
+    dials: u64,
+    lease: Option<Lease>,
+    routes: HashMap<String, Route>,
+}
+
+impl Routes {
+    /// Forgets everything. A dial already under way can no longer publish.
+    pub fn clear(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.disconnect();
+        self.routes.clear();
+    }
+    pub fn disconnect(&mut self) {
+        self.lease = None;
+        for route in self.routes.values_mut() {
+            route.disconnect();
+        }
+    }
+    pub fn sync_failed(&mut self, denied: bool) {
+        if denied {
+            self.clear();
+        } else if !self.leased() {
+            self.disconnect();
+        }
+    }
+    fn leased(&self) -> bool {
+        self.lease.as_ref().is_some_and(Lease::valid)
+    }
+    fn live(&self, route: &Route) -> Option<Arc<Peer>> {
+        route
+            .peer
             .as_ref()
-            .filter(|p| {
-                self.lease.as_ref().is_some_and(Lease::valid)
-                    && p.connection.close_reason().is_none()
-            })
+            .filter(|p| self.leased() && p.connection.close_reason().is_none())
             .cloned()
     }
     pub fn require(&self, host: &str, grant: &str) -> Result<Arc<Peer>, String> {
-        self.current()
-            .filter(|p| p.grant.host_id == host && p.grant.request_id == grant)
+        self.routes
+            .get(grant)
+            .filter(|route| route.target.host_id == host)
+            .and_then(|route| self.live(route))
             .ok_or_else(|| INTERRUPTED.into())
+    }
+    /// Whether another computer is reached or still being dialed on the line.
+    pub fn uses(&self, line: &Arc<Line>, dial: &Dial) -> bool {
+        self.routes.values().any(|route| {
+            self.live(route).is_some_and(|p| Arc::ptr_eq(&p.line, line))
+                || route.dialing.is_some_and(|id| id != dial.id)
+        })
+    }
+    pub fn idle(&self) -> bool {
+        self.routes
+            .values()
+            .all(|route| route.dialing.is_none() && self.live(route).is_none())
     }
     pub fn finish(
         &mut self,
         peer: &Arc<Peer>,
         result: Result<Response, String>,
     ) -> Result<Response, String> {
-        if !self.peer.as_ref().is_some_and(|p| Arc::ptr_eq(p, peer)) {
-            return Err(INTERRUPTED.into());
-        }
-        if self.current().is_none() || result.is_err() {
-            self.disconnect();
+        let leased = self.leased();
+        let route = self
+            .routes
+            .get_mut(&peer.grant.request_id)
+            .filter(|route| route.peer.as_ref().is_some_and(|p| Arc::ptr_eq(p, peer)))
+            .ok_or(INTERRUPTED)?;
+        if !leased || peer.connection.close_reason().is_some() || result.is_err() {
+            route.disconnect();
             return result.and(Err(INTERRUPTED.into()));
         }
-        if matches!(result, Ok(Response::Denied | Response::Incompatible)) {
-            self.leave()
+        match result {
+            Ok(Response::Denied) => {
+                route.disconnect();
+                route.ended = true;
+            }
+            Ok(Response::Incompatible) => {
+                route.disconnect();
+                route.postpone(INCOMPATIBLE.into());
+            }
+            _ => {}
         }
         result
     }
-    pub fn refresh(&mut self, snapshot: &Snapshot) -> Result<Option<Binding>, String> {
-        let Some(target) = &self.target else {
-            return Ok(None);
-        };
-        let Some(binding) = snapshot.bindings.iter().find(|b| same_grant(b, target)) else {
-            self.leave();
-            return Err(CHANGED.into());
-        };
-        if !binding.active {
-            self.disconnect();
-            return Ok(None);
-        }
+    /// Follows an authoritative snapshot and returns the computers to dial.
+    pub fn refresh(&mut self, snapshot: &Snapshot, client: &str) -> Vec<Dial> {
         self.lease = Some(Lease::from_snapshot(snapshot));
-        if self.current().is_some() {
-            return Ok(None);
+        let granted = |target: &Binding| snapshot.bindings.iter().any(|b| same_grant(b, target));
+        // A replaced grant is another pairing. It starts without the old route.
+        self.routes.retain(|_, route| {
+            let kept = granted(&route.target);
+            if !kept {
+                route.disconnect();
+            }
+            kept
+        });
+        let mut due = Vec::new();
+        for binding in snapshot.bindings.iter().filter(|b| b.client_id == client) {
+            let route = self
+                .routes
+                .entry(binding.request_id.clone())
+                .or_insert_with(|| Route::new(binding.clone()));
+            if !same_grant(&route.target, binding) {
+                continue;
+            }
+            if !binding.active {
+                route.disconnect();
+                route.failures = 0;
+                route.retry = None;
+                route.message = None;
+                continue;
+            }
+            let live = route
+                .peer
+                .as_ref()
+                .is_some_and(|p| p.connection.close_reason().is_none());
+            if live
+                || route.ended
+                || route.dialing.is_some()
+                || route.retry.is_some_and(|at| Instant::now() < at)
+            {
+                continue;
+            }
+            route.disconnect();
+            self.dials += 1;
+            route.dialing = Some(self.dials);
+            due.push(Dial {
+                binding: binding.clone(),
+                id: self.dials,
+            });
         }
-        self.disconnect();
-        Ok(Some(binding.clone()))
+        due
     }
-    pub fn publish(
-        &mut self,
-        generation: u64,
-        lease: Lease,
-        peer: Arc<Peer>,
-    ) -> Result<(), String> {
-        if generation != self.generation || !lease.valid() {
-            peer.close();
-            return Err(INTERRUPTED.into());
+    /// The user asked for this computer: forget what kept it from being dialed.
+    pub fn retry(&mut self, host: &str, grant: &str) {
+        if let Some(route) = self.routes.get_mut(grant)
+            && route.target.host_id == host
+        {
+            route.ended = false;
+            route.retry = None;
         }
-        self.disconnect();
-        self.target = Some(peer.grant.clone());
-        self.lease = Some(lease);
-        self.peer = Some(peer);
-        Ok(())
+    }
+    /// The result of a computer the user asked for, once its dial is over.
+    pub fn outcome(&self, grant: &str) -> Option<Result<(), String>> {
+        let Some(route) = self.routes.get(grant) else {
+            return Some(Err(CHANGED.into()));
+        };
+        if self.live(route).is_some() {
+            return Some(Ok(()));
+        }
+        if route.dialing.is_some() {
+            return None;
+        }
+        Some(Err(route.message.clone().unwrap_or(INTERRUPTED.into())))
+    }
+    pub fn settle(&mut self, dial: &Dial, result: Result<Greeting, String>) {
+        let leased = self.leased();
+        // Dropping the peer of a dial nobody waits for closes it.
+        let Some(route) = self
+            .routes
+            .get_mut(&dial.binding.request_id)
+            .filter(|route| route.dialing == Some(dial.id))
+        else {
+            return;
+        };
+        route.dialing = None;
+        match result {
+            Ok((peer, cursor)) if leased => {
+                route.peer = Some(peer);
+                route.cursor = cursor;
+                route.failures = 0;
+                route.retry = None;
+                route.message = None;
+            }
+            Ok(_) => {}
+            // Right after an approval the computer may not know the grant yet.
+            Err(message) if message == DENIED => {
+                route.postpone(CHANGED.into());
+                route.ended = route.failures >= 3;
+            }
+            Err(message) => route.postpone(message),
+        }
+    }
+    pub fn status(&self) -> Vec<Connected> {
+        let mut entries: Vec<_> = self
+            .routes
+            .values()
+            .map(|route| Connected {
+                host_id: route.target.host_id.clone(),
+                grant_id: route.target.request_id.clone(),
+                connected: self.live(route).is_some(),
+                cursor: route.cursor.clone(),
+                ended: route.ended,
+                message: route.message.clone(),
+            })
+            .collect();
+        entries.sort_by(|a, b| a.grant_id.cmp(&b.grant_id));
+        entries
     }
 }
 fn same_grant(a: &Binding, b: &Binding) -> bool {
@@ -286,19 +506,17 @@ fn same_grant(a: &Binding, b: &Binding) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn pinned_route() -> (Route, Snapshot) {
-        let grant = Binding {
-            host_id: "host".into(),
+    fn grant(host: &str, request: &str) -> Binding {
+        Binding {
+            host_id: host.into(),
             client_id: "client".into(),
-            request_id: "original".into(),
+            request_id: request.into(),
             active: true,
             scopes: vec![Scope::Read],
-        };
-        let route = Route {
-            target: Some(grant.clone()),
-            ..Default::default()
-        };
-        let snapshot = Snapshot {
+        }
+    }
+    fn snapshot(bindings: Vec<Binding>) -> Snapshot {
+        Snapshot {
             username: "user".into(),
             account_id: "account".into(),
             version: 1,
@@ -306,75 +524,94 @@ mod tests {
             language: "en".into(),
             devices: vec![],
             pending: vec![],
-            bindings: vec![grant],
+            bindings,
             lease_until_ms: super::super::access::now_ms() + 45_000,
-        };
-        (route, snapshot)
+        }
+    }
+    fn hosts(due: &[Dial]) -> Vec<&str> {
+        due.iter().map(|d| d.binding.host_id.as_str()).collect()
     }
     #[test]
-    fn failed_switch_and_outage_reconnect_only_the_last_accepted_pairing() {
-        let (mut route, mut snapshot) = pinned_route();
-        snapshot.bindings.insert(
-            0,
-            Binding {
-                host_id: "other".into(),
-                request_id: "candidate".into(),
-                ..snapshot.bindings[0].clone()
-            },
-        );
-        let before = route.generation;
-        let dial = route.begin_switch();
-        assert_ne!(dial, before);
-        // A failed handshake never reaches publish, and the next sync fails.
-        route.sync_failed(false);
-        assert!(route.require("other", "candidate").is_err());
-        let retry = route.refresh(&snapshot).unwrap().unwrap();
-        assert!(same_grant(&retry, &snapshot.bindings[1]));
-        route.leave();
-        assert_ne!(route.generation, dial);
-        assert!(route.refresh(&snapshot).unwrap().is_none());
+    fn every_online_computer_is_dialed_once_and_one_failure_holds_back_only_itself() {
+        let mut routes = Routes::default();
+        let both = snapshot(vec![grant("server", "a"), grant("laptop", "b")]);
+        let due = routes.refresh(&both, "client");
+        assert_eq!(hosts(&due), ["server", "laptop"]);
+        assert!(routes.refresh(&both, "client").is_empty());
+        routes.settle(&due[0], Err(INTERRUPTED.into()));
+        assert!(routes.refresh(&both, "client").is_empty());
+        assert!(routes.outcome("b").is_none());
+        // A refusal right after an approval is retried. A repeated one ends it.
+        routes.settle(&due[1], Err(DENIED.into()));
+        assert!(routes.status().iter().all(|c| !c.ended));
+        for _ in 0..2 {
+            routes.retry("laptop", "b");
+            let again = routes.refresh(&both, "client").remove(0);
+            routes.settle(&again, Err(DENIED.into()));
+        }
+        routes.retry("server", "a");
+        assert_eq!(hosts(&routes.refresh(&both, "client")), ["server"]);
+        // A computer that refused stays closed until the user asks for it.
+        routes.retry("laptop", "a");
+        assert!(routes.status().iter().any(|c| c.grant_id == "b" && c.ended));
+        routes.retry("laptop", "b");
+        assert_eq!(hosts(&routes.refresh(&both, "client")), ["laptop"]);
     }
     #[test]
-    fn interrupted_sync_retains_only_an_unexpired_lease_and_denial_clears_the_pin() {
-        let (mut route, mut snapshot) = pinned_route();
-        route.lease = Some(Lease::from_snapshot(&snapshot));
-        route.sync_failed(false);
-        assert!(route.lease.as_ref().is_some_and(Lease::valid));
-        snapshot.lease_until_ms = 0;
-        route.lease = Some(Lease::from_snapshot(&snapshot));
-        route.sync_failed(false);
-        assert!(route.lease.is_none());
-        assert!(route.target.is_some());
-        snapshot.lease_until_ms = super::super::access::now_ms() + 45_000;
-        route.lease = Some(Lease::from_snapshot(&snapshot));
-        route.sync_failed(true);
-        assert!(route.lease.is_none());
-        assert!(route.refresh(&snapshot).unwrap().is_none());
+    fn only_grants_of_this_device_are_dialed() {
+        let mut other = grant("server", "a");
+        other.client_id = "another".into();
+        let mut routes = Routes::default();
+        assert!(routes.refresh(&snapshot(vec![other]), "client").is_empty());
+        assert!(routes.status().is_empty());
     }
     #[test]
-    fn token_expiry_keeps_the_target_until_reproof_is_denied() {
-        let (mut route, snapshot) = pinned_route();
-        route.lease = Some(Lease::from_snapshot(&snapshot));
-        route.disconnect();
-        route.sync_failed(false);
-        assert!(route.lease.is_none());
-        let retry = route.refresh(&snapshot).unwrap().unwrap();
-        assert!(same_grant(&retry, &snapshot.bindings[0]));
-        route.sync_failed(true);
-        assert!(route.refresh(&snapshot).unwrap().is_none());
+    fn a_late_dial_cannot_publish_after_removal_sign_out_or_a_newer_dial() {
+        let mut routes = Routes::default();
+        let one = snapshot(vec![grant("server", "a")]);
+        let stale = routes.refresh(&one, "client").remove(0);
+        assert!(routes.refresh(&snapshot(vec![]), "client").is_empty());
+        let next = routes.refresh(&one, "client").remove(0);
+        routes.settle(&stale, Err(DENIED.into()));
+        assert!(routes.outcome("a").is_none());
+        let before = routes.generation;
+        routes.clear();
+        assert_ne!(routes.generation, before);
+        routes.settle(&next, Err(DENIED.into()));
+        assert!(routes.status().is_empty());
+        assert!(routes.require("server", "a").is_err());
     }
     #[test]
-    fn reconnect_survives_offline_but_never_follows_a_replacement_grant() {
-        let (mut route, mut snapshot) = pinned_route();
-        let grant = snapshot.bindings[0].clone();
-        snapshot.bindings[0].active = false;
-        assert!(route.refresh(&snapshot).unwrap().is_none());
-        snapshot.bindings[0].active = true;
-        assert!(route.refresh(&snapshot).unwrap().is_some());
-        snapshot.bindings[0].request_id = "replacement".into();
-        assert!(route.refresh(&snapshot).is_err());
-        snapshot.bindings[0] = grant;
-        assert!(route.refresh(&snapshot).unwrap().is_none());
+    fn interrupted_sync_retains_only_an_unexpired_lease_and_denial_clears_every_route() {
+        let mut routes = Routes::default();
+        let mut one = snapshot(vec![grant("server", "a")]);
+        routes.refresh(&one, "client");
+        routes.sync_failed(false);
+        assert!(routes.leased());
+        one.lease_until_ms = 0;
+        routes.refresh(&one, "client");
+        routes.sync_failed(false);
+        assert!(routes.lease.is_none());
+        assert_eq!(routes.status().len(), 1);
+        routes.sync_failed(true);
+        assert!(routes.status().is_empty());
+    }
+    #[test]
+    fn a_route_survives_offline_but_never_follows_a_replacement_grant() {
+        let mut routes = Routes::default();
+        let mut one = snapshot(vec![grant("server", "a")]);
+        let due = routes.refresh(&one, "client");
+        routes.settle(&due[0], Err(INTERRUPTED.into()));
+        one.bindings[0].active = false;
+        assert!(routes.refresh(&one, "client").is_empty());
+        // Back online: no wait is left from the failure before.
+        one.bindings[0].active = true;
+        assert_eq!(hosts(&routes.refresh(&one, "client")), ["server"]);
+        one.bindings[0].request_id = "replacement".into();
+        let due = routes.refresh(&one, "client");
+        assert_eq!(due[0].binding.request_id, "replacement");
+        assert!(routes.require("server", "a").is_err());
+        assert_eq!(routes.status().len(), 1);
     }
     #[test]
     fn handshake_requires_pinned_host_protocol_and_exact_scopes() {

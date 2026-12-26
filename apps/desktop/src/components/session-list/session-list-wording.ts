@@ -21,6 +21,7 @@ export function showMoreSessions(count: number) {
 
 /** The Activity view's sections: by attention, then the Working section and date groups by last activity. */
 export const activityLabels = {
+  offline: 'Offline',
   needsYou: 'Needs you',
   working: 'Working',
   recent: 'Recent',
@@ -77,4 +78,11 @@ export function activityTimeLabel(timestamp: number, now: number): string {
 
 export function copyIdFailed(id: string) {
   return `Could not copy the ID to the clipboard. ID: ${id}`
+}
+
+/** What a computer's row says of its Sessions: "1 needs you, 2 working". */
+export function workSummary(needsYou = 0, working = 0) {
+  return [needsYou ? `${needsYou} ${needsYou === 1 ? 'needs' : 'need'} you` : '', working ? `${working} working` : '']
+    .filter(Boolean)
+    .join(', ')
 }

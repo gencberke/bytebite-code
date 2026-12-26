@@ -20,10 +20,10 @@ export function useNarrowWeb() {
   return useSyncExternalStore(web ? watchWidth : ignore, web ? narrow : wide, wide)
 }
 
-export function useMobileNavigation() {
+export function useMobileNavigation(arriving = false) {
   const web = onWeb()
   const mobile = useNarrowWeb()
-  const [page, setPage] = useState<MobileView>('list')
+  const [page, setPage] = useState<MobileView>(arriving ? 'session' : 'list')
   const openSession = useCallback(() => setPage('session'), [])
   return {
     web,
@@ -33,61 +33,80 @@ export function useMobileNavigation() {
   }
 }
 
-// Reflect only the number of visible layers in browser history. Never put
-// Session ids, queries or the contents of a draft in a URL or history entry.
-export function useMobileBack(page: MobileView | undefined, layers: (() => void)[]) {
-  const current = useRef(layers)
-  useLayoutEffect(() => {
-    current.current = layers
+type Layers = { level: number; close: (() => void)[] }
+const holders = new Set<Layers>()
+/** What is open, from the page outwards. Each entry closes itself. */
+const openLayers = () => [...holders].sort((a, b) => a.level - b.level).flatMap((holder) => holder.close)
+
+// The browser has one history, so one writer keeps it. Reflect only the number of visible layers.
+// Never put Session ids, queries or the contents of a draft in a URL or history entry.
+//
+// history.go() finishes asynchronously. A new session may already be open when the browser
+// acknowledges closing the previous panel or workspace.
+let returningTo: number | undefined
+let scheduled = false
+function syncHistory() {
+  if (returningTo !== undefined || !holders.size) return
+  const depth = openLayers().length
+  const previous = window.history.state?.mobileDepth ?? 0
+  if (previous > depth) {
+    returningTo = depth
+    window.history.go(depth - previous)
+    return
+  }
+  for (let i = previous + 1; i <= depth; i++) window.history.pushState({ ...window.history.state, mobileDepth: i }, '')
+}
+/** Several holders change in one commit, such as one page replacing another. Write the result once. */
+function scheduleHistory() {
+  if (scheduled) return
+  scheduled = true
+  queueMicrotask(() => {
+    scheduled = false
+    syncHistory()
   })
-  // history.go() finishes asynchronously. A new session may already be open
-  // when the browser acknowledges closing the previous drawer or workspace.
-  const returningTo = useRef<number | undefined>(undefined)
-  const syncHistory = useCallback(() => {
-    if (returningTo.current !== undefined) return
-    const depth = current.current.length
-    const previous = window.history.state?.mobileDepth ?? 0
-    if (previous > depth) {
-      returningTo.current = depth
-      window.history.go(depth - previous)
-      return
-    }
-    for (let i = previous + 1; i <= depth; i++) {
-      window.history.pushState({ ...window.history.state, mobileDepth: i }, '')
-    }
-  }, [])
-  const enabled = !!page
+}
+function goBack() {
+  const depth = window.history.state?.mobileDepth ?? 0
+  const requested = returningTo
+  returningTo = undefined
+  if (depth === requested) return syncHistory()
+  const stack = openLayers()
+  for (let i = stack.length - 1; i >= depth; i--) stack[i]?.()
+}
+function escape(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
+  if (document.querySelector('[role="dialog"],[role="menu"],[role="listbox"],[data-slot="popover-content"]')) return
+  const stack = openLayers()
+  if (stack.length < 2) return
+  event.preventDefault()
+  stack.at(-1)?.()
+}
+
+/** Lets the browser's Back close what is open over a phone's list. `level` 0 is the Session screen,
+ * 1 the places over it. */
+export function useMobileBack(enabled: boolean, layers: (() => void)[], level = 0) {
+  const holder = useRef<Layers>({ level, close: layers })
+  useLayoutEffect(() => {
+    holder.current.close = layers
+  })
   useLayoutEffect(() => {
     if (!enabled) return
-    const back = () => {
-      const depth = window.history.state?.mobileDepth ?? 0
-      const requested = returningTo.current
-      returningTo.current = undefined
-      if (depth === requested) {
-        syncHistory()
-        return
-      }
-      const stack = current.current
-      for (let i = stack.length - 1; i >= depth; i--) stack[i]?.()
+    const own = holder.current
+    if (!holders.size) {
+      returningTo = undefined
+      window.addEventListener('popstate', goBack)
+      window.addEventListener('keydown', escape)
     }
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
-      if (document.querySelector('[role="dialog"],[role="menu"],[role="listbox"],[data-slot="popover-content"]')) return
-      if (current.current.length < 2) return
-      event.preventDefault()
-      current.current.at(-1)?.()
-    }
-    window.addEventListener('popstate', back)
-    window.addEventListener('keydown', escape)
+    holders.add(own)
     return () => {
-      returningTo.current = undefined
-      window.removeEventListener('popstate', back)
+      holders.delete(own)
+      if (holders.size) return scheduleHistory()
+      window.removeEventListener('popstate', goBack)
       window.removeEventListener('keydown', escape)
     }
-  }, [enabled, syncHistory])
-
+  }, [enabled])
   const depth = layers.length
   useLayoutEffect(() => {
-    if (enabled) syncHistory()
-  }, [enabled, depth, syncHistory])
+    if (enabled) scheduleHistory()
+  }, [enabled, depth])
 }

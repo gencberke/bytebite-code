@@ -1,4 +1,4 @@
-import type { BackgroundSessions } from '@/app-source/background-tasks-source'
+import type { BackgroundActivity } from '@/app-source/background-tasks-source'
 import type { ActivityGrouping } from '@/lib/activity-grouping'
 import type { SessionState } from '@/components/session-list/session-list-view'
 import { activityDateLabel, activityLabels } from '@/components/session-list/session-list-wording'
@@ -55,14 +55,14 @@ const byTurnStart = (a: SessionSummary, b: SessionSummary) => turnStart(b) - tur
 export function activitySections(
   sessions: SessionSummary[],
   grouping: ActivityGrouping,
-  backgroundTaskSessions: BackgroundSessions | undefined,
+  background: (session: SessionSummary) => BackgroundActivity | undefined,
   todayStartMs: number
 ): ActivitySection[] {
   const needsYou: { session: SessionSummary; rank: number }[] = []
   const working: SessionSummary[] = []
   const rest: SessionSummary[] = []
   for (const session of sessions) {
-    const state = sessionState(session, backgroundTaskSessions?.get(session.id))
+    const state = sessionState(session, background(session))
     // A failed Turn is news until read, as its mark is (GEN-290); a waiting Request lasts until answered.
     const rank = state === 'failed' && !session.unread ? undefined : needsYouRank[state]
     if (workingStates.has(state)) working.push(session)

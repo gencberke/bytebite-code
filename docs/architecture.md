@@ -409,7 +409,7 @@ Start with the fewest that keep the boundaries enforceable. Split further only w
 | adapter crates | `bytebite-code-codex`, `bytebite-code-claude`, `bytebite-code-antigravity` and `bytebite-code-opencode`: provider protocol and policy translation. The Antigravity and OpenCode adapters also use `bytebite-code-acp` (GEN-302). | contracts, provider, runtime |
 | `bytebite-code-remote-wire` | Shared ALPN, stream limits, compression and bounded response decoding for native and WebAssembly clients. | none |
 | `bytebite-code-remote-io` | Host-owned PTY leases and workspace-relative file transfers with cancellation, bounded memory and verified publication. | contracts, checkpoint, runtime on Unix, owned-process on Windows |
-| `bytebite-code-remote` | Separate host and outbound identities joined as one device by a single sign-in, local approval, device membership and lease checks, event cursors and authenticated calls into one selected engine. | contracts, engine, remote-wire, remote-io |
+| `bytebite-code-remote` | Separate host and outbound identities joined as one device by a single sign-in, local approval, device membership and lease checks, event cursors and authenticated calls into the engine of each connected computer. | contracts, engine, remote-wire, remote-io |
 | `services/remote` | Standalone account directory, web assets, per-account Iroh relay and opt-in push dispatcher. No engine, adapter or Tauri dependency. | contracts |
 | `apps/desktop/src-tauri` | The binary: wires adapters into the engine and exposes it to the web view.                | everything above         |
 
@@ -479,7 +479,7 @@ and technical path boundaries in its active plan when applicable (D-36).
 Each is a proposal the owner can reverse.
 
 - **Desktop bridge.** The local UI reaches its engine through Tauri commands and events. Incoming access and outbound control have different identities. An outbound selection never starts a host.
-- **Remote environments.** The desktop client and the web entry in `apps/remote` mount the same Session screen with a scoped data source. A versioned Iroh connection serves a single pinned grant. The directory authenticates membership. The host checks each operation against local consent, verifies Session state and delegates to the engine or a leased resource. A missed change cursor triggers a snapshot refresh. See [Remote access](remote-access.md) for boundaries and recovery.
+- **Remote environments.** The desktop client and the web entry in `apps/remote` mount the same Session screen with a scoped data source. A versioned Iroh connection serves a single pinned grant. A device holds one connection per grant, all from one endpoint, because a relay delivers to only one endpoint per key. Each computer keeps its own controller; `screens/merged-lists.ts` joins their Sessions for the sidebar. The directory authenticates membership. The host checks each operation against local consent, verifies Session state and delegates to the engine or a leased resource. A missed change cursor triggers a snapshot refresh. See [Remote access](remote-access.md) for boundaries and recovery.
 - **Session hierarchy.** A Session holds Turns and Items. Native children and delegated tasks share presentation but have distinct lifecycles.
 - **Entity updates and content fragments.** Metadata/completion updates carry one entity; text and command-output updates carry only appended fragments. No live event carries a whole Session.
 

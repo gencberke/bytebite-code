@@ -70,6 +70,13 @@ async function driver(name) {
 
 const button = (p, name) => p.getByRole('button', { name, exact: true })
 const click = (p, name) => button(p, name).click()
+/** A phone keeps a Session's tools behind one button. */
+async function tool(p, name) {
+  const actions = button(p, 'Session actions')
+  if ((await actions.count()) && (await actions.getAttribute('aria-expanded')) !== 'true') await actions.click()
+  await click(p, name)
+}
+const tab = (p, name) => click(p.getByRole('navigation', { name: 'Main' }), name)
 const shot = (p, name) => p.screenshot({ path: join(screens, name + '.png') })
 const composer = (p) => p.getByRole('textbox', { name: 'Message', exact: true })
 const rows = (p) => p.locator('[data-session-row-id] [role="button"]')
@@ -138,7 +145,7 @@ async function approve(label, digits, rights) {
 }
 
 async function connect(p, label, readOnly = false) {
-  await click(p, 'Choose a computer')
+  await click(p, readOnly ? 'See your devices' : 'Open Devices')
   await click(p, 'More for ' + host.ready.label)
   await p.getByRole('menuitem', { name: 'Choose access…' }).click()
   const changed = readOnly
@@ -200,6 +207,7 @@ async function desktop(p) {
   await client.call('connect', { computer: host.ready.label })
   await approve(label, (await client.call('digits')).digits, rights)
   await client.call('openComputer', { computer: host.ready.label })
+  await secondComputer(p, client, label)
   step('Leaving a phone draft open while another device updates the source session')
   await click(p, 'Back to sessions')
   await click(p, 'New session')
@@ -227,12 +235,38 @@ async function desktop(p) {
   await client.call('close')
 }
 
+async function secondComputer(p, client, label) {
+  step('Connecting the phone to a second computer while the first stays connected')
+  await click(p, 'Back to sessions')
+  await tab(p, 'Devices')
+  await click(p, 'Connect to ' + label)
+  const digits = (await p.locator('[data-slot="comparison-digits"]').innerText()).replace(/\s/g, '')
+  await client.call('approve', { label: 'Phone', digits })
+  const connected = p.getByRole('status').filter({ hasText: /^Connected$/ })
+  await connected.waitFor()
+  const from = p.getByRole('group', { name: 'Show sessions from' })
+  for (const name of [host.ready.label, label]) await button(from, name).waitFor()
+  await rows(p).first().waitFor()
+  assert.ok((await p.locator('[data-slot="session-device"]').first().innerText()).trim() === host.ready.label)
+  // Two endpoints of one key would push each other off the relay within a few seconds.
+  await wait(6000)
+  assert.equal(await connected.count(), 1)
+  await rows(p).first().click()
+  await connected.waitFor()
+  await p.locator('[data-turn-status="completed"]').first().waitFor()
+  const text = 'Answer while two computers are connected.'
+  await composer(p).fill(text)
+  await click(p, 'Send')
+  await followUp(p, text)
+  await shot(p, 'mobile-two-computers')
+}
+
 async function transfer(p) {
   step('Checking binary upload and download')
   const name = 'connected-proof.bin'
   const bytes = randomBytes(196613)
   bytes[0] = 0
-  await click(p, 'Transfer files')
+  await tool(p, 'Transfer files')
   const dialog = p.getByRole('dialog', { name: 'Transfer files' })
   await dialog.getByRole('button', { name: /^Download fixture\.txt on / }).waitFor()
   await dialog.locator('input[type=file]').setInputFiles({ name, mimeType: 'application/octet-stream', buffer: bytes })
@@ -253,7 +287,7 @@ async function transfer(p) {
 
 async function workspace(p) {
   step('Checking Git changes and the workspace file viewer')
-  await click(p, 'Show side panel')
+  await tool(p, 'Show side panel')
   const chooser = p.locator('[data-slot="panel-open-page"]')
   await chooser.getByRole('button', { name: /Changes/ }).click()
   await p.locator('[data-slot="changes-panel"] [data-change-path="connected-proof.bin"]').waitFor()
@@ -274,7 +308,7 @@ async function terminal(p) {
   step('Checking an interactive shell and closing it')
   const draft = 'Keep this unsent draft on the phone'
   await composer(p).fill(draft)
-  await click(p, 'Terminal')
+  await tool(p, 'Terminal')
   const dialog = p.getByRole('dialog', { name: 'Terminal' })
   await click(dialog, 'New shell')
   await click(dialog, 'Open shell')
@@ -372,12 +406,13 @@ async function revokePhone(p) {
   await p.waitForFunction(() =>
     Object.keys(localStorage).some((k) => k.startsWith('bytebite.remote.') && k.includes('composerDraft.v2:'))
   )
-  await click(p, 'Terminal')
+  await tool(p, 'Terminal')
   const dialog = p.getByRole('dialog', { name: 'Terminal' })
   await click(dialog, 'New shell')
   await click(dialog, 'Open shell')
   await button(dialog, 'Paste text').waitFor()
   await host.call('revoke', { label: 'Phone' })
+  // The second desktop signed out before, so no computer is left to show.
   await p.getByRole('heading', { name: 'Access unavailable' }).waitFor()
   assert.equal(await dialog.count(), 0)
   assert.equal(await drafts(), 0)

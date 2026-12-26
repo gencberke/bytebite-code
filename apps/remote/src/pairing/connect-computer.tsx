@@ -3,6 +3,7 @@ import { ComparisonDigits } from '@/components/remote/comparison-digits'
 import { PermissionChoice, permissionSummary } from '@/components/remote/permission-choice'
 import { deviceIcon, permissions, type Permission } from '@/components/remote/remote-view'
 import { countdown } from '@/components/remote/use-seconds-left'
+import { useMobileBack } from '@/components/app-shell/mobile-navigation'
 import { useEffect, useRef, useState } from 'react'
 import { useSubmission } from '../account/forms'
 import type { DirectoryRequest } from '../connection/directory'
@@ -10,7 +11,14 @@ import type { RemoteDirectoryDevice, RemoteDirectorySnapshot, RemotePairRequest 
 import { allowed, compare } from './request'
 
 /** Asks for access at once, then shows the number the computer has to show too. */
+function accessNote(scopes: Permission[]) {
+  if (scopes.includes('terminal')) return 'A terminal can run any command there.'
+  if (scopes.some((scope) => scope === 'fileRead' || scope === 'fileWrite')) return 'The terminal is off.'
+  return 'Files and terminal are off.'
+}
+
 export function ConnectComputer({
+  narrow,
   host,
   rights,
   snapshot,
@@ -19,6 +27,7 @@ export function ConnectComputer({
   onConnected,
   onClose
 }: {
+  narrow: boolean
   host: RemoteDirectoryDevice
   rights: Permission[]
   snapshot: RemoteDirectorySnapshot
@@ -30,12 +39,16 @@ export function ConnectComputer({
   const [scopes, setScopes] = useState(rights)
   const [pending, setPending] = useState<RemotePairRequest>()
   const [choosing, setChoosing] = useState(false)
+  const [ended, setEnded] = useState('')
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => heading.current?.focus(), [])
   const submit = useSubmission()
   const { run } = submit
   const Icon = deviceIcon(host.kind)
   const ask = () => {
     setChoosing(false)
     setPending(undefined)
+    setEnded('')
     void run(async () => {
       const result = await request({ kind: 'request', hostId: host.endpointId, scopes })
       const pair = result.kind === 'pending' ? await compare(result.request, deviceId, scopes, host.endpointId) : null
@@ -49,30 +62,41 @@ export function ConnectComputer({
     asked.current = true
     ask()
   })
+  const failed = ended || submit.error
+  useMobileBack(narrow && choosing, choosing ? [() => setChoosing(false)] : [], 2)
   return (
     <section className="flex min-h-0 flex-1 flex-col gap-6 px-2">
       <div className="flex flex-1 flex-col items-center gap-3 text-center">
         <span className="surface-inset flex p-3">
           <Icon className="size-6" />
         </span>
-        <h2 className="text-title">
-          Approve on <bdi>{host.label}</bdi>
+        <h2 ref={heading} tabIndex={-1} className="text-title outline-none">
+          {choosing ? (
+            'Choose access'
+          ) : failed ? (
+            'Not connected'
+          ) : (
+            <>
+              Approve on <bdi>{host.label}</bdi>
+            </>
+          )}
         </h2>
         {choosing ? (
           <div className="surface-inset w-full px-4 py-3 text-left">
             <PermissionChoice offered={Object.keys(permissions) as Permission[]} chosen={scopes} onChange={setScopes} />
           </div>
+        ) : failed ? (
+          <p role="alert" className="text-row text-destructive">
+            {failed}
+          </p>
         ) : pending ? (
           <Waiting
             key={pending.requestId}
             pair={pending}
             snapshot={snapshot}
             onApproved={() => onConnected(pending.hostId)}
+            onEnded={setEnded}
           />
-        ) : submit.error ? (
-          <p role="alert" className="text-row text-destructive">
-            {submit.error}
-          </p>
         ) : (
           <p role="status" className="text-row text-muted-foreground">
             Asking for access…
@@ -82,9 +106,7 @@ export function ConnectComputer({
           <div className="surface-inset flex w-full items-center gap-3 px-4 py-3 text-left">
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="text-row">{permissionSummary(scopes)}</span>
-              <span className="text-xs text-muted-foreground">
-                {scopes.includes('terminal') ? 'A terminal can run any command there.' : 'What this device asks for'}
-              </span>
+              <span className="text-xs text-muted-foreground">{accessNote(scopes)}</span>
             </div>
             <Button size="sm" variant="outline" disabled={submit.busy} onClick={() => setChoosing(true)}>
               Change
@@ -93,13 +115,13 @@ export function ConnectComputer({
         )}
       </div>
       <div className="flex shrink-0 flex-col gap-2 pb-2">
-        {(choosing || submit.error) && (
+        {(choosing || failed) && (
           <Button size="lg" disabled={submit.busy} onClick={ask}>
             {choosing ? 'Ask for access' : 'Try again'}
           </Button>
         )}
-        <Button size="lg" variant="outline" onClick={onClose}>
-          Cancel
+        <Button size="lg" variant="outline" onClick={choosing ? () => setChoosing(false) : onClose}>
+          {choosing ? 'Back' : 'Cancel'}
         </Button>
       </div>
     </section>
@@ -110,11 +132,14 @@ export function ConnectComputer({
 function Waiting({
   pair,
   snapshot,
-  onApproved
+  onApproved,
+  onEnded
 }: {
   pair: RemotePairRequest
   snapshot: RemoteDirectorySnapshot
   onApproved: () => void
+  /** It was denied, ran out or came back changed. The page offers to ask again. */
+  onEnded: (issue: string) => void
 }) {
   const [now, tick] = useState(Date.now)
   const [initial] = useState(snapshot)
@@ -154,18 +179,16 @@ function Waiting({
   let issue = ''
   if (mismatch) issue = 'The request changed. Deny the request on your computer.'
   else if (host?.suspended) issue = 'This computer was signed out.'
-  else if (!binding && !seconds) issue = 'The request expired. Cancel and connect again when you are at the computer.'
+  else if (!binding && !seconds) issue = 'The request expired. Try again when you are at the computer.'
   else if (!binding && gone) issue = 'The request was denied or withdrawn. Check the computer before trying again.'
   const ready = !!binding?.active && !stale && !!host?.online && !issue
   useEffect(() => {
     if (ready) onApproved()
   }, [ready, onApproved])
-  if (issue)
-    return (
-      <p role="alert" className="text-row text-destructive">
-        {issue}
-      </p>
-    )
+  useEffect(() => {
+    if (issue) onEnded(issue)
+  }, [issue, onEnded])
+  if (issue) return null
   if (binding)
     return (
       <p role="status" className="text-row">
@@ -178,7 +201,7 @@ function Waiting({
         Check that <bdi>{host?.label ?? 'the computer'}</bdi> shows the same number, then approve there. If it differs,
         deny it.
       </p>
-      <ComparisonDigits digits={pair.digits} className="surface-inset w-full" />
+      <ComparisonDigits large digits={pair.digits} className="surface-inset w-full" />
       <p className="text-xs text-muted-foreground tabular-nums">
         <span role="status">
           {stale ? 'Waiting for the server' : host && !host.online ? 'Computer offline' : 'Waiting for approval'}

@@ -1,6 +1,6 @@
 /* Only sign-in, pre-connection and account surfaces. The shared SessionScreen
    owns its viewport and all of its controls. */
-#root[data-remote-web]:has(> .bb-scroll) {
+#root[data-remote-web]:has(> :is(.bb-scroll, .bb-page)) {
   display: flex;
   flex-direction: column;
   height: 100dvh;
@@ -81,4 +81,32 @@
 
 .bb-wide {
   width: 100%;
+}
+
+/* A notice above takes its own height, so the tabs and the composer stay on screen. */
+.bb-page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.bb-page[hidden] {
+  display: none;
+}
+#root[data-remote-web] .bb-page > :is([data-slot='app-shell'], [data-slot='mobile-page']) {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+.bb-banner {
+  flex: none;
+  padding-top: calc(0.375rem + var(--page-top, env(safe-area-inset-top)));
+}
+.bb-banner ~ * {
+  --page-top: 0px;
+}
+[data-slot='comparison-digits'][data-large] {
+  font-size: 2.25rem;
+  line-height: 1.3;
 }

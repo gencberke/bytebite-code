@@ -1231,13 +1231,27 @@ export type RemoteAgentCall = { "kind": "importPreview", sessionId: string, revi
 
 export type RemoteAgentReply = { "kind": "importPreview", sessions: ExternalSessions, } | { "kind": "imported", sessionId: string, } | { "kind": "search", results: SessionSearchResults, } | { "kind": "find", results: SessionFindResults, } | { "kind": "overview", epoch: string, sequence: number, projects: Array<Project>, sessions: Array<SessionSummary>, nextOffset: number | null, } | { "kind": "sessionRows", epoch: string, sequence: number, sessions: Array<SessionSummary>, } | { "kind": "sessionView", control: SessionControl, revision: string, activity: string, template: RemoteTemplate | null, } | { "kind": "timeline", page: HistoryPage<TurnOverview>, } | { "kind": "activity", page: HistoryPage<HistoryItem>, } | { "kind": "browse", epoch: string, sequence: number, projects: Array<RemoteProject>, sessions: Array<RemoteSession>, nextOffset: number | null, } | { "kind": "control", epoch: string, sequence: number, session: RemoteSession, template: RemoteTemplate | null, revision: string, latest: RemoteTurn | null, requests: Array<RemoteRequest>, } | { "kind": "turns", page: HistoryPage<RemoteTurn>, } | { "kind": "items", page: HistoryPage<HistoryItem>, } | { "kind": "requests", page: HistoryPage<HistoryRequest>, } | { "kind": "questions", page: HistoryPage<HistoryQuestionAnswer>, } | { "kind": "selections", page: HistoryPage<HistoryQuestionSelection>, } | { "kind": "itemChanges", page: HistoryPage<HistoryFileChange>, } | { "kind": "text", chunk: HistoryTextChunk, } | { "kind": "workspace", revision: string, data: WorkspaceChangesData, } | { "kind": "patch", file: WorkspaceFileChange, } | { "kind": "receipt", intentId: string, status: RemoteSendStatus, sessionId: string | null, turnId: string | null, } | { "kind": "accepted" };
 
-export type RemoteClientAction = { "kind": "status" } | { "kind": "enable", origin: string, label: string, username: string, password: string, register: boolean, } | { "kind": "googleStatus", origin: string, } | { "kind": "googleBegin", origin: string, } | { "kind": "googleEnable", origin: string, label: string, code: string, } | { "kind": "join" } | { "kind": "request", hostId: string, scopes: Array<RemoteScope>, } | { "kind": "rename", endpointId: string, label: string, } | { "kind": "forget", endpointId: string, } | { "kind": "connect", hostId: string, grantId: string, } | { "kind": "exchange", hostId: string, grantId: string, operation: RemoteOperation, } | { "kind": "leave" } | { "kind": "signOut" };
+export type RemoteClientAction = { "kind": "status" } | { "kind": "enable", origin: string, label: string, username: string, password: string, register: boolean, } | { "kind": "googleStatus", origin: string, } | { "kind": "googleBegin", origin: string, } | { "kind": "googleEnable", origin: string, label: string, code: string, } | { "kind": "join" } | { "kind": "request", hostId: string, scopes: Array<RemoteScope>, } | { "kind": "rename", endpointId: string, label: string, } | { "kind": "forget", endpointId: string, } | { "kind": "connect", hostId: string, grantId: string, } | { "kind": "exchange", hostId: string, grantId: string, operation: RemoteOperation, } | { "kind": "signOut" };
 
 export type RemoteClientStatus = { origin: string | null, username: string | null, label: string | null,
 /**
  * This computer's own name, offered before the first sign-in.
  */
-suggestedLabel: string | null, clientId: string | null, message: string | null, hostId: string | null, grantId: string | null, snapshot: RemoteDirectorySnapshot | null, available: boolean, connected: boolean, };
+suggestedLabel: string | null, clientId: string | null, message: string | null, snapshot: RemoteDirectorySnapshot | null, available: boolean,
+/**
+ * One entry per computer that granted access.
+ */
+connections: Array<RemoteClientConnection>, };
+
+export type RemoteClientConnection = { hostId: string, grantId: string, connected: boolean,
+/**
+ * Where the change stream of the current connection started.
+ */
+cursor: string,
+/**
+ * The computer itself refused the grant. Only an explicit connect retries.
+ */
+ended: boolean, message: string | null, };
 
 export type RemoteClientResult = { "kind": "status", status: RemoteClientStatus, } | { "kind": "enabled", recoveryCode: string | null, } | { "kind": "registrationIncomplete", recoveryCode: string, message: string, } | { "kind": "googleStatus", enabled: boolean, } | { "kind": "googleAuthorization", url: string, expiresAtMs: number, } | { "kind": "pending", request: RemotePairRequest, } | { "kind": "response", response: RemoteResponse, } | { "kind": "ok" };
 

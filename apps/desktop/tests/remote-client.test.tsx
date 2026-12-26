@@ -18,8 +18,8 @@ const directory: RemoteDirectorySnapshot = {
   theme: 'system',
   leaseUntilMs: Date.now() + 60000
 }
+const linked = { ...target, connected: true, cursor: 'initial', ended: false, message: null }
 const online: RemoteClientStatus = {
-  ...target,
   clientId: 'device',
   label: 'Device',
   suggestedLabel: null,
@@ -28,8 +28,11 @@ const online: RemoteClientStatus = {
   message: null,
   snapshot: directory,
   available: true,
-  connected: true
+  connections: [linked]
 }
+
+/** Signed in, with no computer that granted access. */
+const idle = { ...online, connections: [] }
 
 async function connect(t: test.TestContext) {
   const dom = new JSDOM('', { url: 'https://example.invalid' })
@@ -64,26 +67,17 @@ async function connect(t: test.TestContext) {
         case 'status':
           return { kind: 'status', status }
         case 'connect':
-          if (action.hostId !== target.hostId) {
-            status = { ...online, available: false, connected: false, snapshot: null }
-            throw new Error('Dial failed')
-          }
-          return {
-            kind: 'response',
-            response: { kind: 'ready', cursor: 'initial', hostId: 'host', version: 1, scopes: ['read'] }
-          }
+          if (action.hostId !== target.hostId) throw new Error('Dial failed')
+          return { kind: 'ok' }
         case 'exchange': {
-          assert.equal(action.hostId, target.hostId)
-          assert.equal(action.grantId, target.grantId)
+          assert.ok(status.connections.some((c) => c.hostId === action.hostId && c.grantId === action.grantId))
           const { operation } = action
           assert.ok(operation.kind === 'wait')
           const response = await new Promise<RemoteResponse>((reply) => waits.push({ cursor: operation.cursor, reply }))
           return { kind: 'response', response }
         }
-        case 'leave':
-          return { kind: 'ok' }
         case 'signOut':
-          status = { ...online, clientId: null, snapshot: null, available: false, connected: false }
+          status = { ...online, clientId: null, snapshot: null, available: false, connections: [] }
           throw new Error('Could not confirm remote sign-out.')
         default:
           assert.fail('Unexpected remote operation')
@@ -92,7 +86,7 @@ async function connect(t: test.TestContext) {
     async () => assert.fail('Unexpected authorization')
   )
   await client.refresh()
-  await client.run({ kind: 'connect', ...target })
+  await client.show(target.hostId, target.grantId)
   await settle()
   assert.ok(client.read().peer?.online)
   return {
@@ -132,7 +126,7 @@ test('an idle Connect dialog polls only while visible and resumes immediately un
   const client = new RemoteClient(
     async () => {
       reads++
-      return { kind: 'status', status: online }
+      return { kind: 'status', status: idle }
     },
     async () => assert.fail('Unexpected authorization')
   )
@@ -213,7 +207,7 @@ test('watch advances from the exact prior cursor and drops stale changes on reco
   await settle()
   assert.deepEqual(client.read().peer?.change, { from: 'initial', sessionIds: ['selected'] })
   assert.equal(client.read().peer?.cursor, 'next')
-  await update({ ...online, available: false, connected: false, snapshot: null })
+  await update({ ...online, available: false, connections: [{ ...linked, connected: false }], snapshot: null })
   assert.equal(client.read().peer?.online, false)
   assert.equal(client.read().peer?.change, undefined)
   assert.equal(read(scope), 'draft')
@@ -235,6 +229,8 @@ test('a transient sync outage keeps a live lease, and a failed switch preserves 
   await update({ ...online, available: false, snapshot: null })
   assert.equal(client.read().peer?.online, true)
   assert.equal(waits.length, 1)
+  assert.deepEqual(pending(scope), [{ commandId: 'pending' }])
+  // Another computer that does not answer leaves the one on screen connected.
   const next = { hostId: 'other', grantId: 'candidate' }
   await update({
     ...online,
@@ -242,19 +238,16 @@ test('a transient sync outage keeps a live lease, and a failed switch preserves 
       ...directory,
       devices: [...directory.devices, { ...directory.devices[0]!, endpointId: next.hostId }],
       bindings: [...directory.bindings, { ...directory.bindings[0]!, hostId: next.hostId, requestId: next.grantId }]
-    }
+    },
+    connections: [linked, { ...linked, ...next, connected: false }]
   })
-  await client.run({ kind: 'connect', ...next })
+  await client.show(next.hostId, next.grantId)
   await settle()
   assert.equal(client.read().error, 'Dial failed')
-  assert.equal(client.read().peer?.hostId, target.hostId)
-  assert.equal(client.read().peer?.online, false)
-  assert.equal(read(scope), 'draft')
-  assert.deepEqual(pending(scope), [{ commandId: 'pending' }])
-  await update(online)
-  assert.equal(client.read().peer?.online, true)
   assert.equal(client.read().peer?.grantId, target.grantId)
-  assert.equal(waits.length, 2)
+  assert.equal(client.read().peer?.online, true)
+  assert.equal(read(scope), 'draft')
+  assert.equal(waits.length, 1)
 })
 
 test('definitive denial without a snapshot drops the target and only its stored data', async (t) => {
@@ -264,9 +257,9 @@ test('definitive denial without a snapshot drops the target and only its stored 
   const tabs = window.sessionStorage
   tabs.setItem(ticket('grant'), 'old')
   tabs.setItem(ticket('grant-extra'), 'other')
-  await update({ ...online, available: false, connected: false, snapshot: null })
+  await update({ ...online, available: false, connections: [{ ...linked, connected: false }], snapshot: null })
   assert.equal(tabs.getItem(ticket('grant')), 'old')
-  await update({ ...online, available: false, connected: false, snapshot: null, hostId: null, grantId: null })
+  await update({ ...online, available: false, connections: [], snapshot: null })
   assert.equal(client.read().peer, undefined)
   assert.equal(read(scope), undefined)
   assert.equal(pending(scope), undefined)
@@ -276,28 +269,102 @@ test('definitive denial without a snapshot drops the target and only its stored 
   assert.equal(storage.getItem('bytebite.remote.sidebar.' + other), 'saved')
   assert.equal(read(other), 'draft')
   assert.equal(read(), 'draft')
-  await update(online)
   assert.equal(waits.length, 1)
 })
 
 test('the watch stops after host denial even when the last directory still listed the computer', async (t) => {
-  const { client, waits, read, scope } = await connect(t)
+  const { client, waits, read, scope, update } = await connect(t)
   waits[0]!.reply({ kind: 'denied' })
   await settle()
-  await client.refresh()
+  await update({ ...online, connections: [{ ...linked, connected: false, ended: true }] })
   assert.equal(client.read().peer, undefined)
   assert.equal(waits.length, 1)
   assert.equal(read(scope), undefined)
 })
 
-test('leaving preserves drafts until an authoritative directory removes the grant', async (t) => {
-  const { client, read, scope, other, update } = await connect(t)
-  await client.run({ kind: 'leave' })
+test('several computers stay connected and each follows only its own changes', async (t) => {
+  const { client, waits, update } = await connect(t)
+  const second = { ...linked, hostId: 'other', grantId: 'second', cursor: 'second-initial' }
+  const both: RemoteClientStatus = {
+    ...online,
+    snapshot: {
+      ...directory,
+      devices: [...directory.devices, { ...directory.devices[0]!, endpointId: 'other', label: 'Laptop' }],
+      bindings: [...directory.bindings, { ...directory.bindings[0]!, hostId: 'other', requestId: 'second' }]
+    },
+    connections: [linked, second]
+  }
+  await update(both)
+  const peer = (grantId: string) => client.read().peers.find((item) => item.grantId === grantId)
+  assert.deepEqual(
+    client.read().peers.map((item) => item.label),
+    ['Workstation', 'Laptop']
+  )
+  assert.deepEqual(
+    waits.map((wait) => wait.cursor),
+    ['initial', 'second-initial']
+  )
+  waits[1]!.reply({ kind: 'changed', cursor: 'moved', sessionIds: ['one'] })
   await settle()
+  assert.equal(peer('second')?.cursor, 'moved')
+  assert.equal(peer('grant')?.cursor, 'initial')
+  // Showing the other one keeps the first connected, and so does losing it.
+  client.choose('second')
+  assert.equal(client.read().peer?.label, 'Laptop')
+  assert.equal(peer('grant')?.online, true)
+  await update({ ...both, connections: [linked, { ...second, connected: false }] })
+  assert.equal(client.read().peer?.online, false)
+  assert.equal(peer('grant')?.online, true)
+  // A grant that ends elsewhere leaves the screen alone.
+  client.choose('grant')
+  await update({ ...both, connections: [linked, { ...second, connected: false, ended: true }] })
+  assert.equal(peer('second'), undefined)
+  assert.equal(client.read().peer?.grantId, 'grant')
+  assert.equal(client.read().error, undefined)
+})
+
+test('a slow connect does not stop the checks the other computers depend on', async (t) => {
+  hiddenPage(t)
+  let checks = 0
+  let answer = () => {}
+  const client = new RemoteClient(
+    async (action) => {
+      if (action.kind === 'connect') return new Promise((reply) => (answer = () => reply({ kind: 'ok' })))
+      assert.equal(action.kind, 'status')
+      checks++
+      return {
+        kind: 'status',
+        status: { ...online, connections: [{ ...linked, connected: false }, { ...linked, grantId: 'other' }] }
+      }
+    },
+    async () => assert.fail('Unexpected authorization')
+  )
+  const stop = client.subscribe(() => {})
+  await client.refresh()
+  const connecting = client.show(target.hostId, target.grantId)
+  await settle()
+  const before = checks
+  t.mock.timers.tick(4000)
+  await settle()
+  t.mock.timers.tick(4000)
+  await settle()
+  assert.equal(client.read().busy, 'connect')
+  assert.equal(checks, before + 2)
+  answer()
+  await connecting
+  stop()
+})
+
+test('showing this computer keeps drafts until an authoritative directory removes the grant', async (t) => {
+  const { client, read, scope, other, update } = await connect(t)
+  client.choose()
+  assert.equal(client.read().peer, undefined)
+  assert.equal(client.read().peers.length, 1)
   assert.equal(read(scope), 'draft')
-  await update({ ...online, hostId: null, grantId: null, connected: false, snapshot: { ...directory, bindings: [] } })
+  await update({ ...online, connections: [], snapshot: { ...directory, bindings: [] } })
   assert.equal(read(scope), undefined)
   assert.equal(read(other), 'draft')
+  assert.equal(client.read().dialog, false)
 })
 
 test('sign-out releases the view and clears only remote storage even if the gateway fails', async (t) => {
@@ -354,7 +421,7 @@ test('a computer that only accepts connections joins with that sign-in before it
       // A real status read crosses to the host and back.
       if (action.kind === 'status') await settle()
       if (action.kind === 'status')
-        return { kind: 'status', status: joined ? online : { ...online, clientId: null, snapshot: null } }
+        return { kind: 'status', status: joined ? idle : { ...online, clientId: null, snapshot: null } }
       calls.push(action.kind)
       if (action.kind === 'join') {
         joined = true

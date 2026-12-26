@@ -7,6 +7,8 @@ import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover
 
 export type Computer = { id: string; name: string; kind?: DeviceKind; online: boolean; selected: boolean }
 export type EnvironmentMenu = {
+  /** The computer on screen, as `computers` names it. */
+  id: string
   name: string
   kind?: DeviceKind
   computers: Computer[]

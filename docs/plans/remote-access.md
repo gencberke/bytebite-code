@@ -17,9 +17,9 @@ Both directions below are first-release requirements. Each destination is a comp
 | Source → destination | Entry | Required demonstration |
 | --- | --- | --- |
 | Mobile → PC | Installable web app (PWA) on iOS and Android | Pair with PC B, review a diff from cellular data, answer a Request and reconnect after a network switch. |
-| PC → another PC | ByteBite Desktop on PC A with a host switcher, plus the browser client | Keep a local Session running on A. Pair without a camera, select B, run a command in B's terminal and transfer a file in each direction. Return to A with its draft, selection and work intact. |
+| PC → another PC | ByteBite Desktop on PC A with one list for every computer, plus the browser client | Keep a local Session running on A. Pair without a camera, select B, run a command in B's terminal and transfer a file in each direction. Return to A with its draft, selection and work intact. |
 
-Keep the existing Desktop workspace. The environment selector sits beside Import session below the composer. Identify the active host beside the composer, terminal and file destination. Bind operations to that host when initiated. If B goes offline, never redirect work to A. Client mode on A does not enable incoming access to A. Pair the reverse direction separately. A paired phone and PC A must be able to view PC B concurrently.
+Keep the existing Desktop workspace. The environment selector sits beside Import session below the composer. The sidebar lists the Sessions of every connected computer together. Identify the active host beside the composer, terminal and file destination. Bind operations to that host when initiated. If B goes offline, never redirect work to A. Client mode on A does not enable incoming access to A. Pair the reverse direction separately. A paired phone and PC A must be able to view PC B concurrently.
 
 ## First-release acceptance
 
@@ -51,6 +51,7 @@ The approved initial route is the Linux machine behind Tailscale Funnel. Registr
 
 Entries that mention pairing codes, QR admission or suspension predate the device flow and need a new run on Linux and Windows.
 
+- On 2026-12-27 the same macOS setup ran with two computers connected to one phone-sized Chromium at once. The phone opened the second computer, waited past a relay replacement and then sent into a Session of the first. The merged list, a second desktop client, transfer, shell reattachment, a read-only grant and revocation passed. Three computers, a split list and an ended grant were checked with mock data only. A physical phone, Windows, Linux with its local relay and network handover were not covered.
 - On 2026-12-26 the device flow ran on macOS with two debug Tauri desktops, Chromium and a loopback gateway. One sign-in named each computer. A browser and the second desktop each chose Connect, compared the digits and were approved on the host. Synchronization, drafts, file transfer, shell reattachment, a read-only grant, account isolation, revocation from the device list and sign-out on both desktops passed. Opening at sign-in, a physical phone, Windows, Linux and upgrading the live gateway were not covered.
 - On 2026-12-26 a physical phone paired with the Linux desktop at `03d98075` and sent a follow-up to Codex CLI 0.180.0. After the web client update at `0da546f7`, the same pairing started a separate Session. Linux recorded one completed first Turn and the phone acknowledged the final Session state. The host recorded 5.36 s from receipt to completion in this single run. The phone OS, camera path and network handover were not qualified.
 - In the isolated two-desktop test, the old client reused an outdated source Session when reopening a draft. At `0da546f7` the web client preserved the draft, showed the refusal when settings changed during composition and reopened the original target with fresh settings. Both the global and per-Project New session actions created one distinct first Turn each.

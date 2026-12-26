@@ -4,7 +4,14 @@ import { ArchiveIcon, FolderGit2Icon } from '@/components/ui/icons'
 import { cn } from '@/lib/class-names'
 import { ProjectIcon } from './project-icon'
 import { SessionAge, useShownState, type SessionActivity } from './session-activity-time'
-import { sessionStateLabel, type BranchView, type ProjectView, type SessionRowView } from './session-list-view'
+import { deviceIcon } from '@/components/remote/remote-view'
+import {
+  sessionStateLabel,
+  type BranchView,
+  type ProjectView,
+  type SessionDevice,
+  type SessionRowView
+} from './session-list-view'
 import { activityLabels } from './session-list-wording'
 import { SessionMetaLine } from './session-meta-line'
 import { SessionStateIcon } from './session-state-icon'
@@ -15,7 +22,10 @@ import { SessionTitleEditor } from './session-title-editor'
 type SessionCardProps = {
   preview?: SessionPreviewView
   /** A Session without a Project has none; its card says so where the Project would be. */
-  session: Omit<SessionRowView, 'project' | 'timeLabel'> & { project?: ProjectView } & SessionActivity
+  session: Omit<SessionRowView, 'project' | 'timeLabel'> & {
+    project?: ProjectView
+    device?: SessionDevice
+  } & SessionActivity
   current?: boolean
   childrenExpanded?: boolean
   onSelect?: () => void
@@ -61,6 +71,7 @@ export function SessionCard({
       description={[
         state === 'idle' ? undefined : sessionStateLabel[state],
         session.project?.name ?? activityLabels.withoutProject,
+        session.device && `On ${session.device.name}${session.device.online ? '' : `, ${activityLabels.offline}`}`,
         session.branch?.kind === 'worktree' ? `Worktree ${session.branch.name}` : undefined
       ]
         .filter(Boolean)
@@ -70,7 +81,7 @@ export function SessionCard({
       className={cn('gap-1 px-2 py-2', showActions && 'group/session')}
     >
       <div className="relative flex min-w-0 items-center gap-2">
-        <ProjectAndWorktree project={session.project} branch={session.branch} />
+        <ProjectAndWorktree project={session.project} device={session.device} branch={session.branch} />
         <span
           className={cn(
             'flex shrink-0 items-center gap-1.5 text-xs text-sidebar-secondary-foreground',
@@ -118,17 +129,38 @@ export function SessionCard({
 }
 
 /**
- * Where the Session works: its Project (or that it has none) and, when the Session runs in its own
+ * Where the Session works: its Project (or that it has none), the computer it runs on when the
+ * list holds several, and, when the Session runs in its own
  * worktree, that worktree's mark and the branch it has checked out. A plain checkout's branch is
  * left to the Session's details: it moves with every switch, so it says little about the Session.
  * One line that fades at its end, so a long worktree name ends before the state mark.
  */
-function ProjectAndWorktree({ project, branch }: { project?: ProjectView; branch?: BranchView }) {
+function ProjectAndWorktree({
+  project,
+  device,
+  branch
+}: {
+  project?: ProjectView
+  device?: SessionDevice
+  branch?: BranchView
+}) {
+  const Device = deviceIcon(device?.kind)
   const worktree = branch?.kind === 'worktree' ? branch : undefined
   return (
     <span className="flex min-w-0 flex-1 items-center gap-1.5 text-fade text-xs text-sidebar-secondary-foreground">
       {project ? <ProjectIcon className="size-3.5 shrink-0" /> : null}
       <span className="shrink-0">{project?.name ?? activityLabels.withoutProject}</span>
+      {device ? (
+        <span
+          data-slot="session-device"
+          title={device.name}
+          className={cn('ml-1.5 flex shrink-0 items-center gap-1.5', !device.online && 'text-muted-foreground')}
+        >
+          <Device aria-hidden="true" className="size-3.5 shrink-0" />
+          <bdi>{device.name}</bdi>
+          {!device.online && <span>· {activityLabels.offline}</span>}
+        </span>
+      ) : null}
       {worktree ? (
         <span title={`Worktree · ${worktree.name}`} className="ml-1.5 flex shrink-0 items-center gap-1.5">
           <FolderGit2Icon aria-hidden="true" className="size-3.5 shrink-0" />

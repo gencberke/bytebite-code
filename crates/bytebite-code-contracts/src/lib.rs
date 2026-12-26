@@ -21,7 +21,9 @@ mod provider_commands;
 mod remote;
 pub mod remote_agent;
 pub mod remote_client;
-pub use remote_client::{RemoteClientAction, RemoteClientResult, RemoteClientStatus};
+pub use remote_client::{
+    RemoteClientAction, RemoteClientConnection, RemoteClientResult, RemoteClientStatus,
+};
 pub mod remote_directory;
 pub mod remote_io;
 pub use remote::{

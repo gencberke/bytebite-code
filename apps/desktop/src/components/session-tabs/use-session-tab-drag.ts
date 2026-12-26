@@ -35,7 +35,7 @@ export function useSessionTabDrag(single: string, layout: Layout, place?: PlaceT
         return
       if (!(event.target instanceof Element)) return
       const tab = event.target.closest<HTMLElement>('[data-tab-handle]')
-      const row = event.target.closest<HTMLElement>('[data-session-row-id]')
+      const row = event.target.closest<HTMLElement>('[data-session-row-id]:not([data-session-elsewhere])')
       const source = tab ?? row
       const id = tab?.dataset.tabHandle ?? row?.dataset.sessionRowId
       if (

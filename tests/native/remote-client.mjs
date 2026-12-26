@@ -47,7 +47,8 @@ export async function enrollClient(app, config) {
   if (await change.isExisting()) await change.click()
   for (const field of ['origin', 'username', 'password']) await form.$(`input[name="${field}"]`).setValue(config[field])
   await form.$('button=Sign in').click()
-  await nameComputer(browser, browser.$(dialog), config.label, false)
+  // It accepts connections too, so the phone can hold two computers at once.
+  await nameComputer(browser, browser.$(dialog), config.label, true)
   ownName = config.label
   return { label: config.label, origin: config.origin }
 }
@@ -137,7 +138,8 @@ async function returnLocal(app) {
       .click()
   }
   await browser.$(local()).waitForEnabled({ timeout: 30000 })
-  await browser.$('[data-session-row-id]').waitForExist({ reverse: true })
+  // The other computer's Sessions stay in the one list.
+  await browser.$('[data-session-row-id]').waitForExist()
   assert.ok(inspect(app).history.sessions.length === 0)
   return { local: true }
 }
@@ -164,6 +166,19 @@ export async function signOutClient(app, settings) {
   )
 }
 
+async function approve(browser, { label, digits }) {
+  const request = browser.$(dialog)
+  await until(
+    async () => (await request.isExisting()) && (await request.$('[data-slot="dialog-title"] bdi').isExisting()),
+    'incoming request',
+    45000
+  )
+  assert.equal(await request.$('[data-slot="dialog-title"] bdi').getText(), label)
+  assert.equal((await request.$('[data-slot="comparison-digits"]').getText()).replace(/\s/g, ''), digits)
+  await request.$('button=Numbers match, allow').click()
+  await request.waitForExist({ reverse: true, timeout: 30000 })
+}
+
 export async function operateClient(app, request) {
   switch (request.action) {
     case 'connect':
@@ -173,6 +188,8 @@ export async function operateClient(app, request) {
       assert.ok(/^\d{8}$/.test(digits))
       return { digits }
     }
+    case 'approve':
+      return approve(app.browser, request)
     case 'openComputer':
       return openComputer(app, request)
     case 'send':

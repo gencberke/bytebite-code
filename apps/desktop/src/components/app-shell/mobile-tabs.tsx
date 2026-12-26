@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { IconButton } from '@/components/ui/icon-button'
 import { ChatsIcon, ChevronLeftMdIcon, DesktopIcon, SettingsIcon } from '@/components/ui/icons'
 import { RowButton } from '@/components/ui/row-button'
@@ -11,16 +11,29 @@ const tabs = [
   { id: 'settings', label: 'Settings', Icon: SettingsIcon }
 ] as const
 
+/** Each place mounts its own tabs. The one just chosen keeps the focus. */
+let moved = false
+
 /** The phone's three places, at the bottom where the thumb rests. An open Session covers them. */
 export function MobileTabs({ current, onSelect }: { current: MobileTab; onSelect(tab: MobileTab): void }) {
+  const nav = useRef<HTMLElement>(null)
+  useEffect(() => {
+    // The tabs of a hidden place follow the choice too. Only the visible ones take the focus.
+    if (!moved || !nav.current?.offsetParent) return
+    moved = false
+    nav.current.querySelector<HTMLElement>('[aria-current]')?.focus({ preventScroll: true })
+  }, [current])
   return (
-    <nav aria-label="Main" data-slot="mobile-tabs" className="flex shrink-0 border-t bg-sidebar px-2">
+    <nav ref={nav} aria-label="Main" data-slot="mobile-tabs" className="flex shrink-0 border-t bg-sidebar px-2">
       {tabs.map(({ id, label, Icon }) => (
         <RowButton
           key={id}
           variant="quiet"
           aria-current={id === current ? 'page' : undefined}
-          onClick={() => onSelect(id)}
+          onClick={() => {
+            moved = id !== current
+            onSelect(id)
+          }}
           className={cn(
             'flex-1 flex-col justify-center gap-1 py-2 text-xs',
             id === current ? 'text-sidebar-foreground' : 'text-sidebar-secondary-foreground'
@@ -52,7 +65,7 @@ export function MobilePage({
   children: ReactNode
 }) {
   return (
-    <div data-slot="mobile-page" className="flex h-dvh flex-col bg-sidebar text-sidebar-foreground">
+    <div data-slot="mobile-page" className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
       <header className="flex h-bar shrink-0 items-center gap-2 px-2">
         {onBack && (
           <IconButton label="Back" onClick={onBack}>

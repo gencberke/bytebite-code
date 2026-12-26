@@ -1,11 +1,11 @@
 import { useSyncExternalStore } from 'react'
+import { EnvironmentListsContext, useEnvironmentLists, useListedWorkspace } from '@/app/environment-lists'
 import type { RemoteClient } from '@/app/remote-client'
 import type { SessionController } from '@/app/session-controller'
 import type { RemoteDevices, RemoteSource } from '@/app-source/remote-source'
 import { ConnectionRequests } from '@/components/remote/connection-request'
 import { DevicesDialog } from '@/components/remote/devices-dialog'
 import { EnvironmentContext, type EnvironmentMenu } from '@/components/remote/environment'
-import type { RemoteDirectoryBinding } from '@/generated/contracts'
 import { connectionRequests, useRemoteView } from './remote-access'
 import { SessionScreen, useSessionWorkspace } from './session-screen'
 import { ConnectedWorkspace } from './connected-workspace'
@@ -38,20 +38,18 @@ export function EnvironmentWorkspace({
   // Keep pane controllers and unsent drafts for this window. Only the
   // selected environment mounts screens, shortcuts and file viewers.
   const local = useSessionWorkspace(controller)
+  const lists = useEnvironmentLists()
+  useListedWorkspace('local', controller, local, lists)
   const state = useSyncExternalStore(client.subscribe, client.read)
-  const { peer, status } = state
+  const { peer, peers, status } = state
   const remote = controller.platform.remote
   const devices = status?.snapshot?.devices ?? []
   const own = devices.find((device) => device.endpointId === status?.clientId)
   const ownName = own?.label ?? status?.label ?? 'This computer'
   const grants = status?.snapshot?.bindings.filter((b) => b.clientId === status.clientId) ?? []
   const hostOf = (id: string) => devices.find((d) => d.role === 'host' && d.endpointId === id && !d.suspended)
-  const select = (binding?: RemoteDirectoryBinding) => {
-    if (!binding) void client.run({ kind: 'leave' })
-    else if (binding.requestId !== peer?.grantId)
-      void client.run({ kind: 'connect', hostId: binding.hostId, grantId: binding.requestId })
-  }
   const menu: EnvironmentMenu = {
+    id: peer?.grantId ?? 'local',
     name: peer?.label ?? ownName,
     kind: peer ? hostOf(peer.hostId)?.kind : own?.kind,
     busy: !!state.busy,
@@ -66,7 +64,7 @@ export function EnvironmentWorkspace({
                 name: host.label,
                 kind: host.kind,
                 selected: peer?.grantId === b.requestId,
-                online: b.active
+                online: peers.find((p) => p.grantId === b.requestId)?.online ?? b.active
               }
             ]
           : []
@@ -75,24 +73,23 @@ export function EnvironmentWorkspace({
     error: state.error ?? status?.message ?? undefined,
     onShow: () => void client.refresh(),
     onSelect: (id) => {
-      if (id === 'local') {
-        if (peer) select()
-        return
-      }
       const binding = grants.find((b) => b.requestId === id)
-      if (binding) select(binding)
+      // A computer that went offline still shows what it last sent.
+      if (id === 'local' || peers.some((p) => p.grantId === id)) client.choose(id === 'local' ? undefined : id)
+      else if (binding) void client.show(binding.hostId, binding.requestId)
     },
     onManage: () => void client.open()
   }
   return (
-    <EnvironmentContext.Provider value={menu}>
-      {peer ? (
-        <ConnectedWorkspace peer={peer} saveDownload={saveDownload} />
-      ) : (
-        <SessionScreen controller={controller} retainedWorkspace={local} />
-      )}
-      {remote && (state.dialog || state.recovery) && <Devices remote={remote} />}
-      {remote && <IncomingRequests source={remote.incoming} />}
-    </EnvironmentContext.Provider>
+    <EnvironmentListsContext.Provider value={lists}>
+      <EnvironmentContext.Provider value={menu}>
+        {!peer && <SessionScreen controller={controller} retainedWorkspace={local} />}
+        {peers.map((item) => (
+          <ConnectedWorkspace key={item.grantId} peer={item} shown={item === peer} saveDownload={saveDownload} />
+        ))}
+        {remote && (state.dialog || state.recovery) && <Devices remote={remote} />}
+        {remote && <IncomingRequests source={remote.incoming} />}
+      </EnvironmentContext.Provider>
+    </EnvironmentListsContext.Provider>
   )
 }

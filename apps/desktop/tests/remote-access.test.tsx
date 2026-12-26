@@ -54,10 +54,8 @@ const signedIn: RemoteClientStatus = {
   suggestedLabel: null,
   clientId: 'air',
   message: null,
-  hostId: null,
-  grantId: null,
   available: true,
-  connected: false,
+  connections: [],
   snapshot: {
     accountId: 'account',
     username: 'user',
@@ -148,10 +146,10 @@ test('each device is one row that offers exactly what it can do', async () => {
 test('keys that signed in separately join one device, and only while this computer is online', async () => {
   const separate = structuredClone(signedIn)
   separate.snapshot!.devices[0]!.deviceId = 'air-host'
-  assert.equal(needsJoining({ status: online }, { status: signedIn }), false)
-  assert.equal(needsJoining({ status: online }, { status: separate }), true)
-  assert.equal(needsJoining({ status: { ...online, mode: 'off' } }, { status: separate }), false)
-  assert.equal(needsJoining({ status: online, busy: 'disable' }, { status: separate }), false)
+  assert.equal(needsJoining({ status: online }, { status: signedIn, peers: [] }), false)
+  assert.equal(needsJoining({ status: online }, { status: separate, peers: [] }), true)
+  assert.equal(needsJoining({ status: { ...online, mode: 'off' } }, { status: separate, peers: [] }), false)
+  assert.equal(needsJoining({ status: online, busy: 'disable' }, { status: separate, peers: [] }), false)
   const { view } = await open(online, separate)
   assert.deepEqual(
     view().devices.map((item) => item.name),

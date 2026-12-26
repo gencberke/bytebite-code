@@ -33,6 +33,9 @@ import { SessionReferenceProvider } from '@/components/composer/session-referenc
 import { RuntimeRecoveryNotice, StorageErrorNotice } from '@/components/session-timeline/state-notices'
 import type { TaskNavigation } from '@/components/session-view/session-view'
 import { SessionInspectorPane } from './session-inspector-pane'
+import { EnvironmentContext } from '@/components/remote/environment'
+import { EnvironmentListsContext } from '@/app/environment-lists'
+import { listOwner } from './merged-lists'
 import { RemoteSessionContext } from '@/components/remote/session-context'
 import { RemoteToolActions, type FileTransferActions } from '@/components/remote-tools/tool-actions'
 import { RemoteLaunchPane } from './remote-launch'
@@ -110,16 +113,19 @@ export function SessionScreen({
   controller: root,
   retainedWorkspace,
   initialSessionId,
-  mobileAccount,
   mobileTabs
 }: {
   controller: SessionController
   retainedWorkspace?: SessionWorkspace
   initialSessionId?: string
-  mobileAccount?: ReactNode
   mobileTabs?: ReactNode
 }) {
-  const navigation = useMobileNavigation()
+  const environments = useContext(EnvironmentListsContext)
+  const environment = useContext(EnvironmentContext)
+  const navigation = useMobileNavigation(environments?.arriving)
+  useLayoutEffect(() => {
+    if (environments) environments.arriving = false
+  }, [environments])
   const mobile = !!navigation.page
   const workspace = useSessionWorkspace(root, retainedWorkspace)
   const { layout, focused } = useSyncExternalStore(workspace.view.subscribe, workspace.view.read)
@@ -354,6 +360,7 @@ export function SessionScreen({
   const toggleChanges =
     selected && workspaceChanges && !covered ? () => activeTools.current?.toggleTool('changes') : undefined
   useSessionShortcuts(controller, {
+    listOwner: listOwner(environments, environment, controller),
     selected,
     enabled: shortcutsEnabled,
     onOpenSettings: controller.source.providers ? () => openSettings(true) : undefined,
@@ -515,7 +522,6 @@ export function SessionScreen({
           <SidebarPane
             key={mobile ? 'mobile' : 'desktop'}
             mobile={mobile}
-            mobileAccount={mobile ? mobileAccount : undefined}
             onOpenSession={navigation.openSession}
             dashboard={frame.dashboard}
             extensions={!!extensions}
@@ -793,7 +799,7 @@ function SessionContent({
   }
   if (closeSettings) layers.push(closeSettings)
   if (closeSearch) layers.push(closeSearch)
-  useMobileBack(navigation.page, layers)
+  useMobileBack(mobile, layers)
   // The open Session's branch picker lives in its details: when they close, or show another
   // Session, the picker closes and a switch it asked to confirm is cancelled.
   useEffect(() => {
@@ -874,6 +880,7 @@ function SessionContent({
           ),
           actions: (mobile || !frame.dashboard) && (
             <SessionActions
+              compact={mobile}
               sideRequest={
                 selected && sideWaiting && !(sidePanel.open && sidePanel.activeTabId === 'side-chat')
                   ? () => controller.sideChats.open(selected)

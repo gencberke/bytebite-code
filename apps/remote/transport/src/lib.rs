@@ -7,7 +7,6 @@ use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey,
     endpoint::{Connection, presets},
 };
-use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
 use zeroize::Zeroizing;
 
@@ -56,7 +55,9 @@ impl Identity {
         Ok(hex::encode(self.0.sign(challenge.as_bytes()).to_bytes()))
     }
 
-    pub async fn open(&self, origin: &str) -> Result<Session, JsValue> {
+    /// The one relay connection of this key. A relay delivers to a single
+    /// endpoint per key, so every computer is reached from the same line.
+    pub async fn open(&self, origin: &str) -> Result<Line, JsValue> {
         let relay: RelayUrl = origin
             .parse()
             .map_err(|_| JsValue::from_str("Invalid gateway."))?;
@@ -66,45 +67,48 @@ impl Identity {
             .bind()
             .await
             .map_err(|_| disconnected())?;
-        Ok(Session {
-            endpoint,
-            relay,
-            connection: RefCell::new(None),
-        })
+        Ok(Line { endpoint, relay })
     }
 }
 
 #[wasm_bindgen]
-pub struct Session {
+pub struct Line {
     endpoint: Endpoint,
     relay: RelayUrl,
-    connection: RefCell<Option<Connection>>,
 }
 
 #[wasm_bindgen]
-impl Session {
-    pub async fn connect(&self, host: &str) -> Result<(), JsValue> {
+impl Line {
+    pub async fn connect(&self, host: &str) -> Result<Session, JsValue> {
         let peer: EndpointId = host
             .parse()
             .map_err(|_| JsValue::from_str("Invalid computer identity."))?;
-        let connection = self
-            .endpoint
+        self.endpoint
             .connect(
                 EndpointAddr::new(peer).with_relay_url(self.relay.clone()),
                 ALPN,
             )
             .await
-            .map_err(|_| disconnected())?;
-        self.connection.replace(Some(connection));
-        Ok(())
+            .map(Session)
+            .map_err(|_| disconnected())
     }
 
+    pub async fn close(&self) {
+        self.endpoint.close().await;
+    }
+}
+
+/// One computer. Closing it leaves the others on the line alone.
+#[wasm_bindgen]
+pub struct Session(Connection);
+
+#[wasm_bindgen]
+impl Session {
     pub async fn exchange(&self, data: Vec<u8>) -> Result<Vec<u8>, JsValue> {
         if data.len() > MAX_REQUEST {
             return Err(JsValue::from_str("This request is too large."));
         }
-        let connection = self.connection.borrow().clone().ok_or_else(disconnected)?;
-        let (mut send, mut recv) = connection.open_bi().await.map_err(|_| disconnected())?;
+        let (mut send, mut recv) = self.0.open_bi().await.map_err(|_| disconnected())?;
         if data.len() >= BULK_THRESHOLD {
             let _ = send.set_priority(BULK_PRIORITY);
         }
@@ -117,10 +121,7 @@ impl Session {
         decode_response(bytes).ok_or_else(disconnected)
     }
 
-    pub async fn close(&self) {
-        if let Some(connection) = self.connection.take() {
-            connection.close(0u32.into(), b"left");
-        }
-        self.endpoint.close().await;
+    pub fn close(&self) {
+        self.0.close(0u32.into(), b"left");
     }
 }

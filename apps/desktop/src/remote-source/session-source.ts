@@ -25,6 +25,8 @@ export interface RemotePaneSource extends SessionSource {
 
 export interface RemoteSessionSource extends RemotePaneSource {
   updatePeer(peer: RemotePeer): void
+  /** Only a Session on screen counts as read. */
+  show(visible: boolean): void
   close(): void
 }
 
@@ -37,6 +39,7 @@ type Pane = {
   observer: SessionObserver
   affected(changed: ReadonlySet<string>): boolean
   removed(ids: ReadonlySet<string>): boolean
+  seen(): void
   tools?: PaneTools
   close(): void
 }
@@ -50,6 +53,7 @@ export function createRemoteSessionSource(
   const answers = createQuestionSubmissions()
   const panes = new Set<Pane>()
   let closed = false
+  let visible = true
   let generation = 0
   let preparation = 0
   let start: Reply<'sessionView'> | undefined
@@ -375,7 +379,7 @@ export function createRemoteSessionSource(
     }
     function markRead(view: Reply<'sessionView'>) {
       const { control, activity } = view
-      if (control.summary.archive || !control.summary.unread) return
+      if (!visible || control.summary.archive || !control.summary.unread) return
       void request({ kind: 'markRead', sessionId: control.sessionId, activity }, 'accepted').then(
         () => {
           if (!active || !snapshot || view !== current || control.sequence < snapshot.sequence) return
@@ -420,6 +424,9 @@ export function createRemoteSessionSource(
           removed: (ids) =>
             (selectedId !== undefined && ids.has(selectedId)) ||
             (current !== undefined && ids.has(current.control.sessionId)),
+          seen: () => {
+            if (current) markRead(current)
+          },
           tools: panel,
           snapshot(value) {
             updateWork(value)
@@ -468,5 +475,13 @@ export function createRemoteSessionSource(
       }
     }
   }
-  return Object.assign(createPane(), { updatePeer, close })
+  return Object.assign(createPane(), {
+    updatePeer,
+    show(value: boolean) {
+      if (visible === value) return
+      visible = value
+      if (value) for (const pane of panes) pane.seen()
+    },
+    close
+  })
 }

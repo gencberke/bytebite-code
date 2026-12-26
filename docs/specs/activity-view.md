@@ -12,7 +12,7 @@ GEN-77 (R3) makes Sessions discoverable by attention or recent activity across P
 
 ## Entities
 
-The sidebar starts in Projects. Activity starts with both Attention and Last activity checked. Existing single choices stay as saved. A card has a Session ID, Project when present, the workspace's worktree when the Session runs in one, title, last meaningful activity, latest reply or actionable reason, state and existing unread marker. A card without a Project says "Without a project" where the Project would be. A worktree shows its mark before the branch it has checked out. A plain checkout shows no branch: it moves with every switch, and the composer shows it (owner, 2026-11-30).
+The sidebar starts in Projects. Activity starts with both Attention and Last activity checked. Existing single choices stay as saved. A card has a Session ID, Project when present, the workspace's worktree when the Session runs in one, title, last meaningful activity, latest reply or actionable reason, state and existing unread marker. Once the list holds another computer's Sessions, a card names its computer after the Project, with Offline when it is out of reach (owner, 2026-12-26). Projects view gives each computer its own part. The view and grouping are the first computer's, so they stay the same whichever computer is on screen. A card without a Project says "Without a project" where the Project would be. A worktree shows its mark before the branch it has checked out. A plain checkout shows no branch: it moves with every switch, and the composer shows it (owner, 2026-11-30).
 
 ## States and transitions
 

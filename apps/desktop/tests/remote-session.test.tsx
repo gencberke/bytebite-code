@@ -253,6 +253,20 @@ test('a live cursor refreshes the selected turn, questions and queue destination
   )
 })
 
+test('a Session of a computer that is not on screen stays unread until it shows', async (t) => {
+  const { source, controller, peer, state, calls } = await open(t)
+  const marks = () => calls.filter((c) => c.kind === 'markRead').length
+  const read = marks()
+  source.show(false)
+  state.unread = true
+  state.sequence++
+  source.updatePeer({ ...peer, cursor: 'finished elsewhere' })
+  await until(() => controller.read().control?.sequence === state.sequence)
+  assert.equal(marks(), read)
+  source.show(true)
+  assert.equal(marks(), read + 1)
+})
+
 test('a continuous cursor reads only changed sessions and a skipped cursor reloads the complete list', async (t) => {
   const { controller, calls, source, peer, state } = await open(t)
   calls.length = 0

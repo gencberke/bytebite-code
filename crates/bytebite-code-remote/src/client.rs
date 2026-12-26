@@ -1,8 +1,9 @@
-//! Foreground-only client. Status drives lease renewal and reconnects. Leave
-//! invalidates a pending dial synchronously, even during a directory outage.
+//! Foreground-only client. Status drives lease renewal and starts a dial to each
+//! computer that is due, without waiting for it: an unreachable computer must
+//! not hold back the lease the others depend on.
 use super::{
-    access::{Lease, now_ms},
-    client_peer::{CHANGED, Peer, Route},
+    access::now_ms,
+    client_peer::{CHANGED, Dial, Dialer, Greeting, INTERRUPTED, Line, Routes},
     client_profile::{self, Account, Profile, valid_scopes},
     computer,
     directory::{Companion, DENIED, Directory},
@@ -10,8 +11,7 @@ use super::{
 };
 use bytebite_code_contracts::{
     RemoteClientAction as Action, RemoteClientResult as Outcome, RemoteClientStatus as Status,
-    RemoteDirectoryBinding as Binding, RemoteDirectoryCall as Call, RemoteDirectoryReply as Reply,
-    RemoteResponse as Response,
+    RemoteDirectoryCall as Call, RemoteDirectoryReply as Reply, RemoteResponse as Response,
 };
 use std::{
     path::Path,
@@ -19,7 +19,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{Mutex as AsyncMutex, Semaphore},
+    sync::{Mutex as AsyncMutex, Notify},
     time::timeout,
 };
 use zeroize::Zeroizing;
@@ -34,8 +34,9 @@ pub struct RemoteClient(Arc<Owner>);
 struct Owner {
     store: Store,
     control: AsyncMutex<State>,
-    route: Mutex<Route>,
-    capacity: Semaphore,
+    routes: Mutex<Routes>,
+    line: AsyncMutex<Option<Arc<Line>>>,
+    settled: Notify,
 }
 struct Google {
     origin: String,
@@ -61,39 +62,122 @@ impl RemoteClient {
         Self(Arc::new(Owner {
             store,
             control: AsyncMutex::new(state),
-            route: Mutex::default(),
-            capacity: Semaphore::new(12),
+            routes: Mutex::default(),
+            line: AsyncMutex::default(),
+            settled: Notify::new(),
         }))
     }
-    fn route(&self) -> Result<MutexGuard<'_, Route>, String> {
-        self.0.route.lock().map_err(|_| CHANGED.into())
+    fn routes(&self) -> Result<MutexGuard<'_, Routes>, String> {
+        self.0.routes.lock().map_err(|_| CHANGED.into())
+    }
+
+    /// Dials in the background. The next status reports the result.
+    fn start(&self, dialer: Dialer, due: Vec<Dial>) -> Result<(), String> {
+        let generation = self.routes()?.generation;
+        for dial in due {
+            let client = self.clone();
+            let dialer = dialer.clone();
+            tokio::spawn(async move {
+                let result = client.reach(&dialer, &dial, generation).await;
+                client.settle(&dial, result).await;
+            });
+        }
+        Ok(())
+    }
+
+    async fn settle(&self, dial: &Dial, result: Result<Greeting, String>) {
+        let mut line = self.0.line.lock().await;
+        let idle = self.routes().is_ok_and(|mut routes| {
+            routes.settle(dial, result);
+            routes.idle()
+        });
+        // Nobody answered on it. The next dial starts from a new endpoint.
+        if idle && let Some(line) = line.take() {
+            line.close();
+        }
+        drop(line);
+        self.0.settled.notify_waiters();
+    }
+
+    async fn reach(
+        &self,
+        dialer: &Dialer,
+        dial: &Dial,
+        generation: u64,
+    ) -> Result<Greeting, String> {
+        let line = {
+            let mut slot = self.0.line.lock().await;
+            // Signing out clears the line after the generation. Bind no new one.
+            if self.routes()?.generation != generation {
+                return Err(CHANGED.into());
+            }
+            match slot.as_ref().filter(|line| !line.closed()) {
+                Some(line) => line.clone(),
+                None => slot.insert(dialer.bind().await?).clone(),
+            }
+        };
+        let result = dialer.connect(&line, dial.binding.clone()).await;
+        if !line.is_local()
+            || !matches!(&result, Err(e) if e == INTERRUPTED)
+            || self.routes()?.uses(&line, dial)
+        {
+            return result;
+        }
+        let public = {
+            let mut slot = self.0.line.lock().await;
+            if self.routes()?.generation != generation {
+                return Err(CHANGED.into());
+            }
+            match slot
+                .as_ref()
+                .filter(|next| !Arc::ptr_eq(next, &line) && !next.closed())
+            {
+                Some(next) => next.clone(),
+                None => {
+                    line.close();
+                    slot.insert(dialer.bind_public(Some(&line)).await?).clone()
+                }
+            }
+        };
+        dialer.connect(&public, dial.binding.clone()).await
+    }
+
+    /// Drops the line once no computer is reached or dialed on it.
+    async fn rest(&self) {
+        let mut line = self.0.line.lock().await;
+        if self.routes().is_ok_and(|routes| routes.idle())
+            && let Some(line) = line.take()
+        {
+            line.close();
+        }
+    }
+
+    async fn hang_up(&self) {
+        if let Some(line) = self.0.line.lock().await.take() {
+            line.close();
+        }
     }
     pub async fn action(&self, action: Action) -> Result<Outcome, String> {
         match action {
-            Action::Leave => {
-                self.route()?.leave();
-                return Ok(Outcome::Ok);
-            }
             Action::Exchange {
                 host_id,
                 grant_id,
                 operation,
             } => {
-                let _slot = self.0.capacity.try_acquire().map_err(|_| BUSY)?;
-                let peer = self.route()?.require(&host_id, &grant_id)?;
+                let peer = self.routes()?.require(&host_id, &grant_id)?;
+                let _slot = peer.capacity.try_acquire().map_err(|_| BUSY)?;
                 if !peer.permits(&operation) {
                     return Ok(Outcome::Response {
                         response: Response::Denied,
                     });
                 }
                 let result = peer.exchange(operation).await;
-                let response = self.route()?.finish(&peer, result)?;
+                let response = self.routes()?.finish(&peer, result)?;
                 return Ok(Outcome::Response { response });
             }
-            Action::SignOut => self.route()?.leave(),
+            Action::SignOut => self.routes()?.clear(),
             _ => {}
         }
-        let generation = self.route()?.generation;
         let mut state = timeout(Duration::from_secs(45), self.0.control.lock())
             .await
             .map_err(|_| BUSY)?;
@@ -105,19 +189,10 @@ impl RemoteClient {
                     status.username = Some(p.username.clone());
                     status.client_id = Some(p.client_id.clone());
                     match self.refresh(&mut state).await {
-                        Ok((account, next)) => {
+                        Ok((account, due)) => {
                             status.snapshot = Some(account.member.snapshot.clone());
                             status.available = true;
-                            if let Some(binding) = next {
-                                let lease = Lease::from_snapshot(&account.member.snapshot);
-                                if let Err(message) =
-                                    Peer::open(account, binding).await.and_then(|(peer, _)| {
-                                        self.route()?.publish(generation, lease, peer)
-                                    })
-                                {
-                                    status.message = Some(message)
-                                }
-                            }
+                            self.start(Dialer::new(account), due)?;
                         }
                         Err(message) => status.message = Some(message),
                     }
@@ -129,46 +204,46 @@ impl RemoteClient {
                 if let Some(p) = &state.profile {
                     status.label = Some(p.label.clone());
                 }
-                let route = self.route()?;
-                status.connected = route.current().is_some();
-                if let Some(target) = &route.target {
-                    status.host_id = Some(target.host_id.clone());
-                    status.grant_id = Some(target.request_id.clone());
-                }
+                self.rest().await;
+                status.connections = self.routes()?.status();
                 Ok(Outcome::Status { status })
             }
             Action::SignOut => {
-                self.route()?.leave();
+                self.routes()?.clear();
+                self.hang_up().await;
                 self.sign_out(&mut state).await
             }
             Action::Connect { host_id, grant_id } => {
-                if self.route()?.generation != generation {
-                    return Err(CHANGED.into());
-                }
-                let (account, _) = self.refresh(&mut state).await?;
-                let snapshot = &account.member.snapshot;
-                let binding = snapshot
+                self.routes()?.retry(&host_id, &grant_id);
+                // Every due computer starts, also when the chosen one is gone.
+                self.synced(&mut state)
+                    .await?
+                    .member
+                    .snapshot
                     .bindings
                     .iter()
                     .find(|b| b.host_id == host_id && b.request_id == grant_id && b.active)
                     .ok_or(CHANGED)?;
-                let lease = Lease::from_snapshot(snapshot);
-                let next = {
-                    let mut route = self.route()?;
-                    if route.generation != generation {
-                        return Err(CHANGED.into());
+                drop(state);
+                timeout(Duration::from_secs(20), async {
+                    loop {
+                        let settled = self.0.settled.notified();
+                        tokio::pin!(settled);
+                        settled.as_mut().enable();
+                        if let Some(outcome) = self.routes()?.outcome(&grant_id) {
+                            return outcome.map(|()| Outcome::Ok);
+                        }
+                        settled.await;
                     }
-                    route.begin_switch()
-                };
-                let (peer, response) = Peer::open(account, binding.clone()).await?;
-                self.route()?.publish(next, lease, peer)?;
-                Ok(Outcome::Response { response })
+                })
+                .await
+                .map_err(|_| INTERRUPTED)?
             }
             Action::Request { host_id, scopes } => {
                 if !valid_scopes(&scopes) {
                     return Err("Check the permissions you asked for.".into());
                 }
-                let (account, _) = self.refresh(&mut state).await?;
+                let account = self.synced(&mut state).await?;
                 let Reply::Pending { request } = account
                     .directory
                     .call(
@@ -271,16 +346,21 @@ impl RemoteClient {
                 self.enable(&mut state, directory, label, call).await
             }
             Action::Join => Err(SIGN_IN.into()),
-            Action::Leave | Action::Exchange { .. } => unreachable!(),
+            Action::Exchange { .. } => unreachable!(),
         }
     }
-    async fn refresh<'a>(
-        &self,
-        state: &'a mut State,
-    ) -> Result<(&'a Account, Option<Binding>), String> {
+    /// A refresh whose caller only needs the account. The dials it finds due
+    /// still start, or their routes would wait for them forever.
+    async fn synced<'a>(&self, state: &'a mut State) -> Result<&'a Account, String> {
+        let (account, due) = self.refresh(state).await?;
+        self.start(Dialer::new(account), due)?;
+        Ok(account)
+    }
+
+    async fn refresh<'a>(&self, state: &'a mut State) -> Result<(&'a Account, Vec<Dial>), String> {
         let profile = state.profile.as_mut().ok_or(SIGN_IN)?;
         let update = Account::refresh(profile, state.account.as_ref(), || {
-            self.route()?.disconnect();
+            self.routes()?.disconnect();
             Ok(())
         })
         .await
@@ -288,7 +368,7 @@ impl RemoteClient {
             if let Err(message) = profile.reconcile(&self.0.store, &mut account.member.snapshot) {
                 // An authoritative change that could not be persisted is
                 // not a network outage. Stop using the previous permissions.
-                self.route()?.disconnect();
+                self.routes()?.disconnect();
                 return Err(message);
             }
             Ok(account)
@@ -298,11 +378,13 @@ impl RemoteClient {
                 let account = state.account.insert(account);
                 // Every authoritative snapshot can end an existing grant,
                 // including those fetched before redeeming a different code.
-                let next = self.route()?.refresh(&account.member.snapshot)?;
-                Ok((account, next))
+                let due = self
+                    .routes()?
+                    .refresh(&account.member.snapshot, &profile.client_id);
+                Ok((account, due))
             }
             Err(message) => {
-                self.route()?.sync_failed(message == DENIED);
+                self.routes()?.sync_failed(message == DENIED);
                 if message == DENIED {
                     state.account = None
                 }
@@ -415,7 +497,7 @@ impl RemoteClient {
             .await
             .map_err(|_| BUSY)?;
         let label = state.profile.as_ref().ok_or(SIGN_IN)?.label.clone();
-        let (account, _) = self.refresh(&mut state).await?;
+        let account = self.synced(&mut state).await?;
         account
             .directory
             .companion(&account.member.token, &label)
@@ -423,7 +505,7 @@ impl RemoteClient {
     }
 
     async fn manage(&self, state: &mut State, call: Call) -> Result<Outcome, String> {
-        let (account, _) = self.refresh(state).await?;
+        let account = self.synced(state).await?;
         let token = account.member.token.clone();
         let Reply::Ok = account.directory.clone().call(Some(&token), call).await? else {
             return Err(INVALID.into());

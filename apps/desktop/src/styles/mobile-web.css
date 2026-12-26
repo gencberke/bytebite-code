@@ -11,7 +11,7 @@
   /* The page reaches behind the notch and the home indicator. Its content does not. */
   #root[data-remote-web] [data-slot='app-shell'] > :is(aside, [data-slot='main-frame'], [data-slot='frame-cover']),
   #root[data-remote-web] [data-slot='mobile-page'] {
-    padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+    padding: var(--page-top, env(safe-area-inset-top)) env(safe-area-inset-right) 0 env(safe-area-inset-left);
   }
 
   #root[data-remote-web] [data-slot='mobile-tabs'],
@@ -26,9 +26,48 @@
     justify-content: center;
   }
 
-  /* A finger needs more than a pointer does. */
-  #root[data-remote-web] [data-slot='frame-bar'] {
+  /* A finger needs more than a pointer does: 44px to hit, whatever the control draws. */
+  #root[data-remote-web] [data-slot='frame-bar'],
+  #root[data-remote-web] [data-slot='sidebar-title'],
+  #root[data-remote-web] [data-slot='mobile-page'] > header {
     height: 3rem;
+  }
+
+  #root[data-remote-web] :is([data-slot='button'], select, [role='switch']) {
+    position: relative;
+  }
+
+  #root[data-remote-web] [data-slot='button']::after {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 2.75rem);
+    height: max(100%, 2.75rem);
+    content: '';
+    transform: translate(-50%, -50%);
+  }
+
+  #root[data-remote-web] [data-slot='session-actions'] [data-slot='button'],
+  #root[data-remote-web] [data-slot='sidebar-title'] [data-slot='button'] {
+    width: 2.5rem;
+    height: 2.5rem;
+  }
+
+  #root[data-remote-web] [data-slot='mobile-page'] :is(select, fieldset label) {
+    min-height: 2.75rem;
+  }
+
+  #root[data-remote-web] [data-slot='mobile-page'] fieldset {
+    gap: 0;
+  }
+
+  #root[data-remote-web] [data-slot='mobile-page'] fieldset label {
+    align-items: center;
+  }
+
+  /* Two answers: the one that allows is under the right thumb. */
+  #root[data-remote-web] [data-slot='request-options']:has(> :nth-child(2):last-child) {
+    flex-direction: row-reverse;
   }
 
   #root[data-remote-web] [data-slot='request-options'] > [data-slot='button'] {

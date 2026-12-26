@@ -9,7 +9,7 @@ const remotePlatform: PlatformSource = { chooseWorkspace: async () => null }
 
 type Workspace = { identity: string; source: RemoteSessionSource; controller: SessionController }
 
-export function useRemoteWorkspace(peer: RemotePeer) {
+export function useRemoteWorkspace(peer: RemotePeer, shown: boolean) {
   const identity = JSON.stringify([peer.accountId, peer.deviceId, peer.hostId, peer.grantId])
   const [workspace, show] = useState<Workspace>()
   const current = workspace?.identity === identity ? workspace : undefined
@@ -29,5 +29,8 @@ export function useRemoteWorkspace(peer: RemotePeer) {
   useLayoutEffect(() => {
     current?.source.updatePeer(peer)
   }, [current, peer])
+  useLayoutEffect(() => {
+    current?.source.show(shown)
+  }, [current, shown])
   return current
 }

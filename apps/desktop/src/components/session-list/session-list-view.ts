@@ -1,3 +1,5 @@
+import type { DeviceKind } from '@/components/remote/remote-view'
+
 // View types for the session list composites. They describe what a row or card shows,
 // not engine state: the engine contracts are generated later and mapped onto these.
 
@@ -48,6 +50,9 @@ export type BranchView = {
   /** The branch name, or the short commit of a detached HEAD. */
   name: string
 }
+
+/** The computer a Session runs on, once the list holds more than this one. */
+export type SessionDevice = { name: string; kind?: DeviceKind; online: boolean }
 
 export type SessionRowView = {
   title: string

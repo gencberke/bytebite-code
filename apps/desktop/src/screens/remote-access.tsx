@@ -90,10 +90,7 @@ export function remoteView(
                 : target && !binding && !pending
                   ? 'Online · Not connected yet'
                   : 'Online',
-        open:
-          binding?.active && accepts
-            ? () => void client.run({ kind: 'connect', hostId: binding.hostId, grantId: binding.requestId })
-            : undefined,
+        open: binding?.active && accepts ? () => void client.show(binding.hostId, binding.requestId) : undefined,
         connect:
           target && accepts
             ? (scopes: Permission[]) => void client.run({ kind: 'request', hostId: target.endpointId, scopes })

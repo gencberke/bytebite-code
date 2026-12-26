@@ -8,19 +8,24 @@ import { activitySections, localDayStart } from './activity-sections'
 import { listedSessions, orderedProjects, orderedSessions } from './session-list-mapping'
 import { chooseSidebar } from './sidebar-preferences'
 
+function backgroundOf(controller: SessionController) {
+  const sessions = controller.source.backgroundTasks?.backgroundTaskSessions()
+  return (session: SessionSummary) => sessions?.get(session.id)
+}
+
 /**
  * The Sessions in the order the sidebar lists them, in the view it shows: a delegated child its
  * active parent leads to is not among them (D-77, sixth outside review).
  */
-function sidebarOrder(controller: SessionController) {
+function sidebarOrder(controller: SessionController, listOwner: SessionController) {
   const { sessions: all, projects } = controller.sidebar.read()
   const sessions = listedSessions(all)
-  const preferences = controller.source.sidebarPreferences?.read()
+  const preferences = listOwner.source.sidebarPreferences?.read()
   if (preferences?.view === 'activity')
     return activitySections(
       sessions,
       preferences.activityGrouping,
-      controller.source.backgroundTasks?.backgroundTaskSessions(),
+      backgroundOf(controller),
       localDayStart(Date.now())
     ).flatMap((section) => section.sessions)
   const allSessions = orderedSessions(sessions)
@@ -37,7 +42,7 @@ export function waitingSessions(controller: SessionController) {
   const sections = activitySections(
     listedSessions(controller.sidebar.read().sessions),
     { attention: true, lastActivity: false },
-    controller.source.backgroundTasks?.backgroundTaskSessions(),
+    backgroundOf(controller),
     localDayStart(Date.now())
   )
   return sections.find((section) => section.id === 'needs-you')?.sessions ?? []
@@ -55,9 +60,10 @@ function changeSelection(
   controller: SessionController,
   selected: string | undefined,
   step: number,
+  listOwner: SessionController,
   onOpenSession?: () => void
 ) {
-  const listOrder = sidebarOrder(controller)
+  const listOrder = sidebarOrder(controller, listOwner)
   if (!listOrder.length) return
   const current = listOrder.findIndex((row) => row.id === selected)
   const next =
@@ -70,6 +76,7 @@ function changeSelection(
 export function useSessionShortcuts(
   controller: SessionController,
   {
+    listOwner = controller,
     selected,
     enabled,
     onOpenSettings,
@@ -80,6 +87,8 @@ export function useSessionShortcuts(
     onCloseTab,
     onShowShortcuts
   }: {
+    /** Holds the list's view when it shows several computers. */
+    listOwner?: SessionController
     selected: string | undefined
     enabled: boolean
     onOpenSettings?: () => void
@@ -125,13 +134,13 @@ export function useSessionShortcuts(
           void controller.select(next.id)
         }
       },
-      'previous-session': () => changeSelection(controller, selected, -1, onOpenSession),
-      'next-session': () => changeSelection(controller, selected, 1, onOpenSession),
-      'projects-view': controller.source.sidebarPreferences
-        ? () => chooseSidebar(controller, { view: 'projects' })
+      'previous-session': () => changeSelection(controller, selected, -1, listOwner, onOpenSession),
+      'next-session': () => changeSelection(controller, selected, 1, listOwner, onOpenSession),
+      'projects-view': listOwner.source.sidebarPreferences
+        ? () => chooseSidebar(listOwner, { view: 'projects' })
         : undefined,
-      'activity-view': controller.source.sidebarPreferences
-        ? () => chooseSidebar(controller, { view: 'activity' })
+      'activity-view': listOwner.source.sidebarPreferences
+        ? () => chooseSidebar(listOwner, { view: 'activity' })
         : undefined
     },
     enabled
