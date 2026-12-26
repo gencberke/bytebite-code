@@ -20,6 +20,7 @@ import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { PendingIcon } from '@/components/ui/pending-icon'
 import { cn } from '@/lib/class-names'
+import { usesAppFrame } from '@/lib/desktop-platform'
 import { deferComponent } from '@/lib/defer-component'
 import { pathParts } from '@/lib/path-names'
 import type { FileCodePosition, FileLineView, FileViewerView, ReadDocumentRange } from './files-view'
@@ -223,6 +224,7 @@ export function FileViewer({
           <p
             className={cn(
               'pointer-events-none absolute inset-x-0 top-0 truncate bg-linear-to-b from-scrim to-transparent px-16 pt-3 pb-8 text-center text-sm font-medium transition-opacity motion-reduce:transition-none',
+              usesAppFrame && 'mx-window-controls',
               !showTools && 'can-hover:opacity-0'
             )}
           >
@@ -234,7 +236,9 @@ export function FileViewer({
             ref={expand}
             size={expanded ? 'md' : 'xs'}
             className={
-              expanded ? 'absolute top-3 right-3 z-10 rounded-full bg-scrim text-foreground' : 'text-muted-foreground'
+              expanded
+                ? cn('absolute top-3 right-3 z-10 rounded-full bg-scrim text-foreground', usesAppFrame && 'mr-window-controls')
+                : 'text-muted-foreground'
             }
             label={expanded ? 'Return to side panel' : 'Expand file'}
             onClick={() => {

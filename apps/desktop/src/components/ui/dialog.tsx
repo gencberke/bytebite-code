@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { isWindowsPlatform } from '@/lib/desktop-platform'
+import { usesAppFrame } from '@/lib/desktop-platform'
 import { cn } from "@/lib/class-names"
 import { XIcon } from './icons'
 import { Dialog as DialogPrimitive } from "radix-ui"
@@ -24,9 +24,9 @@ function DialogTrigger({
 function DialogPortal({
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Portal>) {
-  // A native page preview makes everything outside it inert, including a
-  // close confirmation requested from the Windows caption.
-  const container = isWindowsPlatform ? document.querySelector('dialog:modal') : undefined
+  // A native preview makes everything outside it inert, including a close
+  // confirmation requested from the window controls inside that preview.
+  const container = usesAppFrame ? document.querySelector('dialog:modal') : undefined
   return <DialogPrimitive.Portal data-slot="dialog-portal" container={container} {...props} />
 }
 

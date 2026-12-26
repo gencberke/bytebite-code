@@ -978,7 +978,16 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     )
     assert.equal(await app.state(), 'working')
 
-    const dialogSelector = '[role="dialog"], [role="alertdialog"]'
+    // An expanded file is a native modal. A confirmation behind it cannot take focus or clicks.
+    const viewer = app.browser.$('[data-slot="file-viewer"][open]')
+    if (quitOnClose) {
+      await app.browser.$('button[aria-label="Show side panel"]').click()
+      await app.browser.$('[data-slot="panel-open-page"]').$('button*=Files').click()
+      await app.browser.$('[role="treeitem"][title="fixture.txt"]').click()
+      await app.browser.$('button[aria-label="Expand file"]').click()
+      await viewer.waitForDisplayed()
+    }
+    const dialogSelector = '[data-slot="dialog-content"]'
     const confirmation = async (fromCaption) => {
       if (fromCaption) {
         await app.browser.$('button[aria-label="Close window"]').click()
@@ -998,8 +1007,22 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     const asked = await confirmation(quitOnClose)
     await app.capture('confirmation')
     app.result.confirmation = { text: await asked.getText() }
+    if (quitOnClose) {
+      assert.ok(await asked.$('button=Cancel').isFocused(), 'Cancel takes focus over the expanded file')
+      assert.doesNotMatch(app.result.confirmation.text, /Keep sessions running/)
+    }
     await asked.$('button=Cancel').click()
     await app.browser.$(dialogSelector).waitForExist({ reverse: true, timeout: 15000 })
+    if (quitOnClose) {
+      assert.ok(await viewer.isDisplayed(), 'Cancel preserves the expanded file')
+      await confirmation(true)
+      await app.browser.keys('Escape')
+      await app.browser.$(dialogSelector).waitForExist({ reverse: true, timeout: 15000 })
+      assert.ok(await viewer.isDisplayed(), 'Escape dismisses only the confirmation')
+      await app.capture('expanded-after-cancel')
+      await viewer.$('button[aria-label="Return to side panel"]').click()
+      await viewer.waitForExist({ reverse: true })
+    }
     assert.equal((await pageWindow(app.browser)).visibility, 'visible', 'Cancel keeps the window')
     const kept = await hostWindow(app.control)
     assert.equal(kept.running, true)

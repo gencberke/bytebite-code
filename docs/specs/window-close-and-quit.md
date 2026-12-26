@@ -47,7 +47,7 @@ A failed preference write shows the saved switch and reports the error. A failed
 
 ## Confirmation
 
-The confirmation is the one new visible state, built with the dialog primitive and its recipe: "Stop running work and quit?", a sentence that names the consequence and the setting, Cancel and a destructive Quit. Focus moves into it and stays there, and returns to where it was when it closes; Escape means Cancel. See the [confirmation reference](../design/ui-implementation-checkpoint.md).
+The confirmation is the one new visible state, built with the dialog primitive and its recipe: "Stop running work and quit?", an explanation of what will stop and how to keep it running, Cancel and a destructive Quit. Focus moves into it and stays there, and returns to where it was when it closes; Escape means Cancel. See the [confirmation reference](../design/ui-implementation-checkpoint.md).
 
 ## Differences from the reference
 
@@ -66,10 +66,11 @@ Hiding the last window applies only on macOS, where the Dock and menu bar can re
 
 None. The owner accepted the built default on 2026-12-05 ([GEN-76](https://linear.app/gencberke/issue/GEN-76)): continuation on, with a confirmation only before a disabled-policy close would interrupt live work. On 2026-12-06 the owner accepted that a macOS logout or restart is cancelled once while the app shuts down (D-71). AppKit's delayed-terminate reply might remove that; whether Tauri allows it is not examined.
 
-The Windows Sessions settings omit the background continuation switch. Closing
-the last window asks for confirmation while work is active. Cancel keeps both
-the window and the running provider. Quit uses the same awaited shutdown as
-an idle close.
+On Windows and Linux, Sessions settings omit the background continuation
+switch. The confirmation suggests minimizing the window to keep work running.
+It stays interactive over an expanded file. Cancel or Escape leaves the
+preview open and the provider running. Quit uses the same awaited shutdown
+as an idle close.
 
 ## Acceptance
 
