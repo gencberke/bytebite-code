@@ -17,10 +17,10 @@ still belongs in a Session or a fork.
 ## Behavior
 
 The owner chose inherited permissions and disposal on close (D-99).
-The [design preview](../images/side-chat-proposal.png) and
-[interactive examples](../../apps/desktop/src/components/side-chat/side-chat.fixture.tsx)
-show the proposed interaction. The visual direction and context boundary
-are open for review.
+The owner approved the [panel layout](../design/ui-implementation-checkpoint.md#surface-references)
+on 2026-12-26 ([GEN-398](https://linear.app/gencberke/issue/GEN-398)).
+The [interactive examples](../../apps/desktop/src/components/side-chat/side-chat.fixture.tsx)
+illustrate the flow. The first-message context in step 2 remains a proposal.
 
 1. In a saved Session, open **Side chat** from the side panel's **+** page.
    **Ask in side chat** on a passage in a reply opens the same tab and
@@ -126,5 +126,3 @@ including a narrow panel.
 
 - Is a snapshot of recent messages sufficient? It works on the first Turn
   and bounds the copied text, but cannot recall the entire Session.
-- Does the proposed single tab with a ten-second Undo meet the intended
-  lightweight flow? Keep panel visibility separate from discarding work.

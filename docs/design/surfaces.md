@@ -345,6 +345,14 @@ and Never (`settings/compaction-setting`).
 
 The side panel starts closed and remembers each Session's visibility, ordered tabs and active tab across restarts. A single header holds the scrollable tab strip, New tab, tab actions and Close side panel. The tab strip and Changes follow A and New tab follows B (GEN-310). Both sidebars share the window transparency. New tab keeps search at the top and centers the tools as one group in the remaining height, however many are available. Changes shows available line counts, Files the workspace name and Subagents their status. Recent paths only appear in search results. Search filters recent files, visible changes and files in loaded folder pages. ⌘⇧D opens or activates Changes, or hides the panel when Changes is already active. Files lists the workspace in pages, and a file opened from the tree or Changes has its own read-only tab. The viewer uses the editor surface and starts unwrapped. A conversation file link opens its file here by default, or in the preferred editor ([workspace files](../specs/workspace-files.md#implementation-slices-and-checks), slice 4). The approved comparison is `side-panel/panel-tabs` at `7c427ac`; the Open page's roomier tiles and the viewer's syntax colors (2026-11-25, owner request) await the owner's look.
 
+[Side chat](../specs/side-chat.md) has one tab beside the main Session.
+The [approved layout](ui-implementation-checkpoint.md#surface-references)
+keeps the main draft in view. The side panel has its own timeline, composer
+and Stop control. It shows the permissions and model inherited from the
+main Session. Add to main draft places a
+removable quote above the existing text. Closing the tab discards the chat
+with a brief Undo action. Hiding the panel preserves it.
+
 [GEN-397](https://linear.app/gencberke/issue/GEN-397) introduces compact
 Files rows with visible extensions and aligned Git marks. Expand file
 centers the content over a dimmed workspace, without a frame. The title

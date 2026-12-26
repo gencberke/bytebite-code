@@ -1,4 +1,4 @@
-// Pending (GEN-374): a proposal for Side chat, not an approved design. Every state is live: type,
+// GEN-398 pins the approved layout in answered. GEN-374 owns integration. Every state is live: type,
 // quote, hide the panel or close the tab from any of them. Nothing answers, so Send stays working
 // until Stop.
 import { defineFixture } from '@/fixtures/define-fixture'

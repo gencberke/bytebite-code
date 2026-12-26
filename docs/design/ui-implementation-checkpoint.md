@@ -22,6 +22,16 @@ The retention decision on GEN-335 is separate.
 
 ## Surface references
 
+**Side chat ([GEN-398](https://linear.app/gencberke/issue/GEN-398)).**
+On 2026-12-26 the owner approved the side-by-side layout shown in
+[`side-chat/side-chat:answered`](../images/side-chat-proposal.png) at
+`79f7b5d6` (1280 × 850 capture viewport, 1280 × 800 Session frame,
+dark, neutral, reduced motion). The main Turn is running with an unfinished
+draft while the side answer offers Add to main draft. Use this revision
+for the visual comparison. The other examples illustrate transitions and
+edge cases. The [context boundary](../specs/side-chat.md#open-questions)
+and connected app verification remain on [GEN-374](https://linear.app/gencberke/issue/GEN-374).
+
 **Claude child usage.** `usage/usage-page:subagentTokens` is provisional for
 the cache-write breakdown under Totals in Settings → Usage → Tokens
 ([GEN-369](https://linear.app/gencberke/issue/GEN-369)).
