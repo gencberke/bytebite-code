@@ -500,6 +500,65 @@ async fn an_answer_after_the_childs_controls_closed_is_refused_and_kept_by_none(
     fixture.script.release("hold:parent");
 }
 
+#[tokio::test]
+async fn plan_parent_cannot_answer_an_ordinary_read_only_child() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session_in("safe", "hold:parent").await;
+    let task = fixture
+        .delegate(&token, delegate_call("question: which crate"))
+        .await
+        .unwrap();
+    let request = fixture.asked(&task.session_id).await;
+    assert!(
+        !fixture
+            .task_status(&token, &task.task_id)
+            .await
+            .unwrap()
+            .requests[0]
+            .user_only
+    );
+    fixture.script.release("hold:parent");
+    fixture.settled(&parent, 2).await;
+    fixture.configure(
+        &parent,
+        WorkModes {
+            interaction_mode: InteractionMode::Plan,
+            ..modes("safe")
+        },
+    );
+    fixture.follow(&parent, "hold:planning");
+    until(|| {
+        fixture
+            .script
+            .prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, prompt)| prompt == "hold:planning")
+    })
+    .await;
+    let token = fixture.script.token("hold:planning");
+    let status = fixture.task_status(&token, &task.task_id).await.unwrap();
+    assert!(status.requests[0].user_only);
+    assert_eq!(
+        code(
+            fixture
+                .task_answer(&token, reply(&task.task_id, &request, "engine", ""))
+                .await
+        ),
+        AgentErrorCode::PermissionEscalationDenied
+    );
+    assert_eq!(fixture.open_in(&task.session_id), 1);
+    let cancel = AgentCall::TaskCancel(bytebite_code_contracts::agent_calls::TaskCall {
+        task_id: task.task_id.clone(),
+    });
+    assert!(matches!(
+        fixture.call(&token, cancel).await,
+        Ok(Some(AgentReply::TaskCancel(_)))
+    ));
+    fixture.script.release("hold:planning");
+}
+
 /// Answering directs the child as a message would: once the user narrows
 /// the parent, its agent cannot answer a child that works wider, which is
 /// the user's to answer. An answer of more than a message's length, and a

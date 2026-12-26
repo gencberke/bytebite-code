@@ -10,8 +10,8 @@
 //! answer of 2026-12-08, the spec's question 7). Anything else stays the
 //! user's, in the parent's chat or the child Session.
 use super::agent_calls::{
-    LABEL_BYTES, LABEL_CHARACTERS, caller_level, cut, encoded_size, endpoint_error, invalid,
-    working_turn,
+    LABEL_BYTES, LABEL_CHARACTERS, caller_interaction, caller_level, cut, encoded_size,
+    endpoint_error, invalid, working_turn,
 };
 use super::agent_credentials::CallerScope;
 use super::agent_session_start::{REQUEST_ID_BYTES, TASK_ANSWER_RECEIPTS};
@@ -25,8 +25,8 @@ use bytebite_code_contracts::agent_calls::{
     AgentTaskAnswer, AgentTaskRequest, TaskAnswerCall,
 };
 use bytebite_code_contracts::{
-    ApprovalOptionKind, ApprovalRequest, CommandReceipt, PermissionLevel, QuestionAnswer,
-    RequestStatus, WorkModes,
+    ApprovalOptionKind, ApprovalRequest, CommandReceipt, InteractionMode, PermissionLevel,
+    QuestionAnswer, RequestStatus, WorkModes,
 };
 use rusqlite::OptionalExtension;
 use sha2::{Digest, Sha256};
@@ -80,7 +80,14 @@ impl Engine {
         // Answering directs the child as a message would: a child working
         // wider than the caller's Turn allows, or out of Plan while the
         // caller is in it, is the user's to answer (sixth outside review).
-        if self.child_wider_than_caller(state, scope, &caller_turn, &child)? {
+        if self.child_wider_than_caller(state, scope, &caller_turn, &child)?
+            || outside_plan(
+                state,
+                &child,
+                &scope.provider_instance,
+                caller_turn.work_modes.as_ref(),
+            )
+        {
             return Err(AgentCallError::new(
                 AgentErrorCode::PermissionEscalationDenied,
                 "That task's Session works at a wider permission level than yours; only the user can answer its Requests.",
@@ -370,11 +377,27 @@ pub(super) fn listed_for(
     let mut entry = listed_request(request, caller == Some(PermissionLevel::FullAccess));
     if user_approval(state, child, request)
         || super::agent_tasks::child_is_wider(state, child, caller)
+        || outside_plan(state, child, provider_instance, modes)
     {
         entry.decisions.clear();
         entry.user_only = true;
     }
     entry
+}
+
+fn outside_plan(state: &State, child: &str, provider: &str, modes: Option<&WorkModes>) -> bool {
+    if caller_interaction(state, provider, modes) != InteractionMode::Plan {
+        return false;
+    }
+    state.sessions.get(child).is_some_and(|session| {
+        let modes = session
+            .detail
+            .turns
+            .last()
+            .and_then(|turn| turn.work_modes.as_ref());
+        caller_interaction(state, &session.summary.provider_instance, modes)
+            != InteractionMode::Plan
+    })
 }
 
 fn user_approval(state: &State, child: &str, request: &ApprovalRequest) -> bool {
