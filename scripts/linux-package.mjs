@@ -1,9 +1,11 @@
-// Local Debian builds use the production identity and a sibling process launcher.
+// Debian, Ubuntu and Arch builds use the production identity and a sibling process launcher.
 // Installation and publication are separate operations.
 import { execFileSync } from 'node:child_process'
 import { constants } from 'node:fs'
 import { access, copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { prepareArch } from './arch-package.mjs'
 import { fileSha256 } from './process-staging.mjs'
 import { sourceChanged, sourceIdentity } from './source-identity.mjs'
 import { runTool, toolEnvironment } from './toolchain.mjs'
@@ -14,10 +16,50 @@ const output = (name, ...args) => execFileSync(name, args, { encoding: 'utf8' })
 // version untouched and use Debian's pre-release ordering in control metadata.
 export const debianVersion = (version) => version.replace('-', '~')
 
+async function checkProductionBinaries(bin) {
+  for (const name of ['bytebite-code', 'bytebite-code-launcher']) {
+    const binary = await readFile(join(bin, name))
+    if (binary.readUInt32BE() !== 0x7f454c46 || binary[4] !== 2 || binary[5] !== 1 || binary.readUInt16LE(18) !== 62)
+      throw new Error(`Expected an x86_64 Linux executable: ${name}`)
+    for (const marker of ['wdio-webdriver', 'bytebite-code-fake-provider', 'BYTEBITE_CODE_TEST_DRIVER'])
+      if (binary.includes(marker)) throw new Error(`Test marker in the production host: ${marker}`)
+  }
+}
+
+async function checkProductionPage() {
+  const dist = 'apps/desktop/dist'
+  for (const path of await readdir(dist, { recursive: true })) {
+    if (
+      /fixture/i.test(path) ||
+      (path.endsWith('.js') && /__BYTEBITE_CODE_|defineFixture/.test(await readFile(join(dist, path), 'utf8')))
+    )
+      throw new Error(`Test code in production page: ${path}`)
+  }
+}
+
+export function linuxOptions(args) {
+  const { values } = parseArgs({
+    args,
+    options: {
+      format: { type: 'string', default: 'deb' },
+      'from-deb': { type: 'string' },
+      'prepare-only': { type: 'boolean' }
+    }
+  })
+  const arch = values.format === 'arch'
+  if (!arch && values.format !== 'deb') throw new Error('Use --format deb or --format arch.')
+  if (!arch && (values['from-deb'] !== undefined || values['prepare-only']))
+    throw new Error('--from-deb and --prepare-only require --format arch.')
+  if (values['from-deb'] === '') throw new Error('Specify the verified Debian package record.')
+  return { arch, record: values['from-deb'], prepareOnly: values['prepare-only'] ?? false }
+}
+
 export async function packageForLinux(channel) {
   if (channel) throw new Error('Linux packages are installed manually. Omit --channel.')
-  const triple = /host: (\S+)/.exec(output('rustc', '-vV'))?.[1]
-  if (triple !== 'x86_64-unknown-linux-gnu') throw new Error('Build this package on Linux x86_64 with glibc.')
+  const { arch, record, prepareOnly } = linuxOptions(process.argv.slice(2))
+  const triple = 'x86_64-unknown-linux-gnu'
+  if (!record && /host: (\S+)/.exec(output('rustc', '-vV'))?.[1] !== triple)
+    throw new Error('Build this package on Linux x86_64 with glibc.')
   const source = sourceIdentity()
   const env = toolEnvironment(
     {},
@@ -29,6 +71,24 @@ export async function packageForLinux(channel) {
   }
   const root = 'apps/desktop/src-tauri'
   const { version } = JSON.parse(await readFile(join(root, 'tauri.conf.json'), 'utf8'))
+  const build = { source, triple, version, prepareOnly, env }
+  if (record) {
+    // Accept only a locally verified Debian build from this exact checkout.
+    const deb = JSON.parse(await readFile(record, 'utf8'))
+    if (deb.version !== version || deb.triple !== triple || sourceChanged(source, deb.source))
+      throw new Error('Debian package provenance does not match this checkout.')
+    if (!deb.file.endsWith('.deb') || (await fileSha256(deb.file)) !== deb.sha256)
+      throw new Error('The verified Debian package changed.')
+    const stage = await mkdtemp(resolve('target/.arch-'))
+    try {
+      run('dpkg-deb', ['--extract', deb.file, stage])
+      await checkProductionBinaries(join(stage, 'usr/bin'))
+      await prepareArch({ ...build, debian: { root: stage, sha256: deb.sha256 } })
+    } finally {
+      await rm(stage, { recursive: true, force: true })
+    }
+    return
+  }
   const started = Date.now()
   run('cargo', ['build', '--locked', '--release', '-p', 'bytebite-code-runtime', '--bin', 'bytebite-code-launcher'])
   const launcher = 'bytebite-code-launcher'
@@ -43,11 +103,16 @@ export async function packageForLinux(channel) {
     'src-tauri/tauri.package.conf.json',
     '--config',
     'src-tauri/tauri.package.linux.conf.json',
-    '--bundles',
-    'deb',
+    ...(arch ? ['--no-bundle'] : ['--bundles', 'deb']),
     '--',
     '--locked'
   ])
+  await checkProductionPage()
+  if (arch) {
+    await checkProductionBinaries('target/release')
+    await prepareArch(build)
+    return
+  }
   const bundle = resolve('target/release/bundle/deb')
   const fresh = []
   for (const name of await readdir(bundle)) {
@@ -108,17 +173,7 @@ export async function packageForLinux(channel) {
       !/^Exec=(?:\/usr\/bin\/)?bytebite-code(?:\s|$)/m.test(await readFile(join(unpacked, desktop), 'utf8'))
     )
       throw new Error('The application menu cannot start ByteBite Code.')
-    const binary = await readFile(join(bin, 'bytebite-code'))
-    for (const marker of ['wdio-webdriver', 'bytebite-code-fake-provider', 'BYTEBITE_CODE_TEST_DRIVER'])
-      if (binary.includes(marker)) throw new Error(`Test marker in the production host: ${marker}`)
-    const dist = 'apps/desktop/dist'
-    for (const path of await readdir(dist, { recursive: true })) {
-      if (
-        /fixture/i.test(path) ||
-        (path.endsWith('.js') && /__BYTEBITE_CODE_|defineFixture/.test(await readFile(join(dist, path), 'utf8')))
-      )
-        throw new Error(`Test code in production page: ${path}`)
-    }
+    await checkProductionBinaries(bin)
     if (sourceChanged(source, sourceIdentity())) throw new Error('Source changed during packaging.')
     const sha256 = await fileSha256(file)
     await writeFile(join(bundle, 'SHA256SUMS'), `${sha256}  ${basename(file)}\n`)

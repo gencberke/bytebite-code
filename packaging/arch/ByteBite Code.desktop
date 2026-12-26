@@ -1,0 +1,9 @@
+[Desktop Entry]
+Categories=Development;
+Comment=Desktop workspace for coding agents
+Exec=bytebite-code
+StartupWMClass=bytebite-code
+Icon=bytebite-code
+Name=ByteBite Code
+Terminal=false
+Type=Application

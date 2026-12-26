@@ -279,7 +279,7 @@ signature is independent of Apple signing, notarization and Authenticode.
 | --- | --- | --- |
 | macOS | `pnpm package` builds and signs `target/release/bundle/macos/ByteBite Code.app` on the Mac. Use `pnpm package --identity "<name>"` when needed. | Inspect the checks in `artifacts/package/<run>/package.json`. The free preview uses `--identity -` for ad-hoc signing. Verify first launch on a clean Mac and disclose Gatekeeper warnings. Developer ID signing and notarization are separate. |
 | Windows 11 x64 | Experimental unsigned per-user NSIS installer from `pnpm package`. | Resolve signing, test clean installation, upgrade and removal, and verify the WebView2 bootstrapper on Windows. |
-| Linux | No release target yet. | Select supported distributions and architectures, verify runtime dependencies and test the chosen package on each supported target. |
+| Linux x86_64 | Local [Debian, Ubuntu and Arch packages](../platforms.md#local-linux-packages) with manual updates. | Check the package manifest, runtime dependencies and installed behavior on each target. Keep the signed release and updater matrix unchanged until a Linux publishing channel is approved. |
 
 The [packaging script](../../scripts/package.mjs) checks the license, notices,
 absence of acceptance hooks, metadata and signatures. Reject a dirty build
@@ -327,11 +327,11 @@ a version resumes from its own recorded baseline.
 ## Download a development build without a version bump
 
 On GitHub open **Actions → Download desktop development builds → Run workflow**
-on main. Open the run and download the macOS arm64 or Windows x64 artifact
+on main. Open the run and download the macOS arm64, Windows x64 or Linux x64 artifact
 while signed in (14 days). Extract the zip. Check BUILD.txt and SHA256SUMS
 against the run summary. The commit identifies the build even when two
 downloads show the same version. On Mac unpack the inner tarball to preserve
-the app bundle. Windows uses the per-user setup executable.
+the app bundle. Windows uses the per-user setup executable. Linux provides a Debian package.
 
 These are manual test downloads with the regular app identity and data store.
 Quit the existing app first and back up its store before trying schema changes.

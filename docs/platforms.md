@@ -8,8 +8,9 @@ a cell describes the build named under it.
 The [Windows port](plans/windows-phase.md) is integrated. Stable 0.3.0
 (`34dfafc4`) shipped for macOS arm64 and experimental Windows x64.
 Published assets and updater signatures do not establish an installed
-upgrade on either platform. [Linux x86_64](#building-on-linux) is an experimental local target. For a new candidate
-use [per-target package and installation checks](workflows/release.md#verify-each-package).
+upgrade on either platform. [Linux x86_64](#building-on-linux) has experimental
+local packages for Debian, Ubuntu and Arch. For a new candidate use
+[per-target package and installation checks](workflows/release.md#verify-each-package).
 
 ## macOS performance baseline, 2026-12-25
 
@@ -155,34 +156,77 @@ SQLite, and it runs nothing: macOS behavior is verified only on macOS.
 
 ## Building on Linux
 
-Target x86_64 Linux with glibc, GTK 3, WebKitGTK 4.1, a desktop session bus
-and a current kernel with pidfds and procfs. The local target is Debian 13.
-Use rustup with the pinned toolchain, Node.js 26.9.0 and pnpm 12.18.0.
-Install the build dependencies from your distribution, for example on Debian:
+The experimental x86_64 targets are Debian 13, Ubuntu 24.04 and 26.04,
+and current Arch Linux. Use a graphical user session with D-Bus, GTK 3,
+WebKitGTK 4.1, OpenSSL 3, Git, glibc 2.39 or newer, and a kernel with
+pidfds and procfs. Launch the app as your desktop user. Only building
+from source needs the development tools below.
+
+Use rustup with the [pinned toolchain](../rust-toolchain.toml) and the
+`x86_64-unknown-linux-gnu` host, Node.js 26.9.0 and pnpm 12.18.0.
+Install the build dependencies for your distribution.
+
+**Debian and Ubuntu**
 
 ```sh
-sudo apt-get install build-essential git pkg-config curl file libssl-dev libgtk-3-dev \
-  libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
-pnpm install --frozen-lockfile
-pnpm dev
+sudo apt-get install build-essential git pkg-config curl file libssl-dev libdbus-1-dev \
+  libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 ```
 
-`pnpm package` builds the release host and its sibling process launcher, then
-checks the executables, menu, notices, version and production page. In
-`target/release/bundle/deb`, verify `sha256sum -c SHA256SUMS` and use
-`sudo apt install ./<package>.deb` with the exact filename. Update by
-installing a newer package. No Linux release or automatic update feed is
-published by that command. The development and package identities use
-separate XDG data directories. Do not launch either as root.
+**Arch Linux** on a fully updated system
+
+```sh
+sudo pacman -S --needed base-devel git curl file openssl dbus gtk3 webkit2gtk-4.1 \
+  librsvg patchelf xdg-utils tar zstd
+```
+
+From the repository root, run `pnpm install --frozen-lockfile` and then
+`pnpm dev`. Development uses the `dev.bytebite.code.dev` XDG data directory.
+Both package formats use `dev.bytebite.code`.
+
+### Local Linux packages
+
+Build as a regular user. Both commands package the production app and its
+sibling process launcher. They check the binaries, menu, licenses and
+production page and record the source revision and checksums in
+`artifacts/package/<run>/package.json`.
+
+| Target | Build | Output directory | Install or upgrade |
+| --- | --- | --- | --- |
+| Debian and Ubuntu | `pnpm package` | `target/release/bundle/deb` | `sudo apt install "./<filename>.deb"` |
+| Arch Linux | `pnpm package --format arch` | `target/release/bundle/arch` | `sudo pacman -U "./<filename>.pkg.tar.zst"` |
+
+In the output directory, run `sha256sum -c SHA256SUMS`. Quit the existing
+app and use the exact filename in the install command. Updates are manual.
+Build on the oldest target you intend to support and check the package on
+each distribution. A newer build host can introduce newer library requirements.
+
+Arch uses `makepkg` and `vercmp` from pacman. To reuse a verified Debian
+build from the unchanged checkout, set `record` to the Debian run’s
+`package.json` path and run
+`pnpm package --format arch --from-deb "$record" --prepare-only`.
+Copy the generated `PKGBUILD` and `bytebite-code.tar` from the Arch output
+directory to a clean Arch build directory. Run
+`makepkg --nodeps --cleanbuild --nosign` there as a regular user. Return
+the package to the original Arch output directory and run
+`node scripts/arch-package.mjs --verify` from the repository root with
+GNU tar, zstd and `vercmp` on PATH. This checks all six payload files and
+the package metadata. Packaging does not publish a release.
 
 ### Linux desktop behavior
 
 - The native frame owns move, resize and minimize. Closing the last window
   quits and asks before interrupting work. Use minimize to keep work going.
   The desktop has no macOS-style background window, translucency or app badge.
-- The host uses the desktop login environment for provider discovery. Linux
-  runs one subreaper per owned process tree, with startup gated by the durable
-  record. Losing the host closes its control channel. The supervisor stops
+- A second launch uses the desktop session bus to show the first window.
+  Remote access on either the host or the desktop client also needs an
+  unlocked Secret Service keyring such as GNOME Keyring. Local Sessions
+  work without a keyring.
+- Provider discovery reads the login shell’s PATH. A remote terminal runs
+  the host’s login shell from `$SHELL`, falling back to `/bin/sh`. WebKitGTK
+  media playback depends on the installed GStreamer codecs.
+- Linux runs one subreaper per owned process tree, with startup gated by
+  the durable record. Losing the host closes its control channel. The supervisor stops
   descendants and recovery checks process identity before taking action.
   A simultaneous loss of the supervisor can leave detached descendants.
 - The app uses GTK for plain text, GIO for system file handling, the desktop
@@ -205,6 +249,12 @@ the compositor. The layout check verified restored dimensions and pane
 sizes. The workspace check exercised the X11 clipboard and Git. H4
 included a refused second writer and recovery after a killed host.
 
-Real provider sign-in, Wayland, physical input, desktop notification
-delivery, idle inhibition, other distributions and a system install or
-upgrade are unverified on that build.
+Before Remote access integration, the native WebKitGTK app also launched,
+handled a second launch, closed and reopened in isolated Ubuntu 24.04.5,
+Ubuntu 26.04.1 and Arch Linux (2026.12.01 bootstrap) user spaces on Xvfb.
+These X11 checks used the host kernel and a virtual display. Physical
+desktops and Wayland remain unverified on those distributions.
+
+These checks spent no live provider quota. Real provider sign-in, physical
+input, notification delivery, idle inhibition, Remote access and installed
+upgrades remain unverified by these runs.

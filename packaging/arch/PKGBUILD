@@ -1,0 +1,23 @@
+# Local package for a verified production build. Run pnpm package --format arch
+# --prepare-only first. makepkg runs in the generated directory, not here.
+pkgname=bytebite-code
+pkgver='@VERSION@'
+pkgrel=1
+pkgdesc='Desktop workspace for coding agents'
+arch=('x86_64')
+url='https://github.com/gencberke/bytebite-code'
+license=('MIT')
+depends=('glibc>=2.39' 'libgcc' 'openssl' 'gtk3' 'glib2' 'cairo' 'gdk-pixbuf2'
+         'dbus' 'libsoup3' 'webkit2gtk-4.1' 'git' 'xdg-utils')
+optdepends=('gnome-keyring: Secret Service for Remote access, unless another provider is available')
+options=('!strip' '!debug')
+source=('bytebite-code.tar')
+sha256sums=('@SHA256@')
+
+package() {
+  cd "$srcdir"
+  install -Dm755 bytebite-code bytebite-code-launcher -t "$pkgdir/usr/bin"
+  install -Dm644 'ByteBite Code.desktop' -t "$pkgdir/usr/share/applications"
+  install -Dm644 bytebite-code.png -t "$pkgdir/usr/share/icons/hicolor/256x256/apps"
+  install -Dm644 LICENSE THIRD_PARTY_NOTICES.md -t "$pkgdir/usr/share/licenses/$pkgname"
+}
