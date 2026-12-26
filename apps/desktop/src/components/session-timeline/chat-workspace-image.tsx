@@ -2,6 +2,7 @@ import { ImageGalleryContext } from '@/components/attachments/image-gallery'
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { fileNameOf } from '@/lib/path-names'
 import { ChatImageContent, ChatImagePreview, ChatImageThumbnail } from './chat-image'
+import { windowsDriveHref } from './file-reference'
 import type { ChatImageView } from './pending-turn-view'
 
 type ImageSource = {
@@ -12,13 +13,14 @@ type ImageSource = {
 export const ChatImageContext = createContext<ImageSource | undefined>(undefined)
 
 const unsubscribe = () => () => undefined
-const nonLocal = /^\s*(?:[a-z][a-z0-9+.-]*:|[/\\]{2})/i
+const urlOrShare = /^\s*(?:[a-z][a-z0-9+.-]*:|[/\\]{2})/i
+const nonLocal = (value: string) => urlOrShare.test(value) && !windowsDriveHref.test(value)
 
 function imagePath(url: string) {
-  if (nonLocal.test(url) || /^\s*#/.test(url)) return
+  if (nonLocal(url) || /^\s*#/.test(url)) return
   try {
     const path = decodeURIComponent(url)
-    if (path && !nonLocal.test(path) && !path.includes('\0') && !path.includes('://')) return path
+    if (path && !nonLocal(path) && !path.includes('\0') && !path.includes('://')) return path
   } catch {
     // A malformed escape is not a workspace path.
   }

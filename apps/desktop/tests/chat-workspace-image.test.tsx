@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import { JSDOM } from 'jsdom'
 import React, { act, useMemo, useSyncExternalStore } from 'react'
 import { ChatImageContext, ChatWorkspaceImage } from '../src/components/session-timeline/chat-workspace-image'
+import { ChatMarkdown } from '../src/components/session-timeline/chat-markdown'
 import { RealWorkspaceFiles } from '../src/real-source/workspace-files-source'
 
-test('a mounted workspace image retries once per invalidation while its file is missing', async (t) => {
+function chatDom(t: TestContext) {
   const dom = new JSDOM('<!doctype html><div id="chat"></div>')
   const globals = { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true }
   for (const [key, value] of Object.entries(globals)) {
@@ -16,6 +17,11 @@ test('a mounted workspace image retries once per invalidation while its file is 
       else Reflect.deleteProperty(globalThis, key)
     })
   }
+  return dom
+}
+
+test('a mounted workspace image retries once per invalidation while its file is missing', async (t) => {
+  const dom = chatDom(t)
   const { createRoot } = await import('react-dom/client')
   let readable = false
   let reads = 0
@@ -91,4 +97,33 @@ test('a mounted workspace image retries once per invalidation while its file is 
     source.close()
     dom.window.close()
   }
+})
+
+test('a reply image can name its file by a Windows drive path', async (t) => {
+  const dom = chatDom(t)
+  const { createRoot } = await import('react-dom/client')
+  const paths: string[] = []
+  const images = {
+    subscribe: () => () => {},
+    read: () => undefined,
+    load: (path: string) => void paths.push(path)
+  }
+  const text = [
+    '![Slash](C:/work/a%20b.png)',
+    '![Backslash](C:\\work\\c.png)',
+    '![Drive relative](C:d.png)',
+    '![Remote](https://example.invalid/e.png)',
+    '![File](file:///C:/work/f.png)'
+  ].join('\n\n')
+  const root = createRoot(dom.window.document.getElementById('chat')!)
+  await act(async () =>
+    root.render(
+      <ChatImageContext.Provider value={images}>
+        <ChatMarkdown text={text} workspaceImages />
+      </ChatImageContext.Provider>
+    )
+  )
+  await act(async () => root.unmount())
+  dom.window.close()
+  assert.deepEqual(paths, ['C:/work/a b.png', 'C:\\work\\c.png'])
 })
