@@ -121,6 +121,7 @@ test('New session names its Project in the headline, keeps provider actions in t
   const root = createRoot(container)
   const flush = async () => {
     for (let round = 0; round < 20; round++) await React.act(() => setImmediate())
+    await React.act(() => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve())))
   }
   try {
     await React.act(async () =>
@@ -225,6 +226,7 @@ test('New session names its Project in the headline, keeps provider actions in t
     await press('Refresh history')
     assert.equal(dialog.querySelector('[role="checkbox"]')?.getAttribute('aria-checked'), 'false')
     await press('Cancel')
+    assert.equal(window.document.querySelector('[role="dialog"]'), null)
     engine.invoke = invoke
     await React.act(async () => modelPicker().click())
     await flush()
