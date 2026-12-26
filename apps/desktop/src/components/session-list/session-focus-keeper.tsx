@@ -47,10 +47,12 @@ export function SessionFocusKeeper({ children }: { children: ReactNode }) {
   )
 }
 
-const sessionButton = (id: string) =>
-  [...document.querySelectorAll<HTMLElement>(sessionSelector)]
-    .find((holder) => holder.dataset.sessionRowId === id)
-    ?.querySelector<HTMLElement>('[role="button"]')
+const sessionHolder = (id: string) =>
+  [...document.querySelectorAll<HTMLElement>(sessionSelector)].find((holder) => holder.dataset.sessionRowId === id)
+
+const sessionButton = (id: string) => sessionHolder(id)?.querySelector<HTMLElement>('[role="button"]')
+
+const sessionMenuButton = (id: string) => sessionHolder(id)?.querySelector<HTMLElement>('[aria-haspopup="menu"]')
 
 /**
  * Before a Session's row or card may leave the sidebar, such as on archive: the returned call, made
@@ -90,8 +92,14 @@ export function rememberSessionNeighbors(id: string) {
  */
 export function rememberMenuOpener(id: string) {
   const opener = document.querySelector<HTMLElement>('[aria-haspopup="menu"][aria-expanded="true"]')
+  // The row's on-demand menu swaps its trigger back to a plain button once it closes.
+  const fromRow = opener ? opener.closest<HTMLElement>(sessionSelector)?.dataset.sessionRowId === id : false
   return () => {
-    const target = opener?.isConnected ? opener : sessionButton(id)
+    const target = opener?.isConnected
+      ? opener
+      : fromRow
+        ? (sessionMenuButton(id) ?? sessionButton(id))
+        : sessionButton(id)
     target?.focus({ preventScroll: true })
   }
 }
