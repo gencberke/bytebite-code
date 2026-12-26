@@ -146,7 +146,19 @@ schema or discard a user's recent work.
 
 ## Verify the integrated application
 
-After building the web client, build the test directory and the desktop
+On macOS, use the pinned Rust toolchain, the browser build tools above and
+Chrome. The test opens two desktop windows, uses temporary accounts with
+macOS Keychain and signs them out before removing its private stage.
+Keep ports 4445 and 4446 free. The gateway binds only to loopback.
+
+~~~sh
+rustup component add llvm-tools
+pnpm remote:build
+pnpm native:build --release
+CHROME_BIN="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" pnpm test:connected:macos --release
+~~~
+
+On Linux, after building the web client, build the test directory and the desktop
 acceptance executable. Use a Linux desktop test environment with Xvfb,
 Xauth, Xfwm4, D-Bus, GNOME Keyring and Chromium. Reserve WebDriver ports
 4445 and 4446. No provider credentials or public gateway are used.

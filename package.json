@@ -8,6 +8,7 @@
     "test:app": "node --import ./tests/runaway-guard.mjs --test --test-concurrency=1 tests/app/*.test.mjs",
     "native:build": "node scripts/native-build.mjs",
     "test:connected": "node tests/remote/connected.mjs",
+    "test:connected:macos": "node tests/remote/acceptance.mjs",
     "test:connected:linux": "node tests/remote/acceptance.mjs",
     "test:connected:windows": "node tests/remote/acceptance.mjs",
     "remote:build": "node scripts/remote-build.mjs",

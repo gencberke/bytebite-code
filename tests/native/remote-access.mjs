@@ -2,6 +2,7 @@
 // request-1.json, response-1.json, … by atomic rename. Nothing here runs a provider
 // or an account against a user profile. Keep screenshots and driver logs private too.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { privateDirectory, privateFile } from '../remote/private-exchange.mjs'
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
@@ -460,6 +461,17 @@ export async function runRemoteAcceptance({ service, binary, run }) {
   await mkdir(app.workspace)
   const home = join(root, 'home')
   await mkdir(home)
+  if (process.platform === 'darwin') {
+    // A fresh HOME has no default user keychain. Keep synthetic credentials
+    // inside this driver's private directory, separate from the login keychain.
+    const folder = join(home, 'Library', 'Keychains')
+    await mkdir(folder, { recursive: true, mode: 0o700 })
+    const keychain = join(folder, 'login.keychain-db')
+    const options = { env: { HOME: home, TMPDIR: home }, encoding: 'utf8', timeout: 10000 }
+    execFileSync('/usr/bin/security', ['create-keychain', '-p', '', keychain], options)
+    const selected = execFileSync('/usr/bin/security', ['default-keychain', '-d', 'user'], options)
+    assert.equal(selected.trim(), JSON.stringify(keychain), 'Expected a disposable default keychain')
+  }
   app.environment = {
     HOME: home,
     XDG_CONFIG_HOME: join(home, '.config'),

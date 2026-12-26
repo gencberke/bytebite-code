@@ -1,5 +1,6 @@
 // After building the scripted acceptance desktop (--release selects its release
-// profile), debug bytebite-code-directory and apps/remote/dist, run with an
+// profile), bytebite-code-directory (matching profile on macOS, debug elsewhere)
+// and apps/remote/dist, run with an
 // absolute CHROME_BIN. Both desktops and the browser use disposable profiles.
 // Linux can also exercise WebKitGTK by setting WEBKIT_BIN and installing
 // WebKitWebDriver. No live provider. See docs/platforms.md.
@@ -21,17 +22,21 @@ import { createServer } from 'node:net'
 import { createPrivateRoot, privateDirectory } from './private-exchange.mjs'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
+import { cleanupStage, stageProcesses } from '../../scripts/process-staging.mjs'
 import { busyWebdriverPorts } from '../native/webdriver-ports.mjs'
 
 const repo = resolve(import.meta.dirname, '../..')
 const windows = process.platform === 'win32'
+const linux = process.platform === 'linux'
+const mac = process.platform === 'darwin'
+let macStage
 const profile = process.argv[2] === '--release' ? 'release' : 'debug'
 const executablePath = (name, build = profile) =>
   resolve(repo, 'target', build, 'bytebite-code-' + name + (windows ? '.exe' : ''))
 const binary = executablePath('desktop')
-const gateway = executablePath('directory', 'debug')
+const gateway = executablePath('directory', mac ? profile : 'debug')
 const chrome = process.env.CHROME_BIN
-const webkit = windows ? undefined : process.env.WEBKIT_BIN
+const webkit = linux ? process.env.WEBKIT_BIN : undefined
 const groups = []
 let root
 let stage = 'platform and profile'
@@ -48,32 +53,31 @@ function executable(path) {
 }
 
 async function preflight() {
-  if ((!windows && process.platform !== 'linux') || process.argv.length !== (profile === 'release' ? 3 : 2))
-    throw new Error()
+  if ((!windows && !linux && !mac) || process.argv.length !== (profile === 'release' ? 3 : 2)) throw new Error()
   stage = 'CHROME_BIN (set it to the absolute path of a Chromium executable)'
   if (!chrome || !isAbsolute(chrome) || !executable(chrome)) throw new Error()
   if (webkit !== undefined) {
     stage = 'WEBKIT_BIN (set it to the absolute path of an executable MiniBrowser)'
     if (!isAbsolute(webkit) || !executable(webkit)) throw new Error()
   }
-  for (const name of windows
-    ? ['git.exe', 'powershell.exe']
-    : [
-        ...(webkit ? ['WebKitWebDriver'] : []),
-        'bash',
-        'ps',
-        'git',
-        'head',
-        'base64',
-        'tr',
-        'xvfb-run',
-        'Xvfb',
-        'xauth',
-        'dbus-run-session',
-        'dbus-daemon',
-        'xfwm4',
-        'gnome-keyring-daemon'
-      ]) {
+  const tools = windows ? ['git.exe', 'powershell.exe'] : ['ps', 'git']
+  if (mac) tools.push('swift')
+  if (linux)
+    tools.push(
+      ...(webkit ? ['WebKitWebDriver'] : []),
+      'bash',
+      'head',
+      'base64',
+      'tr',
+      'xvfb-run',
+      'Xvfb',
+      'xauth',
+      'dbus-run-session',
+      'dbus-daemon',
+      'xfwm4',
+      'gnome-keyring-daemon'
+    )
+  for (const name of tools) {
     stage = 'required tool ' + name
     if (!process.env.PATH.split(delimiter).some((dir) => executable(join(dir, name)))) throw new Error()
   }
@@ -205,9 +209,9 @@ function native(name, origin) {
   // Both runners write privately. The normal outer runner copies logs to artifacts/native.
   return launch(
     name,
-    windows ? process.execPath : 'xvfb-run',
+    linux ? 'xvfb-run' : process.execPath,
     [
-      ...(windows
+      ...(!linux
         ? []
         : [
             '-a',
@@ -227,14 +231,14 @@ function native(name, origin) {
       '--runner',
       results,
       '--binary',
-      binary,
+      macStage ? join(macStage.bin, 'bytebite-code-desktop') : binary,
       '--codex',
       '--case',
       'remote-access'
     ],
     {
       ...env,
-      ...(windows ? {} : { GDK_BACKEND: 'x11', LIBGL_ALWAYS_SOFTWARE: '1' }),
+      ...(linux ? { GDK_BACKEND: 'x11', LIBGL_ALWAYS_SOFTWARE: '1' } : {}),
       BYTEBITE_REMOTE_TEST_ORIGIN: origin,
       BYTEBITE_REMOTE_TEST_DIR: dir,
       ...(name === 'client' ? { BYTEBITE_REMOTE_CLIENT_TEST: '1', BYTEBITE_REMOTE_TEST_SECONDARY: '1' } : {})
@@ -305,7 +309,10 @@ async function webkitSmoke(origin) {
 async function run() {
   await preflight()
   stage = 'private run directory'
-  root = createPrivateRoot()
+  // launchd cannot inherit Documents access. Keep executables and socket paths
+  // in the same short, private stage used by the other native macOS checks.
+  if (mac) macStage = await stageProcesses([binary, executablePath('scripted-codex'), executablePath('launcher')])
+  root = macStage?.temporary ?? createPrivateRoot()
   await privateDirectory(root)
   const address = '127.0.0.1:' + (await loopbackPort())
   const origin = 'http://' + address
@@ -437,8 +444,9 @@ async function cleanup() {
     for (const pid of ids) signalGroup(pid, signal)
     if (signal === 'SIGTERM' && ids.size) await wait(1500)
   }
-  if (root) {
-    if (realpathSync(root) !== root) throw new Error('private run directory changed')
+  if (root && realpathSync(root) !== root) throw new Error('private run directory changed')
+  if (macStage) await cleanupStage(macStage)
+  else if (root) {
     await rm(root, { force: true, recursive: true, maxRetries: 10 })
   }
 }
