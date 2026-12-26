@@ -120,6 +120,8 @@ test('a Project without a usable last model keeps the current provider and says 
       const row = engine.addSession(`${instance}-${id}`, used('billing', instance, id, engine.snapshot.sequence + 100))
       engine.emit({ kind: 'sessionChanged', session: row })
       await settle()
+      assert.equal(await configured(() => f.controller.openDraft(billing)), undefined, 'keep the ready draft')
+      await f.controller.openDraft(ledger)
       assert.deepEqual(await configured(() => f.controller.openDraft(billing)), ['default', null], id)
     }
     assert.equal(f.controller.actionError, undefined)
@@ -144,6 +146,30 @@ test("returning to an empty draft keeps the user's pick until the Project uses a
     engine.emit({ kind: 'sessionChanged', session: summary })
     await settle()
     assert.deepEqual(await configured(() => f.controller.openDraft()), ['claude', 'claude-a'])
+  } finally {
+    f.close()
+  }
+})
+
+test('returning to New session after a late provider check keeps the ready draft', async () => {
+  const { engine, f, configured } = await open((engine) => {
+    engine.snapshot.providerChecks[0].checking = true
+    engine.addSession('s1', used('ledger', 'default', 'codex-a', 10))
+  })
+  try {
+    assert.deepEqual(await configured(() => f.controller.openDraft(ledger)), ['default', null])
+    const check = { ...engine.snapshot.providerChecks[0], checking: false }
+    engine.emit({ kind: 'providerCheckChanged', check })
+    await settle()
+    await f.controller.configure('codex-b')
+    await f.controller.select('s1')
+    await settle()
+    assert.equal(await configured(() => f.controller.openDraft()), undefined, 'no implicit provider refresh')
+    assert.deepEqual(
+      await configured(() => f.controller.configure()),
+      ['default', null],
+      'explicit refresh still works'
+    )
   } finally {
     f.close()
   }

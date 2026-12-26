@@ -2061,13 +2061,12 @@ export class SessionController {
         if (draft?.providerInstance === pinned.instance && draft.selection?.model === pinned.model) return
       } else {
         const owner = this.owner ?? this
+        // A same-target configure without a model forces a provider refresh. Only
+        // revisit a suggestion we actually applied and can now replace.
+        const previous = owner.draftModel
+        if (!previous) return
         const last = owner.usableLastModel(project.id)
-        if (
-          (returning || owner.draftModel !== undefined) &&
-          last?.instance === owner.draftModel?.instance &&
-          last?.model === owner.draftModel?.model
-        )
-          return
+        if (!last || (last.instance === previous.instance && last.model === previous.model)) return
       }
     }
     if (project) await this.chooseTarget(project.root, project.id)
