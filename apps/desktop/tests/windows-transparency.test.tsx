@@ -13,7 +13,12 @@ registerHooks({
   }
 })
 
-test('on Windows a saved 10% or 30% shows as the level it looks like', async () => {
+test('on Windows a saved 10% or 30% shows as the level it looks like', async (t) => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'navigator', previous)
+    else Reflect.deleteProperty(globalThis, 'navigator')
+  })
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { platform: 'Win32' } })
   const { AppearanceSettings } = await import('../src/components/settings/settings-sections')
   const { defaultAppearance } = await import('../src/app-source/appearance-source')

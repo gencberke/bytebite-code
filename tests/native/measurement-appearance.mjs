@@ -62,6 +62,8 @@ const PAGE_PROBES = {
 
 function requested() {
   const translucency = process.env.BYTEBITE_CODE_MEASURE_TRANSLUCENCY
+  if (process.platform === 'win32' && (translucency === 'min' || translucency === 'mediumLow'))
+    throw new Error('Windows offers only off, low, medium, high or max for BYTEBITE_CODE_MEASURE_TRANSLUCENCY')
   if (translucency !== undefined && !Object.hasOwn(LABELS, translucency))
     throw new Error(
       `BYTEBITE_CODE_MEASURE_TRANSLUCENCY must be off, min, low, mediumLow, medium, high or max, not '${translucency}'`

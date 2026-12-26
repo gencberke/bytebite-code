@@ -7402,7 +7402,7 @@ fn saved_search_and_find_follow_rendered_markdown_and_skip_child_requests() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = HistoryStore::open(dir.path()).unwrap();
     let (session, mut reply, _) = populated(&mut store);
-    reply.text = "First\n**phrase** before![hiddenalt](./image.png)![hiddenalt](C:/work/a.png)![hiddenalt](C:\\work\\a.png)after\n\n![remotealt](https://example.invalid/a) [![linkedalt](./a.png)](https://example.invalid)\n\n- parent\n  - nested\n- [x] shipped\n\nlast\\\nline".into();
+    reply.text = "First\n**phrase** before![hiddenalt](./image.png)![hiddenalt](C:/work/a.png)![hiddenalt](C:\\work\\a.png)after\n\n![remotealt](https://example.invalid/a) ![remotealt](C://work/a.png) ![remotealt](C:%2F%2Fwork/a.png) ![remotealt](C:/%2fwork/a.png) ![remotealt](C:%2f/work/a.png) [![linkedalt](./a.png)](https://example.invalid)\n\n- parent\n  - nested\n- [x] shipped\n\nlast\\\nline".into();
     let mut request = item(
         &session,
         "turn-0",
@@ -7451,12 +7451,9 @@ fn saved_search_and_find_follow_rendered_markdown_and_skip_child_requests() {
         assert!(search(&engine, hidden).messages.is_empty());
         assert_eq!(count(hidden), 0);
     }
-    for visible in [
-        "remotealt",
-        "linkedalt",
-        "first  \tphrase",
-        "ordinarysender",
-    ] {
+    assert_eq!(search(&engine, "remotealt").messages.len(), 1);
+    assert_eq!(count("remotealt"), 5);
+    for visible in ["linkedalt", "first  \tphrase", "ordinarysender"] {
         assert_eq!(search(&engine, visible).messages.len(), 1);
         assert_eq!(count(visible), 1);
     }
