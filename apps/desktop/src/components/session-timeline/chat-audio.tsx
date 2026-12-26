@@ -89,12 +89,16 @@ function AudioPlayer({ src, path, children }: { src?: string; path: string; chil
   const [length, setLength] = useState<number>()
   /** Where the thumb is held. The recording moves there once it is released. */
   const [held, setHeld] = useState<number>()
+  const keyboard = useRef(false)
+  const seeking = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const position = held ?? time
   const level = useVolume()
 
   useEffect(() => {
     const element = audio.current
     return () => {
+      clearTimeout(seeking.current)
+      seeking.current = undefined
       if (element) releasePlayback(element)
     }
   }, [])
@@ -102,6 +106,27 @@ function AudioPlayer({ src, path, children }: { src?: string; path: string; chil
   useEffect(() => {
     audio.current!.volume = level
   }, [level])
+
+  function seek(next: number) {
+    setHeld(undefined)
+    setTime(next)
+    audio.current!.currentTime = next
+  }
+
+  // A keyboard step commits immediately in Radix. Keep the first step responsive,
+  // then move the thumb without reading an overlapping range for every repeat.
+  function changePosition([next]: number[]) {
+    if (next === undefined) return
+    if (!keyboard.current) return setHeld(next)
+    const repeat = seeking.current !== undefined
+    clearTimeout(seeking.current)
+    if (repeat) setHeld(next)
+    else seek(next)
+    seeking.current = setTimeout(() => {
+      seeking.current = undefined
+      if (repeat && audio.current) seek(next)
+    }, 150)
+  }
 
   function toggle() {
     const element = audio.current!
@@ -142,6 +167,8 @@ function AudioPlayer({ src, path, children }: { src?: string; path: string; chil
             setLength(Number.isFinite(duration) && duration > 0 ? duration : undefined)
           }
           onError={() => {
+            clearTimeout(seeking.current)
+            seeking.current = undefined
             setActive(false)
             setFailed(true)
             setLength(undefined)
@@ -182,12 +209,17 @@ function AudioPlayer({ src, path, children }: { src?: string; path: string; chil
               'aria-label': `Position in ${name}`,
               'aria-valuetext': clock(position)
             }}
-            onValueChange={([next]) => setHeld(next)}
+            onKeyDownCapture={() => {
+              keyboard.current = true
+            }}
+            onPointerDownCapture={() => {
+              keyboard.current = false
+              clearTimeout(seeking.current)
+              seeking.current = undefined
+            }}
+            onValueChange={changePosition}
             onValueCommit={([next]) => {
-              setHeld(undefined)
-              if (next === undefined) return
-              setTime(next)
-              audio.current!.currentTime = next
+              if (!keyboard.current && next !== undefined) seek(next)
             }}
           />
         )}

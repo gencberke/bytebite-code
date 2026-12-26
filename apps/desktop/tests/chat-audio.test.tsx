@@ -110,6 +110,7 @@ test('linked recordings play one at a time, seek on release and can be retried',
 
   Object.defineProperty(first!, 'duration', { configurable: true, value: 195 })
   await React.act(async () => first!.dispatchEvent(new window.Event('durationchange')))
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   first!.currentTime = 42
   await React.act(async () => first!.dispatchEvent(new window.Event('timeupdate')))
   assert.match(cards()[0]!.textContent!, /0:42 \/ 3:15/)
@@ -118,6 +119,19 @@ test('linked recordings play one at a time, seek on release and can be retried',
     thumb().dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
   })
   assert.equal(first!.currentTime, 43)
+  for (let i = 0; i < 4; i++) {
+    await React.act(async () => {
+      thumb().dispatchEvent(new window.KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
+    })
+  }
+  assert.equal(first!.currentTime, 43, 'intermediate keys do not start new range requests')
+  assert.equal(thumb().getAttribute('aria-valuenow'), '83')
+  await React.act(async () => t.mock.timers.tick(200))
+  assert.equal(first!.currentTime, 83)
+  first!.currentTime = 84
+  await React.act(async () => first!.dispatchEvent(new window.Event('timeupdate')))
+  assert.equal(thumb().getAttribute('aria-valuenow'), '84', 'playback moves the thumb again')
+  t.mock.timers.reset()
 
   // One volume for every player, kept for the next start; Unmute returns to it.
   const volumes = () => [
@@ -178,13 +192,22 @@ test('linked recordings play one at a time, seek on release and can be retried',
 
   // An emoji and the file's own path add nothing the player does not say. Words and other files do.
   const file = '[a.mp3](file:///C:/work/a.mp3)'
-  for (const text of [`🎧 ${file}`, `▶️ **${file}** →`, `🎧 ${file}\n\`C:\\work\\a.mp3\``]) {
+  for (const text of [
+    `🎧 ${file}`,
+    `▶️ **${file}** →`,
+    `🎧 ${file}\n\`C:\\work\\a.mp3\``,
+    `${file} \`a.mp3\``,
+    '[](file:///home/me/a.mp3) `/home/me/a.mp3`'
+  ]) {
     await render(text)
     assert.equal(cards().length, 1, text)
   }
   for (const text of [
     `🎧 Take 2 ${file}`,
     `${file} \`ffplay a.mp3 -loop\``,
+    `${file} \`ffplay out/a.mp3\``,
+    `${file} \`D:\\other\\a.mp3\``,
+    '[a](file:///home/me/a.mp3) `/home\\me/a.mp3`',
     `${file} ${file}`,
     `${file} [b](b.md)`,
     `- 🎧 ${file}`

@@ -107,25 +107,33 @@ export async function sideChat(app, shot) {
     })
   const size = await browser.getWindowSize()
   const row = () => browser.$('button[aria-label^="Open Side chat,"]')
-  const inspect = async (narrow) => {
+  const inspect = async (narrow, name) => {
     const before = await rects()
     await browser.$('button[aria-label^="Session details"]').click()
     await row().waitForDisplayed()
-    await shot(app, narrow ? 'side-details-narrow' : 'side-details', { keepFocus: true })
+    await shot(app, name, { keepFocus: true })
     const after = await rects()
-    app.result.assertions.push(JSON.stringify({ narrow, before, after }))
+    app.result.assertions.push(JSON.stringify({ name, narrow, before, after }))
     assert.ok(
-      narrow ? Math.abs(before.x - after.x) < 1 : after.x < before.x && after.right <= after.card,
+      narrow
+        ? Math.abs(before.x - after.x) < 1 && Math.abs(before.right - after.right) < 1
+        : after.x < before.x && after.right <= after.card,
       JSON.stringify({ before, after })
     )
   }
   await browser.$('button[aria-label="Hide sidebar"]').click()
   await browser.setWindowSize(1420, 850)
-  await inspect(false)
+  await inspect(false, 'side-details')
   await browser.keys('Escape')
   await row().waitForExist({ reverse: true })
+  if (process.platform === 'win32' || process.platform === 'linux') {
+    await browser.setWindowSize(960, 840)
+    await inspect(true, 'side-details-caption')
+    await browser.keys('Escape')
+    await row().waitForExist({ reverse: true })
+  }
   await browser.setWindowSize(820, 840)
-  await inspect(true)
+  await inspect(true, 'side-details-narrow')
   await row().click()
   await field().waitForDisplayed()
   await browser.setWindowSize(size.width, size.height)

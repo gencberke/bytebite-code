@@ -1574,21 +1574,35 @@ body:has([data-dragging-tab]) [data-slot='tooltip-content']:has([data-slot='sess
   inset-inline-end: -2px;
 }
 
-/* The 20.5rem details card and panel toggle need 24rem, plus the caption
-   buttons only when their spacer shares the trigger's row. Use the existing
-   margin first. Below 56rem the card floats over the conversation. */
+/* Leave 32rem for the conversation before moving it beside the 24rem
+   details area. Use the existing margin first. */
 @container panel (min-width: 56rem) {
-  [data-tauri-drag-region]:has(> [data-slot='window-controls-room']) + * [data-inspector-open] {
-    --inspector-controls: var(--spacing-window-controls);
-  }
-
   [data-inspector-open] {
-    --inspector-room: calc(24rem + var(--inspector-controls, 0rem));
+    --inspector-room: 24rem;
     margin-inline-end: clamp(
       0rem,
       2 * var(--inspector-room) + var(--chat-content-max-width) - 100%,
       var(--inspector-room)
     );
+  }
+}
+
+/* Caption buttons move the trigger inward another 8rem. A split uses its
+   own row, and an open side panel already provides the extra space. */
+[data-tauri-drag-region]:has(> [data-slot='window-controls-room'])
+  + :not(:has(> [data-slot='side-panel'], [data-slot='session-panes']))
+  [data-inspector-open] {
+  --inspector-room: 0rem;
+  @container panel (min-width: 64rem) {
+    --inspector-room: var(--inspector-rail-limit, calc(24rem + var(--spacing-window-controls)));
+  }
+}
+
+/* Until the status icons move below the conversation, their rail takes
+   2.5rem out of the panel's measured width. */
+@container panel (width < 65rem) {
+  [data-has-panel-status-bar] > main {
+    --inspector-rail-limit: 0rem;
   }
 }
 

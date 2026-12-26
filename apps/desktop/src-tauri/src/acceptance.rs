@@ -145,7 +145,9 @@ mod enabled {
             {
                 let range = range.unwrap_or("-");
                 let size = size.map(|s| s.to_string()).unwrap_or_else(|| "-".into());
-                let _ = writeln!(log, "{method} {range} {status} {bytes} {size}");
+                // Overlapping media requests must append one whole record.
+                let line = format!("{method} {range} {status} {bytes} {size}\n");
+                let _ = log.write_all(line.as_bytes());
             }
         }
     }

@@ -21,9 +21,9 @@ export const fileDestinations = {
 const urlScheme = /^[a-z][a-z0-9+.-]*:/i
 /** A drive (`C:/`, `C:\`, or its Markdown encoding `C:%5C`), which looks like a one-letter URL scheme. */
 export const windowsDriveHref = /^[a-z]:(?:[\\/]|%5c|%2f)/i
-const windowsDrivePath = /^[a-z]:[\\/]/i
+export const windowsDrivePath = /^[a-z]:[\\/]/i
 /** `file:///C:/a` and `file:///a` name `C:/a` and `/a`. A URL that names a host is left alone. */
-const fileUrlPrefix = /^file:\/\/(?:\/(?=[a-z](?::|%3a)[\\/])|(?=\/[^\\/]))/i
+const fileUrlPrefix = /^file:\/\/(?:\/(?=[a-z](?::|%3a)(?:[\\/]|%5c|%2f))|(?=\/[^\\/]))/i
 const nonLocal = (value: string) => /^\s*[/\\]{2}/.test(value) || value.includes('://')
 const position = (value: string) => {
   const number = Number(value)

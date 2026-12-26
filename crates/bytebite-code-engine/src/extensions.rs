@@ -253,11 +253,34 @@ impl Engine {
     }
 }
 
+// A case-only spelling change may name the same directory or a distinct
+// sibling, even on the same OS. Only probe plausible aliases on disk.
+fn same_directory(left: &Path, right: &Path) -> bool {
+    if left == right {
+        return true;
+    }
+    let similar = path_spelling::same_path(left, right)
+        || match (left.to_str(), right.to_str()) {
+            (Some(a), Some(b)) if !a.is_ascii() || !b.is_ascii() => {
+                use unicode_normalization::UnicodeNormalization;
+                a.nfd()
+                    .flat_map(char::to_lowercase)
+                    .eq(b.nfd().flat_map(char::to_lowercase))
+            }
+            _ => left.as_os_str().eq_ignore_ascii_case(right.as_os_str()),
+        };
+    if !similar {
+        return false;
+    }
+    let identity = |path: &Path| OpenWorkspace::open(path)?.identity();
+    matches!((identity(left), identity(right)), (Ok(a), Ok(b)) if a == b)
+}
+
 impl Inventory {
     fn is_project_root(&self, home: &Path) -> bool {
         self.projects
             .iter()
-            .any(|p| path_spelling::same_path(home, Path::new(&p.root)))
+            .any(|p| same_directory(home, Path::new(&p.root)))
     }
 
     fn collect(&self, list: &mut Sources, deadline: Instant, scope: Scope<'_>) -> bool {
@@ -346,7 +369,7 @@ impl Inventory {
                         && config
                         && let (Some(home), Some(parent), Some(name)) =
                             (profile_key.as_deref(), path.parent(), path.file_name())
-                        && path_spelling::same_path(home, parent)
+                        && same_directory(home, parent)
                     {
                         path = home.join(name);
                     }

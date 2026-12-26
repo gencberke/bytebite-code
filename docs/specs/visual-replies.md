@@ -71,7 +71,10 @@ and files outside the workspace, are unchanged or fail on the card.
 
 Nothing is read before the first Play, so the length appears then. The host
 sends at most 1 MiB per request through the confined workspace reader, and
-seeking asks only for the part it needs. Starting one recording pauses the
+seeking asks only for the part it needs. The first keyboard step seeks immediately.
+While more steps arrive, the thumb follows the keys and playback seeks once to the
+last position after a short pause. Pointer drags seek on release.
+Starting one recording pauses the
 other. Playback stops when its reply leaves the window's history or the reader
 opens another Session. A file that cannot be read or decoded is named on the
 card, and Play tries again. Replacing a recording in place takes effect on

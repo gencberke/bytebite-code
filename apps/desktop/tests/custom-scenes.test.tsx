@@ -84,29 +84,32 @@ test('a scene of the user’s own goes through Settings and back unchanged', () 
   assert.deepEqual(appearanceFromSettings(appearanceSettingsValue(saved)), saved)
 })
 
-test('startup reads only a saved custom scene and shares its first paint with Settings', async () => {
+test('a backdrop shares the startup read and the scene chooser picks up changes even when it stays mounted', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   const dom = new JSDOM('', { pretendToBeVisual: true })
   Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true })
   const root = createRoot(document.body.appendChild(document.createElement('div')))
   const choice = { custom: 'bay.json' }
+  const entries: CustomScenes['files'] = [{ file: choice.custom, text: example, error: null }]
   let reads = 0
   const files = () =>
     new RealCustomScenes(
       async () => {
         reads++
-        return { folder: '/data/scenes', files: [{ file: choice.custom, text: example, error: null }] }
+        return { folder: '/data/scenes', files: entries }
       },
       async () => {}
     )
-  function Settings({ source }: { source: RealCustomScenes }) {
-    const view = ownScenesView(source, useCustomScenes(source)!)
-    return <span>{view.scenes[0]?.name}</span>
+  function Viewer({ source, chooser = false }: { source: RealCustomScenes; chooser?: boolean }) {
+    const view = ownScenesView(source, useCustomScenes(source, chooser ? 'settings' : 'backdrop')!)
+    return <span>{view.scenes.map((scene) => scene.name).join(', ')}</span>
   }
-  const show = (source: RealCustomScenes) =>
+  const show = (source: RealCustomScenes, chooser = false) =>
     act(async () =>
       root.render(
         <React.StrictMode>
-          <Settings source={source} />
+          <Viewer source={source} />
+          {chooser && <Viewer source={source} chooser />}
         </React.StrictMode>
       )
     )
@@ -128,6 +131,20 @@ test('startup reads only a saved custom scene and shares its first paint with Se
       window.dispatchEvent(new window.Event('focus'))
     })
     assert.equal(reads, 3, 'focus still discovers changes')
+
+    await act(async () => root.render(null))
+    const delayed = files()
+    await prepareInitialScene(delayed, choice)
+    entries.push({ file: 'new.json', text: example.replace('Lighthouse Bay', 'New Cove'), error: null })
+    t.mock.timers.tick(120_000)
+    assert.equal(reads, 4, 'a chat without a background does not poll the folder')
+    await show(delayed)
+    assert.equal(document.body.textContent, 'Lighthouse Bay, New Cove')
+    assert.equal(reads, 5, 'the late first viewer refreshes the folder once')
+    entries.splice(0, 1)
+    await show(delayed, true)
+    assert.equal(document.body.textContent, 'New CoveNew Cove')
+    assert.equal(reads, 6, 'opening the chooser alongside a backdrop refreshes once, including in StrictMode')
   } finally {
     await act(async () => root.unmount())
     dom.window.close()

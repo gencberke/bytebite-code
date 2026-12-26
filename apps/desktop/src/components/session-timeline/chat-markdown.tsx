@@ -28,6 +28,7 @@ import {
   OpenFileContext,
   parseFileHref,
   parsePathWithLine,
+  windowsDrivePath,
   type FileReference
 } from './file-reference'
 import {
@@ -51,21 +52,20 @@ const heading = 'mt-4 mb-2 font-semibold text-chat-foreground-strong first:mt-0'
 
 type MarkdownElement = NonNullable<ExtraProps['node']>
 
-/** The workspace file a paragraph links and nothing else, with or without emphasis around the link. */
-function linkedFile(paragraph: MarkdownElement | undefined): string | undefined {
-  let element = paragraph
+/** A lone workspace file link, with or without emphasis around it. */
+function linkedFile(element: MarkdownElement | undefined): string | undefined {
   while (element) {
+    if (element.tagName === 'a') {
+      const { href } = element.properties
+      const reference = parseFileHref(typeof href === 'string' ? href : undefined)
+      return reference && reference.line === undefined ? reference.path : undefined
+    }
+    if (element.tagName !== 'p' && element.tagName !== 'strong' && element.tagName !== 'em') return undefined
     const children: MarkdownElement['children'] = element.children.filter(
       (child) => child.type !== 'text' || child.value.trim()
     )
     const child = children.length === 1 ? children[0] : undefined
     if (child?.type !== 'element') return undefined
-    if (child.tagName === 'a') {
-      const { href } = child.properties
-      const reference = parseFileHref(typeof href === 'string' ? href : undefined)
-      return reference && reference.line === undefined ? reference.path : undefined
-    }
-    if (child.tagName !== 'strong' && child.tagName !== 'em') return undefined
     element = child
   }
 }
@@ -73,21 +73,26 @@ function linkedFile(paragraph: MarkdownElement | undefined): string | undefined 
 /** The one recording a paragraph links, beside nothing but symbols such as an emoji and the file's own path in code. */
 function linkedRecording(paragraph: MarkdownElement | undefined): string | undefined {
   let recording: string | undefined
-  const beside: MarkdownElement['children'] = []
+  const paths: string[] = []
   for (const child of paragraph?.children ?? []) {
-    const file = linkedFile({ ...paragraph!, children: [child] })
-    if (!file) beside.push(child)
-    else if (recording || !/\.(mp3|wav|m4a)$/i.test(file)) return undefined
-    else recording = file
+    if (child.type === 'text' && /[\p{L}\p{N}]/u.test(child.value)) return undefined
+    if (child.type !== 'element' || child.tagName === 'br') continue
+    if (child.tagName === 'code' && child.children[0]?.type === 'text') {
+      paths.push(child.children[0].value)
+      continue
+    }
+    const file = linkedFile(child)
+    if (recording || !file || !/\.(mp3|wav|m4a)$/i.test(file)) return undefined
+    recording = file
   }
-  const name = recording && fileNameOf(recording)
-  const adds = (child: MarkdownElement['children'][number]) => {
-    if (child.type === 'text') return /[\p{L}\p{N}]/u.test(child.value)
-    if (child.type !== 'element' || child.tagName === 'br') return false
-    const [code] = child.children
-    return child.tagName !== 'code' || code?.type !== 'text' || fileNameOf(code.value) !== name
+  if (!recording || !paths.length) return recording
+  const name = fileNameOf(recording)
+  const drivePath = windowsDrivePath.test(recording) ? recording.replaceAll('\\', '/') : undefined
+  for (const path of paths) {
+    if (path === name || path === recording) continue
+    if (!drivePath || path.replaceAll('\\', '/') !== drivePath) return undefined
   }
-  return beside.some(adds) ? undefined : recording
+  return recording
 }
 
 function MarkdownParagraph({ node, ...props }: ComponentProps<'p'> & ExtraProps) {

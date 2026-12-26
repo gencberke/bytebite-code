@@ -549,10 +549,9 @@ async fn a_large_skill_inventory_does_not_disable_profile_plugins() {
 
 #[test]
 fn a_profile_inside_its_project_cannot_offer_two_writable_views_of_one_config() {
-    check_profile_overlap(".codex", true);
+    check_profile_overlap(".codex");
 }
 
-#[cfg(windows)]
 #[test]
 fn project_case_rename_cannot_expose_staged_profile_settings() {
     let _writes = EXTENSION_WRITES.lock().unwrap();
@@ -577,6 +576,11 @@ fn project_case_rename_cannot_expose_staged_profile_settings() {
     let renamed = root.join("LEDGER");
     fs::rename(&project, root.join("moving")).unwrap();
     fs::rename(root.join("moving"), &renamed).unwrap();
+    // On a case-sensitive volume both names can be distinct directories.
+    let overlap = project.try_exists().unwrap();
+    if !overlap {
+        fs::create_dir(&project).unwrap();
+    }
     let storage = renamed.join("store");
     let engine = Engine::open(root, provider, storage.clone());
     let view = engine.extension_inventory().unwrap();
@@ -585,34 +589,46 @@ fn project_case_rename_cannot_expose_staged_profile_settings() {
         .iter()
         .find(|f| f.source == "config.toml")
         .unwrap();
-    let error = engine
-        .change_extension(ExtensionChange {
-            id: file.id.clone(),
-            revision: file.revision.clone(),
-            edit: ExtensionEdit::SetEnabled {
-                extension: ExtensionKind::Plugin,
-                name: "shared@local".into(),
-                enabled: false,
-            },
-        })
-        .unwrap_err();
-    assert!(error.contains("outside your projects"), "{error}");
-    assert!(!storage.join("extension-changes").exists());
-    assert_eq!(fs::read_to_string(config).unwrap(), original);
+    let result = engine.change_extension(ExtensionChange {
+        id: file.id.clone(),
+        revision: file.revision.clone(),
+        edit: ExtensionEdit::SetEnabled {
+            extension: ExtensionKind::Plugin,
+            name: "shared@local".into(),
+            enabled: false,
+        },
+    });
+    if overlap {
+        let error = result.unwrap_err();
+        assert!(error.contains("outside your projects"), "{error}");
+        assert!(!storage.join("extension-changes").exists());
+        assert_eq!(fs::read_to_string(config).unwrap(), original);
+    } else {
+        result.unwrap();
+        assert!(
+            fs::read_to_string(config)
+                .unwrap()
+                .contains("enabled=false")
+        );
+    }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn profile_overlap_respects_platform_directory_case() {
-    check_profile_overlap(".CODEX", cfg!(windows));
+    check_profile_overlap(".CODEX");
 }
 
-fn check_profile_overlap(folder: &str, overlap: bool) {
+fn check_profile_overlap(folder: &str) {
     let temp = tempfile::tempdir().unwrap();
     let root = bytebite_code_contracts::path_spelling::canonical(temp.path()).unwrap();
     let project = root.join("code");
     let home = project.join(folder);
     fs::create_dir_all(&home).unwrap();
+    let project_config = project.join(".codex");
+    let overlap = project_config.try_exists().unwrap();
+    if !overlap {
+        fs::create_dir(&project_config).unwrap();
+    }
     fs::write(
         home.join("config.toml"),
         "[plugins.'shared@local']\nenabled=true\n",

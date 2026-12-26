@@ -299,7 +299,7 @@ export function SettingsScreen({
   const pages = settingsPages(controller)
   const shown = pages.includes(page) ? page : 'providers'
   const scenesSource = shown === 'scene' ? controller.source.customScenes : undefined
-  const scenes = useCustomScenes(scenesSource)
+  const scenes = useCustomScenes(scenesSource, 'settings')
   const general = shown === 'general'
   const sessions = shown === 'sessions'
   const archive = shown === 'archive'

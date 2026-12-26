@@ -58,6 +58,8 @@ test('Windows drive paths parse with raw or encoded separators, anchors and with
 test('file URLs name an absolute path unless they name a host', () => {
   assert.deepEqual(parseFileHref('file:///C:/work/my%20take.mp3'), { path: 'C:/work/my take.mp3' })
   assert.deepEqual(parseFileHref('file:///c%3A/work/a.md#L4'), { path: 'c:/work/a.md', line: 4 })
+  assert.deepEqual(parseFileHref('file:///C:%5Cwork%5Ca.mp3'), { path: 'C:\\work\\a.mp3' })
+  assert.deepEqual(parseFileHref('file:///C%3A%2Fwork%2Fa.md#L4'), { path: 'C:/work/a.md', line: 4 })
   assert.deepEqual(parseFileHref('file:///home/me/a.md:4:2'), { path: '/home/me/a.md', line: 4, column: 2 })
   for (const href of ['file://server/share/a.md', 'file:////server/a.md', 'file:///%5C%5Cserver/a.md', 'file:///']) {
     assert.equal(parseFileHref(href), undefined, href)
