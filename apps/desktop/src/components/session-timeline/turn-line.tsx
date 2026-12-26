@@ -29,7 +29,7 @@ type TurnLineProps = {
  * The line that heads a Turn under the user's message: "Worked for 22s · GPT-6.2 · 18k tokens"
  * at the reply's left edge, quiet and without rules, so the answer leads (D-62). A live line
  * keeps its time still and does not fold; a settled one is a disclosure whose text and chevron answer the
- * pointer. A failed Turn says so in the destructive step.
+ * pointer. Only a failed or limited Turn carries a mark: "Worked for" already says it finished.
  */
 export function TurnLine({ bar, expanded = false, onToggle }: TurnLineProps) {
   const live = bar.status === 'working' || bar.status === 'stopping'
@@ -45,16 +45,12 @@ export function TurnLine({ bar, expanded = false, onToggle }: TurnLineProps) {
   if (!live && bar.tokensLabel) parts.push(bar.tokensLabel)
   const text = parts.join(' · ')
   const className = cn(
-    'flex min-h-control-md min-w-0 items-center gap-1 px-1 text-sm tabular-nums',
+    // The padding is room for the focus ring; the margin keeps the text on the reply's edge.
+    '-mx-1 flex min-h-control-md min-w-0 items-center gap-1 px-1 text-sm tabular-nums',
     bar.status === 'failed' && !bar.limited ? 'text-destructive' : 'text-chat-foreground-faint'
   )
 
-  const mark =
-    bar.status === 'failed' ? (
-      <ActivityMark state={bar.limited ? 'limited' : 'failed'} />
-    ) : bar.status === 'completed' ? (
-      <ActivityMark state="done" />
-    ) : null
+  const mark = bar.status === 'failed' ? <ActivityMark state={bar.limited ? 'limited' : 'failed'} /> : null
 
   if (live || !onToggle) {
     return (
