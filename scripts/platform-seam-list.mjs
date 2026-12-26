@@ -21,6 +21,10 @@ export const SEAMS = [
     files: ['crates/bytebite-code-remote/src/local_relay.rs']
   },
   {
+    seam: 'Remote computer name and built-in battery detection',
+    files: ['crates/bytebite-code-remote/src/computer.rs']
+  },
+  {
     seam: 'Remote device profiles and credential persistence',
     files: ['crates/bytebite-code-remote/src/profile.rs']
   },
