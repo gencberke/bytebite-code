@@ -31,7 +31,11 @@ pub fn mcp_result(result: &Value) -> Option<String> {
         Some(text)
             if serde_json::from_str::<Value>(&text).is_ok_and(|same| same == *structured) =>
         {
-            text
+            if has_binary(structured) {
+                structured_text
+            } else {
+                text
+            }
         }
         Some(text) if text != structured_text => format!("{text}\n\n{structured_text}"),
         _ => structured_text,
@@ -169,6 +173,17 @@ mod tests {
         assert!(!is_mcp_result(
             &json!({"content":[{"type":"text","text":"a"}],"total":5})
         ));
+    }
+
+    #[test]
+    fn duplicate_mcp_text_does_not_restore_omitted_binary_data() {
+        let structured = json!({"page":{"type":"image","data":"aW1hZ2U="},"count":2});
+        let result = json!({"structuredContent":structured,"content":[{"type":"text","text":structured.to_string()}]});
+        let output = mcp_result(&result).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&output).unwrap(),
+            json!({"page":{"type":"image","data":"[Binary content omitted]"},"count":2})
+        );
     }
 
     #[test]

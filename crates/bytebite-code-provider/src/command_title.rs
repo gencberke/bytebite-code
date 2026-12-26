@@ -594,7 +594,8 @@ fn takes_subcommand(name: &str) -> bool {
 }
 
 fn subcommand_name(word: &str) -> bool {
-    word.starts_with(|ch: char| ch.is_ascii_alphabetic())
+    !may_be_secret(word)
+        && word.starts_with(|ch: char| ch.is_ascii_alphabetic())
         && word
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || "-_:".contains(ch))
@@ -739,6 +740,8 @@ mod tests {
             ("ls -I node_modules src", "ls"),
             ("grep password=hunter2 .env", "grep"),
             ("rg -e ghp_abcdef src", "rg"),
+            ("npm run ghp_abcdef", "npm run"),
+            ("git ghp_abcdef", "git"),
             ("rg 9f8e7d6c5b4a39281706abcd logs", "rg"),
             ("jq -n --arg token hunter2", "jq"),
         ] {
