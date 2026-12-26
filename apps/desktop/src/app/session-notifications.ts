@@ -35,6 +35,7 @@ type Observed = {
   title: string
   /** The Session that delegated this one, whose chat shows it (session delegation spec). */
   parentSessionId?: string
+  sideChatParentId?: string
   status: TurnStatus
   /** A completed Turn leaves the Session idle unless a queued message starts the next one. */
   idleAfterCompletion: boolean
@@ -57,6 +58,7 @@ function observed(summary: SessionSummary, prior: Observed | undefined, baseline
   const next: Observed = {
     title: summary.title,
     parentSessionId: summary.delegatedBy?.parentSessionId,
+    sideChatParentId: summary.sideChatParentId,
     status: summary.latestTurnStatus,
     idleAfterCompletion: summary.queue.entries.length === 0 || summary.queue.paused,
     turn: prior?.turn,
@@ -217,6 +219,10 @@ export class SessionNotifications {
   }
 
   private deliver(sessionId: string, session: Observed, kind: NotificationKind) {
+    if (session.sideChatParentId) {
+      if (!this.sessions.has(session.sideChatParentId)) return
+      sessionId = session.sideChatParentId
+    }
     const preferences = this.preferences()
     if (!preferences.enabled || !preferences[category(kind)]) return
     // A failed delivery changes nothing else; the Session keeps its state.

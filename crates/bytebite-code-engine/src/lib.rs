@@ -74,6 +74,7 @@ mod session_title;
 mod session_wake;
 mod session_worktrees;
 mod shared_runtime;
+mod side_chat;
 mod steering;
 mod subagents;
 mod turn_changes;
@@ -1098,7 +1099,11 @@ impl Engine {
             state.settings=settings;
             if let Some(draft) = state.draft.as_mut() { default_runtime_mode::start(draft, &state.providers, &state.settings); }
             state.sequence=background_task_store::recover(&store, sequence)?;
-            for (session_id, offer) in restart_offers { state.live_mut(&session_id).restart_offer = Some(offer); }
+            for (session_id, offer) in restart_offers {
+                if !summaries.iter().any(|s| s.id == session_id && s.side_chat_parent_id.is_some()) {
+                    state.live_mut(&session_id).restart_offer = Some(offer);
+                }
+            }
             owned=runtimes;
             for (mut summary,(next_turn,next_item)) in summaries.into_iter().zip(positions) {
                 default_runtime_mode::offered(&state.providers, &mut summary);
@@ -1692,7 +1697,7 @@ impl Engine {
                 .collect()
         });
         if !durable {
-            let committed = self.commit_transition(state, changes, receipt, durable, agent);
+            let committed = self.commit_transition(state, changes, receipt, durable, agent, None);
             if committed {
                 self.show_running_tasks(state, task_parents);
                 self.show_delegated_children(state, children);
@@ -1711,13 +1716,13 @@ impl Engine {
         let settling = delegated_tasks::settling_children(state, &changes);
         let archive_requests = session_archive::archive_requests_ended(state, &changes);
         let committed = if disposed.is_empty() {
-            self.commit_transition(state, changes, receipt, durable, agent)
+            self.commit_transition(state, changes, receipt, durable, agent, None)
         } else {
             let records = history_store::AgentRecords {
                 request: agent.and_then(|agent| agent.request),
                 tasks: explicit.iter().cloned().chain(disposed).collect(),
             };
-            self.commit_transition(state, changes, receipt, durable, Some(&records))
+            self.commit_transition(state, changes, receipt, durable, Some(&records), None)
         };
         if committed && !settling.is_empty() && !state.closing {
             self.settle_delegated_tasks(state, &settling);
@@ -1739,6 +1744,7 @@ impl Engine {
         receipt: Option<&CommandReceipt>,
         durable: bool,
         agent: Option<&history_store::AgentRecords<'_>>,
+        opening: Option<(&str, &str)>,
     ) -> bool {
         let queue_waiting_before: HashMap<_, _> = changes
             .iter()
@@ -1881,6 +1887,15 @@ impl Engine {
             let result = match state.store.as_ref() {
                 Some(store) => {
                     store.commit_with(sequence, changes, receipt, agent, |store, changes| {
+                        if let Some((id, prefix)) = opening {
+                            store
+                                .connection
+                                .execute(
+                                    "INSERT INTO side_chat_openings VALUES (?1,?2)",
+                                    params![id, prefix],
+                                )
+                                .map_err(|e| e.to_string())?;
+                        }
                         history_projection::prepare(state, store, changes, &overviews, continued)
                     })
                 }
@@ -2378,7 +2393,26 @@ impl Engine {
         };
         // Skills ride only with an attached message; a hidden command typed by
         // hand is refused here, with the draft kept (GEN-75).
-        let archived_refusal = state.archived_refusal(operation.as_ref());
+        let archived_refusal = state.archived_refusal(operation.as_ref()).or_else(|| {
+            if operation
+                .session_id()
+                .is_some_and(|id| state.is_side_chat(id))
+                && !matches!(
+                    operation.as_ref(),
+                    Command::SendMessage { .. }
+                        | Command::SetSideChatClosed { .. }
+                        | Command::Interrupt { .. }
+                        | Command::DeleteSession { .. }
+                        | Command::StopBackgroundTask { .. }
+                        | Command::StopAllBackgroundTasks { .. }
+                        | Command::AnswerRequest { .. }
+                        | Command::AnswerQuestion { .. }
+                )
+            {
+                return Some("This action is unavailable in Side chat.".into());
+            }
+            None
+        });
         // A message refused for another reason (shutdown, attachments, an
         // archived Session) starts no catalog read; that refusal is the answer.
         let may_read = prepared_attachments.is_ok() && archived_refusal.is_none();
@@ -3180,6 +3214,30 @@ impl Engine {
                         bytebite_code_queue::Command::Resume,
                     );
                 }
+                Command::StartSideChat {
+                    session_id, text, ..
+                } => {
+                    match self.start_side_chat(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        &session_id,
+                        text,
+                        prepared.is_some(),
+                    ) {
+                        Ok(start) => effect = Some(start),
+                        Err(error) => receipt.error = Some(error),
+                    }
+                }
+                Command::SetSideChatClosed {
+                    session_id, closed, ..
+                } => match state.set_side_chat_closed(&session_id, closed) {
+                    Ok(session) => {
+                        changes.push(EntityUpdate::SessionChanged { session });
+                        receipt.accepted = true;
+                    }
+                    Err(error) => receipt.error = Some(error),
+                },
                 Command::StartSession {
                     text,
                     expected_draft_revision,
@@ -3340,6 +3398,9 @@ impl Engine {
                                 },
                             );
                             let summary = SessionSummary {
+                                side_chat_parent_id: None,
+                                side_chat_expires_at_ms: None,
+
                                 fork: None,
                                 fork_markers: None,
                                 earlier_fork_point: None,
@@ -3585,6 +3646,10 @@ impl Engine {
                 );
                 // Revalidation rebuilds the effect. Release its registry before
                 // waiting so cleanup failure is published before admission ends.
+                let generate_title = !matches!(operation.as_ref(), Command::StartSideChat { .. })
+                    && !operation
+                        .session_id()
+                        .is_some_and(|id| state.is_side_chat(id));
                 drop(effect);
                 drop(state);
                 let (guard, result) = match admission {
@@ -3612,7 +3677,7 @@ impl Engine {
                         provider_instance,
                         fences,
                         result,
-                        generate_title: true,
+                        generate_title,
                     }),
                     managed_workspace.take(),
                     restart_ticket,
@@ -3622,6 +3687,7 @@ impl Engine {
                 return receipt;
             };
             let path = match operation.as_ref() {
+                Command::StartSideChat { .. } => AdmissionPath::AgentStart,
                 Command::SendMessage { .. } => AdmissionPath::FollowUp,
                 Command::ContinueInterruptedTurn { .. } => AdmissionPath::RestartContinuation,
                 Command::ResumeLimitedTurn { .. } => AdmissionPath::LimitContinuation,
@@ -3754,6 +3820,12 @@ impl Engine {
         ) = (prepared.as_ref(), effect.as_ref(), operation.as_ref())
             && self.must_wait_for_background(&state, session_id, launch, preflight)
         {
+            if state.is_side_chat(session_id) {
+                return Self::refused(
+                    command.id().into(),
+                    "Wait for background work or stop it before sending.",
+                );
+            }
             let session_id = session_id.clone();
             let selection = request.model_selection.clone();
             changes.clear();
@@ -3790,7 +3862,31 @@ impl Engine {
             request: None,
             tasks: std::mem::take(&mut archived_tasks.records),
         });
-        if !self.transition_recording(&mut state, changes, Some(&receipt), true, records.as_ref()) {
+        // The new chat has no delegated children. Save its original context
+        // atomically with the first Send until a provider thread takes over.
+        let committed = if let Command::StartSideChat { text, .. } = operation.as_ref()
+            && let Some(Effect::Start {
+                session_id,
+                request,
+                ..
+            }) = &effect
+        {
+            let prefix = request
+                .text
+                .strip_suffix(text)
+                .expect("side request keeps user text");
+            self.commit_transition(
+                &mut state,
+                changes,
+                Some(&receipt),
+                true,
+                records.as_ref(),
+                Some((session_id, prefix)),
+            )
+        } else {
+            self.transition_recording(&mut state, changes, Some(&receipt), true, records.as_ref())
+        };
+        if !committed {
             receipt.accepted = false;
             receipt.provider_profile_id = None;
             receipt.session_id = None;
@@ -3815,6 +3911,16 @@ impl Engine {
             && let Some(workspace) = managed_workspace.take()
         {
             workspace.keep();
+        }
+        if receipt.accepted
+            && let Command::SetSideChatClosed {
+                session_id,
+                closed: true,
+                ..
+            } = operation.as_ref()
+            && let Some(session) = state.sessions.get(session_id)
+        {
+            self.expire_side_chat(&session.summary);
         }
         if let Some(selected) = next_selection {
             if selected != state.selected_session

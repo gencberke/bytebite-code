@@ -498,6 +498,7 @@ struct MeasureStream {
     last: Option<std::time::Instant>,
     emitted: usize,
     approval: bool,
+    side_edit: bool,
 }
 
 impl MeasureStream {
@@ -537,6 +538,7 @@ impl MeasureStream {
             interval: Duration::from_millis(spec["intervalMs"].as_u64().unwrap_or(0)),
             last: None,
             approval: spec["approval"] == true,
+            side_edit: spec["sideEdit"] == true,
             emitted: 0,
             text,
         }
@@ -1892,12 +1894,17 @@ async fn serve() {
                         if stream.approval && !thread_state.approval_sent && dir.join("measure-approval").exists() {
                             requests.send(thread, thread_state.namespace_requests, json!({"id":approval_id,"method":"item/commandExecution/requestApproval","params":{
                                 "threadId":thread,"turnId":turn,"itemId":"work","startedAtMs":0,
-                                "reason":"Measured answer during a stream","command":"measure answer","cwd":thread_state.workspace,"kind":"command"
+                                "reason":"Measured answer during a stream","command":if stream.side_edit {"git --version > side-version.txt"} else {"measure answer"},"cwd":thread_state.workspace,"kind":"command"
                             }})).await;
                             thread_state.approval_sent=true;journal(&dir,"approval",json!({"id":approval_id,"kind":"commandExecution"}));
                         }
                         // The provider confirms an answer as soon as it arrives.
                         if thread_state.answered.is_some() && !thread_state.request_closed {
+                            if stream.side_edit && thread_state.answered.as_ref().is_some_and(|(_,r)|r["decision"]=="accept") {
+                                let output = std::process::Command::new("git").arg("--version").current_dir(&thread_state.workspace).output().unwrap();
+                                assert!(output.status.success());
+                                std::fs::write(thread_state.workspace.join("side-version.txt"),output.stdout).unwrap();
+                            }
                             FixtureRequests::resolve(thread, thread_state.namespace_requests,json!({"threadId":thread,"requestId":approval_id})).await;
                             thread_state.request_closed=true;
                         }

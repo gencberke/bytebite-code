@@ -3,6 +3,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { changedFilesSummary } from '@/components/side-panel/panel-tool-wording'
 import {
   ArrowRotateCwIcon,
+  ChatsIcon,
   FileDocumentIcon,
   CopyIcon,
   BranchIcon,
@@ -48,6 +49,7 @@ type SessionInspectorProps = {
   attachmentRevision?: string
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  sideChat?: { preview?: string; status: string; open: () => void }
   onOpenChanges?: () => void
   /** Opens the side panel's Subagents tab on its list (GEN-308). */
   onOpenSubagents?: () => void
@@ -82,6 +84,7 @@ export function SessionInspector({
   attachmentRevision,
   open,
   onOpenChange,
+  sideChat,
   onOpenChanges,
   onOpenSubagents,
   onShowTask,
@@ -128,7 +131,7 @@ export function SessionInspector({
       <PopoverContent
         align="end"
         aria-label="Session details"
-        className="flex max-h-(--radix-popover-content-available-height) w-88 max-w-(--radix-popover-content-available-width) flex-col gap-2 overflow-y-auto p-2"
+        className="flex max-h-(--radix-popover-content-available-height) w-82 max-w-(--radix-popover-content-available-width) flex-col gap-2 overflow-y-auto p-2"
         onFocusOutside={defaultOpen ? stayOpen : undefined}
         // A fixture shows the popover at rest; opened from the keyboard, focus moves into it.
         onCloseAutoFocus={(event) => {
@@ -164,6 +167,22 @@ export function SessionInspector({
           )}
         </section>
         {loadAttachments && <Attachments key={attachmentRevision} load={loadAttachments} />}
+        {sideChat && (
+          <Section label="Side chat">
+            <RowButton
+              className="min-h-control-lg h-auto px-2 py-1 text-row"
+              aria-label={`Open Side chat, ${sideChat.status}`}
+              onClick={sideChat.open}
+            >
+              <ChatsIcon className="size-4 shrink-0 text-muted-foreground" />
+              <span className="line-clamp-2 min-w-0 flex-1 wrap-anywhere whitespace-normal">
+                {sideChat.preview || sideChat.status}
+              </span>
+              {sideChat.preview && <span className="shrink-0 text-xs text-muted-foreground">{sideChat.status}</span>}
+              <ChevronRightMdIcon className="size-4 shrink-0 text-muted-foreground" />
+            </RowButton>
+          </Section>
+        )}
         {view.subagents && (
           <Section label="Subagents">
             <Subagents counts={view.subagents} onOpen={onOpenSubagents} />
@@ -207,7 +226,7 @@ export function SessionInspector({
         ) : null}
         <Section label="Model">
           <Row icon={<ProviderMark provider={view.provider} />}>
-            <span className="truncate">
+            <span className="wrap-anywhere whitespace-normal">
               {view.provider.name} · {view.model}
             </span>
           </Row>

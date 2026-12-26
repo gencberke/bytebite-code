@@ -620,12 +620,11 @@ impl Engine {
                         last
                     }
                 };
-                if last == 0 {
-                    break;
-                }
+                // Negative cursors put discarded usage before live rows at the same
+                // time. Expiry between pages cannot count a previously read Turn twice.
                 let mut query = db
                     .prepare_cached(
-                        "SELECT json_extract(header,'$.settledAtMs'), rowid, session_id, header
+                        "SELECT json_extract(header,'$.settledAtMs'), rowid, session_id, header, NULL
                          FROM paging_turns
                          WHERE json_valid(header)
                            AND json_extract(header,'$.modelProvider.preview') IN ('Antigravity','OpenCode')
@@ -633,7 +632,11 @@ impl Engine {
                            AND json_extract(header,'$.settledAtMs') < ?2
                            AND (json_extract(header,'$.settledAtMs'), rowid) > (?1, ?3)
                            AND rowid <= ?4
-                         ORDER BY json_extract(header,'$.settledAtMs'), rowid
+                         UNION ALL
+                         SELECT settled_at, -rowid, session_id, header, conversation
+                         FROM side_chat_usage
+                         WHERE settled_at >= ?1 AND settled_at < ?2 AND (settled_at, -rowid) > (?1, ?3)
+                         ORDER BY 1, 2
                          LIMIT 32",
                     )
                     .map_err(failure)?;
@@ -655,6 +658,7 @@ impl Engine {
                                     (session, native)
                                 },
                                 row.get::<_, String>(3)?,
+                                row.get::<_, Option<String>>(4)?,
                             ))
                         },
                     )
@@ -663,7 +667,7 @@ impl Engine {
                     .map_err(failure)?
             };
             let done = page.len() < 32;
-            for (settled_at, rowid, (session, native), header) in page {
+            for (settled_at, rowid, (session, native), header, discarded) in page {
                 cursor_at = settled_at;
                 cursor_rowid = rowid;
                 // A prompt total has no request ids. Never add it on top of
@@ -687,6 +691,9 @@ impl Engine {
                     Some("OpenCode") => ("OpenCode", TurnUsageSource::OpenCodePromptResult),
                     _ => continue,
                 };
+                if discarded.is_some_and(|id| covered.contains(&(provider.to_owned(), id))) {
+                    continue;
+                }
                 let prompts = reports.entry(provider.to_owned()).or_default();
                 match prompt_record(session, at, source, &mut header) {
                     Some(record) => prompts.records.push(record),

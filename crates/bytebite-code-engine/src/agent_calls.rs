@@ -312,6 +312,11 @@ impl Engine {
         scope: &CallerScope,
         read: ReadSessionCall,
     ) -> Result<AgentSessionRead, AgentCallFailure> {
+        if read.session_id != scope.session_id
+            && (state.is_side_chat(&scope.session_id) || state.is_side_chat(&read.session_id))
+        {
+            return Err(session_not_found(&read.session_id));
+        }
         let limit = read.limit.unwrap_or(AGENT_READ_LIMIT);
         if !(1..=AGENT_READ_MAX_LIMIT).contains(&limit) {
             return Err(invalid(format!("`limit` is 1 to {AGENT_READ_MAX_LIMIT}.")));
@@ -457,6 +462,9 @@ impl Engine {
         scope: &CallerScope,
         stop: StopSessionCall,
     ) -> Result<AgentStop, AgentCallFailure> {
+        if state.is_side_chat(&scope.session_id) || state.is_side_chat(&stop.session_id) {
+            return Err(invalid("Side chat work is stopped from its own panel."));
+        }
         if !state.sessions.contains_key(&stop.session_id) {
             return Err(session_not_found(&stop.session_id));
         }

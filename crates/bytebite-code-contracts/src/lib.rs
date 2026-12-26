@@ -577,6 +577,12 @@ pub struct SteerReceipt {
 pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub side_chat_parent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub side_chat_expires_at_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub fork: Option<Box<SessionFork>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -745,6 +751,8 @@ impl Session {
     pub fn summary(&self) -> SessionSummary {
         let turn = self.turns.last().expect("Session has a Turn");
         SessionSummary {
+            side_chat_parent_id: None,
+            side_chat_expires_at_ms: None,
             fork: None,
             fork_markers: None,
             earlier_fork_point: None,
@@ -1523,6 +1531,16 @@ pub enum Command {
         session_id: String,
         text: String,
     },
+    StartSideChat {
+        command_id: String,
+        session_id: String,
+        text: String,
+    },
+    SetSideChatClosed {
+        command_id: String,
+        session_id: String,
+        closed: bool,
+    },
     StartSession {
         command_id: String,
         text: String,
@@ -1603,6 +1621,8 @@ impl Command {
             | Self::SubmitAttachedMessage { command_id, .. }
             | Self::CreateFork { command_id, .. }
             | Self::SendMessage { command_id, .. }
+            | Self::StartSideChat { command_id, .. }
+            | Self::SetSideChatClosed { command_id, .. }
             | Self::StartSession { command_id, .. }
             | Self::StopBackgroundTask { command_id, .. }
             | Self::StopAllBackgroundTasks { command_id, .. }
@@ -1625,6 +1645,8 @@ impl Command {
             | Self::ResumeQueue { session_id, .. }
             | Self::CreateFork { session_id, .. }
             | Self::SendMessage { session_id, .. }
+            | Self::StartSideChat { session_id, .. }
+            | Self::SetSideChatClosed { session_id, .. }
             | Self::ContinueInterruptedTurn { session_id, .. }
             | Self::CancelRestartContinuation { session_id, .. }
             | Self::ResumeLimitedTurn { session_id, .. }

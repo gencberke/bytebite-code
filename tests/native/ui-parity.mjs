@@ -41,6 +41,7 @@ import { limitRecovery, prepareLimitRecovery } from './limit-recovery.mjs'
 import { largeFileDiff, unavailableFileDiff } from './file-diff.mjs'
 import { applyMeasuredAppearance } from './measurement-appearance.mjs'
 import { macCounters } from './measurement-macos.mjs'
+import { sideChat } from './side-chat.mjs'
 import { visualReplies } from './visual-replies.mjs'
 import { htmlPage } from './html-page.mjs'
 import { filePreviews } from './file-previews.mjs'
@@ -525,6 +526,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     })
   await scenario('diff-large', 'diff-large', largeFileDiff)
   await scenario('diff-unavailable', 'diff-unavailable', unavailableFileDiff)
+  if (only === 'side-chat') await scenario('side-chat', 'measure-reply', (app) => sideChat(app, shot))
   if (only === 'visual-replies')
     await scenario('visual-replies', 'measure-reply', (app) => visualReplies(app, shot, themes, settle))
   if (only === 'html-page') await scenario('html-page', 'measure-reply', (app) => htmlPage(app, shot))

@@ -565,7 +565,14 @@ impl HistoryStore {
         // fifth outside review). An index changes nothing an older reader relies on.
         connection
             .execute_batch(
-                "CREATE INDEX IF NOT EXISTS paging_turn_changes_pending ON paging_turns(id)
+                "CREATE TABLE IF NOT EXISTS side_chat_openings (
+                session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, prefix TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS side_chat_usage (
+                session_id TEXT NOT NULL, conversation TEXT, settled_at REAL NOT NULL, header TEXT NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS side_chat_usage_time ON side_chat_usage(settled_at);
+             CREATE INDEX IF NOT EXISTS paging_turn_changes_pending ON paging_turns(id)
              WHERE json_valid(header) AND json_extract(header,'$.changes.status')='pending';
              CREATE INDEX IF NOT EXISTS paging_turns_local_usage
                ON paging_turns(json_extract(header,'$.settledAtMs'))
@@ -852,6 +859,25 @@ impl HistoryStore {
         let mut removed_attachments = Vec::new();
         for update in &updates {
             if let EntityUpdate::SessionRemoved { session_id } = update {
+                // These providers may have no separate native usage log. Keep only
+                // metering fields, never messages, tool input, task lists or paths.
+                tx.execute(
+                    "INSERT INTO side_chat_usage(session_id,conversation,settled_at,header)
+                     SELECT s.id,json_extract(s.payload,'$.providerConversationReference'),
+                       json_extract(t.header,'$.settledAtMs'),
+                       json_object('settledAtMs',json_extract(t.header,'$.settledAtMs'),
+                         'modelProvider',json_extract(t.header,'$.modelProvider'),
+                         'modelId',json_extract(t.header,'$.modelId'),
+                         'resolvedModel',json_extract(t.header,'$.resolvedModel'),
+                         'progress',json_remove(json_extract(t.header,'$.progress'),'$.tasks','$.context'))
+                     FROM sessions s JOIN paging_turns t ON t.session_id=s.id
+                     WHERE s.id=?1 AND json_extract(s.payload,'$.sideChatParentId') IS NOT NULL
+                       AND json_valid(t.header)
+                       AND json_extract(t.header,'$.modelProvider.preview') IN ('Antigravity','OpenCode')
+                       AND json_extract(t.header,'$.settledAtMs') IS NOT NULL
+                       AND json_extract(t.header,'$.progress.usage') IS NOT NULL",
+                    [session_id],
+                ).map_err(|e| e.to_string())?;
                 removed_attachments.extend(super::attachments::collect_rows(
                     &tx,
                     "SELECT id, metadata FROM message_attachments WHERE session_id=?1",
@@ -872,6 +898,16 @@ impl HistoryStore {
             {
                 session.latest_turn_preview = super::session_preview::saved(&tx, &session.id)?;
             }
+            if let EntityUpdate::SessionChanged { session } = update
+                && session.side_chat_parent_id.is_some()
+                && session.provider_conversation_reference.is_some()
+            {
+                tx.execute(
+                    "DELETE FROM side_chat_openings WHERE session_id=?1",
+                    [&session.id],
+                )
+                .map_err(|e| e.to_string())?;
+            }
             write_current_update(&tx, update)?;
             if matches!(update, EntityUpdate::SessionRemoved { .. }) {
                 super::history_index::index_update(&tx, update)?;
@@ -887,6 +923,12 @@ impl HistoryStore {
                     let EntityUpdate::SessionChanged { session } = update else {
                         return None;
                     };
+                    // A late first Send must still resolve after its Side chat expires.
+                    if receipt.session_id.as_ref() == Some(&session.id)
+                        && session.side_chat_parent_id.is_some() && updates.iter().any(|change|
+                            matches!(change,EntityUpdate::TurnChanged{turn,..} if turn.position==0 && Some(&turn.id)==receipt.turn_id.as_ref())) {
+                        return session.side_chat_parent_id.as_ref();
+                    }
                     let marker = session.fork_markers.as_ref()?.last()?;
                     (receipt.session_id.as_ref() == Some(&marker.fork_id)).then_some(&session.id)
                 })

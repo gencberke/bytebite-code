@@ -42,6 +42,9 @@ pub(super) fn enqueue(
         return None;
     }
     let session = state.sessions.get(session_id)?;
+    if session.summary.side_chat_parent_id.is_some() {
+        return None;
+    }
     let latest = session.detail.turns.last()?;
     let mut summary = session.summary.clone();
     summary.queue = bytebite_code_queue::without_stale_pause(&summary.queue);

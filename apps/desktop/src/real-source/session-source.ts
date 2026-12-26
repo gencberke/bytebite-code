@@ -249,27 +249,31 @@ export function createRealSessionSource(): RealSessionSource {
   let connection: ReturnType<typeof connectEngine> | undefined
   let failure: string | undefined
 
-  function createView(root: boolean): RealSessionSource {
+  function createView(root: boolean, side = false): RealSessionSource {
     if (closed) throw new Error('Session source is closed.')
     const conversation = createRealConversationSource(submit, answers)
-    const workspaceChanges = new RealWorkspaceChanges(
-      (sessionId, countsOnly) => invoke('read_workspace_changes', { sessionId, countsOnly }),
-      {
-        reads: changeReads,
-        // The window's focus; a headless source has no window to watch.
-        onFocus: (listener) => {
-          globalThis.addEventListener?.('focus', listener)
-          return () => globalThis.removeEventListener?.('focus', listener)
-        }
-      }
-    )
-    const workspaceFiles = new RealWorkspaceFiles(
-      (request) => invoke('read_workspace_directory', { request }),
-      (request) => invoke('read_workspace_file', { request }),
-      settingsStore.sidePanels,
-      settingsStore.markdownMode,
-      previewBudget
-    )
+    const workspaceChanges = side
+      ? undefined
+      : new RealWorkspaceChanges(
+          (sessionId, countsOnly) => invoke('read_workspace_changes', { sessionId, countsOnly }),
+          {
+            reads: changeReads,
+            // The window's focus; a headless source has no window to watch.
+            onFocus: (listener) => {
+              globalThis.addEventListener?.('focus', listener)
+              return () => globalThis.removeEventListener?.('focus', listener)
+            }
+          }
+        )
+    const workspaceFiles = side
+      ? undefined
+      : new RealWorkspaceFiles(
+          (request) => invoke('read_workspace_directory', { request }),
+          (request) => invoke('read_workspace_file', { request }),
+          settingsStore.sidePanels,
+          settingsStore.markdownMode,
+          previewBudget
+        )
     let connected = false
     return {
       ...shared,
@@ -283,18 +287,18 @@ export function createRealSessionSource(): RealSessionSource {
       conversation,
       workspaceChanges,
       workspaceFiles,
-      createPane: () => createView(false),
+      createPane: (purpose) => createView(false, purpose === 'side-chat'),
       connect(observer): SessionConnection {
         if (closed) throw new Error('Session source is closed.')
         if (connected) throw new Error('Session view is already connected.')
         connected = true
-        const unsubscribeFiles = workspaceFiles.start()
+        const unsubscribeFiles = workspaceFiles?.start()
         const pane: Pane = {
           snapshot(snapshot, workspacesChanged) {
             conversation.snapshot(snapshot)
             if (workspacesChanged) {
-              workspaceChanges.snapshot(snapshot)
-              workspaceFiles.snapshot(snapshot, root)
+              workspaceChanges?.snapshot(snapshot)
+              workspaceFiles?.snapshot(snapshot, root)
               if (root) settingsStore.sidePanels.sessions(snapshot)
             }
             observer.snapshot(snapshot)
@@ -302,22 +306,22 @@ export function createRealSessionSource(): RealSessionSource {
           event(event) {
             conversation.event(event)
             observer.event(event)
-            workspaceChanges.event(event)
-            workspaceFiles.event(event)
+            workspaceChanges?.event(event)
+            workspaceFiles?.event(event)
           },
           resync() {
             conversation.resync()
-            workspaceChanges.resync()
-            workspaceFiles.resync()
+            workspaceChanges?.resync()
+            workspaceFiles?.resync()
             observer.resync()
           },
           error: observer.error,
           close() {
             if (!panes.delete(pane)) return
             conversation.close()
-            workspaceChanges.close()
-            unsubscribeFiles()
-            workspaceFiles.close()
+            workspaceChanges?.close()
+            unsubscribeFiles?.()
+            workspaceFiles?.close()
           }
         }
         panes.add(pane)

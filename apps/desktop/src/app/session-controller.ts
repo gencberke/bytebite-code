@@ -1,3 +1,4 @@
+import { SideChats } from './side-chats.ts'
 import type { ReadingPosition } from '../lib/reading-position'
 import { attachmentTargetKey } from '../app-source/attachment-source.ts'
 import { ComposerFlow, type ComposerSendMode } from './composer-flow.ts'
@@ -181,6 +182,8 @@ function missingEntity(error: unknown, sessionId: string, entityId: string) {
  * each part of the screen subscribes only to what it reads.
  */
 export class SessionController {
+  readonly sideChats: SideChats
+  private readonly side: boolean
   readonly composer: ComposerFlow
   /** The composer's branch picker and New session's pending branch. */
   private readonly sessionBranches: BranchFlow
@@ -300,7 +303,9 @@ export class SessionController {
   readonly source: SessionSource
   readonly platform: PlatformSource
 
-  constructor(source: SessionSource, platform: PlatformSource, owner?: SessionController) {
+  constructor(source: SessionSource, platform: PlatformSource, owner?: SessionController, side = false) {
+    this.side = side
+    this.sideChats = owner?.sideChats ?? new SideChats(source)
     this.owner = owner
     this.archiveUndo = owner?.archiveUndo ?? new ArchiveUndo()
     this.historyReads = owner?.historyReads ?? new HistoryReadPool()
@@ -327,6 +332,7 @@ export class SessionController {
     })
     this.connection = source.connect({
       snapshot: (snapshot) => {
+        if (!side) snapshot = this.sideChats.project(snapshot)
         const { sessions } = snapshot
         // Only a new list can change the identities that the frame tracks.
         if (this.archivedSelection && sessions.some((row) => row.id === this.archivedSelection))
@@ -1014,7 +1020,9 @@ export class SessionController {
     }
   }
   questionDraft = (request: QuestionRequest): QuestionDraft => {
-    const draft = this.state.questionDrafts[request.id]
+    const draft = this.side
+      ? this.sideChats.questions.get(request.sessionId)?.get(request.id)
+      : this.state.questionDrafts[request.id]
     if (draft && !request.submitting && !request.answerReceiptLost) return draft
     return {
       step: draft?.step ?? 0,
@@ -1033,6 +1041,11 @@ export class SessionController {
     // Review can move between questions while the submitted answers stay locked.
     const next =
       request.submitting || request.answerReceiptLost ? { ...this.questionDraft(request), step: draft.step } : draft
+    if (this.side) {
+      const drafts = this.sideChats.questions.get(request.sessionId) ?? new Map<string, QuestionDraft>()
+      drafts.set(id, next)
+      this.sideChats.questions.set(request.sessionId, drafts)
+    }
     this.update({
       questionDrafts: { ...this.state.questionDrafts, [id]: next }
     })
@@ -1320,6 +1333,28 @@ export class SessionController {
     } catch (error) {
       if (!this.closed) this.setError(String(error))
       return false
+    }
+  }
+
+  /** The visible tab owns the history subscription. An empty or hidden tab costs no pane. */
+  sideChatHistory(id?: string) {
+    let pane: SessionController | undefined
+    return {
+      read: () => pane,
+      subscribe: (notify: () => void) => {
+        const source = id && this.source.createPane?.('side-chat')
+        if (!source || !id) return () => {}
+        const active = new SessionController(source, this.platform, this, true)
+        active.showPane(id)
+        const release = source.backgroundTasks?.watchSession(id)
+        pane = active
+        notify()
+        return () => {
+          pane = undefined
+          release?.()
+          active.close()
+        }
+      }
     }
   }
 
@@ -2162,6 +2197,7 @@ export class SessionController {
     this.stopDraft?.()
     this.sessionBranches.close()
     this.worktrees.close()
+    if (!this.owner) this.sideChats.close()
     if (!this.owner) this.archiveUndo.close()
     if (!this.owner) this.timelineFolds.clear()
     this.cancelForkWaits()

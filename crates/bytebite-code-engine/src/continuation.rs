@@ -117,6 +117,20 @@ impl Engine {
             receipt.error = Some("Session not found".into());
             return None;
         };
+        if let Some(parent) = &session.summary.side_chat_parent_id
+            && (session.summary.side_chat_expires_at_ms.is_some()
+                || state.sessions.get(parent).is_none_or(|p| {
+                    p.summary.archive.is_some()
+                        || state
+                            .side_settings(parent)
+                            .ok()
+                            .is_none_or(|(_, modes)| modes != session.summary.next_work_modes)
+                }))
+        {
+            receipt.error =
+                Some("Side chat closed or permissions changed. Open a new Side chat.".into());
+            return None;
+        }
         if let Err(message) = state.admit_while_updating(&session.summary.provider_instance) {
             receipt.error = Some(Obstacle::ProviderUpdating(message).refusal());
             return None;
@@ -141,6 +155,7 @@ impl Engine {
         }
         // A new worktree that was not created never reached the provider: its
         // retry opens the provider conversation afresh (GEN-74).
+        let mut side_opening = None;
         let reference = match &session.detail.provider_conversation_reference {
             Some(reference) => Some(reference.clone()),
             None if matches!(kind, FollowUp::UserMessage)
@@ -162,6 +177,26 @@ impl Engine {
                     receipt.error = Some(reason);
                     return None;
                 }
+                None
+            }
+            None if session.summary.side_chat_parent_id.is_some() => {
+                // Stop may have preceded provider thread creation, even before restart.
+                let prefix = state.store.as_ref().and_then(|store| {
+                    store
+                        .connection
+                        .query_row(
+                            "SELECT prefix FROM side_chat_openings WHERE session_id=?1",
+                            [&session_id],
+                            |row| row.get::<_, String>(0),
+                        )
+                        .ok()
+                });
+                if prefix.is_none() {
+                    receipt.error =
+                        Some("Could not restore Side chat context. Start a new Side chat.".into());
+                    return None;
+                }
+                side_opening = prefix;
                 None
             }
             None if Self::not_created(&session.summary).is_some() => None,
@@ -278,7 +313,7 @@ impl Engine {
             FollowUp::IdleCompaction => Some(CompactionTrigger::BeforeCacheExpires),
             _ => compact_first.then_some(CompactionTrigger::OnReturn),
         };
-        let started = self.start_turn(
+        let mut started = self.start_turn(
             state,
             NewTurn {
                 child_request: retry.and_then(|entry| entry.child_request.clone()),
@@ -310,6 +345,11 @@ impl Engine {
                 sender_session_id: retry.and_then(|entry| entry.sender_session_id.clone()),
             },
         );
+        if let Some(opening) = &side_opening
+            && let Effect::Start { request, .. } = &mut started.effect
+        {
+            request.text.insert_str(0, opening);
+        }
         if compaction.is_some() {
             let (turn_id, effect) =
                 self.start_automatic_compaction(changes, session, started, waiting);

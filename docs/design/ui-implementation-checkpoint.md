@@ -38,8 +38,10 @@ On 2026-12-26 the owner approved the side-by-side layout shown in
 dark, neutral, reduced motion). The main Turn is running with an unfinished
 draft while the side answer offers Add to main draft. Use this revision
 for the visual comparison. The other examples illustrate transitions and
-edge cases. The [context boundary](../specs/side-chat.md#open-questions)
-and connected app verification remain on [GEN-374](https://linear.app/gencberke/issue/GEN-374).
+edge cases. The connected WebKit run on 2026-12-26 shows the same two
+composers, snapshot notice and return action with scripted messages and
+the actual Turn controls. See [GEN-374](https://linear.app/gencberke/issue/GEN-374)
+for light and dark captures and review of the connected Session details card.
 
 **Claude child usage.** `usage/usage-page:subagentTokens` is provisional for
 the cache-write breakdown under Totals in Settings → Usage → Tokens

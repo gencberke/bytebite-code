@@ -1,3 +1,4 @@
+import { sideChatLabel } from './side-chat-pane'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { AttachmentDetailView } from '@/components/attachments/attachment-view'
 import { durableAttachmentDetail } from './attachment-mapping'
@@ -68,6 +69,7 @@ export function SessionInspectorPane({
   onOpenChange,
   onInspect,
   onShowTask,
+  sideChatOpen,
   onOpenChanges,
   onOpenSubagents
 }: {
@@ -78,10 +80,14 @@ export function SessionInspectorPane({
   onOpenChange: (open: boolean) => void
   onInspect: (target: AttachmentPreviewTarget & { detail: AttachmentDetailView }) => void
   onShowTask: (request: TaskNavigation) => void
+  sideChatOpen?: boolean
   onOpenChanges?: () => void
   /** Opens the side panel's Subagents tab on its list (GEN-308). */
   onOpenSubagents?: () => void
 }) {
+  const side = useSyncExternalStore(controller.sideChats.subscribe, () =>
+    open ? controller.sideChats.read(selected) : undefined
+  )
   const store = controller.selectedSession
   const control = useSyncExternalStore(store.subscribe, () => store.read().control)
   const history = useSyncExternalStore(store.subscribe, () => {
@@ -138,6 +144,21 @@ export function SessionInspectorPane({
     <WithSubagentSummary history={history} latest={control.latestTurn}>
       {(subagents) => (
         <SessionInspector
+          sideChat={
+            side && (sideChatOpen || side.summary)
+              ? {
+                  preview: (side.draft.text.trim() || side.sent?.text.trim() || side.summary?.latestTurnPreview)?.split(
+                    '\n',
+                    1
+                  )[0],
+                  status: sideChatLabel(side, false),
+                  open: () => {
+                    onOpenChange(false)
+                    controller.sideChats.open(selected)
+                  }
+                }
+              : undefined
+          }
           view={sessionInspectorView(control, context, changes, tasks ?? [], now, modelLabelFor, subagents)}
           localHistory={
             external &&

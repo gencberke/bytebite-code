@@ -22,6 +22,7 @@ export const OpenSession = memo(function OpenSession({
   providers,
   setup,
   storageError,
+  inspectorOpen,
   taskRequest,
   find,
   managed,
@@ -40,6 +41,7 @@ export const OpenSession = memo(function OpenSession({
   providers: ProviderState | undefined
   setup: DraftState | null | undefined
   storageError: string | null | undefined
+  inspectorOpen?: boolean
   taskRequest?: TaskNavigation
   find?: FindOpening
   managed: boolean
@@ -77,6 +79,7 @@ export const OpenSession = memo(function OpenSession({
   return (
     <SenderSessions.Provider value={controller}>
       <SessionScene
+        inspectorOpen={inspectorOpen}
         view={inSessions && scene !== 'none' ? { scene, movement, strength } : undefined}
         moving={sceneMoving}
       >

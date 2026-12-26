@@ -32,7 +32,16 @@ pub(super) fn introduction(state: &State, session_id: &str) -> String {
         .sessions
         .get(session_id)
         .is_some_and(|session| session.summary.delegated_by.is_some());
-    let (role, context) = if delegated {
+    let side = state
+        .sessions
+        .get(session_id)
+        .is_some_and(|s| s.summary.side_chat_parent_id.is_some());
+    let (role, context) = if side {
+        (
+            "Temporary side chat in ByteBite Code.",
+            super::side_chat::ROLE,
+        )
+    } else if delegated {
         (
             CHILD,
             "You are working in a delegated Session in ByteBite Code.",

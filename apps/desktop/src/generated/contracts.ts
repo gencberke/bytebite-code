@@ -655,7 +655,7 @@ skills?: Array<SkillSelection>, } | { "kind": "pauseQueue", commandId: string, s
 /**
  * Omitted for the latest available point in a Session menu.
  */
-turnId: string | null, } | { "kind": "sendMessage", commandId: string, sessionId: string, text: string, } | { "kind": "startSession", commandId: string, text: string, expectedDraftRevision: string | null, } | { "kind": "stopBackgroundTask", commandId: string, sessionId: string, taskId: string, } | { "kind": "stopAllBackgroundTasks", commandId: string, sessionId: string, } | { "kind": "interrupt", commandId: string, sessionId: string, turnId: string, };
+turnId: string | null, } | { "kind": "sendMessage", commandId: string, sessionId: string, text: string, } | { "kind": "startSideChat", commandId: string, sessionId: string, text: string, } | { "kind": "setSideChatClosed", commandId: string, sessionId: string, closed: boolean, } | { "kind": "startSession", commandId: string, text: string, expectedDraftRevision: string | null, } | { "kind": "stopBackgroundTask", commandId: string, sessionId: string, taskId: string, } | { "kind": "stopAllBackgroundTasks", commandId: string, sessionId: string, } | { "kind": "interrupt", commandId: string, sessionId: string, turnId: string, };
 
 export type CommandReceipt = { providerProfileId?: string, projectId: string | null, commandId: string, accepted: boolean, sessionId: string | null, turnId: string | null, error: string | null,
 /**
@@ -801,7 +801,7 @@ itemId: string, requests: number,
  */
 questions: number, };
 
-export type SessionSummary = { fork?: SessionFork, forkMarkers?: Array<ForkMarker>, earlierForkPoint?: string, externalOrigin?: ExternalOrigin, providerConfigHome?: string, nextModelSelection?: ModelSelection, steerableTurnId?: string,
+export type SessionSummary = { sideChatParentId?: string, sideChatExpiresAtMs?: number, fork?: SessionFork, forkMarkers?: Array<ForkMarker>, earlierForkPoint?: string, externalOrigin?: ExternalOrigin, providerConfigHome?: string, nextModelSelection?: ModelSelection, steerableTurnId?: string,
 /**
  * The active runtime lacks steering even though the adapter supports it.
  */

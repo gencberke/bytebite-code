@@ -38,11 +38,23 @@ impl State {
             )
             .map_err(|error| error.to_string())?;
         let mut ids = Vec::new();
-        for row in statement
+        let mut tree = statement
             .query_map([root], |row| row.get::<_, String>(0))
-            .map_err(|error| error.to_string())?
-        {
-            let id = row.map_err(|error| error.to_string())?;
+            .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
+            .map_err(|e| e.to_string())?;
+        // Side chats are leaves. Expiring one must not decode every Session on disk.
+        if !self.is_side_chat(root) {
+            let sides: Vec<_> = self
+                .sessions
+                .values()
+                .filter_map(|row| {
+                    let parent = row.summary.side_chat_parent_id.as_ref()?;
+                    tree.contains(parent).then(|| row.summary.id.clone())
+                })
+                .collect();
+            tree.extend(sides);
+        }
+        for id in tree {
             let Some(session) = self.sessions.get(&id) else {
                 continue;
             };

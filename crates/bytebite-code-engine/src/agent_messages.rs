@@ -484,6 +484,11 @@ impl Engine {
         if !state.sessions.contains_key(target) || state.deleting_sessions.contains(target) {
             return Err(session_not_found(target));
         }
+        if state.is_side_chat(target) || state.is_side_chat(&scope.session_id) {
+            return Err(invalid(
+                "Side chat does not exchange messages with other Sessions.",
+            ));
+        }
         if state.archived(target) {
             return Err(AgentCallError::new(
                 AgentErrorCode::SessionArchived,

@@ -26,14 +26,13 @@ Session commands and their receipts.
 
 ## Side chat
 
-The [Side chat proposal](../specs/side-chat.md) needs availability for the
-parent Session, the effective model and permissions, the snapshot boundary
-and any omissions. Keep the side draft, quoted passage, ordered messages,
-active Turn, tool receipts, Requests and outcome separate from the parent.
-Stop targets side work alone. Distinguish hiding the panel from discarding
-a chat. Undo needs the closed chat's identity and deadline. Restoring it
-does not restart a command.
-Returning a quote needs the result of saving it to the original draft.
+[Side chat](../specs/side-chat.md) uses an independent Session with
+`sideChatParentId`. The first Send starts it with the parent's effective
+access and bounded context. Its own history, Requests and Stop flow through
+the existing Session controls. Session details links to the open chat.
+Hiding its panel releases the history view and keeps the draft in memory.
+Closing the tab sets `sideChatExpiresAtMs`. Undo clears this deadline without
+launching work. A returned quote uses the main composer's saved comments.
 
 ## Sessions and the sidebar
 

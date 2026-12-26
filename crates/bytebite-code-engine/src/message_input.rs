@@ -177,7 +177,10 @@ fn check(state: &State, command: &Command, operation: &Command) -> Result<Checke
         _ => Vec::new(),
     };
     let (instance, workspace, text, dispatch_now) = match operation {
-        Command::SendMessage {
+        Command::StartSideChat {
+            session_id, text, ..
+        }
+        | Command::SendMessage {
             session_id, text, ..
         } => {
             let Some(session) = state.sessions.get(session_id) else {

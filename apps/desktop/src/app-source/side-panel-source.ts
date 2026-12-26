@@ -1,5 +1,7 @@
 import {
   canOpenFileTab,
+  showPanelTool,
+  closePanelTab,
   fileTabId,
   newPanelTab,
   type SidePanels,
@@ -19,6 +21,10 @@ export interface SidePanelSource {
   save(panels: StoredSidePanels): void
 }
 
+export function setSideChatTab(panels: SidePanelSource, parent: string, open: boolean) {
+  panels.save((open ? showPanelTool : closePanelTab)(panels.read(), parent, 'side-chat'))
+}
+
 function record(value: unknown): Record<string, unknown> | undefined {
   if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>
 }
@@ -34,6 +40,7 @@ function tabFromSetting(value: unknown): SidePanelTab | undefined {
   if (kind === 'new') return newPanelTab
   if (kind === 'changes' || kind === 'files') return { id: kind, kind }
   // The Subagents tab reopens on its list; the child it showed is this run's.
+  if (kind === 'side-chat') return { id: kind, kind }
   if (kind === 'subagents') return { id: kind, kind }
   if (
     kind !== 'file' ||

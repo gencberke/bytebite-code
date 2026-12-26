@@ -1,4 +1,4 @@
-export type PanelTool = 'changes' | 'files' | 'subagents'
+export type PanelTool = 'side-chat' | 'changes' | 'files' | 'subagents'
 export type FileTabTarget = {
   path: string
   line?: number
@@ -9,6 +9,7 @@ export type FileTabTarget = {
   transient?: boolean
 }
 export type SidePanelTab =
+  | { id: 'side-chat'; kind: 'side-chat' }
   | { id: 'changes' | 'files'; kind: 'changes' | 'files' }
   /** The Session's subagents (GEN-308): the list, or one child's detail when `childId` is set. */
   | { id: 'subagents'; kind: 'subagents'; childId?: string }
@@ -82,7 +83,11 @@ export function showPanelTool(panels: SidePanels, sessionId: string, tool: Panel
   return showContentTab(
     panels,
     sessionId,
-    tool === 'subagents' ? { id: 'subagents', kind: 'subagents' } : { id: tool, kind: tool }
+    tool === 'side-chat'
+      ? { id: tool, kind: tool }
+      : tool === 'subagents'
+        ? { id: 'subagents', kind: 'subagents' }
+        : { id: tool, kind: tool }
   )
 }
 

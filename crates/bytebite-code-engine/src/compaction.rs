@@ -56,7 +56,7 @@ impl State {
         session.detail.turns.last().is_some_and(worth_compacting)
             // Children are never compacted automatically: only listed Sessions are.
             && summary.delegated_by.is_none()
-            && summary.archive.is_none()
+            && summary.side_chat_parent_id.is_none() && summary.archive.is_none()
             && summary.queue.entries.is_empty()
             && !bytebite_code_queue::without_stale_pause(&summary.queue).paused
             && summary.pending_requests == 0
@@ -116,7 +116,10 @@ impl State {
             return None;
         }
         let session = self.sessions.get(session_id)?;
-        if session.summary.archive.is_some() || session.summary.delegated_by.is_some() {
+        if session.summary.side_chat_parent_id.is_some()
+            || session.summary.archive.is_some()
+            || session.summary.delegated_by.is_some()
+        {
             return None;
         }
         let latest = session.detail.turns.last()?;

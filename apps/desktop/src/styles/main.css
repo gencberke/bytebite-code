@@ -1573,6 +1573,15 @@ body:has([data-dragging-tab]) [data-slot='tooltip-content']:has([data-slot='sess
   inset-inline-end: -2px;
 }
 
+/* The details card is 20.5rem wide, inset from the pane edge by its trigger
+   and the panel toggle. Use the existing margin first. Below 56rem the card
+   floats over the conversation to keep a readable column. */
+@container panel (min-width: 56rem) {
+  [data-inspector-open] {
+    margin-inline-end: clamp(0rem, 48rem + var(--chat-content-max-width) - 100%, 24rem);
+  }
+}
+
 /* Hold the marks beside the centered transcript. In a narrow pane the right
    margin yields first, then the text wraps, leaving room for the hit targets. */
 @utility turn-gutter {

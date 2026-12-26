@@ -18,15 +18,17 @@ export type SessionSceneView = {
 export function SessionScene({
   view,
   moving,
+  inspectorOpen,
   children
 }: {
   view: SessionSceneView | undefined
   moving: boolean
+  inspectorOpen?: boolean
   children: ReactNode
 }) {
   const column = useRef<HTMLDivElement>(null)
   return (
-    <div className="relative isolate flex min-h-0 flex-1 flex-col">
+    <div data-inspector-open={inspectorOpen || undefined} className="relative isolate flex min-h-0 flex-1 flex-col">
       {view ? (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
           {/* Taller than the view, so the scene fades toward the sides and never at the top or bottom. */}

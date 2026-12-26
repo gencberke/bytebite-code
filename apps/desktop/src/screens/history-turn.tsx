@@ -151,7 +151,7 @@ function FullHistoryTurn({
   /** Sends a failed Turn's message again. */
   onTryAgain?: () => void
   inherited?: boolean
-  replyActions?: ReactNode
+  replyActions?: ReactNode | ((text: string) => ReactNode)
   /** The Session's new worktree is being made; the agent starts after it. */
   creatingWorktree?: boolean
   onOpenChanges?: () => void

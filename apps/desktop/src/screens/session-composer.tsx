@@ -1,3 +1,5 @@
+import { PassageActions } from '@/components/side-chat/passage-actions'
+import { addSideQuote } from './side-chat-pane'
 import { useCallback, useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { ProviderState } from '@/app-source/provider-source'
@@ -429,12 +431,27 @@ export function ComposerPane({
   )
   const content = (
     <>
-      {autoFocus && selected && !edit && !archived && !composerStatus.sending && !composerReadOnly(block) && (
-        <ReplyQuote
-          key={selected}
-          save={(entry) => !controller.read().selectionPending && controller.composer.addComment(selected, entry)}
-        />
-      )}
+      {autoFocus &&
+        selected &&
+        !edit &&
+        !archived &&
+        !composerStatus.sending &&
+        !composerReadOnly(block) &&
+        (controller.source.createPane && controller.source.sidePanels ? (
+          <PassageActions
+            key={selected}
+            onAskInChat={(entry) =>
+              !controller.read().selectionPending && controller.composer.addComment(selected, entry)
+            }
+            onAskInSideChat={(quote) => controller.sideChats.open(selected, quote)}
+            onAddToMainDraft={(text) => addSideQuote(controller, selected, text)}
+          />
+        ) : (
+          <ReplyQuote
+            key={selected}
+            save={(entry) => !controller.read().selectionPending && controller.composer.addComment(selected, entry)}
+          />
+        ))}
       {intake}
     </>
   )

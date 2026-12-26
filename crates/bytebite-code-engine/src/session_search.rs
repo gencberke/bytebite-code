@@ -113,7 +113,8 @@ impl SearchState {
     }
 
     fn visible(state: &State, session: &SessionSummary) -> bool {
-        session.archive.is_none()
+        session.side_chat_parent_id.is_none()
+            && session.archive.is_none()
             && !session.delegated_by.as_ref().is_some_and(|parent| {
                 state
                     .sessions

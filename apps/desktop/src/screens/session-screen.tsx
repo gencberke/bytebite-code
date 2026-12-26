@@ -1,3 +1,4 @@
+import { SideChatClosing } from './side-chat-pane'
 import { ImageGalleryContext, useImageGallery } from '@/components/attachments/image-gallery'
 import { ChatAudioContext } from '@/components/session-timeline/chat-audio'
 import { OpenPageContext, PageScopeContext } from '@/components/session-timeline/chat-page'
@@ -634,6 +635,10 @@ function SessionContent({
     const address = controller.source.audioUrl
     return savedSession && address ? (path: string) => address(savedSession, path) : undefined
   }, [savedSession, controller])
+  const sideWaiting = useSyncExternalStore(
+    controller.sideChats.subscribe,
+    () => !!selected && !!controller.sideChats.read(selected).summary?.pendingRequests
+  )
   const panelToggle = useRef<HTMLButtonElement>(null)
   const sidePanel = useSidePanel(selected, {
     store: controller.source.sidePanels,
@@ -716,12 +721,18 @@ function SessionContent({
   return (
     <TimelineDetailSettings source={controller.source.settings} folds={controller.timelineFolds}>
       <OpenFileContext.Provider value={openFile}>
+        {selected && active && <SideChatClosing controller={controller} parent={selected} />}
         {render({
           tabs: !frame.dashboard && (
             <TabsPane controller={controller} tabs={tabs} settings={settingsTab} sessionActions={sessionActions} />
           ),
           actions: !frame.dashboard && (
             <SessionActions
+              sideRequest={
+                selected && sideWaiting && !(sidePanel.open && sidePanel.activeTabId === 'side-chat')
+                  ? () => controller.sideChats.open(selected)
+                  : undefined
+              }
               onFork={selected && forkable ? () => void controller.createFork(selected) : undefined}
               inspector={
                 selected && (
@@ -731,6 +742,7 @@ function SessionContent({
                     selected={selected}
                     modelLabelFor={modelLabelFor}
                     onInspect={inspection.inspect}
+                    sideChatOpen={sidePanel.tabs.some((tab) => tab.kind === 'side-chat')}
                     open={inspectorOpen}
                     onOpenChange={(open) => {
                       setTaskRequest(undefined)
@@ -797,6 +809,7 @@ function SessionContent({
                         <ReplyCoveredContext.Provider value={settingsCovered}>
                           <OpenSession
                             find={find?.sessionId === selected ? find : undefined}
+                            inspectorOpen={inspectorOpen}
                             taskRequest={inspectorOpen ? taskRequest : undefined}
                             controller={controller}
                             providers={providers}

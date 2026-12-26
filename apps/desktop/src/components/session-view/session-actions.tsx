@@ -1,8 +1,9 @@
 import type { ReactNode, Ref } from 'react'
-import { BranchAltIcon, SidebarFloatingRightIcon } from '@/components/ui/icons'
+import { ChatsIcon, BranchAltIcon, SidebarFloatingRightIcon } from '@/components/ui/icons'
 import { IconButton } from '@/components/ui/icon-button'
 
 type SessionActionsProps = {
+  sideRequest?: () => void
   inspector?: ReactNode
   sidePanelOpen?: boolean
   sidePanelToggleRef?: Ref<HTMLButtonElement>
@@ -18,6 +19,7 @@ type SessionActionsProps = {
  */
 export function SessionActions({
   inspector,
+  sideRequest,
   sidePanelOpen,
   sidePanelToggleRef,
   onSidePanelOpenChange,
@@ -28,6 +30,11 @@ export function SessionActions({
       {onFork ? (
         <IconButton label="Fork session" onClick={onFork}>
           <BranchAltIcon />
+        </IconButton>
+      ) : null}
+      {sideRequest ? (
+        <IconButton label="Side chat needs your answer" onClick={sideRequest}>
+          <ChatsIcon className="text-primary" />
         </IconButton>
       ) : null}
       {inspector}

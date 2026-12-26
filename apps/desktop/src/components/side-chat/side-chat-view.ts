@@ -1,5 +1,4 @@
-// Pending (GEN-374): what the Side chat proposal shows. Not engine state.
-import type { QuoteView } from '@/components/composer/quote-editor'
+// Presentation and draft state for Side chat.
 import type {
   AssistantMessageView,
   ToolRunView,
@@ -7,8 +6,7 @@ import type {
   UserMessageView
 } from '@/components/session-timeline/timeline-view'
 
-/** What the user has not sent yet. It outlives hiding the panel, Stop and a failed answer. */
-export type SideChatDraft = { text: string; quotes: QuoteView[] }
+export { quotedMessage, type SideChatDraft } from '@/lib/side-chat-draft'
 
 export type SideChatTurnView = {
   id: string
@@ -24,12 +22,4 @@ export type SideChatView = {
   turns: SideChatTurnView[]
   /** When the first Send copied the main conversation. Absent until then. */
   copiedAtLabel?: string
-}
-
-/** A sent quote reads as a quotation above the question, in the bubble and in Copy. */
-export function quotedMessage({ text, quotes }: SideChatDraft) {
-  const passages = quotes.map(({ quote, comment }) =>
-    [`> ${quote.replaceAll('\n', '\n> ')}`, comment].filter(Boolean).join('\n\n')
-  )
-  return [...passages, text.trim()].filter(Boolean).join('\n\n')
 }

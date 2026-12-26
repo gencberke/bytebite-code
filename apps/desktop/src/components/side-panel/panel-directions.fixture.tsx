@@ -252,6 +252,8 @@ function asTab(tab: SidePanelTab): PanelTabView {
       return filesTab
     case 'new':
       return openTab
+    case 'side-chat':
+      return { ...tab, title: 'Side chat' }
     case 'subagents':
       return { id: 'subagents', kind: 'subagent', title: tools.subagents.title }
     case 'file':

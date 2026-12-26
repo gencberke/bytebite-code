@@ -289,6 +289,11 @@ impl Engine {
     }
 
     fn start_unchecked(&self, state: &mut State) {
+        if !state.restart_ready {
+            for session in state.sessions.values() {
+                self.expire_side_chat(&session.summary);
+            }
+        }
         self.start_restart_continuations(state);
         self.sync_all_limit_wakes(state);
         // Startup recovery has settled and continuations are armed, so the

@@ -55,6 +55,10 @@ impl State {
                 .runtime_turn(session_id)
                 .is_some_and(|runtime| runtime.id == turn.id && runtime.confirmed_work);
         let auto_resume_at_ms = (self.auto_resume_limited()
+            && !self
+                .sessions
+                .get(session_id)
+                .is_some_and(|s| s.summary.side_chat_parent_id.is_some())
             && !stalled
             && !stopped_by_user
             && !self.running_tasks.of_child(session_id))
@@ -78,7 +82,7 @@ impl State {
             return None;
         }
         let summary = &self.sessions.get(session_id)?.summary;
-        if summary.archive.is_some() {
+        if summary.archive.is_some() || summary.side_chat_parent_id.is_some() {
             return None;
         }
         summary.limit.as_ref()?.auto_resume_at_ms
@@ -224,6 +228,10 @@ impl Engine {
             receipt.error = Some("Session not found".into());
             return None;
         };
+        if session.summary.side_chat_parent_id.is_some() {
+            receipt.error = Some("Send a new side question to continue.".into());
+            return None;
+        }
         let limited = session
             .summary
             .limit

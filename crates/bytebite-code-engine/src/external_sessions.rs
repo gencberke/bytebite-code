@@ -151,6 +151,20 @@ impl Budget {
             return Err(WorkspaceEntryError::Changed);
         }
         home.verify_entry(&candidate.path, false, &entry)?;
+        // A provider may keep its own transcript after ByteBite discards
+        // the chat. Do not offer to re-import the private context.
+        if history
+            .messages
+            .iter()
+            .find(|m| m.author == Author::User)
+            .is_some_and(|m| {
+                m.text
+                    .strip_prefix(super::side_chat::ROLE)
+                    .is_some_and(|body| body.starts_with("\n\nRecent main messages (quoted JSON):"))
+            })
+        {
+            return Ok(None);
+        }
         let title = history
             .title
             .as_deref()

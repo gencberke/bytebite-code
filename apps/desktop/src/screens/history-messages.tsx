@@ -37,7 +37,7 @@ export const HistoryReply = memo(function HistoryReply({
   sequence?: number
   active: boolean
   inherited?: boolean
-  actions?: ReactNode
+  actions?: ReactNode | ((text: string) => ReactNode)
   showControls?: boolean
 }) {
   const row = useHistoryRow(page, item, sequence)
@@ -71,7 +71,7 @@ export const HistoryMessage = memo(function HistoryMessage({
   sequence: number
   active: boolean
   inherited?: boolean
-  actions?: ReactNode
+  actions?: ReactNode | ((text: string) => ReactNode)
   showControls?: boolean
   rowPaced?: boolean
   attachments?: ReactNode
@@ -136,7 +136,7 @@ export const HistoryMessage = memo(function HistoryMessage({
                 holdText={!ready}
                 enhance={finalControls && ready && !reveal}
                 inherited={inherited}
-                actions={actions}
+                actions={typeof actions === 'function' ? actions(text) : actions}
                 showControls={finalControls && ready}
               />
             )

@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { CardComposer } from '@/components/composer/card-composer'
-import { ComposerTray } from '@/components/composer/composer-tray'
 import type { QuoteView } from '@/components/composer/quote-editor'
 import { AssistantMessage } from '@/components/session-timeline/assistant-message'
 import { PlainNotice, TonedNotice } from '@/components/session-timeline/notice-row'
@@ -11,7 +10,29 @@ import { Button } from '@/components/ui/button'
 import { CheckLgIcon, ClockIcon, FollowupIcon } from '@/components/ui/icons'
 import type { SideChatDraft, SideChatView } from './side-chat-view'
 
+export function AddToMainDraft({ saved, onAdd }: { saved: boolean; onAdd: () => void }) {
+  return (
+    <Button variant="ghost" size="xs" onClick={onAdd}>
+      {saved ? (
+        <>
+          <CheckLgIcon /> In main draft
+        </>
+      ) : (
+        <>
+          <FollowupIcon /> Add to main draft
+        </>
+      )}
+    </Button>
+  )
+}
+
 type SideChatProps = {
+  history?: ReactNode
+  status?: 'working' | 'stopping' | 'interrupted' | 'completed' | 'failed'
+  stopTarget?: string
+  pending?: boolean
+  error?: string
+  reconcile?: () => void
   view: SideChatView
   draft: SideChatDraft
   onDraftChange: (draft: SideChatDraft) => void
@@ -33,12 +54,18 @@ type SideChatProps = {
 }
 
 /**
- * Pending (GEN-374): a second, disposable conversation in the side panel. It works in the same
+ * A second, disposable conversation in the side panel. It works in the same
  * folder with the Session's permissions and model, so it reuses the conversation's messages,
  * receipts and composer, and its foot shows what it runs with.
  */
 export function SideChat({
   view,
+  history,
+  status,
+  stopTarget,
+  pending,
+  error,
+  reconcile,
   draft,
   onDraftChange,
   workMode,
@@ -56,7 +83,8 @@ export function SideChat({
   const root = useRef<HTMLElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const last = turns.at(-1)
-  const working = last?.bar.status === 'working' || last?.bar.status === 'stopping'
+  const current = status ?? last?.bar.status
+  const working = current === 'working' || current === 'stopping'
 
   useLayoutEffect(() => {
     if (!focusRequest) return
@@ -66,7 +94,32 @@ export function SideChat({
   }, [focusRequest])
   useLayoutEffect(() => {
     if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight
-  }, [turns.length])
+  }, [turns.length, stopTarget])
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!el || !history || typeof ResizeObserver === 'undefined') return
+    let following = true
+    const follow = () => {
+      following = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+    }
+    const resize = new ResizeObserver(() => {
+      if (following) el.scrollTop = el.scrollHeight
+    })
+    const watch = () => {
+      resize.disconnect()
+      for (const child of el.children) resize.observe(child)
+      if (following) el.scrollTop = el.scrollHeight
+    }
+    const changes = new MutationObserver(watch)
+    watch()
+    changes.observe(el, { childList: true })
+    el.addEventListener('scroll', follow)
+    return () => {
+      changes.disconnect()
+      resize.disconnect()
+      el.removeEventListener('scroll', follow)
+    }
+  }, [!!history])
 
   const setQuotes = (quotes: QuoteView[]) => onDraftChange({ ...draft, quotes })
 
@@ -82,7 +135,7 @@ export function SideChat({
         data-slot="side-chat-scroll"
         className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-3 pt-2 pb-6"
       >
-        {turns.length === 0 ? (
+        {!copiedAtLabel && turns.length === 0 ? (
           // Beside the box it explains, so it is read before the first Send.
           <div className="mt-auto flex flex-col gap-1 px-1 text-sm">
             <p className="font-medium text-chat-foreground-strong">Ask without interrupting this Session</p>
@@ -96,6 +149,7 @@ export function SideChat({
             Recent messages copied at {copiedAtLabel}. Newer messages aren’t included.
           </PlainNotice>
         )}
+        {history}
         {turns.map(({ id, user, bar, run, reply, failure }) => (
           <SessionTurn
             key={id}
@@ -108,17 +162,7 @@ export function SideChat({
                   message={reply}
                   showControls
                   actions={
-                    <Button variant="ghost" size="xs" onClick={() => onAddToMainDraft(reply.text)}>
-                      {isInMainDraft(reply.text) ? (
-                        <>
-                          <CheckLgIcon /> In main draft
-                        </>
-                      ) : (
-                        <>
-                          <FollowupIcon /> Add to main draft
-                        </>
-                      )}
-                    </Button>
+                    <AddToMainDraft saved={isInMainDraft(reply.text)} onAdd={() => onAddToMainDraft(reply.text)} />
                   }
                 />
               ) : undefined
@@ -142,13 +186,29 @@ export function SideChat({
         ))}
       </div>
       <div className="flex shrink-0 flex-col gap-2 px-3 pb-3">
-        <ComposerTray>{request}</ComposerTray>
+        {error ? (
+          <TonedNotice
+            notice={{ tone: 'error', title: 'Side chat', body: error }}
+            actions={
+              reconcile ? (
+                <Button size="sm" variant="outline" onClick={reconcile}>
+                  Check send
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : null}
+        {request}
         <CardComposer
           draft={draft.text}
           onDraftChange={(text) => onDraftChange({ ...draft, text })}
           draftLabel="Side chat message"
           placeholder={
-            draft.quotes.length ? 'Ask about this quote' : turns.length ? 'Ask a follow-up' : 'Ask a side question'
+            draft.quotes.length
+              ? 'Ask about this quote'
+              : turns.length || copiedAtLabel
+                ? 'Ask a follow-up'
+                : 'Ask a side question'
           }
           comments={draft.quotes}
           onEditQuote={(entry, comment) => {
@@ -157,12 +217,21 @@ export function SideChat({
           }}
           onRemoveComment={(index) => setQuotes(draft.quotes.filter((_, at) => at !== index))}
           turn={working ? 'working' : 'idle'}
-          stopTarget={last?.id}
+          pending={pending}
+          stopTarget={stopTarget ?? last?.id}
           sendMode="send"
           // One question at a time: a follow-up stays in the box instead of joining a queue.
-          modeDisabledReasons={working ? { send: 'Wait for the answer or stop it to send this.' } : undefined}
-          interrupted={last?.bar.status === 'interrupted'}
-          onBringBack={last?.bar.status === 'interrupted' ? onEditStopped : undefined}
+          modeDisabledReasons={
+            working
+              ? { send: 'Wait for the answer or stop it to send this.' }
+              : reconcile
+                ? { send: 'Check the previous send first.' }
+                : pending
+                  ? { send: 'Waiting for Side chat.' }
+                  : undefined
+          }
+          interrupted={current === 'interrupted'}
+          onBringBack={current === 'interrupted' ? onEditStopped : undefined}
           onSend={onSend}
           onStop={onStop}
           workMode={workMode}

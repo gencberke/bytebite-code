@@ -19,8 +19,9 @@ function selectedPassage(): Passage | undefined {
   const host = (node instanceof Element ? node : node.parentElement)?.closest(
     '[data-slot="assistant-message"][data-quotable] [data-slot="chat-markdown"]'
   )
+  if (!host || host.closest('[data-pane-active="false"]')) return
   const text = selection.toString().trim()
-  if (!host || !text) return
+  if (!text) return
   const rect = range.getBoundingClientRect()
   const view = host.closest('[data-slot="history-scroll"], [data-slot="side-chat-scroll"]')?.getBoundingClientRect()
   if (view && (rect.bottom < view.top || rect.top > view.bottom)) return
@@ -34,7 +35,7 @@ function selectedPassage(): Passage | undefined {
 }
 
 /**
- * Pending (GEN-374): what a selected passage offers. In the main conversation Ask in chat keeps
+ * What a selected passage offers. In the main conversation Ask in chat keeps
  * its place and its editor (`ReplyQuote`), and Ask in side chat joins it. In Side chat the one
  * action takes the passage back to the main draft. Nothing here sends.
  */
@@ -69,7 +70,7 @@ export function PassageActions({
       if (bar.current && !onBar(event.target)) clear()
     }
     const changed = () => {
-      if (!onBar(document.activeElement) && !selectedPassage()) clear()
+      if (bar.current && !onBar(document.activeElement) && !selectedPassage()) clear()
     }
     // An open bar follows its passage; scrolling never opens one.
     const follow = () => {

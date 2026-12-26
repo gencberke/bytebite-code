@@ -319,6 +319,7 @@ impl Engine {
             };
             if state.closing
                 || Self::storage_failed(&state)
+                || session.summary.side_chat_expires_at_ms.is_some()
                 || session.summary.queue.paused
                 || session
                     .detail

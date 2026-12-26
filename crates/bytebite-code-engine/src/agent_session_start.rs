@@ -129,6 +129,9 @@ impl Engine {
         let (mut plan, admission) = {
             let mut state = self.0.lock_state().map_err(|_| endpoint_error())?;
             self.check_caller(&state, scope, hash)?;
+            if state.is_side_chat(&scope.session_id) {
+                return Err(invalid("Side chat cannot start additional Sessions."));
+            }
             let caller_turn = working_turn(&state, &scope.session_id)?;
             let request_id = start.request_id.as_deref();
             if let Some(replay) = self.replay(&mut state, scope, request_id, &digest, delegated)? {
@@ -322,6 +325,9 @@ impl Engine {
             replayed: false,
         };
         let mut summary = SessionSummary {
+            side_chat_parent_id: None,
+            side_chat_expires_at_ms: None,
+
             fork: None,
             fork_markers: None,
             earlier_fork_point: None,

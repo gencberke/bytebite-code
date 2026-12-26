@@ -12,7 +12,7 @@ import {
 const undoMs = 10_000
 
 /**
- * Pending (GEN-374): the one way back to a closed Side chat. It floats near the tab that
+ * The one way back to a closed Side chat. It floats near the tab that
  * closed, clear of both composers, and outlives hiding the panel.
  */
 export function SideChatClosedToast({
@@ -45,7 +45,7 @@ export function SideChatClosedToast({
   )
 }
 
-/** Pending (GEN-374): closing the tab discards the chat, so work in progress is never dropped silently. */
+/** Closing the tab discards the chat, so work in progress is never dropped silently. */
 export function StopAndCloseDialog({
   open,
   onCancel,

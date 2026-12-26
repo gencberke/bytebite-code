@@ -1,3 +1,4 @@
+import { SideChatPane, sideChatLabel } from './side-chat-pane'
 import { useCallback, useMemo, useSyncExternalStore, type ComponentProps } from 'react'
 import type { WorkspaceChangesState } from '@/app-source/workspace-changes-source'
 import type { WorkspaceFilesSource } from '@/app-source/workspace-files-source'
@@ -44,6 +45,12 @@ export function SidePanelPane({
   modelLabelFor: (instance?: string) => ModelLabel
   sidePanel: ReturnType<typeof useSidePanel>
 }) {
+  const chatTitle = useSyncExternalStore(controller.sideChats.subscribe, () =>
+    sideChatLabel(controller.sideChats.read(selected), true)
+  )
+  const chatStatus = useSyncExternalStore(controller.sideChats.subscribe, () =>
+    sideChatLabel(controller.sideChats.read(selected), false)
+  )
   const draftAvailable = useSyncExternalStore(
     controller.composer.subscribe,
     () => !controller.composer.editing() && !controller.composerStatus.sending
@@ -156,6 +163,7 @@ export function SidePanelPane({
   const tabs: PanelTabView[] = sidePanel.tabs.flatMap((tab): PanelTabView[] => {
     if (tab.kind === 'changes')
       return [{ id: 'changes', kind: 'changes', title: item.title, files: counts?.files, truncated: counts?.truncated }]
+    if (tab.kind === 'side-chat') return [{ ...tab, title: chatTitle }]
     if (tab.kind === 'new') return [{ ...tab, title: newTabTitle }]
     if (source && tab.kind === 'files') return [{ ...tab, kind: 'files', id: 'files', title: filesTitle }]
     if (source && tab.kind === 'file') return [{ ...tab, title: basename(tab.path) }]
@@ -170,7 +178,13 @@ export function SidePanelPane({
       tabs={tabs}
       currentId={currentId}
       onSelect={sidePanel.selectTab}
-      onCloseTab={(id) => (id === 'new' && !hasNew ? sidePanel.close() : sidePanel.closeTab(id))}
+      onCloseTab={(id) =>
+        id === 'side-chat'
+          ? void controller.sideChats.discard(selected)
+          : id === 'new' && !hasNew
+            ? sidePanel.close()
+            : sidePanel.closeTab(id)
+      }
       onMoveTab={sidePanel.moveTab}
       onNewTab={sidePanel.showNew}
       onClosePanel={sidePanel.close}
@@ -208,7 +222,9 @@ export function SidePanelPane({
           onOpenFile={source ? (path, deleted) => sidePanel.showFile({ path, deleted }) : undefined}
         />
       )}
-      {active?.kind === 'subagents' ? (
+      {active?.kind === 'side-chat' ? (
+        <SideChatPane key={selected} controller={controller} parent={selected} modelLabelFor={modelLabelFor} />
+      ) : active?.kind === 'subagents' ? (
         // The tab waits for the Session's history rather than showing the Open page.
         !history ? (
           <HistoryContent view={{ pending: true }} onRetry={() => undefined} />
@@ -295,6 +311,11 @@ export function SidePanelPane({
         <WithSubagentSummary history={history} latest={undefined}>
           {(summary) => (
             <PanelOpenPage
+              sideChat={
+                controller.source.createPane && controller.source.sidePanels && canComment
+                  ? { summary: chatStatus, onOpen: () => controller.sideChats.open(selected) }
+                  : undefined
+              }
               items={[
                 ...(workspaceChanges ? [item] : []),
                 ...(tree

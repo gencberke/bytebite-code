@@ -182,6 +182,15 @@ impl State {
     ) -> Option<(String, Option<ArchiveBlocker>)> {
         let session = self.sessions.get(session_id)?;
         let blocker = |text: &str| Some((text.to_string(), None));
+        if session.summary.side_chat_parent_id.is_some() {
+            return blocker("Close Side chat from its tab.");
+        }
+        if self.sessions.values().any(|s| {
+            s.summary.side_chat_parent_id.as_deref() == Some(session_id)
+                && s.summary.side_chat_expires_at_ms.is_none()
+        }) {
+            return blocker("Close Side chat before archiving this session.");
+        }
         if session.summary.pending_requests != 0 {
             return blocker("This session is waiting for your answer. Answer it, then archive.");
         }
