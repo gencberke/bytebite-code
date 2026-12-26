@@ -1,4 +1,5 @@
 import { useRef } from 'react'
+import { usesAppFrame } from '@/lib/desktop-platform'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -36,8 +37,10 @@ export function CloseWindowDialog({ open, onCancel, onConfirm }: CloseWindowDial
         <DialogHeader>
           <DialogTitle>Stop running work and quit?</DialogTitle>
           <DialogDescription>
-            Some sessions are still working or waiting for you. Closing the window quits ByteBite Code and stops them.
-            To let work continue when the window closes, turn on Keep sessions running in Settings.
+            Some sessions are still working or waiting for you. Closing the window quits ByteBite Code and stops them.{' '}
+            {usesAppFrame
+              ? 'To keep working, cancel and minimize the window.'
+              : 'To let work continue when the window closes, turn on Keep sessions running in Settings.'}
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>

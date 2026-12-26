@@ -9,6 +9,8 @@ import {
 } from '@/components/ui/dialog'
 import { IconButton } from '@/components/ui/icon-button'
 import { XIcon } from '@/components/ui/icons'
+import { cn } from '@/lib/class-names'
+import { usesAppFrame } from '@/lib/desktop-platform'
 
 export function ImageDialog({
   children,
@@ -84,7 +86,10 @@ export function ImageDialog({
             data-slot="dialog-close"
             label="Close"
             size="md"
-            className="absolute top-3 right-3 z-10 rounded-full bg-scrim text-foreground"
+            className={cn(
+              'absolute top-3 right-3 z-10 rounded-full bg-scrim text-foreground',
+              usesAppFrame && 'mr-window-controls'
+            )}
           >
             <XIcon />
           </IconButton>
@@ -161,7 +166,12 @@ export function ZoomableImage({
 
   return (
     <>
-      <DialogHeader className="pointer-events-none absolute inset-x-0 top-0 z-10 items-center gap-1 bg-linear-to-b from-background/95 via-background/90 to-transparent px-24 pt-3 pb-12 text-center transition-opacity motion-reduce:transition-none can-hover:opacity-0 can-hover:group-data-[info=true]/viewer:opacity-100 can-hover:group-has-[[data-slot=dialog-close]:focus-visible]/viewer:opacity-100">
+      <DialogHeader
+        className={cn(
+          'pointer-events-none absolute inset-x-0 top-0 z-10 items-center gap-1 bg-linear-to-b from-background/95 via-background/90 to-transparent px-24 pt-3 pb-12 text-center transition-opacity motion-reduce:transition-none can-hover:opacity-0 can-hover:group-data-[info=true]/viewer:opacity-100 can-hover:group-has-[[data-slot=dialog-close]:focus-visible]/viewer:opacity-100',
+          usesAppFrame && 'mx-window-controls'
+        )}
+      >
         <DialogTitle
           title={title}
           className="line-clamp-2 max-w-full wrap-anywhere group-data-[info=true]/viewer:pointer-events-auto"
