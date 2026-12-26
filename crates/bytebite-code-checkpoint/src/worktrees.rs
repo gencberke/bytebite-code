@@ -168,12 +168,22 @@ pub fn resolve_base(repository: &RepositoryLocation, base: &str) -> Result<Strin
     let reference = if base == "HEAD" {
         "HEAD".to_string()
     } else {
-        if base.starts_with('-') || base.is_empty() {
+        let reference = format!("refs/heads/{base}");
+        if base.starts_with('-')
+            || base.is_empty()
+            || !probe(
+                Some(&repository.root),
+                None,
+                &["check-ref-format", &reference],
+            )?
+            .status
+            .success()
+        {
             return Err(format!(
                 "Branch {base} no longer exists. Pick another base."
             ));
         }
-        format!("refs/heads/{base}")
+        reference
     };
     let spec = format!("{reference}^{{commit}}");
     let output = probe(

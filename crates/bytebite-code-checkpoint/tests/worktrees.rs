@@ -251,7 +251,10 @@ fn a_missing_base_is_named() {
         resolve_base(&repository, "gone").unwrap_err(),
         "Branch gone no longer exists. Pick another base."
     );
+    repo.git(&["commit", "--allow-empty", "-m", "second"]);
     assert_eq!(resolve_base(&repository, "HEAD").unwrap(), repo.head());
+    assert_eq!(resolve_base(&repository, "main").unwrap(), repo.head());
+    assert!(resolve_base(&repository, "main~1").is_err());
 }
 
 #[test]
