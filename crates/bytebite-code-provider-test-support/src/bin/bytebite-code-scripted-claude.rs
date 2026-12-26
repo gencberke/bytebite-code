@@ -826,15 +826,18 @@ impl Peer {
         if self.scenario == Scenario::Compact {
             send(json!({"type":"system","subtype":"status","status":null,
                 "compact_result":"success","session_id":self.session}))?;
+        } else {
+            send(json!({"type":"system","subtype":"status","status":null,
+                "compact_result":"failed","compact_error":"Not enough messages to compact.",
+                "session_id":self.session}))?;
+        }
+        self.init()?;
+        if self.scenario == Scenario::Compact {
             send(
                 json!({"type":"system","subtype":"compact_boundary","session_id":self.session,
                 "compact_metadata":{"trigger":"manual","pre_tokens":29516,"post_tokens":9196,
                     "duration_ms":8000}}),
             )?;
-        } else {
-            send(json!({"type":"system","subtype":"status","status":null,
-                "compact_result":"failed","compact_error":"Not enough messages to compact.",
-                "session_id":self.session}))?;
         }
         send(
             json!({"type":"result","subtype":"success","uuid":RESULT,"session_id":self.session,
@@ -1006,7 +1009,12 @@ impl Peer {
                 "origin":{"kind":"task-notification"},"num_turns":0,"result":""}),
             )?;
         }
-        self.init()?;
+        // Claude Code 2.1.358 sends init after compact_result, even on failure.
+        if !matches!(self.scenario, Scenario::Compact | Scenario::CompactFailed)
+            || !prompt_text(frame).starts_with("/compact")
+        {
+            self.init()?;
+        }
         if matches!(
             self.scenario,
             Scenario::AgentEndpoint | Scenario::AgentEndpointLeak

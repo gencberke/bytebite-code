@@ -1306,7 +1306,7 @@ async fn read_turn_frames(
         Frame(Result<Value, String>),
         Deadline,
         SteerWait,
-        StartupDeadline,
+        TurnDeadline,
         Monitor,
         ExitDeadline,
     }
@@ -1318,7 +1318,8 @@ async fn read_turn_frames(
             control=controls.recv() => Incoming::Control(control),
             _=async {if let Some(d)=deadline {time::sleep_until(d).await} else {std::future::pending::<()>().await}}, if stopping => Incoming::Deadline,
             _=async {if let Some((d, _))=&awaiting_steer {time::sleep_until(*d).await} else {std::future::pending::<()>().await}}, if awaiting_steer.is_some() => Incoming::SteerWait,
-            _=time::sleep_until(startup_deadline), if !verified && !stopping => Incoming::StartupDeadline,
+            _=time::sleep_until(compacting.deadline().unwrap_or(startup_deadline)),
+                if !stopping && (!verified || compacting.deadline().is_some()) => Incoming::TurnDeadline,
             frame=async {
                 match wake_init.take().or_else(|| first_frame.take()) {
                     Some(frame) => Ok(frame),
@@ -1455,8 +1456,11 @@ async fn read_turn_frames(
                     ..TurnEnd::closing(Outcome::Interrupted)
                 }));
             }
-            Incoming::StartupDeadline => {
+            Incoming::TurnDeadline => {
                 let _ = rt.write(&json!({"type":"control_request","request_id":"bytebite-code:interrupt","request":{"subtype":"interrupt"}})).await;
+                if compacting.deadline().is_some() {
+                    return Err("Claude did not finish compacting the conversation in time".into());
+                }
                 return Err("Claude did not confirm the workspace and model in time".into());
             }
             Incoming::Frame(frame) => {
@@ -1879,7 +1883,18 @@ async fn read_turn_frames(
                     }
                     continue;
                 }
-                if kind == "system" && compaction && compacting.frame(&frame, events) {
+                // Progress buys time for this command only. It never verifies
+                // the attachment or authorizes output before system/init.
+                if kind == "system"
+                    && compaction
+                    && frame["session_id"].as_str() == Some(reference)
+                    && frame["parent_tool_use_id"].is_null()
+                    && prompt.as_ref().is_some_and(|p| {
+                        p.owner(&frame, reference, *echoes_prompt_uuids)
+                            == prompt_result::Owner::Turn
+                    })
+                    && compacting.frame(&frame, events)
+                {
                     continue;
                 }
                 if kind == "system" && frame["subtype"] == "commands_changed" {

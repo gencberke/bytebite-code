@@ -6,7 +6,14 @@
 //! model turn and no reply.
 use bytebite_code_provider::protocol::{Outcome, ProviderEvent};
 use serde_json::Value;
-use tokio::sync::mpsc;
+use std::time::Duration;
+use tokio::{sync::mpsc, time::Instant};
+
+// Claude Code 2.1.358 can send init only after summarizing. It repeats
+// "compacting" about every 30 s. Allow missed reports, but bound even a
+// provider that keeps reporting progress without returning a result.
+const SILENCE_LIMIT: Duration = Duration::from_secs(90);
+const TOTAL_LIMIT: Duration = Duration::from_secs(5 * 60);
 
 /// A message that is `/compact`, alone or with instructions after it.
 pub(crate) fn is_command(text: &str) -> bool {
@@ -18,11 +25,22 @@ pub(crate) fn is_command(text: &str) -> bool {
 /// What a compaction Turn's frames reported so far.
 #[derive(Default)]
 pub(crate) struct Compacting {
+    limit: Option<Instant>,
+    deadline: Option<Instant>,
     confirmed: bool,
     failure: Option<String>,
 }
 
 impl Compacting {
+    pub(crate) fn deadline(&self) -> Option<Instant> {
+        self.deadline
+    }
+
+    fn progress(&mut self, now: Instant) {
+        let limit = *self.limit.get_or_insert(now + TOTAL_LIMIT);
+        self.deadline = Some(limit.min(now + SILENCE_LIMIT));
+    }
+
     /// Reads a `system` frame of a compaction Turn; true when it was one of
     /// the compaction's own.
     pub(crate) fn frame(
@@ -61,7 +79,10 @@ impl Compacting {
                 }
                 true
             }
-            Some("status") => frame["status"] == "compacting",
+            Some("status") if frame["status"] == "compacting" => {
+                self.progress(Instant::now());
+                true
+            }
             _ => false,
         }
     }
@@ -89,7 +110,22 @@ impl Compacting {
 
 #[cfg(test)]
 mod tests {
-    use super::is_command;
+    use super::*;
+
+    #[test]
+    fn progress_extends_the_silence_deadline_but_never_the_total_limit() {
+        let mut compacting = Compacting::default();
+        let start = Instant::now();
+        assert_eq!(compacting.deadline(), None);
+        compacting.progress(start);
+        assert_eq!(compacting.deadline(), Some(start + SILENCE_LIMIT));
+        for seconds in (30..300).step_by(30) {
+            let now = start + Duration::from_secs(seconds);
+            compacting.progress(now);
+            assert!(compacting.deadline().unwrap() > now);
+        }
+        assert_eq!(compacting.deadline(), Some(start + TOTAL_LIMIT));
+    }
 
     #[test]
     fn compact_with_or_without_instructions_is_the_command() {

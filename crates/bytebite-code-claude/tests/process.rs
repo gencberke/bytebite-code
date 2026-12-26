@@ -2153,6 +2153,75 @@ async fn compaction_events(
     }
 }
 
+async fn wait_for_compaction(f: &Fixture) {
+    timeout(Duration::from_secs(10), async {
+        while !f.root.join("compaction-started").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn compaction_can_outlast_the_normal_init_deadline() {
+    let f = Fixture::new("compact");
+    std::fs::write(f.root.join("hold-compaction"), "").unwrap();
+    let (_controls, mut events, task) = f.start_compaction();
+    wait_for_compaction(&f).await;
+    tokio::time::sleep(Duration::from_secs(16)).await;
+    std::fs::write(f.root.join("release-compaction"), "").unwrap();
+    timeout(Duration::from_secs(10), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let (compacted, outcome, _) = compaction_events(&mut events).await;
+    assert_eq!(compacted, Some((Some(29_516), Some(9_196))));
+    assert!(matches!(outcome, Outcome::Completed), "{outcome:?}");
+}
+
+#[tokio::test]
+async fn compaction_progress_does_not_replace_model_verification() {
+    let f = Fixture::new("compact");
+    std::fs::write(f.root.join("report-model-mismatch"), "").unwrap();
+    let (_controls, mut events, task) = f.start_compaction();
+    let result = timeout(Duration::from_secs(10), task)
+        .await
+        .unwrap()
+        .unwrap();
+    // A diagnostic from the interrupted peer can turn the adapter error
+    // into a terminal failure with additional detail.
+    let mut failure = result.err();
+    while let Ok(event) = events.try_recv() {
+        match event {
+            ProviderEvent::Terminal {
+                outcome: Outcome::Failed { message, .. },
+            } => failure = Some(message),
+            ProviderEvent::Compacted { .. } | ProviderEvent::Terminal { .. } => {
+                panic!("unexpected event after model mismatch: {event:?}")
+            }
+            _ => {}
+        }
+    }
+    let error = failure.expect("model mismatch must fail the turn");
+    assert!(error.contains("Claude model mismatch"), "{error}");
+}
+
+#[tokio::test]
+async fn stop_interrupts_compaction_before_init() {
+    let f = Fixture::new("compact");
+    std::fs::write(f.root.join("hold-compaction"), "").unwrap();
+    std::fs::write(f.root.join("terminal"), "").unwrap();
+    let (controls, mut events, task) = f.start_compaction();
+    wait_for_compaction(&f).await;
+    controls.send(ProviderControl::Interrupt).unwrap();
+    let (compacted, outcome, _) = compaction_events(&mut events).await;
+    assert_eq!(compacted, None);
+    assert!(matches!(outcome, Outcome::Interrupted), "{outcome:?}");
+    task.await.unwrap().unwrap();
+}
+
 #[tokio::test]
 async fn a_compaction_reports_its_tokens_and_ends_without_a_reply() {
     let f = Fixture::new("compact");
