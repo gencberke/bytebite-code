@@ -763,6 +763,7 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
                 title: put_text(tx, session, owner, "title", &work.title)?,
                 status: work.status,
                 output: put_text(tx, session, owner, "output", &work.output)?,
+                output_deleted_at_ms: None,
                 output_dropped_bytes: work.output_dropped_bytes,
                 change_count,
                 action: work.action.clone(),

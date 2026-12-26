@@ -109,6 +109,9 @@ pub struct HistoryWorkItem {
     pub title: HistoryTextValue,
     pub status: WorkStatus,
     pub output: HistoryTextValue,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub output_deleted_at_ms: Option<f64>,
     pub output_dropped_bytes: u32,
     pub change_count: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -883,7 +883,7 @@ export type HistoryTextValue = { preview: string, complete: boolean, byteLength:
 
 export type HistoryTextChunk = { epoch: string, sequence: number, sessionId: string, textRef: HistoryTextRef, startByte: string, endByte: string, totalBytes: string, text: string, beforeCursor: string | null, afterCursor: string | null, hasEarlier: boolean, hasLater: boolean, };
 
-export type HistoryWorkItem = { delegatedTaskId?: string, title: HistoryTextValue, status: WorkStatus, output: HistoryTextValue, outputDroppedBytes: number, changeCount: number, action?: ToolAction, };
+export type HistoryWorkItem = { delegatedTaskId?: string, title: HistoryTextValue, status: WorkStatus, output: HistoryTextValue, outputDeletedAtMs?: number, outputDroppedBytes: number, changeCount: number, action?: ToolAction, };
 
 export type HistoryItem = { attachments?: Array<MessageAttachment>, skills?: Array<SkillSelection>, id: string, sessionId: string, turnId: string, position: number, kind: ItemKind, completed: boolean, createdAtMs: number, text: HistoryTextValue, work: HistoryWorkItem | null, subagent?: Subagent, childItemId?: string,
 /**
