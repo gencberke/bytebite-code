@@ -867,6 +867,8 @@ export type EngineUpdate = { "kind": "providerUpdatesChanged", updates: Provider
 
 export type ContentField = "text" | "output";
 
+export type OutputDeletionPreview = { byteLength: string, };
+
 export type HistoryWindow = { "kind": "first" } | { "kind": "latest" } | { "kind": "before", cursor: string, } | { "kind": "after", cursor: string, } | { "kind": "around", anchorId: string, } | { "kind": "atTurn", position: number, };
 
 export type HistoryTextWindow = { "kind": "head" } | { "kind": "tail" } | { "kind": "before", cursor: string, } | { "kind": "after", cursor: string, } | { "kind": "around", byteOffset: string, } | { "kind": "livePrefix", byteOffset: string, };

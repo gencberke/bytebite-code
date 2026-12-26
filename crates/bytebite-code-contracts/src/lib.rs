@@ -2300,6 +2300,7 @@ pub fn typescript() -> String {
         SessionSummary::decl(&config),
         EngineUpdate::decl(&config),
         ContentField::decl(&config),
+        OutputDeletionPreview::decl(&config),
         HistoryWindow::decl(&config),
         HistoryTextWindow::decl(&config),
         HistoryItemCollection::decl(&config),

@@ -17,7 +17,7 @@ use bytebite_code_contracts::{
 use std::{sync::Arc, time::Duration};
 use tokio::task::JoinHandle;
 
-const DAY_MS: f64 = 86_400_000.0;
+pub(super) const DAY_MS: f64 = 86_400_000.0;
 /// While the period is on, Sessions are checked again at least this often, so
 /// a due Session that still had work, or one unpinned since, is not missed.
 const RECHECK: Duration = Duration::from_secs(60 * 60);
@@ -84,7 +84,7 @@ impl Drop for SweepTimer {
 /// The latest activity that restarts the inactivity period: the last user
 /// message or Turn request, start or settlement (all recorded as the Session's
 /// last activity), a restore, or else its creation.
-fn inactivity_anchor(summary: &SessionSummary) -> f64 {
+pub(super) fn inactivity_anchor(summary: &SessionSummary) -> f64 {
     summary
         .last_activity_at_ms
         .max(summary.restored_at_ms.unwrap_or(f64::MIN))

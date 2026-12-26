@@ -31,6 +31,7 @@ mod folder_reads;
 mod history_canonical;
 mod history_index;
 mod history_live;
+mod history_output_retention;
 mod history_projection;
 mod history_read;
 mod history_recovery;

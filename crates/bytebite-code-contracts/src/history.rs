@@ -5,6 +5,13 @@ use super::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+/// Logical output bytes eligible now, independent of SQLite page reuse.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OutputDeletionPreview {
+    pub byte_length: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "kind",

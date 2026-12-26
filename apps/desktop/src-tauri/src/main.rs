@@ -21,7 +21,7 @@ use bytebite_code_contracts::{
 };
 use bytebite_code_contracts::{
     BranchList, BranchSwitchOutcome, BranchTarget, ListWorkspaceDirectoryRequest,
-    ReadWorkspaceFileRequest, SessionDeletionPreview, SwitchBranchRequest,
+    OutputDeletionPreview, ReadWorkspaceFileRequest, SessionDeletionPreview, SwitchBranchRequest,
     WorkspaceChangesSnapshot, WorkspaceCheckoutEntry, WorkspaceDirectoryPage, WorkspaceFileRead,
     WorkspaceMentionIndex, WorktreeList,
 };
@@ -541,6 +541,18 @@ async fn find_in_session(
     background_worker::run("Session find failed", move || engine.find_in_session(query)).await?
 }
 
+#[tauri::command]
+async fn preview_output_deletion(
+    engine: State<'_, Engine>,
+    days: u32,
+) -> Result<OutputDeletionPreview, String> {
+    let engine = engine.inner().clone();
+    background_worker::run("Output preview failed", move || {
+        engine.preview_output_deletion(days)
+    })
+    .await?
+}
+
 /// Archived Sessions, newest archived first, one page at a time.
 #[tauri::command]
 async fn read_archived_sessions(
@@ -810,6 +822,7 @@ fn main() {
             import_external_session,
             search_sessions,
             find_in_session,
+            preview_output_deletion,
             read_archived_sessions,
             read_local_error_log,
             provider_logs::open_provider_logs,

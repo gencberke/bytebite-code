@@ -59,7 +59,7 @@ pub(crate) fn item(
         compaction: None,
     }
 }
-fn populated(store: &mut HistoryStore) -> (String, Item, String) {
+pub(crate) fn populated(store: &mut HistoryStore) -> (String, Item, String) {
     let session_id = "session-1".to_string();
     let turns: Vec<_> = (0..5).map(|n| turn(&session_id, n)).collect();
     let mut items: Vec<Item> = turns
