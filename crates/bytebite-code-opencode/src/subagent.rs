@@ -209,7 +209,15 @@ impl Children {
             .map(|(id, _)| id)
             .collect();
         let launch = match pending.as_slice() {
-            [id] => Some((*id).clone()),
+            // A result can name its child before the creation notification.
+            // The remaining pending call belongs to a different child.
+            [id] if !self
+                .launch_links
+                .values()
+                .any(|(_, linked)| linked.as_deref() == Some(child)) =>
+            {
+                Some((*id).clone())
+            }
             _ => None,
         };
         let mut event = SubagentEvent {
@@ -800,6 +808,28 @@ mod tests {
         };
         assert_eq!(subagent(&events)[0].reference, "ses_c");
         assert_eq!(subagent(&events)[0].brief.as_deref(), Some("Second."));
+    }
+
+    #[test]
+    fn a_result_before_creation_does_not_steal_another_brief() {
+        let mut children = Children::default();
+        for (id, prompt) in [("a", "First."), ("b", "Second.")] {
+            children.launch(id, &launch(json!({"prompt":prompt})), None);
+        }
+        let named = json!({"status":"completed","rawOutput":{"metadata":{"sessionID":"ses_a"}}});
+        let Launch::Child(events) = children.launch("a", &named, None) else {
+            panic!("a child")
+        };
+        assert_eq!(
+            subagent(&events)
+                .iter()
+                .filter_map(|e| e.brief.as_deref())
+                .collect::<Vec<_>>(),
+            ["First."]
+        );
+        let created =
+            children.notification(ROOT, &status("ses_b", ROOT, "created"), Path::new("/"));
+        assert_eq!(subagent(&created)[0].brief.as_deref(), Some("Second."));
     }
 
     /// A launch cut short with its Turn names no child. The next Turn's
