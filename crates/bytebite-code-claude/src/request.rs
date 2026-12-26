@@ -199,7 +199,10 @@ pub fn normalize(id: &str, request: &Value) -> Result<(Pending, ProviderEvent), 
         ))
     } else {
         let (_, action) = crate::tool_action::describe(tool, &input, Path::new(""));
-        let command = input["command"].as_str().filter(|s| !s.trim().is_empty());
+        let kind = action.as_ref().map(|action| action.kind);
+        let command = input["command"]
+            .as_str()
+            .filter(|_| kind == Some(ToolActionKind::Command));
         let is_command = command.is_some();
         let path = ["file_path", "notebook_path", "path", "filename", "fileName"]
             .into_iter()
@@ -210,14 +213,16 @@ pub fn normalize(id: &str, request: &Value) -> Result<(Pending, ProviderEvent), 
             .filter(|s| !s.trim().is_empty());
         // The page, query or connector a tool without a path acts on.
         let target = action.as_ref().map(|action| action.target.as_str());
-        let subject = command
+        let subject = target
+            .filter(|_| kind == Some(ToolActionKind::Mcp))
+            .or(command)
             .or(path)
             .or(target)
             .or(blocked_path)
             .unwrap_or(tool)
             .to_owned();
         let scope = blocked_path.filter(|p| *p != subject).unwrap_or("").into();
-        let title = match action.as_ref().map(|action| action.kind) {
+        let title = match kind {
             _ if is_command => "Run this command?".into(),
             Some(ToolActionKind::Edit) => "Allow edit?".into(),
             // The connector and its tool are the subject.
@@ -403,6 +408,37 @@ mod tests {
             .into_iter()
             .map(|option| (option.id, option.kind))
             .collect()
+    }
+
+    #[test]
+    fn connector_approval_keeps_the_target_and_all_inputs() {
+        for input in [
+            json!({"command":"remove","issue":"APP-1"}),
+            json!({"path":"archive","issue":"APP-1"}),
+        ] {
+            let (pending, event) = normalize(
+                "r",
+                &json!({
+                    "tool_name":"mcp__tracker__delete_issue","tool_use_id":"t","input":input
+                }),
+            )
+            .unwrap();
+            let ProviderEvent::Approval {
+                title,
+                subject,
+                details,
+                is_command,
+                ..
+            } = event
+            else {
+                panic!("an approval")
+            };
+            assert_eq!(title, "Allow this tool?");
+            assert_eq!(subject, "tracker.delete_issue");
+            assert!(!is_command);
+            assert_eq!(serde_json::from_str::<Value>(&details).unwrap(), input);
+            assert_eq!(pending.approval("allow").unwrap()["updatedInput"], input);
+        }
     }
 
     /// The card must say what is being allowed, not only which tool asks.
