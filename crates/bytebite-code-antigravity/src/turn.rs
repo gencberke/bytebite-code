@@ -1326,6 +1326,8 @@ mod tests {
         while let Some(event) = received.blocking_recv() {
             match event {
                 ProviderEvent::TasksUpdated { tasks } => updates.push(tasks),
+                // The first call also shows that the prompt is running.
+                ProviderEvent::SteeringReady => {}
                 other => panic!("unexpected event for update_steps: {other:?}"),
             }
         }
