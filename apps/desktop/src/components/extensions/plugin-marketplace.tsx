@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { Button } from '@/components/ui/button'
 import {
@@ -31,6 +31,8 @@ export function PluginMarketplace({ markets, installed, close, refresh }: Props)
   const [error, fail] = useState('')
   const [notice, notify] = useState('')
   const busy = useRef(false)
+  const read = useRef<AbortController | null>(null)
+  useEffect(() => () => read.current?.abort(), [])
   const results = useRef<HTMLDivElement>(null)
   const reset = () => {
     limit(32)
@@ -49,12 +51,16 @@ export function PluginMarketplace({ markets, installed, close, refresh }: Props)
     }
     choose(target.id)
     show(undefined)
+    const controller = new AbortController()
+    read.current = controller
     try {
-      show(await target.list())
+      const items = await target.list(controller.signal)
+      if (!controller.signal.aborted) show(items)
     } catch (e) {
-      fail(e instanceof Error ? e.message : String(e))
+      if (!controller.signal.aborted) fail(e instanceof Error ? e.message : String(e))
     } finally {
-      wait(false)
+      read.current = null
+      if (!controller.signal.aborted) wait(false)
       busy.current = false
     }
   }

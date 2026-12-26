@@ -532,12 +532,41 @@ async fn extension_inventory(
     .await?
 }
 
+// A close can reach IPC before its list request. Retain a bounded set of
+// recent cancellations, each scoped to a single read and never to a mutation.
+struct CancelledPluginReads(tokio::sync::watch::Sender<std::collections::VecDeque<uuid::Uuid>>);
+
+#[tauri::command]
+fn cancel_plugin_read(
+    reads: State<'_, CancelledPluginReads>,
+    read_id: String,
+) -> Result<(), String> {
+    let id = uuid::Uuid::parse_str(&read_id).map_err(|_| "Invalid catalog read.")?;
+    reads.0.send_modify(|recent| {
+        recent.push_front(id);
+        recent.truncate(16);
+    });
+    Ok(())
+}
+
 #[tauri::command]
 async fn plugin_marketplace(
     engine: State<'_, Engine>,
+    reads: State<'_, CancelledPluginReads>,
     request: bytebite_code_contracts::MarketplaceRequest,
+    read_id: Option<String>,
 ) -> Result<Vec<bytebite_code_contracts::MarketPlugin>, String> {
-    engine.inner().clone().plugin_marketplace(request).await
+    let engine = engine.inner().clone();
+    let Some(read_id) = read_id.filter(|_| request.change.is_none()) else {
+        return engine.plugin_marketplace(request).await;
+    };
+    let id = uuid::Uuid::parse_str(&read_id).map_err(|_| "Invalid catalog read.")?;
+    let mut cancelled = reads.0.subscribe();
+    tokio::select! {
+        biased;
+        _ = cancelled.wait_for(|recent| recent.contains(&id)) => Err("Catalog read cancelled.".into()),
+        result = engine.plugin_marketplace(request) => result,
+    }
 }
 
 #[tauri::command]
@@ -887,6 +916,9 @@ fn main() {
             acceptance::record_host_started();
             Ok(())
         })
+        .manage(CancelledPluginReads(
+            tokio::sync::watch::channel(Default::default()).0,
+        ))
         .manage(RendererConnection::default())
         .invoke_handler(remote_access::local_only(tauri::generate_handler![
             remote_access::remote_host,
@@ -931,6 +963,7 @@ fn main() {
             read_settings,
             extension_inventory,
             plugin_marketplace,
+            cancel_plugin_read,
             change_extension,
             preview_external_sessions,
             import_external_session,

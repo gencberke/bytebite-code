@@ -80,7 +80,8 @@ export interface SessionSource {
   readonly extensions?: {
     read(): Promise<import('../generated/contracts').ExtensionInventory>
     marketplace(
-      request: import('../generated/contracts').MarketplaceRequest
+      request: import('../generated/contracts').MarketplaceRequest,
+      signal?: AbortSignal
     ): Promise<import('../generated/contracts').MarketPlugin[]>
     change(change: import('../generated/contracts').ExtensionChange): Promise<void>
   }

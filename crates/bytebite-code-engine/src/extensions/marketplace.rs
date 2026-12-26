@@ -105,7 +105,8 @@ impl Engine {
         // The OpenCode CLI's list is human-readable and can initialize plugins.
         // Read its profile declarations instead. Never update a project as a user package.
         let engine = self.clone();
-        let inventory = tokio::task::spawn_blocking(move || engine.extension_inventory())
+        let profile = instance.to_owned();
+        let inventory = tokio::task::spawn_blocking(move || engine.inventory_for(Some(&profile)))
             .await
             .map_err(|_| STALE)??;
         let mut rows = vec![];
@@ -157,6 +158,9 @@ impl Engine {
         };
         let registry = Arc::new(registry);
         let change = request.change.as_ref();
+        if profile.market == PluginMarket::OpenCode && change.is_none() {
+            return self.package_plugins(&profile.instance).await;
+        }
         let directory = tokio::task::spawn_blocking(move || {
             let base = std::env::temp_dir().canonicalize().map_err(|_| DIRECTORY)?;
             isolated(&base, projects.iter().map(|p| Path::new(&p.root)))

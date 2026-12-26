@@ -2622,6 +2622,14 @@ fn run() -> Result<(), String> {
             .ok_or("missing control directory")?;
         let catalog = control.join("plugin-list.json");
         if args == ["plugin", "list", "--available", "--json"] {
+            if control.join("stall-plugin-list").exists() {
+                std::fs::write(
+                    control.join("plugin-list.pid"),
+                    std::process::id().to_string(),
+                )
+                .map_err(|e| e.to_string())?;
+                std::thread::sleep(std::time::Duration::from_secs(60));
+            }
             println!(
                 "{}",
                 std::fs::read_to_string(catalog).map_err(|e| e.to_string())?

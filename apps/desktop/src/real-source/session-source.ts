@@ -6,7 +6,7 @@ import {
   type SessionObserver,
   type SessionSource
 } from '@/app-source/session-source'
-import type { Command, CommandReceipt, Snapshot } from '@/generated/contracts'
+import type { Command, CommandReceipt, MarketPlugin, Snapshot } from '@/generated/contracts'
 import { connectEngine, dispatch, readUsageHistory } from './engine-connection'
 import { appUpdates } from './app-updates'
 import { RealProviders } from './provider-source'
@@ -196,7 +196,18 @@ export function createRealSessionSource(): RealSessionSource {
     usageHistory,
     extensions: {
       read: () => invoke('extension_inventory'),
-      marketplace: (request) => invoke('plugin_marketplace', { request }),
+      marketplace: async (request, signal) => {
+        if (request.change || !signal) return invoke<MarketPlugin[]>('plugin_marketplace', { request })
+        signal.throwIfAborted()
+        const readId = crypto.randomUUID()
+        const cancel = () => void invoke('cancel_plugin_read', { readId }).catch(() => {})
+        signal.addEventListener('abort', cancel, { once: true })
+        try {
+          return await invoke<MarketPlugin[]>('plugin_marketplace', { request, readId })
+        } finally {
+          signal.removeEventListener('abort', cancel)
+        }
+      },
       change: (change) => invoke('change_extension', { change })
     },
     dashboard: {

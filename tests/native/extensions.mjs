@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
-import { mkdir, readFile, writeFile, access } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, access, unlink } from 'node:fs/promises'
 import { executableName } from '../../scripts/toolchain.mjs'
 import { dirname, join } from 'node:path'
-import { until } from './codex-app.mjs'
+import { alive, until } from './codex-app.mjs'
 
 const profile = `[plugins."review@local"]
 enabled = true
@@ -119,6 +119,19 @@ export async function extensions(app, { shot, openMenu, viewport }) {
           ]
         })
       )
+    // Cancelling a read must reap the CLI and free the write slot without waiting for its timeout.
+    const stall = join(app.control, 'stall-plugin-list')
+    await writeFile(stall, '')
+    await named('Browse plugins for Claude Code').click()
+    const pid = await until(
+      async () => Number(await readFile(join(app.control, 'plugin-list.pid'), 'utf8')),
+      'catalog process'
+    )
+    await browser.keys('Escape')
+    await browser.$('[role="dialog"]').waitForDisplayed({ reverse: true })
+    await until(async () => !alive(pid), 'cancelled catalog process', 5000)
+    await unlink(stall)
+    await button('Plugin marketplaces').click()
     await publish('1.0.0')
     await named('Browse plugins for Claude Code').click()
     await named('Install lint@team').waitForDisplayed()

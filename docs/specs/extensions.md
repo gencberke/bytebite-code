@@ -81,8 +81,12 @@ shell arguments or automatic retry is allowed.
 | [Antigravity](https://antigravity.google/docs/plugins/?tab=cli) | Browse installed plugins and the selected official and partner examples. Enable, disable or install by an exact official or partner ID. |
 | [OpenCode](https://opencode.ai/docs/plugins/) | Read configured profile packages. Add an exact npm package version or ask the CLI to update one configured package. |
 
-The engine validates the profile binding and refreshes the selected listing
-before a catalog action. Manual package entry is restricted to exact npm versions
+Closing a catalog stops the listing command. Confirmed changes run to
+completion or their own timeout. OpenCode listing reads the requested
+profile configuration only. A truncated Skill or marketplace scan does
+not block writes when all configuration sources are known. The engine
+validates the profile binding and refreshes the selected listing before a
+catalog action. Manual package entry is restricted to exact npm versions
 and the two Antigravity registries. A listing does not verify executable code
 or pin the bytes the provider will download. Native commands may activate
 the result immediately. A check and update is a single confirmed CLI operation.

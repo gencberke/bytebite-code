@@ -490,3 +490,53 @@ test('a failed native item edit keeps the dialog and retries with the fresh revi
     }
   })
 })
+
+test('leaving the marketplace stops the pending catalog read', async () => {
+  await withDom(async (window) => {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { PluginMarketplace } = await import('../src/components/extensions/plugin-marketplace')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const root = createRoot(window.document.getElementById('root')!)
+    let stopped = false
+    const market: Marketplace = {
+      ...provider,
+      packages: false,
+      list: (signal) =>
+        new Promise((resolve) => {
+          signal?.addEventListener(
+            'abort',
+            () => {
+              stopped = true
+              resolve([])
+            },
+            { once: true }
+          )
+        })
+    }
+    function Harness() {
+      const [open, setOpen] = React.useState(true)
+      return (
+        <TooltipProvider>
+          {open && (
+            <PluginMarketplace markets={[market]} installed={false} refresh={() => {}} close={() => setOpen(false)} />
+          )}
+        </TooltipProvider>
+      )
+    }
+    try {
+      await React.act(async () => root.render(<Harness />))
+      await React.act(async () => button(window.document, 'Browse plugins for Codex')!.click())
+      assert.equal(stopped, false)
+      await React.act(async () => {
+        window.document.dispatchEvent(
+          new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        )
+      })
+      assert.equal(window.document.querySelector('[role="dialog"]'), null)
+      assert.equal(stopped, true)
+    } finally {
+      await React.act(async () => root.unmount())
+    }
+  })
+})

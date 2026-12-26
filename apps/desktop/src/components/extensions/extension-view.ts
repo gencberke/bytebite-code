@@ -41,7 +41,7 @@ export type Marketplace = {
   name: string
   provider: ProviderView
   packages: boolean
-  list: () => Promise<PluginListing[]>
+  list: (signal: AbortSignal) => Promise<PluginListing[]>
   direct?: { example: string; install: (selector: string) => Promise<void> }
 }
 export type LocalLibrary = {

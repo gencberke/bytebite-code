@@ -68,7 +68,8 @@ export function ExtensionsScreen({
     const markets = data.markets.flatMap<Marketplace>(({ instance, market, binding }) => {
       const harness = harnesses.find((p) => p.id === instance)
       if (!harness) return []
-      const call = (change: PluginChange | null) => source.marketplace({ instance, binding, change })
+      const call = (change: PluginChange | null, signal?: AbortSignal) =>
+        source.marketplace({ instance, binding, change }, signal)
       const install = async (selector: string) => {
         await call({ selector, revision: null, action: 'install' })
       }
@@ -91,8 +92,8 @@ export function ExtensionsScreen({
                     install
                   }
                 : undefined,
-          list: async () =>
-            (await call(null)).map(({ selector, version, origin, revision, installed, actions }) => ({
+          list: async (signal) =>
+            (await call(null, signal)).map(({ selector, version, origin, revision, installed, actions }) => ({
               selector,
               version,
               origin,

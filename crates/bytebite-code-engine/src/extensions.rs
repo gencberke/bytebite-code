@@ -41,6 +41,19 @@ struct Source {
     alternatives: Vec<&'static str>,
 }
 
+#[derive(Default)]
+struct Sources {
+    files: BTreeMap<String, Source>,
+    visited: usize,
+}
+
+#[derive(Clone, Copy)]
+enum Scope<'a> {
+    Configs,
+    Discovery,
+    Packages(&'a str),
+}
+
 struct Inventory {
     providers: ProviderRegistry,
     projects: Vec<Project>,
@@ -59,24 +72,42 @@ impl Engine {
     }
 
     pub fn extension_inventory(&self) -> Result<ExtensionInventory, String> {
+        self.inventory_for(None)
+    }
+
+    fn inventory_for(&self, packages: Option<&str>) -> Result<ExtensionInventory, String> {
         let context = self.extension_context()?;
         let deadline = Instant::now() + Duration::from_secs(4);
-        let (sources, partial) = context.sources(deadline);
+        let mut sources = Sources::default();
+        // A missing config layer can affect write safety. Missing a local
+        // marketplace or Skill folder cannot disable unrelated config writes.
+        let writable = context.collect(
+            &mut sources,
+            deadline,
+            packages.map_or(Scope::Configs, Scope::Packages),
+        );
+        let partial = (packages.is_none()
+            && !context.collect(&mut sources, deadline, Scope::Discovery))
+            || !writable;
         let mut result = ExtensionInventory {
             files: Vec::new(),
             comparisons: Vec::new(),
-            markets: context
-                .providers
-                .instance_ids()
-                .into_iter()
-                .filter_map(|id| context.market(&id))
-                .collect(),
+            markets: if packages.is_some() {
+                vec![]
+            } else {
+                context
+                    .providers
+                    .instance_ids()
+                    .into_iter()
+                    .filter_map(|id| context.market(&id))
+                    .collect()
+            },
             partial,
         };
         let mut rows = 0;
         let mut budget = 16 * LIMIT;
         let mut markets = Vec::new();
-        for (id, source) in sources {
+        for (id, source) in sources.files {
             if matches!(source.format, Format::Marketplace(_)) {
                 markets.push(source);
                 continue;
@@ -102,7 +133,7 @@ impl Engine {
                         file.entries.truncate(MAX_ROWS - rows);
                     }
                     rows += file.entries.len();
-                    if partial {
+                    if !writable {
                         file.writer = None;
                     }
                     if !file.entries.is_empty() || file.writer.is_some() {
@@ -135,10 +166,19 @@ impl Engine {
             .try_lock()
             .map_err(|_| "Another extension change is in progress.")?;
         let context = self.extension_context()?;
-        let (mut sources, incomplete) = context.sources(Instant::now() + Duration::from_secs(4));
-        if incomplete {
+        let mut list = Sources::default();
+        let deadline = Instant::now() + Duration::from_secs(4);
+        if !context.collect(&mut list, deadline, Scope::Configs) {
             return Err(STALE.into());
         }
+        if matches!(
+            change.edit,
+            bytebite_code_contracts::ExtensionEdit::SkillRule { .. }
+        ) {
+            // assignment verifies the specific origin and its revision below.
+            context.collect(&mut list, deadline, Scope::Discovery);
+        }
+        let mut sources = list.files;
         let source = sources
             .remove(&change.id)
             .filter(|source| !source.ambiguous)
@@ -216,21 +256,31 @@ impl Engine {
 }
 
 impl Inventory {
-    fn sources(&self, deadline: Instant) -> (BTreeMap<String, Source>, bool) {
-        let mut sources = BTreeMap::<String, Source>::new();
+    fn collect(&self, list: &mut Sources, deadline: Instant, scope: Scope<'_>) -> bool {
         let user = std::env::home_dir();
         let mut partial = false;
-        let mut visited = 0;
         for instance in self.providers.instance_ids() {
-            if Instant::now() >= deadline {
-                return (sources, true);
+            if matches!(scope, Scope::Packages(id) if instance != id) {
+                continue;
+            }
+            if Instant::now() >= deadline || list.files.len() >= MAX_SOURCES {
+                return false;
             }
             let Some(adapter) = self.providers.get(&instance) else {
                 partial = true;
                 continue;
             };
             let profile = adapter.extension_home();
+            if matches!(scope, Scope::Packages(_))
+                && profile
+                    .as_ref()
+                    .is_some_and(|home| self.projects.iter().any(|p| home == Path::new(&p.root)))
+            {
+                // A Project config is never a global package update target.
+                return false;
+            }
             if profile.is_none()
+                && !matches!(scope, Scope::Discovery)
                 && adapter
                     .extension_sources()
                     .iter()
@@ -239,6 +289,14 @@ impl Inventory {
                 partial = true;
             }
             for &ExtensionSource(location, relative, format) in adapter.extension_sources() {
+                let config = matches!(format, Format::Config(..));
+                if !match scope {
+                    Scope::Packages(_) => config && location == Location::Profile,
+                    Scope::Configs => config,
+                    Scope::Discovery => !config,
+                } {
+                    continue;
+                }
                 // A server configuration can have alternative formats in one scope.
                 // Offer the adapter's first path only when neither format exists.
                 let variants: Vec<_> = adapter
@@ -255,7 +313,9 @@ impl Inventory {
                         _ => None,
                     })
                     .collect();
-                let mut add = |root: &Path, project: Option<String>| {
+                let mut add = |files: &mut BTreeMap<String, Source>,
+                               root: &Path,
+                               project: Option<String>| {
                     if !root.is_absolute() {
                         partial = true;
                         return;
@@ -281,7 +341,7 @@ impl Inventory {
                         }
                     }
                     let id = format!("{:x}", Sha256::digest(path.as_os_str().as_encoded_bytes()));
-                    let source = sources.entry(id).or_insert_with(|| Source {
+                    let source = files.entry(id).or_insert_with(|| Source {
                         root: root.to_owned(),
                         relative,
                         project: project.clone(),
@@ -305,30 +365,37 @@ impl Inventory {
                 match location {
                     Location::Project => {
                         for project in &self.projects {
-                            visited += 1;
-                            if visited > MAX_SOURCES {
-                                return (sources, true);
+                            list.visited += 1;
+                            if list.visited > MAX_SOURCES
+                                || list.files.len() >= MAX_SOURCES
+                                || Instant::now() >= deadline
+                            {
+                                return false;
                             }
-                            add(Path::new(&project.root), Some(project.id.clone()));
+                            add(
+                                &mut list.files,
+                                Path::new(&project.root),
+                                Some(project.id.clone()),
+                            );
                         }
                     }
                     Location::Profile => {
                         if let Some(dir) = &profile {
-                            add(dir, None)
+                            add(&mut list.files, dir, None)
                         }
                     }
                     Location::User => {
                         if let Some(dir) = &user {
-                            add(dir, None)
+                            add(&mut list.files, dir, None)
                         }
                     }
                 }
-                if sources.len() >= MAX_SOURCES {
-                    return (sources, true);
+                if list.files.len() >= MAX_SOURCES {
+                    return false;
                 }
             }
         }
-        (sources, partial)
+        !partial
     }
 }
 

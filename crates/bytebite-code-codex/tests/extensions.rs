@@ -402,3 +402,121 @@ fn claude_project_plugins_and_servers_write_only_to_the_selected_project() {
     assert_eq!(fs::read_to_string(profile).unwrap(), initial_profile);
     assert!(!project.join(".claude/settings.json").exists());
 }
+
+#[tokio::test]
+async fn a_large_skill_inventory_does_not_disable_profile_plugins() {
+    use bytebite_code_contracts::{MarketplaceRequest, PluginAction};
+    use bytebite_code_opencode::OpenCodeProvider;
+    // The profile path comes from the process environment. Never change the
+    // running test suite's environment or point it at a real provider home.
+    const CHILD: &str = "BYTEBITE_TEST_EXTENSION_HOMES";
+    let Some(home) = std::env::var_os(CHILD) else {
+        let home = tempfile::tempdir().unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "a_large_skill_inventory_does_not_disable_profile_plugins",
+                "--nocapture",
+            ])
+            .env(CHILD, home.path())
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("XDG_CONFIG_HOME", home.path())
+            .status()
+            .unwrap();
+        assert!(result.success());
+        return;
+    };
+    let root = std::path::PathBuf::from(home);
+    let codex = root.join("codex");
+    let claude = root.join("claude");
+    let profile = root.join("opencode");
+    for folder in [&codex, &claude, &profile] {
+        fs::create_dir(folder).unwrap();
+    }
+    fs::write(
+        profile.join("opencode.json"),
+        r#"{"plugin":["my-plugin@1.2.0"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        codex.join("config.toml"),
+        "[plugins.'test@local']\nenabled=true\n",
+    )
+    .unwrap();
+    let mut registry = ProviderRegistry::new(
+        "codex",
+        Arc::new(CodexProvider::new(root.join("absent")).with_home(codex.clone())),
+    )
+    .unwrap();
+    registry
+        .register(
+            "claude",
+            Arc::new(ClaudeProvider::new(root.join("absent")).with_home(claude)),
+        )
+        .unwrap();
+    registry
+        .register(
+            "opencode",
+            Arc::new(OpenCodeProvider::new(root.join("absent"))),
+        )
+        .unwrap();
+    let engine = Engine::open_with_registry(root.clone(), registry, root.join("store"));
+    for index in 0..85 {
+        let folder = root.join(format!("project-{index}"));
+        fs::create_dir(&folder).unwrap();
+        engine
+            .dispatch(Command::AddProject {
+                command_id: format!("project-{index}"),
+                folder: folder.to_string_lossy().into_owned(),
+            })
+            .project_id
+            .unwrap();
+    }
+    let inventory = engine.extension_inventory().unwrap();
+    assert!(inventory.partial);
+    let market = inventory
+        .markets
+        .iter()
+        .find(|m| m.instance == "opencode")
+        .unwrap();
+    let packages = || {
+        engine.plugin_marketplace(MarketplaceRequest {
+            instance: market.instance.clone(),
+            binding: market.binding.clone(),
+            change: None,
+        })
+    };
+    let entries = packages().await.unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].selector, "my-plugin");
+    assert_eq!(entries[0].actions, [PluginAction::Update]);
+    let target = inventory
+        .files
+        .iter()
+        .find(|f| f.source == "config.toml" && f.project_id.is_none())
+        .unwrap();
+    assert!(target.writer.is_some());
+    engine
+        .change_extension(ExtensionChange {
+            id: target.id.clone(),
+            revision: target.revision.clone(),
+            edit: ExtensionEdit::SetEnabled {
+                extension: ExtensionKind::Plugin,
+                name: "test@local".into(),
+                enabled: false,
+            },
+        })
+        .unwrap();
+    assert!(
+        fs::read_to_string(codex.join("config.toml"))
+            .unwrap()
+            .contains("false")
+    );
+
+    // A real conflict in this same profile must still prevent updating.
+    fs::write(profile.join("opencode.jsonc"), "{}").unwrap();
+    let entries = packages().await.unwrap();
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].actions.is_empty());
+}
