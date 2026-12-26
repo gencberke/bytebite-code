@@ -1,6 +1,6 @@
 # Resume after a provider usage limit
 
-Status: draft
+Status: agreed
 
 [GEN-72](https://linear.app/gencberke/issue/GEN-72) records the visible design choice.
 

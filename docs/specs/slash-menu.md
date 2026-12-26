@@ -1,6 +1,6 @@
 # Provider commands and Skills in the slash menu
 
-Status: draft
+Status: agreed
 
 [GEN-75](https://linear.app/gencberke/issue/GEN-75) records the built defaults.
 

@@ -1,6 +1,6 @@
 # Optional Session worktrees
 
-Status: draft
+Status: agreed
 
 [GEN-74](https://linear.app/gencberke/issue/GEN-74) records the visible design choice.
 

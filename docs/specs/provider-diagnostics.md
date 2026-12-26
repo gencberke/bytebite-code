@@ -1,6 +1,6 @@
 # Provider communication logs
 
-Status: draft
+Status: agreed
 
 Source: [GEN-81](https://linear.app/gencberke/issue/GEN-81),
 [P16 and X15](../reference/t3code-inventory.md) and

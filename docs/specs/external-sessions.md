@@ -1,6 +1,6 @@
 # Import external Sessions
 
-Status: draft
+Status: agreed
 
 ## Purpose
 
@@ -138,5 +138,6 @@ peers. Refuse detected conflicts and keep the imported history readable. See the
 T3 Code `bbdc7dca`, `apps/server/src/project/AgentSessionScanner.ts`,
 `AgentSessionJson.ts`, `AgentSessionImporter.ts` and
 `apps/web/src/components/onboarding/WelcomePage.tsx`. T3 imports recent
-threads grouped by project. The layout awaits visual acceptance. The input-only reader remains
+threads grouped by project. [GEN-351](https://linear.app/gencberke/issue/GEN-351)
+settled the layout and entry point. The input-only reader remains
 independent of the choice of entry point and provider access.

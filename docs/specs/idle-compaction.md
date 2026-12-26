@@ -1,6 +1,6 @@
 # Compact a Session's provider context
 
-Status: draft
+Status: agreed
 
 [GEN-73](https://linear.app/gencberke/issue/GEN-73) and the [build outline](#build-outline) describe manual compaction and both automatic triggers, all built.
 

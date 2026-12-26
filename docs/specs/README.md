@@ -7,7 +7,7 @@ For a change that crosses boundaries, follow links to the owning rules.
 Check the [decision status](#decision-status) before implementing.
 Earlier references to D-50 explain how behavior was selected. [D-95](../decisions.md#d-95-bytebite-code-owns-product-decisions)
 governs new decisions. For a mixed draft, apply only the settled parts.
-For example, Dashboard has decided layouts and Session fork defers Bring back.
+For example, Session fork defers Bring back and History disk space separates shipped Part 1 from pending Part 2.
 
 ## Index
 

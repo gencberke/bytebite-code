@@ -1,12 +1,13 @@
 # Dashboard
 
-Status: draft
+Status: agreed
 
 [GEN-356](https://linear.app/gencberke/issue/GEN-356) ·
 [Layout](../design/surfaces.md#dashboard) ·
 [D-90](../decisions.md#d-90-let-the-owner-schedule-recaps-and-address-one-session).
 [D-94](../decisions.md#d-94-use-two-chat-first-dashboard-layouts) settles
-the layouts. The draft does not imply acceptance of the assembled app.
+the layouts, and the owner accepted [GEN-356](https://linear.app/gencberke/issue/GEN-356)
+on 2026-12-26.
 This is an owner-defined workflow. T3 Code at `469edb64a7`, `apps/web`,
 has no equivalent cross-project recap and chat.
 

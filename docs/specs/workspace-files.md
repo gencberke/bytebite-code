@@ -1,6 +1,6 @@
 # Workspace files
 
-Status: draft
+Status: agreed
 
 Source: [GEN-253](https://linear.app/gencberke/issue/GEN-253),
 [GEN-85](https://linear.app/gencberke/issue/GEN-85),

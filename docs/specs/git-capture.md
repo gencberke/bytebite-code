@@ -1,6 +1,6 @@
 # Git capture foundation
 
-Status: draft
+Status: agreed
 
 ## Purpose
 

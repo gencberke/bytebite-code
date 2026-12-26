@@ -1,6 +1,6 @@
 # Provider runtime lifetime and background tasks
 
-Status: draft
+Status: agreed
 
 D-64 governs runtime lifetime. See [Claude after Stop](#claude-after-stop)
 for the background continuation decision.

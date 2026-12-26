@@ -1,6 +1,6 @@
 # Provider-native subagents
 
-Status: draft
+Status: agreed
 
 Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `apps/server/src/orchestration-v2/{SubagentProjection.test,NativeChildWorkQuery}.ts`, `apps/server/src/orchestration-v2/Adapters/{CodexAdapterV2,ClaudeAdapterV2,AntigravityAdapterV2}.ts`, `apps/server/src/provider/acp/AntigravityProtocol.ts`, `packages/client-runtime/src/state/{subagentDisplay,threadExecution}.ts` and `apps/web/src/components/chat/{V2LifecycleRow,TimelineV2EventRow,ProviderSubagentBar,ChildThreadApprovals,NativeChildWorkDialog}.tsx`. Provider evidence: [provider subagents findings](../reference/m2-provider-subagents-findings.md), live Turns on Codex 0.172.0, Claude Code 2.1.330 and agy 1.5.24.
 
