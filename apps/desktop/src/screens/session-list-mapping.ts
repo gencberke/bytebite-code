@@ -1,5 +1,6 @@
 import type { BackgroundActivity, BackgroundSessions } from '@/app-source/background-tasks-source'
 import { providerRemovedReasons, type Project, type SessionSummary, type DraftState } from '@/generated/contracts'
+import type { SessionComputer } from '@/components/remote/session-computer'
 import type { ProjectView, SessionRowView, SessionState } from '@/components/session-list/session-list-view'
 import { draftTab } from '@/components/session-tabs/session-tabs'
 import type { SessionTabView } from '@/components/session-tabs/session-tab-strip'
@@ -188,7 +189,9 @@ export function sessionTabs(
   ids: string[],
   sessions: SessionSummary[],
   archived?: SessionSummary,
-  sidebar: { backgroundTaskSessions?: BackgroundSessions; readAtMs?: Readonly<Record<string, number>> } = {}
+  sidebar: { backgroundTaskSessions?: BackgroundSessions; readAtMs?: Readonly<Record<string, number>> } = {},
+  /** The other computer these Sessions run on. */
+  computer?: SessionComputer
 ) {
   const remaining = new Set(ids)
   remaining.delete(draftTab)
@@ -212,6 +215,7 @@ export function sessionTabs(
       id,
       title: session.title,
       provider: providerMark(session.provider),
+      computer,
       activity: { state, unread, lastActivityAtMs, hasBackgroundTask, readAtMs: sidebar.readAtMs?.[id] }
     }
   })

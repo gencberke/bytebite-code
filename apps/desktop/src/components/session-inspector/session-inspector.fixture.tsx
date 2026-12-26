@@ -6,6 +6,7 @@ import { BranchPicker } from '@/components/composer/branch-picker'
 import { branches } from '@/components/composer/branch-picker-samples'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { WindowBarEnd } from '@/fixtures/window-bar-frame'
+import type { SessionComputer } from '@/components/remote/session-computer'
 import { SessionActions } from '@/components/session-view/session-actions'
 import { SessionInspector } from './session-inspector'
 import {
@@ -24,7 +25,7 @@ import type { SessionInspectorView } from './session-inspector-view'
 
 const ignore = () => undefined
 
-const fixture = (view: SessionInspectorView, open = true, withAttachments = false) =>
+const fixture = (view: SessionInspectorView, open = true, withAttachments = false, computer?: SessionComputer) =>
   defineFixture({
     render: () => (
       <WindowBarEnd>
@@ -42,6 +43,7 @@ const fixture = (view: SessionInspectorView, open = true, withAttachments = fals
               : undefined
           }
           view={view}
+          computer={computer}
           onOpenChanges={ignore}
           onOpenSubagents={ignore}
           onShowTask={ignore}
@@ -67,6 +69,18 @@ export const attachments = fixture(
   true,
   true
 )
+/** The computer the Session runs on, and its connection while it is not simply there. Pending owner review. */
+export const onThisComputer = fixture(noTasksInspector, true, false, {
+  name: 'Mac Air',
+  kind: 'laptop',
+  remote: false,
+  connection: 'connected'
+})
+const server = { name: 'Mac Server', kind: 'desktop', remote: true } as const
+export const onAnotherComputer = fixture(noTasksInspector, true, false, { ...server, connection: 'connected' })
+export const computerReconnecting = fixture(noTasksInspector, true, false, { ...server, connection: 'reconnecting' })
+export const computerRestored = fixture(noTasksInspector, true, false, { ...server, connection: 'restored' })
+export const computerOffline = fixture(noTasksInspector, true, false, { ...server, connection: 'offline' })
 export const severalTasks = fixture(severalTasksInspector)
 export const oneStopping = fixture(stoppingInspector)
 export const stopNotConfirmed = fixture(stopUnconfirmedInspector)

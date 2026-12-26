@@ -19,6 +19,7 @@ import { SessionStateIcon } from '@/components/session-list/session-state-icon'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
+import { ComputerMark, connectionLabel, type SessionComputer } from '@/components/remote/session-computer'
 import { cn } from '@/lib/class-names'
 
 export type SessionTabView = {
@@ -30,6 +31,8 @@ export type SessionTabView = {
   settings?: boolean
   /** The Session's provider, whose mark leads the tab. */
   provider?: ProviderView
+  /** The other computer the Session runs on, beside the provider's mark. A local Session has none. */
+  computer?: SessionComputer
   /** The Session's state, shown at the tab's end as its sidebar row shows it. */
   activity?: { state: SessionState; unread: boolean } & SessionActivity
 }
@@ -59,6 +62,24 @@ function TabState({ activity }: { activity: NonNullable<SessionTabView['activity
       state={state}
       className="can-hover:group-hover/tab:sr-only can-hover:group-has-[:focus-visible]/tab:sr-only can-hover:group-has-data-[state=open]/tab:sr-only"
     />
+  )
+}
+
+/** Where a remote Session runs. Its connection speaks up only while it is not simply there. */
+function TabComputer({ computer }: { computer: SessionComputer }) {
+  const state = connectionLabel[computer.connection]
+  return (
+    <span
+      data-slot="session-tab-computer"
+      title={state ? `${computer.name} · ${state}` : computer.name}
+      className="flex shrink-0 text-muted-foreground"
+    >
+      <ComputerMark computer={computer} />
+      <span className="sr-only">
+        On {computer.name}
+        {state ? `, ${state}` : ''}:
+      </span>
+    </span>
   )
 }
 
@@ -146,6 +167,7 @@ export function SessionTabStrip({
                 ) : (
                   <Icon className="size-4 shrink-0" />
                 )}
+                {tab.computer ? <TabComputer computer={tab.computer} /> : null}
                 <span className="min-w-0 flex-1 text-fade">{tab.title}</span>
                 {tab.activity ? <TabState activity={tab.activity} /> : null}
               </RowButton>

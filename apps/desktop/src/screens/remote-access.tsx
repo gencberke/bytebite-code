@@ -1,6 +1,8 @@
+import { useSyncExternalStore } from 'react'
 import type { ClientState, RemoteClient } from '@/app/remote-client'
 import { useRemoteDevices } from '@/app/use-remote-devices'
 import type { RemoteDevices, RemoteSource, RemoteState } from '@/app-source/remote-source'
+import { ConnectionRequests } from '@/components/remote/connection-request'
 import type { ConnectionRequest, DeviceView, Permission, RemoteView } from '@/components/remote/remote-view'
 import type { RemoteDirectoryDevice } from '@/generated/contracts'
 import { otherDevices } from './device-list'
@@ -23,6 +25,19 @@ export function connectionRequests(source: RemoteSource, state: RemoteState): Co
       decide: (approve, chosen) =>
         void source.submit({ kind: 'decide', requestId, clientId, digits, approve, scopes: approve ? chosen : [] })
     }))
+}
+
+/** Devices asking to use this computer, over whatever screen is open. */
+export function IncomingRequests({ source }: { source: RemoteSource }) {
+  const state = useSyncExternalStore(source.subscribe, source.read)
+  return (
+    <ConnectionRequests
+      requests={connectionRequests(source, state)}
+      busy={!!state.busy}
+      unapproved={state.unapproved}
+      onAcknowledge={source.acknowledge}
+    />
+  )
 }
 
 function computerStatus({ status, stale, busy }: RemoteState) {

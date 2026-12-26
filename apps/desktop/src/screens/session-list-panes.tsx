@@ -3,6 +3,7 @@ import { useContext, useSyncExternalStore } from 'react'
 import { EnvironmentListsContext, type EnvironmentLists } from '@/app/environment-lists'
 import { DeviceFilter } from '@/components/remote/device-filter'
 import { EnvironmentContext } from '@/components/remote/environment'
+import { useSessionComputer } from '@/components/remote/session-computer'
 import { listOwner, useMergedLists, type ListedEnvironment } from './merged-lists'
 import { SessionArchiveChoice } from './session-archive-choice'
 import { SessionDeletion } from './session-deletion'
@@ -238,6 +239,7 @@ export function TabsPane({
   settings?: SettingsTab
   sessionActions: (row: SessionSummary) => SessionMenuActions
 }) {
+  const computer = useSessionComputer()
   const { sessions, projects, readAtMs } = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
   const source = controller.source.backgroundTasks
   const backgroundTaskSessions = useSyncExternalStore(source?.subscribe ?? subscribeToNothing, () =>
@@ -247,7 +249,13 @@ export function TabsPane({
     const summary = controller.selectedSession.read().control?.summary
     return summary?.archive ? summary : undefined
   })
-  const { tabs: views, rows } = sessionTabs(tabs.ids, sessions, archived, { backgroundTaskSessions, readAtMs })
+  const { tabs: views, rows } = sessionTabs(
+    tabs.ids,
+    sessions,
+    archived,
+    { backgroundTaskSessions, readAtMs },
+    computer?.remote ? computer : undefined
+  )
   if (mobile) {
     const projectId = rows.get(tabs.current)?.projectId
     return (

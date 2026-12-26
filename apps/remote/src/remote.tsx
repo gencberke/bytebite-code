@@ -214,6 +214,7 @@ function Environment({
     id: current.binding.requestId,
     name: current.device.label,
     kind: current.device.kind,
+    offline: !stale && !current.device.online,
     busy: false,
     computers: computers.map(({ binding, device }) => ({
       id: binding.requestId,

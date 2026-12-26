@@ -11,6 +11,8 @@ export type EnvironmentMenu = {
   id: string
   name: string
   kind?: DeviceKind
+  /** The computer on screen is known to be off or closed, rather than reconnecting. */
+  offline?: boolean
   computers: Computer[]
   busy: boolean
   error?: string

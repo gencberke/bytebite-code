@@ -2,25 +2,12 @@ import { useSyncExternalStore } from 'react'
 import { EnvironmentListsContext, useEnvironmentLists, useListedWorkspace } from '@/app/environment-lists'
 import type { RemoteClient } from '@/app/remote-client'
 import type { SessionController } from '@/app/session-controller'
-import type { RemoteDevices, RemoteSource } from '@/app-source/remote-source'
-import { ConnectionRequests } from '@/components/remote/connection-request'
+import type { RemoteDevices } from '@/app-source/remote-source'
 import { DevicesDialog } from '@/components/remote/devices-dialog'
 import { EnvironmentContext, type EnvironmentMenu } from '@/components/remote/environment'
-import { connectionRequests, useRemoteView } from './remote-access'
+import { IncomingRequests, useRemoteView } from './remote-access'
 import { SessionScreen, useSessionWorkspace } from './session-screen'
 import { ConnectedWorkspace } from './connected-workspace'
-
-function IncomingRequests({ source }: { source: RemoteSource }) {
-  const state = useSyncExternalStore(source.subscribe, source.read)
-  return (
-    <ConnectionRequests
-      requests={connectionRequests(source, state)}
-      busy={!!state.busy}
-      unapproved={state.unapproved}
-      onAcknowledge={source.acknowledge}
-    />
-  )
-}
 
 function Devices({ remote }: { remote: RemoteDevices }) {
   return <DevicesDialog view={useRemoteView(remote)} onClose={remote.client.dismiss} />
@@ -52,6 +39,7 @@ export function EnvironmentWorkspace({
     id: peer?.grantId ?? 'local',
     name: peer?.label ?? ownName,
     kind: peer ? hostOf(peer.hostId)?.kind : own?.kind,
+    offline: !!peer && !!status?.available && hostOf(peer.hostId)?.online === false,
     busy: !!state.busy,
     computers: [
       { id: 'local', name: ownName, kind: own?.kind, selected: !peer, online: true },

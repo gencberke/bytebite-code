@@ -1,5 +1,6 @@
 // Fixture support: the tab strip on fixed Session data, following a local selection.
 import { useState } from 'react'
+import type { SessionComputer } from '@/components/remote/session-computer'
 import { sessions } from '@/components/session-list/session-list-samples'
 import { settingsTabTitle } from './session-tab-wording'
 import { draftTab, settingsTab } from './session-tabs'
@@ -8,11 +9,11 @@ import { useSessionTabs } from './use-session-tabs'
 
 type SampleId = keyof typeof sessions
 
-const view = (id: string): SessionTabView => {
+const view = (id: string, computer?: SessionComputer): SessionTabView => {
   if (id === draftTab) return { id, title: 'New session', draft: true }
   const session = sessions[id as SampleId]
   const { title, provider, state, unread, timeLabel } = session
-  return { id, title, provider, activity: { state, unread, timeLabel } }
+  return { id, title, provider, computer, activity: { state, unread, timeLabel } }
 }
 
 const noop = () => {}
@@ -22,7 +23,8 @@ export function SessionTabsDemo({
   selected: initialSelected = 'idempotency',
   draft = false,
   settings,
-  openMenuId
+  openMenuId,
+  computer
 }: {
   open?: (SampleId | typeof draftTab)[]
   selected?: SampleId
@@ -32,6 +34,8 @@ export function SessionTabsDemo({
   settings?: boolean
   /** The tab whose "···" menu renders open. */
   openMenuId?: SampleId
+  /** The other computer the Sessions run on. */
+  computer?: SessionComputer
 }) {
   const [selected, setSelected] = useState<string | undefined>(draft ? undefined : initialSelected)
   const tabs = useSessionTabs({
@@ -43,7 +47,10 @@ export function SessionTabsDemo({
   })
   return (
     <SessionTabStrip
-      tabs={[...tabs.ids.map(view), ...(settings ? [{ id: settingsTab, title: settingsTabTitle, settings }] : [])]}
+      tabs={[
+        ...tabs.ids.map((id) => view(id, computer)),
+        ...(settings ? [{ id: settingsTab, title: settingsTabTitle, settings }] : [])
+      ]}
       currentId={settings ? settingsTab : tabs.current}
       onSelect={tabs.select}
       onClose={tabs.close}

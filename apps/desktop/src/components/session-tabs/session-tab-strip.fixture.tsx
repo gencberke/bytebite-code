@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { defineFixture } from '@/fixtures/define-fixture'
+import type { ComputerConnection } from '@/components/remote/session-computer'
 import { draftTab } from './session-tabs'
 import { SessionTabsDemo } from './session-tabs-demo'
 
@@ -18,6 +19,25 @@ export const openSessions = defineFixture({
     <Bar>
       <SessionTabsDemo />
     </Bar>
+  )
+})
+
+const onComputer = (connection: ComputerConnection, kind: 'laptop' | 'desktop' = 'laptop') => (
+  <Bar>
+    <SessionTabsDemo computer={{ name: 'Mac Air', kind, remote: true, connection }} />
+  </Bar>
+)
+/** Sessions on another computer: its device after the provider, or what its connection is going through. Pending owner review. */
+export const remoteSessions = defineFixture({
+  width: 900,
+  render: () => (
+    <div className="flex flex-col gap-3">
+      {onComputer('connected')}
+      {onComputer('connected', 'desktop')}
+      {onComputer('reconnecting')}
+      {onComputer('restored')}
+      {onComputer('offline')}
+    </div>
   )
 })
 

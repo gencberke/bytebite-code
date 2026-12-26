@@ -1,3 +1,4 @@
+import { ComputerMark, connectionLabel, type SessionComputer } from '@/components/remote/session-computer'
 import { useLocalHistory, type LocalHistory } from './local-history'
 import { Checkbox } from '@/components/ui/checkbox'
 import { changedFilesSummary } from '@/components/side-panel/panel-tool-wording'
@@ -45,6 +46,8 @@ type LoadAttachments = (offset: number) => Promise<AttachmentPage>
 type SessionInspectorProps = {
   localHistory?: LocalHistory
   view: SessionInspectorView
+  /** The computer the Session runs on, where the app knows its computers. */
+  computer?: SessionComputer
   loadAttachments?: LoadAttachments
   attachmentRevision?: string
   open?: boolean
@@ -79,6 +82,7 @@ type SessionInspectorProps = {
  */
 export function SessionInspector({
   view,
+  computer,
   localHistory,
   loadAttachments,
   attachmentRevision,
@@ -166,6 +170,11 @@ export function SessionInspector({
             </>
           )}
         </section>
+        {computer && (
+          <Section label="Environment">
+            <Environment computer={computer} />
+          </Section>
+        )}
         {loadAttachments && <Attachments key={attachmentRevision} load={loadAttachments} />}
         {sideChat && (
           <Section label="Side chat">
@@ -260,6 +269,25 @@ export function SessionInspector({
         ) : null}
       </PopoverContent>
     </Popover>
+  )
+}
+
+/** The computer the Session runs on. A healthy connection goes without saying. */
+function Environment({ computer }: { computer: SessionComputer }) {
+  const state = connectionLabel[computer.connection]
+  return (
+    <Row
+      icon={<ComputerMark computer={computer} className="size-4" />}
+      trailing={
+        <span role="status" className="shrink-0 text-xs text-muted-foreground">
+          {state ?? (computer.remote || computer.name === 'This computer' ? '' : 'This computer')}
+        </span>
+      }
+    >
+      <bdi title={computer.name} className="min-w-0 truncate">
+        {computer.name}
+      </bdi>
+    </Row>
   )
 }
 

@@ -6,6 +6,7 @@ import { useCallback, useMemo, useRef, useSyncExternalStore, type ReactNode } fr
 import type { TaskNavigation } from '@/components/session-view/session-view'
 import type { SelectedSessionView, SessionController } from '@/app/session-controller'
 import type { SessionHistoryState } from '@/app/session-history-state'
+import { useSessionComputer } from '@/components/remote/session-computer'
 import { SessionInspector } from '@/components/session-inspector/session-inspector'
 import { ComposerBranchPicker } from './composer-branch-picker'
 import type { ModelLabel } from './model-labels'
@@ -88,6 +89,7 @@ export function SessionInspectorPane({
   const side = useSyncExternalStore(controller.sideChats.subscribe, () =>
     open ? controller.sideChats.read(selected) : undefined
   )
+  const computer = useSessionComputer()
   const store = controller.selectedSession
   const control = useSyncExternalStore(store.subscribe, () => store.read().control)
   const history = useSyncExternalStore(store.subscribe, () => {
@@ -159,6 +161,7 @@ export function SessionInspectorPane({
                 }
               : undefined
           }
+          computer={computer}
           view={sessionInspectorView(control, context, changes, tasks ?? [], now, modelLabelFor, subagents)}
           localHistory={
             refresh &&
