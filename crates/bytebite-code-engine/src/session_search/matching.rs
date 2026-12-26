@@ -12,8 +12,15 @@ fn workspace_image(url: &str) -> bool {
     !url.is_empty()
         && !url.starts_with('#')
         && !matches!(url.as_bytes(), [b'/' | b'\\', b'/' | b'\\', ..])
-        && !url.split_once(':').is_some_and(|(scheme, _)| {
-            scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && !url.split_once(':').is_some_and(|(scheme, rest)| {
+            // One letter before a separator is a Windows drive, as the chat reads it.
+            let separator = |start: &str| {
+                rest.get(..start.len())
+                    .is_some_and(|s| s.eq_ignore_ascii_case(start))
+            };
+            let drive = scheme.len() == 1 && ["/", "\\", "%2f", "%5c"].into_iter().any(separator);
+            !drive
+                && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
                 && scheme
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
