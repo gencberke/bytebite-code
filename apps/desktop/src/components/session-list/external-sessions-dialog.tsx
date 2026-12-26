@@ -27,7 +27,7 @@ export function ExternalSessionsDialog({
   live
 }: {
   view: ExternalSessionsView
-  live?: { busy: boolean; notice?: string; error?: string }
+  live?: { busy: boolean; scanning: boolean; sources: string; refresh(): void; notice?: string; error?: string }
   open: boolean
   trigger: ReactElement
   step: ExternalSessionsPreviewStep
@@ -79,19 +79,21 @@ export function ExternalSessionsDialog({
           </DialogTitle>
           <DialogDescription>
             {reviewing
-              ? 'Choose conversations from local history to add to this project.'
+              ? live
+                ? 'Choose one conversation from the last 30 days in this project.'
+                : 'Choose conversations from local history to add to this project.'
               : confirming
                 ? live
                   ? 'Check the conversation and destination before importing.'
                   : 'Confirm which conversations this sample would import.'
                 : 'This preview recorded your selection. Your project and local history were untouched.'}
           </DialogDescription>
-          {live?.notice && (
-            <p role="status" className="text-xs text-muted-foreground">
+          {reviewing && live?.notice && (
+            <p role="status" className="max-h-24 overflow-y-auto text-xs wrap-anywhere text-muted-foreground">
               {live.notice}
             </p>
           )}
-          {live?.error && (
+          {confirming && live?.error && (
             <p role="alert" className="text-xs text-chat-warning">
               {live.error}
             </p>
@@ -109,14 +111,22 @@ export function ExternalSessionsDialog({
               </dd>
             </div>
             <div className="min-w-0 space-y-1">
-              <dt className="text-xs text-muted-foreground">Source profile</dt>
+              <dt className="text-xs text-muted-foreground">
+                {live && reviewing ? 'Local profiles' : 'Source profile'}
+              </dt>
               <dd className="flex items-start gap-2 font-medium">
-                <span aria-hidden="true" className="mt-0.5 text-muted-foreground">
-                  <ProviderMark provider={view.provider} />
-                </span>
-                <span className="min-w-0 wrap-anywhere">
-                  {view.provider.name} · {view.profile}
-                </span>
+                {live ? (
+                  <span className="min-w-0 wrap-anywhere">{reviewing ? live.sources : selected[0]?.source}</span>
+                ) : (
+                  <>
+                    <span aria-hidden="true" className="mt-0.5 text-muted-foreground">
+                      <ProviderMark provider={view.provider} />
+                    </span>
+                    <span className="min-w-0 wrap-anywhere">
+                      {view.provider.name} · {view.profile}
+                    </span>
+                  </>
+                )}
               </dd>
             </div>
           </dl>
@@ -134,11 +144,17 @@ export function ExternalSessionsDialog({
               )}
               <div className="min-w-0 space-y-1">
                 <p className="text-row font-medium">
-                  {history.kind === 'empty' ? 'No recent conversations' : 'Local history unavailable'}
+                  {history.kind === 'empty'
+                    ? live
+                      ? 'No conversations available to import'
+                      : 'No recent conversations'
+                    : 'Local history unavailable'}
                 </p>
                 <p className="text-xs text-muted-foreground">
                   {history.kind === 'empty'
-                    ? 'This profile has no matching conversations for this project in the last 30 days.'
+                    ? live
+                      ? 'Check that you selected the project folder where the conversation started. You can add profiles in Settings.'
+                      : 'This profile has no matching conversations for this project in the last 30 days.'
                     : history.reason}
                 </p>
               </div>
@@ -183,7 +199,7 @@ export function ExternalSessionsDialog({
                 )}
                 <p>Import reads local history without changing it or running the provider.</p>
                 {live ? (
-                  selected.some((item) => item.readOnly) ? (
+                  !selected.length ? null : selected.some((item) => item.readOnly) ? (
                     <p>This copy is read-only. Continue in the original client.</p>
                   ) : (
                     <p>
@@ -208,9 +224,14 @@ export function ExternalSessionsDialog({
           ) : (
             <span />
           )}
-          <DialogFooter className="flex-row justify-end">
+          <DialogFooter className="flex-row flex-wrap justify-end">
             {reviewing ? (
               <>
+                {live && (
+                  <Button variant="ghost" disabled={live.scanning} onClick={live.refresh}>
+                    Refresh
+                  </Button>
+                )}
                 <Button variant="ghost" onClick={() => onOpenChange(false)}>
                   {available ? 'Cancel' : 'Close'}
                 </Button>
@@ -222,11 +243,15 @@ export function ExternalSessionsDialog({
               </>
             ) : confirming ? (
               <>
-                <Button variant="ghost" disabled={live?.busy} onClick={() => onStepChange('review')}>
-                  Back
+                <Button
+                  variant="ghost"
+                  disabled={live?.busy}
+                  onClick={() => (live?.error ? live.refresh() : onStepChange('review'))}
+                >
+                  {live?.error ? 'Refresh history' : 'Back'}
                 </Button>
                 <Button
-                  disabled={live?.busy || !selected.length || selected.length !== selection.length}
+                  disabled={live?.busy || !!live?.error || !selected.length || selected.length !== selection.length}
                   onClick={() => onStepChange('confirmed')}
                 >
                   {live ? (live.busy ? 'Importing…' : 'Import session') : 'Confirm sample'}
@@ -260,6 +285,7 @@ function ConversationRow({
       </span>
       <span id={detailsId} className="flex flex-wrap gap-x-2 gap-y-1 text-xs text-muted-foreground">
         <span>
+          {conversation.source && <>{conversation.source} · </>}
           {conversation.readOnly ? 'Read-only · ' : null}
           {conversation.age} ·{' '}
           {conversation.omittedCount ? `${conversation.messageCount - conversation.omittedCount} of ` : ''}

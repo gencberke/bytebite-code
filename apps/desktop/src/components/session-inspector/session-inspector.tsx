@@ -13,7 +13,7 @@ import {
 import { SentImage } from '@/components/attachments/attachment-details'
 import type { AttachmentDetailView } from '@/components/attachments/attachment-view'
 import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
-import { ClipboardWriter } from '@/components/session-timeline/copy-button'
+import { ClipboardWriter, CopyButton } from '@/components/session-timeline/copy-button'
 import { ContextRingMark } from '@/components/composer/context-usage-ring'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { BackgroundTaskMark } from '@/components/session-timeline/background-task-row'
@@ -208,7 +208,7 @@ export function SessionInspector({
           <Context view={view} />
         </Section>
         {view.resumeCommand && !running ? (
-          <SessionExport key={view.resumeCommand} command={view.resumeCommand} />
+          <SessionExport key={view.resumeCommand.command} {...view.resumeCommand} view={view} />
         ) : null}
       </PopoverContent>
     </Popover>
@@ -527,11 +527,40 @@ const tasksLabel = (n: number) => (n === 1 ? '1 background task' : `${n} backgro
 const stayOpen = (event: Event) => event.preventDefault()
 const subagentsRunningLabel = (n: number) => (n === 1 ? '1 subagent running' : `${n} subagents running`)
 
-function SessionExport({ command }: { command: string }) {
+function SessionExport({
+  command,
+  automatic,
+  view
+}: {
+  command: string
+  automatic: boolean
+  view: SessionInspectorView
+}) {
   const writeText = useContext(ClipboardWriter)
   const [message, setMessage] = useState('')
   return (
     <Section label="Export session">
+      <p className="px-2 py-1 text-xs text-muted-foreground">
+        {automatic
+          ? 'Quit ByteBite, then paste into Terminal. The command uses the original folder and profile.'
+          : 'Quit ByteBite and run in the original folder with the same profile.'}{' '}
+        Later CLI messages won’t sync here.
+      </p>
+      {!automatic && (
+        <>
+          <ExportPath label="Working folder" path={view.workspace.path} />
+          {view.profileHome ? (
+            <ExportPath
+              label={view.provider.name === 'Claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME'}
+              path={view.profileHome}
+            />
+          ) : (
+            <p className="px-2 text-xs text-chat-warning">
+              Profile folder unknown. Check the original profile before resuming.
+            </p>
+          )}
+        </>
+      )}
       <RowButton
         variant="menu"
         onClick={async () => {
@@ -549,9 +578,18 @@ function SessionExport({ command }: { command: string }) {
         {message}
       </p>
       <code className="px-2 py-1 text-xs wrap-anywhere select-text">{command}</code>
-      <p className="px-2 py-1 text-xs text-muted-foreground">
-        Quit ByteBite first. Run in this folder with the same profile. Later CLI messages won’t sync here.
-      </p>
     </Section>
+  )
+}
+
+function ExportPath({ label, path }: { label: string; path: string }) {
+  return (
+    <div className="flex items-center gap-2 px-2 py-1 text-xs">
+      <div className="min-w-0 flex-1">
+        <p className="text-muted-foreground">{label}</p>
+        <code className="wrap-anywhere select-text">{path}</code>
+      </div>
+      <CopyButton label={'Copy ' + label} text={path} />
+    </div>
   )
 }

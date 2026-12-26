@@ -3,6 +3,7 @@ import type { ProviderView } from './session-list-view'
 export type ExternalConversation = {
   id: string
   title: string
+  source?: string
   age: string
   /** Number of eligible messages in the source, including messages omitted from import. */
   messageCount: number

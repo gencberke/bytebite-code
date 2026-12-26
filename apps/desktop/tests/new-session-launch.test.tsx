@@ -9,6 +9,7 @@ import type { Command, EngineUpdate, ProviderCheck, SessionSummary, Snapshot } f
 
 // The real source over a scripted engine (tests/app); typed here only as far as this test uses it.
 type Engine = {
+  invoke(name: string, args: Record<string, unknown>): Promise<unknown>
   snapshot: Snapshot
   dispatched: Command[]
   decide: (command: Command) => string | undefined
@@ -171,6 +172,60 @@ test('New session names its Project in the headline, keeps provider actions in t
     assert.equal(heading.textContent, 'What should we work on in Terminal?')
     assert.equal(projectPicker.title, project.root)
     assert.doesNotMatch(launch.textContent ?? '', /project default/)
+    // An unreadable default profile must not hide another profile or redirect its import.
+    const invoke = engine.invoke.bind(engine)
+    const imports: unknown[] = []
+    let releaseRead!: () => void
+    const firstRead = new Promise<void>((resolve) => {
+      releaseRead = resolve
+    })
+    let reads = 0
+    engine.invoke = async (name, args) => {
+      if (name === 'preview_external_sessions') {
+        if (++reads === 1) await firstRead
+        if (args.instance !== 'claude') throw new Error('Unavailable')
+        return {
+          entries: [
+            { revision: 'reviewed', title: 'Claude review', modifiedMs: 100, messages: 2, omitted: 0, resumable: false }
+          ],
+          partial: false,
+          duplicates: 0,
+          skipped: 0
+        }
+      }
+      if (name === 'import_external_session') {
+        imports.push(args)
+        throw new Error('History changed')
+      }
+      return invoke(name, args)
+    }
+    const press = async (label: string) => {
+      const scope = window.document.querySelector('[role="dialog"]') ?? launch
+      const button = [...scope.querySelectorAll('button')].find((item) => item.textContent?.trim() === label)
+      assert.ok(button, label)
+      await React.act(async () => button.click())
+      await flush()
+    }
+    await press('Import session')
+    await press('Close')
+    await press('Import session')
+    assert.equal(reads, 1, 'reopening waits for the previous disk read')
+    await React.act(async () => releaseRead())
+    await flush()
+    assert.equal(reads, 3, 'only the new review continues through both profiles')
+    const dialog = window.document.querySelector('[role="dialog"]')!
+    assert.match(dialog.textContent!, /Couldn’t read/)
+    assert.match(dialog.textContent!, /Claude review/)
+    await React.act(async () => dialog.querySelector<HTMLElement>('[role="checkbox"]')!.click())
+    await press('Preview import')
+    assert.match(dialog.textContent!, /This copy is read-only/)
+    await press('Import session')
+    assert.deepEqual(imports, [{ projectId: project.id, instance: 'claude', revision: 'reviewed' }])
+    assert.match(dialog.textContent!, /History changed/)
+    await press('Refresh history')
+    assert.equal(dialog.querySelector('[role="checkbox"]')?.getAttribute('aria-checked'), 'false')
+    await press('Cancel')
+    engine.invoke = invoke
     await React.act(async () => modelPicker().click())
     await flush()
     const defaultAction = (label: string) =>

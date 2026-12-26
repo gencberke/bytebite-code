@@ -9,7 +9,8 @@ export type InspectorTaskView = Pick<
 >
 
 export type SessionInspectorView = {
-  resumeCommand?: string
+  resumeCommand?: { command: string; automatic: boolean }
+  profileHome?: string
   /**
    * Where the Session works: its folder, and its Git branch unless the folder has no Git. A Session
    * in a linked worktree names the worktree's folder (GEN-74); one whose worktree is gone says why.

@@ -4,8 +4,6 @@ import type { ProviderState } from '@/app-source/provider-source'
 import type { SessionController } from '@/app/session-controller'
 import { ImportSession } from '@/components/session-list/import-session'
 import { providerMark } from './provider-mapping'
-import type { ExternalSessions } from '@/generated/contracts'
-import type { ExternalSessionsView } from '@/components/session-list/external-sessions-view'
 import { ProjectDefault } from '@/components/new-session/project-default'
 import { projectModel, saveProjectModel } from '@/app/project-preferences'
 import { LaunchConnectionNotice } from '@/components/new-session/launch-connection'
@@ -13,7 +11,7 @@ import { NewSessionLaunch, newSessionPlaceholder } from '@/components/new-sessio
 import { workspaceLead } from '@/components/new-session/workspace-picker'
 import { ProjectPicker } from '@/components/new-session/project-picker'
 import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
-import type { DraftState } from '@/generated/contracts'
+import type { DraftState, ExternalSessions } from '@/generated/contracts'
 import { providerTarget, versionNoticeOf, type VersionWarnings } from './provider-target'
 import { ComposerWorkspaceMenu, workspaceChoiceView } from './composer-workspace-menu'
 import { ComposerPane } from './session-composer'
@@ -71,6 +69,14 @@ export function LaunchPane({
       }
   const waiting = waitingSessions(controller)
   const external = controller.source.externalSessions
+  const sources = (providers?.instances ?? [])
+    .filter(({ provider }) => provider === 'Claude' || provider === 'Codex')
+    .map(({ id, provider, name, profile }) => ({
+      id,
+      provider: providerMark(provider),
+      name,
+      revision: profile?.revision
+    }))
   const { scene, movement, strength } = useChosenScene(controller.source)
   return (
     <NewSessionLaunch
@@ -79,19 +85,13 @@ export function LaunchPane({
       sceneStrength={strength}
       waiting={{ count: waiting.length, onOpen: () => void controller.select(waiting[0]?.id) }}
       actions={
-        currentProject &&
-        providers &&
-        external &&
-        workspaceChecked &&
-        setup.projectId === currentProject.id &&
-        (setup.provider === 'Claude' || setup.provider === 'Codex') ? (
+        currentProject && sources.length && external && workspaceChecked && setup.projectId === currentProject.id ? (
           <ImportSession
-            key={JSON.stringify([currentProject.id, setup.providerInstance, target.instance?.profile?.revision])}
-            preview={async () => importPreview(await external.preview(currentProject.id, setup.providerInstance))}
-            importSession={(revision) => external.importSession(currentProject.id, setup.providerInstance, revision)}
+            key={JSON.stringify([currentProject.id, currentProject.root, sources])}
+            sources={sources}
+            preview={async (instance) => importPreview(await external.preview(currentProject.id, instance))}
+            importSession={(instance, revision) => external.importSession(currentProject.id, instance, revision)}
             project={currentProject.root ?? currentProject.name}
-            profile={target.instance?.name ?? setup.provider}
-            provider={providerMark(setup.provider)}
             onOpen={controller.select}
           />
         ) : undefined
@@ -194,27 +194,22 @@ export function LaunchPane({
   )
 }
 
-function importPreview(result: ExternalSessions): Pick<ExternalSessionsView, 'history'> & { notice: string } {
-  const notice = [
-    result.partial ? 'Only part of the history could be checked.' : null,
-    result.duplicates ? result.duplicates + ' already imported or duplicate.' : null,
-    result.skipped ? result.skipped + ' skipped.' : null
-  ]
-    .filter(Boolean)
-    .join(' ')
-  const history: ExternalSessionsView['history'] = result.entries.length
-    ? {
-        kind: 'recent',
-        conversations: result.entries.map((entry) => ({
-          id: entry.revision,
-          title: entry.title,
-          age: new Date(entry.modifiedMs).toLocaleString(),
-          messageCount: entry.messages + entry.omitted,
-          omittedCount: entry.omitted,
-          availability: 'available',
-          readOnly: !entry.resumable
-        }))
-      }
-    : { kind: 'empty' }
-  return { notice, history }
+function importPreview(result: ExternalSessions) {
+  const notices: string[] = []
+  if (result.partial) notices.push('Only part of the history could be checked.')
+  if (result.duplicates) notices.push(result.duplicates + ' already imported or duplicate.')
+  if (result.skipped) notices.push(result.skipped + ' skipped.')
+  return {
+    notices,
+    conversations: result.entries.map((entry) => ({
+      id: entry.revision,
+      title: entry.title,
+      modified: entry.modifiedMs,
+      age: new Date(entry.modifiedMs).toLocaleString(),
+      messageCount: entry.messages + entry.omitted,
+      omittedCount: entry.omitted,
+      availability: 'available' as const,
+      readOnly: !entry.resumable
+    }))
+  }
 }

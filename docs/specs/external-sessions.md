@@ -66,7 +66,12 @@ and cannot interrupt a blocked filesystem call.
 
 ## Admission and recovery
 
-Use **Import session** below the composer for the selected Project and Codex or Claude profile. Review one conversation at a time. Show the source, destination, summary and
+Use **Import session** below the composer for the selected Project. Check
+configured Codex and Claude profiles one at a time, independently of the
+composer selection. Show matches as they arrive, newest first, with the
+source on each row. Keep readable results when another profile fails.
+Refresh clears the selection and starts a new review. Review one
+conversation at a time. Show the source, destination, summary and
 omissions before importing. Start with nothing selected. Bind confirmation
 to the reviewed profile, Project and source revisions. A change requires
 fresh review, including when a selected conversation disappears.
@@ -95,7 +100,11 @@ Claude imports remain readable only.
 
 Session details offers **Export session** for an idle Codex or Claude
 conversation with a native UUID. Copy the CLI resume command for use
-after quitting ByteBite, from the original folder and profile. This
+after quitting ByteBite. On macOS a subshell sets the working folder and
+provider home for that command alone. Require absolute paths with only
+letters, marks, numbers, spaces and simple path punctuation. Quote both
+paths and stop if either directory is missing. Otherwise offer the bare
+command and separately copyable paths, warning on an unknown home. This
 does not write provider files or synchronize later CLI activity.
 
 ## Acceptance

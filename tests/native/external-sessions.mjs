@@ -1,6 +1,8 @@
+import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { mkdir, realpath, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { executableName } from '../../scripts/toolchain.mjs'
 import { until } from './codex-app.mjs'
 
 const id = '4f607aed-bc67-4768-86b7-b598d6ed1cd6'
@@ -25,13 +27,32 @@ export async function prepareImport(app) {
   await writeFile(source, records.map((record) => JSON.stringify(record)).join('\n'))
   await writeFile(join(app.control, 'conversation-' + id), '')
   await writeFile(join(app.control, 'resume-path'), await realpath(source))
-  app.environment = { CODEX_HOME: home }
+  const claude = join(app.output, 'claude')
+  const folder = join(claude, 'projects', '-ledger-api')
+  await mkdir(folder, { recursive: true })
+  await writeFile(
+    join(folder, id + '.jsonl'),
+    JSON.stringify({
+      type: 'user',
+      cwd: await realpath(project),
+      sessionId: id,
+      message: { content: 'Review Claude notes' }
+    })
+  )
+  app.environment = {
+    CODEX_HOME: home,
+    CLAUDE_CONFIG_DIR: claude,
+    BYTEBITE_CODE_CLAUDE_EXECUTABLE: join(dirname(app.binary), executableName('bytebite-code-scripted-claude')),
+    BYTEBITE_CODE_CLAUDE_CONTROL_DIR: app.control,
+    BYTEBITE_CODE_CLAUDE_SCENARIO: 'text'
+  }
 }
 
 export async function externalSessions(app, { shot }) {
   await app.setup()
   await app.seedProject(join(app.output, 'ledger-api'))
   await app.chooseProject('ledger-api')
+  await shot(app, 'project-selected')
   const button = (label) => app.browser.$('button=' + label)
   const modelPicker = () => app.browser.$('button[data-model-picker]')
   assert.equal(await button('Set as project default').isExisting(), false)
@@ -58,7 +79,8 @@ export async function externalSessions(app, { shot }) {
   await app.browser.keys('Escape')
   await button('Import session').click()
   const dialog = () => app.browser.$('[role="dialog"]')
-  const choice = dialog().$('[role="checkbox"]')
+  await until(async () => (await dialog().getText()).includes('Review Claude notes'), 'Claude history beside Codex')
+  const choice = dialog().$('label*=Review existing code').$('[role="checkbox"]')
   await choice.waitForDisplayed()
   assert.equal(await choice.getAttribute('aria-checked'), 'false')
   await choice.click()
@@ -69,6 +91,27 @@ export async function externalSessions(app, { shot }) {
   await app.browser.$('button[aria-label="Session details"]').click()
   await button('Copy resume command').waitForDisplayed()
   assert.ok((await dialog().getText()).includes('codex resume ' + id))
+  const paths = await dialog()
+    .$$('section[aria-label="Export session"] code')
+    .map(async (item) => item.getText())
+  const folder = await realpath(join(app.output, 'ledger-api'))
+  const home = await realpath(join(app.output, 'codex'))
+  if (process.platform === 'darwin') {
+    assert.deepEqual(paths, [`(cd -P '${folder}' && test -d '${home}' && CODEX_HOME='${home}' codex resume ${id})`])
+    // The stand-in captures the handoff without launching a real CLI.
+    const output = execFileSync(
+      '/bin/sh',
+      [
+        '-c',
+        `codex() { printf '%s\\n' "$PWD" "$CODEX_HOME" "$@"; }
+` + paths.at(-1)
+      ],
+      { encoding: 'utf8' }
+    )
+    assert.deepEqual(output.trimEnd().split('\n'), [folder, home, 'resume', id])
+  } else {
+    assert.deepEqual(paths, [folder, home, 'codex resume ' + id])
+  }
   await shot(app, 'export', { keepFocus: true })
   await app.browser.keys('Escape')
   const field = () => app.browser.$('textarea[aria-label="Message"]')

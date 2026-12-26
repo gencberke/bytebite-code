@@ -1,3 +1,4 @@
+import { isMacPlatform } from '@/lib/platform-keys'
 import { childIndex } from './subagent-index'
 import type { WorkspaceChangesState } from '@/app-source/workspace-changes-source'
 import type { ComposerView, SelectedSessionView } from '@/app/session-controller'
@@ -99,6 +100,7 @@ export function sessionInspectorView(
   const { model, effort } = summary.latestModelSelection
   const label = modelLabelFor(summary.providerInstance)(model)
   return {
+    profileHome: summary.providerConfigHome,
     resumeCommand:
       !control.hasBackgroundTasks && !control.pendingRequests.length && !subagents?.active
         ? resumeCommand(summary)
@@ -125,8 +127,7 @@ export function sessionInspectorView(
   }
 }
 
-// Only copy a fixed CLI verb and a canonical native UUID. Paths and profile
-// names can contain shell syntax and must never be interpolated here.
+// Only a fixed CLI verb and canonical native UUID can identify a session.
 export function resumeCommand(summary: SessionSummary) {
   const reference = summary.providerConversationReference ?? summary.externalOrigin?.conversationId
   if (
@@ -139,6 +140,19 @@ export function resumeCommand(summary: SessionSummary) {
     summary.limit?.autoResumeAtMs
   )
     return
-  if (summary.provider === 'Claude') return 'claude --resume ' + reference
-  if (summary.provider === 'Codex') return 'codex resume ' + reference
+  const claude = summary.provider === 'Claude'
+  if (!claude && summary.provider !== 'Codex') return
+  const command = (claude ? 'claude --resume ' : 'codex resume ') + reference
+  const home = summary.providerConfigHome
+  const folder = summary.workspace
+  // A subshell scopes the directory and environment to this handoff. Never
+  // accept shell syntax, embedded lines, profile names or custom executables.
+  const simplePath = /^\/[\p{L}\p{M}\p{N} _./@+-]+$/u
+  if (!isMacPlatform || !home || !simplePath.test(home) || !simplePath.test(folder))
+    return { command, automatic: false }
+  const variable = claude ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME'
+  return {
+    command: "(cd -P '" + folder + "' && test -d '" + home + "' && " + variable + "='" + home + "' " + command + ')',
+    automatic: true
+  }
 }
