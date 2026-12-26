@@ -95,7 +95,7 @@ function Application() {
     const key = await prepareDevice()
     const reply = await requestDirectory(credentials)
     if (reply.kind === 'googleWaiting')
-      throw new Error('Finish the Google sign-in in your browser, then enter the code again.')
+      throw new Error('Google sign-in was not complete. Select Continue with Google to start again.')
     if (reply.kind !== 'account') throw new Error('Sign-in did not complete. Please try again.')
     try {
       const { device, save } = await createDevice(key, reply.accountId, label)
