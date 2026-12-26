@@ -39,6 +39,7 @@ type SessionFiles = {
   imageRetryNeeded: boolean
   selected?: string
   scrollTop: number
+  search?: string
 }
 
 const emptyTree = { folders: new Map<string, DirectoryRead>(), expanded: new Set<string>(), scrollTop: 0 }
@@ -378,6 +379,10 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
       session.selected = path
       this.publish()
     }
+  }
+  rememberTreeSearch = (id: string, query: string) => {
+    const session = this.openSession(id)
+    if (session) session.search = query
   }
   rememberTreeScroll = (id: string, top: number) => {
     const session = this.openSession(id)

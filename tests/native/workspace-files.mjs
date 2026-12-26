@@ -194,6 +194,37 @@ async function exerciseWorkspaceFiles(app, capture) {
   await ignored.waitForDisplayed()
   assert.match(await ignored.getProperty('textContent'), /, ignored/)
   await capture('workspace-files-tree')
+  for (const title of ['Changes', 'Subagents']) {
+    await browser.$('[data-slot="panel-tabs"] button[aria-label="New tab"]').click()
+    await browser
+      .$('[data-slot="panel-open-page"]')
+      .$('button*=' + title)
+      .click()
+    await browser.$(panelTab(title.toLowerCase())).waitForDisplayed()
+  }
+  await browser.$(panelTab('files')).click()
+  await treeRow(browser, 'hello.ts').waitForDisplayed()
+  await capture('workspace-files-tools')
+  for (const title of ['Subagents', 'Changes']) {
+    await browser.$(panelTab(title.toLowerCase())).click()
+    await browser.$(`button[aria-label="Close ${title}"]`).click()
+  }
+  await browser.$(panelTab('files')).click()
+  const treeSearch = browser.$('input[aria-label="Find a file"]')
+  await treeSearch.setValue('reading/index')
+  await browser.$('[data-file-result="docs/reading/index.md"]').waitForDisplayed()
+  await capture('workspace-files-find')
+  await treeSearch.click()
+  await browser.keys('Enter')
+  await displayedFile(browser, 'docs/reading/index.md')
+  await browser.$(panelTab('files')).click()
+  await browser.$('[data-file-result="docs/reading/index.md"]').waitForDisplayed()
+  await browser.$('input[aria-label="Find a file"]').click()
+  await browser.keys('Escape')
+  await treeRow(browser, 'hello.ts').waitForDisplayed()
+  await browser.$(pathTab('docs/reading/index.md')).click()
+  await browser.$('button[aria-label="Close index.md"]').click()
+  await browser.$(panelTab('files')).click()
 
   // Measure in WebKit from the actual activation to the first frame with the complete file.
   // WebDriver's wait for the tab title can return a polling interval after that frame.

@@ -528,7 +528,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
   if (only === 'visual-replies')
     await scenario('visual-replies', 'measure-reply', (app) => visualReplies(app, shot, themes, settle))
   if (only === 'html-page') await scenario('html-page', 'measure-reply', (app) => htmlPage(app, shot))
-  if (only === 'file-previews') await scenario('file-previews', 'measure-reply', (app) => filePreviews(app, shot))
+  if (only === 'file-previews')
+    await scenario('file-previews', 'measure-reply', (app) => filePreviews(app, shot, openMenu))
   if (only === 'linked-audio') await scenario('linked-audio', 'measure-reply', (app) => linkedAudio(app, shot))
   if (only === 'html-page-unavailable' && process.platform === 'win32')
     await scenario(
@@ -1111,7 +1112,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         for (const state of ['tree', 'fileWrapped', 'fileMarkdownPreview', 'fileImage', 'fileLarge']) {
           await fixture('files-panel/files', state)
         }
-        for (const state of ['openPage', 'newTabTools', 'overflow480']) await fixture('side-panel/panel-tabs', state)
+        for (const state of ['openPage', 'newTabTools', 'overflow480', 'overflow320'])
+          await fixture('side-panel/panel-tabs', state)
       } else {
         const selectedFixtures =
           comparison?.fixtures ??

@@ -4,6 +4,7 @@ import { ArrowRotateCwIcon, ChevronDownUpIcon } from '@/components/ui/icons'
 import { useState } from 'react'
 import { ChangesPanel } from '@/components/changes-panel/changes-panel'
 import type { ChangesState } from '@/components/changes-panel/changes-view'
+import { FileBrowser } from '@/components/files-panel/file-browser'
 import { FileTree } from '@/components/files-panel/file-tree'
 import { FileViewer } from '@/components/files-panel/file-viewer'
 import { textFile, treeRows } from '@/components/files-panel/files-samples'
@@ -70,23 +71,32 @@ export function PanelTabsDemo({
       onCloseTab={close}
       onNewTab={() => show(openTab)}
       onClosePanel={onClosePanel}
-      actions={
-        shown.kind === 'changes' ? (
-          refresh('Refresh changes')
-        ) : shown.kind === 'files' ? (
-          <>
-            {refresh('Refresh files')}
-            <IconButton size="sm" label="Collapse all folders" onClick={ignore} className="text-muted-foreground">
-              <ChevronDownUpIcon />
-            </IconButton>
-          </>
-        ) : null
-      }
+      actions={shown.kind === 'changes' ? refresh('Refresh changes') : null}
     >
       {shown.kind === 'changes' ? (
         <ChangesPanel state={changes} onRetry={ignore} />
       ) : shown.kind === 'files' ? (
-        <FileTree state={tree} onToggle={ignore} onOpen={ignore} onRetry={ignore} onRetryFolder={ignore} />
+        <FileBrowser
+          actions={
+            <>
+              {refresh('Refresh files')}
+              <IconButton size="sm" label="Collapse all folders" onClick={ignore} className="text-muted-foreground">
+                <ChevronDownUpIcon />
+              </IconButton>
+            </>
+          }
+          load={async () => ({
+            files:
+              tree.kind === 'ready'
+                ? tree.rows.filter((row) => row.kind === 'file' && !row.action && !row.unavailable).map((row) => row.id)
+                : [],
+            folders: [],
+            partial: true
+          })}
+          onOpen={(path) => show({ kind: 'file', title: path.split('/').at(-1)!, id: path, path })}
+        >
+          <FileTree state={tree} onToggle={ignore} onOpen={ignore} onRetry={ignore} onRetryFolder={ignore} />
+        </FileBrowser>
       ) : shown.kind === 'file' ? (
         <FileViewer
           view={{ ...file, path: shown.path }}

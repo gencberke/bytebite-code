@@ -1,6 +1,17 @@
-import { PlusIcon, XIcon } from '@/components/ui/icons'
+import {
+  CheckLgIcon,
+  ChevronDownMdIcon,
+  FoldersIcon,
+  CompareIcon,
+  RobotIcon,
+  ChatsIcon,
+  PlusIcon,
+  XIcon
+} from '@/components/ui/icons'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { fileGlyph, fileSuffix } from '@/components/files-panel/file-glyph'
 import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
 import { cn } from '@/lib/class-names'
@@ -23,14 +34,8 @@ type PanelTabsProps = {
   children: ReactNode
 }
 
-/**
- * The side panel's one header bar. Tabs of what is open (Changes,
- * Files, one per opened file, the Open page) start it, "+" follows the last tab, and the current
- * tab's actions and the panel's Close end it. A long name shortens to the tab's cap; past that
- * the tabs scroll sideways under a fixed "+", as the Session tabs above them scroll, so every tab
- * stays one click away without an overflow menu. A tab's close button shows on the current tab,
- * and on hover and focus, as on the Session tabs.
- */
+/** Content-sized tabs scroll under fixed controls. The picker also exposes
+ * full paths when names repeat or the panel is narrow. */
 export function PanelTabs({
   tabs,
   currentId,
@@ -44,6 +49,7 @@ export function PanelTabs({
 }: PanelTabsProps) {
   const strip = useRef<HTMLElement>(null)
   const dragging = useRef<string | null>(null)
+  const choose = useRef<string | null>(null)
   const lastFocused = useRef<HTMLElement>(null)
   const focusTab = (id?: string) => {
     requestAnimationFrame(() => {
@@ -72,11 +78,25 @@ export function PanelTabs({
       const end = nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 1
       setHidden((previous) => (previous.start === start && previous.end === end ? previous : { start, end }))
     }
+    const wheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.shiftKey || event.deltaX || !event.deltaY || nav.scrollWidth <= nav.clientWidth) return
+      const before = nav.scrollLeft
+      nav.scrollLeft += event.deltaY
+      if (nav.scrollLeft !== before) event.preventDefault()
+    }
     measure()
+    nav.addEventListener('wheel', wheel, { passive: false })
     nav.addEventListener('scroll', measure, { passive: true })
-    const observer = new ResizeObserver(measure)
+    const observer = new ResizeObserver(() => {
+      // Reserve room for the picker before revealing the selected tab.
+      // Scrolling the strip by hand must not snap back to the selection.
+      const selected = nav.querySelector<HTMLElement>('[data-slot="panel-tab"][data-current]')
+      selected?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      measure()
+    })
     observer.observe(nav)
     return () => {
+      nav.removeEventListener('wheel', wheel)
       nav.removeEventListener('scroll', measure)
       observer.disconnect()
     }
@@ -93,8 +113,33 @@ export function PanelTabs({
         <nav
           ref={strip}
           aria-label="Side panel tabs"
+          onKeyDown={(event) => {
+            if (event.altKey || event.shiftKey || event.metaKey || event.ctrlKey) return
+            const id = (event.target as HTMLElement).dataset.panelTab
+            const i = tabs.findIndex((tab) => tab.id === id)
+            if (i < 0) return
+            const next =
+              event.key === 'Home'
+                ? 0
+                : event.key === 'End'
+                  ? tabs.length - 1
+                  : event.key === 'ArrowLeft'
+                    ? (i + tabs.length - 1) % tabs.length
+                    : event.key === 'ArrowRight'
+                      ? (i + 1) % tabs.length
+                      : undefined
+            if (next !== undefined) {
+              event.preventDefault()
+              event.stopPropagation()
+              focusTab(tabs[next]!.id)
+            } else if (event.key === 'Delete' && tabs[i]!.kind !== 'side-chat') {
+              event.preventDefault()
+              onCloseTab(tabs[i]!.id)
+              focusTab()
+            }
+          }}
           className={cn(
-            'flex min-w-0 items-center gap-0.5 self-stretch overflow-x-auto',
+            'flex min-w-0 scroll-px-6 items-center gap-0.5 self-stretch overflow-x-auto',
             hidden.start && 'mask-l-from-90%',
             hidden.end && 'mask-r-from-90%'
           )}
@@ -104,6 +149,7 @@ export function PanelTabs({
               key={tab.id}
               tab={tab}
               current={tab.id === currentId}
+              duplicate={tab.kind === 'file' && tabs.some((other) => other.id !== tab.id && other.title === tab.title)}
               onSelect={() => onSelect(tab.id)}
               onClose={(restoreFocus) => {
                 onCloseTab(tab.id)
@@ -142,6 +188,39 @@ export function PanelTabs({
         <IconButton size="sm" label={newTabTitle} onClick={onNewTab} className="shrink-0 text-muted-foreground">
           <PlusIcon />
         </IconButton>
+        {(hidden.start || hidden.end) && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <IconButton size="sm" label="Show open tabs" className="shrink-0 text-muted-foreground">
+                <ChevronDownMdIcon />
+              </IconButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="max-w-80"
+              onCloseAutoFocus={(event) => {
+                if (choose.current) {
+                  event.preventDefault()
+                  focusTab(choose.current)
+                  choose.current = null
+                }
+              }}
+            >
+              {tabs.map((tab) => (
+                <DropdownMenuItem
+                  key={tab.id}
+                  onSelect={() => {
+                    choose.current = tab.id
+                    onSelect(tab.id)
+                  }}
+                >
+                  <CheckLgIcon className={cn('size-3.5 shrink-0', tab.id !== currentId && 'invisible')} />
+                  <span className="min-w-0 break-all">{tab.kind === 'file' ? tab.path : tab.title}</span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
         <div data-tauri-drag-region className="min-w-2 flex-1 self-stretch" />
         {actions}
         <IconButton size="sm" label="Close side panel" onClick={onClosePanel} className="text-muted-foreground">
@@ -154,9 +233,18 @@ export function PanelTabs({
   )
 }
 
+const toolIcons = {
+  files: FoldersIcon,
+  changes: CompareIcon,
+  subagent: RobotIcon,
+  'side-chat': ChatsIcon,
+  new: undefined
+}
+
 function PanelTab({
   tab,
   current,
+  duplicate,
   onSelect,
   onClose,
   left,
@@ -166,6 +254,7 @@ function PanelTab({
 }: {
   tab: PanelTabView
   current: boolean
+  duplicate: boolean
   onSelect: () => void
   onClose: (restoreFocus: boolean) => void
   left?: string
@@ -178,6 +267,9 @@ function PanelTab({
     drop: () => void
   }
 }) {
+  const suffix = tab.kind === 'file' ? fileSuffix(tab.title) : undefined
+  const Glyph = tab.kind === 'file' ? fileGlyph(tab.title) : toolIcons[tab.kind]
+  const parent = duplicate && tab.kind === 'file' ? tab.path.split(/[\\/]/).at(-2) : undefined
   const count = tab.kind === 'changes' && tab.files ? tab.files : undefined
   const truncated = tab.kind === 'changes' && tab.truncated
   const element = useRef<HTMLDivElement>(null)
@@ -211,15 +303,16 @@ function PanelTab({
           data-slot="panel-tab"
           data-current={current ? 'true' : undefined}
           className={cn(
-            'group/tab relative flex h-control-sm max-w-36 shrink-0 items-center rounded-md transition-control',
-            // Keep the disposable chat's close action visible beside Changes at 320 px.
-            tab.kind === 'side-chat' ? 'min-w-24' : 'min-w-32',
-            current ? 'bg-inset text-foreground' : 'text-muted-foreground can-hover:hover:text-foreground'
+            'group/tab relative flex h-control-sm min-w-16 max-w-44 shrink-0 items-center rounded-md transition-control',
+            current
+              ? 'bg-inset text-foreground'
+              : 'text-muted-foreground can-hover:hover:bg-accent can-hover:hover:text-foreground'
           )}
         >
           <RowButton
             variant="quiet"
             data-panel-tab={tab.id}
+            tabIndex={current ? 0 : -1}
             onFocus={() => element.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })}
             onKeyDown={(event) => {
               if (!event.altKey || !event.shiftKey) return
@@ -230,12 +323,25 @@ function PanelTab({
             }}
             aria-current={current ? 'page' : undefined}
             title={tab.kind === 'file' ? tab.path : undefined}
-            aria-label={count ? `${tab.title}, ${changedFilesSummary(count, truncated)}` : undefined}
+            aria-label={
+              tab.kind === 'file'
+                ? duplicate
+                  ? tab.path
+                  : tab.title
+                : count
+                  ? `${tab.title}, ${changedFilesSummary(count, truncated)}`
+                  : undefined
+            }
             onClick={onSelect}
             // Room for the close button stays reserved, so tabs do not shift when it shows.
-            className="h-full gap-1.5 pr-6 pl-2 text-row"
+            className="h-full w-auto flex-1 gap-1.5 pr-6 pl-2 text-row"
           >
-            <span className="min-w-0 truncate">{tab.title}</span>
+            {Glyph && <Glyph className="size-3.5 shrink-0 text-muted-foreground" />}
+            <span className="flex min-w-0">
+              <span className="truncate">{suffix ? tab.title.slice(0, -suffix.length) : tab.title}</span>
+              {suffix && <span className="shrink-0">{suffix}</span>}
+            </span>
+            {parent && <span className="max-w-14 shrink-0 truncate text-xs text-muted-foreground">{parent}</span>}
             {count ? (
               <span aria-hidden="true" className="shrink-0 text-xs text-muted-foreground tabular-nums">
                 {count}
@@ -245,7 +351,8 @@ function PanelTab({
           </RowButton>
           <IconButton
             size="2xs"
-            label={`Close ${tab.title}`}
+            tabIndex={current ? 0 : -1}
+            label={`Close ${duplicate && tab.kind === 'file' ? tab.path : tab.title}`}
             tooltip={tab.kind === 'side-chat' ? 'Discard side chat' : 'Close tab'}
             onClick={(event) => onClose(event.detail === 0)}
             className="absolute right-1 can-hover:opacity-0 can-hover:group-hover/tab:opacity-100 can-hover:group-focus-within/tab:opacity-100 can-hover:group-data-[current=true]/tab:opacity-100"

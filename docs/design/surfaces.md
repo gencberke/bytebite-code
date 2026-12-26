@@ -354,7 +354,10 @@ removable quote above the existing text. Closing the tab discards the chat
 with a brief Undo action. Hiding the panel preserves it.
 
 [GEN-397](https://linear.app/gencberke/issue/GEN-397) introduces compact
-Files rows with visible extensions and aligned Git marks. Expand file
+Files rows with visible extensions and aligned Git marks. Find a file,
+Refresh and Collapse sit together below the tab strip. Tabs share their
+icons with tools and tree rows. The open-tab list shows full paths when
+the strip overflows. Documents flow vertically with quiet gaps. Expand file
 centers the content over a dimmed workspace, without a frame. The title
 and page controls recede while reading. Escape returns to the same tab.
 The native `workspace-files` and `file-previews` captures show the proposed

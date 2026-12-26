@@ -328,6 +328,12 @@ test('the Session panel, conversation file links, and workspace images work thro
     assert.ok(nav.classList.contains('mask-r-from-90%'))
     assert.equal(button('New tab').parentElement, nav.parentElement, 'the New button stays outside the overflow')
     assert.ok(scrolled.includes('new'))
+    await interact(() => tab('new').focus())
+    await key(tab('new'), 'Home')
+    assert.equal(document.activeElement, tab('changes'))
+    assert.equal(active(), 'new', 'moving focus does not replace the open view')
+    await key(tab('changes'), 'ArrowRight')
+    assert.equal(document.activeElement, tab('new'))
 
     const transfer = { effectAllowed: '', dropEffect: '', setData() {} }
     const drag = (target: HTMLElement, type: string) => {

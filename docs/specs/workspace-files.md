@@ -128,7 +128,10 @@ workspace and Git binding still match. No working-tree status scan is needed.
 | Switch Sessions or restart | Restore visibility, content tabs in their saved order, the current tab and the last linked position of each file tab per Session. Revalidate all saved paths before reading and load content on activation. Restore a legacy saved Changes tool to its single tab and preserve the visibility flag. An unrecognized saved tool falls back to the Open page. Remove saved view state with a deleted Session. |
 
 One header bar holds the horizontally scrollable strip, the reachable `+`,
-current tab actions and Close side panel. The selected tab uses text tone,
+an open-tab picker when tabs overflow and Close side panel. Tabs size to their
+labels and reuse the tool and file icons. Use Left, Right, Home or End to
+focus a tab and Enter to activate it. Alt+Shift+Left/Right still moves it.
+The selected tab uses text tone,
 and shortened file names retain their full paths in the tab's accessible
 description. Keyboard focus remains reachable across overflow and moves to the
 new active tab when its predecessor is closed with the keyboard. Keyboard
@@ -170,7 +173,7 @@ is in [Reviewed defaults](#reviewed-defaults).
   invalidates once on settlement, even if its change measurement is republished. Refresh
   the root and expanded folders while Files is on screen and reread the
   currently visible file when its tab is on screen. Hidden tabs become stale
-  and reload when activated. Files has Refresh in the header, which also
+  and reload when activated. Files has Refresh beside the search field, which also
   reads Changes again for the tree's Git marks, and reopening the panel or
   focusing the window also refreshes a visible file. Watchers are deferred.
   Coalesce overlapping triggers and reject stale responses. Preserve the
@@ -234,7 +237,12 @@ Images retain their zoom dialog. An HTML file starts as source and offers
 the isolated [page preview](visual-replies.md) on request. The Files tree
 uses compact rows, quiet type marks, capped indentation, visible extensions
 and a trailing Git column. Keyboard navigation and virtual scrolling stay
-available.
+available. From the tree, `/` focuses Find a file. Typing starts one
+bounded workspace name lookup using the composer’s existing reader.
+Further filtering is local. The results include file paths in folded
+folders and report incomplete coverage. Enter opens the first match.
+Switching back to Files keeps the query in this Session. Escape clears
+the search and restores the tree.
 
 - The engine returns a format, size and revision for documents and media.
   Every panel range goes through the confined reader, checks the same
@@ -245,8 +253,13 @@ available.
 - Audio and video use the platform decoder. Unsupported codecs show a
   playback error. Play pauses other workspace players. Expand and return
   keep the same player and do not restart playback.
-- PDF uses local range reads up to a 256 MiB file size. Only the requested
-  page is drawn. DOCX, PPTX and XLSX use a bounded local copy up to 32 MiB,
+- PDF, DOCX and PPTX scroll vertically through consecutive pages in both
+  views. Only the viewport and adjacent pages are rendered. Navigation
+  follows scrolling. A page number jumps to that page. Keep the page and
+  relative reading position through zoom, expansion and tab changes.
+  A page render failure offers Retry in that page’s space.
+  PDF uses local range reads up to a 256 MiB file size.
+  DOCX, PPTX and XLSX use a bounded local copy up to 32 MiB,
   with separate expansion and worksheet limits. Font and layout differences
   are possible. Links and embedded playback are disabled.
 - CSV and TSV up to 1 MiB show at most 500 records and 4,000 cells.

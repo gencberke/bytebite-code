@@ -2,13 +2,8 @@ import {
   ChevronRightMdIcon,
   DotsHorizontalIcon,
   ExclamationMarkCircleIcon,
-  FileDocumentIcon,
-  ImageSquareIcon,
-  PlaySmIcon,
-  GridIcon,
-  ArchiveIcon,
-  CodeSquareSlashIcon,
-  SoundOnIcon
+  FolderIcon,
+  FolderOpenIcon
 } from '@/components/ui/icons'
 import {
   useId,
@@ -20,6 +15,7 @@ import {
   type KeyboardEvent,
   type ReactNode
 } from 'react'
+import { fileGlyph, fileSuffix } from './file-glyph'
 import { Button } from '@/components/ui/button'
 import { PendingIcon } from '@/components/ui/pending-icon'
 import { cn } from '@/lib/class-names'
@@ -106,7 +102,7 @@ function TreeRows({
 }) {
   const tree = useRef<HTMLDivElement>(null)
   const [focused, setFocused] = useState(() => rows.find((row) => row.selected)?.id ?? rows[0]?.id)
-  const [viewport, setViewport] = useState({ top: initialScrollTop, height: 0, rowHeight: 32 })
+  const [viewport, setViewport] = useState({ top: initialScrollTop, height: 0, rowHeight: 28 })
   const focusRequest = useRef<string>(undefined)
   const ownsFocus = useRef(false)
   const lastIndex = useRef(0)
@@ -116,7 +112,7 @@ function TreeRows({
     if (!node) return
     node.scrollTop = initialScrollTop
     const measure = () => {
-      const rowHeight = node.querySelector('[role="treeitem"]')?.getBoundingClientRect().height || 32
+      const rowHeight = node.querySelector('[role="treeitem"]')?.getBoundingClientRect().height || 28
       setViewport({ top: node.scrollTop, height: node.clientHeight, rowHeight })
     }
     measure()
@@ -291,20 +287,9 @@ function TreeRows({
   )
 }
 
-function fileGlyph(name: string) {
-  const extension = name.split('.').at(-1)?.toLowerCase() ?? ''
-  if (/^(png|jpe?g|gif|webp|svg|apng)$/.test(extension)) return ImageSquareIcon
-  if (/^(mp4|mov|m4v|webm|ogv)$/.test(extension)) return PlaySmIcon
-  if (/^(wav|mp3|m4a|ogg|opus|flac|aac)$/.test(extension)) return SoundOnIcon
-  if (/^(xlsx|csv|tsv)$/.test(extension)) return GridIcon
-  if (/^(zip|jar|epub)$/.test(extension)) return ArchiveIcon
-  if (/^(js|jsx|ts|tsx|py|rs|go|json|css|html|java|cpp|sh)$/.test(extension)) return CodeSquareSlashIcon
-  return FileDocumentIcon
-}
-
 /** Keep room for long names even when the folder tree is several levels deep. */
 const indent = (depth: number, extra = 0) =>
-  ({ paddingInlineStart: `calc(var(--spacing) * ${3 + Math.min(depth + extra, 8) * 2})` }) as CSSProperties
+  ({ paddingInlineStart: `calc(var(--spacing) * ${1 + Math.min(depth + extra, 7) * 3})` }) as CSSProperties
 
 function TreeRow({
   row,
@@ -321,7 +306,7 @@ function TreeRow({
 }) {
   const folder = row.kind === 'folder'
   const Glyph = fileGlyph(row.name)
-  const suffix = !folder && !row.action && row.name.match(/^.+(\.[a-z0-9]{1,10})$/i)?.[1]
+  const suffix = !folder && !row.action && fileSuffix(row.name)
   const mark = row.change && row.change !== true ? marks[row.change] : undefined
   const errorId = useId()
   const action = row.action?.kind
@@ -355,14 +340,12 @@ function TreeRow({
       style={indent(row.depth)}
       // Keep Git decorations in a fixed trailing column.
       className={cn(
-        'relative flex h-control-sm cursor-default items-center gap-1.5 text-xs transition-control select-none focus-ring-inset',
-        folder && 'font-medium',
+        'relative mx-1 flex h-control-sm cursor-default items-center gap-1.5 rounded-md text-row transition-control select-none focus-ring-inset',
         action === 'error'
           ? 'min-w-0'
           : 'shrink-0 pr-3 hover:bg-accent active:bg-accent-pressed data-[current=true]:bg-accent'
       )}
     >
-      {row.depth > 0 && <span aria-hidden className="absolute inset-y-0 -ml-1 w-px bg-border" />}
       <span aria-hidden="true" className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
         {row.children === 'loading' || action === 'loading' ? (
           <PendingIcon className="size-3.5" />
@@ -372,10 +355,18 @@ function TreeRow({
           <ChevronRightMdIcon
             className={cn('size-3.5 transition-transform motion-reduce:transition-none', row.expanded && 'rotate-90')}
           />
-        ) : !action ? (
-          <Glyph className="size-3.5" />
         ) : null}
       </span>
+      {!action &&
+        (folder ? (
+          row.expanded ? (
+            <FolderOpenIcon className="size-4 shrink-0 text-muted-foreground" />
+          ) : (
+            <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
+          )
+        ) : (
+          <Glyph className="size-4 shrink-0 text-muted-foreground" />
+        ))}
       <span
         className={cn(
           'flex min-w-0',
@@ -401,7 +392,7 @@ function TreeRow({
       ) : null}
       {row.unavailable ? (
         // Says on the row why it does not open; the tooltip names what it is.
-        <span title={row.unavailable} className="shrink-0 text-muted-foreground">
+        <span title={row.unavailable} className="shrink-0 text-xs text-muted-foreground">
           <span aria-hidden="true">{unavailable}</span>
           <span className="sr-only">, {row.unavailable}</span>
         </span>
@@ -427,7 +418,7 @@ function TreeRow({
           style={indent(row.depth, 1)}
           className="flex h-control-sm shrink-0 items-center gap-2 pr-3 text-xs"
         >
-          <span aria-hidden="true" className="size-3.5 shrink-0" />
+          <span aria-hidden="true" className="w-8 shrink-0" />
           <span id={errorId} className="min-w-0 truncate text-muted-foreground">
             {row.errorMessage ?? folderReadFailed}
           </span>

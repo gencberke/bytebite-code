@@ -7,7 +7,7 @@ import { silentWav } from './linked-audio.mjs'
 import { armRuntimeErrorTrap, assertNoRuntimeErrors } from './steps/session-steps.mjs'
 
 // The small local fixtures are original two-page documents and a silent, 12 s H.264 clip.
-export async function filePreviews(app, shot) {
+export async function filePreviews(app, shot, openMenu) {
   const { browser, control, workspace } = app
   await armRuntimeErrorTrap(browser)
   await browser.execute(() => {
@@ -23,6 +23,7 @@ export async function filePreviews(app, shot) {
     'Prices.csv',
     'Archive.zip',
     'Diagram.svg',
+    'Long.pdf',
     'Recording.wav',
     'Page.html',
     'Broken.pdf'
@@ -105,6 +106,25 @@ export async function filePreviews(app, shot) {
     app.result.assertions.push(`${name} opened in ${Date.now() - start} ms including driver round trips.`)
     if (name !== 'Cities.xlsx') {
       const label = name === 'Slides.pptx' ? 'slide' : 'page'
+      await until(
+        () => browser.execute(() => !!document.querySelector('[data-document-page="2"] canvas')),
+        'next page drawn'
+      )
+      await browser.execute(() => {
+        const pane = document.querySelector('[data-page-viewport]')
+        pane.scrollTop = document.querySelector('[data-document-page="1"]').clientHeight * 0.52
+      })
+      await until(
+        () =>
+          browser.execute(() => {
+            const rect = document.querySelector('[data-page-viewport]').getBoundingClientRect()
+            const first = document.querySelector('[data-document-page="1"] canvas').getBoundingClientRect()
+            const second = document.querySelector('[data-document-page="2"] canvas').getBoundingClientRect()
+            return first.bottom > rect.top && second.top < rect.bottom && second.top > first.bottom - 1
+          }),
+        'two consecutive pages visible while scrolling'
+      )
+      await shot(app, 'continuous-' + name.split('.')[1])
       await browser.$(`${viewer} button[aria-label="Next ${label}"]`).click()
       await until(ready, `draw second ${label}`)
       assert.equal(await browser.$(`${viewer} input`).getValue(), '2')
@@ -132,8 +152,36 @@ export async function filePreviews(app, shot) {
   await until(ready, 'reopen document')
   assert.equal(await browser.$(`${viewer} input`).getValue(), '2')
   await until(
-    () => browser.execute(() => document.querySelector('.pdf-selection')?.textContent.includes('Weekly activity')),
+    () =>
+      browser.execute(() =>
+        document.querySelector('[data-document-page="2"] .pdf-selection')?.textContent.includes('Weekly activity')
+      ),
     'selectable PDF text'
+  )
+  await open('Long.pdf')
+  await until(ready, 'long PDF ready')
+  await browser.execute(() => {
+    const pane = document.querySelector('[data-page-viewport]')
+    pane.scrollTop = pane.scrollHeight
+  })
+  const atEnd = () =>
+    browser.execute(
+      () =>
+        !!document.querySelector('[data-document-page="40"] canvas') &&
+        document.querySelector('[data-slot="document-preview"] input').value === '40'
+    )
+  await until(atEnd, 'scroll to final page')
+  assert.ok(await browser.execute(() => document.querySelectorAll('[data-document-page] canvas').length <= 4))
+  await expand()
+  await until(atEnd, 'final page stays visible after expand')
+  await close()
+  await openMenu(app, 'button[aria-label="Show open tabs"]')
+  await browser.$('[role="menu"]').$('span=Report.pdf').waitForDisplayed()
+  await shot(app, 'open-tabs', { keepFocus: true })
+  await browser.$('[role="menu"]').$('span=Report.pdf').click()
+  await until(
+    () => browser.execute(() => document.querySelector('[data-slot="document-preview"] input')?.value === '2'),
+    'picker restores PDF'
   )
   await open('Prices.csv')
   await browser.$(viewer).$('td=North, south').waitForDisplayed()

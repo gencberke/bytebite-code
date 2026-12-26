@@ -1,6 +1,6 @@
 import { getDocument, PDFWorker, PDFDataRangeTransport, TextLayer } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import worker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
-import { pageWidth, pixelRatio, type DocumentPages, type ReadBytes } from './document-pages'
+import { pixelRatio, type DocumentPages, type ReadBytes } from './document-pages'
 import './pdf-selection.css'
 
 export async function openPdf(
@@ -61,11 +61,14 @@ export async function openPdf(
   const pdf = await task.promise
   return {
     count: pdf.numPages,
-    async draw(host, index, space, zoom, request) {
+    async aspect(index) {
+      const viewport = (await pdf.getPage(index + 1)).getViewport({ scale: 1 })
+      return viewport.height / viewport.width
+    },
+    async draw(host, index, width, request) {
       const page = await pdf.getPage(index + 1)
       request.throwIfAborted()
       const original = page.getViewport({ scale: 1 })
-      const width = pageWidth(space, original.height / original.width, zoom)
       const viewport = page.getViewport({ scale: width / original.width })
       const ratio = pixelRatio(width, viewport.height / width)
       const canvas = document.createElement('canvas')

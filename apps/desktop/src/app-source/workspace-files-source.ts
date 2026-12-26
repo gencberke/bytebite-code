@@ -49,6 +49,7 @@ export interface WorkspaceFilesSource {
     expanded: ReadonlySet<string>
     selected?: string
     scrollTop: number
+    search?: string
   }
   file(sessionId: string, path: string): FileRead | undefined
   /** Stable until the workspace or retry eligibility of its chat images changes. */
@@ -65,6 +66,7 @@ export interface WorkspaceFilesSource {
   refreshFolder(sessionId: string, path: string): void
   selectPath(sessionId: string, path: string): void
   rememberTreeScroll(sessionId: string, top: number): void
+  rememberTreeSearch(sessionId: string, query: string): void
   setWrap(sessionId: string, path: string, wrap: boolean): void
   setTableSource(sessionId: string, path: string, source: boolean): void
   setMode(sessionId: string, path: string, mode: MarkdownMode): void

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { ChevronLeftMdIcon, ChevronRightMdIcon } from '@/components/ui/icons'
@@ -6,6 +6,8 @@ import { Input } from '@/components/ui/input'
 import { PendingIcon } from '@/components/ui/pending-icon'
 import type { DocumentView, ReadDocumentRange } from './files-view'
 import { openDocument, type DocumentPages } from './document-pages'
+
+import { DocumentFlow } from './document-flow'
 
 const chunk = 1024 * 1024
 
@@ -36,14 +38,15 @@ export function DocumentPreview({
   const [attempt, setAttempt] = useState(0)
   const [failed, setFailed] = useState(false)
   const [loading, setLoading] = useState(true)
-  const [space, setSpace] = useState({ width: 0, height: 0 })
+  const jump = useRef<((page: number) => void) | null>(null)
+  const ready = useCallback(() => setLoading(false), [])
   const host = useRef<HTMLDivElement>(null)
   const viewport = useRef<HTMLDivElement>(null)
   const pageName = format === 'pptx' ? 'Slide' : 'Page'
 
   useEffect(() => {
     if (tooLarge || failed) return
-    const node = host.current!
+    const node = host.current ?? viewport.current!
     const abort = new AbortController()
     const { signal } = abort
     const fail = () => {
@@ -73,50 +76,12 @@ export function DocumentPreview({
       .catch(fail)
     return () => {
       abort.abort()
-      node.replaceChildren()
+      if (sheet) node.replaceChildren()
     }
-  }, [location, format, size, readRange, sessionId, path, attempt, failed, tooLarge])
-
-  useEffect(() => {
-    if (!pages || !viewport.current) return
-    const node = viewport.current
-    const measure = () =>
-      setSpace({
-        width: Math.max(120, node.clientWidth - (expanded ? 0 : 32)),
-        height: Math.max(120, node.clientHeight - (expanded ? 0 : 32))
-      })
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [pages, expanded])
-
-  useEffect(() => {
-    if (!pages || !space.width || failed) return
-    const abort = new AbortController()
-    const node = host.current!
-    const timer = window.setTimeout(() => {
-      void pages
-        .draw(node, index, space, zoom, abort.signal)
-        .then(() => {
-          if (!abort.signal.aborted) setLoading(false)
-        })
-        .catch(() => {
-          if (!abort.signal.aborted) setFailed(true)
-        })
-    }, 50)
-    return () => {
-      window.clearTimeout(timer)
-      abort.abort()
-    }
-  }, [pages, index, space, zoom, failed])
+  }, [location, format, size, readRange, sessionId, path, attempt, failed, tooLarge, sheet])
 
   const go = (next: number) => {
-    if (!pages || next === index || !Number.isInteger(next) || next < 0 || next >= pages.count) return
-    location.index = next
-    setIndex(next)
-    setLoading(true)
-    viewport.current?.scrollTo(0, 0)
+    if (pages && Number.isInteger(next) && next >= 0 && next < pages.count) jump.current?.(next)
   }
   const scale = (value: number) => {
     location.zoom = value
@@ -197,7 +162,7 @@ export function DocumentPreview({
               } else if (event.key === 'Enter') event.currentTarget.blur()
             }}
             onBlur={(event) => {
-              go(Number(event.currentTarget.value) - 1)
+              if (event.currentTarget.value !== String(index + 1)) go(Number(event.currentTarget.value) - 1)
               event.currentTarget.value = String(index + 1)
             }}
           />
@@ -236,21 +201,43 @@ export function DocumentPreview({
       <div
         ref={viewport}
         data-page-viewport=""
-        tabIndex={sheet ? undefined : 0}
+        tabIndex={sheet ? undefined : expanded ? -1 : 0}
         onClick={(event) => {
-          if (expanded && !sheet && event.target === event.currentTarget) event.currentTarget.closest('dialog')?.close()
+          if (
+            expanded &&
+            !sheet &&
+            (event.target === event.currentTarget || (event.target as HTMLElement).hasAttribute('data-page-flow'))
+          )
+            event.currentTarget.closest('dialog')?.close()
         }}
         className={
           sheet
             ? 'min-h-0 flex-1 overflow-hidden'
             : expanded
-              ? 'flex min-h-0 flex-1 overflow-auto'
-              : 'min-h-0 flex-1 overflow-auto p-3'
+              ? // ui-check-ignore bare-outline-none: the dialog directs keys to this non-tabbable viewport on entry. Tab moves to the visible controls with their own focus rings.
+                'min-h-0 flex-1 overflow-auto overscroll-contain outline-none'
+              : 'min-h-0 flex-1 overflow-auto overscroll-contain bg-inset focus-ring-inset'
         }
       >
-        <div ref={host} className={sheet ? 'relative size-full' : 'relative m-auto w-fit shrink-0'} />
+        {sheet ? (
+          <div ref={host} className="relative size-full" />
+        ) : (
+          pages && (
+            <DocumentFlow
+              pages={pages}
+              viewport={viewport}
+              jump={jump}
+              location={location}
+              zoom={zoom}
+              expanded={expanded}
+              name={pageName}
+              onIndex={setIndex}
+              ready={ready}
+            />
+          )
+        )}
       </div>
-      {loading && (
+      {loading && !pages && (
         <div
           role="status"
           className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 text-xs text-muted-foreground"

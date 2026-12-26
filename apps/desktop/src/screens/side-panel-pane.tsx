@@ -2,6 +2,7 @@ import { useCallback, useMemo, useSyncExternalStore, type ComponentProps } from 
 import type { WorkspaceChangesState } from '@/app-source/workspace-changes-source'
 import type { WorkspaceFilesSource } from '@/app-source/workspace-files-source'
 import { useWorkspaceFiles } from '@/app-source/use-workspace-files'
+import { FileBrowser } from '@/components/files-panel/file-browser'
 import { FileTree } from '@/components/files-panel/file-tree'
 import { FileViewer } from '@/components/files-panel/file-viewer'
 import { FilesActions, FileTabNotice } from '@/components/files-panel/files-actions'
@@ -78,14 +79,29 @@ export function SidePanelPane({
   )
   const editor = useSyncExternalStore(subscribeSettings, () => settings?.read().committed.editor)
   const tree = source?.tree(selected)
+  const readPaths = controller.source.readWorkspaceMentions
+  const root = tree?.workspace
+  const findFiles = useMemo(
+    () =>
+      readPaths && root && !tree?.unavailable
+        ? async () => {
+            const paths = await readPaths(selected, root)
+            return paths ? { ...paths, folders: [] } : null
+          }
+        : undefined,
+    [readPaths, root, selected, tree?.unavailable]
+  )
   const preview = active?.kind === 'file' ? source?.file(selected, active.path) : undefined
+  const openPath = (path: string, deleted = false) => {
+    source?.selectPath(selected, path)
+    sidePanel.showFile({ path, deleted })
+  }
   const openRow = (row: FileTreeRowView) => {
     if (row.action) {
       if (row.action.kind === 'error') source?.refreshFolder(selected, row.action.folder)
       else if (row.action.kind === 'more') source?.loadMore(selected, row.action.folder)
     } else {
-      source?.selectPath(selected, row.id)
-      sidePanel.showFile({ path: row.id, deleted: row.change === 'deleted' })
+      openPath(row.id, row.change === 'deleted')
     }
   }
   // Only what the Subagents tab shows, so the rest of the Session's updates leave the panel be.
@@ -161,17 +177,6 @@ export function SidePanelPane({
       actions={
         showingChanges && workspaceChanges ? (
           <ChangesRefreshButton refreshing={refreshing} onRefresh={workspaceChanges.refresh} />
-        ) : source && tree && active?.kind === 'files' ? (
-          <FilesActions
-            refreshing={[...tree.folders.values()].some((folder) => folder.pending)}
-            canCollapse={tree.expanded.size > 0}
-            refresh={() => {
-              // The tree's Git marks come from Changes, so both read the workspace again.
-              source.refreshFiles(selected)
-              workspaceChanges?.refresh()
-            }}
-            collapse={() => source.collapseFolders(selected)}
-          />
         ) : null
       }
     >
@@ -226,17 +231,36 @@ export function SidePanelPane({
           </SessionBackgroundTasks.Provider>
         )
       ) : showingChanges && workspaceChanges ? null : active?.kind === 'files' && source && tree ? (
-        <PanelFileTree
+        <FileBrowser
           key={selected}
-          tree={tree}
-          changes={current}
-          initialScrollTop={tree.scrollTop}
-          onScrollTop={(top) => source.rememberTreeScroll(selected, top)}
-          onToggle={(row) => source.toggleFolder(selected, row.id)}
-          onOpen={openRow}
-          onRetry={() => source.refreshFiles(selected)}
-          onRetryFolder={(row) => source.refreshFolder(selected, row.id)}
-        />
+          load={findFiles}
+          initialSearch={tree.search}
+          rememberSearch={(query) => source.rememberTreeSearch(selected, query)}
+          onOpen={openPath}
+          actions={
+            <FilesActions
+              refreshing={[...tree.folders.values()].some((folder) => folder.pending)}
+              canCollapse={tree.expanded.size > 0}
+              refresh={() => {
+                // The tree's Git marks come from Changes, so both read the workspace again.
+                source.refreshFiles(selected)
+                workspaceChanges?.refresh()
+              }}
+              collapse={() => source.collapseFolders(selected)}
+            />
+          }
+        >
+          <PanelFileTree
+            tree={tree}
+            changes={current}
+            initialScrollTop={tree.scrollTop}
+            onScrollTop={(top) => source.rememberTreeScroll(selected, top)}
+            onToggle={(row) => source.toggleFolder(selected, row.id)}
+            onOpen={openRow}
+            onRetry={() => source.refreshFiles(selected)}
+            onRetryFolder={(row) => source.refreshFolder(selected, row.id)}
+          />
+        </FileBrowser>
       ) : active?.kind === 'file' && source ? (
         <FileViewer
           key={JSON.stringify([selected, active.path])}

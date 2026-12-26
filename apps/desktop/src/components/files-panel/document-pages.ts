@@ -2,13 +2,8 @@ import type { DocumentView } from './files-view'
 
 export type DocumentPages = {
   count: number
-  draw: (
-    host: HTMLElement,
-    index: number,
-    space: { width: number; height: number },
-    zoom: number,
-    signal: AbortSignal
-  ) => Promise<void>
+  aspect: (index: number) => Promise<number>
+  draw: (host: HTMLElement, index: number, width: number, signal: AbortSignal, ratio: number) => Promise<void>
 }
 
 export type ReadBytes = (start: number, end: number) => Promise<Uint8Array<ArrayBuffer>>
@@ -72,14 +67,14 @@ export async function openDocument(
   await book.waitUntilLayoutComplete()
   return {
     count: 'pageCount' in book ? book.pageCount : book.slideCount,
-    async draw(host, index, space, zoom, request) {
+    async aspect(index) {
+      return 'pageSize' in book
+        ? book.pageSize(index).heightPt / book.pageSize(index).widthPt
+        : book.slideHeight / book.slideWidth
+    },
+    async draw(host, index, width, request, ratio) {
       const canvas = document.createElement('canvas')
-      const ratio =
-        'pageSize' in book
-          ? book.pageSize(index).heightPt / book.pageSize(index).widthPt
-          : book.slideHeight / book.slideWidth
-      if (!Number.isFinite(ratio) || ratio <= 0 || ratio > 15) throw new Error('Invalid page size')
-      const width = pageWidth(space, ratio, zoom)
+      request.throwIfAborted()
       const options = { width, dpr: pixelRatio(width, ratio), imageResources: { decodedByteBudget: 32 * mib } }
       const bitmap =
         'renderPageToBitmap' in book

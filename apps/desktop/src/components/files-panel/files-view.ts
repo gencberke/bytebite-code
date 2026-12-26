@@ -6,7 +6,7 @@ export type ReadDocumentRange = (
   length: number
 ) => Promise<ArrayBuffer>
 
-export type PreviewLocation = { revision: string; index: number; zoom: number }
+export type PreviewLocation = { revision: string; index: number; zoom: number; offset?: number }
 export type DocumentView = {
   kind: 'preview'
   format: 'pdf' | 'docx' | 'pptx' | 'xlsx' | 'audio' | 'video'
