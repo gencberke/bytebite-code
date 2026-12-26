@@ -411,6 +411,20 @@ impl Runtime {
     }
 }
 
+// Async questions may also be repeated in the item's prose and terminal replay.
+fn omit_secret_questions(item: &mut Value) {
+    if item["type"] == "agentMessage"
+        && item.get("questions").is_some_and(|questions| {
+            !questions.is_null()
+                && questions
+                    .as_array()
+                    .is_none_or(|items| !items.iter().all(crate::question::is_nonsecret))
+        })
+    {
+        *item = json!({"type":"agentMessage","id":item["id"],"details":"Secret or unverifiable question omitted"});
+    }
+}
+
 /// Runtime and recovery writers share one optional JSONL sink per adapter.
 #[derive(Clone)]
 pub(crate) struct TraceOutput {
@@ -423,7 +437,35 @@ impl TraceOutput {
         Self { directory, append }
     }
 
-    pub(crate) fn record(&self, record: Value) {
+    pub(crate) fn record(&self, mut record: Value) {
+        if record["direction"] == "in" {
+            // Deltas do not identify secret questions. Keep their routing data
+            // until the final item can be classified, never their raw text.
+            let method = &record["message"]["method"];
+            let starting = method == "item/started";
+            if method == "item/agentMessage/delta"
+                && let Some(params) = record
+                    .pointer_mut("/message/params")
+                    .and_then(Value::as_object_mut)
+            {
+                params.remove("delta");
+            }
+            if let Some(item) = record.pointer_mut("/message/params/item") {
+                if starting && item["type"] == "agentMessage" && item["delivery"] == "async" {
+                    *item = json!({"type":"agentMessage","id":item["id"],"delivery":"async"});
+                } else {
+                    omit_secret_questions(item);
+                }
+            }
+            if let Some(items) = record
+                .pointer_mut("/message/params/turn/items")
+                .and_then(Value::as_array_mut)
+            {
+                for item in items {
+                    omit_secret_questions(item);
+                }
+            }
+        }
         // A thread's start carries the agent endpoint credential (GEN-300).
         let line = format!(
             "{}\n",
@@ -449,6 +491,23 @@ impl TraceOutput {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn trace_omits_secret_questions_from_items_and_terminal_replays() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = TraceOutput::new(directory.path().into(), Arc::new(Mutex::new(())));
+        output.record(json!({"direction":"in","message":{"method":"item/started","params":{"item":{"type":"agentMessage","delivery":"async","text":"SECRET_START","id":"async-item"}}}}));
+        output.record(json!({"direction":"in","message":{"method":"item/agentMessage/delta","params":{"itemId":"async-item","delta":"SECRET_DELTA"}}}));
+        for flag in [json!(true), json!("unknown")] {
+            let item = json!({"id":"async-item","type":"agentMessage","text":"SECRET_TEXT","questions":[{"title":"SECRET_PROMPT","isSecret":flag}]});
+            output.record(json!({"direction":"in","message":{"method":"item/completed","params":{"item":item}}}));
+            output.record(json!({"direction":"in","message":{"method":"turn/completed","params":{"turn":{"items":[item,{"type":"agentMessage","text":"public"}]}}}}));
+        }
+        let trace = std::fs::read_to_string(directory.path().join("codex.jsonl")).unwrap();
+        assert_eq!(trace.matches("async-item").count(), 6);
+        assert!(trace.contains("public"));
+        assert!(!trace.contains("SECRET"));
+    }
 
     #[test]
     fn concurrent_trace_writers_keep_every_record_intact() {
