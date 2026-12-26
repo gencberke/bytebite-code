@@ -246,11 +246,13 @@ pub(super) fn read(
             break;
         }
     }
-    let eof = can_reach_eof && left == 0 && window.number <= window.last;
+    let mut eof = can_reach_eof && left == 0 && window.number <= window.last;
     if window.number <= window.last && (!window.current.is_empty() || eof) {
         window.partial |= !eof && !window.cr;
         if window.cr {
             window.finish_line();
+            // A final CR ends this line. The empty line after it may be outside the window.
+            eof &= window.number <= window.last;
         }
         if eof || !window.current.is_empty() {
             window.finish_line();

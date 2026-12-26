@@ -619,6 +619,22 @@ async fn complete_text_preserves_utf8_line_boundaries_and_revision() {
 async fn limited_windows_report_exact_coverage_and_scan_exhaustion() {
     let (_temp, root, control) = sandbox();
     let session = Session::new(&root, &control, false);
+    for ending in ["\n", "\r\n", "\r"] {
+        fs::write(root.join("ends"), format!("x{ending}").repeat(20_000)).unwrap();
+        let content = session.file("ends", Some(19_800), None, None).await.content;
+        assert!(
+            matches!(
+                content,
+                Content::TextWindow {
+                    start_line: 19_600,
+                    end_line: 20_000,
+                    eof: false,
+                    ..
+                }
+            ),
+            "{ending:?}: {content:?}"
+        );
+    }
     let numbered = (1..=21_000)
         .map(|line| format!("{line}\r\n"))
         .collect::<String>();
