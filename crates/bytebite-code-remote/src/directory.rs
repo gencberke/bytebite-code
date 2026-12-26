@@ -298,6 +298,15 @@ mod tests {
     #[tokio::test]
     async fn retry_only_a_stalled_connection_never_an_unanswered_http_request() {
         use tokio::{io::AsyncReadExt, net::TcpListener, time::timeout};
+        // The first TLS setup in a new macOS binary can block for seconds. Spend
+        // that before the limits below are measured.
+        let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let warm = Client::builder().no_proxy().build().unwrap();
+        let _ = warm
+            .get(format!("https://{}", silent.local_addr().unwrap()))
+            .timeout(Duration::from_millis(50))
+            .send()
+            .await;
         for (scheme, expected) in [("https", 2), ("http", 1)] {
             let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = server.local_addr().unwrap();
@@ -310,13 +319,13 @@ mod tests {
             directory.http = Client::builder()
                 .no_proxy()
                 .connect_timeout(Duration::from_millis(200))
-                .timeout(Duration::from_millis(600))
+                .timeout(Duration::from_secs(3))
                 .build()
                 .unwrap();
             let mut connections = Vec::new();
             let request = directory.call(None, Call::GoogleStatus);
             tokio::pin!(request);
-            timeout(Duration::from_secs(2), async {
+            timeout(Duration::from_secs(20), async {
                 loop {
                     tokio::select! {
                         result = &mut request => {
