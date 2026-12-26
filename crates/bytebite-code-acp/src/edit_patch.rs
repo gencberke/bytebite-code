@@ -16,7 +16,10 @@ enum Line<'a> {
 /// A unified patch from `old` to `new`, without file headers. Line numbers
 /// count from the start of the texts given. Empty when nothing changed.
 pub(crate) fn patch(old: &str, new: &str) -> String {
-    let (old, new): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
+    let (old, new): (Vec<&str>, Vec<&str>) = (
+        old.split_inclusive('\n').collect(),
+        new.split_inclusive('\n').collect(),
+    );
     let lines = compare(&old, &new);
     let mut text = String::new();
     let mut start = 0;
@@ -65,7 +68,9 @@ pub(crate) fn patch(old: &str, new: &str) -> String {
             };
             text.push(sign);
             text.push_str(line);
-            text.push('\n');
+            if !line.ends_with('\n') {
+                text.push_str("\n\\ No newline at end of file\n");
+            }
         }
         start = to;
     }
@@ -130,6 +135,20 @@ fn compare<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Line<'a>> {
 #[cfg(test)]
 mod tests {
     use super::patch;
+
+    #[test]
+    fn a_change_to_line_endings_is_visible() {
+        assert_eq!(
+            patch("a", "a\n"),
+            "@@ -1,1 +1,1 @@\n-a\n\\ No newline at end of file\n+a\n"
+        );
+        assert_eq!(
+            patch("a\n", "a"),
+            "@@ -1,1 +1,1 @@\n-a\n+a\n\\ No newline at end of file\n"
+        );
+        assert_eq!(patch("a\n", "a\r\n"), "@@ -1,1 +1,1 @@\n-a\n+a\r\n");
+        assert_eq!(patch("a", "a"), "");
+    }
 
     #[test]
     fn a_changed_line_keeps_its_context_and_line_numbers() {
