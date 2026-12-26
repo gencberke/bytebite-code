@@ -541,6 +541,32 @@
   --translucent-composer: 40%;
 }
 /*
+ * Windows shows the desktop without blur, so text behind the window stays sharp and competes with
+ * the page. There each level lets through a quarter of the amount it names: 5%, 10%, 15% and 20%
+ * through the chrome, 3%, 6%, 9% and 12% through the conversation. Settings offers no 10% or 30%
+ * on Windows; a saved one looks like the next level up.
+ */
+:root[data-windows-frame]:is([data-window-material='min'], [data-window-material='low']) {
+  --translucent-sidebar: 95%;
+  --translucent-conversation: 40%;
+  --translucent-composer: 96%;
+}
+:root[data-windows-frame]:is([data-window-material='mediumLow'], [data-window-material='medium']) {
+  --translucent-sidebar: 90%;
+  --translucent-conversation: 40%;
+  --translucent-composer: 92%;
+}
+:root[data-windows-frame][data-window-material='high'] {
+  --translucent-sidebar: 85%;
+  --translucent-conversation: 40%;
+  --translucent-composer: 88%;
+}
+:root[data-windows-frame][data-window-material='max'] {
+  --translucent-sidebar: 80%;
+  --translucent-conversation: 40%;
+  --translucent-composer: 84%;
+}
+/*
  * Over the window material a translucent surface reads lighter or darker than its token, so its
  * secondary text moves toward the foreground to hold its contrast over a busy desktop.
  */
