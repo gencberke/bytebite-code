@@ -14,7 +14,7 @@ import { useMobileBack, useNarrowWeb } from '@/components/app-shell/mobile-navig
 import type { Permission } from '@/components/remote/remote-view'
 import { parseNotice, type Notice } from './notifications'
 import { ConnectComputer } from './pairing/connect-computer'
-import { EnvironmentContext, type EnvironmentMenu } from '@/components/remote/environment'
+import { EnvironmentContext, LaunchActions, type EnvironmentMenu } from '@/components/remote/environment'
 import { lazy, Suspense } from 'react'
 import { EnvironmentListsContext, useEnvironmentLists } from '@/app/environment-lists'
 import { useListSummaries } from '@/screens/merged-lists'
@@ -108,6 +108,7 @@ function Connected({
         <p>
           Update ByteBite Code on this device and on <bdi>{label}</bdi> to use it from here.
         </p>
+        {!narrow && <LaunchActions />}
       </Place>
     ) : null
   return (
