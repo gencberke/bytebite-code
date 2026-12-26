@@ -57,7 +57,7 @@ Random run IDs keep retries from adding the same totals twice.
 
 Counts are best effort. An offline host, app exit, missing usage report or
 overload can leave them incomplete. Never use them for billing. The gateway
-keeps today and six prior UTC days, sweeping hourly and at startup. The
+keeps 40 UTC days including today, sweeping hourly and at startup. The
 packaged online backup excludes these counters.
 
 ### Transport

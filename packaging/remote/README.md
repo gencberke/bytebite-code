@@ -186,7 +186,7 @@ do not trigger a restart. Each unit gets one attempt until recovery and a
 Check the user journal for warnings, including node expiry within 21 days,
 certificate expiry within 14 days and snapshots older than eight hours.
 Desktop notifications need an available graphical session. The private
-`$XDG_RUNTIME_DIR/bytebite-health/daily.json` keeps 14 UTC days of probe counts,
+`$XDG_RUNTIME_DIR/bytebite-health/daily.json` keeps 40 UTC days of probe counts,
 latency, attempted recoveries and peak counts of recently seen accounts and
 devices (six-minute window, approximate). Keys are days since the Unix epoch.
 It checkpoints to `$base/ops/daily.json` every 15 minutes. No addresses or
@@ -204,14 +204,14 @@ Participating hosts send at most one cumulative update per minute plus
 one retry on a transport failure. The server accepts up to 32 runs per
 host per UTC day. Each run counts up to 4,096 distinct eligible Turns.
 Use a private read-only SQLite connection for operator analysis. For example,
-to get per-account totals for the current seven-day window without device
+to get per-account totals for the current 40-day window without device
 labels, credentials or individual events, run the following query locally.
 
 ~~~sql
 SELECT d.account, date(u.day * 86400, 'unixepoch') AS utc_day, u.model,
        sum(u.turns), sum(u.input_tokens), sum(u.output_tokens)
 FROM daily_usage AS u JOIN devices AS d ON d.endpoint = u.host
-WHERE u.day BETWEEN unixepoch()/86400 - 6 AND unixepoch()/86400
+WHERE u.day BETWEEN unixepoch()/86400 - 39 AND unixepoch()/86400
 GROUP BY d.account, u.day, u.model;
 ~~~
 

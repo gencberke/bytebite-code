@@ -28,7 +28,7 @@ pub(super) fn open(db: &Connection) -> rusqlite::Result<()> {
 fn expire(db: &Connection, time: u64) -> rusqlite::Result<()> {
     db.execute(
         "DELETE FROM daily_usage WHERE day < ?",
-        [(time / DAY).saturating_sub(6)],
+        [(time / DAY).saturating_sub(39)],
     )?;
     Ok(())
 }
@@ -114,7 +114,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn retention_keeps_today_and_six_previous_utc_days() {
+    fn retention_keeps_forty_utc_days() {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(include_str!("schema.sql")).unwrap();
         open(&db).unwrap();
@@ -123,7 +123,7 @@ mod tests {
              INSERT INTO devices(account,endpoint,host,label,last_seen) VALUES('a','h',1,'pc',0);
              INSERT INTO daily_usage VALUES(1,'h','one','other',1,1,1),(2,'h','two','other',1,2,2);"
         ).unwrap();
-        expire(&db, 8 * DAY).unwrap();
+        expire(&db, 41 * DAY).unwrap();
         let kept: (u32, u32) = db
             .query_row("SELECT count(*),min(day) FROM daily_usage", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))

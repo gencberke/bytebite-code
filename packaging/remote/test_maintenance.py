@@ -127,12 +127,14 @@ class Maintenance(unittest.TestCase):
                 INSERT INTO devices VALUES('gone',1,1728000000,1,1);
             """)
         with patch.object(health, "BASE", self.base):
-            for i in range(21):
+            for i in range(42):
                 health.record(self.base, i * health.DAY, True, 1100, False)
         data = (self.base / "daily.json").read_text()
         self.assertNotIn("private", data)
         days = json.loads(data)
-        self.assertEqual(len(days), 14)
+        self.assertEqual(len(days), 40)
+        self.assertNotIn("1", days)
+        self.assertIn("2", days)
         self.assertEqual(days["20"]["peak_recent_accounts"], 1)
         self.assertEqual(days["20"]["peak_recent_clients"], 1)
         self.assertEqual(days["20"]["slow"], 1)

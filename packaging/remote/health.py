@@ -136,7 +136,7 @@ def record(folder, now, ok, latency, restarted):
     today = int(now // DAY)
     saved = BASE / "ops/daily.json"
     previous = load(path) if path.exists() else load(saved)
-    days = {k: v for k, v in previous.items() if today - 13 <= int(k) <= today}
+    days = {k: v for k, v in previous.items() if today - 39 <= int(k) <= today}
     row = days.setdefault(str(today), dict(checks=0, reachable=0, slow=0,
                                           total_ms=0, max_ms=0, recoveries=0))
     row["checks"] += 1
