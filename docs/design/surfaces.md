@@ -360,8 +360,8 @@ icons with tools and tree rows. The open-tab list shows full paths when
 the strip overflows. Documents flow vertically with quiet gaps. Expand file
 centers the content over a dimmed workspace, without a frame. The title
 and page controls recede while reading. Escape returns to the same tab.
-The native `workspace-files` and `file-previews` captures show the proposed
-states for owner review. See [local previews](../specs/workspace-files.md#local-previews-and-focus-gen-397).
+The owner accepted these [macOS views](ui-implementation-checkpoint.md#surface-references)
+at `30466021` on 2026-12-26. See [local previews](../specs/workspace-files.md#local-previews-and-focus-gen-397).
 
 ## New Session and composer
 

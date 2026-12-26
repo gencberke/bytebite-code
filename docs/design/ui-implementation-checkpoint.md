@@ -22,6 +22,15 @@ The retention decision on GEN-335 is separate.
 
 ## Surface references
 
+**Files and continuous previews ([GEN-397](https://linear.app/gencberke/issue/GEN-397)).**
+The owner accepted the compact tab strip with tool icons, Files search
+and tree, and frameless continuous reading on 2026-12-26 after checking
+local resource use. Pin `30466021` at 1280 × 850 in light and dark on macOS.
+Use `files-panel/files:tree`, `side-panel/panel-tabs:overflow320` and
+`overflow480` for the panel layouts. The native `workspace-files` and
+`file-previews` cases reproduce the connected views, including adjacent
+pages and expansion. The issue holds the captures and measured limits.
+
 **Side chat ([GEN-398](https://linear.app/gencberke/issue/GEN-398)).**
 On 2026-12-26 the owner approved the side-by-side layout shown in
 [`side-chat/side-chat:answered`](../images/side-chat-proposal.png) at
