@@ -270,7 +270,11 @@ test('a phone opens a read-only notification and starts in the chosen remote pro
     const options = [...document.querySelectorAll('[role="option"]')].map((item) => item.textContent)
     assert.ok(options.some((label) => label?.includes(otherSession.title)))
     assert.ok(!options.some((label) => label?.includes(child.title)))
-    await React.act(async () => picker.click())
+    // A closing menu gives focus back on a timer. Opening the next one before that would close it.
+    await React.act(async () => {
+      picker.click()
+      await new Promise((resolve) => window.setTimeout(resolve, 20))
+    })
     assert.equal(window.localStorage.getItem('bytebite.lastProject'), 'local-only')
 
     const models = document.querySelector<HTMLButtonElement>('button[data-model-picker]')
