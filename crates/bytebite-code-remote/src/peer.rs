@@ -6,10 +6,10 @@ use super::{
     profile::Profile,
 };
 use bytebite_code_contracts::{
-    RemoteAgentCall, RemoteAgentReply, RemoteDirectorySnapshot, RemoteFrame, RemoteGrant,
-    RemoteIoReply, RemoteOperation as Op, RemoteResponse as Response, RemoteScope,
+    RemoteDirectorySnapshot, RemoteFrame, RemoteGrant, RemoteIoReply, RemoteOperation as Op,
+    RemoteResponse as Response, RemoteScope,
 };
-use bytebite_code_engine::Engine;
+use bytebite_code_engine::{Engine, RemoteOwner};
 use bytebite_code_remote_io::RemoteIo;
 use iroh::{
     Endpoint, RelayMode, RelayUrl, SecretKey,
@@ -19,7 +19,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
     },
     time::Duration,
 };
@@ -33,10 +33,37 @@ use uuid::Uuid;
 pub(super) use bytebite_code_remote_wire::{
     ALPN, BULK_PRIORITY, BULK_THRESHOLD, MAX_REQUEST, MAX_RESPONSE,
 };
-pub(super) const VERSION: u8 = 1;
+pub(super) const VERSION: u8 = 2;
+pub(super) const LEGACY_VERSION: u8 = 1;
+const HISTORY_UPDATES: &str = "historyUpdates";
+pub(super) const FEATURE_CATALOG: &str = "catalog";
+pub(super) const FEATURE_SESSION_CONTROLS: &str = "sessionControls";
 
 const BUSY: &str = "This computer is busy. Try again.";
 const DEADLINE: Duration = Duration::from_secs(35);
+
+fn supported_version(version: u8) -> bool {
+    version == LEGACY_VERSION || version == VERSION
+}
+
+fn hello_features(version: u8, grant: &RemoteGrant) -> Option<Vec<String>> {
+    (version == VERSION).then(|| grant_features(grant))
+}
+
+fn grant_features(grant: &RemoteGrant) -> Vec<String> {
+    let mut features = Vec::new();
+    if grant.scopes.contains(&RemoteScope::Read) {
+        features.push(FEATURE_CATALOG.into());
+        features.push(HISTORY_UPDATES.into());
+    }
+    if grant.scopes.contains(&RemoteScope::FileRead) {
+        features.push("mentions".into());
+    }
+    if grant.scopes.contains(&RemoteScope::Operate) && grant.session_controls == Some(true) {
+        features.push(FEATURE_SESSION_CONTROLS.into());
+    }
+    features
+}
 
 /// Owns the relay across dial timeouts, dropped routes and host cancellation.
 /// Closing runs on the binding runtime even when the last owner is synchronous.
@@ -103,6 +130,7 @@ struct Access {
 enum Refusal {
     Offline,
     Denied,
+    NotAllowed,
 }
 
 impl Refusal {
@@ -112,8 +140,79 @@ impl Refusal {
                 message: "The computer is offline.".into(),
             },
             Self::Denied => Response::Denied,
+            Self::NotAllowed => Response::Error {
+                message: "Session management is not allowed for this device.".into(),
+            },
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn permitted(
+    current: bool,
+    connection: Option<(&str, &str)>,
+    id: &str,
+    grant_id: &str,
+    grant: Option<&RemoteGrant>,
+    scope: RemoteScope,
+    controls: bool,
+    controls_available: bool,
+) -> Result<(), Refusal> {
+    if !current {
+        return Err(Refusal::Offline);
+    }
+    let Some(grant) = grant.filter(|grant| grant.request_id == grant_id) else {
+        return Err(Refusal::Denied);
+    };
+    if !connection.is_some_and(|(link, link_grant)| link == id && link_grant == grant_id) {
+        return Err(Refusal::Denied);
+    }
+    if controls {
+        if !controls_available
+            || !grant.scopes.contains(&scope)
+            || !grant.scopes.contains(&RemoteScope::Operate)
+            || grant.session_controls != Some(true)
+        {
+            return Err(Refusal::NotAllowed);
+        }
+    } else if !grant.scopes.contains(&scope) {
+        return Err(Refusal::Denied);
+    }
+    Ok(())
+}
+
+fn capability_changed(old: &RemoteGrant, new: &RemoteGrant) -> bool {
+    old.request_id == new.request_id
+        && (old.scopes != new.scopes || old.session_controls != new.session_controls)
+}
+
+fn sync_grants(auth: &mut Access, profile: &Profile, snapshot: &RemoteDirectorySnapshot) {
+    let next = allowed(profile, snapshot);
+    let previous = std::mem::replace(&mut auth.active, next);
+    let Access {
+        connections,
+        active,
+        ..
+    } = &mut *auth;
+    connections.retain(|device, link| {
+        let Some(grant) = active.get(device) else {
+            link.connection.close(1u32.into(), b"membership ended");
+            return false;
+        };
+        if grant.request_id != link.grant_id {
+            link.connection.close(1u32.into(), b"membership ended");
+            return false;
+        }
+        if previous
+            .get(device)
+            .is_some_and(|old| capability_changed(old, grant))
+        {
+            // Re-negotiate scopes and features without ending the grant.
+            link.connection.close(0u32.into(), b"access changed");
+            return false;
+        }
+        true
+    });
 }
 
 impl Access {
@@ -129,22 +228,44 @@ impl Access {
     ) -> Result<(), Refusal> {
         // A device may outlive our directory lease. It must reconnect,
         // not discard its draft as it would on a definitive revocation.
-        if !self.current() {
-            return Err(Refusal::Offline);
-        }
-        if self
+        let connection = self
             .connections
             .get(device)
-            .is_some_and(|link| link.id == id && link.grant_id == grant_id)
-            && self
-                .active
-                .get(device)
-                .is_some_and(|g| g.request_id == grant_id && g.scopes.contains(&scope))
-        {
-            Ok(())
-        } else {
-            Err(Refusal::Denied)
-        }
+            .map(|link| (link.id.as_str(), link.grant_id.as_str()));
+        permitted(
+            self.current(),
+            connection,
+            id,
+            grant_id,
+            self.active.get(device),
+            scope,
+            false,
+            false,
+        )
+    }
+    fn authorize_call(
+        &self,
+        device: &str,
+        id: &str,
+        grant_id: &str,
+        scope: RemoteScope,
+        controls: bool,
+        controls_available: bool,
+    ) -> Result<(), Refusal> {
+        let connection = self
+            .connections
+            .get(device)
+            .map(|link| (link.id.as_str(), link.grant_id.as_str()));
+        permitted(
+            self.current(),
+            connection,
+            id,
+            grant_id,
+            self.active.get(device),
+            scope,
+            controls,
+            controls_available,
+        )
     }
     fn close(&mut self, device: &str) {
         if let Some(link) = self.connections.remove(device) {
@@ -194,23 +315,16 @@ impl Hub {
                 return;
             }
             auth.lease = Some(Lease::from_snapshot(snapshot));
-            auth.active = allowed(profile, snapshot);
-            let Access {
-                connections,
-                active,
-                ..
-            } = &mut *auth;
-            connections.retain(|device, link| {
-                if active
-                    .get(device)
-                    .is_some_and(|g| g.request_id == link.grant_id)
-                {
-                    true
-                } else {
-                    link.connection.close(1u32.into(), b"membership ended");
-                    false
-                }
-            });
+            sync_grants(&mut auth, profile, snapshot);
+        }
+    }
+    /// Applies local profile changes without extending the directory lease.
+    pub fn update_grants(&self, profile: &Profile, snapshot: &RemoteDirectorySnapshot) {
+        if let Ok(mut auth) = self.access.lock() {
+            if auth.closed {
+                return;
+            }
+            sync_grants(&mut auth, profile, snapshot);
         }
     }
 
@@ -322,9 +436,11 @@ impl Hub {
         }
         let peer = Arc::new(Peer {
             hub: self.clone(),
+            owner: RemoteOwner::new(format!("{}:{}:{}", self.account, self.host, device)),
             device,
             id,
             hello: AtomicBool::new(false),
+            version: AtomicU8::new(0),
         });
         let mut requests = JoinSet::new();
         loop {
@@ -376,9 +492,11 @@ impl Hub {
 
 struct Peer {
     hub: Arc<Hub>,
+    owner: RemoteOwner,
     device: String,
     id: String,
     hello: AtomicBool,
+    version: AtomicU8,
 }
 impl Peer {
     fn authorize(&self, grant: &str, scope: RemoteScope) -> Result<(), Refusal> {
@@ -388,9 +506,29 @@ impl Peer {
             .map_err(|_| Refusal::Offline)?
             .authorize(&self.device, &self.id, grant, scope)
     }
+    fn authorize_call(
+        &self,
+        grant: &str,
+        scope: RemoteScope,
+        controls: bool,
+    ) -> Result<(), Refusal> {
+        let negotiated = self.version.load(Ordering::Acquire);
+        self.hub
+            .access
+            .lock()
+            .map_err(|_| Refusal::Offline)?
+            .authorize_call(
+                &self.device,
+                &self.id,
+                grant,
+                scope,
+                controls,
+                negotiated >= VERSION,
+            )
+    }
     async fn handle(&self, frame: RemoteFrame) -> Response {
         let hub = &self.hub;
-        if frame.version != VERSION {
+        if !supported_version(frame.version) {
             return Response::Incompatible;
         }
         if frame.host_id != hub.host
@@ -399,7 +537,13 @@ impl Peer {
         {
             return Response::Denied;
         }
-        if let Err(reason) = self.authorize(&frame.grant_id, frame.operation.scope()) {
+        let requires_controls = match &frame.operation {
+            Op::Agent { call } => call.requires_session_controls(),
+            _ => false,
+        };
+        if let Err(reason) =
+            self.authorize_call(&frame.grant_id, frame.operation.scope(), requires_controls)
+        {
             return reason.response();
         }
         let Ok(_capacity) = hub.total.try_acquire() else {
@@ -415,12 +559,15 @@ impl Peer {
                 let Some(grant) = access.active.get(&self.device) else {
                     return Response::Denied;
                 };
+                self.version.store(frame.version, Ordering::Release);
                 self.hello.store(true, Ordering::Release);
+                let advertised = hello_features(frame.version, grant);
                 return Response::Ready {
-                    version: VERSION,
+                    version: frame.version,
                     host_id: hub.host.clone(),
                     cursor: hub.cursor(hub.updates.borrow().revision),
                     scopes: grant.scopes.clone(),
+                    features: advertised,
                 };
             }
             Op::Wait { cursor } => {
@@ -456,28 +603,27 @@ impl Peer {
                     });
             }
             Op::Agent { call } => {
-                let principal = format!("{}:{}:{}", hub.account, hub.host, self.device);
-                let update_read = match &call {
-                    RemoteAgentCall::MarkRead { session_id, .. } => Some(session_id.clone()),
-                    _ => None,
-                };
+                let controls_available = self.version.load(Ordering::Acquire) >= VERSION;
                 let guard = hub.clone();
                 let device = self.device.clone();
                 let connection = self.id.clone();
+                let grant_id = frame.grant_id.clone();
                 let result = hub
                     .engine
-                    .remote_call_if(&principal, &hub.account, call, move |scope| {
+                    .remote_owner_call_if(&self.owner, call, move |scope| {
                         guard.access.lock().is_ok_and(|a| {
-                            a.authorize(&device, &connection, &frame.grant_id, scope)
-                                .is_ok()
+                            a.authorize_call(
+                                &device,
+                                &connection,
+                                &grant_id,
+                                scope,
+                                requires_controls,
+                                controls_available,
+                            )
+                            .is_ok()
                         })
                     })
                     .await;
-                if let Some(id) = update_read
-                    && matches!(result, Ok(RemoteAgentReply::Accepted))
-                {
-                    hub.updates.send_modify(|changes| changes.session(&id));
-                }
                 result.map(|reply| Response::Agent { reply })
             }
             Op::Io { call } => {
@@ -522,6 +668,179 @@ impl Peer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn grant(scopes: Vec<RemoteScope>, controls: Option<bool>) -> RemoteGrant {
+        RemoteGrant {
+            client_id: "client".into(),
+            label: "Phone".into(),
+            request_id: "grant".into(),
+            scopes,
+            session_controls: controls,
+        }
+    }
+
+    #[test]
+    fn session_controls_authorization_is_an_operation_error_not_revocation() {
+        let no_consent = grant(vec![RemoteScope::Read, RemoteScope::Operate], None);
+        let check = |current, connection, id, grant_id, value: Option<&RemoteGrant>, available| {
+            permitted(
+                current,
+                connection,
+                id,
+                grant_id,
+                value,
+                RemoteScope::Operate,
+                true,
+                available,
+            )
+        };
+        let live = Some(("link", "grant"));
+        assert_eq!(
+            check(true, live, "link", "grant", Some(&no_consent), true),
+            Err(Refusal::NotAllowed)
+        );
+        assert!(matches!(
+            Refusal::NotAllowed.response(),
+            Response::Error { .. }
+        ));
+        assert!(!matches!(Refusal::NotAllowed.response(), Response::Denied));
+        // A missing or replaced grant is still a whole-grant denial.
+        assert_eq!(
+            check(true, live, "link", "replacement", Some(&no_consent), true),
+            Err(Refusal::Denied)
+        );
+        assert_eq!(
+            check(true, None, "link", "grant", Some(&no_consent), true),
+            Err(Refusal::Denied)
+        );
+        assert_eq!(
+            check(false, live, "link", "grant", Some(&no_consent), true),
+            Err(Refusal::Offline)
+        );
+        // A v1 connection never negotiated the capability.
+        let consented = grant(vec![RemoteScope::Read, RemoteScope::Operate], Some(true));
+        assert_eq!(
+            check(true, live, "link", "grant", Some(&consented), false),
+            Err(Refusal::NotAllowed)
+        );
+        assert_eq!(
+            check(true, live, "link", "grant", Some(&consented), true),
+            Ok(())
+        );
+        // Retracting consent keeps the grant but stops Session management.
+        let retracted = grant(vec![RemoteScope::Read, RemoteScope::Operate], None);
+        assert_eq!(
+            check(true, live, "link", "grant", Some(&retracted), true),
+            Err(Refusal::NotAllowed)
+        );
+        // Existing calls keep their old scope-only behavior.
+        assert!(
+            permitted(
+                true,
+                live,
+                "link",
+                "grant",
+                Some(&retracted),
+                RemoteScope::Operate,
+                false,
+                false,
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn features_are_gated_by_read_and_explicit_operate_consent() {
+        let catalog = vec![FEATURE_CATALOG.to_owned(), HISTORY_UPDATES.to_owned()];
+        let both = vec![
+            FEATURE_CATALOG.to_owned(),
+            HISTORY_UPDATES.to_owned(),
+            FEATURE_SESSION_CONTROLS.to_owned(),
+        ];
+        assert_eq!(
+            grant_features(&grant(vec![RemoteScope::Read], None)),
+            catalog
+        );
+        assert_eq!(
+            grant_features(&grant(vec![RemoteScope::Read, RemoteScope::Operate], None)),
+            catalog
+        );
+        assert_eq!(
+            grant_features(&grant(
+                vec![RemoteScope::Read, RemoteScope::Operate],
+                Some(true)
+            )),
+            both
+        );
+        assert_eq!(
+            grant_features(&grant(vec![RemoteScope::Read], Some(true))),
+            catalog
+        );
+    }
+
+    #[test]
+    fn legacy_hello_response_is_identical_and_v2_adds_features() {
+        let granted = grant(vec![RemoteScope::Read, RemoteScope::Operate], Some(true));
+        assert_eq!(hello_features(LEGACY_VERSION, &granted), None);
+        assert_eq!(
+            hello_features(VERSION, &granted),
+            Some(vec![
+                FEATURE_CATALOG.to_owned(),
+                HISTORY_UPDATES.to_owned(),
+                FEATURE_SESSION_CONTROLS.to_owned()
+            ])
+        );
+        assert!(supported_version(LEGACY_VERSION));
+        assert!(supported_version(VERSION));
+        assert!(!supported_version(0));
+        assert!(!supported_version(VERSION + 1));
+        let legacy = Response::Ready {
+            version: LEGACY_VERSION,
+            cursor: "cursor".into(),
+            host_id: "host".into(),
+            scopes: vec![RemoteScope::Read],
+            features: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&legacy).unwrap(),
+            serde_json::json!({
+                "kind": "ready",
+                "version": 1,
+                "cursor": "cursor",
+                "hostId": "host",
+                "scopes": ["read"]
+            })
+        );
+        let current = Response::Ready {
+            version: VERSION,
+            cursor: "cursor".into(),
+            host_id: "host".into(),
+            scopes: vec![RemoteScope::Read],
+            features: Some(vec!["catalog".into(), "sessionControls".into()]),
+        };
+        let value = serde_json::to_value(&current).unwrap();
+        assert_eq!(value["version"], 2);
+        assert_eq!(
+            value["features"],
+            serde_json::json!(["catalog", "sessionControls"])
+        );
+    }
+
+    #[test]
+    fn capability_changes_are_limited_to_the_same_exact_grant() {
+        let base = grant(vec![RemoteScope::Read, RemoteScope::Operate], None);
+        assert!(!capability_changed(&base, &base.clone()));
+        let mut scopes = base.clone();
+        scopes.scopes.push(RemoteScope::Terminal);
+        assert!(capability_changed(&base, &scopes));
+        let mut controls = base.clone();
+        controls.session_controls = Some(true);
+        assert!(capability_changed(&base, &controls));
+        let mut replacement = base.clone();
+        replacement.request_id = "replacement".into();
+        replacement.session_controls = Some(true);
+        assert!(!capability_changed(&base, &replacement));
+    }
 
     #[test]
     fn an_expired_host_lease_does_not_revoke_a_clients_draft() {

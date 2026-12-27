@@ -1225,6 +1225,7 @@ impl HistoryStore {
         Ok(TurnOverview {
             text_only_retry: None,
             native_boundary: turn.native_boundary,
+            has_native_boundary: None,
             changes: turn.changes.clone(),
             background_task_id: turn.background_task_id,
             delegated_task_ids: turn.delegated_task_ids,

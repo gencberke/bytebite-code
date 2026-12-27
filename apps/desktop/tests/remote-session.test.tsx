@@ -3,7 +3,13 @@ import test from 'node:test'
 import { JSDOM } from 'jsdom'
 import { clearRemoteStorage } from '../src/remote-source/grant-storage'
 import { SessionController } from '../src/app/session-controller'
-import type { ApprovalRequest, RemoteAgentCall, SessionSummary, TurnOverview } from '../src/generated/contracts'
+import type {
+  ApprovalRequest,
+  EngineEvent,
+  RemoteAgentCall,
+  SessionSummary,
+  TurnOverview
+} from '../src/generated/contracts'
 import type { RemotePeer } from '../src/remote-source/peer'
 import { createRemoteSessionSource } from '../src/remote-source/session-source'
 
@@ -80,13 +86,24 @@ function host() {
   const calls: RemoteAgentCall[] = []
   const state = {
     sequence: 1,
+    queue: undefined as SessionSummary['queue'] | undefined,
+    editable: undefined as string[] | undefined,
+    updates: undefined as EngineEvent[] | undefined,
     unread: true,
     present: true,
     viewMissing: false,
     pageShift: false,
+    child: false,
+    fork: false,
+    createdFork: false,
+    branchTurn: undefined as TurnOverview | undefined,
+    bound: false,
+    projectId: null as string | null,
+    before: undefined as ((call: RemoteAgentCall) => Promise<void>) | undefined,
     loseReply: false,
     missed: false,
     working: false,
+    rejectRead: false,
     waitForView: undefined as Promise<void> | undefined,
     waitForReply: undefined as Promise<void> | undefined
   }
@@ -103,19 +120,49 @@ function host() {
     async agent(call) {
       calls.push(call)
       const { sequence, unread, working } = state
+      if (state.before) await state.before(call)
       const stamp = { epoch: 'epoch', sequence }
       const summary: SessionSummary = {
         ...session,
+        projectId: state.projectId,
+        ...(state.fork ? { remoteFork: { available: true, bound: true } } : {}),
+        ...(state.child
+          ? { childRequests: [{ sessionId: 'child', itemId: 'delegation', requests: 1, questions: 0 }] }
+          : {}),
         unread,
         ...(working ? { latestTurnStatus: 'working', pendingQuestions: 1 } : {})
       }
       const latestTurn: TurnOverview = working ? { ...turn, status: 'working', settledAtMs: null } : turn
+      const branch: SessionSummary = {
+        ...summary,
+        id: 'branch',
+        title: 'Branch',
+        fork: { sourceId: session.id, sourceReference: '', turnId: turn.id, position: turn.position, boundary: null },
+        remoteFork: { bound: state.bound, available: state.bound }
+      }
       switch (call.kind) {
+        case 'sessionAction':
+          if (call.action.kind !== 'fork') throw new Error('Unexpected action')
+          state.createdFork = true
+          if (state.loseReply) throw new Error('Reply lost')
+          return {
+            kind: 'sessionAction',
+            receipt: {
+              commandId: call.intentId,
+              accepted: true,
+              sessionId: branch.id,
+              projectId: null,
+              turnId: null,
+              error: null
+            }
+          }
         case 'sessionRows':
           return {
             kind: 'sessionRows',
             ...stamp,
-            sessions: state.present && call.sessionIds.includes(summary.id) ? [summary] : []
+            sessions: state.present
+              ? [summary, ...(state.createdFork ? [branch] : [])].filter((row) => call.sessionIds.includes(row.id))
+              : []
           }
         case 'overview':
           if (state.pageShift)
@@ -132,42 +179,128 @@ function host() {
             kind: 'overview',
             ...stamp,
             projects: [],
-            sessions: state.present ? [summary] : [],
+            sessions: state.present ? [summary, ...(state.createdFork ? [branch] : [])] : [],
             nextOffset: null
           }
+        case 'models':
+          return {
+            kind: 'models',
+            catalog: {
+              sessionId: call.sessionId,
+              supportsAttachments: true,
+              permission: {
+                id: 'ask',
+                label: 'Ask',
+                level: 'approval-required',
+                warning: false,
+                description: 'Ask the host.'
+              },
+              provider: model.provider,
+              selection: model,
+              models: [
+                { id: model.model, label: 'First', efforts: [], isDefault: true },
+                { id: 'other', label: 'Second', efforts: ['low', 'high'], defaultEffort: 'low', isDefault: false }
+              ],
+              revision: 'revision-' + sequence,
+              editable: true,
+              truncated: false
+            }
+          }
+        case 'sessionChanges':
         case 'sessionView':
           if (!state.present || state.viewMissing) throw new Error('Session unavailable')
           if (state.waitForView) await state.waitForView
+          if (state.createdFork && call.sessionId === branch.id)
+            return {
+              kind: 'sessionView',
+              template: null,
+              revision: 'branch-1',
+              activity: 'branch',
+              ...(call.kind === 'sessionChanges' ? { updates: [] } : {}),
+              control: {
+                ...stamp,
+                sessionId: branch.id,
+                summary: branch,
+                latestTurn: state.branchTurn ?? null,
+                runtimePresent: false,
+                pendingRequests: []
+              }
+            }
+          if (state.child && call.sessionId === 'child')
+            return {
+              kind: 'sessionView',
+              template: null,
+              ...(call.kind === 'sessionChanges' ? { updates: state.updates } : {}),
+              revision: 'child-1',
+              activity: 'child-activity',
+              control: {
+                ...stamp,
+                sessionId: 'child',
+                summary: { ...session, id: 'child', title: 'Review', pendingRequests: 1 },
+                latestTurn: { ...latestTurn, sessionId: 'child' },
+                runtimePresent: true,
+                pendingRequests: [{ ...question, question: null }]
+              }
+            }
           return {
             kind: 'sessionView',
+            ...(call.kind === 'sessionChanges' ? { updates: state.updates, editableQueueIds: state.editable } : {}),
             revision: 'revision-' + sequence,
             activity: 'activity-' + sequence,
             template: { folder: 'Code', provider: model.provider, model: model.model, mode: 'Default' },
             control: {
               ...stamp,
               sessionId: summary.id,
-              summary,
+              summary: state.queue ? { ...summary, queue: state.queue } : summary,
               latestTurn,
               runtimePresent: working,
               pendingRequests: working ? [question] : []
             }
           }
-        case 'timeline':
+        case 'children': {
+          const { historyItem } = await import(
+            new URL('../../../tests/app/scripted-engine-connection.ts', import.meta.url).href
+          )
           return {
-            kind: 'timeline',
+            kind: 'activity',
             page: {
               ...stamp,
-              sessionId: summary.id,
-              parentId: null,
+              sessionId: call.sessionId,
+              parentId: call.sessionId,
               collectionRevision: null,
-              entries: [latestTurn],
+              entries: [historyItem(call.sessionId, turn.id, 'child-item', 1, { kind: 'subagent' })],
               beforeCursor: null,
               afterCursor: null,
               hasOlder: false,
               hasNewer: false
             }
           }
+        }
+        case 'timeline':
+          return {
+            kind: 'timeline',
+            page: {
+              ...stamp,
+              sessionId: call.sessionId,
+              parentId: null,
+              collectionRevision: null,
+              entries: call.sessionId === branch.id ? [] : [{ ...latestTurn, sessionId: call.sessionId }],
+              beforeCursor: null,
+              afterCursor: null,
+              hasOlder: false,
+              hasNewer: false
+            }
+          }
+        case 'messageBlock':
+          return { kind: 'messageBlock', received: call.offset + atob(call.dataBase64).length }
+        case 'queueAction':
+          assert.equal(call.action.kind, 'resume')
+          assert.ok(state.queue)
+          state.queue = { ...state.queue, paused: true, pauseReason: 'Check the provider settings.' }
+          state.sequence++
+          return { kind: 'accepted' }
         case 'markRead':
+          if (state.rejectRead) throw new Error('Activity changed.')
           state.unread = false
           return { kind: 'accepted' }
         case 'answer':
@@ -188,7 +321,7 @@ function host() {
             kind: 'receipt',
             intentId: call.intentId,
             status: call.kind === 'send' && call.queue ? 'queued' : 'admitted',
-            sessionId: call.kind === 'start' ? 'created' : summary.id,
+            sessionId: call.kind === 'start' ? 'created' : call.kind === 'send' ? call.sessionId : summary.id,
             turnId: 'next'
           }
         default:
@@ -207,8 +340,13 @@ async function until(ready: () => boolean) {
   assert.fail('Timed out waiting for the remote session')
 }
 
-async function open(t: test.TestContext) {
+async function connect(t: test.TestContext, stream = false, manage = false) {
   const remote = host()
+  if (stream)
+    remote.peer = {
+      ...remote.peer,
+      features: manage ? ['historyUpdates', 'catalog', 'sessionControls'] : ['historyUpdates']
+    }
   const source = createRemoteSessionSource(remote.peer)
   const controller = new SessionController(source, platform)
   let closed = false
@@ -220,9 +358,14 @@ async function open(t: test.TestContext) {
   }
   t.after(close)
   await until(() => !!controller.read().snapshot && !controller.read().selectionPending)
-  await controller.select(session.id)
-  await until(() => !!controller.read().control && !!controller.read().timeline)
   return { ...remote, source, controller, close }
+}
+
+async function open(t: test.TestContext, stream = false, manage = false) {
+  const remote = await connect(t, stream, manage)
+  await remote.controller.select(session.id)
+  await until(() => !!remote.controller.read().control && !!remote.controller.read().timeline)
+  return remote
 }
 
 test('a live cursor refreshes the selected turn, questions and queue destination', async (t) => {
@@ -258,13 +401,113 @@ test('a Session of a computer that is not on screen stays unread until it shows'
   const marks = () => calls.filter((c) => c.kind === 'markRead').length
   const read = marks()
   source.show(false)
+  state.working = true
   state.unread = true
   state.sequence++
+  const historyReads = () => calls.filter((call) => call.kind === 'sessionView').length
+  const before = historyReads()
   source.updatePeer({ ...peer, cursor: 'finished elsewhere' })
-  await until(() => controller.read().control?.sequence === state.sequence)
+  await until(() => controller.read().snapshot?.sequence === state.sequence)
+  assert.equal(historyReads(), before, 'a hidden history does not consume tool updates')
   assert.equal(marks(), read)
   source.show(true)
+  await until(() => controller.read().control?.sequence === state.sequence)
   assert.equal(marks(), read + 1)
+  assert.equal(historyReads(), before + 1, 'returning catches up once')
+})
+
+test('an open view respects a deliberate unread mark from another computer until selected again', async (t) => {
+  const { source, controller, peer, state, calls } = await open(t)
+  const marks = () => calls.filter((c) => c.kind === 'markRead').length
+  const read = marks()
+  state.unread = true
+  state.sequence++
+  source.updatePeer({ ...peer, cursor: 'explicit unread' })
+  await until(() => controller.read().control?.sequence === state.sequence)
+  assert.equal(marks(), read)
+  assert.equal(controller.sidebar.read().sessions.find((row) => row.id === session.id)?.unread, true)
+  await controller.select(session.id)
+  await until(() => marks() === read + 1)
+})
+
+test('a rejected old read cannot retry against a newer unread reminder for the same turn', async (t) => {
+  const { controller, source, peer, state, calls } = await open(t)
+  const marks = () => calls.filter((call) => call.kind === 'markRead').length
+  const initial = marks()
+  state.unread = true
+  state.rejectRead = true
+  await controller.select(session.id)
+  await until(() => marks() > initial)
+  // The stale response wins the race with the host's batched change notice.
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  state.rejectRead = false
+  state.sequence++
+  source.updatePeer({ ...peer, cursor: 'manual reminder' })
+  await until(() => controller.read().control?.sequence === state.sequence)
+  assert.equal(marks(), initial + 1)
+  assert.equal(state.unread, true)
+})
+
+test('a hidden split does not acknowledge a Session while another pane of the same computer is visible', async (t) => {
+  const { controller, source, state, calls } = await open(t)
+  await controller.select()
+  const split = source.createPane()
+  const other = new SessionController(split, platform)
+  t.after(() => other.close())
+  await until(() => !!other.read().snapshot && !other.read().selectionPending)
+  state.unread = true
+  state.sequence++
+  const marks = () => calls.filter((call) => call.kind === 'markRead').length
+  const initial = marks()
+  split.show(false)
+  source.show(true)
+  await other.select(session.id)
+  await until(() => !!other.read().control)
+  assert.equal(marks(), initial)
+  split.show(true)
+  await until(() => marks() === initial + 1)
+})
+
+test('Resume observes a new pause even when the host coalesces both transitions', async (t) => {
+  const { source, controller, state, peer } = await open(t, true)
+  const entry = { id: 'queued', text: 'pending', modelSelection: model, runtimeMode: 'default', workModes: null }
+  state.queue = { entries: [entry], paused: true, pauseReason: null }
+  state.editable = [entry.id]
+  state.sequence++
+  source.updatePeer({ ...peer, features: ['historyUpdates', 'sessionControls'], cursor: 'paused' })
+  await until(() => controller.read().control?.sequence === state.sequence)
+  const work = source.workControl!
+  const displayed = () => work.read().sessions[session.id]!
+  const before = displayed().unpaused ?? 0
+  assert.ok((await work.resume(session.id, 'resume-1')).accepted)
+  await until(() => displayed()?.pausedReason === 'Check the provider settings.')
+  assert.ok(displayed().paused)
+  assert.equal(displayed().unpaused, before + 1)
+})
+
+test('a sidebar summary or truncated queue never turns an unfinished edit into a second send', async (t) => {
+  const { controller, source, peer, state, calls } = await open(t, true)
+  const entry = { id: 'queued', text: 'original', modelSelection: model, runtimeMode: 'default', workModes: null }
+  state.queue = { entries: [entry], paused: true, pauseReason: null }
+  state.editable = [entry.id]
+  state.sequence++
+  source.updatePeer({ ...peer, features: ['historyUpdates', 'sessionControls'], cursor: 'queue' })
+  await until(() => controller.read().control?.sequence === state.sequence)
+  controller.setDraft('Independent draft')
+  controller.composer.beginEdit(session.id, entry)
+  controller.composer.setEditText('Unfinished edit')
+  await controller.select()
+  state.sequence++
+  state.queue = { entries: [], paused: true, pauseReason: null }
+  state.editable = undefined
+  source.updatePeer({ ...peer, cursor: 'summary' })
+  await until(() => controller.read().snapshot?.sequence === state.sequence)
+  await controller.select(session.id)
+  await until(() => controller.read().control?.sequence === state.sequence)
+  assert.equal(controller.composer.editing()?.text, 'Unfinished edit')
+  controller.composer.cancelEdit({ kind: 'session', id: session.id })
+  assert.equal(controller.composer.readDraft(), 'Independent draft')
+  assert.equal(calls.filter((call) => call.kind === 'send').length, 0)
 })
 
 test('a continuous cursor reads only changed sessions and a skipped cursor reloads the complete list', async (t) => {
@@ -427,6 +670,55 @@ test('preparing a session cannot follow a template moved to another project', as
   await assert.rejects(source.prepareStart(session.id), /Review the session settings/)
   assert.equal(controller.read().snapshot?.draft, null)
   assert.ok(!calls.some((call) => call.kind === 'start'))
+})
+
+test('changing the first model in a host project keeps the reviewed draft sendable with its files', async (t) => {
+  const { controller, source, peer, state, calls } = await connect(t, true, true)
+  state.projectId = 'remote-workbench'
+  state.sequence++
+  source.updatePeer({ ...peer, cursor: 'project' })
+  await until(() => controller.read().snapshot?.sessions[0]?.projectId === state.projectId)
+  await source.prepareStart(session.id)
+  controller.setDraft('A first prompt in this project')
+  await controller.configure('other', 'high')
+  controller.composer.files('drop', [new File(['Note'], 'phone-note.txt')])
+  assert.equal(controller.block, undefined)
+  await controller.send()
+  const first = calls.find((c) => c.kind === 'start')
+  assert.equal(first?.selection?.model, 'other')
+  assert.equal(first?.files?.[0]?.name, 'phone-note.txt')
+  assert.equal(first?.text, 'A first prompt in this project')
+})
+
+test('changing a launch model belongs to the draft and survives review without changing the source', async (t) => {
+  const { source, controller, calls, peer, state } = await open(t)
+  await controller.select()
+  const authorized = { ...peer, features: ['catalog', 'sessionControls'] }
+  source.updatePeer(authorized)
+  await source.prepareStart(session.id)
+  const before = controller.read().snapshot?.draft?.workModeRevision
+  await controller.configure('other', 'high')
+  const choice = { provider: model.provider, model: 'other', effort: 'high' }
+  assert.deepEqual(controller.read().snapshot?.draft?.selection, choice)
+  assert.notEqual(controller.read().snapshot?.draft?.workModeRevision, before)
+  assert.equal(
+    calls.some((call) => call.kind === 'setModel'),
+    false
+  )
+  await source.prepareStart(session.id)
+  assert.deepEqual(controller.read().snapshot?.draft?.selection, choice)
+  controller.setDraft('Use this model for the new session only')
+  state.sequence++
+  await controller.send()
+  const first = calls.find((c) => c.kind === 'start')
+  assert.ok(first && first.revision === 'revision-1')
+  assert.deepEqual(first.selection, choice)
+  assert.deepEqual(controller.read().snapshot?.draft?.selection, choice)
+  assert.equal(controller.composer.readDraft(), 'Use this model for the new session only')
+  source.updatePeer({ ...authorized, features: ['catalog'] })
+  await controller.send()
+  assert.equal(calls.filter((c) => c.kind === 'start').length, 1)
+  assert.equal(controller.composer.readDraft(), 'Use this model for the new session only')
 })
 
 test('a refused start refreshes only the reviewed template and waits for a new Send', async (t) => {
@@ -652,4 +944,705 @@ test('a remote retry requires confirmation that the original input is complete a
   await controller.tryAgain(failed)
   assert.equal(calls.filter((c) => c.kind === 'send').length, 0)
   assert.equal(controller.canTryAgain({ ...failed, textOnlyRetry: true }), true)
+})
+
+test('remote Turn updates keep the visible history and draft, while a replay gap replaces it once', async (t) => {
+  const { controller, source, state, peer, calls } = await open(t, true)
+  const previous = controller.read().timeline!
+  controller.setDraft('Unsent on this computer')
+  const loading: boolean[] = []
+  t.after(controller.subscribe(() => loading.push(!!controller.read().historyRead?.pending)))
+  calls.length = 0
+  state.working = true
+  state.sequence++
+  state.updates = [
+    {
+      sequence: state.sequence,
+      update: {
+        kind: 'turnChanged',
+        sessionId: session.id,
+        turn: { ...turn, status: 'working', settledAtMs: null }
+      }
+    }
+  ]
+  source.updatePeer({ ...peer, cursor: 'tool', change: { from: peer.cursor, sessionIds: [session.id] } })
+  await until(() => controller.read().timeline?.turns.entry(turn.id)?.status === 'working')
+  assert.equal(calls.filter((call) => call.kind === 'timeline').length, 0, 'no history reload on tool activity')
+  assert.ok(controller.read().timeline === previous)
+  assert.ok(!loading.includes(true))
+  assert.equal(controller.composer.readDraft(), 'Unsent on this computer')
+  assert.ok(controller.read().conversation?.questions.length)
+  state.sequence++
+  state.updates = []
+  source.updatePeer({ ...peer, cursor: 'control', change: { from: 'tool', sessionIds: [session.id] } })
+  await until(() => controller.read().control?.sequence === state.sequence)
+  assert.ok(controller.read().timeline === previous)
+  assert.deepEqual(
+    calls.filter((call) => call.kind === 'sessionChanges').map((call) => call.after),
+    [1, 2]
+  )
+  state.sequence++
+  state.working = false
+  state.updates = undefined
+  source.updatePeer({ ...peer, cursor: 'expired', change: { from: 'control', sessionIds: [session.id] } })
+  await until(() => controller.read().timeline?.turns.entry(turn.id)?.status === 'completed')
+  assert.equal(calls.filter((call) => call.kind === 'timeline').length, 1)
+  assert.equal(controller.composer.readDraft(), 'Unsent on this computer')
+})
+
+test('reconnect recovers an interrupted first page without a new host event', async (t) => {
+  const { controller, source, peer, state, calls } = await connect(t, true)
+  state.updates = []
+  state.before = async (call) => {
+    if (call.kind === 'timeline') throw new Error('Interrupted')
+  }
+  await controller.select(session.id)
+  await until(() => !!controller.read().historyRead?.error && !!controller.read().control)
+  source.updatePeer({ ...peer, online: false })
+  state.before = undefined
+  source.updatePeer(peer)
+  await until(() => controller.read().timeline?.turns.entry(turn.id)?.status === 'completed')
+  assert.equal(calls.filter((c) => c.kind === 'timeline').length, 2)
+  assert.equal(controller.read().historyRead, undefined)
+})
+
+test('the first replay includes events since a delayed timeline page even when controls arrived newer', async (t) => {
+  const { controller, source, peer, state, calls } = await connect(t, true)
+  let release!: () => void
+  const hold = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  state.before = async (call) => {
+    if (call.kind === 'timeline') await hold
+    if (call.kind === 'sessionChanges' && call.after !== null) {
+      state.updates =
+        call.after === 1
+          ? [
+              {
+                sequence: 2,
+                update: {
+                  kind: 'turnChanged',
+                  sessionId: session.id,
+                  turn: { ...turn, status: 'working', settledAtMs: null }
+                }
+              }
+            ]
+          : []
+    }
+  }
+  const original = peer.agent
+  // Force the timeline and control to observe opposite sides of a Turn change.
+  const newer: RemotePeer = {
+    ...peer,
+    agent: async (call) => {
+      if (call.kind === 'sessionChanges') {
+        state.sequence = 2
+        state.working = true
+      }
+      if (call.kind === 'timeline') {
+        state.sequence = 1
+        state.working = false
+      }
+      return original(call)
+    }
+  }
+  source.updatePeer(newer)
+  await controller.select(session.id)
+  await until(() => controller.read().control?.sequence === 2 && calls.some((c) => c.kind === 'timeline'))
+  state.sequence = 2
+  state.working = true
+  source.updatePeer({ ...newer, cursor: 'new', change: { from: peer.cursor, sessionIds: [session.id] } })
+  await until(() => controller.read().snapshot?.sequence === 2)
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  release()
+  await until(() => controller.read().timeline?.turns.entry(turn.id)?.status === 'working')
+  assert.deepEqual(
+    calls.flatMap((c) => (c.kind === 'sessionChanges' && c.after !== null ? [c.after] : [])),
+    [1]
+  )
+  assert.equal(calls.filter((c) => c.kind === 'timeline').length, 1)
+})
+
+test('an interrupted child approval recovers even when only that child changes', async (t) => {
+  const { controller, source, peer, state, calls } = await connect(t, true)
+  state.child = true
+  state.updates = []
+  state.before = async (call) => {
+    if (call.kind === 'sessionChanges' && call.sessionId === 'child') throw new Error('Interrupted')
+  }
+  await controller.select(session.id)
+  await until(
+    () => !!controller.read().timeline && calls.some((c) => c.kind === 'sessionChanges' && c.sessionId === 'child')
+  )
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.equal(controller.selectedSession.read().childApprovals.length, 0)
+  state.before = undefined
+  state.sequence++
+  source.updatePeer({ ...peer, cursor: 'child-2', change: { from: peer.cursor, sessionIds: ['child'] } })
+  await until(() => controller.selectedSession.read().childApprovals[0]?.sessionId === 'child')
+  assert.equal(controller.selectedSession.read().childApprovals[0]?.request.id, question.id)
+})
+
+test('the same revision after reconnect retries an interrupted catalog and read acknowledgment', async (t) => {
+  const { controller, source, peer, state, calls } = await connect(t, true, true)
+  state.updates = []
+  state.before = async (call) => {
+    if (call.kind === 'models' || call.kind === 'markRead') throw new Error('Interrupted')
+  }
+  await controller.select(session.id)
+  await until(
+    () =>
+      !!controller.read().timeline && calls.some((c) => c.kind === 'models') && calls.some((c) => c.kind === 'markRead')
+  )
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.equal(state.unread, true)
+  source.updatePeer({ ...peer, online: false })
+  state.before = undefined
+  source.updatePeer(peer)
+  await until(() => !state.unread && !!controller.read().workControl?.sessions[session.id]?.supportsAttachments)
+  for (const kind of ['models', 'markRead']) assert.equal(calls.filter((c) => c.kind === kind).length, 2)
+  assert.equal(calls.filter((c) => c.kind === 'timeline').length, 1)
+})
+
+test('the new connection does not wait on reads still held by the previous transport', async (t) => {
+  const { controller, source, peer, state, calls } = await connect(t, true, true)
+  let release!: () => void
+  const hold = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  t.after(release)
+  state.updates = []
+  state.before = async (call) => {
+    if (call.kind === 'timeline' || call.kind === 'models' || call.kind === 'markRead') {
+      await hold
+      throw new Error('Old transport timed out')
+    }
+  }
+  await controller.select(session.id)
+  const attempts = (kind: string) => calls.filter((c) => c.kind === kind).length
+  await until(
+    () => !!controller.read().control && !!attempts('timeline') && !!attempts('models') && !!attempts('markRead')
+  )
+  source.updatePeer({ ...peer, online: false })
+  state.before = undefined
+  source.updatePeer(peer)
+  await until(
+    () =>
+      !state.unread &&
+      !!controller.read().timeline &&
+      !!controller.read().workControl?.sessions[session.id]?.supportsAttachments
+  )
+  const timeline = controller.read().timeline
+  release()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.ok(controller.read().timeline === timeline)
+  assert.equal(controller.read().historyRead, undefined)
+  for (const kind of ['timeline', 'models', 'markRead']) assert.equal(attempts(kind), 2)
+})
+
+test('changing management access in place updates the open session and launch controls without reloading history', async (t) => {
+  const { controller, source, peer, calls } = await open(t, true, true)
+  await until(() => !!controller.read().workControl?.sessions[session.id]?.supportsAttachments)
+  const timeline = controller.read().timeline
+  const catalogOnly = { ...peer, features: ['historyUpdates', 'catalog'] }
+  calls.length = 0
+  source.updatePeer(catalogOnly)
+  assert.match(
+    controller.read().workControl?.sessions[session.id]?.modelDisabledReason ?? '',
+    /Allow managing sessions/
+  )
+  assert.ok(!controller.read().workControl?.sessions[session.id]?.supportsAttachments)
+  source.updatePeer(peer)
+  assert.ok(controller.read().workControl?.sessions[session.id]?.supportsAttachments)
+  assert.ok(controller.read().timeline === timeline)
+  assert.equal(calls.length, 0)
+  await controller.select()
+  await source.prepareStart(session.id)
+  controller.setDraft('Keep this launch')
+  source.updatePeer(catalogOnly)
+  assert.ok(!controller.read().workControl?.draftModels?.supportsAttachments)
+  assert.match(controller.read().workControl?.draftModels?.modelDisabledReason ?? '', /Allow managing sessions/)
+  source.updatePeer(peer)
+  assert.ok(controller.read().workControl?.draftModels?.supportsAttachments)
+  assert.equal(controller.composer.readDraft(), 'Keep this launch')
+})
+
+test('a negotiated catalog appears for the open session even with the same cursor', async (t) => {
+  const { controller, source, peer, calls } = await open(t, true)
+  const timeline = controller.read().timeline
+  calls.length = 0
+  source.updatePeer({ ...peer, features: ['historyUpdates', 'catalog', 'sessionControls'] })
+  await until(() => !!controller.read().workControl?.sessions[session.id]?.supportsAttachments)
+  assert.deepEqual(
+    calls.map((c) => c.kind),
+    ['models']
+  )
+  assert.ok(controller.read().timeline === timeline)
+})
+
+test('a short interruption keeps the live conversation, draft and scroll anchor while it catches up', async (t) => {
+  const { controller, source, state, peer, calls } = await open(t, true)
+  const previous = controller.read().timeline!
+  const seen = controller.read().control
+  controller.setDraft('Keep this text')
+  calls.length = 0
+  source.updatePeer({ ...peer, online: false })
+  assert.equal(controller.read().control, seen)
+  assert.ok(controller.read().timeline === previous)
+  assert.equal(controller.composer.readDraft(), 'Keep this text')
+  await controller.send()
+  assert.ok(!calls.some((call) => call.kind === 'send'))
+  state.sequence++
+  state.updates = []
+  source.updatePeer({ ...peer, awaitingChanges: true })
+  assert.equal(calls.length, 0)
+  source.updatePeer({ ...peer, cursor: 'connected-again', change: { from: peer.cursor, sessionIds: [session.id] } })
+  await until(() => controller.read().control?.sequence === state.sequence)
+  assert.ok(controller.read().timeline === previous)
+  assert.deepEqual(
+    calls.filter((c) => c.kind === 'sessionChanges').map((c) => c.after),
+    [1]
+  )
+  assert.equal(calls.filter((c) => c.kind === 'timeline' || c.kind === 'overview').length, 0)
+  assert.equal(controller.composer.readDraft(), 'Keep this text')
+  await new Promise<void>((resolve) => setTimeout(resolve, 0))
+  calls.length = 0
+  source.updatePeer({ ...peer, online: false, cursor: 'connected-again' })
+  source.updatePeer({ ...peer, cursor: 'connected-again' })
+  await until(() => calls.some((c) => c.kind === 'sessionChanges'))
+  assert.equal(
+    calls.some((c) => c.kind === 'timeline' || c.kind === 'overview' || c.kind === 'sessionRows'),
+    false
+  )
+  assert.ok(controller.read().timeline === previous)
+})
+
+test('two readers share one outstanding read only at the same history position and connection', async (t) => {
+  const { source, peer, state, calls } = await open(t, true)
+  const second = source.createPane()
+  calls.length = 0
+  let release!: () => void
+  state.waitForView = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const reads = [
+    source.historyReader.resume!(session.id, 'epoch', 1),
+    second.historyReader.resume!(session.id, 'epoch', 1),
+    second.historyReader.resume!(session.id, 'epoch', 0)
+  ]
+  release()
+  await Promise.all(reads)
+  assert.deepEqual(
+    calls.filter((c) => c.kind === 'sessionChanges').map((c) => c.after),
+    [1, 0]
+  )
+  await second.historyReader.resume!(session.id, 'epoch', 1)
+  assert.equal(calls.filter((c) => c.kind === 'sessionChanges').length, 3)
+  const obsolete = source.historyReader.resume!(session.id, 'epoch', 1)
+  source.updatePeer({ ...peer, online: false })
+  await assert.rejects(obsolete, /connection changed/)
+})
+
+test('a lost file receipt survives undoing a file edit without uploading or queueing twice', async (t) => {
+  const { controller, calls, state } = await open(t, true, true)
+  await until(() => !!controller.read().workControl?.sessions[session.id]?.supportsAttachments)
+  assert.equal(controller.read().workControl?.sessions[session.id]?.permission?.label, 'Ask')
+  controller.setDraft('File request')
+  const original = new File([new Uint8Array(128 * 1024 + 7)], 'selected.txt')
+  controller.composer.files('drop', [original])
+  state.loseReply = true
+  await controller.composer.send('queue')
+  const sent = calls.find((c) => c.kind === 'send')
+  assert.ok(sent?.queue)
+  assert.equal(sent.files?.[0]?.sizeBytes, original.size)
+  controller.composer.files('paste', [new File(['more'], 'later.txt')])
+  const added = controller.composer.draftAttachments.find((f) => f.name === 'later.txt')
+  assert.ok(added)
+  await controller.composer.removeAttachment(added.id)
+  await controller.composer.send('queue')
+  assert.deepEqual(
+    calls.filter((c) => c.kind === 'messageBlock').map((c) => c.offset),
+    [0, 128 * 1024]
+  )
+  assert.deepEqual(
+    calls.filter((c) => c.kind === 'send' || c.kind === 'receipt'),
+    [sent, { kind: 'receipt', intentId: sent.intentId }]
+  )
+  assert.equal(controller.draftAttachments.length, 0)
+})
+
+test('reselecting a file after a reload first resolves the original message without another upload', async (t) => {
+  const dom = new JSDOM('', { url: 'https://example.invalid' })
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  Object.defineProperty(globalThis, 'window', { value: dom.window, configurable: true })
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'window', previous)
+    else Reflect.deleteProperty(globalThis, 'window')
+    dom.window.close()
+  })
+  const first = await open(t, true, true)
+  await until(() => !!first.controller.read().workControl?.sessions[session.id]?.supportsAttachments)
+  first.controller.setDraft('Use the attachment')
+  const file = new File(['contents'], 'selected.txt')
+  first.controller.composer.files('drop', [file])
+  first.state.loseReply = true
+  await first.controller.send()
+  const sent = first.calls.find((c) => c.kind === 'send')
+  assert.ok(sent)
+  first.close()
+  const { controller, calls } = await open(t, true, true)
+  await until(() => !!controller.read().workControl?.sessions[session.id]?.supportsAttachments)
+  controller.composer.files('drop', [file])
+  await controller.send()
+  assert.deepEqual(
+    calls.filter((c) => c.kind === 'messageBlock' || c.kind === 'send' || c.kind === 'receipt'),
+    [{ kind: 'receipt', intentId: sent.intentId }]
+  )
+  assert.equal(controller.composer.readDraft(), 'Use the attachment')
+  assert.equal(controller.draftAttachments.length, 1)
+  assert.match(controller.composerStatus.error ?? '', /already delivered/)
+})
+
+test('a mounted delegated history follows consecutive child updates from the first timeline without a reload', async (t) => {
+  const { controller, source, state, peer, calls } = await open(t, true)
+  state.child = true
+  const histories = controller.childHistories
+  const detail = histories.acquire('child')!
+  histories.mount('child', detail)
+  t.after(() => histories.unmount('child', detail))
+  // The Subagents detail mounts the turns collection without selecting the child.
+  await detail.turns.request({ kind: 'latest' })
+  let from = peer.cursor
+  for (const status of ['working', 'completed'] as const) {
+    state.working = status === 'working'
+    state.sequence++
+    state.updates = [
+      {
+        sequence: state.sequence,
+        update: {
+          kind: 'turnChanged',
+          sessionId: 'child',
+          turn: { ...turn, sessionId: 'child', status, settledAtMs: state.working ? null : 3 }
+        }
+      }
+    ]
+    const cursor = 'child-' + state.sequence
+    source.updatePeer({ ...peer, cursor, change: { from, sessionIds: ['child'] } })
+    await until(() => histories.acquire('child') !== detail || detail.turns.entry(turn.id)?.status === status)
+    assert.ok(histories.acquire('child') === detail, 'a live child keeps its mounted timeline')
+    assert.equal(detail.turns.entry(turn.id)?.status, status)
+    from = cursor
+  }
+  assert.equal(calls.filter((c) => c.kind === 'timeline' && c.sessionId === 'child').length, 1)
+  assert.deepEqual(
+    calls
+      .filter((c) => c.kind === 'sessionChanges' && c.sessionId === 'child')
+      .map((c) => c.kind === 'sessionChanges' && c.after),
+    [1, 2]
+  )
+})
+
+test('an interrupted first subagent list read recovers at the same cursor without reopening history', async (t) => {
+  const { controller, source, state, peer, calls } = await open(t, true)
+  const dom = new JSDOM('<div id="list"></div>')
+  const { window } = dom
+  const saved = ['window', 'document'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const)
+  Object.assign(globalThis, { window, document: window.document })
+  const { createRoot } = await import('react-dom/client')
+  const { createElement } = await import('react')
+  const { useSubagentList } = await import('../src/screens/use-session-subagents')
+  const root = createRoot(window.document.getElementById('list')!)
+  t.after(async () => {
+    root.unmount()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+      else Reflect.deleteProperty(globalThis, key)
+    }
+    window.close()
+  })
+  const history = controller.read().timeline!
+  function List() {
+    const { list, error, reading } = useSubagentList(history)
+    return (
+      error ??
+      (reading
+        ? 'Loading'
+        : list
+            .entries()
+            .map((item) => item.id)
+            .join(' '))
+    )
+  }
+  state.updates = []
+  state.before = async (call) => {
+    if (call.kind === 'children') return new Promise<void>(() => {})
+  }
+  root.render(createElement(List))
+  await until(() => calls.some((call) => call.kind === 'children'))
+  source.updatePeer({ ...peer, online: false })
+  state.before = undefined
+  source.updatePeer(peer)
+  await until(() => window.document.body.textContent === 'child-item')
+  assert.ok(controller.read().timeline === history)
+  assert.equal(calls.filter((call) => call.kind === 'children').length, 2)
+})
+
+test('a remote fork takes the displayed revision, opens its own session and leaves the source draft intact', async (t) => {
+  const { controller, state, calls, peer, source } = await connect(t, true, true)
+  state.fork = true
+  state.updates = []
+  await controller.select(session.id)
+  await until(() => !!controller.read().control && !!controller.read().timeline)
+  const current = controller.read().control!.summary
+  assert.equal(current.providerConversationReference, null)
+  assert.equal(controller.canFork(current), true)
+  assert.equal(controller.canFork(current, { ...turn, id: 'old' }), false)
+  assert.equal(controller.canFork(current, { ...turn, id: 'old', hasNativeBoundary: true }), true)
+  controller.setDraft('Continue here later')
+  await controller.createFork(session.id, turn.id)
+  await until(() => controller.read().control?.summary.id === 'branch')
+  const forks = calls.filter((call) => call.kind === 'sessionAction')
+  assert.equal(forks.length, 1)
+  assert.deepEqual(forks[0]?.action, { kind: 'fork', revision: 'revision-1', turnId: turn.id })
+  assert.equal(controller.read().control?.summary.fork?.sourceId, session.id)
+  assert.equal(controller.composer.readDraft(), undefined)
+  await controller.select(session.id)
+  await until(() => controller.read().control?.summary.id === session.id)
+  assert.equal(controller.composer.readDraft(), 'Continue here later')
+  source.updatePeer({ ...peer, features: ['historyUpdates', 'catalog'] })
+  assert.equal(controller.canFork(controller.read().control?.summary), false)
+})
+
+test('a fork whose receipt was lost keeps its intent when retried from the menu after reopening at a newer revision', async (t) => {
+  const dom = new JSDOM('', { url: 'https://example.invalid' })
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  Object.defineProperty(globalThis, 'window', { value: dom.window, configurable: true })
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'window', previous)
+    else Reflect.deleteProperty(globalThis, 'window')
+    dom.window.close()
+  })
+  const first = await connect(t, true, true)
+  first.state.fork = true
+  await first.controller.select(session.id)
+  await until(() => !!first.controller.read().control)
+  first.state.loseReply = true
+  await first.controller.createFork(session.id, turn.id)
+  assert.ok(first.state.createdFork)
+  first.close()
+  first.state.sequence++
+  first.state.loseReply = false
+  const second = createRemoteSessionSource(first.peer)
+  const reader = new SessionController(second, platform)
+  t.after(() => {
+    reader.close()
+    second.close()
+  })
+  await until(() => !!reader.read().snapshot && !reader.read().selectionPending)
+  await reader.select(session.id)
+  await until(() => !!reader.read().control)
+  // The Session menu requests the latest response implicitly. It is the
+  // same point the inline fork button requested before the reply was lost.
+  await reader.createFork(session.id)
+  await until(() => reader.read().selected === 'branch')
+  const attempts = first.calls.filter((call) => call.kind === 'sessionAction')
+  assert.equal(attempts.length, 2)
+  assert.deepEqual(attempts[1], attempts[0])
+})
+
+for (const destination of ['another session', 'settings', 'extensions']) {
+  test(`a delayed fork on another computer cannot steal focus from ${destination}`, async (t) => {
+    const { SessionWorkspace } = await import('../src/screens/session-workspace')
+    const active = await open(t, true, true)
+    const other = await connect(t, true, true)
+    other.state.fork = true
+    const workspace = new SessionWorkspace(active.controller)
+    const close = workspace.connect()
+    const remove = workspace.register('other', other.controller)
+    t.after(() => {
+      remove()
+      close()
+    })
+    let opened = false
+    let release!: () => void
+    const hold = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    other.state.before = async (call) => {
+      if (call.kind === 'sessionAction') await hold
+    }
+    const result = other.controller.createFork(session.id, turn.id, {
+      open: () => {
+        opened = true
+      }
+    })
+    await until(() => other.calls.some((call) => call.kind === 'sessionAction'))
+    if (destination === 'settings') workspace.openSettings()
+    else if (destination === 'extensions') workspace.openExtensions()
+    else await active.controller.select()
+    release()
+    await result
+    assert.ok(other.state.createdFork)
+    assert.equal(opened, false)
+  })
+}
+
+for (const delay of ['sidebar', 'previous control']) {
+  test(`fork admission is confirmed even with a late ${delay} read`, async (t) => {
+    const { controller, state, calls, source } = await connect(t, true, true)
+    state.fork = true
+    state.updates = []
+    await controller.select(session.id)
+    await until(() => !!controller.read().control)
+    let release!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    t.after(() => release())
+    state.before = async (call) => {
+      if ((delay === 'sidebar' || state.bound) && (call.kind === 'sessionRows' || call.kind === 'overview')) await held
+      if (call.kind === 'send') {
+        state.sequence++
+        state.bound = true
+      }
+    }
+    await controller.createFork(session.id, turn.id)
+    await until(() => controller.read().control?.summary.id === 'branch' && !!controller.read().timeline)
+    const listed = () => !!controller.read().snapshot?.sessions.some((row) => row.id === 'branch')
+    let previous: Promise<unknown> | undefined
+    if (delay === 'sidebar') assert.equal(listed(), false)
+    else {
+      await until(listed)
+      state.waitForView = held
+      const stale = source.historyReader.control('branch')
+      previous = stale.then((value) => assert.equal(value.summary.remoteFork?.bound, false))
+      await new Promise((resolve) => setImmediate(resolve))
+      state.waitForView = undefined
+    }
+    controller.setDraft('This first message already reached the host')
+    const sending = controller.send()
+    await until(() => calls.some((call) => call.kind === 'send'))
+    // The pre-send read returns after the host accepted this message.
+    await new Promise((resolve) => setImmediate(resolve))
+    release()
+    await previous
+    await sending
+    assert.equal(controller.composerStatus.error, undefined)
+    assert.ok(!controller.composer.readDraft())
+    assert.equal(calls.filter((call) => call.kind === 'send').length, 1)
+  })
+}
+
+test('a partial update for another session cannot clear the first fork message before binding', async (t) => {
+  const { controller, state, calls, peer, source } = await connect(t, true, true)
+  state.fork = true
+  state.updates = []
+  await controller.select(session.id)
+  await until(() => !!controller.read().control)
+  await controller.createFork(session.id, turn.id)
+  await until(
+    () =>
+      controller.read().control?.summary.id === 'branch' &&
+      !!controller.read().snapshot?.sessions.some((row) => row.id === 'branch')
+  )
+  const { historyItem } = await import(
+    new URL('../../../tests/app/scripted-engine-connection.ts', import.meta.url).href
+  )
+  state.branchTurn = {
+    ...turn,
+    id: 'next',
+    sessionId: 'branch',
+    status: 'working',
+    settledAtMs: null,
+    userMessage: historyItem('branch', 'next', 'sent-once', 0, { kind: 'userMessage' })
+  }
+  state.sequence++
+  source.updatePeer({ ...peer, cursor: 'other', change: { from: peer.cursor, sessionIds: [session.id] } })
+  await until(() => controller.read().snapshot?.sequence === state.sequence)
+  controller.setDraft('Bind this branch once')
+  let finished = false
+  const sending = controller.send().finally(() => {
+    finished = true
+  })
+  await until(() => calls.some((call) => call.kind === 'send' && call.sessionId === 'branch'))
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  assert.equal(finished, false, 'another row cannot confirm an unbound failure')
+  state.sequence++
+  state.bound = true
+  source.updatePeer({ ...peer, cursor: 'bound', change: { from: 'other', sessionIds: ['branch'] } })
+  await until(() => finished)
+  await sending
+  assert.ok(!controller.composer.readDraft())
+  assert.equal(calls.filter((call) => call.kind === 'send').length, 1)
+})
+
+test('returning to a hidden session acknowledges a manual unread mark at the same turn', async (t) => {
+  const { source, controller, state, peer, calls } = await open(t, true)
+  await until(() => !state.unread)
+  state.updates = []
+  calls.length = 0
+  source.show(false)
+  state.unread = true
+  state.sequence++
+  source.updatePeer({ ...peer, cursor: 'marked unread elsewhere' })
+  await until(() => controller.read().snapshot?.sequence === state.sequence)
+  assert.ok(controller.sidebar.read().sessions.find((row) => row.id === session.id)?.unread)
+  assert.ok(!calls.some((call) => call.kind === 'markRead' || call.kind === 'sessionChanges'))
+
+  source.show(true)
+  await until(() => controller.read().control?.sequence === state.sequence)
+  assert.deepEqual(
+    calls.filter((call) => call.kind === 'markRead'),
+    [{ kind: 'markRead', sessionId: session.id, activity: 'activity-' + state.sequence }]
+  )
+  assert.equal(state.unread, false)
+  assert.ok(!calls.some((call) => call.kind === 'timeline'))
+  source.show(false)
+  source.show(true)
+  assert.equal(calls.filter((call) => call.kind === 'markRead').length, 1)
+})
+
+test('an offline session disables its controls until the new connection confirms access', async (t) => {
+  const { controller, source, state, peer, calls } = await connect(t, true, true)
+  state.fork = true
+  state.updates = []
+  await controller.select(session.id)
+  const work = () => controller.read().workControl?.sessions[session.id]
+  const canFork = () => controller.canFork(controller.read().control?.summary)
+  await until(() => !!controller.read().timeline && !!work()?.supportsAttachments)
+  assert.ok(canFork())
+  controller.setDraft('Keep this draft through reconnect')
+  const timeline = controller.read().timeline
+  calls.length = 0
+  source.updatePeer({ ...peer, online: false, features: undefined })
+  assert.match(work()?.modelDisabledReason ?? '', /reconnect/)
+  assert.ok(!work()?.supportsAttachments && !canFork())
+  source.updatePeer({ ...peer, awaitingChanges: true })
+  assert.match(work()?.modelDisabledReason ?? '', /reconnect/)
+  assert.ok(!work()?.supportsAttachments && !canFork())
+  assert.equal(calls.length, 0)
+  let release!: () => void
+  state.waitForView = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  source.updatePeer(peer)
+  await until(() => calls.some((call) => call.kind === 'sessionChanges'))
+  assert.match(work()?.modelDisabledReason ?? '', /reconnect/)
+  assert.ok(!work()?.supportsAttachments && !canFork())
+  await controller.createFork(session.id, turn.id)
+  await controller.configureWork({ selection: { ...model, model: 'other', effort: 'low' } })
+  assert.ok(!calls.some((call) => call.kind === 'sessionAction' || call.kind === 'setModel'))
+
+  source.updatePeer({ ...peer, features: ['historyUpdates', 'catalog'] })
+  release()
+  await until(() => !!source.canOperate?.())
+  assert.match(work()?.modelDisabledReason ?? '', /Allow managing sessions/)
+  assert.ok(!work()?.supportsAttachments && !canFork())
+  source.updatePeer(peer)
+  assert.equal(work()?.modelDisabledReason, undefined)
+  assert.ok(work()?.supportsAttachments && canFork())
+  assert.ok(controller.read().timeline === timeline)
+  assert.equal(controller.composer.readDraft(), 'Keep this draft through reconnect')
+  assert.ok(!calls.some((call) => call.kind === 'timeline'))
 })

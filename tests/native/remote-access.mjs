@@ -7,6 +7,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { privateDirectory, privateFile } from '../remote/private-exchange.mjs'
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 import { enrollClient, nameComputer, operateClient, signOutClient } from './remote-client.mjs'
 import { CodexApp, exists, until } from './codex-app.mjs'
@@ -169,19 +170,27 @@ async function pending(browser, label) {
   const digits = (await row.$('[data-slot="comparison-digits"]').getText()).replace(/\s/g, '')
   assert.ok(/^\d{8}$/.test(digits))
   const controls = new Map()
+  let manage
   for (const field of await row.$$('label')) {
     const text = await field.getText()
+    if (text.startsWith('Manage sessions on this computer')) {
+      manage = field.$('[role="checkbox"]')
+      continue
+    }
     const scope = Object.keys(permissions).find((key) => text.startsWith(permissions[key]))
     assert.ok(scope)
     controls.set(scope, field.$('[role="checkbox"]'))
   }
   const scopes = [...controls.keys()]
   assert.ok(scopes.includes('read') && !(await controls.get('read').isEnabled()))
-  return { row, controls, digits, scopes }
+  // The host alone can add session management. It is never a requested scope.
+  assert.equal(!!manage, scopes.includes('operate'))
+  if (manage) assert.equal(await manage.getAttribute('aria-checked'), 'false')
+  return { row, controls, digits, scopes, manage }
 }
 
 async function decide(browser, request) {
-  const { row, controls, digits, scopes } = await pending(browser, request.label)
+  const { row, controls, digits, scopes, manage } = await pending(browser, request.label)
   if (request.action === 'pending') return { digits, scopes }
   assert.ok(digits === request.digits, 'Confirmation digits differ')
   const approve = request.action === 'approve'
@@ -193,6 +202,11 @@ async function decide(browser, request) {
       if (!chosen.includes(scope)) await box.click()
       assert.ok((await box.getAttribute('aria-checked')) === String(chosen.includes(scope)))
     }
+    if (request.sessionControls === true) {
+      assert.ok(manage && chosen.includes('operate'))
+      await manage.click()
+      assert.equal(await manage.getAttribute('aria-checked'), 'true')
+    }
   }
   await row.$(approve ? 'button=Numbers match, allow' : 'button=Deny').click()
   await row.waitForExist({ reverse: true, timeout: 30000 })
@@ -202,6 +216,30 @@ async function decide(browser, request) {
       'approved device'
     )
   return { scopes: chosen }
+}
+
+function expectFirstAttachment(app, session, text, expected) {
+  const first = session.items.find((item) => item.kind === 'userMessage')
+  assert.equal(first?.text, text)
+  assert.equal(first.turnId, session.turns[0].id)
+  // inspect() omits attachments. Verify both the saved message and its linked file.
+  const db = new DatabaseSync(join(app.dataDir, 'history.sqlite3'), { readOnly: true })
+  try {
+    db.exec('PRAGMA busy_timeout=5000')
+    const rows = db
+      .prepare(
+        `SELECT i.header, a.metadata FROM paging_items i
+         JOIN message_attachments a ON a.session_id = i.session_id AND a.item_id = i.id
+         WHERE i.session_id = ? AND i.id = ?`
+      )
+      .all(session.id, first.id)
+    assert.equal(rows.length, 1)
+    const attachment = JSON.parse(rows[0].metadata)
+    assert.deepEqual(JSON.parse(rows[0].header).attachments, [attachment])
+    assert.deepEqual({ name: attachment.name, sizeBytes: attachment.sizeBytes }, expected)
+  } finally {
+    db.close()
+  }
 }
 
 async function expectPrompt(app, session, text) {
@@ -241,7 +279,7 @@ async function expectPrompt(app, session, text) {
   } finally {
     await settings(app.browser)
   }
-  return { session, turn: saved.id }
+  return { session, turn: saved.id, model: saved.modelSelection.model }
 }
 
 async function disable(browser) {
@@ -262,6 +300,22 @@ async function operate(app, ready, request, number, dir) {
     case 'approve':
     case 'deny':
       return decide(browser, request)
+    case 'allowPhoneManagement': {
+      const row = await chooseForDevice(browser, 'Phone', 'Allow managing sessions…')
+      const panel = row.$('[data-slot="device-panel"]')
+      const consent = panel.$('[role="checkbox"]')
+      const save = panel.$('button=Save')
+      assert.equal(await consent.getAttribute('aria-checked'), 'false')
+      assert.equal(await save.isEnabled(), false)
+      await consent.click()
+      await save.waitForEnabled()
+      await save.click()
+      await until(
+        async () => (await (await device(browser, 'Phone')).getText()).includes('Manages sessions'),
+        'existing phone grant includes session management'
+      )
+      break
+    }
     case 'revoke':
       await chooseForDevice(browser, request.label, 'Stop its access to this computer…').then((row) =>
         row.$('button=Stop access').click()
@@ -290,6 +344,24 @@ async function operate(app, ready, request, number, dir) {
     }
     case 'expectPrompt':
       return expectPrompt(app, ready.session, request.text)
+    case 'expectFork': {
+      const { branch, text } = request
+      const matches = inspect(app).history.sessions.filter((session) =>
+        session.items.some((item) => item.kind === 'userMessage' && item.text === text)
+      )
+      assert.equal(matches.length, 1)
+      assert.equal(matches[0].id, branch)
+      assert.notEqual(branch, ready.session)
+      assert.equal(matches[0].turns.length, 1)
+      assert.equal(matches[0].turns[0].status, 'completed')
+      assert.ok(matches[0].providerConversationReference)
+      const records = await app.records()
+      assert.equal(
+        records.filter((record) => record.direction === 'out' && record.message.method === 'thread/fork').length,
+        1
+      )
+      break
+    }
     case 'expectNewSession': {
       const { session, text } = request
       assert.ok(typeof session === 'string' && session.length > 0 && session !== ready.session)
@@ -297,7 +369,9 @@ async function operate(app, ready, request, number, dir) {
       const original = sessions.find((s) => s.id === ready.session)
       const added = sessions.filter((s) => s.items.some((i) => i.kind === 'userMessage' && i.text === text))
       assert.ok(original && added.length === 1 && added[0].id === session && added[0].projectId === original.projectId)
-      return expectPrompt(app, session, text)
+      if (request.attachment) expectFirstAttachment(app, added[0], text, request.attachment)
+      const sourceModel = (original.nextModelSelection ?? original.latestModelSelection).model
+      return { ...(await expectPrompt(app, session, text)), sourceModel }
     }
     case 'screenshot': {
       const file = join(dir, 'screenshot-' + number + '.png')
@@ -429,7 +503,14 @@ export async function runRemoteAcceptance({ service, binary, run }) {
   await mkdir(root, { mode: 0o700 })
   // CodexApp captures backend logs, screenshots and the full failure DOM. All of
   // those must stay outside the normal, shareable native acceptance artifacts.
-  const app = new CodexApp(service, binary, root, 'remote-access', 'ordinary')
+  // After controlling the primary, the second desktop hosts its own child
+  // approval. The phone must route that answer back to the second computer.
+  const app = new CodexApp(service, binary, root, 'remote-access', config.client ? 'subagents' : 'ordinary')
+  if (!config.client) {
+    // Only the host offers Alternate, so choosing it also verifies the catalog source.
+    await mkdir(app.control, { recursive: true })
+    await app.gate('extended-model-catalog')
+  }
   app.port = config.secondary ? 4446 : 4445
   app.workspace = join(root, 'workspace')
   await mkdir(app.workspace)

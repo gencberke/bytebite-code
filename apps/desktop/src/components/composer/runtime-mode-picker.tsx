@@ -34,7 +34,7 @@ type RuntimeModePickerProps = {
   disabled?: boolean
   /** Plan, saved on the Session, overrides the retained execution choice until a permission is chosen. */
   effectiveLabel?: string
-  onModeChange: (id: string) => void
+  onModeChange?: (id: string) => void
   /**
    * Shows only the mode's glyph; its name is the accessible name and the tooltip, and the menu
    * still lists every mode with its description, as the card composer shows it (GEN-290). The

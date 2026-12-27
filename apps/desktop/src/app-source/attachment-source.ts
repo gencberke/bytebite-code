@@ -34,6 +34,12 @@ export type AttachmentPreviewTarget =
 export type AttachmentDragEvent =
   { kind: 'enter' | 'leave'; id: number } | { kind: 'drop'; id: number; paths: string[] }
 
+/** Only the main desktop window can take a file from a native drop. */
+export interface AttachmentDrops {
+  listenDrag(listener: (event: AttachmentDragEvent) => void): Promise<() => void>
+  take(dragId: number, index: number, remainingBytes: number): Promise<ArrayBuffer>
+}
+
 export type AttachmentIntakeResult = { ids: string[]; reason?: string }
 export type PreparedNativeSend =
   { ready: true; attachmentIds: string[]; clientIds: string[] } | { ready: false; reason: string }
@@ -43,7 +49,7 @@ export interface NativeAttachmentSource {
   subscribe(listener: () => void): () => void
   draft(target: AttachmentTarget): DraftAttachment[]
   pick(target: AttachmentTarget, isCurrent: () => boolean): Promise<AttachmentIntakeResult>
-  paths(target: AttachmentTarget, origin: 'drop', paths: string[]): AttachmentIntakeResult
+  paths(target: AttachmentTarget, origin: 'drop', paths: string[], dragId?: number): AttachmentIntakeResult
   files(target: AttachmentTarget, origin: 'drop' | 'paste', files: File[]): AttachmentIntakeResult
   listenDrag(listener: (event: AttachmentDragEvent) => void): Promise<() => void>
   remove(target: AttachmentTarget, id: string): Promise<void>

@@ -4,7 +4,7 @@ use super::live_output::LiveOutputTail;
 use super::session_state::LiveRevisions;
 use super::{Engine, State, history_live, live_fragments};
 use bytebite_code_contracts::{
-    ContentField, EngineEvent, EngineUpdate, EntityUpdate, HistoryItem, Item, RequestStatus,
+    ContentField, EngineUpdate, EntityUpdate, HistoryItem, Item, RequestStatus,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -68,10 +68,7 @@ impl PreparedEvent {
                 .insert(live.item_id.clone(), live.revisions);
             session.live_headers.insert(live.item_id, live.header);
         }
-        let _ = engine.0.updates.send(EngineEvent {
-            sequence: state.sequence,
-            update: self.update,
-        });
+        engine.broadcast_update(state, self.update);
         Ok(())
     }
 }

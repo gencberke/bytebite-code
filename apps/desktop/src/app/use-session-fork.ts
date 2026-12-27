@@ -1,3 +1,4 @@
+import { readRelative } from './session-relative.ts'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
 import { SessionHistoryState } from '@/app/session-history-state'
@@ -13,39 +14,6 @@ export function useForkReply(controller: SessionController, turn: TurnOverview) 
       void controller.createFork(turn.sessionId, turn.id).finally(() => setBusy(false))
     }
   }
-}
-
-// Share simultaneous marker reads. Only confirmed deletions survive a completed read.
-const relatives = new WeakMap<
-  SessionController,
-  {
-    epoch?: string
-    reads: Map<string, Promise<SessionSummary | null>>
-  }
->()
-
-function readRelative(controller: SessionController, id: string, epoch?: string) {
-  let cache = relatives.get(controller)
-  if (!cache || cache.epoch !== epoch) {
-    cache = { epoch, reads: new Map() }
-    relatives.set(controller, cache)
-  }
-  const { reads } = cache
-  const existing = reads.get(id)
-  if (existing) return existing
-  const read = controller.source.historyReader.control(id).then(
-    (value) => {
-      reads.delete(id)
-      return value.summary
-    },
-    (reason) => {
-      if (reason?.code === 'sessionNotFound') return null
-      reads.delete(id)
-      throw reason
-    }
-  )
-  reads.set(id, read)
-  return read
 }
 
 // Archived sessions are absent from the sidebar. Only a missing control proves deletion.

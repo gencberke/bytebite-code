@@ -1,3 +1,4 @@
+import { WindowPresentation } from './window-presentation'
 import { PassageActions } from '@/components/side-chat/passage-actions'
 import { addSideQuote } from './side-chat-pane'
 import { RemoteSessionContext } from '@/components/remote/session-context'
@@ -32,7 +33,13 @@ import { composerBlock, composerTurn } from './composer-mapping'
 import { providerChoice, providerMark } from './provider-mapping'
 import { providerTarget } from './provider-target'
 import { skillPills, skillSelection, slashItems, slashMenuView } from './slash-menu-mapping'
-import { canSteerAttachments, canSteerTurn, planEffectiveLabel, providerWorkModes } from './work-control-mapping'
+import {
+  canSteerAttachments,
+  canSteerTurn,
+  planEffectiveLabel,
+  providerWorkMode,
+  providerWorkModes
+} from './work-control-mapping'
 
 /**
  * The send block the composer shows. A working Turn with work control queues instead, and so does
@@ -45,7 +52,8 @@ export function shownBlock(sendBlock: Parameters<typeof composerBlock>[0], hasWo
 }
 
 /** The saved follow-up behavior; a window without settings queues. */
-export function useFollowUpBehavior(settings: SettingsSource | undefined): FollowUpBehavior {
+export function useFollowUpBehavior(source: SettingsSource | undefined): FollowUpBehavior {
+  const settings = useContext(WindowPresentation)?.settings ?? source
   const subscribe = useCallback(
     (listener: () => void) => (settings ? settings.subscribe(listener) : () => {}),
     [settings]
@@ -127,6 +135,9 @@ export function ComposerPane({
       ? view.workDraft
       : undefined
   const modeCatalog = selected ? control?.catalog : view.workDraftCatalog
+  const targetModels = selected ? control : view.draftModels
+  const permission = targetModels?.permission
+  const acceptsFiles = !remote || !!targetModels?.supportsAttachments
   const configureModes = (patch: Partial<WorkModes>) =>
     selected
       ? controller.configureWork(patch)
@@ -226,7 +237,10 @@ export function ComposerPane({
   // An archived Session is read until restored: nothing can be attached and its mode and model stay as they are.
   const archived = !!session?.archive || restoreBeforeSending(block)
   const selection = control?.next.selection ?? (selected ? session?.latestModelSelection : setup?.selection)
-  const catalog = controller.source.providers ? (instance?.models ?? []) : (setup?.availability?.models ?? [])
+  const catalog =
+    control?.models ??
+    view.draftModels?.models ??
+    (controller.source.providers ? (instance?.models ?? []) : (setup?.availability?.models ?? []))
   const selectedModel = catalog.find((model) => model.id === selection?.model)
   // OpenCode can report efforts after the first Turn. A null selection still runs at the model's default.
   const effort = selection?.effort ?? (instance?.catalogStale ? undefined : selectedModel?.defaultEffort)
@@ -283,7 +297,7 @@ export function ComposerPane({
           : attached.map(attachmentChip)
       }
       allowPendingAttachments={!!native}
-      onAttach={native && !archived && !edit ? () => void controller.composer.pick() : undefined}
+      onAttach={native && acceptsFiles && !archived && !edit ? () => void controller.composer.pick() : undefined}
       attachDisabled={composerStatus.sending}
       onRemoveAttachment={
         archived
@@ -390,6 +404,8 @@ export function ComposerPane({
             modeId={controlModes.runtimeMode}
             onModeChange={(runtimeMode) => configureModes({ runtimeMode, interactionMode: 'default' })}
           />
+        ) : permission ? (
+          <RuntimeModePicker modes={[providerWorkMode(permission)]} modeId={permission.id} />
         ) : undefined
       }
       model={
@@ -406,11 +422,13 @@ export function ComposerPane({
             disabledReason={
               archived
                 ? archivedChangeReason
-                : selected && (!workSource?.configure || workSource.canConfigureSelection === false)
-                  ? sessionOptionsFixedReason
-                  : controller.source.providers && instanceId
-                    ? controller.source.providers.unavailableReason(instanceId)
-                    : undefined
+                : (control?.modelDisabledReason ??
+                  view.draftModels?.modelDisabledReason ??
+                  (selected && (!workSource?.configure || workSource.canConfigureSelection === false)
+                    ? sessionOptionsFixedReason
+                    : controller.source.providers && instanceId
+                      ? controller.source.providers.unavailableReason(instanceId)
+                      : undefined))
             }
             onModelChange={(model) =>
               control && workSource?.configure && workSource.canConfigureSelection !== false
@@ -459,8 +477,8 @@ export function ComposerPane({
   const intake = attachmentSource ? (
     <AttachmentIntake
       nativeDragging={composerStatus.dragging}
-      onTextPaste={native ? controller.composer.pasteText : undefined}
-      onFiles={controller.composer.files}
+      onTextPaste={native && acceptsFiles ? controller.composer.pasteText : undefined}
+      onFiles={acceptsFiles ? controller.composer.files : undefined}
     >
       {composerContent}
     </AttachmentIntake>
@@ -496,7 +514,7 @@ export function ComposerPane({
   return native ? (
     <ComposerDropOwner
       listenDrag={controller.composer.listenDrag}
-      accepts={() => !archived && !controller.read().selectionPending && !controller.composer.editing()}
+      accepts={() => acceptsFiles && !archived && !controller.read().selectionPending && !controller.composer.editing()}
     >
       {content}
     </ComposerDropOwner>

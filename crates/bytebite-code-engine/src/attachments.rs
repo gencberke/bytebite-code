@@ -17,7 +17,7 @@ use std::{
 };
 
 const MAX_DRAFTS: u32 = 256;
-const MAX_PER_MESSAGE: usize = 100;
+pub(super) const MAX_PER_MESSAGE: usize = 100;
 const MAX_TOTAL_IMAGE_BYTES: usize = 80 * 1024 * 1024;
 const IMAGES_OVER_LIMIT: &str = "Attachments exceed the message limit of 80 MiB of images.";
 const INLINE_PREVIEW_BASE64_LIMIT: usize = 2 * 1024 * 1024;
@@ -323,7 +323,7 @@ impl Engine {
         self.prepare_message_attachment(draft_session_id, name, bytes)
     }
 
-    fn prepare_message_attachment(
+    pub(super) fn prepare_message_attachment(
         &self,
         draft_session_id: Option<&str>,
         name: &str,
@@ -594,6 +594,15 @@ impl Engine {
         if Self::answers_without_folders(&state, command) {
             return ImageCopies::default();
         }
+        Self::attachment_images(state, session, ids, text)
+    }
+
+    fn attachment_images(
+        state: impl std::ops::Deref<Target = State>,
+        session: Option<&str>,
+        ids: &[String],
+        text: &str,
+    ) -> ImageCopies {
         let files = open_batch(&state, session, None, ids);
         drop(state);
         let files = files.unwrap_or_default();
@@ -602,6 +611,16 @@ impl Engine {
             files.iter().filter(|(a, _, _)| sends_as_image(a)).count(),
         );
         ImageCopies::prepare(files, budget)
+    }
+
+    /// A new independent Session has no desktop draft or its provider.
+    pub(super) fn launch_attachments(&self, ids: &[String], text: &str) -> Option<LoadAttachments> {
+        if ids.is_empty() {
+            return Some(LoadAttachments::new());
+        }
+        let images = Self::attachment_images(self.0.lock_state().ok()?, None, ids, text);
+        let state = self.0.lock_state().ok()?;
+        load(&state, None, None, ids, Some((text, &images))).ok()
     }
 
     pub(super) fn queued_images(&self, session_id: &str, entry_id: &str) -> ImageCopies {

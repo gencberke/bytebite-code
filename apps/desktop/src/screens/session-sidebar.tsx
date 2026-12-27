@@ -28,7 +28,7 @@ import {
 import { RemoveProjectDialog } from '@/components/session-list/remove-project-dialog'
 import { SessionGroupMenu, SessionMenuButton, type SessionMenuActions } from '@/components/session-list/session-menu'
 import { SessionCard } from '@/components/session-list/session-card'
-import { SessionFocusKeeper } from '@/components/session-list/session-focus-keeper'
+import { SessionFocusKeeper, sidebarRowId } from '@/components/session-list/session-focus-keeper'
 import { SessionRow } from '@/components/session-list/session-row'
 import type { SessionDevice } from '@/components/session-list/session-list-view'
 import type { ListMemory } from '@/lib/list-memory'
@@ -65,11 +65,13 @@ import { worktreeView } from './session-checkouts'
 /** One computer's Sessions and what its rows can do. */
 export type SidebarPart = {
   id?: string
+  tabKey?: (id: string) => string
   /** Named once the list holds more than this computer. */
   device?: SessionDevice
   /** Another computer's Sessions, wherever they are shown. */
   remote?: boolean
   canOperate?: boolean
+  canManage?: boolean
   readPreview?: SessionPreviewView['read']
   projects: Project[]
   sessions: SessionSummary[]
@@ -117,8 +119,10 @@ type Props = SidebarPart & {
 type SidebarSessionItemProps = {
   /** Names the row in the list. Two computers can hold a Session with the same id. */
   rowId: string
+  tabKey?: string
   /** It runs on a computer that is not on screen. */
   elsewhere: boolean
+  canManage?: boolean
   readPreview?: SessionPreviewView['read']
   session: SessionSummary
   backgroundActivity?: BackgroundActivity
@@ -139,6 +143,7 @@ type SidebarSessionItemProps = {
 const SidebarSessionItem = memo(
   function SidebarSessionItem({
     rowId,
+    tabKey,
     elsewhere,
     readPreview,
     session,
@@ -178,6 +183,7 @@ const SidebarSessionItem = memo(
     return (
       <div
         data-session-row-id={rowId}
+        data-session-tab-key={tabKey}
         data-session-elsewhere={elsewhere || undefined}
         data-session-state={
           session.pendingRequests || session.childRequests || agentsWork || row.state === 'background'
@@ -220,6 +226,9 @@ const SidebarSessionItem = memo(
     )
   },
   (previous, next) =>
+    previous.tabKey === next.tabKey &&
+    previous.elsewhere === next.elsewhere &&
+    previous.canManage === next.canManage &&
     previous.readPreview === next.readPreview &&
     previous.session === next.session &&
     previous.backgroundActivity === next.backgroundActivity &&
@@ -403,7 +412,8 @@ export function SessionSidebar({
     check()
     return clock.subscribe(check)
   }, [clock, nextExpiry])
-  const rowId = (part: SidebarPart, session: SessionSummary) => (part === own ? session.id : `${part.id}/${session.id}`)
+  const rowId = (part: SidebarPart, session: SessionSummary) =>
+    sidebarRowId(session.id, part === own ? undefined : part.id)
   const renderSession = (
     part: SidebarPart,
     session: SessionSummary,
@@ -414,7 +424,9 @@ export function SessionSidebar({
       readPreview={part.readPreview}
       key={rowId(part, session)}
       rowId={rowId(part, session)}
+      tabKey={part.tabKey?.(session.id)}
       elsewhere={part !== own}
+      canManage={part.canManage}
       session={session}
       backgroundActivity={part.backgroundTaskSessions?.get(session.id)}
       readAtMs={part.readAtMs?.[session.id]}

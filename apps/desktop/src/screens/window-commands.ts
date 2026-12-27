@@ -1,16 +1,22 @@
+import type { EnvironmentList } from '@/app/environment-lists'
 import type { SessionController } from '@/app/session-controller'
 import { appCommands, type AppCommandActions } from '@/components/session-search/app-commands'
 import type { PaletteCommand } from '@/components/session-search/palette-commands'
 import type { SettingsPageId } from '@/components/settings/settings-view'
 import type { SessionMenuActions } from '@/components/session-list/session-menu'
 import type { SessionSummary } from '@/generated/contracts'
-import { nextWaitingSession } from './session-commands'
+import { sessionNavigation, type SessionNavigation } from './session-commands'
 import { orderedProjects } from './session-list-mapping'
 import { settingsPages } from './settings-pages'
 import { chooseSidebar } from './sidebar-preferences'
 
 /** The actions whose state the window's frame owns. */
 export type FrameActions = {
+  windowController?: SessionController
+  onDashboard?: () => void
+  listOwner?: SessionController
+  navigate?: SessionNavigation
+  filteredDraft?: EnvironmentList
   sessionActions: (row: SessionSummary) => SessionMenuActions
   onOpenSession?: () => void
   openSettings?: (page?: SettingsPageId) => void
@@ -29,20 +35,29 @@ export function windowCommands(
   selection = controller.selectedSession.read()
 ): PaletteCommand[] {
   const { source } = controller
+  const windowController = frame.windowController ?? controller
+  const listOwner = frame.listOwner ?? windowController
+  const { appearance, dashboard } = windowController.source
   const { selected, control } = selection
-  const { sessions, projects } = sidebar
+  const { sessions } = sidebar
+  const { filteredDraft } = frame
+  const projects = (filteredDraft?.controller.sidebar.read() ?? sidebar).projects
   const row = sessions.find((session) => session.id === selected)
-  const waiting = nextWaitingSession(controller, selected)
+  const waiting = (
+    frame.navigate ?? sessionNavigation(controller, selected, listOwner, undefined, undefined, frame.onOpenSession)
+  )('waiting')
   const working = control?.sessionId === selected && control?.latestTurn?.status === 'working'
   const canOperate = source.canOperate?.() ?? true
+  const canStart = filteredDraft ? filteredDraft.controller.source.canOperate?.() !== false : canOperate
   const start = (project?: (typeof projects)[number]) => {
+    if (filteredDraft) return filteredDraft.draft(project)
     frame.onOpenSession?.()
     void controller.openDraft(project)
   }
   const actions: AppCommandActions = {
-    dashboard: source.dashboard ? controller.openDashboard : undefined,
-    newSession: canOperate ? () => start() : undefined,
-    projects: !canOperate
+    dashboard: frame.onDashboard ?? (dashboard ? controller.openDashboard : undefined),
+    newSession: canStart ? () => start() : undefined,
+    projects: !canStart
       ? []
       : orderedProjects(projects).map((project) => ({
           id: project.id,
@@ -50,13 +65,7 @@ export function windowCommands(
           newSession: () => start(project)
         })),
     addProject: source.draftScope === undefined ? () => void controller.addProject() : undefined,
-    waiting: waiting && {
-      title: waiting.title,
-      open: () => {
-        frame.onOpenSession?.()
-        void controller.select(waiting.id)
-      }
-    },
+    waiting,
     session: row && {
       title: row.title,
       // A delegated child has no row of its own, so it has no row menu either (D-77).
@@ -68,15 +77,15 @@ export function windowCommands(
       toggleChanges: frame.toggleChanges,
       showFiles: frame.showFiles
     },
-    settings: frame.openSettings && { pages: settingsPages(controller), open: frame.openSettings },
-    theme: source.appearance && {
-      current: source.appearance.read().draft.mode,
-      choose: (mode) => source.appearance!.update({ mode })
+    settings: frame.openSettings && { pages: settingsPages(windowController), open: frame.openSettings },
+    theme: appearance && {
+      current: appearance.read().draft.mode,
+      choose: (mode) => appearance.update({ mode })
     },
     sidebar: {
       toggle: frame.toggleSidebar,
-      showProjects: source.sidebarPreferences && (() => chooseSidebar(controller, { view: 'projects' })),
-      showActivity: source.sidebarPreferences && (() => chooseSidebar(controller, { view: 'activity' }))
+      showProjects: listOwner.source.sidebarPreferences && (() => chooseSidebar(listOwner, { view: 'projects' })),
+      showActivity: listOwner.source.sidebarPreferences && (() => chooseSidebar(listOwner, { view: 'activity' }))
     },
     showShortcuts: frame.showShortcuts
   }

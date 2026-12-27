@@ -20,7 +20,7 @@ export function useAttachmentInspection(controller: SessionController, settingsO
   const attachmentKey = attachmentTargetKey(controller.attachmentTarget)
   useEffect(() => {
     setNativeInspection(undefined)
-  }, [attachmentKey, settingsOpen, selected])
+  }, [controller, attachmentKey, settingsOpen, selected])
   const closeNativeInspection = useCallback(() => setNativeInspection(undefined), [])
   const savedMessageAttachments = useCallback(
     (message: HistoryItem, inheritedFrom?: string) => {

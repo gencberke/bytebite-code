@@ -47,6 +47,7 @@ export function Center({ children }: { children: ReactNode }) {
 function Connected({
   directory,
   shown,
+  obscured,
   narrow,
   tabs,
   grant,
@@ -57,6 +58,7 @@ function Connected({
   directory: Directory
   /** Every computer stays connected. One of them is on screen. */
   shown: boolean
+  obscured: boolean
   narrow: boolean
   tabs: ReactNode
   grant: RemoteDirectoryBinding
@@ -135,7 +137,7 @@ function Connected({
           )
         }
       >
-        <ConnectedWorkspace peer={peer} shown={shown} initialSessionId={target} mobileTabs={tabs} />
+        <ConnectedWorkspace peer={peer} shown={shown} obscured={obscured} initialSessionId={target} mobileTabs={tabs} />
       </Suspense>
     </>
   )
@@ -281,32 +283,39 @@ function Environment({
       onClose={() => ask(undefined)}
     />
   )
-  const sessions = menu ? (
-    <EnvironmentListsContext.Provider value={lists}>
-      <EnvironmentContext.Provider value={menu}>
-        {computers.map(({ binding, device }) => (
-          <Connected
-            key={binding.requestId}
-            directory={directory}
-            grant={binding}
-            label={device.label}
-            shown={binding === current?.binding}
-            narrow={narrow}
-            tabs={tabs}
-            notification={notification}
-            clear={clearNotification}
-          />
-        ))}
-      </EnvironmentContext.Provider>
-    </EnvironmentListsContext.Provider>
-  ) : (
-    <NoComputer
-      narrow={narrow}
-      tabs={tabs}
-      ended={!!chosen}
-      any={snapshot.devices.some((d) => d.role === 'host' && !d.suspended)}
-      choose={() => setTab('devices')}
-    />
+  // A grant owns its connection and workspace across width and selection changes.
+  // A missing selection shows recovery without unmounting the remaining grants.
+  const shown = request ? 'request' : tab
+  const sessions = (
+    <div className="bb-page" hidden={narrow && shown !== 'sessions'}>
+      <EnvironmentListsContext.Provider value={lists}>
+        <EnvironmentContext.Provider value={menu}>
+          {computers.map(({ binding, device }) => (
+            <Connected
+              key={binding.requestId}
+              directory={directory}
+              grant={binding}
+              label={device.label}
+              shown={binding === current?.binding}
+              obscured={!!request || (narrow && shown !== 'sessions')}
+              narrow={narrow}
+              tabs={tabs}
+              notification={notification}
+              clear={clearNotification}
+            />
+          ))}
+        </EnvironmentContext.Provider>
+      </EnvironmentListsContext.Provider>
+      {!menu && (
+        <NoComputer
+          narrow={narrow}
+          tabs={tabs}
+          ended={!!chosen}
+          any={snapshot.devices.some((d) => d.role === 'host' && !d.suspended)}
+          choose={() => setTab('devices')}
+        />
+      )}
+    </div>
   )
   if (!narrow)
     return (
@@ -324,13 +333,9 @@ function Environment({
         )}
       </>
     )
-  const shown = request ? 'request' : tab
   return (
     <>
-      {/* The list keeps its place while another tab shows. */}
-      <div className="bb-page" hidden={shown !== 'sessions'}>
-        {sessions}
-      </div>
+      {sessions}
       {shown === 'devices' && (
         <MobilePage title="Devices" tabs={tabs}>
           {devices}
@@ -461,7 +466,12 @@ export function Remote(props: Props) {
         </div>
       )}
       <div className="bb-page">
-        <Environment {...props} snapshot={snapshot} stale={status === 'offline'} />
+        <Environment
+          key={JSON.stringify([snapshot.accountId, directory.device.id])}
+          {...props}
+          snapshot={snapshot}
+          stale={status === 'offline'}
+        />
       </div>
     </>
   )

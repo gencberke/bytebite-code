@@ -150,6 +150,7 @@ mod tests {
             request_id: "once".into(),
             label: "Phone".into(),
             scopes: vec![],
+            session_controls: None,
         };
         let notice = Notice {
             session: "private-session-name".into(),

@@ -92,6 +92,7 @@ async function mountScreen(paired = false) {
   const React = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { SessionScreen } = await import('../src/screens/session-screen')
+  const { isMacPlatform } = await import('../src/lib/platform-keys')
   const { EnvironmentWorkspace } = await import('../src/screens/environment-workspace')
   const listeners = new Set<() => void>()
   let clientState: ClientState = { peers: [] }
@@ -224,8 +225,22 @@ async function mountScreen(paired = false) {
     type,
     dragRow,
     chosen,
-    setPeers: (peers: RemotePeer[], status: ClientState['status']) =>
-      act(() => publish({ status, peers, peer: peers.find((peer) => peer.grantId === clientState.peer?.grantId) })),
+    shortcut: (key: string) =>
+      act(() => {
+        window.dispatchEvent(
+          new window.KeyboardEvent('keydown', {
+            key,
+            bubbles: true,
+            cancelable: true,
+            metaKey: isMacPlatform,
+            ctrlKey: !isMacPlatform
+          })
+        )
+      }),
+    setPeers: (peers: RemotePeer[], status: ClientState['status'], known = status?.snapshot) =>
+      act(() =>
+        publish({ status, known, peers, peer: peers.find((peer) => peer.grantId === clientState.peer?.grantId) })
+      ),
     switchEnvironment: (paired: boolean) =>
       act(() => {
         const offline = async (): Promise<never> => {
@@ -651,6 +666,29 @@ for (const created of ['a', 'c']) {
   })
 }
 
+test('a late first message receipt fills the draft tab without dismissing Settings', async () => {
+  const screen = await mountScreen()
+  const { controller, document, engine, act, click, composer, type } = screen
+  const first = engine.hold(({ name, args }) => name === 'dispatch' && args.command?.kind === 'startSession')
+  engine.decide = (command) => (command.kind === 'startSession' ? { sessionId: 'a' } : undefined)
+  try {
+    await type(composer(), 'Keep my settings open')
+    await act(() => {
+      void controller.send()
+    })
+    assert.equal(engine.dispatched.filter((command) => command.kind === 'startSession').length, 1)
+    await click(document.querySelector<HTMLButtonElement>('button[aria-label="Settings"]'))
+    const covered = () => document.querySelector('[data-slot="main-frame"]')!.hasAttribute('inert')
+    assert.ok(covered())
+    await act(first.release)
+    assert.ok(covered(), 'the receipt cannot replace the page the user just opened')
+    assert.equal(controller.read().selected, 'a')
+  } finally {
+    first.release()
+    await screen.close()
+  }
+})
+
 test('Settings opens in a tab over the Session, which keeps its draft and returns by its row, Back or Escape', async () => {
   const screen = await mountScreen()
   const { document, act, button, click, composer, open, selected, type } = screen
@@ -778,11 +816,58 @@ test('switching computers preserves the local split, focus and both unsent draft
     await type(composer(pane('b')), 'Local draft B')
     assert.equal(selected(), 'b')
     await switchEnvironment(true)
-    assert.equal(document.querySelector('[data-tab-id="a"],[data-tab-id="b"]'), null)
+    assert.ok(document.querySelector('[data-tab-id="a"]'), 'the split stays mounted')
+    assert.ok(document.querySelector('[data-tab-id="b"]'), 'the other computer opens beside the local tab')
+    assert.equal(composer(pane('a')).value, 'Local draft A')
     await switchEnvironment(false)
     assert.equal(composer(pane('a')).value, 'Local draft A')
     assert.equal(composer(pane('b')).value, 'Local draft B')
     assert.equal(selected(), 'b')
+  } finally {
+    await screen.close()
+  }
+})
+
+test('search can open local work while the selected computer has no snapshot', async () => {
+  const screen = await mountScreen(true)
+  const { controller, document, act, shortcut, click } = screen
+  try {
+    controller.source.sessionSearch!.search = async ({ query }) => ({
+      epoch: controller.read().snapshot!.epoch,
+      sequence: 1,
+      query,
+      sessions: [{ sessionId: 'a', title: 'a', titleMatches: [], recentAtMs: 1 }],
+      messages: []
+    })
+    await screen.switchEnvironment(true)
+    assert.equal(document.querySelector('[data-engine-ready]')?.getAttribute('data-engine-ready'), 'false')
+    await shortcut('k')
+    assert.ok(document.querySelector('input[aria-label^="Search sessions"]'), 'the window still has a search reader')
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+    await click(document.querySelector<HTMLElement>('[cmdk-item]:has([data-slot="search-computer"])'))
+    assert.equal(screen.selected(), 'a')
+    assert.equal(screen.chosen.at(-1), undefined)
+  } finally {
+    await screen.close()
+  }
+})
+
+test('Dashboard opens the local draft and Back retains an explicitly visited offline computer draft', async () => {
+  const screen = await mountScreen(true)
+  try {
+    await screen.typeDraft('Local work stays here')
+    await screen.open('a')
+    await screen.switchEnvironment(true)
+    const remote = screen.document.querySelector('[data-tab-id][data-current]')?.getAttribute('data-tab-id')
+    assert.match(remote ?? '', /^#remote-/)
+    await screen.shortcut('d')
+    assert.ok(screen.document.querySelector('[aria-current="page"]')?.textContent?.includes('Dashboard'))
+    await screen.shortcut('t')
+    assert.equal(screen.draft()?.value, 'Local work stays here')
+    await screen.click(screen.button('Back'))
+    assert.equal(screen.document.querySelector('[data-tab-id][data-current]')?.getAttribute('data-tab-id'), remote)
+    await screen.click(screen.button('Back'))
+    assert.equal(screen.selected(), 'a')
   } finally {
     await screen.close()
   }
@@ -822,14 +907,17 @@ test('one list holds the Sessions of every connected computer and opens each on 
     label: 'Mac Air',
     connections: [],
     snapshot: {
-      devices: ['server', 'studio'].map((name) => ({
-        endpointId: name + '-host',
-        role: 'host',
-        kind: 'desktop',
-        label: name,
-        online: true,
-        suspended: false
-      })),
+      devices: [
+        { endpointId: 'device', role: 'client', label: 'Mac Air' },
+        ...['server', 'studio'].map((name) => ({
+          endpointId: name + '-host',
+          role: 'host',
+          kind: 'desktop',
+          label: name,
+          online: true,
+          suspended: false
+        }))
+      ],
       bindings: ['server', 'studio'].map((name) => ({
         clientId: 'device',
         hostId: name + '-host',
@@ -863,6 +951,15 @@ test('one list holds the Sessions of every connected computer and opens each on 
     assert.ok(!asked.includes('server:sessionView'), 'only the opened computer reads the Session')
     // The list keeps its order whichever computer is on screen.
     assert.deepEqual(parts(), ['Mac Air', 'server', 'studio'])
+    // A directory outage keeps live panes and their last visible names, even when all peers go offline.
+    await screen.setPeers([computer('server', false), computer('studio', false)], undefined, status?.snapshot)
+    assert.deepEqual(parts(), ['Mac Air', 'server', 'studio'])
+    assert.ok(ids().includes('server/server-session'))
+    assert.equal(screen.selected(), 'studio-session')
+    const tabComputer = document.querySelector('[data-current] [data-slot="session-tab-computer"]')
+    assert.match(tabComputer?.getAttribute('title') ?? '', /^studio/)
+    await screen.setPeers([computer('server'), computer('studio')], status)
+    assert.deepEqual(parts(), ['Mac Air', 'server', 'studio'])
     await open('local/a')
     assert.equal(screen.chosen.at(-1), undefined)
     assert.equal(screen.selected(), 'a')
@@ -872,7 +969,55 @@ test('one list holds the Sessions of every connected computer and opens each on 
     assert.match(document.querySelector('[data-slot="device-section"][aria-label="server"]')!.textContent!, /Offline/)
     await screen.setPeers([computer('studio')], status)
     assert.ok(!ids().includes('server/server-session'))
+    await screen.setPeers([computer('studio')], undefined, status?.snapshot)
+    assert.deepEqual(parts(), ['Mac Air', 'studio'], 'a cached directory cannot bring back a removed computer')
+    await open('studio/studio-session')
+    await screen.shortcut('d')
+    assert.ok(document.querySelector('[aria-current="page"]')?.textContent?.includes('Dashboard'))
+    await screen.shortcut('n')
+    assert.equal(screen.chosen.at(-1), undefined, 'Dashboard starts local work even from a read-only computer')
+    assert.ok(screen.draft())
+    await screen.click(screen.button('Back'))
+    assert.equal(screen.selected(), 'studio-session', 'Dashboard did not visit an imaginary remote draft')
   } finally {
     await screen.close()
+  }
+})
+
+test('a reference opens a readable archived session and leaves a missing target disabled', async () => {
+  const { controller, open, click, document, dragRow, composer, act, close } = await mountScreen()
+  try {
+    await open('a')
+    await dragRow('b', composer())
+    await dragRow('c', composer())
+    const refs = () => [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        '[aria-label="Session references"] button:not([aria-label^="Remove"])'
+      )
+    ]
+    const archive = controller.source.sessionArchive!
+    await act(async () => {
+      assert.ok((await archive.archive('b')).accepted)
+    })
+    await act(async () => {
+      assert.ok(
+        await controller.action({
+          kind: 'deleteSession',
+          commandId: controller.commandId(),
+          sessionId: 'c',
+          removeWorktree: false
+        })
+      )
+    })
+    assert.ok(!document.querySelector('[data-session-row-id="b"]'))
+    assert.ok(refs().some((button) => button.disabled && button.textContent?.includes('Unavailable session')))
+    const link = refs().find((button) => button.textContent === 'b')
+    assert.ok(link && !link.disabled, 'an archived session can still be read')
+    await click(link)
+    assert.equal(controller.read().selected, 'b')
+    assert.ok(controller.read().control?.summary.archive)
+    assert.equal(controller.block?.kind, 'archived')
+  } finally {
+    await close()
   }
 })

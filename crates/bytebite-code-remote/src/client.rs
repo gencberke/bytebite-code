@@ -3,7 +3,7 @@
 //! not hold back the lease the others depend on.
 use super::{
     access::now_ms,
-    client_peer::{CHANGED, Dial, Dialer, Greeting, INTERRUPTED, Line, Routes},
+    client_peer::{CHANGED, Dial, Dialer, Greeting, INTERRUPTED, Line, Peer, Routes},
     client_profile::{self, Account, Profile, valid_scopes},
     computer,
     directory::{Companion, DENIED, Directory},
@@ -167,9 +167,14 @@ impl RemoteClient {
                 let peer = self.routes()?.require(&host_id, &grant_id)?;
                 let _slot = peer.capacity.try_acquire().map_err(|_| BUSY)?;
                 if !peer.permits(&operation) {
-                    return Ok(Outcome::Response {
-                        response: Response::Denied,
-                    });
+                    let response = if Peer::needs_session_controls(&operation) {
+                        Response::Error {
+                            message: "Session management is not allowed for this device.".into(),
+                        }
+                    } else {
+                        Response::Denied
+                    };
+                    return Ok(Outcome::Response { response });
                 }
                 let result = peer.exchange(operation).await;
                 let response = self.routes()?.finish(&peer, result)?;

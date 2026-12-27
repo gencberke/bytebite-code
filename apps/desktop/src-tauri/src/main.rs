@@ -943,6 +943,7 @@ fn main() {
             app_updates::check_app_update,
             app_updates::install_app_update,
             attachment_commands::pick_attachment_files,
+            attachment_commands::take_dropped_attachment,
             attachment_commands::prepare_message_attachment,
             attachment_commands::remove_draft_attachment,
             attachment_commands::read_draft_attachment,

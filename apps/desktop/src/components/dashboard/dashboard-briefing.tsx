@@ -16,7 +16,7 @@ function SessionLink({
 }) {
   const reason = row.group === 'To review' ? row.group : sessionStateLabel[row.state]
   return (
-    <RowButton className="items-start gap-2 px-2 py-1.5" onClick={() => open(row.id)}>
+    <RowButton className="items-start gap-2 px-2 py-1.5" onClick={() => open(row.id, row.environmentId)}>
       <SessionStateIcon state={row.state} className="mt-0.5" />
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="flex items-baseline gap-2">
@@ -69,7 +69,7 @@ export function DashboardBriefing({
         {reading ? (
           <div className="flex flex-col gap-2">
             {reading.sessions.slice(0, 5).map((row) => (
-              <SessionLink key={row.id} row={row} open={actions.open} detailed />
+              <SessionLink key={`${row.environmentId ?? ''}:${row.id}`} row={row} open={actions.open} detailed />
             ))}
           </div>
         ) : (

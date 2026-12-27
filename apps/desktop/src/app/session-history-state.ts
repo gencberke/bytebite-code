@@ -1,5 +1,6 @@
 import type { HistoryReader } from '../app-source/history-reader'
 import type {
+  EngineEvent,
   EngineUpdate,
   HistoryFileChange,
   HistoryItem,
@@ -51,6 +52,8 @@ export class SessionHistoryState {
   readonly scope: HistoryReadScope
   private closed = false
   private stale = false
+  private through?: number
+  private opening?: Promise<void>
   private readonly reader: HistoryReader
   private readonly changed: () => void
   private readonly failed: (error: unknown) => void
@@ -97,11 +100,19 @@ export class SessionHistoryState {
     this.turns = new HistoryPageState(
       this.scope,
       null,
-      (window) => reader.turns(sessionId, window),
+      async (window) => {
+        const page = await reader.turns(sessionId, window)
+        // Initial timeline and control reads run together. A page can
+        // predate the control, so start the first replay at the earlier read.
+        this.through ??= page.sequence
+        return page
+      },
       (update) => (update.kind === 'turnChanged' ? update.turn : undefined),
       changed
     )
   }
+
+  onReconnect = (listener: () => void) => this.reader.onReconnect?.(listener)
 
   /** A navigator lookup never installs a page in the transcript or changes its cursors. */
   async turnAt(position: number, signal: AbortSignal) {
@@ -405,17 +416,53 @@ export class SessionHistoryState {
     }
   }
 
+  /** A newer control alone says nothing about which history pages changed.
+   * Commit the replay cursor only after all affected rows accepted the batch. */
+  async refresh(): Promise<'current' | 'gap' | 'closed'> {
+    // A late first page can predate controls already on screen. Until
+    // both reads settle we do not know the earliest safe replay position.
+    if (this.opening) await this.opening
+    if (this.closed) return 'closed'
+    const { sessionId, epoch } = this.scope
+    const previous = this.control.read()
+    let updates: EngineEvent[] | undefined
+    let next: number | undefined
+    const changed = await this.control.refresh(async () => {
+      if (!this.reader.resume || this.through === undefined || !this.turns.loaded())
+        return this.reader.control(sessionId)
+      // A delegated child's detail opens only the timeline. Its first page
+      // already gives us a replay position, even before the first control.
+      const after = previous ? Math.min(previous.sequence, this.through) : this.through
+      const result = await this.reader.resume(sessionId, epoch, after)
+      updates = result.updates
+      next = result.control.sequence
+      return result.control
+    })
+    if (!changed || this.closed) return 'closed'
+    if (!updates || next === undefined || this.stale) return 'gap'
+    for (const { sequence, update } of updates) {
+      if (this.closed || this.stale) return 'closed'
+      this.event(sequence, update)
+    }
+    if (this.closed || this.stale) return 'closed'
+    this.through = next
+    return 'current'
+  }
+
   /** Each read reports its own failure; a history read never withholds current controls. */
   async open(window: HistoryWindow = { kind: 'latest' }) {
     const report = (error: unknown) => {
       if (!this.closed) this.failed(error)
     }
-    await Promise.allSettled([
+    const opening = Promise.allSettled([
       ...(this.control.read()
         ? []
         : [this.control.refresh(() => this.reader.control(this.scope.sessionId)).catch(report)]),
       this.turns.request(window).catch(report)
-    ])
+    ]).then(() => {})
+    this.opening = opening
+    await opening
+    if (this.opening === opening) this.opening = undefined
   }
   refreshing() {
     return this.stale

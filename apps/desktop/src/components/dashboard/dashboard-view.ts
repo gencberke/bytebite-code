@@ -1,7 +1,7 @@
 import type { DashboardDisplay } from '@/lib/dashboard-layout'
 import type { ModelView } from '@/components/composer/composer-view'
 import type { ProviderInstanceView } from '@/components/new-session/new-session-view'
-import type { SessionState } from '@/components/session-list/session-list-view'
+import type { SessionDevice, SessionState } from '@/components/session-list/session-list-view'
 import type { UsageView } from '@/components/usage/usage-limits-view'
 import type { UsageHistoryView } from '@/components/usage/usage-page-view'
 
@@ -13,6 +13,10 @@ export const layoutOptions = {
 export const filters = ['All', 'Needs you', 'To review', 'Working', 'Done'] as const
 export type DashboardRow = {
   id: string
+  /** The computer that owns the Session; absent in single-computer fixtures. */
+  environmentId?: string
+  /** Named once the Dashboard can show more than this computer's Sessions. */
+  device?: SessionDevice
   title: string
   project?: string
   state: SessionState
@@ -33,6 +37,8 @@ export type DashboardCard = {
 }
 export type DashboardView = DashboardDisplay & {
   date: string
+  /** The local computer's environment id when rows can come from several computers. */
+  localEnvironmentId?: string
   rows: DashboardRow[]
   cards: DashboardCard[]
   usage: UsageView | ((nowMs: number) => UsageView)
@@ -58,7 +64,7 @@ export type DashboardView = DashboardDisplay & {
   undo?: string
 }
 export type DashboardActions = {
-  open: (id: string) => void
+  open: (id: string, environmentId?: string) => void
   refresh: () => void
   retry: () => void
   retryUsage: () => void

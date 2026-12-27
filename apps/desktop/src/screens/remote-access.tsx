@@ -22,8 +22,16 @@ export function connectionRequests(source: RemoteSource, state: RemoteState): Co
       postponed: !!postponed?.includes(requestId),
       postpone: () => source.postpone(requestId),
       review: () => source.review(requestId),
-      decide: (approve, chosen) =>
-        void source.submit({ kind: 'decide', requestId, clientId, digits, approve, scopes: approve ? chosen : [] })
+      decide: (approve, chosen, sessionControls = false) =>
+        void source.submit({
+          kind: 'decide',
+          requestId,
+          clientId,
+          digits,
+          approve,
+          scopes: approve ? chosen : [],
+          ...(approve && sessionControls ? { sessionControls: true } : {})
+        })
     }))
 }
 
@@ -70,6 +78,7 @@ export function remoteView(
   const mine = (device: RemoteDirectoryDevice) => device.endpointId === clientId || device.endpointId === hostId
   const own = devices.find(mine)
   const name = own?.label ?? status?.label ?? host.status?.label ?? status?.suggestedLabel ?? 'This computer'
+  const hostName = name
   const allowed =
     host.busy !== 'disable' &&
     (host.busy === 'allow' || host.busy === 'resume' || !!(hostId && host.status && host.status.mode !== 'off'))
@@ -89,6 +98,8 @@ export function remoteView(
       const pending = state.pending?.hostId === target?.endpointId ? state.pending : undefined
       const grant = host.status?.grants.find((item) => keys.some((key) => key.endpointId === item.clientId))
       const accepts = !!target?.online
+      const controls = grant?.sessionControls === true
+      const canManage = !!grant && grant.scopes.includes('operate')
       return {
         id,
         name,
@@ -117,6 +128,21 @@ export function remoteView(
         },
         granted: binding?.scopes,
         allowed: allowed ? grant?.scopes : undefined,
+        manage:
+          grant && (canManage || controls)
+            ? {
+                hostName,
+                granted: controls,
+                canGrant: canManage,
+                change: (allow) =>
+                  void incoming.submit({
+                    kind: 'setSessionControls',
+                    clientId: grant.clientId,
+                    requestId: grant.requestId,
+                    allow
+                  })
+              }
+            : undefined,
         stopAccess: grant ? () => void incoming.submit({ kind: 'revoke', clientId: grant.clientId }) : undefined,
         rename: signedOut
           ? undefined

@@ -55,8 +55,11 @@ export function useMergedLists(controller: SessionController, activity: boolean)
   const menu = useContext(EnvironmentContext)
   const environments = useContext(EnvironmentListsContext)
   const lists = useSyncExternalStore(environments?.subscribe ?? subscribeToNothing, () => environments?.read() ?? none)
-  // By id: a split shows another pane's controller of the same computer.
-  const current = menu?.id
+  // A split or the Dashboard may render a computer other than the focused one.
+  const current =
+    lists.find((list) => list.controller === controller)?.id ??
+    lists.find((list) => list.controller.source.draftScope === controller.source.draftScope)?.id ??
+    menu?.id
   const others = useMemo(() => lists.filter((list) => list.id !== current), [lists, current])
   const store = useMemo(() => {
     const controllers = [controller, ...others.map((list) => list.controller)]
@@ -85,40 +88,42 @@ export function useMergedLists(controller: SessionController, activity: boolean)
       }
     }
   }, [controller, others, activity])
-  const [own, ...rest] = useSyncExternalStore(store.subscribe, store.read)
-  // Delegated children stay in the store for selection and notifications, off the list (D-77).
-  const ownSessions = useMemo(() => listedSessions(own!.sidebar.sessions), [own])
-  const otherSessions = useMemo(() => rest.map((item) => listedSessions(item.sidebar.sessions)), [rest])
-  const remote = controller.source.draftScope !== undefined
-  const order = menu?.computers ?? []
-  const place = (id: string) => {
-    const index = order.findIndex((computer) => computer.id === id)
-    return index < 0 ? order.length : index
-  }
-  const device = (id: string): SessionDevice | undefined => {
-    const computer = order.find((item) => item.id === id)
-    return computer && (others.length || remote)
-      ? { name: computer.name, kind: computer.kind, online: computer.online }
-      : undefined
-  }
-  const listed = (item: ReturnType<typeof readList>, sessions: ListedEnvironment['sessions']) => ({
-    projects: item.sidebar.projects,
-    readAtMs: item.sidebar.readAtMs,
-    background: item.background,
-    checkouts: item.checkouts,
-    sessions
-  })
-  const id = menu?.id ?? ''
-  return [
-    { id, controller, device: device(id), ...listed(own!, ownSessions) },
-    ...others.map((other, index) => ({
-      id: other.id,
-      controller: other.controller,
-      device: device(other.id),
-      other,
-      ...listed(rest[index]!, otherSessions[index]!)
-    }))
-  ].sort((a, b) => place(a.id) - place(b.id))
+  const visible = useSyncExternalStore(store.subscribe, store.read)
+  const computers = menu?.computers
+  // Publish a new list when its sources, order or rows change. Consumers can
+  // depend on this list even as computers are added, revoked or replaced.
+  return useMemo(() => {
+    const remote = controller.source.draftScope !== undefined
+    const order = computers ?? []
+    const place = (id: string) => {
+      const index = order.findIndex((computer) => computer.id === id)
+      return index < 0 ? order.length : index
+    }
+    const device = (id: string): SessionDevice | undefined => {
+      const computer = order.find((item) => item.id === id)
+      return computer && (others.length || remote)
+        ? { name: computer.name, kind: computer.kind, online: computer.online }
+        : undefined
+    }
+    const listed = (item: ReturnType<typeof readList>) => ({
+      projects: item.sidebar.projects,
+      readAtMs: item.sidebar.readAtMs,
+      background: item.background,
+      checkouts: item.checkouts,
+      sessions: listedSessions(item.sidebar.sessions)
+    })
+    const id = current ?? ''
+    return [
+      { id, controller, device: device(id), ...listed(visible[0]!) },
+      ...others.map((other, index) => ({
+        id: other.id,
+        controller: other.controller,
+        device: device(other.id),
+        other,
+        ...listed(visible[index + 1]!)
+      }))
+    ].sort((a, b) => place(a.id) - place(b.id))
+  }, [visible, computers, current, controller, others])
 }
 
 /** How much waits and runs on each computer, by its place in the list. */

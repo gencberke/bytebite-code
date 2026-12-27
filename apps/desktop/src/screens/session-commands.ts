@@ -1,17 +1,22 @@
-import { useContext } from 'react'
+import { useSyncExternalStore } from 'react'
 import { activityKey, activityPreferences, keepOpened, keptSession } from '@/app/activity-preferences'
-import { EnvironmentListsContext, type EnvironmentList } from '@/app/environment-lists'
-import { EnvironmentContext } from '@/components/remote/environment'
+import { defaultActivityGrouping } from '@/lib/activity-grouping'
 import { activityList } from './activity-list'
+import type { EnvironmentList, EnvironmentLists } from '@/app/environment-lists'
+import type { EnvironmentMenu } from '@/components/remote/environment'
 import type { SessionController } from '@/app/session-controller'
 import type { SessionIdActions, SessionMenuActions } from '@/components/session-list/session-menu'
 import { archiveFailed, copyIdFailed } from '@/components/session-list/session-list-wording'
-import { rememberMenuOpener, rememberSessionNeighbors } from '@/components/session-list/session-focus-keeper'
+import {
+  rememberMenuOpener,
+  rememberSessionNeighbors,
+  sidebarRowId
+} from '@/components/session-list/session-focus-keeper'
 import type { SessionSummary } from '@/generated/contracts'
-import { defaultActivityGrouping } from '@/lib/activity-grouping'
 import { useShortcuts } from '@/lib/use-shortcuts'
 import { activitySections, localDayStart } from './activity-sections'
 import { listedSessions, orderedProjects, orderedSessions } from './session-list-mapping'
+import { subscribeToNothing } from './session-background-tasks'
 import { chooseSidebar } from './sidebar-preferences'
 
 function backgroundOf(controller: SessionController) {
@@ -46,22 +51,136 @@ export function waitingSessions(controller: SessionController) {
   return sections.find((section) => section.id === 'needs-you')?.sessions ?? []
 }
 
-/** The waiting Session after the open one. It wraps around, and is absent when no other one waits. */
-export function nextWaitingSession(controller: SessionController, selected: string | undefined) {
-  const waiting = waitingSessions(controller)
-  const next = waiting[(waiting.findIndex((row) => row.id === selected) + 1) % waiting.length]
-  return next?.id === selected ? undefined : next
+type SessionRoute = { title: string; open(): void }
+export type SessionNavigation = (step: 1 | -1 | 'waiting') => SessionRoute | undefined
+
+/** Read on invocation. Device cursors must not re-render the window just to
+ * keep its keyboard routes current. Activity interleaves all computers. */
+export function sessionNavigation(
+  active: SessionController,
+  selected: string | undefined,
+  owner: SessionController,
+  lists?: EnvironmentLists,
+  menu?: EnvironmentMenu,
+  openSession?: () => void,
+  mobile = false
+): SessionNavigation {
+  return (step) => {
+    const entries = lists?.read() ?? []
+    const only = mobile ? lists?.view.read().only : undefined
+    const limited = only && entries.some((entry) => entry.id === only) ? only : undefined
+    const sources =
+      entries.length && menu
+        ? menu.computers.flatMap(({ id }) => {
+            if (limited && id !== limited) return []
+            const entry = entries.find((item) => item.id === id)
+            if (!entry) return []
+            return [{ id, controller: id === menu.id ? active : entry.controller }]
+          })
+        : [{ id: menu?.id, controller: active }]
+    const preferences = owner.source.sidebarPreferences?.read()
+    const activity = preferences?.view === 'activity'
+    const bySession = new Map<SessionSummary, (typeof sources)[number]>()
+    const parts = sources.map((source) => {
+      const { controller } = source
+      const sidebar = controller.sidebar.read()
+      const sessions = activity || step === 'waiting' ? listedSessions(sidebar.sessions) : projectOrder(controller)
+      for (const row of sessions) bySession.set(row, source)
+      return {
+        ...source,
+        sessions,
+        readAtMs: sidebar.readAtMs,
+        backgroundTaskSessions: controller.source.backgroundTasks?.backgroundTaskSessions(),
+        checkouts: controller.source.sessionCheckouts?.read()
+      }
+    })
+    const part = parts.find((entry) => entry.controller === active) ?? parts[0]
+    if (!part) return
+    let rows: SessionSummary[]
+    if (activity || step === 'waiting') {
+      const now = Date.now()
+      const view = activity ? activityPreferences().read() : undefined
+      const { sections } = activityList(
+        part,
+        parts.filter((entry) => entry !== part),
+        step === 'waiting'
+          ? { attention: true, lastActivity: false }
+          : mobile
+            ? defaultActivityGrouping
+            : (preferences?.activityGrouping ?? defaultActivityGrouping),
+        mobile ? {} : (view?.filters ?? {}),
+        localDayStart(now),
+        now,
+        view && keptSession(view, menu?.id, selected)
+      )
+      rows = sections
+        .filter((section) => (step === 'waiting' ? section.id === 'needs-you' : !view?.folded.includes(section.id)))
+        .flatMap((section) => section.sessions)
+    } else {
+      rows = parts.flatMap((entry) => entry.sessions)
+    }
+    if (!rows.length) return
+    const current = rows.findIndex((row) => row.id === selected && bySession.get(row)?.controller === active)
+    const index =
+      step === 'waiting'
+        ? (current + 1) % rows.length
+        : current < 0
+          ? step > 0
+            ? 0
+            : rows.length - 1
+          : Math.min(rows.length - 1, Math.max(0, current + step))
+    if (index === current) return
+    const row = rows[index]!
+    const { controller, id } = bySession.get(row)!
+    const other = entries.find((entry) => entry.controller === controller)
+    return {
+      title: row.title,
+      open() {
+        if (activity) keepOpened(activityKey(id, row.id))
+        if (controller === active) {
+          openSession?.()
+          void active.select(row.id)
+        } else if (other && lists?.read().includes(other)) {
+          other.open(row.id)
+          if (!other.sharedWindow && menu) {
+            lists.arriving = true
+            menu.onSelect(other.id)
+          }
+        }
+      }
+    }
+  }
 }
 
-function navigationPart(controller: SessionController, id?: string, other?: EnvironmentList) {
-  const { sessions, readAtMs } = controller.sidebar.read()
+/** On a phone the visible list can belong to a different computer from
+ * the conversation underneath. The same target owns its grant and projects. */
+export function useFilteredDraft(
+  mobile: boolean,
+  lists?: EnvironmentLists,
+  menu?: EnvironmentMenu
+): EnvironmentList | undefined {
+  const only = useSyncExternalStore(lists?.view.subscribe ?? subscribeToNothing, () =>
+    mobile ? lists?.view.read().only : undefined
+  )
+  const target = useSyncExternalStore(lists?.subscribe ?? subscribeToNothing, () =>
+    only && only !== menu?.id ? lists?.read().find((list) => list.id === only) : undefined
+  )
+  if (!target || !lists || !menu) return
   return {
-    id,
-    other,
-    sessions: listedSessions(sessions),
-    readAtMs,
-    backgroundTaskSessions: controller.source.backgroundTasks?.backgroundTaskSessions(),
-    checkouts: controller.source.sessionCheckouts?.read()
+    ...target,
+    draft(project) {
+      if (
+        !lists.read().includes(target) ||
+        lists.view.read().only !== target.id ||
+        target.controller.source.canOperate?.() === false
+      )
+        return
+      target.draft(project)
+      if (!target.sharedWindow) {
+        lists.arriving = true
+        menu.onSelect(target.id)
+      }
+    }
   }
 }
 
@@ -70,8 +189,11 @@ export function useSessionShortcuts(
   controller: SessionController,
   {
     listOwner = controller,
-    mobile,
+    windowController = controller,
+    onDashboard,
     selected,
+    navigate,
+    filteredDraft,
     enabled,
     onOpenSettings,
     onToggleSidebar,
@@ -83,9 +205,11 @@ export function useSessionShortcuts(
   }: {
     /** Holds the list's view when it shows several computers. */
     listOwner?: SessionController
-    /** A phone's Activity has no filters and one arrangement. */
-    mobile?: boolean
-    selected: string | undefined
+    windowController?: SessionController
+    onDashboard?: () => void
+    selected?: string
+    navigate?: SessionNavigation
+    filteredDraft?: EnvironmentList
     enabled: boolean
     onOpenSettings?: () => void
     onToggleSidebar: () => void
@@ -97,47 +221,9 @@ export function useSessionShortcuts(
     onShowShortcuts?: () => void
   }
 ) {
-  const menu = useContext(EnvironmentContext)
-  const environments = useContext(EnvironmentListsContext)
-  const changeSelection = (step: number) => {
-    const preferences = listOwner.source.sidebarPreferences?.read()
-    const now = Date.now()
-    const view = activityPreferences().read()
-    const { folded } = view
-    const activity =
-      preferences?.view === 'activity'
-        ? activityList(
-            navigationPart(controller, menu?.id),
-            environments
-              ?.read()
-              .filter((list) => list.id !== menu?.id)
-              .map((list) => navigationPart(list.controller, list.id, list)),
-            mobile ? defaultActivityGrouping : preferences.activityGrouping,
-            mobile ? {} : view.filters,
-            localDayStart(now),
-            now,
-            keptSession(view, menu?.id, selected)
-          )
-        : undefined
-    const rows = activity
-      ? activity.sections.flatMap((section) => (folded.includes(section.id) ? [] : section.sessions))
-      : projectOrder(controller)
-    if (!rows.length) return
-    const current = rows.findIndex((row) => row.id === selected && !activity?.owners.has(row))
-    const index =
-      current < 0 ? (step > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, current + step))
-    const row = rows[index]!
-    const other = activity?.owners.get(row)?.other
-    if (activity) keepOpened(activityKey(other?.id ?? menu?.id, row.id))
-    onOpenSession?.()
-    if (other && environments && menu) {
-      other.open(row.id)
-      environments.arriving = true
-      menu.onSelect(other.id)
-    } else void controller.select(row.id)
-  }
-  const canOperate = controller.source.canOperate?.() ?? true
-  const requestClose = controller.platform.requestWindowClose
+  const route = navigate ?? sessionNavigation(controller, selected, listOwner, undefined, undefined, onOpenSession)
+  const canOperate = (filteredDraft?.controller ?? controller).source.canOperate?.() ?? true
+  const requestClose = windowController.platform.requestWindowClose
   const closeWindow = requestClose
     ? () => void requestClose().catch(() => controller.setError('Could not close the window.'))
     : undefined
@@ -146,9 +232,10 @@ export function useSessionShortcuts(
       'open-settings': onOpenSettings,
       'toggle-sidebar': onToggleSidebar,
       'toggle-changes': onToggleChanges,
-      dashboard: controller.source.dashboard ? controller.openDashboard : undefined,
+      dashboard: onDashboard ?? (windowController.source.dashboard ? controller.openDashboard : undefined),
       'new-session': canOperate
         ? () => {
+            if (filteredDraft) return filteredDraft.draft()
             onOpenSession?.()
             void controller.openDraft()
           }
@@ -156,21 +243,16 @@ export function useSessionShortcuts(
       'new-tab':
         canOperate && onNewTab
           ? () => {
+              if (filteredDraft) return filteredDraft.draft()
               onOpenSession?.()
               onNewTab()
             }
           : undefined,
       'close-tab': onCloseTab ?? closeWindow,
       'show-shortcuts': onShowShortcuts,
-      'next-waiting': () => {
-        const next = nextWaitingSession(controller, selected)
-        if (next) {
-          onOpenSession?.()
-          void controller.select(next.id)
-        }
-      },
-      'previous-session': () => changeSelection(-1),
-      'next-session': () => changeSelection(1),
+      'next-waiting': () => route('waiting')?.open(),
+      'previous-session': () => route(-1)?.open(),
+      'next-session': () => route(1)?.open(),
       'projects-view': listOwner.source.sidebarPreferences
         ? () => chooseSidebar(listOwner, { view: 'projects' })
         : undefined,
@@ -186,13 +268,15 @@ export function sessionIdActions(
   controller: SessionController,
   writeText: (text: string) => Promise<void>,
   id: string,
-  threadId?: string | null
+  threadId?: string | null,
+  report?: (message?: string) => void
 ): SessionIdActions {
   const copy = async (value: string) => {
     try {
       await writeText(value)
     } catch {
-      controller.setError(copyIdFailed(value))
+      if (report) report(copyIdFailed(value))
+      else controller.setError(copyIdFailed(value))
     }
   }
   return {
@@ -211,61 +295,80 @@ export function sessionMenuActions(
   controller: SessionController,
   frame: {
     writeText: (text: string) => Promise<void>
+    otherComputer?: string
+    openFork?: (id: string) => void
+    report?: (message?: string) => void
     onRename: (row: SessionSummary) => void
     onDelete: (row: SessionSummary) => void
   }
 ) {
   const ids = (row: SessionSummary) =>
-    sessionIdActions(controller, frame.writeText, row.id, row.providerConversationReference)
-  if (controller.source.draftScope !== undefined)
+    sessionIdActions(controller, frame.writeText, row.id, row.providerConversationReference, frame.report)
+  const remote = controller.source.draftScope !== undefined
+  if (remote && !controller.source.sessionArchive)
     return (row: SessionSummary): SessionMenuActions => ({ ids: ids(row) })
   return (row: SessionSummary): SessionMenuActions => ({
     ids: ids(row),
-    onFork: controller.canFork(row) ? () => void controller.createFork(row.id) : undefined,
+    onFork: controller.canFork(row)
+      ? () => void controller.createFork(row.id, null, { open: frame.openFork, report: frame.report })
+      : undefined,
     onRename: () => frame.onRename(row),
     onTogglePin: () => {
-      void controller.action({
-        kind: 'pinSession',
-        commandId: controller.commandId(),
-        sessionId: row.id,
-        pinned: !row.pinned
-      })
+      void controller.action(
+        {
+          kind: 'pinSession',
+          commandId: controller.commandId(),
+          sessionId: row.id,
+          pinned: !row.pinned
+        },
+        frame.report
+      )
     },
     onToggleUnread: () => {
-      void controller.action({
-        kind: 'markSession',
-        commandId: controller.commandId(),
-        sessionId: row.id,
-        unread: !row.unread
-      })
-    },
-    onPromote: row.projectId
-      ? undefined
-      : () => {
-          void controller.action({ kind: 'promoteFolder', commandId: controller.commandId(), folder: row.workspace })
+      void controller.action(
+        {
+          kind: 'markSession',
+          commandId: controller.commandId(),
+          sessionId: row.id,
+          unread: !row.unread
         },
+        frame.report
+      )
+    },
+    onPromote:
+      remote || row.projectId
+        ? undefined
+        : () => {
+            void controller.action({ kind: 'promoteFolder', commandId: controller.commandId(), folder: row.workspace })
+          },
     onArchive: controller.source.sessionArchive
       ? () => {
-          const archive = controller.source.sessionArchive!
+          const archive = controller.source.sessionArchive
+          if (!archive) return
           const offerUndo = controller.prepareArchiveUndo(row.id, row.title)
-          const restoreFocus = rememberSessionNeighbors(row.id)
-          const returnFocus = rememberMenuOpener(row.id)
-          void controller.workAction(async () => {
-            const receipt = await archive.archive(row.id)
-            if (receipt.accepted) {
-              offerUndo()
-              restoreFocus()
-              return receipt
-            }
-            const blocker = receipt.archiveBlocker
-            if (blocker?.kind !== 'delegatedTasks')
-              return { ...receipt, error: archiveFailed(row.title, receipt.error) }
-            controller.archiveChoice.open(row.id, blocker.tasks, { opener: returnFocus, neighbors: restoreFocus })
-            // The choice answers this refusal, so it is not shown as an error.
-            return { ...receipt, accepted: true, error: null }
-          })
+          const rowId = sidebarRowId(row.id, frame.otherComputer)
+          const restoreFocus = rememberSessionNeighbors(rowId)
+          const returnFocus = rememberMenuOpener(rowId)
+          void controller.workAction(
+            async () => {
+              const receipt = await archive.archive(row.id)
+              if (receipt.accepted) {
+                offerUndo()
+                restoreFocus()
+                return receipt
+              }
+              const blocker = receipt.archiveBlocker
+              if (blocker?.kind !== 'delegatedTasks')
+                return { ...receipt, error: archiveFailed(row.title, receipt.error) }
+              controller.archiveChoice.open(row.id, blocker.tasks, { opener: returnFocus, neighbors: restoreFocus })
+              // The choice answers this refusal, so it is not shown as an error.
+              return { ...receipt, accepted: true, error: null }
+            },
+            undefined,
+            frame.report
+          )
         }
       : undefined,
-    onDelete: () => frame.onDelete(row)
+    onDelete: remote ? undefined : () => frame.onDelete(row)
   })
 }

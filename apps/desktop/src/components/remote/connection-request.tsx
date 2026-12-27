@@ -1,5 +1,7 @@
+import { sessionManagementDescription } from './remote-view'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ComparisonDigits } from './comparison-digits'
 import { PermissionChoice } from './permission-choice'
@@ -17,6 +19,7 @@ export function ConnectionRequestDialog({
   onLater(): void
 }) {
   const [chosen, setChosen] = useState(request.requested)
+  const [controls, setControls] = useState(false)
   const seconds = useSecondsLeft(request.expires)
   return (
     <Dialog open onOpenChange={(open) => !open && onLater()}>
@@ -38,7 +41,29 @@ export function ConnectionRequestDialog({
           </DialogDescription>
         </DialogHeader>
         <ComparisonDigits digits={request.digits} className="surface-inset" />
-        <PermissionChoice offered={request.requested} chosen={chosen} disabled={busy} onChange={setChosen} />
+        <PermissionChoice
+          offered={request.requested}
+          chosen={chosen}
+          disabled={busy}
+          onChange={(next) => {
+            setChosen(next)
+            if (!next.includes('operate')) setControls(false)
+          }}
+        />
+        {chosen.includes('operate') && (
+          <label className="flex items-start gap-2 text-row">
+            <Checkbox
+              className="mt-0.5"
+              checked={controls}
+              disabled={busy}
+              onCheckedChange={(checked) => setControls(checked === true)}
+            />
+            <span className="flex flex-col gap-0.5">
+              <span>Manage sessions on this computer</span>
+              <span className="text-xs text-muted-foreground">{sessionManagementDescription}</span>
+            </span>
+          </label>
+        )}
         <p className="text-xs text-muted-foreground">
           It sees your messages and changes, and agents it starts run commands here.
         </p>
@@ -49,7 +74,10 @@ export function ConnectionRequestDialog({
           <Button variant="outline" disabled={busy || !seconds} onClick={() => request.decide(false, [])}>
             Deny
           </Button>
-          <Button disabled={busy || !seconds} onClick={() => request.decide(true, chosen)}>
+          <Button
+            disabled={busy || !seconds}
+            onClick={() => request.decide(true, chosen, controls && chosen.includes('operate'))}
+          >
             Numbers match, allow
           </Button>
         </div>

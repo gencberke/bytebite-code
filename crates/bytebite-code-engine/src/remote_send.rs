@@ -10,7 +10,11 @@ pub(super) fn revision(state: &State, s: &SessionState) -> Result<String, String
         &state.epoch,
         &v.id,
         s.next_turn,
-        v.latest_turn_status,
+        (
+            v.latest_turn_status,
+            &v.steerable_turn_id,
+            v.steering_unavailable,
+        ),
         &v.provider_instance,
         (&v.workspace, &v.project_id, &v.worktree),
         state.providers.binding_revision(&v.provider_instance),
@@ -20,8 +24,7 @@ pub(super) fn revision(state: &State, s: &SessionState) -> Result<String, String
         &v.next_model_selection,
         &v.next_work_modes,
         v.archive.is_some(),
-        v.queue.paused,
-        v.queue.entries.iter().map(|e| &e.id).collect::<Vec<_>>(),
+        &v.queue,
     ))
 }
 
@@ -55,6 +58,16 @@ const RETENTION_MS: f64 = 30.0 * 86400.0 * 1000.0;
 // A normal intent always has a hexadecimal digest. This reservation can
 // never match a late payload, even after the client restarts.
 const CLOSED_UNSEEN: &str = "closed-unseen";
+
+pub(super) fn reserved(state: &State, principal: &str, intent: &str) -> Result<bool, String> {
+    metadata(state)?
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM remote_intents WHERE principal=?1 AND intent=?2)",
+            params![principal, intent],
+            |row| row.get(0),
+        )
+        .map_err(|_| STORAGE.into())
+}
 
 fn lookup(
     state: &State,
@@ -113,6 +126,7 @@ impl Engine {
     pub(super) fn remote_send(
         &self,
         principal: &str,
+        owner: Option<&RemoteOwner>,
         call: Call,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Reply, String> {
@@ -123,12 +137,7 @@ impl Engine {
             | Call::CloseUnseen { intent_id } => intent_id.clone(),
             _ => return Err(STALE.into()),
         };
-        if intent.is_empty()
-            || intent.len() > 128
-            || !intent
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        {
+        if !valid_intent(&intent) {
             return Err("Invalid intent ID".into());
         }
         let hash = matches!(call, Call::Send { .. } | Call::Start { .. })
@@ -148,22 +157,28 @@ impl Engine {
                 "INSERT INTO remote_intents(principal,intent,digest,command,queued,created,refused) VALUES (?1,?2,?3,?4,0,?5,1)",
                 params![principal, intent, CLOSED_UNSEEN, id(), now()],
             ).map_err(|_|STORAGE)?;
+            if let Some(owner) = owner {
+                owner.discard(&intent);
+            }
             return Ok(reply(&intent, Status::ClosedUnseen, None));
         }
-        let (session_id, revision, text, queue, start) = match call {
+        let (session_id, revision, text, queue, start, selection, files) = match call {
             Call::Send {
                 session_id,
                 revision,
                 text,
                 queue,
+                files,
                 ..
-            } => (session_id, revision, text, queue, false),
+            } => (session_id, revision, text, queue, false, None, files),
             Call::Start {
                 session_id,
                 revision,
                 text,
+                selection,
+                files,
                 ..
-            } => (session_id, revision, text, false, true),
+            } => (session_id, revision, text, false, true, selection, files),
             _ => return Ok(reply(&intent, Status::Uncertain, None)),
         };
         if cancelled() {
@@ -178,7 +193,13 @@ impl Engine {
         let eligible = state.sessions.get(&session_id).filter(|s| {
             fence.current(&state)
                 && text.len() <= 65536
-                && !text.trim().is_empty()
+                && (!text.trim().is_empty() || files.is_some())
+                && (files.is_none()
+                    || (owner.is_some()
+                        && state
+                            .providers
+                            .descriptor(&s.summary.provider_instance)
+                            .is_some_and(|provider| provider.capabilities.attachments)))
                 && (!queue
                     || s.summary.latest_turn_status.is_active()
                     || !s.summary.queue.entries.is_empty())
@@ -188,37 +209,69 @@ impl Engine {
             params![principal,intent,hash,command_id,queue,now(),eligible.is_none()],
         ).map_err(|_|STORAGE)?;
         let Some(s) = eligible else {
+            if let Some(owner) = owner {
+                owner.discard(&intent);
+            }
             return Ok(reply(&intent, Status::Refused, None));
         };
-        let accepted = if start {
-            drop(state);
-            self.remote_start(&session_id, &command_id, text, &fence)
+        let target = if queue {
+            AttachedMessageTarget::Queue {
+                session_id: session_id.clone(),
+                model_selection: s
+                    .summary
+                    .next_model_selection
+                    .clone()
+                    .unwrap_or_else(|| s.summary.latest_model_selection.clone()),
+                stopping_turn_id: s
+                    .detail
+                    .turns
+                    .last()
+                    .filter(|t| t.status == TurnStatus::Stopping)
+                    .map(|t| t.id.clone()),
+            }
         } else {
-            let command = if queue {
-                Command::QueueMessage {
-                    command_id: command_id.clone(),
-                    session_id: session_id.clone(),
+            AttachedMessageTarget::Session {
+                session_id: session_id.clone(),
+            }
+        };
+        drop(state);
+        let prepared = attachments::PreparedFiles::prepare(
+            self,
+            owner,
+            &intent,
+            &session_id,
+            start,
+            files,
+            cancelled,
+        );
+        let accepted = prepared.is_some_and(|files| {
+            if start {
+                return self.remote_start(
+                    &session_id,
+                    &command_id,
                     text,
-                    model_selection: s
-                        .summary
-                        .next_model_selection
-                        .clone()
-                        .unwrap_or_else(|| s.summary.latest_model_selection.clone()),
-                    stopping_turn_id: s
-                        .detail
-                        .turns
-                        .last()
-                        .filter(|t| t.status == TurnStatus::Stopping)
-                        .map(|t| t.id.clone()),
-                }
-            } else {
-                Command::SendMessage {
-                    command_id: command_id.clone(),
-                    session_id: session_id.clone(),
-                    text,
-                }
+                    selection,
+                    &files.ids,
+                    &fence,
+                );
+            }
+            let command = Command::SubmitAttachedMessage {
+                command_id: command_id.clone(),
+                target,
+                text,
+                attachment_ids: files.ids.clone(),
+                skills: None,
             };
-            drop(state);
+            // Keep the normal text-only path and the engine's rules for
+            // dispatching files to an existing Session or its queue.
+            let command = if files.ids.is_empty() {
+                crate::attachments::message_operation(&command)
+                    .0
+                    .into_owned()
+            } else {
+                command
+            };
+            let images = self.command_images(&command);
             self.dispatch_reading(
                 command,
                 None,
@@ -227,11 +280,12 @@ impl Engine {
                 None,
                 crate::CommandReads {
                     remote: Some(&fence),
+                    images,
                     ..Default::default()
                 },
             )
             .accepted
-        };
+        });
         let state = self.0.lock_state().map_err(|_| STORAGE)?;
         // Early refusals (e.g. failed folder checks) may have no receipt.
         // An actual engine receipt always wins, including after a publication failure.

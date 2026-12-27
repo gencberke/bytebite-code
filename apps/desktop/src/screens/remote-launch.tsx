@@ -12,7 +12,7 @@ import { ImportSession } from '@/components/session-list/import-session'
 import { providerMark } from './provider-mapping'
 import { importPreview } from './session-launch'
 import { ComposerPane } from './session-composer'
-import { orderedSessions } from './session-list-mapping'
+import { listedSessions, orderedSessions } from './session-list-mapping'
 import { useChosenScene } from './custom-scenes'
 
 export function RemoteLaunchPane({
@@ -39,15 +39,13 @@ export function RemoteLaunchPane({
   const external = source.externalSessions
   const choices = useMemo(() => {
     const names = new Map(projects.map((p) => [p.id, p.name]))
-    return orderedSessions(sessions)
-      .filter((row) => !row.archive)
-      .map((row) => ({
-        id: row.id,
-        projectId: row.projectId,
-        title: row.title,
-        provider: row.provider,
-        folder: (row.projectId && names.get(row.projectId)) || row.workspace
-      }))
+    return orderedSessions(listedSessions(sessions.filter((row) => !row.archive))).map((row) => ({
+      id: row.id,
+      projectId: row.projectId,
+      title: row.title,
+      provider: row.provider,
+      folder: (row.projectId && names.get(row.projectId)) || row.workspace
+    }))
   }, [sessions, projects])
   const allowed = !!remote?.peer.online && remote.peer.scopes.includes('operate')
   const { failure, onSelect } = useRemoteLaunch(

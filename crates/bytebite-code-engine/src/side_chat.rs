@@ -341,6 +341,7 @@ impl Engine {
             child_requests: None,
             archive_wait: None,
             running_delegated_tasks: None,
+            remote_fork: None,
             fork: None,
             fork_markers: None,
             earlier_fork_point: None,

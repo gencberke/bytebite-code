@@ -281,6 +281,7 @@ impl Engine {
             message,
             Some(&scope.session_id),
             delegation.as_ref().map(|_| scope.session_id.clone()),
+            None,
         )?;
         let StartedTurn {
             turn, item, effect, ..
@@ -389,6 +390,7 @@ impl Engine {
         text: String,
         creator: Option<&str>,
         sender: Option<String>,
+        files: Option<crate::attachments::LoadAttachments>,
     ) -> Result<(SessionSummary, StartedTurn, AgentStart), AgentCallFailure> {
         let instance = plan.provider_instance.clone();
         let Some(descriptor) = state.providers.descriptor(&instance) else {
@@ -418,8 +420,8 @@ impl Engine {
                 provider_instance: instance.clone(),
                 workspace: PathBuf::from(&plan.workspace),
                 text,
-                attachment_summaries: None,
-                attachment_input: vec![],
+                attachment_summaries: files.as_ref().and_then(|f| f.summaries()),
+                attachment_input: files.map_or_else(Vec::new, |f| f.input),
                 skills: vec![],
                 conversation_reference: None,
                 timestamp,
@@ -446,6 +448,7 @@ impl Engine {
         let summary = SessionSummary {
             side_chat_parent_id: None,
             side_chat_expires_at_ms: None,
+            remote_fork: None,
             fork: None,
             fork_markers: None,
             earlier_fork_point: None,

@@ -1,8 +1,8 @@
-//! A remote user's first message has its own target. Only the host may
-//! supply a binding, model or work modes. The template is never continued.
+//! The host supplies the binding, folder and work modes. An approved
+//! model choice belongs to the new Session only, never to the template.
 use super::*;
 use crate::remote_agent::SendFence;
-use bytebite_code_contracts::{CommandReceipt, RemoteTemplate};
+use bytebite_code_contracts::{CommandReceipt, ModelSelection, RemoteTemplate};
 
 impl Engine {
     pub(crate) fn remote_template(state: &State, s: &SessionSummary) -> Option<RemoteTemplate> {
@@ -90,9 +90,11 @@ impl Engine {
         source: &str,
         command: &str,
         text: String,
+        selection: Option<ModelSelection>,
+        attachment_ids: &[String],
         fence: &SendFence<'_>,
     ) -> bool {
-        self.start_from_template(source, command, text, fence)
+        self.start_from_template(source, command, text, selection, attachment_ids, fence)
             .is_some()
     }
 
@@ -101,6 +103,8 @@ impl Engine {
         source: &str,
         command: &str,
         text: String,
+        selection: Option<ModelSelection>,
+        attachment_ids: &[String],
         fence: &SendFence<'_>,
     ) -> Option<()> {
         let (plan, (_guard, worker)) = {
@@ -108,10 +112,13 @@ impl Engine {
             if !fence.current(&state) {
                 return None;
             }
-            let s = &state.sessions.get(source)?.summary;
+            let session = state.sessions.get(source)?;
+            let s = &session.summary;
             let provider = state.providers.adapter(&s.provider_instance)?;
-            if provider.message_refusal(&text, true).is_some()
-                || provider.is_user_compaction_command(&text, true)
+            if provider
+                .message_refusal(&text, attachment_ids.is_empty())
+                .is_some()
+                || provider.is_user_compaction_command(&text, attachment_ids.is_empty())
             {
                 return None;
             }
@@ -122,11 +129,7 @@ impl Engine {
                 caller_turn: latest.id,
                 provider_instance: s.provider_instance.clone(),
                 provider: provider.for_turn(),
-                selection: s
-                    .next_model_selection
-                    .as_ref()
-                    .unwrap_or(&s.latest_model_selection)
-                    .clone(),
+                selection: Self::remote_launch_model(&state, session, selection)?,
                 modes,
                 project_id: s.project_id.clone(),
                 workspace: s.workspace.clone(),
@@ -159,9 +162,11 @@ impl Engine {
             (plan, admission)
         };
         let result = Self::finish_admission(worker);
+        let files = self.launch_attachments(attachment_ids, &text)?;
         let mut state = self.0.lock_state().ok()?;
         let latest = state.store.as_ref()?.latest_turn(source).ok()?;
         if !fence.current(&state)
+            || (!files.metadata.is_empty() && !plan.provider.descriptor().capabilities.attachments)
             || latest.id != plan.caller_turn
             || state
                 .obstacle_after_check(&CheckedStart {
@@ -178,7 +183,7 @@ impl Engine {
         }
         Self::remote_template_allowed(&state, &state.sessions.get(source)?.summary, &latest)?;
         let (session, started, _) = self
-            .independent_session(&state, &plan, text, None, None)
+            .independent_session(&state, &plan, text, None, None, Some(files))
             .ok()?;
         let session_id = session.id.clone();
         let receipt = CommandReceipt {

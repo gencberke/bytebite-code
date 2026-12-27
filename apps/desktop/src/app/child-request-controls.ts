@@ -47,12 +47,9 @@ export class ChildRequestControls {
         this.changed()
       })
       this.controls.set(id, control)
-      void control
-        .refresh(() => this.reader.control(id))
-        .catch(() => {
-          // An unreadable child shows no card; the parent's line still says it waits.
-          if (this.controls.get(id) === control) control.close()
-        })
+      // Keep the child subscribed even when this first read was interrupted.
+      // The next matching update can recover it without a new parent notice.
+      void control.refresh(() => this.reader.control(id)).catch(() => {})
     }
     if (removed) this.changed()
   }
@@ -63,6 +60,12 @@ export class ChildRequestControls {
       const control = this.controls.get(id)?.read()
       return control ? [control] : []
     })
+  }
+
+  async refresh(ids?: ReadonlySet<string>) {
+    for (const [id, control] of [...this.controls]) {
+      if (!ids || ids.has(id)) await control.refresh(() => this.reader.control(id))
+    }
   }
 
   event(sequence: number, update: EngineUpdate) {

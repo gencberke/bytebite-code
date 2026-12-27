@@ -95,6 +95,28 @@ test('remote archive reads only while expanded and retries a refused page withou
   archive.close()
 })
 
+test('a transport break keeps archive pages, while losing read access clears them', async () => {
+  const { archive, source, peer, offsets, reply } = fixture()
+  source.openArchived()
+  await reply(['first'], 32)
+  source.loadMoreArchived()
+  await reply(['second'], 64)
+  source.loadMoreArchived()
+  archive.updatePeer({ ...peer, online: false })
+  const ids = () => source.readArchived().sessions.map((row) => row.sessionId)
+  assert.deepEqual(ids(), ['first', 'second'])
+  await reply(['stale'])
+  archive.updatePeer(peer)
+  assert.deepEqual(ids(), ['first', 'second'])
+  assert.deepEqual(offsets, [0, 32, 64])
+  source.loadMoreArchived()
+  await reply(['third'])
+  assert.deepEqual(ids(), ['first', 'second', 'third'])
+  archive.updatePeer({ ...peer, scopes: [] })
+  assert.deepEqual(ids(), [])
+  archive.close()
+})
+
 test('closed readers, earlier cursors and replaced epochs cannot publish a stale archive', async () => {
   const { archive, source, peer, snapshot, offsets, reply } = fixture()
   source.openArchived()

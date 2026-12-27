@@ -3,6 +3,16 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+/// Payloads travel separately. The final immutable intent binds their order,
+/// display names, lengths and contents, never host paths or attachment IDs.
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoteMessageFile {
+    pub name: String,
+    pub size_bytes: u32,
+    pub sha256: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[serde(
     tag = "kind",
@@ -11,6 +21,43 @@ use ts_rs::TS;
     deny_unknown_fields
 )]
 pub enum RemoteAgentCall {
+    MessageBlock {
+        session_id: String,
+        intent_id: String,
+        index: u16,
+        offset: u32,
+        data_base64: String,
+    },
+    /// The active reader can resume a bounded, contiguous history projection.
+    /// A missing checkpoint establishes a new baseline.
+    SessionChanges {
+        session_id: String,
+        epoch: String,
+        after: Option<u32>,
+    },
+    Mentions {
+        session_id: String,
+    },
+    Models {
+        session_id: String,
+    },
+    SetModel {
+        session_id: String,
+        revision: String,
+        intent_id: String,
+        selection: ModelSelection,
+    },
+    SessionAction {
+        session_id: String,
+        intent_id: String,
+        action: RemoteSessionAction,
+    },
+    QueueAction {
+        session_id: String,
+        revision: String,
+        intent_id: String,
+        action: RemoteQueueAction,
+    },
     ImportPreview {
         session_id: String,
         revision: String,
@@ -122,6 +169,14 @@ pub enum RemoteAgentCall {
         revision: String,
         intent_id: String,
         text: String,
+        /// The host validates a one-session choice against the source's catalog.
+        /// Omitting it preserves the original template-only request and digest.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        selection: Option<ModelSelection>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        files: Option<Vec<RemoteMessageFile>>,
     },
     Send {
         session_id: String,
@@ -129,6 +184,9 @@ pub enum RemoteAgentCall {
         intent_id: String,
         text: String,
         queue: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        files: Option<Vec<RemoteMessageFile>>,
     },
     Receipt {
         intent_id: String,
@@ -166,7 +224,14 @@ impl RemoteAgentCall {
             | Self::SessionRows { .. }
             | Self::Receipt { .. }
             | Self::CloseUnseen { .. } => None,
-            Self::ImportPreview { session_id, .. }
+            Self::MessageBlock { session_id, .. }
+            | Self::SessionChanges { session_id, .. }
+            | Self::Mentions { session_id }
+            | Self::Models { session_id }
+            | Self::SetModel { session_id, .. }
+            | Self::SessionAction { session_id, .. }
+            | Self::QueueAction { session_id, .. }
+            | Self::ImportPreview { session_id, .. }
             | Self::ImportSession { session_id, .. }
             | Self::Diff { session_id }
             | Self::SessionView { session_id }
@@ -194,15 +259,34 @@ impl RemoteAgentCall {
     }
 
     pub fn scope(&self) -> RemoteScope {
+        self.access().0
+    }
+
+    /// Additional, explicit per-grant consent, independent of Operate.
+    pub fn requires_session_controls(&self) -> bool {
+        self.access().1
+    }
+
+    // Keep the scope and opt-in decision exhaustive as commands are added.
+    fn access(&self) -> (RemoteScope, bool) {
         match self {
-            Self::ImportPreview { .. } | Self::ImportSession { .. } => RemoteScope::Import,
-            Self::Start { .. }
-            | Self::Send { .. }
-            | Self::Stop { .. }
-            | Self::Receipt { .. }
-            | Self::CloseUnseen { .. } => RemoteScope::Operate,
-            Self::Approve { .. } | Self::Answer { .. } => RemoteScope::Respond,
-            Self::Search { .. }
+            Self::MessageBlock { .. }
+            | Self::SetModel { .. }
+            | Self::SessionAction { .. }
+            | Self::QueueAction { .. } => (RemoteScope::Operate, true),
+            Self::ImportPreview { .. } | Self::ImportSession { .. } => (RemoteScope::Import, false),
+            Self::Start {
+                selection, files, ..
+            } => (RemoteScope::Operate, selection.is_some() || files.is_some()),
+            Self::Send { files, .. } => (RemoteScope::Operate, files.is_some()),
+            Self::Stop { .. } | Self::Receipt { .. } | Self::CloseUnseen { .. } => {
+                (RemoteScope::Operate, false)
+            }
+            Self::Approve { .. } | Self::Answer { .. } => (RemoteScope::Respond, false),
+            Self::Mentions { .. } => (RemoteScope::FileRead, false),
+            Self::Models { .. }
+            | Self::SessionChanges { .. }
+            | Self::Search { .. }
             | Self::Find { .. }
             | Self::Diff { .. }
             | Self::Overview { .. }
@@ -223,7 +307,7 @@ impl RemoteAgentCall {
             | Self::Text { .. }
             | Self::Workspace { .. }
             | Self::Patch { .. }
-            | Self::MarkRead { .. } => RemoteScope::Read,
+            | Self::MarkRead { .. } => (RemoteScope::Read, false),
         }
     }
 }
@@ -316,6 +400,18 @@ pub enum RemoteSendStatus {
     deny_unknown_fields
 )]
 pub enum RemoteAgentReply {
+    MessageBlock {
+        received: u32,
+    },
+    Mentions {
+        index: Box<WorkspaceMentionIndex>,
+    },
+    Models {
+        catalog: Box<RemoteModelCatalog>,
+    },
+    SessionAction {
+        receipt: Box<CommandReceipt>,
+    },
     ImportPreview {
         sessions: ExternalSessions,
     },
@@ -342,6 +438,14 @@ pub enum RemoteAgentReply {
     },
     SessionView {
         control: Box<SessionControl>,
+        /// Absent on an initial read or gap. An empty list covers a control-only change.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        updates: Option<Vec<EngineEvent>>,
+        /// Safe user edits. Absent for a partial queue or an older reader.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        editable_queue_ids: Option<Vec<String>>,
         revision: String,
         activity: String,
         template: Option<Box<RemoteTemplate>>,
@@ -413,6 +517,7 @@ pub(crate) fn declarations(config: &ts_rs::Config) -> Vec<String> {
         RemoteRequest::decl(config),
         RemoteTurn::decl(config),
         RemoteSendStatus::decl(config),
+        RemoteMessageFile::decl(config),
         RemoteAgentCall::decl(config),
         RemoteAgentReply::decl(config),
     ]

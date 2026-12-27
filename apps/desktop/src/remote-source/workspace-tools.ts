@@ -5,11 +5,12 @@ import type { SessionSearchQuery, SessionSummary, Snapshot } from '../generated/
 import { RealWorkspaceChanges } from '../real-source/workspace-changes-source.ts'
 import { RealWorkspaceFiles } from '../real-source/workspace-files-source.ts'
 import { createArchivedSessions } from './archived-sessions.ts'
+import type { RemoteSessionLifecycle } from './session-lifecycle'
 import type { RemotePeer } from './peer'
 import { directory, readPreview } from './workspace-files.ts'
 
-export function createRemoteTools(peer: RemotePeer) {
-  const archive = createArchivedSessions(peer)
+export function createRemoteTools(peer: RemotePeer, lifecycle?: RemoteSessionLifecycle) {
+  const archive = createArchivedSessions(peer, lifecycle)
   let panels: StoredSidePanels = {}
   const listeners = new Set<() => void>()
   let closed = false
@@ -95,6 +96,7 @@ export function createRemoteTools(peer: RemotePeer) {
     workspaceFiles,
     sessionSearch,
     archivedSessions: archive.source,
+    sessionArchive: archive.sessionArchive,
     snapshot(value: Snapshot) {
       if (closed) return
       archive.snapshot(value)

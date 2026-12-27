@@ -5,7 +5,8 @@ import type {
   MessageAttachment,
   ModelSelection,
   SkillSelection,
-  WorkModeCatalog
+  WorkModeCatalog,
+  WorkModeInfo
 } from '../generated/contracts'
 
 // Supported configuration inputs; each provider supplies its allowed mode catalog.
@@ -22,6 +23,7 @@ export type WorkControlOptions = {
   interactionMode?: WorkModes['interactionMode']
 }
 export type QueuedWork = {
+  readOnlyReason?: string
   senderSessionId?: string
   backgroundTaskId?: string
   delegatedTaskResult?: boolean
@@ -37,9 +39,17 @@ export type QueuedWork = {
   skills?: SkillSelection[]
 }
 export type SessionWorkControl = {
+  /** A Session may supply a host catalog independently of local provider administration. */
+  models?: ReadonlyArray<{ id: string; label: string; efforts: string[]; defaultEffort?: string | null }>
+  modelDisabledReason?: string
+  /** A host-owned permission is informative. Editing it requires the host. */
+  permission?: WorkModeInfo
+  supportsAttachments?: boolean
   catalog?: WorkModeCatalog
   next: WorkControlOptions
   queue: QueuedWork[]
+  /** A partial remote projection cannot establish that a queued message left. */
+  partialQueue?: boolean
   appliedGuidance: string[]
   paused: boolean
   pausedReason?: string
@@ -70,6 +80,7 @@ export type WorkControlState = {
   configuring?: Record<string, true>
   draft?: WorkModes
   draftCatalog?: WorkModeCatalog
+  draftModels?: Pick<SessionWorkControl, 'models' | 'modelDisabledReason' | 'permission' | 'supportsAttachments'>
   sessions: Record<string, SessionWorkControl>
 }
 /** A Session id, or '' for the new Session draft (which has no Session id yet). */
@@ -98,7 +109,9 @@ export interface WorkControlSource {
     attachmentIds: string[],
     commandId: string,
     /** The message's Skills after the edit; absent keeps them. */
-    skills?: SkillSelection[]
+    skills?: SkillSelection[],
+    /** The text when the editor opened, before any concurrent edits. */
+    originalText?: string
   ): BuiltCommand
   resume(sessionId: string, commandId: string): Promise<CommandReceipt>
   /** The steer command for `text`, built without dispatching it. */

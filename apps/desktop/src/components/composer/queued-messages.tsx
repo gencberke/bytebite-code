@@ -1,3 +1,4 @@
+import { canManageSessions } from '@/remote-source/peer'
 import { RemoteSessionContext } from '@/components/remote/session-context'
 import { useContext, useId, useState, type ReactNode } from 'react'
 import {
@@ -86,8 +87,9 @@ export function QueuedMessages({
   collapsed: controlledCollapsed,
   onCollapsedChange
 }: QueuedMessagesProps) {
-  // Remote peers can enqueue work, but only the host can change an existing queue.
   const remote = useContext(RemoteSessionContext)
+  const hostOnly = remote && !canManageSessions(remote.peer)
+  const resumeOnHost = hostOnly || (remote && messages.some((item) => item.deleteUnavailable))
   const listId = useId()
   const [ownCollapsed, setOwnCollapsed] = useState(false)
   const collapsed = onCollapsedChange ? !!controlledCollapsed : ownCollapsed
@@ -107,7 +109,7 @@ export function QueuedMessages({
           <ActivityMark state="paused" />
           <span className="shrink-0 text-chat-foreground-strong">Queue paused</span>
           <span className="min-w-0 flex-1 truncate text-chat-foreground-faint">
-            {remote
+            {resumeOnHost
               ? (paused.reason ?? 'Resume the queue on the host computer.')
               : paused.resumeDisabled
                 ? 'Resume after current work ends.'
@@ -117,7 +119,7 @@ export function QueuedMessages({
                     ? 'Resume queue starts with the first queued message.'
                     : (paused.reason ?? 'Resume queued work when ready.')}
           </span>
-          {!remote && (
+          {!resumeOnHost && (
             <Button
               size="xs"
               variant="ghost"
@@ -167,7 +169,7 @@ export function QueuedMessages({
       </div>
       <ul id={listId} hidden={collapsed} className="flex max-h-72 flex-col gap-1 overflow-y-auto px-2">
         {messages.map((message, index) => {
-          const isEditing = !remote && editing?.id === message.id
+          const isEditing = !hostOnly && editing?.id === message.id
           // A message that is only Skills shows its pills in the text's place, naming each once.
           const onlySkills = !message.text && !!message.skills?.length
           return (
@@ -188,7 +190,7 @@ export function QueuedMessages({
                     {messageText(message)}
                   </p>
                 )}
-                {!remote && (
+                {!hostOnly && (
                   <div className="flex shrink-0 items-center gap-0.5">
                     {isEditing ? (
                       <>

@@ -78,7 +78,8 @@ async function tool(p, name) {
 }
 const tab = (p, name) => click(p.getByRole('navigation', { name: 'Main' }), name)
 const shot = (p, name) => p.screenshot({ path: join(screens, name + '.png') })
-const composer = (p) => p.getByRole('textbox', { name: 'Message', exact: true })
+// File suggestions turn the same Message field into a combobox.
+const composer = (p) => p.getByLabel('Message', { exact: true })
 const rows = (p) => p.locator('[data-session-row-id] [role="button"]')
 
 async function interruptModule(p, action) {
@@ -135,12 +136,12 @@ async function login(label, { mobile = false, register = false } = {}) {
   return p
 }
 
-async function approve(label, digits, rights) {
+async function approve(label, digits, rights, { sessionControls = false } = {}) {
   assert.ok(/^\d{8}$/.test(digits))
   const pending = await host.call('pending', { label })
   assert.ok(pending.digits === digits)
   assert.deepEqual(new Set(pending.scopes), new Set(rights))
-  const approved = await host.call('approve', { label, digits, scopes: rights })
+  const approved = await host.call('approve', { label, digits, scopes: rights, sessionControls })
   assert.deepEqual(new Set(approved.scopes), new Set(rights))
 }
 
@@ -205,8 +206,18 @@ async function desktop(p) {
   assert.ok(client.ready.label === label && client.ready.origin === host.ready.origin)
   const rights = ['read', 'operate', 'respond']
   await client.call('connect', { computer: host.ready.label })
-  await approve(label, (await client.call('digits')).digits, rights)
+  await approve(label, (await client.call('digits')).digits, rights, { sessionControls: true })
   await client.call('openComputer', { computer: host.ready.label })
+  step('Keeping the desktop scene and remote draft across settings and computer changes')
+  await client.call('sharedWindow', { computer: host.ready.label, title: host.ready.title })
+  step('Archiving and restoring from a different computer and sharing read progress with the phone')
+  await click(p, 'Back to sessions')
+  const { session, label: computer } = host.ready
+  await client.call('organize', { session, computer })
+  await p.locator('[data-session-row-id][data-unread="true"]').first().waitFor()
+  await rows(p).first().click()
+  await p.locator('[data-turn-status="completed"]').first().waitFor()
+  await client.call('expectRead', { session })
   await secondComputer(p, client, label)
   step('Leaving a phone draft open while another device updates the source session')
   await click(p, 'Back to sessions')
@@ -224,15 +235,66 @@ async function desktop(p) {
   await click(p, 'Back to sessions')
   await rows(p).first().click()
   await p.locator('[data-turn-status="completed"]').first().waitFor()
-  step('Checking desktop send and phone synchronization')
+  step('Checking the host model choice and phone synchronization')
+  const draft = 'Keep this draft while the other device works.'
+  await composer(p).fill(draft)
+  const input = await composer(p).elementHandle()
+  const previous = await p.locator('[data-turn-status="completed"]').last().elementHandle()
   const text = 'Confirm this file from the paired desktop.'
-  const sent = await client.call('send', { title: host.ready.title, text })
+  const sent = await client.call('send', { title: host.ready.title, text, alternate: true })
   const result = await followUp(p, text)
   assert.ok(sent.session === result.session && sent.turn === result.turn)
+  assert.equal(result.model, 'alternate')
+  await p
+    .getByRole('button', { name: /^Model and options/ })
+    .filter({ hasText: 'Alternate' })
+    .waitFor()
+  assert.ok(await previous.evaluate((node) => node.isConnected), 'existing turn stayed mounted')
+  assert.ok(await input.evaluate((node) => node.isConnected), 'composer stayed mounted')
+  assert.equal(await composer(p).inputValue(), draft)
+  await previous.dispose()
+  await input.dispose()
+  await composer(p).fill('')
   await client.call('screenshot')
   await shot(p, 'mobile-synchronized')
+  step('Forking a response without redirecting the other reader')
+  const branchText = 'Check the fixture from this branch.'
+  const { branch } = await client.call('fork', { source: session, text: branchText })
+  await host.call('expectFork', { branch, text: branchText })
+  assert.equal(await p.locator('[data-turn-status]').last().getAttribute('data-session-id'), session)
+  assert.equal(await p.getByText(branchText, { exact: true }).count(), 0)
   await client.call('local')
+  await childApproval(p, client, label)
   await client.call('close')
+}
+
+async function childApproval(p, client, label) {
+  step('Opening a subagent request from the other computer on the phone')
+  const { session } = await client.call('subagentRequest')
+  assert.ok(session && session !== host.ready.session)
+  await click(p, 'Back to sessions')
+  const from = p.getByRole('group', { name: 'Show sessions from' })
+  await click(from, label)
+  await rows(p).first().click()
+  const approval = p.getByLabel('Approval request', { exact: true })
+  await approval.waitFor()
+  const parent = p.locator('[data-turn-status]').last()
+  assert.equal(await parent.getAttribute('data-session-id'), session)
+  assert.match(await approval.innerText(), /Ping:/)
+  const children = p.locator('[data-slot="child-work-group"]')
+  await children.filter({ hasText: /2 subagents/ }).waitFor()
+  await shot(p, 'mobile-subagent-request')
+  step('Confirming one child decision on the right host')
+  await click(p, 'Run once')
+  await approval.waitFor({ state: 'hidden' })
+  assert.equal((await client.call('expectSubagents')).session, session)
+  await children.filter({ hasText: /1 failed/ }).waitFor()
+  await shot(p, 'mobile-subagents')
+  await click(p, 'Back to sessions')
+  await click(from, host.ready.label)
+  await rows(p).first().click()
+  await p.locator('[data-turn-status="completed"]').first().waitFor()
+  assert.equal(await parent.getAttribute('data-session-id'), host.ready.session)
 }
 
 async function secondComputer(p, client, label) {
@@ -348,6 +410,7 @@ async function terminal(p) {
     await p.unroute('**/api/v2', missOne)
   }
   step('Interrupting the phone connection and recovering the original shell')
+  const mountedTurn = await p.locator('[data-turn-status="completed"]').last().elementHandle()
   await p.context().setOffline(true)
   try {
     await dialog.getByText(/Pending input will not be replayed/).waitFor()
@@ -372,6 +435,55 @@ async function terminal(p) {
   await click(dialog, 'Close')
   await dialog.waitFor({ state: 'hidden' })
   assert.equal(await composer(p).inputValue(), draft)
+  assert.ok(await mountedTurn.evaluate((node) => node.isConnected), 'the conversation stayed mounted across reconnect')
+  await mountedTurn.dispose()
+}
+
+async function chooseFirstModel(p) {
+  step('Granting session management to the paired phone with a draft open')
+  const picker = p.getByRole('button', { name: /^Model and options/ })
+  const source = picker.filter({ hasText: 'Alternate' })
+  await source.click()
+  const locked = p.getByText(/Your devices.*Allow managing sessions/)
+  await locked.waitFor()
+  await p.keyboard.press('Escape')
+  await locked.waitFor({ state: 'hidden' })
+  const attach = button(p, 'Attach file')
+  assert.equal(await attach.isVisible(), false)
+
+  // A reconnect may finish before the host replies. Wait for a newly granted action.
+  await host.call('allowPhoneManagement')
+  await attach.waitFor()
+  await p
+    .getByRole('status')
+    .filter({ hasText: /^Connected$/ })
+    .waitFor()
+  await source.waitFor()
+  assert.equal(await composer(p).inputValue(), firstMessage)
+
+  step('Choosing a different model for the first message only')
+  await source.click()
+  await click(p, 'Change model, Alternate')
+  await p.getByRole('option', { name: /Scripted Codex model/ }).click()
+  await picker.filter({ hasText: 'Scripted Codex model' }).waitFor()
+  if ((await picker.getAttribute('aria-expanded')) === 'true') await p.keyboard.press('Escape')
+  await p.getByPlaceholder('Search models').waitFor({ state: 'detached' })
+  assert.equal(await composer(p).inputValue(), firstMessage)
+}
+
+async function attachFirstMessage(p) {
+  step('Attaching a text file to the first phone message')
+  const name = 'phone-note.txt'
+  const buffer = Buffer.from('Phone note · fixture 42\n')
+  const [chooser] = await Promise.all([p.waitForEvent('filechooser'), click(p, 'Attach file')])
+  await chooser.setFiles({ name, mimeType: 'text/plain', buffer })
+  const attachments = p.getByRole('list', { name: 'Attachments', exact: true })
+  await attachments.getByText(name, { exact: true }).waitFor()
+  await attachments.getByRole('img', { name: 'Uploading' }).waitFor({ state: 'hidden' })
+  assert.equal(await composer(p).inputValue(), firstMessage)
+  await p.getByRole('button', { name: /^Permissions: / }).waitFor()
+  await shot(p, 'mobile-attachment')
+  return { name, sizeBytes: buffer.length }
 }
 
 async function newSession(p, resumeDraft = false) {
@@ -384,15 +496,23 @@ async function newSession(p, resumeDraft = false) {
   if (!resumeDraft) await click(p, 'Projects view')
   await click(p, resumeDraft ? 'New session' : 'New session in remote-workbench')
   const text = resumeDraft ? firstMessage : 'Summarize the existing fixture in a new session.'
-  if (resumeDraft) assert.equal(await composer(p).inputValue(), text)
-  else await composer(p).fill(text)
+  let attachment
+  if (resumeDraft) {
+    assert.equal(await composer(p).inputValue(), text)
+    await chooseFirstModel(p)
+    attachment = await attachFirstMessage(p)
+  } else await composer(p).fill(text)
   await click(p, 'Send')
   const turn = p.locator('[data-turn-status="completed"]').filter({ has: p.getByText(text, { exact: true }) })
   await turn.first().waitFor()
   const session = await turn.first().getAttribute('data-session-id')
   assert.ok(session && session !== host.ready.session && (await turn.count()) === 1)
-  const receipt = await host.call('expectNewSession', { session, text })
+  const receipt = await host.call('expectNewSession', { session, text, attachment })
   assert.ok(receipt.session === session && receipt.turn === (await turn.first().getAttribute('data-turn-id')))
+  if (resumeDraft) {
+    assert.equal(receipt.model, 'scripted-model')
+    assert.equal(receipt.sourceModel, 'alternate')
+  }
 }
 
 async function revokePhone(p) {

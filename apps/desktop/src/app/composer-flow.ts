@@ -261,8 +261,9 @@ export class ComposerFlow {
         const after = attachments?.drafts[key] ?? []
         if (before === after || (before.length === after.length && before.every((file, i) => file.id === after[i]?.id)))
           continue
-        // An explicit file edit must stay an edit after a later reload.
-        this.forgetAll(key)
+        // Remote files can be reselected after a reload. Resolve the original
+        // intent first, even when its local File objects have been replaced.
+        this.editedPayload(key)
       }
       this.update({ attachments })
     })
@@ -413,7 +414,7 @@ export class ComposerFlow {
       this.patch(key, { error: commentStorageError })
       return false
     }
-    this.forgetAll(key)
+    this.editedPayload(key)
     const draft = { ...(this.state.drafts[key] ?? { text: '' }), comments: comments.length ? comments : undefined }
     this.update({ drafts: { ...this.state.drafts, [key]: draft } }, key)
     const error = this.state.targets[key]?.error
@@ -476,7 +477,7 @@ export class ComposerFlow {
   readSkills = (target = this.target): SkillSelection[] => this.state.drafts[attachmentTargetKey(target)]?.skills ?? []
 
   private setSkills(key: string, skills: SkillSelection[]) {
-    this.forgetAll(key)
+    this.editedPayload(key)
     this.store.storage.writeSkills(key, skills)
     const draft = { ...(this.state.drafts[key] ?? { text: '' }), skills: skills.length ? skills : undefined }
     this.update({ drafts: { ...this.state.drafts, [key]: draft } }, key)
@@ -646,7 +647,7 @@ export class ComposerFlow {
         if (event.kind === 'drop' && accepts() && isCurrent() && !archivedTarget(this.context())) {
           const result = this.status(target).sending
             ? { ids: [], reason: attachmentWhileSending }
-            : native.paths(target, 'drop', event.paths)
+            : native.paths(target, 'drop', event.paths, event.id)
           this.showIntake(target, result)
         }
       }
@@ -772,7 +773,8 @@ export class ComposerFlow {
         edit.text,
         edit.attachments.map((attachment) => attachment.id),
         commandId,
-        edit.changedSkills ? edit.skills : undefined
+        edit.changedSkills ? edit.skills : undefined,
+        edit.originalText
       ) ?? {
         refused: {
           commandId,
@@ -820,8 +822,8 @@ export class ComposerFlow {
 
   /** The edited message is missing from its Session's known queue. */
   private leftQueue(edit: QueuedMessageEdit) {
-    const queue = this.source.workControl?.read().sessions[edit.sessionId]?.queue
-    return !!queue && !queue.some((message) => message.id === edit.messageId)
+    const work = this.source.workControl?.read().sessions[edit.sessionId]
+    return !!work && !work.partialQueue && !work.queue.some((message) => message.id === edit.messageId)
   }
 
   /** The message is no longer queued: changed text joins the Session's draft instead of being lost. */
@@ -927,6 +929,12 @@ export class ComposerFlow {
     const stoppingTurnId = mode === 'queue' && stopping ? targetTurnId : undefined
     const unconfirmed = this.retryOf(target, mode, targetTurnId)
     if (unconfirmed) return this.resend(unconfirmed, context)
+    if (this.source.draftScope) {
+      const prior = [...(this.store.unconfirmed.get(key)?.values() ?? [])].find(
+        (attempt) => attempt.attachmentIds.length && !attempt.restoredRefused
+      )
+      if (prior) return this.resend(prior, context)
+    }
     const refusal = this.restoredAttachmentRefusal(target)
     if (refusal) {
       const previous = this.state.targets[key]?.error
@@ -1117,6 +1125,13 @@ export class ComposerFlow {
     else this.forgetAll(key)
   }
 
+  private editedPayload(key: string) {
+    if (!this.source.draftScope) return this.forgetAll(key)
+    for (const pending of this.store.unconfirmed.get(key)?.values() ?? []) {
+      if (pending.restoredRefused) this.forget(key, pending)
+    }
+  }
+
   private forgetAll(key: string) {
     if (this.store.unconfirmed.delete(key)) this.store.storage.writePending(key, undefined)
     if (this.state.targets[key]?.error?.startsWith(restoredAttachmentRefusal)) this.patch(key, { error: undefined })
@@ -1173,6 +1188,18 @@ export class ComposerFlow {
     this.patch(key, { sending: true, error: undefined })
     try {
       const receipt = await this.source.submit(unconfirmed.command)
+      if (this.store.closed || !(key in this.state.targets)) return
+      if (this.source.draftScope && unconfirmed.attachmentIds.length && !this.retriable(context.target, unconfirmed)) {
+        // This was a delivery check, not a new Send. A fresh file handle
+        // can point at different bytes even when the file name is the same.
+        this.forget(key, unconfirmed)
+        this.patch(key, {
+          error: receipt.accepted
+            ? 'The previous message was already delivered. Review this draft before sending it separately.'
+            : 'The previous message was not delivered. Review this draft and send it again.'
+        })
+        return
+      }
       await this.settle(receipt, context, capturedText, unconfirmed)
     } catch (error) {
       if (this.store.closed) return

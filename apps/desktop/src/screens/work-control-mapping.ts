@@ -11,17 +11,19 @@ import type { RuntimeModeView } from '@/components/composer/composer-view'
 import type { WorkControlView } from '@/components/composer/work-control-view'
 import { fallbackRuntimeModes, planModeLabel } from '@/components/composer/work-mode-wording'
 import { childWorkAskedLine } from '@/components/session-timeline/child-work-wording'
-import type { Turn, WorkModeCatalog } from '@/generated/contracts'
+import type { Turn, WorkModeCatalog, WorkModeInfo } from '@/generated/contracts'
 import { skillPills } from './slash-menu-mapping'
 import { queuedAttachmentChip } from './attachment-mapping'
 
+export function providerWorkMode(mode: WorkModeInfo): RuntimeModeView {
+  return {
+    ...mode,
+    icon: mode.warning ? 'full' : mode.level === 'auto' ? 'auto' : mode.level === 'read-only' ? 'read' : 'ask'
+  }
+}
+
 export function providerWorkModes(catalog?: WorkModeCatalog): RuntimeModeView[] {
-  return catalog
-    ? catalog.runtimeModes.map((mode) => ({
-        ...mode,
-        icon: mode.warning ? 'full' : mode.level === 'auto' ? 'auto' : mode.level === 'read-only' ? 'read' : 'ask'
-      }))
-    : fallbackRuntimeModes
+  return catalog ? catalog.runtimeModes.map(providerWorkMode) : fallbackRuntimeModes
 }
 /** The permission a Session saved in Plan shows: the provider's own Plan permission, or Plan. */
 export function planEffectiveLabel(catalog?: WorkModeCatalog) {
@@ -118,7 +120,12 @@ export function workControlView(
       .map((message) => {
         const steering = control.steer?.status === 'submitting' && control.steer.queueMessageId === message.id
         // Task follow-ups, results and Request notices keep their generated content.
-        const fixed = !!(message.backgroundTaskId || message.delegatedTaskResult || message.childRequestId)
+        const fixed = !!(
+          message.readOnlyReason ||
+          message.backgroundTaskId ||
+          message.delegatedTaskResult ||
+          message.childRequestId
+        )
         const obstacle =
           fixed || steering
             ? undefined
@@ -131,6 +138,7 @@ export function workControlView(
             ? childWorkAskedLine(message.childRequest.taskTitle, message.childRequest.kind)
             : message.text,
           ...(fixed ? { canSteer: false, canEdit: false } : {}),
+          ...(message.readOnlyReason ? { deleteUnavailable: message.readOnlyReason } : {}),
           // This message is steering the Turn: the engine refuses Delete and Edit until it settles.
           ...(steering
             ? { steerUnavailable: steeringPendingReason, deleteUnavailable: steeringPendingReason, canEdit: false }

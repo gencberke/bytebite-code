@@ -77,6 +77,18 @@ export class DelegatedChildHistories {
     this.changed()
   }
 
+  watches(ids: ReadonlySet<string>) {
+    return [...this.held.keys()].some((id) => ids.has(id))
+  }
+
+  async refresh(ids?: ReadonlySet<string>) {
+    for (const [id, held] of [...this.held]) {
+      if (!held.mounts || (ids && !ids.has(id))) continue
+      const result = await held.view.refresh()
+      if (this.held.get(id) === held && result === 'gap') this.retry(id)
+    }
+  }
+
   event(sequence: number, update: EngineUpdate) {
     for (const { view } of this.held.values()) view.event(sequence, update)
   }

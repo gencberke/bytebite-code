@@ -1,5 +1,5 @@
-import type { DraftState, Snapshot } from '../generated/contracts'
-import type { Reply, Request } from './history-reader'
+import type { Snapshot } from '../generated/contracts'
+import type { Request } from './history-reader'
 
 export async function remoteSnapshot(
   request: Request,
@@ -62,23 +62,5 @@ export async function remoteSnapshot(
     runtimeRecoveryError: null,
     storage: null,
     draft: null
-  }
-}
-
-export function remoteDraft({ control, template, revision }: Reply<'sessionView'>): DraftState {
-  if (!template || control.summary.archive) throw new Error('This session cannot be used to start another session.')
-  const { providerInstance, projectId, nextModelSelection, latestModelSelection, nextWorkModes } = control.summary
-  return {
-    workModeRevision: revision,
-    workModes: nextWorkModes,
-    providerInstance,
-    projectId,
-    workspace: template.folder,
-    provider: template.provider,
-    checking: false,
-    availability: null,
-    selection: nextModelSelection ?? latestModelSelection,
-    error: null,
-    runtimeMode: template.mode
   }
 }

@@ -1,4 +1,5 @@
 import type {
+  EngineEvent,
   HistoryFileChange,
   HistoryItem,
   HistoryItemCollection,
@@ -16,7 +17,16 @@ import type {
 
 /** Both application modes provide the generated bounded read contract. */
 export interface HistoryReader {
+  /** A retained history may retry an interrupted read after the transport catches up. */
+  onReconnect?(listener: () => void): () => void
   control(sessionId: string): Promise<SessionControl>
+  /** Controls and the history changes through their exact sequence. No updates
+   * field means the reader must repair its bounded window from a snapshot. */
+  resume?(
+    sessionId: string,
+    epoch: string,
+    after: number
+  ): Promise<{ control: SessionControl; updates?: EngineEvent[] }>
   turns(sessionId: string, window: HistoryWindow): Promise<HistoryPage<TurnOverview>>
   items(
     sessionId: string,

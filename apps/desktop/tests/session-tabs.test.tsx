@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
 import test from 'node:test'
+import { JSDOM } from 'jsdom'
 import {
   closeSessionTab,
   draftTab,
@@ -85,4 +87,41 @@ test('dropping a Session beside the draft preserves it and dragging an existing 
   assert.deepEqual(opened.ids, ['a', 'b', draftTab])
   assert.deepEqual(placeSessionTab(opened, 'a'), { ...opened, ids: ['b', draftTab, 'a'] })
   assert.deepEqual(placeSessionTab(opened, 'b', 'a').ids, ['b', 'a', draftTab])
+})
+
+test('only matching tab titles across computers show their computer names without hovering', async (t) => {
+  const hooks = registerHooks({
+    load(url, context, nextLoad) {
+      if (url.endsWith('.svg')) return { format: 'module', source: 'export default ""', shortCircuit: true }
+      return nextLoad(url, context)
+    }
+  })
+  t.after(() => hooks.deregister())
+  const React = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { TooltipProvider } = await import('../src/components/ui/tooltip')
+  const { SessionTabStrip } = await import('../src/components/session-tabs/session-tab-strip')
+  const studio = { name: 'Studio', remote: true, connection: 'connected' as const }
+  const server = { ...studio, name: 'Server' }
+  const tabs = [
+    { id: 'one', title: 'New session', draft: true, computer: studio },
+    { id: 'two', title: 'New session', draft: true, computer: server },
+    { id: 'three', title: 'Review', computer: studio },
+    { id: 'four', title: 'Review', computer: studio }
+  ]
+  const dom = new JSDOM(
+    renderToStaticMarkup(
+      <TooltipProvider>
+        <SessionTabStrip tabs={tabs} onSelect={() => {}} onClose={() => {}} />
+      </TooltipProvider>
+    )
+  )
+  t.after(() => dom.window.close())
+  const { document } = dom.window
+  for (const hidden of document.querySelectorAll('.sr-only')) hidden.remove()
+  const labels = [...document.querySelectorAll('[data-tab-handle]')].map((tab) => tab.textContent)
+  assert.match(labels[0]!, /Studio/)
+  assert.match(labels[1]!, /Server/)
+  assert.deepEqual(labels.slice(2), ['Review', 'Review'])
+  assert.ok(document.querySelector('[aria-label="Close New session · Server"]'))
 })

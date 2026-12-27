@@ -14,7 +14,7 @@ type SessionSearchPaletteProps = {
   results: SessionSearchResultsView
   commands?: PaletteCommand[]
   onCommand?: (command: PaletteCommand) => void
-  onOpen: (sessionId: string, messageId?: string) => void
+  onOpen: (sessionId: string, messageId?: string, environmentId?: string) => void
 }
 
 /** Sessions, messages and the app's actions in one centered palette, opened by ⌘K or the sidebar search. */

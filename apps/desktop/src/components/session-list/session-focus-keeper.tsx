@@ -1,5 +1,8 @@
 import { useLayoutEffect, useRef, type FocusEvent, type ReactNode } from 'react'
 
+export const sidebarRowId = (sessionId: string, otherComputer?: string) =>
+  otherComputer ? `${otherComputer}/${sessionId}` : sessionId
+
 const sessionSelector = '[data-session-row-id]'
 
 /** The Session ID of a focused row or card surface, the first button inside its `data-session-row-id`. */

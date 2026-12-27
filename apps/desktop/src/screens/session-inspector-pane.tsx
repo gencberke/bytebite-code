@@ -176,7 +176,7 @@ export function SessionInspectorPane({
               ? { id: selected, refresh, attached: control.runtimePresent }
               : undefined
           }
-          loadAttachments={native ? loadAttachments : undefined}
+          loadAttachments={native && !computer?.remote ? loadAttachments : undefined}
           attachmentRevision={JSON.stringify([
             selected,
             control.latestTurn?.id,

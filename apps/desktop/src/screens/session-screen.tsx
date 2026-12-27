@@ -1,3 +1,6 @@
+import type { RemotePeer } from '@/remote-source/peer'
+import { draftTab } from '@/components/session-tabs/session-tabs'
+import { WindowPresentation } from './window-presentation'
 import { SideChatClosing } from './side-chat-pane'
 import { ClipboardWriter } from '@/components/session-timeline/copy-button'
 import { supportsWindowTransparency } from '@/lib/desktop-platform'
@@ -64,7 +67,7 @@ import { ShortcutOverview } from '@/components/shortcuts/shortcut-overview'
 import type { FindOpening } from '@/app/use-session-find'
 import { OpenSession } from './open-session'
 import type { VersionWarnings } from './provider-target'
-import { sessionMenuActions, useSessionShortcuts } from './session-commands'
+import { sessionMenuActions, sessionNavigation, useFilteredDraft, useSessionShortcuts } from './session-commands'
 import { SessionArchiveChoice } from './session-archive-choice'
 import { ComposerPane } from './session-composer'
 import { LaunchPane } from './session-launch'
@@ -78,6 +81,7 @@ const { Deferred: DashboardScreen } = deferredScreen(() =>
   import('./dashboard-screen').then((module) => module.DashboardScreen)
 )
 const unsubscribe = () => () => undefined
+const remoteModelLabel = modelLabels(undefined, undefined)
 
 type PaneTools = Pick<ReturnType<typeof useSidePanel>, 'toggleTool' | 'showTool' | 'close'>
 
@@ -112,16 +116,23 @@ export function useSessionWorkspace(root: SessionController, retainedWorkspace?:
 export function SessionScreen({
   controller: root,
   retainedWorkspace,
+  obscured,
   initialSessionId,
+  peers,
+  saveDownload,
   mobileTabs
 }: {
   controller: SessionController
   retainedWorkspace?: SessionWorkspace
+  obscured?: boolean
   initialSessionId?: string
+  peers?: readonly RemotePeer[]
+  saveDownload?: (name: string, blob: Blob) => Promise<void>
   mobileTabs?: ReactNode
 }) {
   const environments = useContext(EnvironmentListsContext)
   const environment = useContext(EnvironmentContext)
+  const webRemote = useContext(RemoteSessionContext)
   const navigation = useMobileNavigation(environments?.arriving)
   useLayoutEffect(() => {
     if (environments) environments.arriving = false
@@ -129,6 +140,7 @@ export function SessionScreen({
   const mobile = !!navigation.page
   const workspace = useSessionWorkspace(root, retainedWorkspace)
   const { layout, focused } = useSyncExternalStore(workspace.view.subscribe, workspace.view.read)
+  const switching = useSyncExternalStore(workspace.switching.subscribe, workspace.switching.read)
   const settings = useSyncExternalStore(workspace.settings.subscribe, workspace.settings.read)
   useLayoutEffect(() => {
     // A shortcut or a notification can activate a visible neighbor without a pointer event.
@@ -144,14 +156,13 @@ export function SessionScreen({
   const activeGroup = groups.find((p) => p.key === focused)!
   const tabs = workspace.tabs(activeGroup)
   const frame = useSyncExternalStore(controller.frame.subscribe, controller.frame.read)
-  const appUpdate = useAppUpdates(controller.source.appUpdates)
-  const providers = useProviders(controller.source.providers)
-  const appearance = useAppearance(controller.source.appearance)?.draft
+  const appUpdate = useAppUpdates(root.source.appUpdates)
+  const providers = useProviders(root.source.providers)
+  const appearance = useAppearance(root.source.appearance)?.draft
   const { selected, setup } = frame
   const savedSession = frame.selectionPending ? undefined : selected
   const { workspaceChanges, workspaceFiles } = workspaceTools(controller, selected, frame.sessionIds)
   const activeTools = useRef<PaneTools>(null)
-  const sessionIds = useRef(new Set<string>())
   const updateRequests = useMemo(
     () => new ProviderUpdateRequests(root.action, root.commandId, () => root.source.providers?.read()),
     [root]
@@ -161,8 +172,8 @@ export function SessionScreen({
     void preloadSettings().catch(() => undefined)
   }, [])
   const { select, openDraft, addProject } = controller
-  const [renaming, setRenaming] = useState<string>()
-  const [deleting, setDeleting] = useState<SessionSummary>()
+  const [renaming, setRenaming] = useState<{ controller: SessionController; id: string }>()
+  const [deleting, setDeleting] = useState<{ controller: SessionController; session: SessionSummary }>()
   const [desktopCollapsed, setDesktopCollapsed] = useSidebarCollapsed(!navigation.web)
   const collapsed = mobile ? navigation.page === 'session' : desktopCollapsed
   const setCollapsed = (value: boolean) => {
@@ -175,10 +186,11 @@ export function SessionScreen({
   const [searchOpen, setSearchOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const showShortcuts = () => setShortcutsOpen(true)
-  const [find, setFind] = useState<FindOpening>()
+  const [find, setFind] = useState<FindOpening & { controller: SessionController }>()
   const findRequest = useRef(0)
   const picks = useRef(new Map<string, string>())
-  const search = frame.connected ? controller.source.sessionSearch : undefined
+  // Other computers can answer while the selected one waits for its first snapshot.
+  const search = frame.connected || environments ? controller.source.sessionSearch : undefined
   const showSearch = search ? () => setSearchOpen(true) : undefined
   const closeFind = useCallback(() => {
     setFind(undefined)
@@ -188,9 +200,27 @@ export function SessionScreen({
         ?.focus({ preventScroll: true })
   }, [])
   // Settings covers the Session, so what acts on the open Session waits behind it.
-  const settingsShown = settings.shown && !!controller.source.providers
-  const extensions = settings.extensions ? controller.source.extensions : undefined
+  const settingsShown = settings.shown && !!root.source.providers
+  const extensions = settings.extensions ? root.source.extensions : undefined
   const covered = settingsShown || !!extensions
+  const reading = !covered && !obscured && navigation.page !== 'list'
+  useLayoutEffect(() => {
+    // The computer can stay connected behind another tab, the phone list
+    // or Settings. Only the Sessions actually on screen acknowledge work.
+    const sources = workspace
+      .groups()
+      .filter((group) => !mobile || group.key === focused)
+      .map((group) => group.controller.source)
+    const sync = () => {
+      for (const source of sources) source.show?.(reading && !document.hidden)
+    }
+    sync()
+    document.addEventListener('visibilitychange', sync)
+    return () => {
+      document.removeEventListener('visibilitychange', sync)
+      for (const source of sources) source.show?.(false)
+    }
+  }, [workspace, layout, focused, mobile, reading])
   const extensionBack = useRef<(() => boolean) | null>(null)
   const closeExtensions = () => {
     if (!extensionBack.current?.()) {
@@ -199,7 +229,7 @@ export function SessionScreen({
       // A native edit can invalidate the catalog of the still-open slash menu.
       // The engine reuses a fresh list and coalesces any read already in flight.
       if (harness && folder)
-        void controller.source.providers?.readCommandCatalog?.(harness, folder, false).catch(() => undefined)
+        void root.source.providers?.readCommandCatalog?.(harness, folder, false).catch(() => undefined)
       requestAnimationFrame(() =>
         document
           .querySelector<HTMLElement>('textarea[aria-label="Message"]:not([data-pane-active="false"] *)')
@@ -208,7 +238,7 @@ export function SessionScreen({
     }
   }
   const showFind =
-    search && selected && !covered
+    frame.connected && search && selected && !covered
       ? () => {
           const field = document.querySelector<HTMLInputElement>(
             '[data-slot="session-find"]:not([data-pane-active="false"] *) input'
@@ -216,13 +246,43 @@ export function SessionScreen({
           if (field) {
             field.focus({ preventScroll: true })
             field.select()
-          } else setFind({ sessionId: selected, close: closeFind })
+          } else setFind({ controller, sessionId: selected, close: closeFind })
         }
       : undefined
   useEffect(() => {
     if (!search) setSearchOpen(false)
-    if (!search || find?.sessionId !== selected) setFind(undefined)
-  }, [search, selected, find])
+    if (find && (!search || find.controller !== controller || find.sessionId !== selected)) setFind(undefined)
+  }, [search, controller, selected, find])
+  useLayoutEffect(() => {
+    const arrival = environments?.arrivingFind
+    if (!environments || !arrival || arrival.list.controller !== root || frame.selectionPending) return
+    environments.arrivingFind = undefined
+    const { hit } = arrival
+    if (hit.sessionId === selected)
+      setFind({ controller, sessionId: selected, hit, focusRequest: ++findRequest.current, close: closeFind })
+  }, [environments, root, controller, frame.selectionPending, selected, closeFind])
+  const openSearchTarget = async (computerId: string, sessionId: string, opening?: FindOpening) => {
+    const list = environments?.read().find((item) => item.id === computerId)
+    if (!list || !environments) return
+    if (!list.sharedWindow) {
+      if (!environment) return
+      environments.arriving = true
+      environments.arrivingFind = opening?.hit ? { list, hit: opening.hit } : undefined
+      list.open(sessionId)
+      environment.onSelect(computerId)
+      return
+    }
+    if (!(await workspace.openAt(computerId, sessionId))) return
+    const target = workspace.active()
+    if (
+      !environments.read().includes(list) ||
+      workspace.computer(target) !== computerId ||
+      target.read().selected !== sessionId
+    )
+      return
+    navigation.openSession?.()
+    if (opening) setFind({ ...opening, controller: target, focusRequest: ++findRequest.current, close: closeFind })
+  }
   const focusReturn = useRef('button[aria-label="Settings"]')
   const openSettings = useCallback(
     (fromShortcut = false) => {
@@ -246,7 +306,7 @@ export function SessionScreen({
     [openSettings]
   )
   const closeSettings = () => {
-    controller.source.diagnostics?.closeLog()
+    root.source.diagnostics?.closeLog()
     workspace.closeSettings()
     // A notice that opened Settings is gone once its problem is solved there; the composer is next.
     requestAnimationFrame(() =>
@@ -257,19 +317,24 @@ export function SessionScreen({
     )
   }
   // A clicked notification shows its Session, over whatever the window showed when it was hidden.
-  const notifications = controller.source.notifications
+  const notifications = root.source.notifications
   useEffect(
     () =>
       notifications?.onOpenSession((id) => {
-        controller.source.diagnostics?.closeLog()
+        root.source.diagnostics?.closeLog()
         workspace.hideSettings()
         setSearchOpen(false)
         setShortcutsOpen(false)
         setDeleting(undefined)
         controller.archiveChoice.close()
-        void controller.openFromNotification(id)
+        if (workspace.computer(controller) === 'local') void controller.openFromNotification(id)
+        else if (root.frame.read().sessionIds.includes(id)) void workspace.openAt('local', id)
+        else
+          void workspace.openAt('local').then((opened) => {
+            if (opened) void workspace.active().openFromNotification(id)
+          })
       }),
-    [controller, notifications, workspace]
+    [controller, notifications, workspace, root]
   )
   // A resolved remote notification may arrive before the host's first list.
   // Consume it once, including when the user is already on that Session.
@@ -291,7 +356,6 @@ export function SessionScreen({
   const storageError = frame.storage?.error
   const recoveryError = frame.runtimeRecoveryError
   const providerUpdates = providers?.updates
-  sessionIds.current = new Set(frame.sessionIds)
   const selectListed = (id: string) => {
     navigation.openSession?.()
     workspace.hideSettings()
@@ -306,31 +370,28 @@ export function SessionScreen({
       return
     void select(id)
   }
-  const openReference = async (id: string) => {
+  const openReference = async (from: SessionController, id: string, archived?: boolean) => {
     // WebView2 may focus the activating button just after dispatching its click.
     // Let that focus event finish before moving to the referenced pane.
     await Promise.resolve()
-    await workspace.active().select(id)
+    if (!(await workspace.open(workspace.key(from, id), { archived }))) return
     const target = workspace.active().read()
     if (!mobile && target.selected === id && !target.selectionPending)
       document.querySelector<HTMLElement>('textarea[aria-label="Message"]:not([data-pane-active="false"] *)')?.focus()
   }
+  const selectedKey = workspace.key(controller, selected)
   const history = useNavigationHistory({
-    selected,
-    selectionPending: frame.selectionPending,
-    exists: (id) => sessionIds.current.has(id),
-    onSelect: (id) => {
-      void select(id)
-    },
-    onOpenDraft: () => {
-      void openDraft()
-    }
+    selected: selectedKey === draftTab ? undefined : selectedKey,
+    selectionPending: frame.selectionPending || switching.pending,
+    exists: workspace.exists,
+    onSelect: (key) => void workspace.open(key),
+    onOpenDraft: () => void workspace.open(draftTab)
   })
   const inspection = useAttachmentInspection(controller, covered, selected)
   const { gallery, dialog, closeGallery } = useImageGallery()
   useEffect(() => {
     closeGallery()
-  }, [savedSession, covered, frame.dashboard, closeGallery])
+  }, [savedSession, controller, covered, frame.dashboard, closeGallery])
   const archiveChoice = useSyncExternalStore(controller.archiveChoice.subscribe, controller.archiveChoice.read)
   // A dialog over the window keeps the window's shortcuts from acting behind it (sixth outside review).
   const shortcutsEnabled = !searchOpen && !shortcutsOpen && !inspection.target && !dialog && !archiveChoice && !deleting
@@ -359,12 +420,26 @@ export function SessionScreen({
   const toggleSidebar = () => setCollapsed(!collapsed)
   const toggleChanges =
     selected && workspaceChanges && !covered ? () => activeTools.current?.toggleTool('changes') : undefined
-  useSessionShortcuts(controller, {
-    listOwner: listOwner(environments, environment, controller),
-    mobile,
+  const sidebarOwner = listOwner(environments, environment, controller)
+  const filteredDraft = useFilteredDraft(mobile, environments, environment)
+  const navigate = sessionNavigation(
+    controller,
     selected,
+    sidebarOwner,
+    environments,
+    environment,
+    navigation.openSession,
+    mobile
+  )
+  const onDashboard = root.source.dashboard ? workspace.openDashboard : undefined
+  useSessionShortcuts(controller, {
+    onDashboard,
+    windowController: root,
+    listOwner: sidebarOwner,
+    navigate,
+    filteredDraft,
     enabled: shortcutsEnabled,
-    onOpenSettings: controller.source.providers ? () => openSettings(true) : undefined,
+    onOpenSettings: root.source.providers ? () => openSettings(true) : undefined,
     onOpenSession: navigation.openSession,
     onToggleSidebar: toggleSidebar,
     onToggleChanges: toggleChanges,
@@ -379,17 +454,19 @@ export function SessionScreen({
     onShowShortcuts: showShortcuts
   })
   const writeText = useContext(ClipboardWriter)
-  const sessionActions = sessionMenuActions(controller, {
-    writeText,
-    onRename: (row) => {
-      if (!document.querySelector('[data-slot="sidebar-peek"]')) setCollapsed(false)
-      setRenaming(row.id)
-    },
-    onDelete: (row) => {
-      if (row.worktree) controller.worktrees.previewDeletion(row.id)
-      setDeleting(row)
-    }
-  })
+  const actionsFor = (owner: SessionController) =>
+    sessionMenuActions(owner, {
+      writeText,
+      onRename: (row) => {
+        if (!document.querySelector('[data-slot="sidebar-peek"]')) setCollapsed(false)
+        setRenaming({ controller: owner, id: row.id })
+      },
+      onDelete: (row) => {
+        if (row.worktree) owner.worktrees.previewDeletion(row.id)
+        setDeleting({ controller: owner, session: row })
+      }
+    })
+  const sessionActions = actionsFor(controller)
   // Provider snapshots can rebuild instances without changing model names. Keep the labeller stable
   // until the catalog information it reads changes.
   const catalog = useMemo(
@@ -463,7 +540,7 @@ export function SessionScreen({
     ? {
         page: (
           <ExtensionsScreen
-            controller={controller}
+            controller={root}
             source={extensions}
             providers={providers}
             onBack={extensionBack}
@@ -479,191 +556,240 @@ export function SessionScreen({
               controller={settingsGroup.controller}
               tabs={workspace.tabs(settingsGroup)}
               settings={settingsTab}
-              sessionActions={sessionActions}
+              sessionActions={actionsFor(settingsGroup.controller)}
             />
           ),
           page: (
             <SettingsScreen
               appUpdate={appUpdate}
-              controller={controller}
+              controller={root}
               page={settingsPage}
               onPageChange={setSettingsPage}
               onClose={closeSettings}
               updateRequests={updateRequests}
               onOpenArchived={(id) => {
-                controller.source.diagnostics?.closeLog()
-                void controller.openArchived(id)
+                root.source.diagnostics?.closeLog()
+                void workspace.openAt('local', id, { archived: true })
               }}
             />
           )
         }
       : undefined
   const shell = ({ tabs: strip, actions, panel, children }: PaneSlots) => (
-    <SessionReferenceProvider source={root.sidebar} onOpen={openReference}>
-      <AppShell
-        shellRef={shellRef}
-        rememberLayout={!navigation.web}
-        mobilePage={navigation.page}
-        mobileTabs={mobileTabs}
-        onClosePanel={() => activeTools.current?.close()}
-        className="h-dvh"
-        translucent={supportsWindowTransparency && appearance ? appearance.translucency !== 'off' : false}
-        covered={modalCovered}
-        navigation={
-          <NavigationButtons
-            canGoBack={covered || history.canGoBack}
-            canGoForward={history.canGoForward}
-            onBack={goBack}
-            onForward={history.forward}
-          />
-        }
-        sidebarCollapsed={collapsed}
-        onSidebarCollapsedChange={setCollapsed}
-        sidebar={
-          <SidebarPane
-            key={mobile ? 'mobile' : 'desktop'}
-            mobile={mobile}
-            onOpenSession={navigation.openSession}
-            dashboard={frame.dashboard}
-            extensions={!!extensions}
-            onExtensions={controller.source.extensions && !storageError ? workspace.openExtensions : undefined}
-            controller={controller}
-            selected={extensions ? undefined : selected}
-            renaming={renaming}
-            onRenameDone={() => setRenaming(undefined)}
-            onSearch={showSearch}
-            onSelect={selectListed}
-            onNew={(project) => {
-              navigation.openSession?.()
-              void openDraft(project)
-            }}
-            onAddProject={() => {
-              void addProject()
-            }}
-            sessionActions={sessionActions}
-          />
-        }
-        tabs={strip}
-        titlebarActions={actions}
-        cover={cover}
-        rightPanel={panel}
-        statusBar={
-          <StatusBar
-            onOpenSettings={controller.source.providers ? () => openSettings() : undefined}
-            leading={
-              providerUpdates ? (
-                <ProviderUpdateIndicator
-                  appUpdate={appUpdate}
-                  updates={latestUpdates}
-                  onRefresh={() => void updateRequests.refresh()}
-                  onUpdate={() => void updateRequests.update(null)}
-                  onRetry={retryable ? () => void updateRequests.retry() : undefined}
-                  onDismiss={() => void updateRequests.dismiss(['failed', 'outdated'])}
-                  onUpdatedSeen={() => void updateRequests.dismiss(['updated'])}
-                  updatePending={updateRequests.updatePending()}
-                  dismissPending={updateRequests.dismissPending()}
-                  onOpenSettings={() => openProviderSettings('[aria-label^="Provider updates,"]')}
-                />
-              ) : undefined
-            }
-          >
-            {providers?.usageLimits && controller.source.providers ? (
-              <ProviderUsageIndicator
-                usage={(now) => usageView(providers.usageLimits ?? [], providers.instances, now)}
-                onRefresh={
-                  controller.source.providers.refreshUsageLimits
-                    ? (reason) => void controller.refreshUsageLimits(reason)
-                    : undefined
-                }
-                onWatch={controller.source.providers.watchUsageLimits ? controller.watchUsageLimits : undefined}
+    <AppShell
+      shellRef={shellRef}
+      rememberLayout={!navigation.web}
+      mobilePage={navigation.page}
+      mobileTabs={mobileTabs}
+      onClosePanel={() => activeTools.current?.close()}
+      className="h-dvh"
+      translucent={supportsWindowTransparency && appearance ? appearance.translucency !== 'off' : false}
+      covered={modalCovered}
+      navigation={
+        <NavigationButtons
+          canGoBack={covered || history.canGoBack}
+          canGoForward={history.canGoForward}
+          onBack={goBack}
+          onForward={history.forward}
+        />
+      }
+      sidebarCollapsed={collapsed}
+      onSidebarCollapsedChange={setCollapsed}
+      sidebar={
+        <SidebarPane
+          workspace={workspace}
+          onDashboard={onDashboard}
+          key={mobile ? 'mobile' : 'desktop'}
+          mobile={mobile}
+          onOpenSession={navigation.openSession}
+          dashboard={frame.dashboard}
+          extensions={!!extensions}
+          onExtensions={root.source.extensions && !storageError ? workspace.openExtensions : undefined}
+          controller={controller}
+          selected={extensions ? undefined : selected}
+          renaming={renaming?.controller === controller ? renaming.id : undefined}
+          onRenameDone={() => setRenaming(undefined)}
+          onSearch={showSearch}
+          onSelect={selectListed}
+          onNew={(project) => {
+            navigation.openSession?.()
+            void openDraft(project)
+          }}
+          onAddProject={() => {
+            void addProject()
+          }}
+          sessionActions={sessionActions}
+        />
+      }
+      tabs={strip}
+      titlebarActions={actions}
+      cover={cover}
+      rightPanel={panel}
+      statusBar={
+        <StatusBar
+          onOpenSettings={root.source.providers ? () => openSettings() : undefined}
+          leading={
+            providerUpdates ? (
+              <ProviderUpdateIndicator
+                appUpdate={appUpdate}
+                updates={latestUpdates}
+                onRefresh={() => void updateRequests.refresh()}
+                onUpdate={() => void updateRequests.update(null)}
+                onRetry={retryable ? () => void updateRequests.retry() : undefined}
+                onDismiss={() => void updateRequests.dismiss(['failed', 'outdated'])}
+                onUpdatedSeen={() => void updateRequests.dismiss(['updated'])}
+                updatePending={updateRequests.updatePending()}
+                dismissPending={updateRequests.dismissPending()}
+                onOpenSettings={() => openProviderSettings('[aria-label^="Provider updates,"]')}
               />
-            ) : null}
-            <ResourceUsageReadout controller={controller} />
-            <KeepAwakeReadout controller={controller} />
-          </StatusBar>
-        }
-      >
-        <>
-          {search && searchOpen && (
-            <SessionSearch
-              controller={controller}
-              source={search}
-              picks={picks.current}
-              actions={{
-                sessionActions,
-                onOpenSession: navigation.openSession,
-                openSettings: controller.source.providers
-                  ? (page) => {
-                      if (page) setSettingsPage(page)
-                      openSettings()
-                    }
-                  : undefined,
-                toggleSidebar,
-                showShortcuts,
-                find: showFind,
-                toggleChanges,
-                showFiles:
-                  selected && workspaceFiles && !covered ? () => activeTools.current?.showTool('files') : undefined
-              }}
-              onOpenSession={navigation.openSession}
-              onClose={() => setSearchOpen(false)}
-              onFind={(hit) =>
-                setFind({ sessionId: hit.sessionId, hit, focusRequest: ++findRequest.current, close: closeFind })
+            ) : undefined
+          }
+        >
+          {providers?.usageLimits && root.source.providers ? (
+            <ProviderUsageIndicator
+              usage={(now) => usageView(providers.usageLimits ?? [], providers.instances, now)}
+              onRefresh={
+                root.source.providers.refreshUsageLimits ? (reason) => void root.refreshUsageLimits(reason) : undefined
               }
-            />
-          )}
-          {shortcutsOpen ? (
-            <ShortcutOverview
-              dashboardAvailable={Boolean(controller.source.dashboard) && !storageError}
-              onClose={() => setShortcutsOpen(false)}
+              onWatch={root.source.providers.watchUsageLimits ? root.watchUsageLimits : undefined}
             />
           ) : null}
-          {dialog}
-          {native && inspection.target ? (
-            <InspectedAttachment
-              controller={controller}
-              target={inspection.target}
-              attachmentKey={inspection.attachmentKey}
-              selected={selected}
-              onClose={inspection.close}
-            />
-          ) : null}
-          <SessionDeletion controller={controller} session={deleting} onClose={() => setDeleting(undefined)} />
-          <SessionArchiveChoice controller={controller} />
-          <span
-            data-engine-ready={frame.connected ? 'true' : 'false'}
-            data-selection-pending={String(frame.selectionPending)}
+          <ResourceUsageReadout controller={root} />
+          <KeepAwakeReadout controller={root} />
+        </StatusBar>
+      }
+    >
+      <>
+        {search && searchOpen && (
+          <SessionSearch
+            controller={controller}
+            source={search}
+            picks={picks.current}
+            onSelectTarget={openSearchTarget}
+            actions={{
+              onDashboard,
+              windowController: root,
+              listOwner: sidebarOwner,
+              navigate,
+              filteredDraft,
+              sessionActions,
+              onOpenSession: navigation.openSession,
+              openSettings: root.source.providers
+                ? (page) => {
+                    if (page) setSettingsPage(page)
+                    openSettings()
+                  }
+                : undefined,
+              toggleSidebar,
+              showShortcuts,
+              find: showFind,
+              toggleChanges,
+              showFiles:
+                selected && workspaceFiles && !covered ? () => activeTools.current?.showTool('files') : undefined
+            }}
+            onOpenSession={navigation.openSession}
+            onClose={() => setSearchOpen(false)}
+            onFind={(hit) =>
+              setFind({
+                controller,
+                sessionId: hit.sessionId,
+                hit,
+                focusRequest: ++findRequest.current,
+                close: closeFind
+              })
+            }
           />
-          {children}
-        </>
-      </AppShell>
-    </SessionReferenceProvider>
+        )}
+        {shortcutsOpen ? (
+          <ShortcutOverview
+            dashboardAvailable={Boolean(root.source.dashboard) && !storageError}
+            onClose={() => setShortcutsOpen(false)}
+          />
+        ) : null}
+        {dialog}
+        {native && inspection.target ? (
+          <InspectedAttachment
+            controller={controller}
+            target={inspection.target}
+            attachmentKey={inspection.attachmentKey}
+            selected={selected}
+            onClose={inspection.close}
+          />
+        ) : null}
+        <SessionDeletion
+          controller={deleting?.controller ?? controller}
+          session={deleting?.session}
+          onClose={() => setDeleting(undefined)}
+        />
+        <SessionArchiveChoice controller={controller} />
+        <span
+          data-engine-ready={frame.connected ? 'true' : 'false'}
+          data-selection-pending={String(frame.selectionPending || switching.pending)}
+        />
+        {children}
+      </>
+    </AppShell>
   )
   const content = (key: string, render: (slots: PaneSlots) => ReactNode) => {
     const group = groups.find((p) => p.key === key)!
+    const computerId = workspace.computer(group.controller)
+    const peer = peers?.find((item) => item.grantId === computerId)
+    const computer = environment?.computers.find((item) => item.id === computerId)
+    const menu =
+      peers && environment && computer && environment.id !== computerId
+        ? {
+            ...environment,
+            id: computerId,
+            name: computer.name,
+            kind: computer.kind,
+            offline: !computer.online,
+            computers: environment.computers.map((item) => ({ ...item, selected: item === computer }))
+          }
+        : environment
+    const remote = peers ? peer && { peer, saveDownload } : webRemote
     return (
-      <SessionContent
-        controller={group.controller}
-        active={key === focused}
-        navigation={navigation}
-        closeSearch={searchOpen ? () => setSearchOpen(false) : undefined}
-        closeSettings={settingsShown ? closeSettings : undefined}
-        tools={key === focused ? activeTools : undefined}
-        tabs={workspace.tabs(group)}
-        settingsTab={key === settingsPane ? settingsTab : undefined}
-        sessionActions={sessionActions}
-        selectListed={selectListed}
-        providers={providers}
-        modelLabelFor={modelLabelFor}
-        versionWarnings={versionWarnings}
-        notices={notices}
-        modalCovered={modalCovered || covered}
-        settingsCovered={covered}
-        inspection={inspection}
-        gallery={gallery}
-        find={find}
-        render={render}
-      />
+      <WindowPresentation.Provider value={root.source}>
+        <EnvironmentContext.Provider value={menu}>
+          <RemoteSessionContext.Provider value={remote}>
+            <SessionReferenceProvider
+              source={group.controller.sidebar}
+              resolveArchived={group.controller.archivedReference}
+              onReconnect={group.controller.source.historyReader.onReconnect}
+              onOpen={(id, archived) => void openReference(group.controller, id, archived)}
+              resolveDrop={(key) => {
+                const target = workspace.target(key)
+                return target?.id === computerId ? target.sessionId : undefined
+              }}
+            >
+              <SessionContent
+                root={root}
+                controller={group.controller}
+                active={key === focused}
+                navigation={navigation}
+                closeSearch={searchOpen ? () => setSearchOpen(false) : undefined}
+                closeSettings={settingsShown ? closeSettings : undefined}
+                tools={key === focused ? activeTools : undefined}
+                tabs={workspace.tabs(group)}
+                settingsTab={key === settingsPane ? settingsTab : undefined}
+                sessionActions={actionsFor(group.controller)}
+                selectListed={(id) => void workspace.openAt('local', id)}
+                selectTarget={(owner, id) => void workspace.open(workspace.key(owner, id))}
+                dashboardProviders={providers}
+                providers={remote ? undefined : providers}
+                modelLabelFor={remote ? remoteModelLabel : modelLabelFor}
+                versionWarnings={versionWarnings}
+                notices={notices}
+                modalCovered={modalCovered || covered}
+                settingsCovered={covered}
+                inspection={inspection}
+                gallery={gallery}
+                find={key === focused && find?.controller === group.controller ? find : undefined}
+                render={render}
+              />
+            </SessionReferenceProvider>
+          </RemoteSessionContext.Provider>
+        </EnvironmentContext.Provider>
+      </WindowPresentation.Provider>
     )
   }
   if (mobile || groups.length === 1) return content(focused, shell)
@@ -680,6 +806,7 @@ export function SessionScreen({
 }
 
 function SessionContent({
+  root,
   navigation,
   closeSearch,
   closeSettings,
@@ -690,6 +817,8 @@ function SessionContent({
   settingsTab,
   sessionActions,
   selectListed,
+  selectTarget,
+  dashboardProviders,
   providers,
   modelLabelFor,
   versionWarnings,
@@ -704,6 +833,7 @@ function SessionContent({
   navigation: ReturnType<typeof useMobileNavigation>
   closeSearch?: () => void
   closeSettings?: () => void
+  root: SessionController
   controller: SessionController
   active: boolean
   tools?: Ref<PaneTools>
@@ -711,6 +841,8 @@ function SessionContent({
   settingsTab?: SettingsTab
   sessionActions: ReturnType<typeof sessionMenuActions>
   selectListed: (id: string) => void
+  selectTarget: (controller: SessionController, id: string) => void
+  dashboardProviders: ReturnType<typeof useProviders>
   providers: ReturnType<typeof useProviders>
   modelLabelFor: ReturnType<typeof modelLabels>
   versionWarnings: VersionWarnings
@@ -725,6 +857,8 @@ function SessionContent({
   const frame = useSyncExternalStore(controller.frame.subscribe, controller.frame.read)
   const { selected, setup, workspaceDraft } = frame
   const remote = useContext(RemoteSessionContext)
+  const paneInspection = useAttachmentInspection(controller, settingsCovered, selected)
+  const attachments = active ? inspection : paneInspection
   const mobile = !!navigation.page
   const autoFocus = active && !mobile
   const forkable = useSyncExternalStore(controller.subscribe, () => {
@@ -734,14 +868,14 @@ function SessionContent({
 
   const storageError = frame.storage?.error
   const { hasWorkspace, workspaceChanges, workspaceFiles } = workspaceTools(controller, selected, frame.sessionIds)
-  const { settings } = controller.source
+  const { settings } = root.source
   const subscribeSettings = useCallback(
     (listener: () => void) => settings?.subscribe(listener) ?? (() => undefined),
     [settings]
   )
   const fileLinkTarget = useSyncExternalStore(subscribeSettings, () => settings?.read().committed.fileLinkTarget)
   const fileDestination: 'editor' | 'side-panel' =
-    !workspaceFiles || fileLinkTarget === 'editor' ? 'editor' : 'side-panel'
+    !workspaceFiles || (fileLinkTarget === 'editor' && !!controller.source.editor) ? 'editor' : 'side-panel'
   const savedSession = frame.selectionPending ? undefined : selected
   // Remote file reads are explicit. The remote preview channel serves
   // text only and cannot render inline images.
@@ -774,6 +908,7 @@ function SessionContent({
   )
   const panelToggle = useRef<HTMLButtonElement>(null)
   const sidePanel = useSidePanel(selected, {
+    scope: controller.source.draftScope,
     store: mobile ? undefined : controller.source.sidePanels,
     onHide: () => {
       if (document.activeElement?.closest('[data-slot="side-panel"], [data-panel-tab-menu]')) {
@@ -791,7 +926,8 @@ function SessionContent({
   const panelContent = !!(workspaceChanges || workspaceFiles || sidePanel.tabs.some((tab) => tab.kind === 'subagents'))
   const [inspectorSession, setInspectorSession] = useState<string>()
   const [taskRequest, setTaskRequest] = useState<TaskNavigation>()
-  const inspectorOpen = !!selected && inspectorSession === selected
+  const scope = tabs.current
+  const inspectorOpen = !!selected && inspectorSession === scope
   const layers = []
   if (mobile && navigation.page !== 'list') {
     layers.push(navigation.showList)
@@ -830,10 +966,10 @@ function SessionContent({
         providers={providers}
         setup={setup}
         storageError={storageError}
-        onInspect={inspection.inspect}
+        onInspect={attachments.inspect}
       />
     ),
-    [controller, providers, setup, storageError, inspection.inspect, autoFocus, active]
+    [controller, providers, setup, storageError, attachments.inspect, autoFocus, active]
   )
   const openInEditor = useCallback(
     ({ path, line, column }: FileReference) => controller.openEditor({ path, line, column }),
@@ -866,7 +1002,7 @@ function SessionContent({
   const workspaceSource = controller.source.workspaces
   const managed = workspaceSource !== undefined && !workspaceSource.fixtureFolder
   return (
-    <TimelineDetailSettings source={controller.source.settings} folds={controller.timelineFolds}>
+    <TimelineDetailSettings source={settings} folds={controller.timelineFolds}>
       <OpenFileContext.Provider value={openFile}>
         {selected && active && <SideChatClosing controller={controller} parent={selected} />}
         {render({
@@ -897,20 +1033,20 @@ function SessionContent({
                   />
                 ) : undefined
               }
-              onFork={!remote && selected && forkable ? () => void controller.createFork(selected) : undefined}
+              onFork={selected && forkable ? () => void controller.createFork(selected) : undefined}
               inspector={
                 selected && (
                   <SessionInspectorPane
-                    key={selected}
+                    key={scope}
                     controller={controller}
                     selected={selected}
                     modelLabelFor={modelLabelFor}
-                    onInspect={inspection.inspect}
+                    onInspect={attachments.inspect}
                     sideChatOpen={sidePanel.tabs.some((tab) => tab.kind === 'side-chat')}
                     open={inspectorOpen}
                     onOpenChange={(open) => {
                       setTaskRequest(undefined)
-                      setInspectorSession(open ? selected : undefined)
+                      setInspectorSession(open ? scope : undefined)
                     }}
                     onShowTask={(task) =>
                       setTaskRequest({
@@ -934,7 +1070,7 @@ function SessionContent({
           panel:
             !sidePanel.open || !selected || !panelContent ? undefined : (
               <SidePanelPane
-                key={selected}
+                key={scope}
                 controller={controller}
                 selected={selected}
                 sidePanel={sidePanel}
@@ -942,23 +1078,24 @@ function SessionContent({
               />
             ),
           children:
-            !mobile && frame.dashboard && controller.source.dashboard && !storageError ? (
+            !mobile && frame.dashboard && root.source.dashboard && !storageError ? (
               <DashboardScreen
                 covered={modalCovered}
-                controller={controller}
-                source={controller.source.dashboard}
-                providers={providers}
+                controller={root}
+                source={root.source.dashboard}
+                providers={dashboardProviders}
                 onSelect={selectListed}
+                onSelectTarget={selectTarget}
               />
             ) : !selected && remote && !storageError ? (
               navigation.page !== 'list' && (
                 <RemoteLaunchPane
-                  key={frame.draftProjectId}
+                  key={scope + ':' + frame.draftProjectId}
                   controller={controller}
                   setup={setup}
                   active={autoFocus}
                   covered={modalCovered}
-                  onInspect={inspection.inspect}
+                  onInspect={attachments.inspect}
                   notices={notices}
                 />
               )
@@ -974,7 +1111,7 @@ function SessionContent({
                 draftProjectId={frame.draftProjectId}
                 notices={notices}
                 versionWarnings={versionWarnings}
-                onInspect={inspection.inspect}
+                onInspect={attachments.inspect}
               />
             ) : (
               <ImageGalleryContext.Provider value={gallery}>
@@ -997,8 +1134,8 @@ function SessionContent({
                             onOpenChanges={onOpenChanges}
                             onOpenSubagent={selected ? sidePanel.showSubagent : undefined}
                             selectedSubagentId={selectedSubagentId}
-                            savedMessageAttachments={inspection.savedMessageAttachments}
-                            onInspect={inspection.inspect}
+                            savedMessageAttachments={attachments.savedMessageAttachments}
+                            onInspect={attachments.inspect}
                             versionWarnings={versionWarnings}
                             sceneMoving={active && !modalCovered}
                             composer={composer}

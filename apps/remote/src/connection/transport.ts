@@ -107,6 +107,11 @@ function endpointOf(device: Device) {
   return endpoint
 }
 
+// Directory updates can reorder a grant's scopes without changing its permissions.
+function sameScopes(current: RemotePeer['scopes'], incoming: RemotePeer['scopes']) {
+  return current.length === incoming.length && current.every((scope) => incoming.includes(scope))
+}
+
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
 
@@ -127,6 +132,8 @@ class Link {
   private retryAfter = 350
   private timer?: ReturnType<typeof setTimeout>
   private pending = 0
+  private version = 2
+  private features?: readonly string[]
   constructor(
     private directory: Directory,
     binding: RemoteDirectoryBinding,
@@ -166,27 +173,44 @@ class Link {
       this.listeners.delete(fn)
     }
   }
+  setLabel = (label: string) => {
+    if (this.value.label === label) return
+    this.value = { ...this.value, label }
+    for (const notify of this.listeners) notify()
+  }
   private publish(status: LivePeer['status'], cursor = this.value.cursor, change?: RemotePeer['change']) {
-    if (this.value.cursor === cursor && this.value.status === status) return
-    this.value = { ...this.value, online: status === 'connected', status, cursor, change }
+    if (this.value.cursor === cursor && this.value.status === status && this.value.features === this.features) return
+    this.value = { ...this.value, online: status === 'connected', status, cursor, change, features: this.features }
     for (const notify of this.listeners) notify()
   }
   private allowed() {
-    const { hostId, deviceId, grantId } = this.value
+    const { accountId, hostId, deviceId, grantId, scopes } = this.value
+    const { snapshot } = this.directory.getSnapshot()
+    // A changed grant invalidates the old link before React replaces its controls.
     return (
       this.running &&
       !this.denied &&
       this.directory.valid() &&
-      this.directory
-        .getSnapshot()
-        .snapshot?.bindings.some(
-          (b) => b.active && b.hostId === hostId && b.clientId === deviceId && b.requestId === grantId
-        )
+      snapshot?.accountId === accountId &&
+      scopes.includes('read') &&
+      snapshot.bindings.some(
+        (b) =>
+          b.active &&
+          b.hostId === hostId &&
+          b.clientId === deviceId &&
+          b.requestId === grantId &&
+          sameScopes(scopes, b.scopes)
+      )
     )
   }
-  private async exchange(session: Connection, operation: RemoteOperation) {
+  private async exchange(
+    session: Connection,
+    operation: RemoteOperation,
+    version = this.version,
+    allowIncompatible = false
+  ) {
     const { hostId, grantId, accountId } = this.value
-    const frame: RemoteFrame = { version: 1, hostId, grantId, accountId, operation }
+    const frame: RemoteFrame = { version, hostId, grantId, accountId, operation }
     const bytes = encoder.encode(JSON.stringify(frame))
     if (bytes.byteLength > 384 * 1024) throw new OperationError('This request is too large for Remote.')
     const response = await session.exchange(
@@ -195,7 +219,10 @@ class Link {
     )
     if (session !== this.session || !this.allowed()) throw new Error(interrupted)
     const result = JSON.parse(decoder.decode(response)) as RemoteResponse
-    if (result.kind === 'incompatible') throw new ProtocolError(wrongVersion)
+    if (result.kind === 'incompatible') {
+      if (allowIncompatible) return result
+      throw new ProtocolError(wrongVersion)
+    }
     if (result.kind === 'denied') {
       if (operation.kind === 'wait' || operation.kind === 'hello') throw new AccessDenied()
       throw new OperationError('Access denied.')
@@ -223,6 +250,7 @@ class Link {
     clearTimeout(this.timer)
     const session = this.session
     this.session = undefined
+    this.features = undefined
     if (session) void session.close()
   }
   private failed(error: unknown) {
@@ -240,6 +268,7 @@ class Link {
   private connect = async () => {
     if (!this.allowed()) return this.publish('offline')
     const epoch = ++this.epoch
+    this.features = undefined
     this.publish('connecting')
     try {
       const { hostId, scopes } = this.value
@@ -250,19 +279,38 @@ class Link {
       }
       this.session = session
       if (!this.allowed()) throw new Error(interrupted)
-      const ready = await this.exchange(session, { kind: 'hello' })
+      // Ordinary Hello first on v2. Only an explicit Incompatible retries v1.
+      let version = 2
+      let ready = await this.exchange(session, { kind: 'hello' }, version, true)
+      if (ready.kind === 'incompatible') {
+        version = 1
+        ready = await this.exchange(session, { kind: 'hello' }, version)
+      }
       if (
         ready.kind !== 'ready' ||
-        ready.version !== 1 ||
+        ready.version !== version ||
         ready.hostId !== hostId ||
-        !ready.scopes.includes('read') ||
-        ready.scopes.length !== scopes.length ||
-        scopes.some((s) => !ready.scopes.includes(s))
+        !Array.isArray(ready.scopes) ||
+        !sameScopes(scopes, ready.scopes)
       )
         throw new ProtocolError(wrongVersion)
+      this.version = version
+      this.features =
+        version === 2 && Array.isArray(ready.features)
+          ? ready.features.filter((feature): feature is string => typeof feature === 'string')
+          : undefined
       let cursor = ready.cursor
+      const from = this.value.cursor
+      let change: RemotePeer['change']
+      if (from && from !== cursor && this.features?.includes('historyUpdates')) {
+        const reply = await this.exchange(session, { kind: 'wait', cursor: from })
+        if (this.session !== session || !this.allowed()) return
+        if (reply.kind !== 'changed') throw new Error(interrupted)
+        cursor = reply.cursor
+        if (reply.sessionIds) change = { from, sessionIds: reply.sessionIds }
+      }
       this.retryAfter = 350
-      this.publish('connected', cursor)
+      this.publish('connected', cursor, change)
       while (this.session === session && this.allowed()) {
         const reply = await this.exchange(session, { kind: 'wait', cursor })
         if (reply.kind !== 'changed') throw new Error(interrupted)
@@ -307,8 +355,12 @@ class Link {
 
 export function usePeer(directory: Directory, binding: RemoteDirectoryBinding, label: string) {
   const { hostId, requestId } = binding
-  const scopes = binding.scopes.join(',')
-  const link = useMemo(() => new Link(directory, binding, label), [directory, hostId, requestId, scopes, label])
+  const scopes = [...binding.scopes].sort().join(',')
+  // A label is display state. Changing it must never replace the live Link.
+  const link = useMemo(() => new Link(directory, binding, label), [directory, hostId, requestId, scopes])
+  useEffect(() => {
+    link.setLabel(label)
+  }, [link, label])
   useEffect(link.start, [link])
   return useSyncExternalStore(link.subscribe, link.getSnapshot)
 }

@@ -47,8 +47,10 @@ export class UnconfirmedCommand extends Error {
 export interface SessionObserver {
   snapshot(value: Snapshot): void
   event(value: EngineEvent): void
-  /** A cursor changed without an event payload. Keep the current view during the bounded reload. */
-  refresh?(): Promise<void> | void
+  /** A remote cursor advanced. Mounted histories can replay changes without
+   * replacing their visible windows. */
+  refresh?(changed?: ReadonlySet<string>): Promise<void> | void
+  watches?(changed: ReadonlySet<string>): boolean
   resync(): void
   error(message: string): void
 }
@@ -70,10 +72,14 @@ export interface SessionConnection {
 export interface SessionSource {
   /** Separate local drafts and retry identities from each paired device grant. */
   readonly draftScope?: string
+  /** Only a visible pane acknowledges the Session it displays. */
+  show?(visible: boolean): void
   /** A remote launch inherits a host-confirmed workspace and provider from an existing session. */
   prepareStart?(sessionId: string): Promise<import('../generated/contracts').RemoteTemplate>
   clearStart?(): void
   canOperate?(): boolean
+  /** Host permission is live and independent of the provider's fork support. */
+  canManageSessions?(): boolean
   /** Another selection on the window's existing connection. Closing it releases only that view. */
   createPane?(purpose?: 'side-chat'): SessionSource
   readonly dashboard?: import('./dashboard-source').DashboardSource
