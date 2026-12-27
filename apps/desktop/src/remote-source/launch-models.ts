@@ -1,10 +1,26 @@
-import type { DraftState, ModelSelection, RemoteModelCatalog } from '../generated/contracts'
+import type { DraftState, ModelSelection, RemoteHarness, RemoteModelCatalog } from '../generated/contracts'
 import type { Reply, Request } from './history-reader'
 import { canManageSessions, managementReason, type RemotePeer } from './peer.ts'
 import { remoteModelSelection, validCatalog } from './session-models.ts'
 
 /** A local choice for one new Session. It must never reconfigure its source. */
-export type Launch = Reply<'sessionView'> & { catalog?: RemoteModelCatalog; choice?: ModelSelection }
+export type Launch = Reply<'sessionView'> & {
+  catalog?: RemoteModelCatalog
+  choice?: ModelSelection
+  providers?: RemoteHarness[]
+  harnessRevision?: string
+}
+
+export function selectHarness(launch: Launch, revision: string): Launch {
+  const entry = launch.providers?.find((p) => p.catalog?.revision === revision)
+  if (!entry?.catalog?.editable) return launch
+  return {
+    ...launch,
+    catalog: entry.catalog,
+    harnessRevision: entry.current ? undefined : revision,
+    choice: entry.current ? undefined : entry.catalog.selection
+  }
+}
 
 export async function readLaunch(
   request: Request,
@@ -12,22 +28,39 @@ export async function readLaunch(
   sessionId: string,
   previous?: Launch
 ): Promise<Launch> {
-  const [view, catalog] = await Promise.all([
+  const canChoose = canManageSessions(peer) && peer.features?.includes('launchProviders')
+  const [view, options] = await Promise.all([
     request({ kind: 'sessionView', sessionId }, 'sessionView'),
-    peer.features?.includes('catalog')
-      ? request({ kind: 'models', sessionId }, 'models')
-          .then((reply) => validCatalog(sessionId, reply.catalog))
-          .catch(() => undefined)
-      : undefined
+    canChoose
+      ? request({ kind: 'launchProviders', sessionId }, 'launchProviders').catch(() => undefined)
+      : peer.features?.includes('catalog')
+        ? request({ kind: 'models', sessionId }, 'models').catch(() => undefined)
+        : undefined
   ])
+  const source = options?.kind === 'models' ? validCatalog(sessionId, options.catalog) : undefined
+  const providers =
+    options?.kind === 'launchProviders' && options.revision === view.revision
+      ? options.providers.map((p) => ({ ...p, catalog: p.catalog && validCatalog(sessionId, p.catalog) }))
+      : undefined
+  const harnessRevision = previous?.control.sessionId === sessionId ? previous.harnessRevision : undefined
+  const alternate = harnessRevision
+    ? providers?.find((p) => !p.current && p.catalog?.revision === harnessRevision)?.catalog
+    : undefined
+  if (harnessRevision && !alternate) throw new Error('Review the available harnesses on this computer before sending.')
+  const catalog = alternate ?? providers?.find((p) => p.current)?.catalog ?? source
   const choice = previous?.control.sessionId === sessionId ? previous.choice : undefined
-  const matching = catalog?.revision === view.revision && catalog.provider === view.control.summary.provider
+  const matching =
+    !!alternate || (catalog?.revision === view.revision && catalog.provider === view.control.summary.provider)
   if (
     choice &&
-    (!matching || !canManageSessions(peer) || !catalog.editable || !remoteModelSelection(catalog, choice).ok)
+    (!catalog ||
+      !matching ||
+      !canManageSessions(peer) ||
+      !catalog.editable ||
+      !remoteModelSelection(catalog, choice).ok)
   )
     throw new Error('Review the available models on this computer before sending.')
-  return { ...view, catalog: matching ? catalog : undefined, choice }
+  return { ...view, providers, harnessRevision, catalog: matching ? catalog : undefined, choice }
 }
 
 // Only use the catalog paired with the reviewed revision. Never forward a
@@ -42,12 +75,34 @@ export function unavailableLaunch({ catalog }: Launch, host: string) {
 
 export function draftRevision(launch: Launch) {
   const { revision, choice } = launch
-  return choice ? JSON.stringify([revision, choice.model, choice.effort]) : revision
+  return choice ? JSON.stringify([launch.harnessRevision ?? revision, choice.model, choice.effort]) : revision
 }
 
-export function launchModels(launch: Launch, peer: RemotePeer) {
+function harnessReason(entry: RemoteHarness, host: string) {
+  if (entry.catalog?.editable) return undefined
+  if (entry.failure === 'signedOut' || entry.failure === 'authenticationRejected')
+    return 'Sign in to ' + entry.name + ' on ' + host + ', then choose the project again.'
+  if (entry.failure === 'missing')
+    return 'Install ' + entry.provider + ' on ' + host + ', then check Settings → Providers.'
+  return 'Check this harness in Settings → Providers on ' + host + '.'
+}
+
+export function launchModels(launch: Launch, peer: RemotePeer, select: (id: string) => void) {
   const { catalog } = launch
   return {
+    harness:
+      launch.providers && canManageSessions(peer) && peer.features?.includes('launchProviders')
+        ? {
+            instanceId: launch.harnessRevision ?? launch.revision,
+            instances: launch.providers.map((p, index) => ({
+              id: p.catalog?.revision ?? 'unavailable-' + index,
+              name: p.name,
+              provider: p.provider,
+              unavailableReason: harnessReason(p, peer.label)
+            })),
+            onChange: select
+          }
+        : undefined,
     models: catalog?.models,
     permission: catalog?.permission,
     supportsAttachments: canManageSessions(peer) && catalog?.supportsAttachments,
@@ -66,14 +121,14 @@ export function remoteDraft(launch: Launch): DraftState {
   return {
     workModeRevision: draftRevision(launch),
     workModes: nextWorkModes,
-    providerInstance,
+    providerInstance: launch.harnessRevision ?? providerInstance,
     projectId,
     workspace: template.folder,
-    provider: template.provider,
+    provider: choice?.provider ?? template.provider,
     checking: false,
     availability: null,
     selection: choice ?? nextModelSelection ?? latestModelSelection,
     error: null,
-    runtimeMode: template.mode
+    runtimeMode: launch.catalog?.permission?.label ?? template.mode
   }
 }

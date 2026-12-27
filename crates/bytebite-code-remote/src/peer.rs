@@ -61,6 +61,7 @@ fn grant_features(grant: &RemoteGrant) -> Vec<String> {
     }
     if grant.scopes.contains(&RemoteScope::Operate) && grant.session_controls == Some(true) {
         features.push(FEATURE_SESSION_CONTROLS.into());
+        features.push("launchProviders".into());
     }
     features
 }
@@ -756,6 +757,7 @@ mod tests {
             FEATURE_CATALOG.to_owned(),
             HISTORY_UPDATES.to_owned(),
             FEATURE_SESSION_CONTROLS.to_owned(),
+            "launchProviders".to_owned(),
         ];
         assert_eq!(
             grant_features(&grant(vec![RemoteScope::Read], None)),
@@ -787,7 +789,8 @@ mod tests {
             Some(vec![
                 FEATURE_CATALOG.to_owned(),
                 HISTORY_UPDATES.to_owned(),
-                FEATURE_SESSION_CONTROLS.to_owned()
+                FEATURE_SESSION_CONTROLS.to_owned(),
+                "launchProviders".to_owned()
             ])
         );
         assert!(supported_version(LEGACY_VERSION));

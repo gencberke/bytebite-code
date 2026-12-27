@@ -85,10 +85,13 @@ export function remoteCommands(
         if (starting) {
           if (!start?.template || start.control.summary.archive || draftRevision(start) !== expectedDraft)
             return result('Choose and review a session on this computer first.')
+          if (start.harnessRevision && !current.features?.includes('launchProviders'))
+            return result('Review the harness on the host before sending.')
           if (start.choice && !canManageSessions(current))
             return result('The host must allow this device to choose a model. Review the session settings.')
           call = {
             kind: 'start',
+            ...(start.harnessRevision ? { harnessRevision: start.harnessRevision } : {}),
             ...(start.choice ? { selection: start.choice } : {}),
             intentId: commandId,
             sessionId: start.control.sessionId,

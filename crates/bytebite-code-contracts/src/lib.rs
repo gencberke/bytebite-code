@@ -44,7 +44,7 @@ pub use remote_directory::{
 };
 pub use remote_io::{RemoteFileEntry, RemoteIoActivity, RemoteIoCall, RemoteIoReply};
 pub use remote_lifecycle::{RemoteForkState, RemoteSessionAction};
-pub use remote_models::{RemoteModelCatalog, RemoteModelOption};
+pub use remote_models::{RemoteHarness, RemoteModelCatalog, RemoteModelOption};
 pub use remote_queue::RemoteQueueAction;
 mod resource_usage;
 mod session_archive;

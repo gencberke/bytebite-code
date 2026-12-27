@@ -17,7 +17,7 @@ Opening a completed Session on one device updates read progress on the host and 
 
 Signing in never grants access by itself. An account password shows a person your devices and lets them ask, rename or remove. It cannot approve a request.
 
-The host must have a configured provider. A new remote Session reuses a reviewed Session’s project and provider settings. With session management enabled, you can choose a different model and effort for the first message without changing the original Session. The permission shown in the composer is set on the host. Start the first suitable Session locally. A remote send can use that provider’s allowance. Opening the app, pairing and transport checks require no model calls.
+The host must have a configured provider. A new remote Session starts from a reviewed Session’s project and settings. With session management enabled on an updated host, open the model picker to choose another available host harness or profile, model and effort for the first message. The new harness needs no previous Session of its own. Its permission is limited by both the source Session and the host default. An existing Session keeps its harness. The permission shown in the composer is set on the host. Start the first suitable Session locally. A remote send can use that provider’s allowance. Opening the app, pairing and transport checks require no model calls.
 
 If a new Session cannot use the selected settings, choose another source Session in the project picker. When the host has no usable model list, check **Settings → Providers** on that computer. If a saved model or effort is unavailable, change the selection in the source Session. Select the source again to confirm the settings. The draft stays on your device.
 
@@ -27,7 +27,7 @@ If a new Session cannot use the selected settings, choose another source Session
 | --- | --- |
 | Read | See Projects, Sessions, archived history, Requests, tool output and changes. Update read progress on active Sessions. Treat these contents as confidential. |
 | Operate | Start Sessions, send or queue messages and stop the targeted Turn. Agent tools run with the host’s configured permissions. |
-| Manage sessions | With Operate and explicit host consent, rename, pin, mark unread, archive and restore Sessions, fork a supported response, select a model and effort for the current provider, attach files to messages, edit or remove eligible queued messages, resume or steer work, and choose what happens to running subagents when archiving. |
+| Manage sessions | With Operate and explicit host consent, rename, pin, mark unread, archive and restore Sessions, fork a supported response, choose a harness or profile for a new Session, select a model and effort, attach files to messages, edit or remove eligible queued messages, resume or steer work, and choose what happens to running subagents when archiving. |
 | Respond | Answer pending questions and decide supported one-time approvals. Persistent rules stay local. |
 | Import | Review and import compatible provider history in an existing host project. Requires Operate. |
 | File read / write | Browse and download, or stage and publish uploads inside a Session workspace. These grants are independent. |

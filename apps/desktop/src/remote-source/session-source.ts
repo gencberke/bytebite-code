@@ -16,6 +16,7 @@ import { remoteSnapshot } from './remote-snapshot.ts'
 import {
   draftRevision,
   launchModels,
+  selectHarness,
   readLaunch,
   remoteDraft,
   unavailableLaunch,
@@ -111,7 +112,9 @@ export function createRemoteSessionSource(
   }
   const request: Request = async (call, kind) => {
     if (
-      (call.kind === 'sessionAction' ||
+      (call.kind === 'launchProviders' ||
+        (call.kind === 'start' && (call.harnessRevision || call.selection)) ||
+        call.kind === 'sessionAction' ||
         call.kind === 'queueAction' ||
         call.kind === 'setModel' ||
         call.kind === 'messageBlock' ||
@@ -131,6 +134,7 @@ export function createRemoteSessionSource(
       pending = peer.agent(call)
       if (
         key ||
+        call.kind === 'launchProviders' ||
         call.kind === 'models' ||
         call.kind === 'markRead' ||
         call.kind === 'sessionView' ||
@@ -304,6 +308,7 @@ export function createRemoteSessionSource(
     const reconnect = peer.online !== next.online
     const accessChanged =
       canManageSessions(peer) !== canManageSessions(next) || managementReason(peer) !== managementReason(next)
+    const harnessChanged = peer.features?.includes('launchProviders') !== next.features?.includes('launchProviders')
     const gainedCatalog = !peer.features?.includes('catalog') && next.features?.includes('catalog')
     const changed = peer.cursor !== next.cursor || (peer.awaitingChanges && !next.awaitingChanges)
     const contiguous = next.change?.from === peer.cursor && (!reconnecting || confirmedCursor === peer.cursor)
@@ -327,9 +332,18 @@ export function createRemoteSessionSource(
     }
     // The host can revise a pairing without changing a single Session.
     // Publish the new affordances without replacing history or the draft.
-    if (accessChanged || gainedCatalog) {
+    if (accessChanged || gainedCatalog || harnessChanged) {
       for (const pane of panes) pane.permissions()
-      if (gainedCatalog && start && !start.catalog) {
+      if (start && !start.providers && controls() && peer.features?.includes('launchProviders')) {
+        const reviewed = start
+        void readLaunch(request, peer, reviewed.control.sessionId, reviewed)
+          .then((view) => {
+            if (start !== reviewed || !controls() || !view.template || view.revision !== reviewed.revision) return
+            start = view
+            for (const pane of panes) pane.permissions()
+          })
+          .catch(() => {})
+      } else if (gainedCatalog && start && !start.catalog) {
         const reviewed = start
         const id = reviewed.control.sessionId
         void request({ kind: 'models', sessionId: id }, 'models')
@@ -562,7 +576,28 @@ export function createRemoteSessionSource(
       // Wait for a newly adopted view, never the receipt or the sidebar.
       const refreshed = resumed !== current && !!resumed && resumed.control.sessionId === selected?.id
       if (resumed !== current) resumed = undefined
-      work.update(value, current, refreshed, start && launchModels(start, actionPeer()))
+      work.update(
+        value,
+        current,
+        refreshed,
+        start &&
+          launchModels(start, actionPeer(), (id) => {
+            if (
+              !active ||
+              selectedId ||
+              !controls() ||
+              !peer.features?.includes('launchProviders') ||
+              !snapshot?.draft ||
+              !start ||
+              snapshot.draft.workModeRevision !== value.draft?.workModeRevision
+            )
+              return
+            const next = selectHarness(start, id)
+            if (next === start) return
+            start = next
+            publish({ ...snapshot, draft: remoteDraft(next) })
+          })
+      )
     }
     function markRead(view: Reply<'sessionView'>) {
       const { control, activity } = view
@@ -669,7 +704,7 @@ export function createRemoteSessionSource(
           if (command.projectId !== snapshot.draft.projectId || command.workspace !== snapshot.draft.workspace)
             return result('Review the new project before choosing its model.')
           const choice = remoteModelSelection(start.catalog, {
-            provider: start.control.summary.provider,
+            provider: start.catalog.provider,
             model: command.model,
             effort: command.effort
           })

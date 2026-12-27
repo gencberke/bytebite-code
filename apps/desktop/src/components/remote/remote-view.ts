@@ -116,4 +116,4 @@ export type RemoteView = {
 }
 
 export const sessionManagementDescription =
-  'Rename, pin, mark unread, fork, archive and restore sessions, choose models, attach files to messages, edit or remove queued messages, resume or steer work, and stop subagents when archiving.'
+  'Rename, pin, mark unread, fork, archive and restore sessions, choose harnesses for new sessions and select models, attach files to messages, edit or remove queued messages, resume or steer work, and stop subagents when archiving.'

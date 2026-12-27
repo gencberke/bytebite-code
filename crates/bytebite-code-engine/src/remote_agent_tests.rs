@@ -627,6 +627,7 @@ async fn fresh(engine: &Engine, source: &str, intent: &str) -> Call {
     assert_eq!(template.provider, "Peer");
     assert!(!template.mode.is_empty() && !template.model.is_empty());
     Call::Start {
+        harness_revision: None,
         files: None,
         session_id: source.into(),
         revision,
@@ -831,6 +832,7 @@ async fn remote_start_does_not_upgrade_permissions_or_reuse_a_removed_folder() {
     };
     assert!(template.is_none());
     let wider = Call::Start {
+        harness_revision: None,
         files: None,
         session_id: source.clone(),
         revision,
@@ -2020,3 +2022,67 @@ async fn remote_child_request_queue_preserves_sender_notice_and_correlated_ids()
 
 #[path = "remote_update_tests.rs"]
 mod remote_update_tests;
+
+#[tokio::test]
+async fn remote_start_selects_another_host_instance() {
+    let workspace = tempfile::tempdir().unwrap();
+    let store = tempfile::tempdir().unwrap();
+    let f = fixture_in(workspace.path(), Some(store.path()));
+    f.checked().await;
+    let source = f.start("source");
+    f.settled(&source, 0).await;
+    let read = Call::LaunchProviders {
+        session_id: source.clone(),
+    };
+    assert!(read.requires_session_controls());
+    let Reply::LaunchProviders {
+        revision,
+        providers,
+    } = f.engine.remote_call(PHONE, "account", read).await.unwrap()
+    else {
+        panic!()
+    };
+    let other = providers
+        .iter()
+        .find(|p| !p.current)
+        .unwrap()
+        .catalog
+        .as_ref()
+        .unwrap();
+    let start = |token: String, intent: &str| Call::Start {
+        session_id: source.clone(),
+        revision: revision.clone(),
+        harness_revision: Some(token),
+        intent_id: intent.into(),
+        selection: Some(other.selection.clone()),
+        text: "independent".into(),
+        files: None,
+    };
+    assert!(matches!(
+        status(&f.engine, PHONE, start("stale".into(), "stale-provider")).await,
+        Status::Refused
+    ));
+    let call = start(other.revision.clone(), "choose-provider");
+    assert!(call.requires_session_controls());
+    let Reply::Receipt {
+        session_id: Some(created),
+        status: Status::Admitted,
+        ..
+    } = f.engine.remote_call(PHONE, "account", call).await.unwrap()
+    else {
+        panic!("launch refused")
+    };
+    f.settled(&created, 0).await;
+    let summary = f.engine.read_session_control(&created).unwrap().summary;
+    assert_eq!(summary.provider_instance, "second");
+    assert_eq!(summary.latest_model_selection, other.selection);
+    assert_eq!(summary.next_work_modes.unwrap().runtime_mode, "ask");
+    assert_eq!(
+        f.engine
+            .read_session_control(&source)
+            .unwrap()
+            .summary
+            .provider_instance,
+        "default"
+    );
+}

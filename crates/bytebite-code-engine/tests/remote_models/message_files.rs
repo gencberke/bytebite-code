@@ -79,6 +79,7 @@ async fn attachments_bind_the_first_followup_and_queued_message_to_their_own_int
     let bytes = vec![b'x'; BLOCK + 3];
     upload(&f, &phone, "new", &bytes).await;
     let first = Call::Start {
+        harness_revision: None,
         session_id: f.session.clone(),
         intent_id: "new".into(),
         revision: read_catalog(&f.engine, &f.session).await.revision,

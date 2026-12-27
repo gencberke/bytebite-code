@@ -250,6 +250,7 @@ export function ComposerPane({
     effortLevels: model.efforts.map((id) => ({ id, label: effortLabel(id) }))
   }))
   // The harness is picked beside the models (GEN-192): any on New session, only its own once started (D-6).
+  const remoteHarness = !selected ? view.draftModels?.harness : undefined
   const harness =
     providers && providerSource && instanceId
       ? {
@@ -260,7 +261,12 @@ export function ComposerPane({
             ? undefined
             : (id: string) => void controller.workAction(() => providerSource.select(id, controller.commandId()))
         }
-      : undefined
+      : remoteHarness
+        ? {
+            ...remoteHarness,
+            instances: remoteHarness.instances.map((entry) => ({ ...entry, provider: providerMark(entry.provider) }))
+          }
+        : undefined
   const attachmentSource = controller.source.attachments
   const native = controller.composer.native
   const attachmentTarget = controller.attachmentTarget

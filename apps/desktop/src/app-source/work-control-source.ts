@@ -80,7 +80,13 @@ export type WorkControlState = {
   configuring?: Record<string, true>
   draft?: WorkModes
   draftCatalog?: WorkModeCatalog
-  draftModels?: Pick<SessionWorkControl, 'models' | 'modelDisabledReason' | 'permission' | 'supportsAttachments'>
+  draftModels?: Pick<SessionWorkControl, 'models' | 'modelDisabledReason' | 'permission' | 'supportsAttachments'> & {
+    harness?: {
+      instanceId: string
+      instances: { id: string; name: string; provider: string; unavailableReason?: string }[]
+      onChange: (id: string) => void
+    }
+  }
   sessions: Record<string, SessionWorkControl>
 }
 /** A Session id, or '' for the new Session draft (which has no Session id yet). */

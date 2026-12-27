@@ -31,6 +31,7 @@ pub(super) fn revision(state: &State, s: &SessionState) -> Result<String, String
 pub(crate) struct SendFence<'a> {
     session: &'a str,
     expected: &'a str,
+    pub(crate) harness: Option<&'a str>,
     cancelled: &'a dyn Fn() -> bool,
 }
 
@@ -162,7 +163,7 @@ impl Engine {
             }
             return Ok(reply(&intent, Status::ClosedUnseen, None));
         }
-        let (session_id, revision, text, queue, start, selection, files) = match call {
+        let (session_id, revision, text, queue, start, selection, files, harness) = match call {
             Call::Send {
                 session_id,
                 revision,
@@ -170,15 +171,25 @@ impl Engine {
                 queue,
                 files,
                 ..
-            } => (session_id, revision, text, queue, false, None, files),
+            } => (session_id, revision, text, queue, false, None, files, None),
             Call::Start {
                 session_id,
                 revision,
                 text,
                 selection,
+                harness_revision,
                 files,
                 ..
-            } => (session_id, revision, text, false, true, selection, files),
+            } => (
+                session_id,
+                revision,
+                text,
+                false,
+                true,
+                selection,
+                files,
+                harness_revision,
+            ),
             _ => return Ok(reply(&intent, Status::Uncertain, None)),
         };
         if cancelled() {
@@ -187,6 +198,7 @@ impl Engine {
         let fence = SendFence {
             session: &session_id,
             expected: &revision,
+            harness: harness.as_deref(),
             cancelled,
         };
         let command_id = id();
@@ -196,10 +208,11 @@ impl Engine {
                 && (!text.trim().is_empty() || files.is_some())
                 && (files.is_none()
                     || (owner.is_some()
-                        && state
-                            .providers
-                            .descriptor(&s.summary.provider_instance)
-                            .is_some_and(|provider| provider.capabilities.attachments)))
+                        && (harness.is_some()
+                            || state
+                                .providers
+                                .descriptor(&s.summary.provider_instance)
+                                .is_some_and(|provider| provider.capabilities.attachments))))
                 && (!queue
                     || s.summary.latest_turn_status.is_active()
                     || !s.summary.queue.entries.is_empty())

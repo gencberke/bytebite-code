@@ -214,63 +214,210 @@ impl Engine {
             return Err(MISSING.into());
         }
         let revision = super::send::revision(&state, session)?;
-        let selection = session
-            .summary
-            .next_model_selection
-            .as_ref()
-            .unwrap_or(&session.summary.latest_model_selection);
-        let mut models = Vec::new();
-        let mut truncated = false;
-        if let Some((availability, _)) =
-            crate::provider_checks::session_catalog(&state, &session.summary)
+        Ok(Reply::Models {
+            catalog: Box::new(catalog(
+                &state,
+                &session.summary,
+                revision,
+                selection_block(&state, session),
+            )),
+        })
+    }
+
+    pub(super) fn remote_launch_providers(&self, session_id: &str) -> Result<Reply, String> {
+        let state = self.0.lock_state().map_err(|_| STORAGE)?;
+        let session = state.sessions.get(session_id).ok_or(MISSING)?;
+        let source = &session.summary;
+        let latest = store(&state)?.latest_turn(session_id).map_err(history)?;
+        if source.side_chat_parent_id.is_some()
+            || Self::remote_template_allowed(&state, source, &latest).is_none()
         {
-            let mut ordered: Vec<&ModelInfo> = availability.models.iter().collect();
-            // Keep the current model visible even when a provider lists more
-            // models than a bounded remote reply carries.
-            ordered.sort_by_key(|model| {
-                if model.id == selection.model {
-                    0
-                } else if model.is_default {
-                    1
-                } else {
-                    2
-                }
+            return Err(STALE.into());
+        }
+        let revision = super::send::revision(&state, session)?;
+        let mut providers = Vec::new();
+        for id in state.providers.instance_ids() {
+            let Some(descriptor) = state.providers.descriptor(&id) else {
+                continue;
+            };
+            let current = id == source.provider_instance;
+            let name = state
+                .providers
+                .active_profiles
+                .iter()
+                .find(|p| p.provider_instance == id)
+                .map(|p| label(&p.display_name))
+                .unwrap_or_else(|| label(&descriptor.name));
+            let models = if current {
+                Some(catalog(
+                    &state,
+                    source,
+                    revision.clone(),
+                    selection_block(&state, session),
+                ))
+            } else {
+                harness(&state, source, &revision, &id)
+                    .map(|(target, token)| catalog(&state, &target, token, None))
+            };
+            providers.push(RemoteHarness {
+                name,
+                provider: label(&descriptor.name),
+                current,
+                failure: state
+                    .provider_checks
+                    .get(&id)
+                    .and_then(|check| check.failure.clone()),
+                catalog: models,
             });
-            for model in ordered {
-                if models.len() >= MAX_MODELS {
-                    truncated = true;
-                    break;
+        }
+        Ok(Reply::LaunchProviders {
+            revision,
+            providers,
+        })
+    }
+
+    // Resolve only a host-issued choice against the current binding and model list.
+    pub(crate) fn remote_harness(
+        state: &State,
+        session: &SessionState,
+        token: &str,
+        choice: &ModelSelection,
+    ) -> Option<SessionSummary> {
+        let revision = super::send::revision(state, session).ok()?;
+        let (mut target, _) = state
+            .providers
+            .instance_ids()
+            .iter()
+            .filter_map(|id| harness(state, &session.summary, &revision, id))
+            .find(|(_, key)| key == token)?;
+        let (availability, _) = crate::provider_checks::session_catalog(state, &target)?;
+        if !valid_selection(choice)
+            || choice.provider != target.provider
+            || !choice.matches_catalog(&availability.models)
+        {
+            return None;
+        }
+        target.next_model_selection = Some(choice.clone());
+        Some(target)
+    }
+}
+
+// Project an independent draft. Neither the source Session nor the desktop draft changes.
+fn harness(
+    state: &State,
+    source: &SessionSummary,
+    revision: &str,
+    id: &str,
+) -> Option<(SessionSummary, String)> {
+    use crate::agent_calls::{permission_level, rank};
+    if id == source.provider_instance || state.providers.is_retired(id) {
+        return None;
+    }
+    let adapter = state.providers.adapter(id)?;
+    let modes = adapter.work_mode_catalog()?;
+    let ceiling = permission_level(
+        state,
+        &source.provider_instance,
+        source.next_work_modes.as_ref(),
+    )?;
+    let interaction_mode = source.next_work_modes.as_ref()?.interaction_mode;
+    if interaction_mode == InteractionMode::Plan && !modes.supports_plan {
+        return None;
+    }
+    let preferred =
+        crate::default_runtime_mode::start_modes(&state.providers, &state.settings, id)?;
+    let preferred = modes
+        .runtime_modes
+        .iter()
+        .find(|m| m.id == preferred.runtime_mode)?;
+    let limit = rank(ceiling).min(rank(preferred.level));
+    let mode = modes
+        .runtime_modes
+        .iter()
+        .filter(|m| rank(m.level) <= limit)
+        .max_by_key(|m| rank(m.level))?;
+    let mut target = source.clone();
+    target.provider_instance = id.into();
+    target.provider = adapter.descriptor().name;
+    target.next_work_modes = Some(WorkModes {
+        runtime_mode: mode.id.clone(),
+        interaction_mode,
+    });
+    let (available, version) = crate::provider_checks::session_catalog(state, &target)?;
+    let (model, effort) = crate::model_memory::recall(state, id, available, None, None);
+    let selection = crate::draft::select(available, &target.provider, model, effort).ok()?;
+    target.next_model_selection = Some(selection);
+    let template = Engine::remote_template(state, &target)?;
+    let token = digest((
+        revision,
+        id,
+        state.providers.binding_revision(id),
+        version,
+        &target.next_work_modes,
+        &target.next_model_selection,
+        template,
+    ))
+    .ok()?;
+    Some((target, token))
+}
+
+fn catalog(
+    state: &State,
+    summary: &SessionSummary,
+    revision: String,
+    reason: Option<String>,
+) -> RemoteModelCatalog {
+    let selection = summary
+        .next_model_selection
+        .as_ref()
+        .unwrap_or(&summary.latest_model_selection);
+    let mut models = Vec::new();
+    let mut truncated = false;
+    if let Some((availability, _)) = crate::provider_checks::session_catalog(state, summary) {
+        let mut ordered: Vec<&ModelInfo> = availability.models.iter().collect();
+        // Keep the current model visible even when a provider lists more
+        // models than a bounded remote reply carries.
+        ordered.sort_by_key(|model| {
+            if model.id == selection.model {
+                0
+            } else if model.is_default {
+                1
+            } else {
+                2
+            }
+        });
+        for model in ordered {
+            if models.len() >= MAX_MODELS {
+                truncated = true;
+                break;
+            }
+            match model_option(model) {
+                Some((option, omitted)) => {
+                    truncated |= omitted;
+                    models.push(option);
                 }
-                match model_option(model) {
-                    Some((option, omitted)) => {
-                        truncated |= omitted;
-                        models.push(option);
-                    }
-                    None => truncated = true,
-                }
+                None => truncated = true,
             }
         }
-        let reason = selection_block(&state, session);
-        let editable = reason.is_none();
-        Ok(Reply::Models {
-            catalog: Box::new(RemoteModelCatalog {
-                session_id: session.summary.id.clone(),
-                provider: label(&session.summary.provider),
-                revision,
-                selection: public_selection(selection),
-                permission: permission(&state, &session.summary),
-                supports_attachments: Some(
-                    state
-                        .providers
-                        .descriptor(&session.summary.provider_instance)
-                        .is_some_and(|provider| provider.capabilities.attachments),
-                ),
-                models,
-                editable,
-                reason,
-                truncated,
-            }),
-        })
+    }
+
+    let editable = reason.is_none();
+    RemoteModelCatalog {
+        session_id: summary.id.clone(),
+        provider: label(&summary.provider),
+        revision,
+        selection: public_selection(selection),
+        permission: permission(state, summary),
+        supports_attachments: Some(
+            state
+                .providers
+                .descriptor(&summary.provider_instance)
+                .is_some_and(|provider| provider.capabilities.attachments),
+        ),
+        models,
+        editable,
+        reason,
+        truncated,
     }
 }
 

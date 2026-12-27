@@ -122,6 +122,26 @@ test('a phone opens a read-only notification and starts in the chosen remote pro
           sessions: call.archived ? [archived] : sessions,
           nextOffset: null
         }
+      if (call.kind === 'launchProviders') {
+        const providers = ['Codex', 'Claude', 'Antigravity', 'OpenCode'].map((provider, i) => ({
+          name: provider,
+          provider,
+          current: i === 0,
+          catalog:
+            i === 3
+              ? null
+              : {
+                  sessionId: call.sessionId,
+                  provider,
+                  revision: 'r' + (i + 1),
+                  selection: { provider, model: provider + ' model', effort: null },
+                  models: [{ id: provider + ' model', label: provider + ' model', efforts: [], isDefault: true }],
+                  editable: true,
+                  truncated: false
+                }
+        }))
+        return { kind: 'launchProviders', revision: 'r1', providers }
+      }
       if (call.kind === 'sessionView') {
         templates.push(call.sessionId)
         const row = [archived, ...sessions].find((row) => row.id === call.sessionId)
@@ -223,7 +243,12 @@ test('a phone opens a read-only notification and starts in the chosen remote pro
       delegatedBy: { parentSessionId: otherSession.id, taskId: 'task' }
     })
     sessions = [summary, otherSession, child]
-    await render(undefined, { ...peer, grantId: 'with-control', scopes: ['read', 'operate'] })
+    await render(undefined, {
+      ...peer,
+      grantId: 'with-control',
+      scopes: ['read', 'operate'],
+      features: ['catalog', 'sessionControls', 'launchProviders']
+    })
     const start = document.querySelector<HTMLButtonElement>('button[aria-label="New session in Another project"]')
     assert.ok(start)
     await React.act(async () => {
@@ -247,6 +272,17 @@ test('a phone opens a read-only notification and starts in the chosen remote pro
     assert.ok(!options.some((label) => label?.includes(child.title)))
     await React.act(async () => picker.click())
     assert.equal(window.localStorage.getItem('bytebite.lastProject'), 'local-only')
+
+    const models = document.querySelector<HTMLButtonElement>('button[data-model-picker]')
+    assert.ok(models)
+    await React.act(async () => models.click())
+    const choices = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Harness"] button')]
+    assert.equal(choices.length, 4)
+    assert.equal(choices[3]?.getAttribute('aria-disabled'), 'true')
+    await React.act(async () => choices[1]!.click())
+    assert.equal(models.getAttribute('aria-label'), 'Model and options, Claude')
+    assert.match(models.textContent ?? '', /Claude model/)
+    await React.act(async () => models.click())
 
     const openNew = async (label?: string) => {
       if (document.querySelector('[data-mobile-page="session"]')) {

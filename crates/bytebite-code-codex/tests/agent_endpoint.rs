@@ -761,6 +761,7 @@ async fn remote_start_from_legacy_workspace_write_requires_user_approval() {
                 "account/host/phone",
                 "account",
                 Call::Start {
+                    harness_revision: None,
                     files: None,
                     session_id: source.clone(),
                     revision,

@@ -113,13 +113,25 @@ impl Engine {
         attachment_ids: &[String],
         fence: &SendFence<'_>,
     ) -> Option<()> {
-        let (plan, (_guard, worker)) = {
+        let (mut plan, providers, (_guard, worker)) = {
             let mut state = self.0.lock_state().ok()?;
             if !fence.current(&state) {
                 return None;
             }
             let session = state.sessions.get(source)?;
-            let s = &session.summary;
+            let latest = state.store.as_ref()?.latest_turn(source).ok()?;
+            Self::remote_template_allowed(&state, &session.summary, &latest)?;
+            let target;
+            let (s, selection) = if let Some(token) = fence.harness {
+                let choice = selection?;
+                target = Self::remote_harness(&state, session, token, &choice)?;
+                (&target, choice)
+            } else {
+                (
+                    &session.summary,
+                    Self::remote_launch_model(&state, session, selection)?,
+                )
+            };
             let provider = state.providers.adapter(&s.provider_instance)?;
             if provider
                 .message_refusal(&text, attachment_ids.is_empty())
@@ -128,14 +140,12 @@ impl Engine {
             {
                 return None;
             }
-            let latest = state.store.as_ref()?.latest_turn(source).ok()?;
             let modes = s.next_work_modes.clone();
-            Self::remote_template_allowed(&state, s, &latest)?;
             let plan = Plan {
                 caller_turn: latest.id,
                 provider_instance: s.provider_instance.clone(),
                 provider: provider.for_turn(),
-                selection: Self::remote_launch_model(&state, session, selection)?,
+                selection,
                 modes,
                 project_id: s.project_id.clone(),
                 workspace: s.workspace.clone(),
@@ -165,9 +175,14 @@ impl Engine {
                 None,
             )
             .ok()?;
-            (plan, admission)
+            (plan, state.providers.clone(), admission)
         };
         let result = Self::finish_admission(worker);
+        if fence.harness.is_some() {
+            plan.home = providers
+                .get(&plan.provider_instance)?
+                .configuration_directory(Path::new(&plan.workspace));
+        }
         let files = self.launch_attachments(attachment_ids, &text)?;
         let mut state = self.0.lock_state().ok()?;
         let latest = state.store.as_ref()?.latest_turn(source).ok()?;
@@ -187,7 +202,11 @@ impl Engine {
         {
             return None;
         }
-        Self::remote_template_allowed(&state, &state.sessions.get(source)?.summary, &latest)?;
+        let session = state.sessions.get(source)?;
+        Self::remote_template_allowed(&state, &session.summary, &latest)?;
+        if let Some(token) = fence.harness {
+            Self::remote_harness(&state, session, token, &plan.selection)?;
+        }
         let (session, started, _) = self
             .independent_session(&state, &plan, text, None, None, Some(files))
             .ok()?;

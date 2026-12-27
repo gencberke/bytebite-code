@@ -458,6 +458,7 @@ impl Engine {
                 owner.append(&session_id, &intent_id, index, offset, data_base64)
             }
             Call::Mentions { session_id } => self.remote_mentions(&session_id, cancelled),
+            Call::LaunchProviders { session_id } => self.remote_launch_providers(&session_id),
             Call::Models { session_id } => self.remote_models(&session_id),
             Call::ImportPreview {
                 session_id,

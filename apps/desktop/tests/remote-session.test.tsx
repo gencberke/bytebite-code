@@ -734,6 +734,55 @@ test('changing the first model in a host project keeps the reviewed draft sendab
   assert.equal(first?.text, 'A first prompt in this project')
 })
 
+test('a remote draft switches harness and model without changing the source or losing the text', async (t) => {
+  const { source, controller, peer, calls } = await open(t)
+  await controller.select()
+  source.updatePeer({
+    ...peer,
+    features: ['catalog', 'sessionControls', 'launchProviders'],
+    async agent(call) {
+      if (call.kind !== 'launchProviders') return peer.agent(call)
+      const reply = await peer.agent({ kind: 'models', sessionId: call.sessionId })
+      assert.ok(reply.kind === 'models')
+      const { catalog } = reply
+      return {
+        kind: 'launchProviders',
+        revision: catalog.revision,
+        providers: [
+          { name: 'Original', provider: model.provider, current: true, catalog },
+          {
+            name: 'Work',
+            provider: 'Claude',
+            current: false,
+            catalog: {
+              ...catalog,
+              provider: 'Claude',
+              revision: 'work-profile',
+              selection: { ...model, provider: 'Claude' }
+            }
+          },
+          { name: 'OpenCode', provider: 'OpenCode', current: false, catalog: null }
+        ]
+      }
+    }
+  })
+  await source.prepareStart(session.id)
+  controller.setDraft('Keep my text')
+  const rail = controller.read().workControl?.draftModels?.harness
+  assert.ok(rail)
+  assert.ok(rail.instances[2]?.unavailableReason)
+  rail.onChange('work-profile')
+  assert.equal(controller.read().snapshot?.draft?.provider, 'Claude')
+  assert.equal(controller.read().snapshot?.sessions[0]?.provider, model.provider)
+  assert.equal(controller.composer.readDraft(), 'Keep my text')
+  await controller.configure('other', 'high')
+  await controller.send()
+  const first = calls.find((c) => c.kind === 'start')
+  assert.equal(first?.harnessRevision, 'work-profile')
+  assert.deepEqual(first?.selection, { provider: 'Claude', model: 'other', effort: 'high' })
+  assert.equal(first?.text, 'Keep my text')
+})
+
 test('changing a launch model belongs to the draft and survives review without changing the source', async (t) => {
   const { source, controller, calls, peer, state } = await open(t)
   await controller.select()

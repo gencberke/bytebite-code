@@ -355,6 +355,7 @@ async fn launch_choices_bind_the_new_session_only_and_require_explicit_managemen
     let f = fixture().await;
     let source = read_catalog(&f.engine, &f.session).await;
     let command = |intent: &str, selection| RemoteAgentCall::Start {
+        harness_revision: None,
         files: None,
         session_id: f.session.clone(),
         revision: source.revision.clone(),

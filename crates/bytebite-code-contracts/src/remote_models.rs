@@ -1,6 +1,6 @@
 //! Narrow model catalog projections for Remote. Never expose provider
 //! instances, executable paths, binding details or raw provider errors.
-use super::{ModelSelection, WorkModeInfo};
+use super::{ModelSelection, ProviderCheckFailure, WorkModeInfo};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -46,8 +46,22 @@ pub struct RemoteModelCatalog {
     pub truncated: bool,
 }
 
+/// A host profile, identified only by a revision scoped to this draft.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteHarness {
+    pub name: String,
+    pub provider: String,
+    pub current: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub failure: Option<ProviderCheckFailure>,
+    pub catalog: Option<RemoteModelCatalog>,
+}
+
 pub(crate) fn declarations(config: &ts_rs::Config) -> Vec<String> {
     vec![
+        RemoteHarness::decl(config),
         RemoteModelOption::decl(config),
         RemoteModelCatalog::decl(config),
     ]

@@ -38,6 +38,9 @@ pub enum RemoteAgentCall {
     Mentions {
         session_id: String,
     },
+    LaunchProviders {
+        session_id: String,
+    },
     Models {
         session_id: String,
     },
@@ -165,6 +168,9 @@ pub enum RemoteAgentCall {
         activity: String,
     },
     Start {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        harness_revision: Option<String>,
         session_id: String,
         revision: String,
         intent_id: String,
@@ -227,6 +233,7 @@ impl RemoteAgentCall {
             Self::MessageBlock { session_id, .. }
             | Self::SessionChanges { session_id, .. }
             | Self::Mentions { session_id }
+            | Self::LaunchProviders { session_id }
             | Self::Models { session_id }
             | Self::SetModel { session_id, .. }
             | Self::SessionAction { session_id, .. }
@@ -271,13 +278,20 @@ impl RemoteAgentCall {
     fn access(&self) -> (RemoteScope, bool) {
         match self {
             Self::MessageBlock { .. }
+            | Self::LaunchProviders { .. }
             | Self::SetModel { .. }
             | Self::SessionAction { .. }
             | Self::QueueAction { .. } => (RemoteScope::Operate, true),
             Self::ImportPreview { .. } | Self::ImportSession { .. } => (RemoteScope::Import, false),
             Self::Start {
-                selection, files, ..
-            } => (RemoteScope::Operate, selection.is_some() || files.is_some()),
+                selection,
+                files,
+                harness_revision,
+                ..
+            } => (
+                RemoteScope::Operate,
+                harness_revision.is_some() || selection.is_some() || files.is_some(),
+            ),
             Self::Send { files, .. } => (RemoteScope::Operate, files.is_some()),
             Self::Stop { .. } | Self::Receipt { .. } | Self::CloseUnseen { .. } => {
                 (RemoteScope::Operate, false)
@@ -405,6 +419,10 @@ pub enum RemoteAgentReply {
     },
     Mentions {
         index: Box<WorkspaceMentionIndex>,
+    },
+    LaunchProviders {
+        revision: String,
+        providers: Vec<RemoteHarness>,
     },
     Models {
         catalog: Box<RemoteModelCatalog>,
