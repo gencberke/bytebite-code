@@ -149,6 +149,29 @@ fn credential(service: &str, host_id: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new(service, host_id).map_err(|_| CREDENTIAL_ERROR.into())
 }
 
+/// The Linux keyring backend labels every secret as text and KWallet rejects
+/// bytes that are not UTF-8. Keep the original format on other platforms
+/// so switching back to an older build preserves newly paired devices.
+fn encode_key(key: &SecretKey) -> Zeroizing<Vec<u8>> {
+    let raw = Zeroizing::new(key.to_bytes());
+    if cfg!(target_os = "linux") {
+        Zeroizing::new(hex::encode(raw.as_slice()).into_bytes())
+    } else {
+        Zeroizing::new(raw.to_vec())
+    }
+}
+
+/// Existing keyring entries contain the original 32 bytes.
+fn decode_key(stored: &[u8]) -> Option<SecretKey> {
+    let mut raw = Zeroizing::new([0; 32]);
+    if stored.len() == raw.len() {
+        raw.copy_from_slice(stored);
+    } else {
+        hex::decode_to_slice(stored, raw.as_mut_slice()).ok()?;
+    }
+    Some(SecretKey::from_bytes(&raw))
+}
+
 pub async fn create_key() -> Result<SecretKey, String> {
     create_credential(HOST_SERVICE).await
 }
@@ -157,7 +180,7 @@ pub(super) async fn create_credential(service: &'static str) -> Result<SecretKey
     tokio::task::spawn_blocking(move || {
         let key = SecretKey::generate();
         credential(service, &key.public().to_string())?
-            .set_secret(&*Zeroizing::new(key.to_bytes()))
+            .set_secret(&encode_key(&key))
             .map_err(|_| CREDENTIAL_ERROR)?;
         Ok(key)
     })
@@ -179,7 +202,7 @@ pub(super) async fn read_credential(
                 .get_secret()
                 .map_err(|_| CREDENTIAL_ERROR)?,
         );
-        let key = SecretKey::from_bytes(data.as_slice().try_into().map_err(|_| CREDENTIAL_ERROR)?);
+        let key = decode_key(&data).ok_or(CREDENTIAL_ERROR)?;
         if key.public().to_string() != host_id {
             return Err(CREDENTIAL_ERROR.into());
         }
@@ -208,6 +231,25 @@ pub(super) async fn erase_credential(service: &'static str, host_id: String) -> 
 mod tests {
     use super::*;
     use bytebite_code_contracts::{RemoteDirectoryBinding, RemoteScope};
+
+    #[test]
+    fn linux_writes_text_and_existing_keyring_entries_still_open() {
+        // Not UTF-8 as raw bytes, which is what KWallet refused.
+        let key = SecretKey::from_bytes(&[0xff; 32]);
+        let stored = encode_key(&key);
+        let text = "ff".repeat(32);
+        if cfg!(target_os = "linux") {
+            assert_eq!(stored.as_slice(), text.as_bytes());
+        } else {
+            assert_eq!(stored.as_slice(), key.to_bytes());
+        }
+        for saved in [text.as_bytes(), &key.to_bytes()] {
+            assert_eq!(decode_key(saved).unwrap().public(), key.public());
+        }
+        assert!(decode_key(b"").is_none());
+        assert!(decode_key(&text.as_bytes()[1..]).is_none());
+        assert!(decode_key(&[b'g'; 64]).is_none());
+    }
 
     #[test]
     fn pairing_receipt_is_recovered_after_restart_without_trusting_an_unconfirmed_key() {
