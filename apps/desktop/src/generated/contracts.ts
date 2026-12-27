@@ -243,7 +243,7 @@ error?: string, };
 
 export type ExtensionKind = "plugin" | "mcpServer" | "skill";
 
-export type ExtensionWriter = "codex" | "servers" | "plugins" | "profilePlugins" | "projectPlugins" | "projectServers";
+export type ExtensionWriter = "codex" | "servers" | "plugins" | "profilePlugins" | "projectPlugins" | "projectServers" | "userServers";
 
 export type SkillFile = { id: string, revision: string, };
 
@@ -252,6 +252,14 @@ export type LocalExtension = { kind: ExtensionKind, name: string, version: strin
  * A public directory match, never an arbitrary configured URL.
  */
 service: string | null,
+/**
+ * Opaque identity of a plain HTTPS address. Equal values name the same server.
+ */
+endpoint: string | null,
+/**
+ * Holds only an address, so adding it again loses nothing.
+ */
+plain: boolean,
 /**
  * Opaque path and identity of a discovered SKILL.md.
  */
@@ -289,11 +297,25 @@ export type PluginChange = { selector: string, revision: string | null, action: 
 
 export type MarketplaceRequest = { instance: string, binding: string, change: PluginChange | null, };
 
-export type ExtensionInventory = { files: Array<ExtensionFile>, comparisons: Array<PluginComparison>, markets: Array<MarketProfile>, partial: boolean, };
+export type ExtensionInventory = { files: Array<ExtensionFile>, comparisons: Array<PluginComparison>, markets: Array<MarketProfile>, partial: boolean,
+/**
+ * Profiles whose harness can sign in to a server from the app.
+ */
+signIn: Array<string>, };
 
-export type ExtensionEdit = { "kind": "setEnabled", extension: ExtensionKind, name: string, enabled: boolean, } | { "kind": "projectPlugin", profile: string, profileRevision: string, name: string, enabled: boolean | null, } | { "kind": "skillRule", directory: string, name: string, revision: string, enabled: boolean | null, } | { "kind": "blockServer", declaration: string, sourceRevision: string, name: string, blocked: boolean, } | { "kind": "addServer", name: string, url: string, };
+export type ExtensionEdit = { "kind": "setEnabled", extension: ExtensionKind, name: string, enabled: boolean, } | { "kind": "projectPlugin", profile: string, profileRevision: string, name: string, enabled: boolean | null, } | { "kind": "skillRule", directory: string, name: string, revision: string, enabled: boolean | null, } | { "kind": "blockServer", declaration: string, sourceRevision: string, name: string, blocked: boolean, } | { "kind": "addServer", name: string, url: string,
+/**
+ * The user reviewed the address and chose to use it now.
+ */
+enabled: boolean, } | { "kind": "copyServer", declaration: string, sourceRevision: string, server: string, name: string, enabled: boolean, } | { "kind": "removeServer", name: string, };
 
 export type ExtensionChange = { id: string, revision: string, edit: ExtensionEdit, };
+
+export type ServerSignIn = { instance: string,
+/**
+ * The file that declares it.
+ */
+id: string, name: string, };
 
 export type ProviderCommandKind = "command" | "skill";
 

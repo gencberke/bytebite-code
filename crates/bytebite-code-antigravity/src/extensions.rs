@@ -4,7 +4,8 @@ use std::path::Path;
 use bytebite_code_contracts::{ExtensionEdit, ExtensionKind, LocalExtension};
 use bytebite_code_provider::AGENT_SERVER;
 use bytebite_code_provider::extensions::{
-    ConfigWriter, ExtensionSource, Format::*, Location::*, WriterKind, json, service, valid_server,
+    ConfigWriter, ExtensionSource, Format::*, Location::*, WriterKind, address, endpoint, json,
+    plain, service, valid_server,
 };
 use serde_json::{Map, Value};
 
@@ -33,6 +34,7 @@ pub(super) const SOURCES: &[ExtensionSource] = &[
     ),
     ExtensionSource(Project, ".agents/skills", SkillDirectory),
     ExtensionSource(User, ".gemini/config/skills", SkillDirectory),
+    ExtensionSource(User, ".agents/skills", SkillDirectory),
     ExtensionSource(User, ".gemini/antigravity-cli/skills", SkillDirectory),
 ];
 
@@ -57,18 +59,18 @@ fn server(name: &str, config: &Value) -> Option<LocalExtension> {
         return None;
     }
     let config = config.as_object()?;
-    let service = match (
+    let (service, endpoint, address) = match (
         config.get("command"),
         config.get("serverUrl"),
         config.get("url"),
     ) {
-        (Some(command), None, None) if !command.as_str()?.trim().is_empty() => None,
+        (Some(command), None, None) if !command.as_str()?.trim().is_empty() => (None, None, None),
         (None, Some(url), None) | (None, None, Some(url)) => {
             let url = url.as_str()?;
             if url.trim().is_empty() {
                 return None;
             }
-            service(url).map(str::to_owned)
+            (service(url).map(str::to_owned), endpoint(url), address(url))
         }
         // A flag alone can suspend a plugin-supplied server, but is not
         // a complete declaration with its own activation control.
@@ -83,6 +85,9 @@ fn server(name: &str, config: &Value) -> Option<LocalExtension> {
         name: name.to_owned(),
         version: None,
         service,
+        endpoint,
+        address,
+        plain: plain(config.keys().map(String::as_str), "serverUrl", "disabled"),
         skill: None,
         enabled: Some(!disabled),
     })
@@ -128,7 +133,14 @@ fn edit_servers(
                 Some(Value::Bool(!enabled)),
             )
         }
-        ExtensionEdit::AddServer { name, url } => {
+        ExtensionEdit::RemoveServer { name } => {
+            servers
+                .and_then(|servers| servers.get(name))
+                .and_then(|config| server(name, config))
+                .ok_or(INVALID)?;
+            json::set(text, true, &[MCP, name], None)
+        }
+        ExtensionEdit::AddServer { name, url, enabled } => {
             if !valid_server(name, url) {
                 return Err(
                     "Choose a valid server name and an HTTPS address without credentials, query parameters or fragments.",
@@ -143,7 +155,7 @@ fn edit_servers(
                 text,
                 true,
                 &[MCP, name],
-                Some(serde_json::json!({ "serverUrl": url, "disabled": true })),
+                Some(serde_json::json!({ "serverUrl": url, "disabled": !enabled })),
             )
         }
         _ => Err(INVALID),
@@ -164,6 +176,9 @@ fn read_plugins(text: &str) -> Option<Vec<LocalExtension>> {
                     version: None,
                     service: None,
                     skill: None,
+                    endpoint: None,
+                    address: None,
+                    plain: false,
                     enabled: Some(plugin_enabled(name, config)?),
                 })
             })
@@ -262,6 +277,7 @@ mod tests {
         ExtensionEdit::AddServer {
             name: name.into(),
             url: url.into(),
+            enabled: false,
         }
     }
 

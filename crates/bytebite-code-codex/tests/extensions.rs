@@ -194,6 +194,7 @@ fn local_inventory_keeps_targets_separate_and_rejects_stale_edits() {
             edit: ExtensionEdit::AddServer {
                 name: "docs".into(),
                 url: "https://example.org/mcp".into(),
+                enabled: false,
             },
         };
         assert!(engine.change_extension(request.clone()).is_err());
@@ -202,6 +203,7 @@ fn local_inventory_keeps_targets_separate_and_rejects_stale_edits() {
             edit: ExtensionEdit::AddServer {
                 name: "ledger-docs".into(),
                 url: "https://example.org/mcp".into(),
+                enabled: false,
             },
             ..request
         };
@@ -242,7 +244,8 @@ fn local_inventory_keeps_targets_separate_and_rejects_stale_edits() {
                     revision: other_target.revision.clone(),
                     edit: ExtensionEdit::AddServer {
                         name: "docs".into(),
-                        url: "https://example.org/mcp".into()
+                        url: "https://example.org/mcp".into(),
+                        enabled: false,
                     }
                 })
                 .is_err()
@@ -351,6 +354,7 @@ fn claude_project_plugins_and_servers_write_only_to_the_selected_project() {
         ExtensionEdit::AddServer {
             name: "docs".into(),
             url: "https://example.org/mcp".into(),
+            enabled: false,
         },
     )
     .unwrap();
@@ -653,4 +657,74 @@ fn check_profile_overlap(folder: &str) {
     if overlap {
         assert!(view.partial);
     }
+}
+
+#[test]
+fn a_custom_server_reaches_another_harness_without_its_address_leaving_the_engine() {
+    let _writes = EXTENSION_WRITES.lock().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let root = bytebite_code_contracts::path_spelling::canonical(temp.path()).unwrap();
+    let (codex, other) = (root.join("codex"), root.join("other"));
+    fs::create_dir(&codex).unwrap();
+    fs::create_dir(&other).unwrap();
+    let original = "[mcp_servers.docs]\nurl = \"https://docs.example.org/mcp\"\n\n# keep\n[mcp_servers.private]\nurl = \"https://private.example.org/mcp\"\nhttp_headers = { Authorization = \"fixture-secret\" }\n";
+    fs::write(codex.join("config.toml"), original).unwrap();
+    let provider = |home: &std::path::Path| {
+        Arc::new(CodexProvider::new(root.join("absent")).with_home(home.to_owned()))
+    };
+    let mut registry = ProviderRegistry::new("codex", provider(&codex)).unwrap();
+    registry.register("other", provider(&other)).unwrap();
+    let engine = Engine::open_with_registry(root.clone(), registry, root.join("store"));
+    let files = || {
+        let inventory = engine.extension_inventory().unwrap();
+        let text = serde_json::to_string(&inventory).unwrap();
+        assert!(!text.contains("example.org") && !text.contains("fixture-secret"));
+        let of = |id: &str| {
+            inventory
+                .files
+                .iter()
+                .find(|f| f.instances == [id] && f.source == "config.toml")
+                .unwrap()
+                .clone()
+        };
+        (of("codex"), of("other"))
+    };
+    let copy = |server: &str| {
+        let (from, to) = files();
+        engine.change_extension(ExtensionChange {
+            id: to.id,
+            revision: to.revision,
+            edit: ExtensionEdit::CopyServer {
+                declaration: from.id,
+                source_revision: from.revision,
+                server: server.into(),
+                name: "docs".into(),
+                enabled: true,
+            },
+        })
+    };
+    // Its header would be lost, so the harness has to add this one.
+    assert!(copy("private").is_err());
+    copy("docs").unwrap();
+    let (from, to) = files();
+    let source = from.entries.iter().find(|e| e.name == "docs").unwrap();
+    let copied = &to.entries[0];
+    assert!(source.endpoint.is_some() && copied.endpoint == source.endpoint);
+    assert_eq!(copied.enabled, Some(true));
+
+    engine
+        .change_extension(ExtensionChange {
+            id: from.id,
+            revision: from.revision,
+            edit: ExtensionEdit::RemoveServer {
+                name: "docs".into(),
+            },
+        })
+        .unwrap();
+    let text = fs::read_to_string(codex.join("config.toml")).unwrap();
+    assert!(!text.contains("mcp_servers.docs"));
+    assert!(
+        text.contains("# keep") && text.contains("fixture-secret"),
+        "{text}"
+    );
 }

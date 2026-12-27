@@ -182,35 +182,57 @@ export async function extensions(app, { shot, openMenu, viewport }) {
     await browser.$('[role="dialog"]').waitForDisplayed({ reverse: true })
     await named('Install Vercel').waitForDisplayed()
     await named('Install Vercel').click()
-    await named('Configuration target').waitForDisplayed()
-    assert.equal(await button('Add disabled').isEnabled(), false)
-    await openMenu(app, 'button[aria-label="Configuration target"]')
-    const target = await until(async () => {
-      for (const option of await browser.$$('[role="menuitemradio"]')) {
-        if ((await option.getText()).includes('ledger-api · Codex')) return option
-      }
-      return false
-    }, 'explicit project target')
-    await target.click()
-    await button('Add disabled').waitForEnabled()
+    await button('Add to 4 harnesses').waitForEnabled()
     await shot(app, 'add')
-    await button('Add disabled').click()
-    await configured('Vercel').waitForDisplayed()
-    const config = join(project, '.codex', 'config.toml')
-    const added = await readFile(config, 'utf8')
-    assert.match(added, /\[mcp_servers\.vercel--bb-[a-f\d]{16}\]/)
-    assert.match(added, /url = "https:\/\/mcp\.vercel\.com"/)
-    assert.match(added, /enabled = false/)
-    await configured('Vercel').click()
-    await named('Enable Vercel').waitForDisplayed()
-    await shot(app, 'configuration')
-    await named('Enable Vercel').click()
-    await button('Apply change').waitForDisplayed()
-    await button('Apply change').click()
-    await until(async () => (await readFile(config, 'utf8')) === added.replace('false', 'true'), 'native edit')
-    await named('Back').click()
+    await button('Add to 4 harnesses').click()
+    await button('Done').waitForEnabled()
+    await until(async () => !(await browser.$('[role="dialog"]').getText()).includes('Adding'), 'four additions')
+    assert.equal(await browser.$('[role="dialog"] [role="alert"]').isExisting(), false)
+    const home = app.environment.HOME
+    const files = {
+      codex: join(home, '.codex/config.toml'),
+      claude: join(home, '.claude/.claude.json'),
+      antigravity: join(home, '.gemini/config/mcp_config.json'),
+      opencode: join(home, '.config/opencode/opencode.jsonc')
+    }
+    for (const file of Object.values(files)) assert.match(await readFile(file, 'utf8'), /vercel--bb-[a-f\d]{16}/, file)
+    // Claude Code signs in only from a terminal, which the app has for it on macOS and Linux.
+    if (process.platform !== 'win32') {
+      await named('Sign in to Vercel for Claude Code').click()
+      const signInPid = await until(
+        async () => Number(await readFile(join(home, '.claude/mcp-login.pid'), 'utf8')),
+        'server sign-in'
+      )
+      await named('Cancel sign-in to Vercel for Claude Code').waitForDisplayed()
+      await shot(app, 'sign-in')
+      await named('Cancel sign-in to Vercel for Claude Code').click()
+      await until(async () => !alive(signInPid), 'cancelled sign-in process', 5000)
+      await writeFile(join(home, '.claude/mcp-login-done'), '')
+      await named('Sign in to Vercel for Claude Code').click()
+      await until(async () => (await browser.$('[role="dialog"]').getText()).includes('Signed in'), 'signed in')
+    }
+    await button('View details').click()
+    await named('Use Vercel in OpenCode').waitForEnabled()
+    await shot(app, 'server')
+    await named('Use Vercel in OpenCode').click()
+    await until(
+      async () => /vercel--bb-[^}]*"disabled":\s*true/.test(await readFile(files.opencode, 'utf8')),
+      'one harness off'
+    )
+    await until(
+      async () => (await named('Use Vercel in OpenCode').getAttribute('aria-checked')) === 'false',
+      'refreshed switch'
+    )
+    assert.equal(await named('Use Vercel in Codex').getAttribute('aria-checked'), 'true')
+    await button('Remove…').waitForEnabled()
+    await button('Remove…').click()
+    await button('Remove').waitForDisplayed()
+    await shot(app, 'remove')
+    await button('Remove').click()
+    await until(async () => (await screen().getText()).includes('Vercel was removed'), 'removal')
+    for (const file of Object.values(files)) assert.doesNotMatch(await readFile(file, 'utf8'), /vercel/, file)
+    assert.equal(await readFile(files.codex, 'utf8'), profile)
     await named('Refresh local extensions').waitForEnabled()
-    await named('Refresh local extensions').click()
   }
   await configured('release-check').waitForDisplayed()
   for (const name of ['MCP servers', 'Plugins', 'Skills'])
@@ -245,15 +267,14 @@ export async function extensions(app, { shot, openMenu, viewport }) {
   await until(async () => (await screen().getText()).includes('1.4.0'), 'local offer refresh')
   await screen().$('button*=Installed').click()
   {
-    for (const [name, path] of [
-      ['notes', '.gemini/config/mcp_config.json'],
-      ['queue', '.config/opencode/opencode.jsonc']
+    for (const [name, harness, path] of [
+      ['notes', 'Antigravity', '.gemini/config/mcp_config.json'],
+      ['queue', 'OpenCode', '.config/opencode/opencode.jsonc']
     ]) {
       await configured(name).click()
-      await named('Enable ' + name).waitForDisplayed()
-      await named('Enable ' + name).click()
-      await button('Apply change').waitForDisplayed()
-      await button('Apply change').click()
+      const access = 'Use ' + name + ' in ' + harness
+      await named(access).waitForEnabled()
+      await named(access).click()
       const read = () => readFile(join(app.environment.HOME, path), 'utf8')
       await until(async () => /"disabled"\s*:\s*false/.test(await read()), 'enable ' + name)
       assert.ok((await read()).includes(name === 'notes' ? 'fixture-secret' : '// preserve'))
@@ -261,6 +282,7 @@ export async function extensions(app, { shot, openMenu, viewport }) {
       await configured('review@local').waitForDisplayed()
     }
     await configured('teamDocs').click()
+    await named('Configure teamDocs in ledger-api').click()
     await named('ledger-api · Claude Code: Use Claude rules').waitForDisplayed()
     await openMenu(app, 'button[aria-label="ledger-api · Claude Code: Use Claude rules"]')
     await browser.$('//*[@role="menuitemradio" and normalize-space(.)="Block"]').click()
@@ -272,6 +294,8 @@ export async function extensions(app, { shot, openMenu, viewport }) {
       ['teamDocs']
     )
     await shot(app, 'claude-access')
+    await named('Back').click()
+    await named('Configure teamDocs in ledger-api').waitForDisplayed()
     await named('Back').click()
     await configured('teamDocs').waitForDisplayed()
     assert.match(await configured('teamDocs').getAttribute('aria-label'), /Blocked/)

@@ -126,6 +126,7 @@ export function ExtensionsScreen({
       if (!readers.length || (file.projectId && !project)) continue
       const change = (edit: Parameters<Source['change']>[0]['edit']) =>
         source.change({ id: file.id, revision: file.revision, edit })
+      const signsIn = file.instances.find((id) => data.signIn.includes(id))
       const target: NativeTarget = {
         id: file.id,
         source: file.source,
@@ -133,8 +134,16 @@ export function ExtensionsScreen({
         harnesses: readers,
         approval: file.writer === 'projectServers',
         add:
-          file.writer === 'codex' || file.writer === 'servers' || file.writer === 'projectServers'
-            ? (name, url) => change({ kind: 'addServer', name, url })
+          file.writer === 'codex' ||
+          file.writer === 'servers' ||
+          file.writer === 'projectServers' ||
+          file.writer === 'userServers'
+            ? (server) =>
+                change(
+                  'url' in server
+                    ? { kind: 'addServer', name: server.name, url: server.url, enabled: true }
+                    : { kind: 'copyServer', ...server.from, name: server.name, enabled: true }
+                )
             : undefined
       }
       library.targets.push(target)
@@ -217,6 +226,19 @@ export function ExtensionsScreen({
           target,
           enabled: item.enabled ?? undefined,
           version: item.version ?? undefined,
+          endpoint: item.endpoint ?? undefined,
+          origin:
+            item.endpoint && item.plain
+              ? { declaration: file.id, sourceRevision: file.revision, server: item.name }
+              : undefined,
+          remove:
+            item.kind === 'mcpServer' && target.add
+              ? () => change({ kind: 'removeServer', name: item.name })
+              : undefined,
+          signIn:
+            signsIn && !project && item.kind === 'mcpServer' && item.endpoint
+              ? (signal) => source.signIn({ instance: signsIn, id: file.id, name: item.name }, signal)
+              : undefined,
           setEnabled:
             file.writer &&
             item.enabled !== null &&

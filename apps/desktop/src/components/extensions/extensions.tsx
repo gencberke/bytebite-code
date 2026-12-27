@@ -21,22 +21,24 @@ import {
   type LibraryFilter
 } from './extension-library'
 import type { InstalledExtension, LocalLibrary } from './extension-view'
+import { listed, ServerAddDialog, type NewServer } from './server-add-dialog'
+import { ServerDetail } from './server-detail'
 import { serverCollections, serverDirectory, type ServerListing } from './server-directory'
+import { inUse, joined, serverInput, serverProducts } from './server-products'
+import { useServerSignIns } from './server-sign-in'
 
 function Selection({
   item,
   filter,
   lastRule,
   miss,
-  change,
-  extra
+  change
 }: {
   item: InstalledExtension
   filter: LibraryFilter
   lastRule?: string
   miss?: string
   change: (edit: Edit) => void
-  extra?: ServerListing
 }) {
   const { target } = item
   const assignments = item.assignments?.() ?? []
@@ -106,12 +108,6 @@ function Selection({
                 : 'Projects use this setting unless their configuration overrides it.'}
           </p>
         )}
-        {extra && (
-          <Button size="sm" variant="outline" onClick={() => change({ server: extra })}>
-            <PlusIcon />
-            Add to another configuration
-          </Button>
-        )}
         {!item.setEnabled && !focused && !remaining.length && (
           <p className="text-muted-foreground">Manage this source in the harness.</p>
         )}
@@ -151,22 +147,25 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
   const [filter, change] = useState(opening ?? allExtensions)
   const [search, type] = useState('')
   const [collection, browse] = useState<Collection<ServerListing>>()
-  const [detail, select] = useState<{ id: string; lastRule?: string }>()
+  const [detail, select] = useState<{ id: string; lastRule?: string; parent?: string }>()
   const [edit, review] = useState<Edit>()
   const [notice, notify] = useState('')
   const [market, openMarket] = useState(false)
+  const [adding, add] = useState<{ server?: NewServer }>()
+  const signIns = useServerSignIns()
   const list = useRef<HTMLDivElement>(null)
   const last = useRef<HTMLElement | null>(null)
   const heading = useRef<HTMLButtonElement>(null)
   const items = library?.items ?? []
+  const products = serverProducts(items)
   const targets = library?.targets.filter((t) => t.add) ?? []
   const updates = section === 'Updates'
   const count = library?.versions.filter((v) => v.newer).length ?? 0
   const showing = section === 'Installed' || (!updates && !targets.length)
   const selected = items.find((i) => i.id === detail?.id)
+  const product = products.find((p) => p.id === detail?.id)
   const activeEdit: Edit | undefined = (() => {
     if (!edit) return undefined
-    if (!('item' in edit)) return edit
     const item = items.find((candidate) => candidate.id === edit.item.id)
     if (!item) return undefined
     if ('rule' in edit) {
@@ -191,10 +190,10 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
       : undefined
   const miss = missedBy ? missedBy + ' returned no match for /' + filter.query + ' in this session.' : undefined
   const back = () => {
-    if (edit || market) return true
+    if (edit || market || adding) return true
     if (detail) {
       notify('')
-      select(undefined)
+      select(detail.parent ? { id: detail.parent } : undefined)
       return true
     }
     if (collection) {
@@ -211,13 +210,13 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
       last.current = null
     }
   }, [detail?.id])
-  const open = (item: InstalledExtension) => {
-    if (document.activeElement instanceof HTMLElement) last.current = document.activeElement
+  const open = (item: { id: string }) => {
+    if (!detail && document.activeElement instanceof HTMLElement) last.current = document.activeElement
     notify('')
-    select({ id: item.id })
+    select({ id: item.id, parent: product?.id })
   }
   const rows: ExtensionRow[] = items
-    .filter((i) => inScope(i, filter))
+    .filter((i) => i.kind !== 'MCP server' && inScope(i, filter))
     .map((item) => {
       const { target } = item
       const profile = target.harnesses.find((p) => p.id === filter.harness)
@@ -254,33 +253,60 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
             : undefined
       }
     })
+  for (const entry of products) {
+    const declared = [...entry.defaults, ...entry.projects]
+    const shown = declared.filter((item) => inScope(item, filter))
+    if (!shown.length) continue
+    const used = shown.filter(inUse)
+    const providers = new Map(
+      used.flatMap(({ target, excluded }) =>
+        target.harnesses
+          .filter((p) => !excluded?.includes(p.id) && (!filter.harness || p.id === filter.harness))
+          .map((p) => [p.id, p])
+      )
+    )
+    const blocked = !used.length && shown.every((item) => item.target.approval)
+    const scope = providers.size
+      ? 'On in ' + joined([...providers.values()].map((p) => p.name))
+      : blocked
+        ? 'Blocked'
+        : 'Off'
+    const names = [...new Set(entry.projects.map((item) => item.target.project!.name))]
+    rows.push({
+      id: entry.id,
+      name: entry.name,
+      kind: entry.kind,
+      artwork: entry.artwork,
+      description: entry.listing?.description ?? scope,
+      providers: [...providers.values()].map((p) => p.provider),
+      scope,
+      summary: scope,
+      hint: names.length ? (entry.defaults.length ? 'Also set in ' : 'Only in ') + joined(names) : undefined,
+      open: () => open(entry)
+    })
+  }
+  rows.sort((a, b) => a.name.localeCompare(b.name))
+  const total = products.length + items.filter((i) => i.kind !== 'MCP server').length
   const switchTo = (next: typeof section) => {
     go(next)
     browse(undefined)
     notify('')
     list.current?.scrollTo(0, 0)
   }
-  const add = (server: ServerListing) => review({ server })
-  const directoryInstalled = serverDirectory.filter((s) => items.some((i) => i.service === s.name))
-  const remaining = (name: string) => {
-    const used = new Set(items.filter((i) => i.service === name).map((i) => i.target.id))
-    return targets.filter((target) => !used.has(target.id))
+  const install = (server: ServerListing) => {
+    const known = products.find((entry) => entry.listing === server)
+    if (known) open(known)
+    else add({ server: listed(server) })
   }
-  const extra =
-    selected?.service && remaining(selected.service).length
-      ? serverDirectory.find((s) => s.name === selected.service)
-      : undefined
-  const editTargets =
-    activeEdit && 'server' in activeEdit && activeEdit.server ? remaining(activeEdit.server.name) : targets
+  const directoryInstalled = serverDirectory.filter((s) => products.some((entry) => entry.listing === s))
+  const input = product && serverInput(product)
+  const projectTargets = targets.filter(
+    (target) => target.project && !product?.projects.some((item) => item.target.id === target.id)
+  )
   const finishEdit = (message: string) => {
     if (!activeEdit) return
-    if (!('item' in activeEdit)) {
-      switchTo('Installed')
-      select(undefined)
-      change(allExtensions)
-    } else if ('rule' in activeEdit) {
-      select({ id: activeEdit.item.id, lastRule: activeEdit.rule.target.id })
-    }
+    if ('rule' in activeEdit)
+      select({ id: activeEdit.item.id, lastRule: activeEdit.rule.target.id, parent: detail?.parent })
     review(undefined)
     notify(message)
     refresh()
@@ -295,6 +321,7 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
           !event.defaultPrevented &&
           !event.nativeEvent.isComposing &&
           !edit &&
+          !adding &&
           event.currentTarget.contains(event.target as Node) &&
           !(event.target instanceof HTMLInputElement)
         ) {
@@ -323,7 +350,7 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
               </IconButton>
             )}
             {targets.length > 0 && (
-              <Button className="rounded-full" disabled={loading} onClick={() => review({})}>
+              <Button className="rounded-full" disabled={loading} onClick={() => add({})}>
                 <PlusIcon />
                 Add MCP server
               </Button>
@@ -346,8 +373,7 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
               className={cn('rounded-full', !showing && 'font-normal text-muted-foreground')}
               onClick={() => switchTo('Installed')}
             >
-              Installed{' '}
-              {library && <span className="font-normal tabular-nums text-muted-foreground">{items.length}</span>}
+              Installed {library && <span className="font-normal tabular-nums text-muted-foreground">{total}</span>}
             </Button>
             <Button
               variant="ghost"
@@ -431,8 +457,8 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
                   items={directoryInstalled}
                   query={search}
                   kind=""
-                  open={add}
-                  install={add}
+                  open={install}
+                  install={install}
                   clear={() => {
                     type('')
                     browse(undefined)
@@ -449,14 +475,45 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
           <div className="mx-auto max-w-196 space-y-6 px-8 pt-8 pb-16 @max-md/panel:px-4">
             <Button ref={heading} variant="ghost" size="sm" className="-ml-2 text-muted-foreground" onClick={back}>
               <ArrowLeftIcon />
-              Installed
+              {products.find((entry) => entry.id === detail.parent)?.name ?? 'Installed'}
             </Button>
             {notice && (
               <p role="status" className="text-secondary-foreground">
                 {notice}
               </p>
             )}
-            {loading ? (
+            {product ? (
+              <ServerDetail
+                key={product.id}
+                product={product}
+                targets={targets.filter((target) => !target.project)}
+                busy={loading}
+                signIns={signIns}
+                refresh={refresh}
+                open={open}
+                addToProject={
+                  input && projectTargets.length
+                    ? () =>
+                        add({
+                          server: {
+                            name: product.name,
+                            kind: product.kind,
+                            artwork: product.artwork,
+                            listing: product.listing,
+                            input,
+                            projectOnly: true
+                          }
+                        })
+                    : undefined
+                }
+                removed={() => {
+                  switchTo('Installed')
+                  select(undefined)
+                  notify(product.name + ' was removed. Restart open sessions to unload it.')
+                  refresh()
+                }}
+              />
+            ) : loading ? (
               <p role="status">Reading local extensions…</p>
             ) : selected ? (
               <Selection
@@ -465,7 +522,6 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
                 lastRule={detail.lastRule}
                 miss={selected.kind === 'Skill' ? miss : undefined}
                 change={review}
-                extra={extra}
               />
             ) : (
               <p role="alert">This source is no longer available. Return to Installed and refresh.</p>
@@ -481,10 +537,27 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
           refresh={refresh}
         />
       )}
+      {adding && (
+        <ServerAddDialog
+          start={adding.server}
+          targets={adding.server?.projectOnly ? projectTargets : targets}
+          items={items}
+          projects={projects}
+          signIns={signIns}
+          refresh={refresh}
+          reloading={loading}
+          close={() => add(undefined)}
+          view={(item) => {
+            const added = products.find((entry) => [...entry.defaults, ...entry.projects].includes(item))
+            add(undefined)
+            switchTo('Installed')
+            if (added) select({ id: added.id })
+          }}
+        />
+      )}
       {activeEdit && (
         <ExtensionEdit
           edit={activeEdit}
-          targets={editTargets}
           close={() => review(undefined)}
           refresh={refresh}
           reloading={loading}

@@ -3,6 +3,7 @@
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod edit;
 mod marketplace;
+mod servers;
 
 static WRITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -14,7 +15,7 @@ use bytebite_code_contracts::{
 };
 use bytebite_code_provider::{
     agent_endpoint::AGENT_SERVER,
-    extensions::{ExtensionSource, Format, Location, WriterKind},
+    extensions::{ExtensionSource, Format, Location, ServerChange, WriterKind},
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -25,6 +26,7 @@ use std::{
 };
 
 const CAN_EDIT: bool = cfg!(any(target_os = "macos", target_os = "linux", windows));
+const BUSY: &str = "Another extension change is in progress.";
 const STALE: &str =
     "The file, project or profile changed. Refresh Extensions and review the new settings.";
 const LIMIT: u64 = 1024 * 1024;
@@ -103,6 +105,17 @@ impl Engine {
                     .collect()
             },
             partial,
+            sign_in: context
+                .providers
+                .instance_ids()
+                .into_iter()
+                .filter(|id| {
+                    context
+                        .providers
+                        .get(id)
+                        .is_some_and(|p| p.signs_in_to_servers())
+                })
+                .collect(),
         };
         let mut rows = 0;
         let mut budget = 16 * LIMIT;
@@ -162,9 +175,19 @@ impl Engine {
 
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub fn change_extension(&self, change: ExtensionChange) -> Result<(), String> {
-        let _writer = WRITING
-            .try_lock()
-            .map_err(|_| "Another extension change is in progress.")?;
+        let _writer = WRITING.try_lock().map_err(|_| BUSY)?;
+        match self.write_extension(change)? {
+            Some(_) => Err("This change needs the harness.".into()),
+            None => Ok(()),
+        }
+    }
+
+    /// Write a change, or return the one its harness must make with its own command.
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    fn write_extension(
+        &self,
+        change: ExtensionChange,
+    ) -> Result<Option<(String, ServerChange)>, String> {
         let context = self.extension_context()?;
         let mut list = Sources::default();
         let deadline = Instant::now() + Duration::from_secs(4);
@@ -186,6 +209,21 @@ impl Engine {
         // A fresh native key prevents an undiscovered config layer from
         // contributing credentials or a command to a new endpoint.
         let mut change = change;
+        if let bytebite_code_contracts::ExtensionEdit::CopyServer {
+            declaration,
+            source_revision,
+            server,
+            name,
+            enabled,
+        } = &change.edit
+        {
+            let origin = sources.get(declaration).ok_or(STALE)?;
+            change.edit = bytebite_code_contracts::ExtensionEdit::AddServer {
+                name: name.clone(),
+                url: origin.copyable_address(source_revision, server)?,
+                enabled: *enabled,
+            };
+        }
         if let bytebite_code_contracts::ExtensionEdit::AddServer { name, .. } = &mut change.edit {
             if name.len() > 40
                 || name.is_empty()
@@ -203,6 +241,10 @@ impl Engine {
             ));
         }
         let skill_path = source.assignment(&change.edit, &sources)?;
+        if matches!(source.format, Format::Config(_, Some(w)) if w.kind == WriterKind::UserServers)
+        {
+            return source.command(&change).map(Some);
+        }
         let storage = self
             .0
             .lock_state()?
@@ -244,7 +286,7 @@ impl Engine {
         for instance in source.readers {
             self.forget_command_catalogs(&mut state, &instance);
         }
-        Ok(())
+        Ok(None)
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
@@ -510,6 +552,9 @@ impl Source {
                             entries.push(LocalExtension {
                                 kind: ExtensionKind::Skill,
                                 service: None,
+                                endpoint: None,
+                                address: None,
+                                plain: false,
                                 skill: Some(SkillFile {
                                     id: skill_id(&self.root.join(&file)),
                                     revision: skill_revision(&root, &entry.revision)?,
@@ -629,6 +674,18 @@ impl Source {
             {
                 return Err(Error::Changed);
             }
+        }
+        // A running harness rewrites this file for unrelated reasons. Only its servers matter.
+        if let Format::Config(read, Some(writer)) = self.format
+            && writer.kind == WriterKind::UserServers
+        {
+            let rows = read(text.unwrap_or_default()).ok_or(Error::Changed)?;
+            let rows = serde_json::to_vec(&rows).map_err(|_| Error::Io)?;
+            let owner = format!("{:?}|{:?}|", root.identity()?, self.readers);
+            return Ok(format!(
+                "{:x}",
+                Sha256::digest([owner.into_bytes(), rows].concat())
+            ));
         }
         let mut digest = Sha256::new();
         digest.update(format!(

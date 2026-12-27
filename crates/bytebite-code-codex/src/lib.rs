@@ -425,6 +425,30 @@ impl Provider for CodexProvider {
         }
         marketplace::directory(&bytes, bytebite_code_contracts::PluginMarket::Codex)
     }
+    fn signs_in_to_servers(&self) -> bool {
+        true
+    }
+    async fn sign_in_to_server(
+        &self,
+        workspace: &std::path::Path,
+        name: &str,
+        request: bytebite_code_provider::sign_in::SignInRequest,
+    ) -> Result<(), String> {
+        let executable = self
+            .resolve_executable()
+            .await
+            .map_err(|_| "The harness executable is unavailable.")?;
+        bytebite_code_runtime::server_sign_in(
+            &executable,
+            workspace,
+            &["mcp", "login", name],
+            false,
+            self.home_environment(),
+            Default::default(),
+            request,
+        )
+        .await
+    }
     fn extension_sources(&self) -> &'static [bytebite_code_provider::extensions::ExtensionSource] {
         extensions::SOURCES
     }

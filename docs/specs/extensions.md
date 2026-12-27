@@ -27,14 +27,14 @@ the harness enabled the resource. A slash search that missed in the harness
 but matched locally explains the difference. Installed includes configured
 entries and local Skill folders, even when a harness has not loaded them.
 
-| Source | Desktop behavior |
-| --- | --- |
-| Codex | Read profile and Project config, profile Skills and shared `.agents/skills`. Toggle an existing plugin or MCP declaration. Save a disabled HTTPS server with a unique native ID. |
-| Codex plugin | Set or remove one Project's activation preference for a plugin declared in a profile. All Codex profiles share the Project file. Enabling there is unavailable when multiple profiles could resolve it differently. |
-| Codex Skill | Save or remove a path rule for the exact file in the chosen profile. A Skill inside a Project has its own path. A global file has the same rule across Projects. |
-| Claude Code | Toggle existing user, shared and local plugin declarations. Set and reset a profile plugin in one Project's `.claude/settings.local.json`. Add HTTPS servers in Project `.mcp.json`. Block a server or remove the local rejection. |
-| Antigravity | Read the shared and personal Skill folders. Add disabled HTTPS servers and toggle profile and Project MCP declarations. Toggle explicit plugin flags in the profile. |
-| OpenCode | Read profile and Project plugins, MCP servers and local Skill folders. Add disabled HTTPS servers and toggle existing entries in JSON or JSONC. Preserve the recognized V1 or V2 layout. When both config files exist, show both read-only. |
+| Source       | Desktop behavior                                                                                                                                                                                                                                                                                                             |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Codex        | Read profile and Project config, profile Skills and shared `.agents/skills`. Toggle an existing plugin or MCP declaration. Add or remove an HTTPS server.                                                                                                                                                                    |
+| Codex plugin | Set or remove one Project's activation preference for a plugin declared in a profile. All Codex profiles share the Project file. Enabling there is unavailable when multiple profiles could resolve it differently.                                                                                                          |
+| Codex Skill  | Save or remove a path rule for the exact file in the chosen profile. A Skill inside a Project has its own path. A global file has the same rule across Projects.                                                                                                                                                             |
+| Claude Code  | Toggle existing user, shared and local plugin declarations. Set and reset a profile plugin in one Project's `.claude/settings.local.json`. Read user servers from `.claude.json` and add or remove them with `claude mcp`. Add or remove HTTPS servers in Project `.mcp.json`. Block a server or remove the local rejection. |
+| Antigravity  | Read the shared and personal Skill folders. Add, remove and toggle profile and Project MCP declarations. Toggle explicit plugin flags in the profile.                                                                                                                                                                        |
+| OpenCode     | Read profile and Project plugins, MCP servers and local Skill folders. Add, remove and toggle servers in JSON or JSONC. Preserve the recognized V1 or V2 layout. When both config files exist, show both read-only.                                                                                                          |
 
 [Claude's approval rules](https://code.claude.com/docs/en/settings-reference#disabledmcpjsonservers)
 apply when adding or unblocking a Project server. Claude can connect immediately
@@ -55,12 +55,35 @@ preserves its access rules. If Windows displaces a concurrent change, review
 the recovery copy named by the error before retrying.
 No harness is restarted. Already running Sessions may keep their current access.
 
+### MCP servers across harnesses
+
+Installed shows one row per server address, whichever files declare it. Its
+details switch each profile and list the Projects that add it themselves.
+Adding a server writes it, turned on, to every chosen harness under a unique
+native ID. Each harness reports its own result and retry.
+
+- The address stays in the engine. The window gets an opaque identity, and
+  the engine copies an address to another harness itself. An entry with
+  headers or other settings is never copied.
+- Claude Code rewrites `.claude.json` while it runs, so only its own command
+  changes that file. It has no off setting there: turning a server off
+  removes the entry, and the last entry asks first.
+- Sign-in runs the harness's own command and opens the browser. The harness
+  keeps the credentials. It is offered for profile entries only, because a
+  Project's configuration would run in that Project. Leaving the page or
+  cancelling stops the command. No sign-in state is read, so the page never
+  claims that an account is connected before the user signs in there.
+- Claude Code refuses to sign in without a terminal. macOS and Linux provide
+  one through `script`. On Windows, and for Antigravity, the page says to
+  sign in from the harness.
+
 Discover has a local list of operator-documented MCP endpoints for
 [Figma](https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/),
 [Linear](https://linear.app/docs/mcp), [Vercel](https://vercel.com/docs/agent-resources/vercel-mcp),
 [Notion](https://developers.notion.com/guides/mcp/get-started-with-mcp),
-[Cloudflare](https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/)
-and [OpenAI Docs](https://developers.openai.com/learn/docs-mcp).
+[Cloudflare](https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/),
+[OpenAI Docs](https://developers.openai.com/learn/docs-mcp), Sentry,
+ElevenLabs and HyperFrames.
 Updates compares [local marketplace](https://developers.openai.com/plugins/build/plugins)
 entries under `plugins/` with matching Codex cache manifests for each
 profile. This comparison is local and only checks semantic versions.
@@ -74,12 +97,12 @@ Plugin actions use that profile's CLI outside any saved Project. They can
 affect the terminal and other clients. No CLI confirmation bypass, supplied
 shell arguments or automatic retry is allowed.
 
-| Profile | Browse and change |
-| --- | --- |
-| [Claude Code](https://code.claude.com/docs/en/plugins/install) | Search available entries and installed user plugins from the CLI. Install or check and update one plugin in user scope. |
-| [Codex](https://developers.openai.com/codex/plugins/) | Search the configured catalog. Install a plugin or ask Codex to reinstall an enabled plugin from its current source. |
+| Profile                                                         | Browse and change                                                                                                                       |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [Claude Code](https://code.claude.com/docs/en/plugins/install)  | Search available entries and installed user plugins from the CLI. Install or check and update one plugin in user scope.                 |
+| [Codex](https://developers.openai.com/codex/plugins/)           | Search the configured catalog. Install a plugin or ask Codex to reinstall an enabled plugin from its current source.                    |
 | [Antigravity](https://antigravity.google/docs/plugins/?tab=cli) | Browse installed plugins and the selected official and partner examples. Enable, disable or install by an exact official or partner ID. |
-| [OpenCode](https://opencode.ai/docs/plugins/) | Read configured profile packages. Add an exact npm package version or ask the CLI to update one configured package. |
+| [OpenCode](https://opencode.ai/docs/plugins/)                   | Read configured profile packages. Add an exact npm package version or ask the CLI to update one configured package.                     |
 
 Closing a catalog stops the listing command. Confirmed changes run to
 completion or their own timeout. OpenCode listing reads the requested
@@ -248,10 +271,11 @@ approved preview in the assembled app.
 ## Proposed: one product across harnesses
 
 The owner liked the direction on 2026-12-27 and asked for agent entry points
-in management too. Nothing here is connected.
+in management too, then asked to connect it. MCP servers are connected as
+described above. Skills, plugins, GitHub and folder sources, the MCP Registry
+and agent proposals are not.
 The [preview](../../apps/desktop/src/components/extensions/shared-extensions.fixture.tsx)
-simulates every result. The connected page and its approved gallery stay
-as they are until the replacement is connected.
+simulates every result.
 
 - **Add** takes a name, an HTTPS server, a GitHub repository or a folder.
   One review shows the publisher, the harnesses, the Projects and, on
@@ -273,8 +297,7 @@ as they are until the replacement is connected.
   These buttons carry text without an AI icon.
 
 Prove before building: hiding a Skill from Antigravity while Codex keeps it,
-links on Windows, reading Claude's user servers, starting each harness's
-sign-in from the app, and whether an open Session can load a new extension
+links on Windows, and whether an open Session can load a new extension
 without a reload.
 
 ## Open questions

@@ -84,6 +84,8 @@ export interface SessionSource {
       signal?: AbortSignal
     ): Promise<import('../generated/contracts').MarketPlugin[]>
     change(change: import('../generated/contracts').ExtensionChange): Promise<void>
+    /** The harness opens the browser. Aborting stops it. */
+    signIn(request: import('../generated/contracts').ServerSignIn, signal: AbortSignal): Promise<void>
   }
   readonly externalSessions?: {
     preview(projectId: string, instance: string): Promise<import('../generated/contracts').ExternalSessions>

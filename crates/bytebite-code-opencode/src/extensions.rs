@@ -3,8 +3,8 @@ use bytebite_code_contracts::{ExtensionEdit, ExtensionKind, LocalExtension};
 use bytebite_code_provider::{
     AGENT_SERVER,
     extensions::{
-        ConfigWriter, ExtensionSource, Format, Format::*, Location::*, WriterKind, json, service,
-        valid_server,
+        ConfigWriter, ExtensionSource, Format, Format::*, Location::*, WriterKind, address,
+        endpoint, json, plain, service, valid_server,
     },
 };
 use serde_json::{Map, Value, json};
@@ -166,6 +166,9 @@ fn server_row(name: &str, server: &Value, native: bool) -> Option<LocalExtension
     if !server_name(name) {
         return None;
     }
+    let remote = (server.get("type").and_then(Value::as_str) == Some("remote"))
+        .then(|| server.get("url").and_then(Value::as_str))
+        .flatten();
     Some(LocalExtension {
         kind: ExtensionKind::McpServer,
         name: name.to_owned(),
@@ -180,6 +183,15 @@ fn server_row(name: &str, server: &Value, native: bool) -> Option<LocalExtension
         } else {
             None
         },
+        endpoint: remote.and_then(endpoint),
+        address: remote.and_then(address),
+        plain: server.as_object().is_some_and(|server| {
+            plain(
+                server.keys().map(String::as_str),
+                "url",
+                if native { "disabled" } else { "enabled" },
+            )
+        }),
         skill: None,
     })
 }
@@ -226,6 +238,9 @@ fn plugin_row(plugin: &Value) -> Option<LocalExtension> {
         version,
         enabled: None,
         service: None,
+        endpoint: None,
+        address: None,
+        plain: false,
         skill: None,
     })
 }
@@ -267,7 +282,15 @@ fn edit<const COMMENTS: bool>(
     let mcp = McpLayout::read(config)?;
 
     match edit {
-        ExtensionEdit::AddServer { name, url } => {
+        ExtensionEdit::RemoveServer { name } if server_name(name) => {
+            if mcp.native.is_some_and(|servers| servers.contains_key(name)) {
+                json::set(text, COMMENTS, &["mcp", "servers", name], None)
+            } else {
+                mcp.legacy().find(|(key, _)| *key == name).ok_or(INVALID)?;
+                json::set(text, COMMENTS, &["mcp", name], None)
+            }
+        }
+        ExtensionEdit::AddServer { name, url, enabled } => {
             if !valid_server(name, url) {
                 return Err("Use a unique server name and an HTTPS URL.");
             }
@@ -289,7 +312,7 @@ fn edit<const COMMENTS: bool>(
                     COMMENTS,
                     &["mcp", name],
                     Some(json!({
-                        "type": "remote", "url": url, "enabled": false
+                        "type": "remote", "url": url, "enabled": enabled
                     })),
                 )
             } else {
@@ -298,7 +321,7 @@ fn edit<const COMMENTS: bool>(
                     COMMENTS,
                     &["mcp", "servers", name],
                     Some(json!({
-                        "type": "remote", "url": url, "disabled": true
+                        "type": "remote", "url": url, "disabled": !enabled
                     })),
                 )
             }
@@ -423,6 +446,7 @@ mod tests {
         let add = ExtensionEdit::AddServer {
             name: "new-server".into(),
             url: "https://mcp.linear.app/mcp".into(),
+            enabled: false,
         };
         let toggle = ExtensionEdit::SetEnabled {
             extension: ExtensionKind::McpServer,
@@ -465,6 +489,7 @@ mod tests {
         let add = ExtensionEdit::AddServer {
             name: "new-server".into(),
             url: "https://mcp.linear.app/mcp".into(),
+            enabled: false,
         };
         for text in [
             r#"{"mcp":{"servers":{"type":"local","command":[],"enabled":true}}}"#,
@@ -481,6 +506,7 @@ mod tests {
         let add = ExtensionEdit::AddServer {
             name: "new-server".into(),
             url: "https://mcp.linear.app/mcp".into(),
+            enabled: false,
         };
         let legacy = r#"{"mcp":{"old":{"type":"local","command":["example"],"enabled":true}}}"#;
         let edited = edit::<false>(legacy, &add, None).unwrap();
@@ -500,6 +526,7 @@ mod tests {
         let unsafe_add = ExtensionEdit::AddServer {
             name: "new-server".into(),
             url: "https://user:password@example.com".into(),
+            enabled: false,
         };
         assert!(edit::<false>("", &unsafe_add, None).is_err());
     }

@@ -264,157 +264,207 @@ test('direct marketplace input rejects selectors the engine refuses', async () =
   })
 })
 
-test('a failed native server add refreshes the target and preserves the server form', async () => {
+const claude = { id: 'claude', name: 'Claude Code', provider: { name: 'Claude Code', mark: 'claude' as const } }
+const target = (harness: typeof provider | typeof claude, add: NativeTarget['add']): NativeTarget => ({
+  id: harness.id + '-config',
+  source: harness.id + '.config',
+  harnesses: [harness],
+  add
+})
+async function renderExtensions(
+  window: JSDOM['window'],
+  library: () => LocalLibrary,
+  run: (React: typeof import('react'), dialog: () => HTMLElement) => Promise<void>
+) {
+  const React = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { Extensions } = await import('../src/components/extensions/extensions')
+  const { TooltipProvider } = await import('../src/components/ui/tooltip')
+  const back: { current: (() => boolean) | null } = { current: null }
+  function Page() {
+    const [current, update] = React.useState(library)
+    return (
+      <TooltipProvider>
+        <Extensions
+          library={current}
+          projects={[]}
+          harnesses={[provider, claude]}
+          loading={false}
+          error={false}
+          refresh={() => update(library())}
+          onBack={back}
+          onClose={() => {}}
+        />
+      </TooltipProvider>
+    )
+  }
+  const root = createRoot(window.document.getElementById('root')!)
+  try {
+    await React.act(async () => root.render(<Page />))
+    await run(React, () => window.document.querySelector<HTMLElement>('[role="dialog"]')!)
+  } finally {
+    await React.act(async () => root.unmount())
+  }
+}
+
+test('one add reaches every chosen harness, retries only a failed one and then signs in', async () => {
   await withDom(async (window, flush) => {
-    const React = await import('react')
-    const { createRoot } = await import('react-dom/client')
-    const { Extensions } = await import('../src/components/extensions/extensions')
-    const { TooltipProvider } = await import('../src/components/ui/tooltip')
     const adds: string[] = []
-    let refreshed = 0
-    const makeLibrary = (revision: 'r1' | 'r2'): LocalLibrary => {
-      const target: NativeTarget = {
-        id: 'profile-config',
-        source: 'config.toml',
-        harnesses: [provider],
-        add: async (name, url) => {
-          adds.push(`${revision}:${name}:${url}`)
-          if (revision === 'r1')
-            throw new Error('The file, project or profile changed. Refresh Extensions and review the new settings.')
-        }
+    const items: InstalledExtension[] = []
+    let revision = 1
+    let finishSignIn = () => {}
+    const library = (): LocalLibrary => {
+      const current = revision
+      const accepts = (harness: typeof provider | typeof claude): NativeTarget =>
+        target(harness, async (server) => {
+          assert.ok('url' in server)
+          adds.push(`${harness.id}:r${current}:${server.name}:${server.url}`)
+          if (harness === claude && current === 1) {
+            revision = 2
+            throw new Error('The file changed.')
+          }
+          items.push({
+            id: harness.id + '-elevenlabs',
+            name: 'ElevenLabs',
+            nativeName: 'elevenlabs--bb-0123456789abcdef',
+            kind: 'MCP server',
+            service: 'ElevenLabs',
+            endpoint: 'same',
+            target: accepts(harness),
+            enabled: true,
+            signIn: () => new Promise<void>((resolve) => (finishSignIn = resolve))
+          })
+        })
+      return {
+        markets: [],
+        items: [...items],
+        versions: [],
+        targets: [accepts(provider), accepts(claude)],
+        partial: false
       }
-      return { markets: [], items: [], versions: [], targets: [target], partial: false }
     }
-    const back: { current: (() => boolean) | null } = { current: null }
-    function Harness() {
-      const [library, setLibrary] = React.useState(() => makeLibrary('r1'))
-      return (
-        <TooltipProvider>
-          <Extensions
-            library={library}
-            projects={[]}
-            harnesses={[provider]}
-            loading={false}
-            error={false}
-            refresh={() => {
-              refreshed++
-              setLibrary(makeLibrary('r2'))
-            }}
-            onBack={back}
-            onClose={() => {}}
-          />
-        </TooltipProvider>
-      )
-    }
-    const root = createRoot(window.document.getElementById('root')!)
-    const dialog = () => window.document.querySelector<HTMLElement>('[role="dialog"]')!
-    try {
-      await React.act(async () => root.render(<Harness />))
-      await React.act(async () => button(window.document, 'Add MCP server')!.click())
-      const fields = () => [...dialog().querySelectorAll<HTMLInputElement>('input')]
-      await writeInput(window, React, fields()[0]!, 'docs')
-      await React.act(async () =>
-        dialog()
-          .querySelector<HTMLButtonElement>('button[aria-label="Configuration target"]')!
-          .dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }))
-      )
-      await flush()
-      const option = window.document.querySelector<HTMLElement>('[role="menuitemradio"]')
-      assert.ok(option)
-      await React.act(async () => option.click())
-      await flush()
-      assert.ok(dialog().querySelector('button[aria-label="Configuration target: Profile defaults · Codex"]'))
-      assert.match(dialog().textContent ?? '', /Existing files keep their Windows access permissions/)
-      await writeInput(window, React, fields()[1]!, 'https://example.org/mcp')
-      assert.equal(button(dialog(), 'Add disabled')!.disabled, false)
-      await React.act(async () => button(dialog(), 'Add disabled')!.click())
-      await flush()
-      assert.deepEqual(adds, ['r1:docs:https://example.org/mcp'])
-      assert.equal(refreshed, 1)
+    await renderExtensions(window, library, async (React, dialog) => {
+      const click = async (root: ParentNode, label: string) => {
+        const found = button(root, label)
+        assert.ok(found, label)
+        await React.act(async () => found.click())
+        await flush()
+      }
+      await click(window.document, 'Add MCP server')
+      await writeInput(window, React, dialog().querySelector('input')!, 'eleven')
+      await click(dialog(), 'Set up ElevenLabs')
+      await click(dialog(), 'Add to 2 harnesses')
+      const url = 'https://api.elevenlabs.io/v1/mcp'
+      assert.deepEqual(adds, [`codex:r1:elevenlabs:${url}`, `claude:r1:elevenlabs:${url}`])
       assert.match(dialog().querySelector('[role="alert"]')?.textContent ?? '', /changed/)
-      assert.deepEqual(
-        fields().map((input) => input.value),
-        ['docs', 'https://example.org/mcp']
-      )
-      assert.ok(dialog().querySelector('button[aria-label="Configuration target: Profile defaults · Codex"]'))
-      await React.act(async () => button(dialog(), 'Add disabled')!.click())
+      await click(dialog(), 'Try again for Claude Code')
+      assert.deepEqual(adds.slice(2), [`claude:r2:elevenlabs:${url}`])
+      assert.equal(dialog().querySelector('[role="alert"]'), null)
+      await click(dialog(), 'Sign in to ElevenLabs for Codex')
+      assert.ok(button(dialog(), 'Cancel sign-in to ElevenLabs for Codex'))
+      await React.act(async () => finishSignIn())
       await flush()
-      assert.deepEqual(adds, ['r1:docs:https://example.org/mcp', 'r2:docs:https://example.org/mcp'])
-      assert.equal(window.document.querySelector('[role="dialog"]'), null)
-      assert.match(
-        window.document.querySelector('[data-slot="extensions"]')?.textContent ?? '',
-        /added with access off/
-      )
-    } finally {
-      await React.act(async () => root.unmount())
-    }
+      assert.match(dialog().textContent ?? '', /Signed in/)
+      await click(dialog(), 'View details')
+      assert.equal([...window.document.querySelectorAll('h1')].at(-1)?.textContent, 'ElevenLabs')
+      const switches = window.document.querySelectorAll('[role="switch"][aria-checked="true"]')
+      assert.equal(switches.length, 2, 'both declarations belong to one server')
+    })
   })
 })
 
-test('the server form rejects URL characters the native validator refuses', async () => {
+test('a pasted link is refused where the native validator refuses it', async () => {
   await withDom(async (window, flush) => {
-    const React = await import('react')
-    const { createRoot } = await import('react-dom/client')
-    const { Extensions } = await import('../src/components/extensions/extensions')
-    const { TooltipProvider } = await import('../src/components/ui/tooltip')
-    const target: NativeTarget = {
-      id: 'profile-config',
-      source: 'config.toml',
-      harnesses: [provider],
-      add: async () => {}
-    }
-    const back: { current: (() => boolean) | null } = { current: null }
-    const root = createRoot(window.document.getElementById('root')!)
-    const dialog = () => window.document.querySelector<HTMLElement>('[role="dialog"]')!
-    try {
-      await React.act(async () =>
-        root.render(
-          <TooltipProvider>
-            <Extensions
-              library={{ markets: [], items: [], versions: [], targets: [target], partial: false }}
-              projects={[]}
-              harnesses={[provider]}
-              loading={false}
-              error={false}
-              refresh={() => {}}
-              onBack={back}
-              onClose={() => {}}
-            />
-          </TooltipProvider>
-        )
-      )
+    const library = (): LocalLibrary => ({
+      markets: [],
+      items: [],
+      versions: [],
+      targets: [target(provider, async () => {})],
+      partial: false
+    })
+    await renderExtensions(window, library, async (React, dialog) => {
       await React.act(async () => button(window.document, 'Add MCP server')!.click())
-      const fields = () => [...dialog().querySelectorAll<HTMLInputElement>('input')]
-      await writeInput(window, React, fields()[0]!, 'docs')
-      await React.act(async () =>
-        dialog()
-          .querySelector<HTMLButtonElement>('button[aria-label="Configuration target"]')!
-          .dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }))
-      )
-      await flush()
-      const option = window.document.querySelector<HTMLElement>('[role="menuitemradio"]')
-      assert.ok(option)
-      await React.act(async () => option.click())
-      await flush()
+      const input = () => dialog().querySelector<HTMLInputElement>('input')!
       for (const url of [
+        'http://example.org/mcp',
+        'https://user:pass@example.org/mcp',
         'https://example.org/{id}',
         'https://example.org/$TOKEN',
         'https://example.org/?',
         'https://example.org/#',
         'https://example.org/' + '\u00e7'.repeat(1024)
       ]) {
-        await writeInput(window, React, fields()[1]!, url)
-        assert.equal(button(dialog(), 'Add disabled')!.disabled, true, url)
+        await writeInput(window, React, input(), url)
+        assert.equal(dialog().querySelector('button[aria-label^="Set up"]'), null, url)
       }
-      await writeInput(window, React, fields()[1]!, 'https://example.org/mcp')
-      assert.equal(button(dialog(), 'Add disabled')!.disabled, false)
+      await writeInput(window, React, input(), 'https://mcp.example.org/mcp')
+      await React.act(async () => button(dialog(), 'Set up mcp.example.org')!.click())
+      await flush()
+      assert.equal(input().value, 'example-org')
+      assert.equal(button(dialog(), 'Add to Codex')!.disabled, false)
       for (const name of ['bytebite-code', 'CODEX_APPS', 'docs--bb-1']) {
-        await writeInput(window, React, fields()[0]!, name)
-        assert.equal(button(dialog(), 'Add disabled')!.disabled, true, name)
+        await writeInput(window, React, input(), name)
+        assert.equal(button(dialog(), 'Add to Codex')!.disabled, true, name)
       }
-    } finally {
-      await React.act(async () => root.unmount())
-    }
+    })
+  })
+})
+
+test('a harness without an off setting drops its entry, and the last entry needs a confirmation', async () => {
+  await withDom(async (window, flush) => {
+    const calls: string[] = []
+    const origin = (id: string) => ({ declaration: id, sourceRevision: 'r1', server: 'docs' })
+    const present = new Set(['claude'])
+    const entry = (harness: typeof provider | typeof claude): InstalledExtension => ({
+      id: harness.id + '-docs',
+      name: 'docs',
+      nativeName: 'docs',
+      kind: 'MCP server',
+      endpoint: 'same',
+      target: target(harness, async () => {}),
+      origin: origin(harness.id),
+      remove: async () => {
+        calls.push('remove ' + harness.id)
+        present.delete(harness.id)
+      },
+      ...(harness === provider && { enabled: true, setEnabled: async () => {} })
+    })
+    const library = (): LocalLibrary => ({
+      markets: [],
+      items: [provider, claude].filter((harness) => present.has(harness.id)).map(entry),
+      versions: [],
+      targets: [
+        target(provider, async (server) => {
+          calls.push('add ' + JSON.stringify(server))
+          present.add('codex')
+        }),
+        target(claude, async () => {})
+      ],
+      partial: false
+    })
+    await renderExtensions(window, library, async (React, dialog) => {
+      const click = async (label: string) => {
+        const found = button(window.document, label)
+        assert.ok(found, label)
+        await React.act(async () => found.click())
+        await flush()
+      }
+      await React.act(async () =>
+        [...window.document.querySelectorAll<HTMLButtonElement>('nav button')]
+          .find((candidate) => candidate.textContent?.startsWith('Installed'))!
+          .click()
+      )
+      await click('Configure docs · On in Claude Code')
+      await click('Use docs in Claude Code')
+      assert.match(dialog().textContent ?? '', /Remove docs\?/)
+      assert.deepEqual(calls, [])
+      await click('Cancel')
+      await click('Use docs in Codex')
+      assert.deepEqual(calls, ['add ' + JSON.stringify({ name: 'docs', from: origin('claude') })])
+      await click('Use docs in Claude Code')
+      assert.equal(dialog(), null)
+      assert.equal(calls[1], 'remove claude')
+    })
   })
 })
 

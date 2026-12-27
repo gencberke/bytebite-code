@@ -25,6 +25,8 @@ impl Source {
         };
         let name = match edit {
             ExtensionEdit::AddServer { name, .. }
+            | ExtensionEdit::CopyServer { name, .. }
+            | ExtensionEdit::RemoveServer { name }
             | ExtensionEdit::SetEnabled { name, .. }
             | ExtensionEdit::BlockServer { name, .. }
             | ExtensionEdit::ProjectPlugin { name, .. }
@@ -50,9 +52,14 @@ impl Source {
                 ..
             } => matches!(writer.kind, WriterKind::Servers | WriterKind::Codex),
             ExtensionEdit::SetEnabled { .. } => false,
-            ExtensionEdit::AddServer { .. } => matches!(
+            // Resolved to an addition before it is checked against its target.
+            ExtensionEdit::CopyServer { .. } => false,
+            ExtensionEdit::AddServer { .. } | ExtensionEdit::RemoveServer { .. } => matches!(
                 writer.kind,
-                WriterKind::Servers | WriterKind::ProjectServers | WriterKind::Codex
+                WriterKind::Servers
+                    | WriterKind::ProjectServers
+                    | WriterKind::Codex
+                    | WriterKind::UserServers
             ),
             ExtensionEdit::BlockServer { .. } => writer.kind == WriterKind::ProjectPlugins,
             ExtensionEdit::ProjectPlugin { .. } => {
@@ -215,7 +222,7 @@ impl Source {
         }
         Ok(())
     }
-    fn current(
+    pub(super) fn current(
         &self,
         root: &OpenWorkspace,
         change: &ExtensionChange,

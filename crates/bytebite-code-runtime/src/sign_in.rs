@@ -25,6 +25,38 @@ pub async fn sign_in(
     policy: ProcessPolicy,
     limit: Duration,
     cancel: oneshot::Receiver<()>,
+    on_line: impl FnMut(&str) + Send,
+) -> Result<(), String> {
+    // On Windows the provider's configuration directory is the working folder of a live
+    // process for the whole sign-in, so it cannot be renamed or removed meanwhile.
+    let directory = home_environment
+        .map(|(_, home)| home.to_path_buf())
+        .unwrap_or_else(std::env::temp_dir);
+    sign_in_from(
+        &directory,
+        executable,
+        arguments,
+        registry,
+        home_environment,
+        policy,
+        limit,
+        cancel,
+        on_line,
+    )
+    .await
+}
+
+/// The same run from a chosen folder, for a sign-in that depends on where it starts.
+#[allow(clippy::too_many_arguments)]
+async fn sign_in_from(
+    directory: &Path,
+    executable: &Path,
+    arguments: &[&str],
+    registry: Option<Arc<dyn RuntimeRegistry>>,
+    home_environment: Option<(&str, &Path)>,
+    policy: ProcessPolicy,
+    limit: Duration,
+    cancel: oneshot::Receiver<()>,
     mut on_line: impl FnMut(&str) + Send,
 ) -> Result<(), String> {
     #[cfg(not(windows))]
@@ -35,15 +67,10 @@ pub async fn sign_in(
     let mut shell = vec!["-c", JOIN_STREAMS, executable];
     #[cfg(not(windows))]
     shell.extend_from_slice(arguments);
-    // On Windows the provider's configuration directory is the working folder of a live
-    // process for the whole sign-in, so it cannot be renamed or removed meanwhile.
-    let directory = home_environment
-        .map(|(_, home)| home.to_path_buf())
-        .unwrap_or_else(std::env::temp_dir);
     #[cfg(not(windows))]
     let started = Job::spawn_probe(
         Path::new("/bin/sh"),
-        &directory,
+        directory,
         &shell,
         registry,
         home_environment,
@@ -53,7 +80,7 @@ pub async fn sign_in(
     #[cfg(windows)]
     let started = Job::spawn_joined_probe(
         executable,
-        &directory,
+        directory,
         arguments,
         registry,
         home_environment,
@@ -103,6 +130,73 @@ pub async fn sign_in(
     let cleanup = job.cleanup_async().await;
     result.map_err(|error| with_cleanup_error(error, &cleanup))?;
     cleanup
+}
+
+/// Sign in to an MCP server. The CLI's output can hold authorization details,
+/// so a failure names the next step and never repeats a printed line.
+#[allow(clippy::too_many_arguments)]
+pub async fn server_sign_in(
+    executable: &Path,
+    workspace: &Path,
+    arguments: &[&str],
+    terminal: bool,
+    home_environment: Option<(&str, &Path)>,
+    policy: ProcessPolicy,
+    request: bytebite_code_provider::sign_in::SignInRequest,
+) -> Result<(), String> {
+    const FAILED: &str =
+        "The sign-in did not finish. Try again, or sign in to this server from the harness.";
+    let wrapped = if terminal {
+        Some(in_terminal(executable, arguments).ok_or(FAILED)?)
+    } else {
+        None
+    };
+    let (executable, arguments) = match &wrapped {
+        Some((program, list)) => (*program, list.iter().map(String::as_str).collect()),
+        None => (executable, arguments.to_vec()),
+    };
+    sign_in_from(
+        workspace,
+        executable,
+        &arguments,
+        request.registry,
+        home_environment,
+        policy,
+        SIGN_IN_LIMIT,
+        request.cancel,
+        |_| {},
+    )
+    .await
+    .map_err(|_| FAILED.into())
+}
+
+/// Whether this system can give a sign-in a terminal of its own.
+pub const TERMINAL_SIGN_IN: bool = cfg!(any(target_os = "macos", target_os = "linux"));
+
+/// Claude Code refuses this sign-in without a terminal. The system's `script`
+/// gives it one, and closing the job closes that terminal.
+#[cfg(target_os = "macos")]
+fn in_terminal(executable: &Path, arguments: &[&str]) -> Option<(&'static Path, Vec<String>)> {
+    let mut list = vec!["-q".into(), "/dev/null".into(), executable.to_str()?.into()];
+    list.extend(arguments.iter().map(|a| a.to_string()));
+    Some((Path::new("/usr/bin/script"), list))
+}
+#[cfg(target_os = "linux")]
+fn in_terminal(executable: &Path, arguments: &[&str]) -> Option<(&'static Path, Vec<String>)> {
+    let quote = |text: &str| format!("'{}'", text.replace('\'', "'\\''"));
+    let command = std::iter::once(executable.to_str()?)
+        .chain(arguments.iter().copied())
+        .map(quote)
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some((
+        Path::new("/usr/bin/script"),
+        vec!["-qec".into(), command, "/dev/null".into()],
+    ))
+}
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn in_terminal(_: &Path, _: &[&str]) -> Option<(&'static Path, Vec<String>)> {
+    None
 }
 
 fn finish_line(line: &mut Vec<u8>, last: &mut Option<String>, on_line: &mut impl FnMut(&str)) {

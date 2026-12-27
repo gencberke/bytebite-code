@@ -50,6 +50,9 @@ pub fn service(url: &str) -> Option<&'static str> {
         "https://mcp.linear.app/mcp" => "linear",
         "https://mcp.notion.com/mcp" => "notion",
         "https://developers.openai.com/mcp" => "openai-docs",
+        "https://api.elevenlabs.io/v1/mcp" => "elevenlabs",
+        "https://mcp.heygen.com/mcp/hyperframes/" => "hyperframes",
+        "https://mcp.sentry.dev/mcp" => "sentry",
         _ => return None,
     })
 }
@@ -64,7 +67,11 @@ pub fn valid_server(name: &str, url: &str) -> bool {
         && ![crate::agent_endpoint::AGENT_SERVER, "codex_apps"]
             .iter()
             .any(|id| id.eq_ignore_ascii_case(name))
-        && url.len() <= 2048
+        && valid_address(url)
+}
+
+fn valid_address(url: &str) -> bool {
+    url.len() <= 2048
         && url.starts_with("https://")
         && !url
             .chars()
@@ -76,4 +83,40 @@ pub fn valid_server(name: &str, url: &str) -> bool {
                 && u.query().is_none()
                 && u.fragment().is_none()
         })
+}
+
+/// Only an address without credentials gets an identity. The address stays here.
+pub fn endpoint(url: &str) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    valid_address(url).then(|| format!("{:x}", Sha256::digest(url))[..32].to_owned())
+}
+
+/// The same address for the engine, when another harness can receive it.
+pub fn address(url: &str) -> Option<String> {
+    valid_address(url).then(|| url.to_owned())
+}
+
+/// Whether a declaration has nothing beyond these settings.
+pub fn plain<'a>(keys: impl IntoIterator<Item = &'a str>, address: &str, flag: &str) -> bool {
+    keys.into_iter()
+        .all(|key| key == address || key == flag || key == "type")
+}
+
+/// A change to servers that a harness keeps in a file it rewrites while running.
+#[derive(Clone, Debug)]
+pub enum ServerChange {
+    Add { name: String, url: String },
+    Remove { name: String },
+}
+
+/// A server name that no command line can read as an option.
+pub fn command_name(name: &str) -> bool {
+    name.len() <= 64
+        && name
+            .as_bytes()
+            .first()
+            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }

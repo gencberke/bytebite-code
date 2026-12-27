@@ -2,7 +2,9 @@
 mod marketplace;
 use bytebite_code_contracts::{ExtensionEdit, ExtensionKind, LocalExtension};
 use bytebite_code_provider::agent_endpoint::AGENT_SERVER;
-use bytebite_code_provider::extensions::{ConfigWriter, WriterKind, service, valid_server};
+use bytebite_code_provider::extensions::{
+    ConfigWriter, WriterKind, address, endpoint, plain, service, valid_server,
+};
 use bytebite_code_provider::extensions::{ExtensionSource, Format::*, Location::*};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
 
@@ -57,18 +59,16 @@ fn read(text: &str) -> Option<Vec<LocalExtension>> {
                 }
                 None => None,
             };
+            let remote = (kind == ExtensionKind::McpServer && !config.contains_key("command"))
+                .then(|| config.get("url").and_then(Item::as_str))
+                .flatten();
             entries.push(LocalExtension {
                 kind,
                 skill: None,
-                service: if kind == ExtensionKind::McpServer && !config.contains_key("command") {
-                    config
-                        .get("url")
-                        .and_then(Item::as_str)
-                        .and_then(service)
-                        .map(str::to_owned)
-                } else {
-                    None
-                },
+                endpoint: remote.and_then(endpoint),
+                address: remote.and_then(address),
+                plain: plain(config.iter().map(|(key, _)| key), "url", "enabled"),
+                service: remote.and_then(service).map(str::to_owned),
                 name: name.to_owned(),
                 version: None,
                 enabled,
@@ -209,7 +209,9 @@ fn edit(
 ) -> Result<String, &'static str> {
     let mut doc = text.parse::<DocumentMut>().map_err(|_| INVALID)?;
     match change {
-        ExtensionEdit::BlockServer { .. } => return Err(INVALID),
+        ExtensionEdit::BlockServer { .. } | ExtensionEdit::CopyServer { .. } => {
+            return Err(INVALID);
+        }
         ExtensionEdit::ProjectPlugin { name, enabled, .. } => {
             project_plugin(&mut doc, name, *enabled)?
         }
@@ -246,7 +248,13 @@ fn edit(
                 entry.insert("enabled", value(*enabled));
             }
         }
-        ExtensionEdit::AddServer { name, url } => {
+        ExtensionEdit::RemoveServer { name } => {
+            doc.get_mut("mcp_servers")
+                .and_then(Item::as_table_like_mut)
+                .and_then(|servers| servers.remove(name))
+                .ok_or(INVALID)?;
+        }
+        ExtensionEdit::AddServer { name, url, enabled } => {
             if !valid_server(name, url) {
                 return Err(
                     "Enter a valid server name and an HTTPS address without credentials or parameters.",
@@ -269,7 +277,7 @@ fn edit(
             }
             let mut server = Table::new();
             server["url"] = value(url);
-            server["enabled"] = value(false);
+            server["enabled"] = value(*enabled);
             servers.insert(name, Item::Table(server));
         }
     }
@@ -301,6 +309,7 @@ mod tests {
                 &ExtensionEdit::AddServer {
                     name: name.into(),
                     url: url.into(),
+                    enabled: false,
                 },
                 None,
             )

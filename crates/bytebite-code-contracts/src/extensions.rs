@@ -11,6 +11,8 @@ pub enum ExtensionWriter {
     ProfilePlugins,
     ProjectPlugins,
     ProjectServers,
+    /// Changed by the harness's own command, never by editing its file.
+    UserServers,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -29,6 +31,14 @@ pub struct LocalExtension {
     pub version: Option<String>,
     /// A public directory match, never an arbitrary configured URL.
     pub service: Option<String>,
+    /// Opaque identity of a plain HTTPS address. Equal values name the same server.
+    pub endpoint: Option<String>,
+    /// Holds only an address, so adding it again loses nothing.
+    pub plain: bool,
+    /// The address behind `endpoint`. It stays in the engine and is never serialized.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub address: Option<String>,
     /// Opaque path and identity of a discovered SKILL.md.
     pub skill: Option<SkillFile>,
     /// None when the source does not specify activation.
@@ -76,6 +86,8 @@ pub struct ExtensionInventory {
     pub comparisons: Vec<PluginComparison>,
     pub markets: Vec<MarketProfile>,
     pub partial: bool,
+    /// Profiles whose harness can sign in to a server from the app.
+    pub sign_in: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
@@ -111,7 +123,31 @@ pub enum ExtensionEdit {
     AddServer {
         name: String,
         url: String,
+        /// The user reviewed the address and chose to use it now.
+        enabled: bool,
     },
+    /// Add a server another file declares, without showing its address to the app window.
+    #[serde(rename_all = "camelCase")]
+    CopyServer {
+        declaration: String,
+        source_revision: String,
+        server: String,
+        name: String,
+        enabled: bool,
+    },
+    RemoveServer {
+        name: String,
+    },
+}
+
+/// One declared server, signed in with the harness's own command.
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerSignIn {
+    pub instance: String,
+    /// The file that declares it.
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]

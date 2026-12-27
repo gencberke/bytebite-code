@@ -2323,6 +2323,7 @@ pub fn typescript() -> String {
         ExtensionInventory::decl(&config),
         ExtensionEdit::decl(&config),
         ExtensionChange::decl(&config),
+        ServerSignIn::decl(&config),
         ProviderCommandKind::decl(&config),
         ProviderCommandSource::decl(&config),
         ProviderCommand::decl(&config),

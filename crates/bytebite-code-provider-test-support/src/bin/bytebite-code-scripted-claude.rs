@@ -2644,8 +2644,54 @@ fn append_journal(path: &Path, entry: &Value) -> Result<(), String> {
         .map_err(|error| format!("{}: {error}", path.display()))
 }
 
+/// `claude mcp` for user servers: it owns `.claude.json`, and its sign-in refuses
+/// to start without a terminal, then waits for the browser (`mcp-login-done`).
+fn user_servers(args: &[&str]) -> Result<(), String> {
+    use std::io::IsTerminal;
+    let home = env::var_os("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .ok_or("missing configuration directory")?;
+    let file = home.join(".claude.json");
+    let mut settings: Value = fs::read_to_string(&file)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_else(|| json!({}));
+    match args {
+        ["add", "--transport", "http", "--scope", "user", name, url] => {
+            settings["mcpServers"][*name] = json!({"type": "http", "url": url});
+            publish(&file, settings.to_string())
+        }
+        ["remove", "--scope", "user", name] => {
+            settings["mcpServers"]
+                .as_object_mut()
+                .and_then(|servers| servers.remove(*name))
+                .ok_or("No such server")?;
+            publish(&file, settings.to_string())
+        }
+        ["login", _] => {
+            if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+                return Err("this isn't an interactive terminal".into());
+            }
+            publish(&home.join("mcp-login.pid"), std::process::id().to_string())?;
+            for _ in 0..600 {
+                if home.join("mcp-login-done").exists() {
+                    return Ok(());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err("timed out".into())
+        }
+        _ => Err("unexpected server request".into()),
+    }
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<_> = env::args().skip(1).collect();
+    if let Some((command, rest)) = args.split_first()
+        && command == "mcp"
+    {
+        return user_servers(&rest.iter().map(String::as_str).collect::<Vec<_>>());
+    }
     if args.first().is_some_and(|arg| arg == "plugin") {
         let control = env::var_os("BYTEBITE_CODE_CLAUDE_CONTROL_DIR")
             .map(PathBuf::from)

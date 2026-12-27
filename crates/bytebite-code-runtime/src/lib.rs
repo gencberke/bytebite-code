@@ -35,7 +35,7 @@ pub use probe::{
 pub use process_policy::{ExitGrace, ProcessPolicy};
 pub use provider_database::read_provider_database;
 pub use shell_path::{prepare_provider_path, provider_path};
-pub use sign_in::{SIGN_IN_LIMIT, sign_in, sign_in_url};
+pub use sign_in::{SIGN_IN_LIMIT, TERMINAL_SIGN_IN, server_sign_in, sign_in, sign_in_url};
 
 use bytebite_code_provider::RuntimeRegistry;
 use serde::{Deserialize, Serialize};

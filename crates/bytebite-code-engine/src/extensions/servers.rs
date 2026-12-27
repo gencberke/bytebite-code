@@ -1,0 +1,152 @@
+//! Server changes and sign-ins a harness makes with its own command.
+use super::*;
+use bytebite_code_contracts::{ExtensionEdit, ServerSignIn};
+use bytebite_code_provider::extensions::command_name;
+use bytebite_code_provider::sign_in::SignInRequest;
+
+impl Source {
+    /// The reviewed address of a server that holds nothing else to carry over.
+    pub(super) fn copyable_address(&self, revision: &str, name: &str) -> Result<String, String> {
+        let Format::Config(read, _) = self.format else {
+            return Err(STALE.into());
+        };
+        if self.ambiguous {
+            return Err(STALE.into());
+        }
+        let root = OpenWorkspace::open(&self.root).map_err(|_| STALE)?;
+        let text = self.read_text(&root, &mut { LIMIT }).map_err(|_| STALE)?;
+        if self.revision(&root, Some(&text)).map_err(|_| STALE)? != revision {
+            return Err(STALE.into());
+        }
+        read(&text)
+            .ok_or(STALE)?
+            .into_iter()
+            .find(|row| row.kind == ExtensionKind::McpServer && row.name == name && row.plain)
+            .and_then(|row| row.address)
+            .ok_or_else(|| "Add this server in the harness. It has settings of its own.".into())
+    }
+
+    pub(super) fn command(
+        &self,
+        change: &ExtensionChange,
+    ) -> Result<(String, ServerChange), String> {
+        let instance = self.readers.first().ok_or(STALE)?.clone();
+        let root = OpenWorkspace::open(&self.root).map_err(|_| STALE)?;
+        let text = self.current(&root, change)?.unwrap_or_default();
+        let Format::Config(read, _) = self.format else {
+            return Err(STALE.into());
+        };
+        let declared = |name: &str| {
+            read(&text)
+                .is_some_and(|rows| rows.iter().any(|row| row.name.eq_ignore_ascii_case(name)))
+        };
+        let change = match &change.edit {
+            ExtensionEdit::AddServer { name, url, .. }
+                if bytebite_code_provider::extensions::valid_server(name, url)
+                    && command_name(name)
+                    && !declared(name) =>
+            {
+                ServerChange::Add {
+                    name: name.clone(),
+                    url: url.clone(),
+                }
+            }
+            ExtensionEdit::RemoveServer { name } if command_name(name) && declared(name) => {
+                ServerChange::Remove { name: name.clone() }
+            }
+            _ => return Err("Change this server in the harness.".into()),
+        };
+        Ok((instance, change))
+    }
+}
+
+impl Engine {
+    /// Apply one reviewed change, with the harness's command where it owns the file.
+    pub async fn apply_extension(&self, change: ExtensionChange) -> Result<(), String> {
+        let _writer = WRITING.try_lock().map_err(|_| BUSY)?;
+        let engine = self.clone();
+        let command = tokio::task::spawn_blocking(move || engine.write_extension(change))
+            .await
+            .map_err(|_| STALE)??;
+        let Some((instance, change)) = command else {
+            return Ok(());
+        };
+        let provider = self
+            .extension_context()?
+            .providers
+            .get(&instance)
+            .ok_or(STALE)?;
+        let registry = self.cli_registry(&instance, &provider)?;
+        let directory = self.cli_directory(&instance, &provider).await?;
+        let result = provider
+            .change_server(directory.path(), &change, registry)
+            .await;
+        let mut state = self.0.lock_state()?;
+        self.forget_command_catalogs(&mut state, &instance);
+        result
+    }
+
+    /// Wait for the user to finish in the browser. Dropping this stops the harness.
+    /// Other extension changes stay available meanwhile.
+    pub async fn sign_in_to_server(&self, request: ServerSignIn) -> Result<(), String> {
+        let context = self.extension_context()?;
+        let provider = context
+            .providers
+            .get(&request.instance)
+            .filter(|p| p.signs_in_to_servers())
+            .ok_or("Sign in to this server from the harness.")?;
+        let wanted = request.clone();
+        tokio::task::spawn_blocking(move || context.declared_server(&wanted))
+            .await
+            .map_err(|_| STALE)??;
+        let registry = self.cli_registry(&request.instance, &provider)?;
+        let workspace = self.cli_directory(&request.instance, &provider).await?;
+        let (_running, cancel) = tokio::sync::oneshot::channel();
+        let result = provider
+            .sign_in_to_server(
+                workspace.path(),
+                &request.name,
+                SignInRequest {
+                    email: None,
+                    registry: Some(registry),
+                    on_url: Box::new(|_| {}),
+                    cancel,
+                },
+            )
+            .await;
+        let mut state = self.0.lock_state()?;
+        self.forget_command_catalogs(&mut state, &request.instance);
+        result
+    }
+}
+
+impl Inventory {
+    /// Only a profile's own remote server. A project's would run the harness in that project.
+    fn declared_server(&self, request: &ServerSignIn) -> Result<(), String> {
+        let mut list = Sources::default();
+        self.collect(
+            &mut list,
+            Instant::now() + Duration::from_secs(4),
+            Scope::Configs,
+        );
+        let source = list
+            .files
+            .remove(&request.id)
+            .filter(|s| s.project.is_none() && s.readers.contains(&request.instance))
+            .ok_or(STALE)?;
+        let Format::Config(read, _) = source.format else {
+            return Err(STALE.into());
+        };
+        let root = OpenWorkspace::open(&source.root).map_err(|_| STALE)?;
+        let text = source.read_text(&root, &mut { LIMIT }).map_err(|_| STALE)?;
+        let remote = read(&text).ok_or(STALE)?.into_iter().any(|row| {
+            row.kind == ExtensionKind::McpServer
+                && row.name == request.name
+                && row.endpoint.is_some()
+        });
+        if !remote || !command_name(&request.name) {
+            return Err("Sign in to this server from the harness.".into());
+        }
+        Ok(())
+    }
+}

@@ -392,8 +392,74 @@ impl Provider for ClaudeProvider {
         }
         marketplace::directory(&bytes, bytebite_code_contracts::PluginMarket::Claude)
     }
+    async fn change_server(
+        &self,
+        workspace: &std::path::Path,
+        change: &bytebite_code_provider::extensions::ServerChange,
+        registry: Arc<dyn RuntimeRegistry>,
+    ) -> Result<(), String> {
+        use bytebite_code_provider::extensions::ServerChange::*;
+        let arguments: &[&str] = match change {
+            Add { name, url } => &[
+                "mcp",
+                "add",
+                "--transport",
+                "http",
+                "--scope",
+                "user",
+                name,
+                url,
+            ],
+            Remove { name } => &["mcp", "remove", "--scope", "user", name],
+        };
+        let executable = self
+            .resolve_executable()
+            .await
+            .map_err(|_| "The harness executable is unavailable.")?;
+        bytebite_code_runtime::plugin_command(
+            &executable,
+            workspace,
+            arguments,
+            registry,
+            self.home_environment(),
+            process_policy::POLICY,
+            true,
+        )
+        .await
+        .map(|_| ())
+    }
+    fn signs_in_to_servers(&self) -> bool {
+        bytebite_code_runtime::TERMINAL_SIGN_IN
+    }
+    async fn sign_in_to_server(
+        &self,
+        workspace: &std::path::Path,
+        name: &str,
+        request: bytebite_code_provider::sign_in::SignInRequest,
+    ) -> Result<(), String> {
+        let executable = self
+            .resolve_executable()
+            .await
+            .map_err(|_| "The harness executable is unavailable.")?;
+        bytebite_code_runtime::server_sign_in(
+            &executable,
+            workspace,
+            &["mcp", "login", name],
+            true,
+            self.home_environment(),
+            process_policy::SIGN_IN_POLICY,
+            request,
+        )
+        .await
+    }
     fn extension_sources(&self) -> &'static [bytebite_code_provider::extensions::ExtensionSource] {
-        extensions::SOURCES
+        if self.home.is_some()
+            || std::env::var_os("CLAUDE_CONFIG_DIR").is_some_and(|dir| !dir.is_empty())
+        {
+            extensions::DIRECTORY_SOURCES
+        } else {
+            extensions::SOURCES
+        }
     }
 
     /// Inside the 300 s tool timeout the launch sets (`MCP_TOOL_TIMEOUT`).

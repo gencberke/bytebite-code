@@ -1,7 +1,10 @@
 //! A Claude project server declaration and a user's project decision are separate files.
 use bytebite_code_contracts::{ExtensionEdit, ExtensionKind, LocalExtension};
 use bytebite_code_provider::extensions::{
-    ConfigWriter, ExtensionSource, Format::*, Location::*, WriterKind, json, service, valid_server,
+    ConfigWriter, ExtensionSource,
+    Format::{self, *},
+    Location::*,
+    WriterKind, address, endpoint, json, plain, service, valid_server,
 };
 use serde_json::{Value, json};
 
@@ -14,30 +17,47 @@ const fn writer(kind: WriterKind) -> Option<ConfigWriter> {
         skill_rules: None,
     })
 }
-pub(super) const SOURCES: &[ExtensionSource] = &[
-    ExtensionSource(Profile, "skills", SkillDirectory),
-    ExtensionSource(
-        Profile,
-        "settings.json",
-        Config(settings, writer(WriterKind::ProfilePlugins)),
-    ),
-    ExtensionSource(Project, ".claude/skills", SkillDirectory),
-    ExtensionSource(
-        Project,
-        ".claude/settings.json",
-        Config(settings, writer(WriterKind::Plugins)),
-    ),
-    ExtensionSource(
-        Project,
-        ".claude/settings.local.json",
-        Config(local, writer(WriterKind::ProjectPlugins)),
-    ),
-    ExtensionSource(
-        Project,
-        ".mcp.json",
-        Config(servers, writer(WriterKind::ProjectServers)),
-    ),
-];
+/// Claude Code rewrites this file while it runs. Read it, and change it only with its CLI.
+const USER_SERVERS: Format = Config(
+    servers,
+    Some(ConfigWriter {
+        edit: |_, _, _| Err(INVALID),
+        kind: WriterKind::UserServers,
+        skill_rules: None,
+    }),
+);
+/// A chosen configuration directory holds the file. The default one keeps it beside `.claude`.
+pub(super) const SOURCES: &[ExtensionSource] =
+    &sources(ExtensionSource(User, ".claude.json", USER_SERVERS));
+pub(super) const DIRECTORY_SOURCES: &[ExtensionSource] =
+    &sources(ExtensionSource(Profile, ".claude.json", USER_SERVERS));
+const fn sources(user_servers: ExtensionSource) -> [ExtensionSource; 7] {
+    [
+        user_servers,
+        ExtensionSource(Profile, "skills", SkillDirectory),
+        ExtensionSource(
+            Profile,
+            "settings.json",
+            Config(settings, writer(WriterKind::ProfilePlugins)),
+        ),
+        ExtensionSource(Project, ".claude/skills", SkillDirectory),
+        ExtensionSource(
+            Project,
+            ".claude/settings.json",
+            Config(settings, writer(WriterKind::Plugins)),
+        ),
+        ExtensionSource(
+            Project,
+            ".claude/settings.local.json",
+            Config(local, writer(WriterKind::ProjectPlugins)),
+        ),
+        ExtensionSource(
+            Project,
+            ".mcp.json",
+            Config(servers, writer(WriterKind::ProjectServers)),
+        ),
+    ]
+}
 
 fn entry(kind: ExtensionKind, name: &str, enabled: Option<bool>) -> LocalExtension {
     LocalExtension {
@@ -45,6 +65,9 @@ fn entry(kind: ExtensionKind, name: &str, enabled: Option<bool>) -> LocalExtensi
         name: name.into(),
         enabled,
         service: None,
+        endpoint: None,
+        address: None,
+        plain: false,
         version: None,
         skill: None,
     }
@@ -85,6 +108,9 @@ fn servers(text: &str) -> Option<Vec<LocalExtension>> {
             let mut row = entry(ExtensionKind::McpServer, name, None);
             if !object.contains_key("command") {
                 row.service = server["url"].as_str().and_then(service).map(str::to_owned);
+                row.endpoint = server["url"].as_str().and_then(endpoint);
+                row.address = server["url"].as_str().and_then(address);
+                row.plain = plain(object.keys().map(String::as_str), "url", "type");
             }
             rows.push(row);
         }
@@ -121,7 +147,11 @@ fn edit(
                 enabled.map(Value::Bool),
             )
         }
-        ExtensionEdit::AddServer { name, url } => {
+        ExtensionEdit::RemoveServer { name } => {
+            document["mcpServers"].get(name).ok_or(INVALID)?;
+            json::set(text, false, &["mcpServers", name], None)
+        }
+        ExtensionEdit::AddServer { name, url, .. } => {
             if !valid_server(name, url)
                 || servers(text)
                     .ok_or(INVALID)?
@@ -178,6 +208,7 @@ mod tests {
         let add = ExtensionEdit::AddServer {
             name: "linear".into(),
             url: "https://mcp.linear.app/mcp".into(),
+            enabled: true,
         };
         let mcp = edit("", &add, None).unwrap();
         assert_eq!(servers(&mcp).unwrap()[0].service.as_deref(), Some("linear"));

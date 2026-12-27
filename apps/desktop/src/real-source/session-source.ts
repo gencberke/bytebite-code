@@ -217,7 +217,18 @@ export function createRealSessionSource(): RealSessionSource {
           signal.removeEventListener('abort', cancel)
         }
       },
-      change: (change) => invoke('change_extension', { change })
+      change: (change) => invoke('change_extension', { change }),
+      signIn: async (request, signal) => {
+        signal.throwIfAborted()
+        const readId = crypto.randomUUID()
+        const cancel = () => void invoke('cancel_plugin_read', { readId }).catch(() => {})
+        signal.addEventListener('abort', cancel, { once: true })
+        try {
+          await invoke('sign_in_to_server', { request, readId })
+        } finally {
+          signal.removeEventListener('abort', cancel)
+        }
+      }
     },
     dashboard: {
       usage: () => readUsageHistory({ period: 'past7Days' }),

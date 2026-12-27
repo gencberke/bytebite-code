@@ -229,6 +229,27 @@ pub trait Provider: Send + Sync + 'static {
     ) -> Result<Vec<bytebite_code_contracts::MarketPlugin>, String> {
         Err("This harness has no plugin marketplace.".into())
     }
+    /// Change a server in a file the harness rewrites itself.
+    async fn change_server(
+        &self,
+        _workspace: &std::path::Path,
+        _change: &extensions::ServerChange,
+        _registry: Arc<dyn RuntimeRegistry>,
+    ) -> Result<(), String> {
+        Err("This harness has no command for this change.".into())
+    }
+    fn signs_in_to_servers(&self) -> bool {
+        false
+    }
+    /// The harness opens the browser and keeps the credentials.
+    async fn sign_in_to_server(
+        &self,
+        _workspace: &std::path::Path,
+        _name: &str,
+        _request: sign_in::SignInRequest,
+    ) -> Result<(), String> {
+        Err("Sign in to this server from the harness.".into())
+    }
     /// Only a workspace-independent configuration directory is a profile target.
     fn extension_home(&self) -> Option<PathBuf> {
         None

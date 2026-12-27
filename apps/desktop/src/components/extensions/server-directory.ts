@@ -1,14 +1,15 @@
 // Public, operator-documented MCP endpoints. Browsing never contacts them.
-// Adding one writes a disabled native entry. Authentication stays with the harness.
+// Each harness runs its own sign-in and keeps the credentials.
 export type ServerListing = {
   name: string
   id: string
   description: string
   source: string
   kind: 'MCP server'
+  signIn: boolean
 }
-function server(id: string, name: string, description: string, source: string): ServerListing {
-  return { id, name, description, source, kind: 'MCP server' }
+function server(id: string, name: string, description: string, source: string, signIn = true): ServerListing {
+  return { id, name, description, source, kind: 'MCP server', signIn }
 }
 
 const vercel = server('vercel', 'Vercel', 'Search projects, deployments and build logs.', 'https://mcp.vercel.com')
@@ -25,19 +26,38 @@ const openai = server(
   'openai-docs',
   'OpenAI Docs',
   'Look up developer guides and API references.',
-  'https://developers.openai.com/mcp'
+  'https://developers.openai.com/mcp',
+  false
+)
+const sentry = server(
+  'sentry',
+  'Sentry',
+  'Trace errors back to the code that caused them.',
+  'https://mcp.sentry.dev/mcp'
+)
+const elevenLabs = server(
+  'elevenlabs',
+  'ElevenLabs',
+  'Create speech, music and sound effects.',
+  'https://api.elevenlabs.io/v1/mcp'
+)
+const hyperFrames = server(
+  'hyperframes',
+  'HyperFrames',
+  'Edit footage and render videos from HTML.',
+  'https://mcp.heygen.com/mcp/hyperframes/'
 )
 
-export const serverDirectory = [figma, linear, vercel, notion, cloudflare, openai]
+export const serverDirectory = [figma, linear, vercel, notion, cloudflare, openai, sentry, elevenLabs, hyperFrames]
 export const serverCollections = [
   {
     name: 'Build and deploy',
     description: 'Work from a design through deployment.',
-    items: [figma, vercel, cloudflare]
+    items: [figma, vercel, cloudflare, sentry]
   },
   {
-    name: 'Research and plan',
-    description: 'Find documentation, organize notes and track work.',
-    items: [notion, linear, openai]
+    name: 'Audio and video',
+    description: 'Create voiceovers, music and video.',
+    items: [elevenLabs, hyperFrames]
   }
 ]

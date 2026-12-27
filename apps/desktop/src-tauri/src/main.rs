@@ -570,16 +570,31 @@ async fn plugin_marketplace(
     }
 }
 
+/// Cancelled like a catalog read. Dropping the call stops the harness command.
+#[tauri::command]
+async fn sign_in_to_server(
+    engine: State<'_, Engine>,
+    reads: State<'_, CancelledPluginReads>,
+    request: bytebite_code_contracts::ServerSignIn,
+    read_id: String,
+) -> Result<(), String> {
+    let engine = engine.inner().clone();
+    let id = uuid::Uuid::parse_str(&read_id).map_err(|_| "Invalid sign-in.")?;
+    let mut cancelled = reads.0.subscribe();
+    tokio::select! {
+        biased;
+        _ = cancelled.wait_for(|recent| recent.contains(&id)) => Err("Sign-in cancelled.".into()),
+        result = engine.sign_in_to_server(request) => result,
+    }
+}
+
 #[tauri::command]
 async fn change_extension(
     engine: State<'_, Engine>,
     change: bytebite_code_contracts::ExtensionChange,
 ) -> Result<(), String> {
     let engine = engine.inner().clone();
-    background_worker::run("Extension update failed", move || {
-        engine.change_extension(change)
-    })
-    .await?
+    engine.apply_extension(change).await
 }
 
 #[tauri::command]
@@ -966,6 +981,7 @@ fn main() {
             plugin_marketplace,
             cancel_plugin_read,
             change_extension,
+            sign_in_to_server,
             preview_external_sessions,
             import_external_session,
             refresh_external_session,

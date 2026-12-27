@@ -103,6 +103,50 @@ impl Inventory {
 }
 
 impl Engine {
+    /// A launch for this exact profile. An update or a changed binding refuses it.
+    pub(super) fn cli_registry(
+        &self,
+        instance: &str,
+        provider: &Arc<dyn Provider>,
+    ) -> Result<Arc<StoreRuntimeRegistry>, String> {
+        let mut registry = StoreRuntimeRegistry::new(Arc::downgrade(&self.0), instance.to_owned());
+        let state = self.0.lock_state()?;
+        registry.plugin_fences =
+            Some((AdmissionFences::capture(&state, instance), provider.clone()));
+        registry.require_start(&state)?;
+        Ok(Arc::new(registry))
+    }
+
+    /// An empty working folder that inherits no project's configuration.
+    pub(super) async fn cli_directory(
+        &self,
+        instance: &str,
+        provider: &Arc<dyn Provider>,
+    ) -> Result<tempfile::TempDir, String> {
+        let (projects, built_in) = {
+            let state = self.0.lock_state()?;
+            (
+                state.ordered_projects(),
+                state.providers.is_built_in(instance),
+            )
+        };
+        let adapter = provider.clone();
+        Ok(tokio::task::spawn_blocking(move || {
+            let base = std::env::temp_dir().canonicalize().map_err(|_| DIRECTORY)?;
+            // A named profile never gets the default profile exception.
+            let default_home = std::env::home_dir().filter(|_| built_in).and_then(|home| {
+                default_profile_home(&home, adapter.plugin_market()?, &adapter.extension_home()?)
+            });
+            isolated(
+                &base,
+                projects.iter().map(|p| Path::new(&p.root)),
+                default_home.as_deref(),
+            )
+        })
+        .await
+        .map_err(|_| DIRECTORY)??)
+    }
+
     async fn market_binding(
         &self,
         request: &MarketplaceRequest,
@@ -176,40 +220,12 @@ impl Engine {
             .try_lock()
             .map_err(|_| "Another extension operation is in progress.")?;
         let (profile, provider) = self.market_binding(&request).await?;
-        let mut registry =
-            StoreRuntimeRegistry::new(Arc::downgrade(&self.0), request.instance.clone());
-        let (projects, built_in) = {
-            let state = self.0.lock_state()?;
-            registry.plugin_fences = Some((
-                AdmissionFences::capture(&state, &request.instance),
-                provider.clone(),
-            ));
-            registry.require_start(&state)?;
-            (
-                state.ordered_projects(),
-                state.providers.is_built_in(&request.instance),
-            )
-        };
-        let registry = Arc::new(registry);
+        let registry = self.cli_registry(&request.instance, &provider)?;
         let change = request.change.as_ref();
         if profile.market == PluginMarket::OpenCode && change.is_none() {
             return self.package_plugins(&profile.instance).await;
         }
-        let adapter = provider.clone();
-        let directory = tokio::task::spawn_blocking(move || {
-            let base = std::env::temp_dir().canonicalize().map_err(|_| DIRECTORY)?;
-            // A named profile never gets the default profile exception.
-            let default_home = std::env::home_dir().filter(|_| built_in).and_then(|home| {
-                default_profile_home(&home, profile.market, &adapter.extension_home()?)
-            });
-            isolated(
-                &base,
-                projects.iter().map(|p| Path::new(&p.root)),
-                default_home.as_deref(),
-            )
-        })
-        .await
-        .map_err(|_| DIRECTORY)??;
+        let directory = self.cli_directory(&request.instance, &provider).await?;
         if !change.is_some_and(|c| marketplace::direct(profile.market, c)) {
             let items = if profile.market == PluginMarket::OpenCode {
                 self.package_plugins(&profile.instance).await?
