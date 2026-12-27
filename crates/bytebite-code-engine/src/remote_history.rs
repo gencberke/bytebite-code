@@ -31,7 +31,7 @@ fn replace_known_tasks(value: &mut String, known: &[String]) -> bool {
         .collect();
     ids.sort();
     ids.dedup();
-    ids.sort_by(|a, b| b.len().cmp(&a.len()));
+    ids.sort_by_key(|id| std::cmp::Reverse(id.len()));
     let mut changed = false;
     for id in ids {
         if value.contains(&id) {

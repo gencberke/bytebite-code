@@ -247,6 +247,21 @@ fn a_step_returns_the_pages_it_asks_for() {
     assert_eq!(store.return_step().unwrap(), before - STEP_PAGES);
 }
 
+/// Grow a real WAL by reusing the same pages. One huge deletion would also
+/// time hundreds of unrelated vacuum steps and their rests on slow disks.
+fn leave_long_log(store: &mut HistoryStore, sequence: u32) {
+    store
+        .connection
+        .pragma_update(None, "wal_autocheckpoint", 0)
+        .unwrap();
+    for n in 0..4 {
+        save_session(store, sequence + 2 * n, "gone", 5);
+        remove_session(store, sequence + 2 * n + 1, "gone");
+    }
+    assert!(log_bytes(&store.path) > LOG_LIMIT);
+    assert!(store.returnable_pages().unwrap() > KEPT_PAGES);
+}
+
 #[test]
 fn a_log_a_reader_holds_ends_the_pass_and_the_next_one_finishes() {
     let directory = tempfile::tempdir().unwrap();
@@ -258,9 +273,7 @@ fn a_log_a_reader_holds_ends_the_pass_and_the_next_one_finishes() {
     reader
         .execute_batch("BEGIN; SELECT * FROM metadata;")
         .unwrap();
-    save_session(store, 1, "gone", 18);
-    remove_session(store, 2, "gone");
-    assert!(log_bytes(&store.path) > LOG_LIMIT);
+    leave_long_log(store, 1);
     let free = store.returnable_pages().unwrap();
     state.returning_space = true;
     drop(state);
@@ -303,8 +316,7 @@ fn a_long_log_left_by_the_last_run_does_not_stop_the_return() {
     let directory = tempfile::tempdir().unwrap();
     let mut store = HistoryStore::open(directory.path()).unwrap();
     save_session(&mut store, 1, "kept", 1);
-    save_session(&mut store, 2, "gone", 18);
-    remove_session(&mut store, 3, "gone");
+    leave_long_log(&mut store, 2);
     let left = left_open(&store);
     let path = left.path().join("history.sqlite3");
     let log = left.path().join("history.sqlite3-wal");
