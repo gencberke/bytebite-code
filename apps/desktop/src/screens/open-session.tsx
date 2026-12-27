@@ -75,12 +75,12 @@ export const OpenSession = memo(function OpenSession({
     [conversation?.questions, selected]
   )
   const block = useMemo(() => shownBlock(view.block, !!control), [view.block, control])
-  const { inSessions, scene, movement, strength } = useChosenScene(controller.source, 'session')
+  const { inSessions, scene, movement, strength, behindText } = useChosenScene(controller.source, 'session')
   return (
     <SenderSessions.Provider value={controller}>
       <SessionScene
         inspectorOpen={inspectorOpen}
-        view={inSessions && scene !== 'none' ? { scene, movement, strength } : undefined}
+        view={inSessions && scene !== 'none' ? { scene, movement, strength, behindText } : undefined}
         moving={sceneMoving}
       >
         <SessionView

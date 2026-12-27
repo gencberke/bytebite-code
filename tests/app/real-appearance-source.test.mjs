@@ -12,6 +12,7 @@ const saved = {
   newSessionScene: 'orbit',
   sceneMovement: 'slow',
   sceneStrength: 'bold',
+  sceneBehindText: 'visible',
   sceneInSessions: true,
   font: 'geist',
   uiFontSize: 15,
@@ -53,6 +54,7 @@ test('a saved value from another version keeps the fields it can read and defaul
         newSessionScene: 'volcano',
         sceneMovement: 'warp',
         sceneStrength: 2,
+        sceneBehindText: 'gone',
         sceneInSessions: 'yes',
         uiFontSize: 30,
         codeFontSize: '13',
@@ -71,6 +73,7 @@ test('a saved value from another version keeps the fields it can read and defaul
     newSessionScene: 'ocean',
     sceneMovement: 'normal',
     sceneStrength: 'standard',
+    sceneBehindText: 'clear',
     sceneInSessions: false,
     uiFontSize: 14,
     codeFontSize: 12

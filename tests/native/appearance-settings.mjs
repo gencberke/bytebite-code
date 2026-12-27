@@ -1,4 +1,4 @@
-import { chooseSetting } from './steps/settings-steps.mjs'
+import { chooseScene, chooseSetting, sceneTile } from './steps/settings-steps.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -14,8 +14,15 @@ export async function appearanceSettings(app) {
     await browser.$('aside[aria-label="Settings pages"]').$(`button=${page}`).click()
     await browser.$(`button[aria-label^="${setting}, "]`).waitForDisplayed()
   }
+  const chosen = (name) =>
+    until(async () => (await sceneTile(browser, name).getAttribute('aria-checked')) === 'true', `${name} is chosen`)
   const openAppearance = () => openPage('Appearance', 'Motion')
-  const openScene = () => openPage('Scene', 'New session scene')
+  const openScene = async () => {
+    if (!(await browser.$('[data-slot="settings-page"]').isExisting()))
+      await browser.$('button[aria-label="Settings"]').click()
+    await browser.$('aside[aria-label="Settings pages"]').$('button=Scene').click()
+    await browser.$('[data-slot="scene-preview"]').waitForDisplayed()
+  }
   const saved = () =>
     until(
       async () => (await browser.$('[data-slot="settings-save-status"]').getAttribute('data-save-status')) === 'saved',
@@ -141,8 +148,8 @@ export async function appearanceSettings(app) {
   await app.terminal('completed', { expand: false })
 
   await openScene()
-  await browser.$('button[aria-label="New session scene, Ocean"]').waitForDisplayed()
-  await chooseSetting(browser, 'New session scene', 'Orbit')
+  await chosen('Ocean')
+  await chooseScene(browser, 'Orbit')
   await saved()
   await openAppearance()
   await chooseMotion('Reduced', 'reduced')
@@ -151,7 +158,7 @@ export async function appearanceSettings(app) {
   await app.open()
   browser = app.browser
   await openScene()
-  await browser.$('button[aria-label="New session scene, Orbit"]').waitForDisplayed()
+  await chosen('Orbit')
   await openAppearance()
   await browser.$('button[aria-label="Motion, Reduced"]').waitForDisplayed()
   assert.equal(await browser.execute(() => document.documentElement.dataset.motion), 'reduced')
@@ -178,7 +185,7 @@ export async function appearanceSettings(app) {
   }
   await openScene()
   for (const scene of ['Orbit', 'Koi pond', 'Meadow', 'Migration', 'Worm Road', 'Ocean']) {
-    await chooseSetting(browser, 'New session scene', scene)
+    await chooseScene(browser, scene)
     await saved()
     await closeSettings()
     await browser.$('button[aria-label="New session tab"]').click()
@@ -201,7 +208,7 @@ export async function appearanceSettings(app) {
   await browser.$('button=Copy prompt').waitForDisplayed()
   await browser.$('button=Copy prompt').scrollIntoView({ block: 'center' })
   await browser.saveScreenshot(join(app.output, 'app-own-scene-settings.png'))
-  await chooseSetting(browser, 'New session scene', 'Night Shift')
+  await chooseScene(browser, 'Night Shift')
   await saved()
   await closeSettings()
   await app.close()
@@ -212,7 +219,7 @@ export async function appearanceSettings(app) {
   await browser.saveScreenshot(join(app.output, 'app-scene-own.png'))
   await rm(join(folder, 'night-shift.json'))
   await openScene()
-  await browser.$('button[aria-label="New session scene, night-shift.json (unavailable)"]').waitForDisplayed()
+  await chosen('night-shift.json (unavailable)')
   await closeSettings()
   await browser.$('canvas[data-slot="scene-backdrop"]').waitForDisplayed()
   await browser.saveScreenshot(join(app.output, 'app-scene-own-missing.png'))
@@ -228,9 +235,13 @@ export async function appearanceSettings(app) {
   await openSession()
   await scene().waitForExist({ reverse: true })
   await openScene()
-  await chooseSetting(browser, 'New session scene', 'Orbit')
+  await chooseScene(browser, 'Orbit')
   await chooseSetting(browser, 'Scene movement', 'Lively')
   await chooseSetting(browser, 'Scene strength', 'Bold')
+  await chooseSetting(browser, 'Behind text', 'Faded')
+  await saved()
+  await browser.saveScreenshot(join(app.output, 'app-scene-behind-text.png'))
+  await chooseSetting(browser, 'Behind text', 'Clear')
   await browser.$('button[aria-label="Show in sessions"]').click()
   await saved()
   await browser.$('section[aria-label="Scene"]').scrollIntoView()
@@ -264,7 +275,7 @@ export async function appearanceSettings(app) {
   await browser.saveScreenshot(join(app.output, 'app-scene-in-wide-session.png'))
   await browser.setWindowSize(width, height)
   await openScene()
-  await chooseSetting(browser, 'New session scene', 'None')
+  await chooseScene(browser, 'None')
   await saved()
   await browser.$('button[aria-label^="Scene movement, "]').waitForExist({ reverse: true })
   await closeSettings()

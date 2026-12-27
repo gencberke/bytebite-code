@@ -61,13 +61,17 @@ test('the folder offers its good files, explains the others and keeps an unchang
   source.subscribe(() => published++)
   await source.refresh()
   const view = ownScenesView(source, source.read())
-  assert.deepEqual(view.scenes, [{ file: 'bay.json', name: 'Lighthouse Bay' }])
+  assert.deepEqual(
+    view.scenes.map(({ file, name }) => [file, name]),
+    [['bay.json', 'Lighthouse Bay']]
+  )
   assert.equal(view.problems.length, 2)
   assert.match(view.problems[0]!, /^bad\.json: field must be one of/)
   assert.equal(view.problems[1], 'big.json: is larger than 256 KB')
 
   const shown = chosenScene({ custom: 'bay.json' }, source.read())
   assert.ok(typeof shown === 'object')
+  assert.equal(view.scenes[0]!.scene, shown, 'Settings previews the scene New session draws')
   await source.refresh()
   assert.equal(published, 1, 'an unchanged folder is not published again')
   assert.equal(chosenScene({ custom: 'bay.json' }, source.read()), shown)
@@ -80,7 +84,7 @@ test('the folder offers its good files, explains the others and keeps an unchang
 })
 
 test('a scene of the user’s own goes through Settings and back unchanged', () => {
-  const saved = { ...defaultAppearance, newSessionScene: { custom: 'bay.json' } }
+  const saved = { ...defaultAppearance, newSessionScene: { custom: 'bay.json' }, sceneBehindText: 'faded' as const }
   assert.deepEqual(appearanceFromSettings(appearanceSettingsValue(saved)), saved)
 })
 

@@ -78,12 +78,13 @@ export function LaunchPane({
       name,
       revision: profile?.revision
     }))
-  const { scene, movement, strength } = useChosenScene(controller.source)
+  const { scene, movement, strength, behindText } = useChosenScene(controller.source)
   return (
     <NewSessionLaunch
       scene={scene}
       sceneMovement={movement}
       sceneStrength={strength}
+      sceneBehindText={behindText}
       waiting={{ count: waiting.length, onOpen: () => void controller.select(waiting[0]?.id) }}
       actions={
         <LaunchActions>

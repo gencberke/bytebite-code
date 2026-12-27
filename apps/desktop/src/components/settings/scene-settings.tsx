@@ -1,27 +1,75 @@
+import type { Scene } from '@/components/brand/scene-definition'
+import { SceneStill } from '@/components/brand/scene-still'
 import type { SceneId } from '@/components/brand/scenes'
 import { ClipboardWriter } from '@/components/session-timeline/copy-button'
 import { Button } from '@/components/ui/button'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { useContext, useEffect, useState } from 'react'
 import { RowError } from './provider-parts'
+import { ScenePreview, type SceneSurface } from './scene-preview'
 import { ChoiceRow, SettingsGroup, SettingsRow, SwitchRow } from './settings-rows'
 import type { AppearanceSettingsValue, OwnScenesView, SceneSetting } from './settings-sections'
 
-const appScenes: Record<'none' | SceneId, string> = {
-  none: 'None',
-  ocean: 'Ocean',
-  orbit: 'Orbit',
-  koiPond: 'Koi pond',
-  meadow: 'Meadow',
-  migration: 'Migration',
-  wormRoad: 'Worm Road'
-}
+const appScenes: ['none' | SceneId, string][] = [
+  ['none', 'None'],
+  ['ocean', 'Ocean'],
+  ['orbit', 'Orbit'],
+  ['koiPond', 'Koi pond'],
+  ['meadow', 'Meadow'],
+  ['migration', 'Migration'],
+  ['wormRoad', 'Worm Road']
+]
+
+/** `scene` is what to draw: nothing for None and for a file that is gone. */
+type SceneOption = { id: SceneSetting; label: string; scene?: SceneId | Scene }
 
 /** The app's scenes, then the user's by name. A chosen file that is gone keeps its place in the list. */
-function sceneOptions(value: SceneSetting, own: OwnScenesView | undefined) {
-  const options: Record<string, string> = { ...appScenes }
-  for (const { file, name } of own?.scenes ?? []) options[`file:${file}`] = name
-  if (!(value in options)) options[value] = `${value.slice('file:'.length)} (unavailable)`
-  return options as Record<SceneSetting, string>
+function sceneOptions(value: SceneSetting, own: OwnScenesView | undefined): SceneOption[] {
+  const options: SceneOption[] = appScenes.map(([id, label]) => ({ id, label, scene: id === 'none' ? undefined : id }))
+  for (const { file, name, scene } of own?.scenes ?? []) options.push({ id: `file:${file}`, label: name, scene })
+  if (!options.some(({ id }) => id === value))
+    options.push({ id: value, label: `${value.slice('file:'.length)} (unavailable)` })
+  return options
+}
+
+/** The scenes as their own drawings, picked like Dashboard's layouts. */
+function ScenePicker({
+  value,
+  options,
+  onChange
+}: {
+  value: SceneSetting
+  options: SceneOption[]
+  onChange: (value: SceneSetting) => void
+}) {
+  return (
+    <ToggleGroup
+      type="single"
+      aria-label="Scene"
+      className="grid w-full grid-cols-[repeat(auto-fill,minmax(--spacing(24),1fr))]"
+      value={value}
+      onValueChange={(next) => {
+        const option = options.find(({ id }) => id === next)
+        if (option) onChange(option.id)
+      }}
+    >
+      {options.map(({ id, label, scene }) => (
+        <ToggleGroupItem
+          key={id}
+          value={id}
+          title={label}
+          className="h-full flex-col gap-1.5 p-1.5 text-center whitespace-normal"
+        >
+          {scene ? (
+            <SceneStill scene={scene} className="h-14 w-full rounded-md bg-chat-canvas" />
+          ) : (
+            <span aria-hidden="true" className="h-14 w-full rounded-md bg-chat-canvas" />
+          )}
+          <span className="line-clamp-2 wrap-anywhere">{label}</span>
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
+  )
 }
 
 /** How the user adds a scene: the prompt for their agent, the folder it writes to and what went wrong. */
@@ -77,7 +125,7 @@ function OwnScenes({ prompt, problems, onOpenFolder }: OwnScenesView) {
   )
 }
 
-/** The Scene page: the drawing behind New session, how it moves, and how to add one. */
+/** The Scene page: a live preview over the choices that shape it, and how to add a scene. */
 export function SceneSettings({
   value,
   ownScenes,
@@ -88,16 +136,42 @@ export function SceneSettings({
   ownScenes?: OwnScenesView
   onValueChange: (value: AppearanceSettingsValue) => void
 }) {
+  const [surface, setSurface] = useState<SceneSurface>('launch')
+  const options = sceneOptions(value.scene, ownScenes)
+  const chosen = options.find(({ id }) => id === value.scene)
+  // The ocean stands in for a file that is gone, as in the app.
+  const drawn = value.scene === 'none' ? undefined : (chosen?.scene ?? 'ocean')
+  const shown = surface === 'launch' || value.sceneInSessions
   return (
     <>
       <SettingsGroup title="Scene" showTitle={false}>
-        <ChoiceRow
-          label="New session scene"
-          description="The animated drawing behind the New session page."
-          value={value.scene}
-          options={sceneOptions(value.scene, ownScenes)}
-          onChange={(scene) => onChange({ ...value, scene })}
-        />
+        <div className="flex flex-col gap-3 px-3 py-2">
+          <div className="relative">
+            <ScenePreview
+              surface={surface}
+              scene={shown ? drawn : undefined}
+              movement={value.sceneMovement}
+              strength={value.sceneStrength}
+              behindText={value.sceneBehindText}
+            />
+            <ToggleGroup
+              type="single"
+              aria-label="Preview"
+              className="absolute top-2 right-2 bg-popover"
+              value={surface}
+              onValueChange={(next) => {
+                if (next === 'launch' || next === 'session') setSurface(next)
+              }}
+            >
+              <ToggleGroupItem value="launch">New session</ToggleGroupItem>
+              <ToggleGroupItem value="session">Session</ToggleGroupItem>
+            </ToggleGroup>
+          </div>
+          <p className="px-1 text-xs text-muted-foreground empty:hidden" aria-live="polite">
+            {drawn && !shown ? 'Turn on Show in sessions to see the scene here.' : null}
+          </p>
+          <ScenePicker value={value.scene} options={options} onChange={(scene) => onChange({ ...value, scene })} />
+        </div>
         {value.scene === 'none' ? null : (
           <>
             <ChoiceRow
@@ -113,11 +187,21 @@ export function SceneSettings({
               options={{ subtle: 'Subtle', standard: 'Standard', bold: 'Bold' }}
               onChange={(sceneStrength) => onChange({ ...value, sceneStrength })}
             />
+            <ChoiceRow
+              label="Behind text"
+              description="How much of the scene stays where text passes over it."
+              value={value.sceneBehindText}
+              options={{ clear: 'Clear', faded: 'Faded', visible: 'Visible' }}
+              onChange={(sceneBehindText) => onChange({ ...value, sceneBehindText })}
+            />
             <SwitchRow
               label="Show in sessions"
-              description="Also plays the scene beside conversations, clear of the text."
+              description="Also plays the scene in conversations."
               checked={value.sceneInSessions}
-              onChange={(sceneInSessions) => onChange({ ...value, sceneInSessions })}
+              onChange={(sceneInSessions) => {
+                setSurface('session')
+                onChange({ ...value, sceneInSessions })
+              }}
             />
           </>
         )}

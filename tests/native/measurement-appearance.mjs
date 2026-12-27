@@ -19,7 +19,7 @@
  * and `BYTEBITE_CODE_MEASURE_WINDOW_SIZE` change the page or the window's size and
  * place afterwards.
  */
-import { chooseSetting } from './steps/settings-steps.mjs'
+import { chooseScene, chooseSetting } from './steps/settings-steps.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -223,9 +223,15 @@ export async function applyMeasuredAppearance(app, defaults = {}) {
     if (wanted.motion) await choose('Motion', MOTIONS[wanted.motion])
     if (wanted.translucency) await choose('Transparency', LABELS[wanted.translucency])
     if (wanted.scene) await browser.$('aside[aria-label="Settings pages"]').$('button=Scene').click()
-    if (wanted.scene === 'none') await choose('New session scene', 'None')
-    else if (wanted.scene) {
-      await choose('New session scene', 'Orbit')
+    if (wanted.scene === 'none') {
+      await chooseScene(browser, 'None')
+      await until(
+        async () =>
+          (await browser.$('[data-slot="settings-save-status"]').getAttribute('data-save-status')) === 'saved',
+        'no scene saved'
+      )
+    } else if (wanted.scene) {
+      await chooseScene(browser, 'Orbit')
       await choose('Scene movement', wanted.scene === 'sessions' ? 'Normal' : 'Still')
       const shown = browser.$('button[aria-label="Show in sessions"]')
       if ((await shown.getAttribute('aria-checked')) !== 'true') await shown.click()

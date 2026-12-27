@@ -193,7 +193,7 @@ async function withStage(t: TestContext, run: (stage: Stage) => Promise<void>) {
 
 type Shown = Pick<
   ComponentProps<typeof SceneBackdropType>,
-  'moving' | 'movement' | 'strength' | 'quiet' | 'sides' | 'onFrame'
+  'moving' | 'movement' | 'strength' | 'behindText' | 'quiet' | 'sides' | 'onFrame'
 >
 
 async function mount(props: Shown = {}) {
@@ -509,6 +509,12 @@ test('a scene whose text leaves it no room rests until there is some', async (t)
     const widened = stage.draws()
     await wait(400)
     assert.ok(stage.draws() > widened, 'room beside the text sets it moving')
+
+    await stage.resize(776, 600)
+    await scene.render({ moving: true, quiet: { current: column }, behindText: 'faded' })
+    const kept = stage.draws()
+    await wait(400)
+    assert.ok(stage.draws() > kept, 'a scene kept behind the text needs no room beside it')
     await scene.unmount()
   })
 })

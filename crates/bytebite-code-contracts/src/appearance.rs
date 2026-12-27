@@ -111,6 +111,17 @@ pub enum SceneStrength {
     Bold,
 }
 
+/// How much of the scene stays drawn behind the text in front of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SceneBehindText {
+    /// The scene gives way to the text, as it always did.
+    #[default]
+    Clear,
+    Faded,
+    Visible,
+}
+
 /// One file in the user's scenes folder, as text the renderer checks.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -150,6 +161,7 @@ pub struct AppearancePreferences {
     pub new_session_scene: NewSessionScene,
     pub scene_movement: SceneMovement,
     pub scene_strength: SceneStrength,
+    pub scene_behind_text: SceneBehindText,
     /// Whether the scene also plays, beside an open Session's conversation.
     pub scene_in_sessions: bool,
     pub font: InterfaceFont,
@@ -171,6 +183,7 @@ impl Default for AppearancePreferences {
             new_session_scene: NewSessionScene::default(),
             scene_movement: SceneMovement::default(),
             scene_strength: SceneStrength::default(),
+            scene_behind_text: SceneBehindText::default(),
             scene_in_sessions: false,
             font: InterfaceFont::default(),
             ui_font_size: DEFAULT_UI_FONT_SIZE,
@@ -240,6 +253,9 @@ impl AppearancePreferences {
         if let Some(Ok(strength)) = field("sceneStrength").map(serde_json::from_value) {
             preferences.scene_strength = strength;
         }
+        if let Some(Ok(behind)) = field("sceneBehindText").map(serde_json::from_value) {
+            preferences.scene_behind_text = behind;
+        }
         if let Some(Ok(shown)) = field("sceneInSessions").map(serde_json::from_value) {
             preferences.scene_in_sessions = shown;
         }
@@ -274,7 +290,7 @@ mod tests {
 
     #[test]
     fn unreadable_fields_keep_their_defaults_and_the_rest_is_used() {
-        let stored = json!({"mode": "dark", "colorTheme": "sepia", "contrast": "high", "providerColors": false, "translucency": "high", "motion": "reduced", "newSessionScene": "koiPond", "sceneMovement": "slow", "sceneStrength": "loud", "sceneInSessions": true});
+        let stored = json!({"mode": "dark", "colorTheme": "sepia", "contrast": "high", "providerColors": false, "translucency": "high", "motion": "reduced", "newSessionScene": "koiPond", "sceneMovement": "slow", "sceneStrength": "loud", "sceneBehindText": "visible", "sceneInSessions": true});
         assert_eq!(
             AppearancePreferences::from_setting(&stored),
             AppearancePreferences {
@@ -285,6 +301,7 @@ mod tests {
                 motion: MotionPreference::Reduced,
                 new_session_scene: NewSessionScene::KoiPond,
                 scene_movement: SceneMovement::Slow,
+                scene_behind_text: SceneBehindText::Visible,
                 scene_in_sessions: true,
                 ..AppearancePreferences::default()
             }

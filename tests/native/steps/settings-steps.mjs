@@ -12,6 +12,17 @@ export async function chooseSetting(browser, label, value) {
   await browser.$('[role="menuitemradio"]').waitForExist({ reverse: true })
 }
 
+/** Pick a scene from the drawings on the Scene page. */
+export async function chooseScene(browser, name) {
+  const tile = sceneTile(browser, name)
+  await tile.waitForDisplayed()
+  await tile.scrollIntoView({ block: 'center' })
+  await tile.click()
+  await browser.waitUntil(async () => (await tile.getAttribute('aria-checked')) === 'true')
+}
+
+export const sceneTile = (browser, name) => browser.$(`[role="radiogroup"][aria-label="Scene"] button[title="${name}"]`)
+
 /** The words of every option a Settings choice offers. */
 export async function settingOptions(browser, label) {
   const trigger = browser.$(`button[aria-label^="${label}, "]`)

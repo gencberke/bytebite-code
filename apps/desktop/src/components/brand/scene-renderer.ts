@@ -54,6 +54,8 @@ uniform vec2 uGrid;
 uniform float uCellAspect;
 uniform float uTime;
 uniform vec4 uCalm;
+// The share of the ink the quiet zone keeps.
+uniform float uKept;
 uniform sampler2D uShapes;
 // Three for each figure: x, y and its heading's cosine and sine; length, shape, ink and bend;
 // the tail's swing, where in its beat it is and how wide its wings are open.
@@ -82,12 +84,13 @@ void main() {
   vec2 p = vec2(gl_FragCoord.x * uCellAspect, uGrid.y - gl_FragCoord.y) / uGrid.y;
   vec2 cellSize = vec2(uCellAspect, 1.0) / uGrid.y;
   // 0 inside the quiet zone, 1 outside it. The zone is a superellipse, nearly a rounded
-  // rectangle, the shape of the column in front, and gives way gradually. Nothing is drawn inside it.
+  // rectangle, the shape of the column in front, and gives way gradually. Inside it only the kept
+  // share of the ink is drawn: nothing, unless the reader asked for some.
   float quiet = 1.0;
   if (uCalm.z > 0.0) {
     vec2 q = (p - uCalm.xy) / uCalm.zw;
     q *= q;
-    quiet = smoothstep(0.9, 1.35, sqrt(sqrt(dot(q, q))));
+    quiet = mix(uKept, 1.0, smoothstep(0.9, 1.35, sqrt(sqrt(dot(q, q)))));
     if (quiet <= 0.0) {
       cell = vec4(0.0);
       return;
@@ -274,7 +277,14 @@ export type SceneLook = {
  * rounded rectangle, whose middle is in shares of the canvas and whose half-width and half-height
  * are in device pixels.
  */
-export type SceneCalm = { x: number; y: number; width: number; height: number }
+export type SceneCalm = {
+  x: number
+  y: number
+  width: number
+  height: number
+  /** The share of the scene's ink that stays inside it. */
+  kept: number
+}
 
 export type SceneRenderer = {
   /**
@@ -369,7 +379,7 @@ type CellPass = {
 /** A scene file's cells, worked out on the GPU from its field and figures. */
 function computedCells(gl: WebGL2RenderingContext, definition: Scene, sheet: ShapeSheet): CellPass {
   const scene = compile(gl, sceneShader(definition, sheet.deepest))
-  const at = uniforms(gl, scene, ['uGrid', 'uCellAspect', 'uTime', 'uCalm', 'uShapes', 'uFigures'])
+  const at = uniforms(gl, scene, ['uGrid', 'uCellAspect', 'uTime', 'uCalm', 'uKept', 'uShapes', 'uFigures'])
   texture(gl, 0, gl.LINEAR)
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, sheet.width, SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, sheet.pixels)
   const target = gl.createFramebuffer()
@@ -389,6 +399,7 @@ function computedCells(gl: WebGL2RenderingContext, definition: Scene, sheet: Sha
     setCalm(calm) {
       gl.useProgram(scene)
       gl.uniform4f(at.uCalm, calm?.x ?? 0, calm?.y ?? 0, calm?.width ?? 0, calm?.height ?? 0)
+      gl.uniform1f(at.uKept, calm?.kept ?? 0)
     },
     draw(time, picture, first, end) {
       if (picture instanceof CellCanvas) return
@@ -455,7 +466,7 @@ function setUpScene(
     const height = rows * cell.height
     quiet =
       calm && height
-        ? { x: calm.x * aspect(), y: calm.y, width: calm.width / height, height: calm.height / height }
+        ? { x: calm.x * aspect(), y: calm.y, width: calm.width / height, height: calm.height / height, kept: calm.kept }
         : undefined
     pass.setCalm?.(quiet)
   }

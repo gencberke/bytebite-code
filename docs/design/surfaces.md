@@ -652,8 +652,15 @@ expand the implementation scope above.
   Neutral's lightness steps and add one tint per mode, Midnight and Forest one
   accent for the focus ring and links. Appearance (System/
   Light/Dark, color theme, contrast, Motion, the Scene group of D-98, the Text group of D-59 and Transparency) is
-  saved and applied by the real app. Below the scene choice, Create your own scene copies the
-  prompt for an agent, opens the scenes folder and lists files the app cannot draw (D-98).
+  saved and applied by the real app.
+- Scene opens with a live preview of New session or a session, drawn by the app's own
+  scene at the window's proportions, so every choice shows at once (owner request,
+  2026-12-27). Under it each scene is picked from its own still drawing, then come
+  movement, strength, Behind text and Show in sessions; changing the last one turns the
+  preview to a session. Create a scene copies the prompt for an agent, opens the scenes
+  folder and lists files the app cannot draw (D-98). `settings/settings:scene` and
+  `session-view/session-scene:fadedBehindText` and `visibleBehindText` were accepted as
+  previews by the owner on 2026-12-27; the assembled app is not yet compared.
 - The UI system pass's bolder moves (GEN-63), approved in their fixtures on
   2026-11-16: an empty surface has one 20px title (New session gave its title up for
   the hammerhead in the Capy revision, and the landing that carried the other one

@@ -300,10 +300,10 @@ test('Every page is listed under its group, and another page opens at the top', 
         [...group.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === name)!
       await click(page('Appearance'))
       assert.ok(container.querySelector('button[aria-label^="Color theme, "]'))
-      assert.equal(container.querySelector('button[aria-label^="New session scene, "]'), null)
+      assert.equal(container.querySelector('[data-slot="scene-preview"]'), null)
       assert.equal(content().scrollTop, 0)
       await click(page('Scene'))
-      assert.ok(container.querySelector('button[aria-label^="New session scene, "]'))
+      assert.ok(container.querySelector('[data-slot="scene-preview"]'))
       assert.equal(page('Scene').getAttribute('aria-current'), 'page')
     },
     true

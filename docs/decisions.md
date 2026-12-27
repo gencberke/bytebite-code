@@ -2164,9 +2164,13 @@ offers more scenes in the same drawing style, and later lets users add their own
    leaves New session plain and starts no canvas; Scene movement (Still, Slow,
    Normal, Lively), which changes the pace and not the 8 frames a second; and
    Scene strength (Subtle, Standard, Bold). Reduced motion still wins.
+   Behind text (owner, 2026-12-27) sets how much of the ink stays where text
+   passes over the scene, on New session and in sessions: Clear, the default,
+   keeps none, Faded 30% and Visible 60%.
 6. **In sessions, off by default (owner, 2026-12-26).** Show in sessions plays
    the scene in the empty room beside a conversation at its usual strength. It
-   fades out toward the text column and nothing is drawn behind the text. It
+   fades out toward the text column and, with Behind text at Clear, nothing is
+   drawn behind the text. It
    moves in the pane in use alone, rests while something covers it or the pane
    leaves it no room, and carries on when another Session is selected. This
    extends D-68's one decorative motion to conversations for readers who ask
@@ -2186,6 +2190,10 @@ whole computer's.
 | GPU while streaming | 5% | 25% | 29% |
 | Power while streaming | 4.2 W | 5.0 W | 5.2 W |
 | WebContent peak while streaming | 199 MB | 245 MB | 359 MB |
+
+These figures are for Clear. Faded and Visible also draw the middle of the
+conversation, on one full-width canvas under the text; their cost is not yet
+measured.
 
 Moving costs 2 to 3% of one core, inside D-68's 5% budget. No scrolling frame
 passed 33 ms with or without it. The added memory and GPU use are why Show in
@@ -2241,7 +2249,7 @@ separate pages ahead of new areas such as remote access.
 - A choice is always the same menu button at one width, a binary setting a
   switch, an action an outline button, all at the row's right edge. A setting
   whose neighbours are choices is a choice too, even with two values. Two
-  exceptions: Dashboard's layout is picked from its drawings, and a provider's own
+  exceptions: Dashboard's layout and the scene are picked from their drawings, and a provider's own
   repairs (Sign in, Install guide, Check again, Update) sit under its status text.
 - Expandable section headings under the current page were considered and left
   out: a page short enough to scan does not need its own table of contents, and

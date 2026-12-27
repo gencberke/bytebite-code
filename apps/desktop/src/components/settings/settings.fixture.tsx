@@ -15,6 +15,16 @@ export const appearance = defineFixture({
   )
 })
 
+/** The live preview, the scenes as their drawings and the choices under them. */
+export const scene = defineFixture({
+  width: 1100,
+  render: () => (
+    <div className="h-220">
+      <SettingsDemo pageId="scene" />
+    </div>
+  )
+})
+
 /** A file in the user's scenes folder that the app cannot draw. */
 export const sceneProblem = defineFixture({
   width: 1100,

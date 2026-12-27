@@ -77,7 +77,7 @@ function Cost() {
       renderer.resize(LARGE.width * scale, LARGE.height * scale, getComputedStyle(canvas).fontFamily, 6 * scale)
       // Inked as the visible scenes are: with no look, every character is transparent.
       renderer.setLook(lookOf(canvas))
-      renderer.setCalm({ ...CALM, width: CALM.width * scale, height: CALM.height * scale })
+      renderer.setCalm({ ...CALM, width: CALM.width * scale, height: CALM.height * scale, kept: 0 })
       const grid = renderer.grid()
       const pictureAt = pictureOf(scene)
       const pixel = new Uint8Array(4)

@@ -31,7 +31,7 @@ export function RemoteLaunchPane({
   notices: ReactNode
 }) {
   const { sessions, projects } = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
-  const { scene, movement, strength } = useChosenScene(controller.source)
+  const { scene, movement, strength, behindText } = useChosenScene(controller.source)
   const remote = useContext(RemoteSessionContext)
   const source = controller.source
   const { connected, selectionPending } = useSyncExternalStore(controller.frame.subscribe, controller.frame.read)
@@ -60,6 +60,7 @@ export function RemoteLaunchPane({
       scene={scene}
       sceneMovement={movement}
       sceneStrength={strength}
+      sceneBehindText={behindText}
       covered={covered}
       location={{ kind: 'folder', path: folder }}
       gitKnown={false}

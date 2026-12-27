@@ -1,5 +1,6 @@
+import type { Scene } from '@/components/brand/scene-definition'
 import type { SceneId } from '@/components/brand/scenes'
-import type { SceneMovement, SceneStrength } from '@/components/brand/scene-backdrop'
+import type { SceneBehindText, SceneMovement, SceneStrength } from '@/components/brand/scene-backdrop'
 import type { TimelineDetail } from '@/components/session-timeline/timeline-detail'
 import { isWindowsPlatform, supportsWindowTransparency } from '@/lib/desktop-platform'
 import { ChoiceRow, SettingsGroup, SwitchRow } from './settings-rows'
@@ -18,7 +19,7 @@ export const isOwnScene = (scene: SceneSetting): scene is `file:${string}` => sc
 
 /** The scenes in the user's folder, what is wrong with the files that have none, and how to add one. */
 export type OwnScenesView = {
-  scenes: { file: string; name: string }[]
+  scenes: { file: string; name: string; scene: Scene }[]
   problems: string[]
   /** What the user gives their agent. */
   prompt: string
@@ -35,6 +36,8 @@ export type AppearanceSettingsValue = {
   scene: SceneSetting
   sceneMovement: SceneMovement
   sceneStrength: SceneStrength
+  /** How much of the scene stays behind text. */
+  sceneBehindText: SceneBehindText
   /** Whether the scene also plays beside an open Session's conversation. */
   sceneInSessions: boolean
   /** One choice for the whole window: the desktop shows through every surface (D-59). */

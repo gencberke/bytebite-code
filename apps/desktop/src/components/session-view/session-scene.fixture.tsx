@@ -1,4 +1,4 @@
-import type { SceneStrength } from '@/components/brand/scene-backdrop'
+import type { SceneBehindText, SceneStrength } from '@/components/brand/scene-backdrop'
 import type { SceneId } from '@/components/brand/scenes'
 import { ComposerDemo } from '@/components/composer/composer-demo'
 import { AssistantMessage } from '@/components/session-timeline/assistant-message'
@@ -11,10 +11,18 @@ import { SessionView } from './session-view'
 import { turns } from './turn-navigator-samples'
 
 /** A conversation with the scene behind it, as Appearance → Show in sessions gives. */
-function Behind({ scene, strength }: { scene: SceneId; strength?: SceneStrength }) {
+function Behind({
+  scene,
+  strength,
+  behindText
+}: {
+  scene: SceneId
+  strength?: SceneStrength
+  behindText?: SceneBehindText
+}) {
   return (
     <div className="relative flex h-170 w-full flex-col bg-chat-canvas">
-      <SessionScene view={{ scene, strength }} moving={false}>
+      <SessionScene view={{ scene, strength, behindText }} moving={false}>
         <SessionView
           timeline={turns.map((turn, index) => (
             <SessionTurn
@@ -40,4 +48,13 @@ function Behind({ scene, strength }: { scene: SceneId; strength?: SceneStrength 
 export const ocean = defineFixture({ width: 1120, render: () => <Behind scene="ocean" /> })
 export const orbit = defineFixture({ width: 1120, render: () => <Behind scene="orbit" /> })
 export const bold = defineFixture({ width: 1120, render: () => <Behind scene="orbit" strength="bold" /> })
+/** The scene kept behind the text, by the two amounts Settings → Scene offers. */
+export const fadedBehindText = defineFixture({
+  width: 1120,
+  render: () => <Behind scene="orbit" behindText="faded" />
+})
+export const visibleBehindText = defineFixture({
+  width: 1120,
+  render: () => <Behind scene="orbit" behindText="visible" />
+})
 export const wormRoad = defineFixture({ width: 1400, render: () => <Behind scene="wormRoad" /> })

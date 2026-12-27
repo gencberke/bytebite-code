@@ -83,6 +83,8 @@ export type SceneMovement = "still" | "slow" | "normal" | "lively";
 
 export type SceneStrength = "subtle" | "standard" | "bold";
 
+export type SceneBehindText = "clear" | "faded" | "visible";
+
 export type CustomSceneFile = { file: string, text: string,
 /**
  * Why the file could not be read.
@@ -93,7 +95,7 @@ export type CustomScenes = { folder: string, files: Array<CustomSceneFile>, };
 
 export type InterfaceFont = "system" | "geist";
 
-export type AppearancePreferences = { mode: AppearanceMode, colorTheme: ColorTheme, providerColors: boolean, contrast: Contrast, translucency: Translucency, motion: MotionPreference, newSessionScene: NewSessionScene, sceneMovement: SceneMovement, sceneStrength: SceneStrength,
+export type AppearancePreferences = { mode: AppearanceMode, colorTheme: ColorTheme, providerColors: boolean, contrast: Contrast, translucency: Translucency, motion: MotionPreference, newSessionScene: NewSessionScene, sceneMovement: SceneMovement, sceneStrength: SceneStrength, sceneBehindText: SceneBehindText,
 /**
  * Whether the scene also plays, beside an open Session's conversation.
  */

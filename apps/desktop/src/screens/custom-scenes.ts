@@ -50,6 +50,7 @@ export function useChosenScene(
     scene,
     movement: appearance?.sceneMovement,
     strength: appearance?.sceneStrength,
+    behindText: appearance?.sceneBehindText,
     inSessions: appearance?.sceneInSessions ?? false
   }
 }
@@ -64,7 +65,11 @@ export function ownScenesView(source: CustomScenesSource, state: CustomScenesSta
   for (const file of state.files) {
     const result = check(file)
     if ('scene' in result)
-      view.scenes.push({ file: file.file, name: result.scene.name ?? file.file.replace(/\.json$/, '') })
+      view.scenes.push({
+        file: file.file,
+        name: result.scene.name ?? file.file.replace(/\.json$/, ''),
+        scene: result.scene
+      })
     else view.problems.push(`${file.file}: ${result.error}`)
   }
   return view

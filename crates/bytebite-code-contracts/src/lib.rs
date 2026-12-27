@@ -2270,6 +2270,7 @@ pub fn typescript() -> String {
         NewSessionScene::decl(&config),
         SceneMovement::decl(&config),
         SceneStrength::decl(&config),
+        SceneBehindText::decl(&config),
         CustomSceneFile::decl(&config),
         CustomScenes::decl(&config),
         InterfaceFont::decl(&config),

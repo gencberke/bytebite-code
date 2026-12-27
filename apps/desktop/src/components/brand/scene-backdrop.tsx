@@ -21,12 +21,19 @@ export type SceneFrame = {
 
 export type SceneMovement = 'still' | 'slow' | 'normal' | 'lively'
 export type SceneStrength = 'subtle' | 'standard' | 'bold'
+export type SceneBehindText = 'clear' | 'faded' | 'visible'
 
 /** Seconds of scene time for each second it moves. */
 const PACE: Record<SceneMovement, number> = { still: 0, slow: 0.5, normal: 1, lively: 1.75 }
 
 /** The share of the standard ink the scene is drawn with. */
 const INK: Record<SceneStrength, number> = { subtle: 0.55, standard: 1, bold: 1.5 }
+
+/** The share of the scene's ink that stays behind the text in front of it. */
+const KEPT: Record<SceneBehindText, number> = { clear: 0, faded: 0.3, visible: 0.6 }
+
+/** Whether any of the scene shows behind text, so a conversation needs more than its two sides. */
+export const behindTextShown = (behindText: SceneBehindText = 'clear') => KEPT[behindText] > 0
 
 type SceneBackdropProps = {
   /** One of the app's scenes, or one read from the user's file. */
@@ -36,6 +43,10 @@ type SceneBackdropProps = {
   /** How fast it moves while it does; a still one never does. */
   movement?: SceneMovement
   strength?: SceneStrength
+  /** How much of it stays drawn behind `quiet`. */
+  behindText?: SceneBehindText
+  /** Scales the characters and the quiet margin, for a small picture of a larger window. */
+  zoom?: number
   /**
    * Frames a second while moving. Characters change in steps, so a low rate reads as intended; 8
    * is the owner's choice from the release measurement (GEN-271, step 3).
@@ -64,7 +75,7 @@ type SceneBackdropProps = {
 }
 
 /** The font size of the scene's characters, in CSS pixels: the `ascii-art` hero size. */
-const FONT_SIZE = 6
+export const FONT_SIZE = 6
 
 /** How far past the quiet element the quiet reaches on every side, in CSS pixels. */
 const QUIET_MARGIN = 52
@@ -100,6 +111,8 @@ type SceneSettings = {
   moving: boolean
   pace: number
   ink: number
+  kept: number
+  zoom: number
   framesPerSecond: number
   always: boolean
   quiet: RefObject<HTMLElement | null> | undefined
@@ -205,12 +218,14 @@ function startScene(
     const box = view.getBoundingClientRect()
     const around = element?.getBoundingClientRect()
     if (box.width < 1 || box.height < 1) return false
+    const margin = QUIET_MARGIN * settings.zoom
     const filled =
       around !== undefined &&
-      around.left - QUIET_MARGIN <= box.left &&
-      around.right + QUIET_MARGIN >= box.right &&
-      around.top - QUIET_MARGIN <= box.top &&
-      around.bottom + QUIET_MARGIN >= box.bottom
+      settings.kept === 0 &&
+      around.left - margin <= box.left &&
+      around.right + margin >= box.right &&
+      around.top - margin <= box.top &&
+      around.bottom + margin >= box.bottom
     if (filled !== crowded) {
       crowded = filled
       sync()
@@ -218,10 +233,11 @@ function startScene(
     const calm = around && {
       x: (around.left + around.width / 2 - box.left) / box.width,
       y: (around.top + around.height / 2 - box.top) / box.height,
-      width: (around.width / 2 + QUIET_MARGIN) * scale,
-      height: (around.height / 2 + QUIET_MARGIN) * scale
+      width: (around.width / 2 + margin) * scale,
+      height: (around.height / 2 + margin) * scale,
+      kept: settings.kept
     }
-    const key = calm ? `${calm.x.toFixed(4)} ${calm.y.toFixed(4)} ${calm.width} ${calm.height}` : 'none'
+    const key = calm ? `${calm.x.toFixed(4)} ${calm.y.toFixed(4)} ${calm.width} ${calm.height} ${calm.kept}` : 'none'
     if (key === calmed) return false
     calmed = key
     for (const surface of surfaces) surface.renderer?.setCalm(calm)
@@ -263,13 +279,13 @@ function startScene(
     const column = right && settings.quiet?.current?.getBoundingClientRect()
     // Both strips use the full grid and meet the centered text column on a device pixel.
     const edge = column ? Math.max(1, Math.round((width - column.width * scale) / 2)) : width
-    const key = `${width} ${height} ${scale} ${font} ${edge}`
+    const key = `${width} ${height} ${scale} ${font} ${edge} ${settings.zoom}`
     const sizeChanged = key !== fitted
     if (sizeChanged) {
       fitted = key
       for (const { target, renderer } of surfaces) {
         const x = target === right ? width - edge : 0
-        renderer?.resize(width, height, font, characters * scale, { x, width: edge })
+        renderer?.resize(width, height, font, characters * scale * settings.zoom, { x, width: edge })
       }
       for (const target of right ? [canvas, right] : [canvas]) {
         // The canvas may be larger than its strip; one pixel stays one device pixel.
@@ -430,10 +446,12 @@ function startScene(
         time = next.start
         redraw = true
       }
+      if (next.kept !== previous.kept) redraw = placeCalm() || redraw
       if (next.ink !== previous.ink) redraw = ink() || redraw
       // A new rate takes effect from the next frame.
       if (next.framesPerSecond !== previous.framesPerSecond) halt()
-      if (redraw && frames > 0) safely(draw)
+      if (next.zoom !== previous.zoom && frames > 0) safely(fit)
+      else if (redraw && frames > 0) safely(draw)
       sync()
     },
     dispose() {
@@ -480,6 +498,8 @@ function SceneCanvas({
   moving: wanted = false,
   movement = 'normal',
   strength = 'standard',
+  behindText = 'clear',
+  zoom = 1,
   framesPerSecond = 8,
   always = false,
   quiet,
@@ -504,7 +524,8 @@ function SceneCanvas({
   const moving = wanted && movement !== 'still'
   const pace = PACE[movement]
   const ink = INK[strength]
-  const settings: SceneSettings = { moving, pace, ink, framesPerSecond, always, quiet, start }
+  const kept = KEPT[behindText]
+  const settings: SceneSettings = { moving, pace, ink, kept, zoom, framesPerSecond, always, quiet, start }
   const settingsRef = useRef(settings)
   settingsRef.current = settings
   const stageRef = useRef<SceneStage>(undefined)
@@ -545,7 +566,7 @@ function SceneCanvas({
 
   useEffect(() => {
     stageRef.current?.update(settingsRef.current)
-  }, [moving, pace, ink, framesPerSecond, always, quiet, start])
+  }, [moving, pace, ink, kept, zoom, framesPerSecond, always, quiet, start])
 
   const onFallbackChangeRef = useRef(onFallbackChange)
   onFallbackChangeRef.current = onFallbackChange

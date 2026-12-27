@@ -15,11 +15,17 @@ import { providerEntries } from './provider-management-samples'
 import { archivedRows } from './session-archive-samples'
 import { ArchivedSessionsGroup, AutomaticArchiveGroup } from './session-archive-settings'
 import { SettingsPage } from './settings-page'
+import { readScene } from '@/components/brand/scene-definition'
 import { scenePrompt } from '@/components/brand/scene-prompt'
+import meadow from '@/components/brand/scenes/meadow.json'
 import { SceneSettings } from './scene-settings'
 import { AppearanceSettings, SessionViewSettings, type AppearanceSettingsValue } from './settings-sections'
 
 import type { SettingsPageId } from './settings-view'
+
+/** One object for the fixture's life, as the app keeps an unchanged file's scene. */
+const ownScene = readScene(meadow)
+
 export function SettingsDemo({
   pageId: initial = 'general',
   failed = false,
@@ -59,6 +65,7 @@ export function SettingsDemo({
     scene: 'ocean',
     sceneMovement: 'normal',
     sceneStrength: 'standard',
+    sceneBehindText: 'clear',
     sceneInSessions: false,
     translucency: 'off',
     font: 'system',
@@ -155,14 +162,12 @@ export function SettingsDemo({
           onRetry={() => setLog(true)}
         />
       )}
-      {page === 'appearance' && (
-        <AppearanceSettings value={appearance} onValueChange={setAppearance} />
-      )}
+      {page === 'appearance' && <AppearanceSettings value={appearance} onValueChange={setAppearance} />}
       {page === 'scene' && (
         <SceneSettings
           value={appearance}
           ownScenes={{
-            scenes: [{ file: 'lighthouse-bay.json', name: 'Lighthouse Bay' }],
+            scenes: [{ file: 'lighthouse-bay.json', name: 'Lighthouse Bay', scene: ownScene }],
             problems: sceneProblem ? ['dragon.json: cast[0].length must be a number from 0.02 to 1.5'] : [],
             prompt: scenePrompt('/Users/sam/Library/Application Support/dev.bytebite.code/scenes'),
             onOpenFolder: async () => undefined

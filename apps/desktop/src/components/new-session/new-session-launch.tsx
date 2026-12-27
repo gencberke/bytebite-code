@@ -2,7 +2,12 @@ import { ExclamationMarkCircleIcon } from '@/components/ui/icons'
 import { useRef, useState, type ReactNode, type RefObject } from 'react'
 import { HammerheadArt } from '@/components/brand/hammerhead-art'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
-import { SceneBackdrop, type SceneMovement, type SceneStrength } from '@/components/brand/scene-backdrop'
+import {
+  SceneBackdrop,
+  type SceneBehindText,
+  type SceneMovement,
+  type SceneStrength
+} from '@/components/brand/scene-backdrop'
 import type { Scene } from '@/components/brand/scene-definition'
 import type { SceneId } from '@/components/brand/scenes'
 import { HeadlineLink } from './headline-link'
@@ -31,6 +36,7 @@ type NewSessionLaunchProps = {
   scene?: SceneId | Scene | 'none'
   sceneMovement?: SceneMovement
   sceneStrength?: SceneStrength
+  sceneBehindText?: SceneBehindText
   /**
    * Where the Session will work, as the Project picker's headline word (GEN-290), which the
    * composer then does not repeat. Without it the headline asks only "What should we work on?"
@@ -63,6 +69,7 @@ export function NewSessionLaunch({
   scene,
   sceneMovement,
   sceneStrength,
+  sceneBehindText,
   place,
   checkout,
   checkoutLead = 'on',
@@ -85,6 +92,7 @@ export function NewSessionLaunch({
             moving={!covered}
             movement={sceneMovement}
             strength={sceneStrength}
+            behindText={sceneBehindText}
             quiet={quiet}
             fallback={<div className="new-session-glow size-full" />}
             onFallbackChange={(showing) => setSceneDrawn(!showing)}

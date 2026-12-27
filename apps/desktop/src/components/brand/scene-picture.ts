@@ -7,12 +7,12 @@ import type { Scene } from './scene-definition'
 
 export type AnyScene = Scene | PaintedScene
 export type ScenePicture = Float32Array | CellCanvas
-/** Quiet zone in units of scene height, as in the scene file shader. */
-export type QuietZone = { x: number; y: number; width: number; height: number }
+/** Quiet zone in units of scene height, as in the scene file shader. `kept` is the share of ink left inside it. */
+export type QuietZone = { x: number; y: number; width: number; height: number; kept: number }
 export type SceneGrid = { cols: number; rows: number; aspect: number; calm?: QuietZone }
 
 /** Compute the same soft edge as the shader, only when the layout changes.
- * The center needs no ink, and the outer cells need no work at all. */
+ * The center keeps only `kept` of its ink, and the outer cells need no work at all. */
 function fadeInk({ cols, rows, aspect, calm }: SceneGrid) {
   if (!calm) return undefined
   const offsets: number[] = []
@@ -29,7 +29,7 @@ function fadeInk({ cols, rows, aspect, calm }: SceneGrid) {
       if (distance >= 1.35 ** 4) continue
       const edge = distance <= 0.9 ** 4 ? 0 : (Math.sqrt(Math.sqrt(distance)) - 0.9) / 0.45
       offsets.push((y * cols + x) * 4 + 1)
-      shares.push(edge * edge * (3 - 2 * edge))
+      shares.push(calm.kept + (1 - calm.kept) * edge * edge * (3 - 2 * edge))
     }
   }
   return (pixels: Uint8Array) => {

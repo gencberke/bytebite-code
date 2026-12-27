@@ -154,7 +154,8 @@ test('a painted frame fades once for both strips and restores the ink when the q
       for (let x = 0; x < cols; x++) for (let y = 0; y < rows; y++) cells.put(x, y, '*')
     }
   })
-  const grid = { cols: 21, rows: 11, aspect: 21 / 11, calm: { x: 10.5 / 11, y: 0.5, width: 4 / 11, height: 3 / 11 } }
+  const calm = { x: 10.5 / 11, y: 0.5, width: 4 / 11, height: 3 / 11, kept: 0 }
+  const grid = { cols: 21, rows: 11, aspect: 21 / 11, calm }
   const ink = () => {
     const picture = frame(0, grid)
     assert.ok(picture instanceof CellCanvas)
@@ -170,4 +171,8 @@ test('a painted frame fades once for both strips and restores the ink when the q
   grid.calm = { ...grid.calm, x: 0 }
   assert.equal(ink()[2], 255)
   assert.equal(ink()[0], 0)
+  grid.calm = { ...calm, kept: 0.7 }
+  const behind = ink()
+  assert.equal(behind[2], Math.floor(255 * 0.7), 'the reader kept most of the scene behind the text')
+  assert.ok(behind[1]! > behind[2]! && behind[1]! < 255, 'and it still eases in from the edge')
 })
