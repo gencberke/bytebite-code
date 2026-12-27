@@ -672,6 +672,50 @@ test('preparing a session cannot follow a template moved to another project', as
   assert.ok(!calls.some((call) => call.kind === 'start'))
 })
 
+test('a host without a usable launch template explains recovery and preserves the unsent draft', async (t) => {
+  const { source, controller, peer, calls } = await connect(t, true, true)
+  controller.setDraft('Keep this first message')
+  let blocked: 'catalog' | 'selection' | 'permissions' | undefined = 'catalog'
+  source.updatePeer({
+    ...peer,
+    async agent(call) {
+      const reply = await peer.agent(call)
+      if (reply.kind === 'sessionView' && blocked) reply.template = null
+      if (reply.kind === 'models') {
+        if (blocked === 'catalog') {
+          reply.catalog.editable = false
+          reply.catalog.models = []
+          reply.catalog.reason = 'private host diagnostic'
+        }
+        if (blocked === 'selection') reply.catalog.models = reply.catalog.models.slice(1)
+      }
+      return reply
+    }
+  })
+  for (const [reason, guidance] of [
+    ['catalog', /Settings → Providers.*Host/],
+    ['selection', /model.*Host/],
+    ['permissions', /another session.*Host/]
+  ] as const) {
+    blocked = reason
+    await controller.prepareRemoteDraft({ id: session.id })
+    const error = controller.selectedSession.read().error ?? ''
+    assert.match(error, guidance)
+    assert.doesNotMatch(error, /private host diagnostic/)
+    assert.equal(controller.read().snapshot?.draft, null)
+    assert.equal(controller.composer.readDraft(), 'Keep this first message')
+  }
+  assert.ok(!calls.some((c) => c.kind === 'start' || c.kind === 'setModel'))
+  blocked = undefined
+  await controller.prepareRemoteDraft({ id: session.id })
+  assert.equal(controller.selectedSession.read().error, undefined)
+  await controller.send()
+  assert.deepEqual(
+    calls.filter((c) => c.kind === 'start').map((c) => c.text),
+    ['Keep this first message']
+  )
+})
+
 test('changing the first model in a host project keeps the reviewed draft sendable with its files', async (t) => {
   const { controller, source, peer, state, calls } = await connect(t, true, true)
   state.projectId = 'remote-workbench'

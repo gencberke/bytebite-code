@@ -13,7 +13,14 @@ import { canManageSessions, managementReason, type RemotePeer } from './peer.ts'
 import { createMessageAttachments } from './message-attachments.ts'
 import { remoteCommands } from './remote-commands.ts'
 import { remoteSnapshot } from './remote-snapshot.ts'
-import { draftRevision, launchModels, readLaunch, remoteDraft, type Launch } from './launch-models.ts'
+import {
+  draftRevision,
+  launchModels,
+  readLaunch,
+  remoteDraft,
+  unavailableLaunch,
+  type Launch
+} from './launch-models.ts'
 import { remoteWorkControl } from './work-control-source.ts'
 
 export type PaneTools = Pick<
@@ -186,15 +193,10 @@ export function createRemoteSessionSource(
     const view = await readLaunch(request, peer, sessionId, previous).catch(() => {
       throw new Error('Could not confirm the session settings on the host.')
     })
-    if (
-      attempt !== preparation ||
-      !peer.scopes.includes('operate') ||
-      !peer.scopes.includes('read') ||
-      !snapshot ||
-      !view.template ||
-      !matchesStart(requested, view)
-    )
+    if (attempt !== preparation || !peer.scopes.includes('operate') || !peer.scopes.includes('read') || !snapshot)
       throw new Error('Review the session settings on the host before starting.')
+    if (!view.template) throw new Error(unavailableLaunch(view, peer.label))
+    if (!matchesStart(requested, view)) throw new Error('Review the session settings on the host before starting.')
     const draft = remoteDraft(view)
     start = view
     publish({ ...snapshot, draft })

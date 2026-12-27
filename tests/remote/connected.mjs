@@ -288,7 +288,15 @@ async function childApproval(p, client, label) {
   await click(p, 'Run once')
   await approval.waitFor({ state: 'hidden' })
   assert.equal((await client.call('expectSubagents')).session, session)
-  await children.filter({ hasText: /1 failed/ }).waitFor()
+  // Completed work folds on each device independently. Inspect the settled parent.
+  const settled = p.locator(`[data-session-id="${session}"][data-turn-status="completed"]`)
+  const work = settled.locator('[data-slot="turn-line"]')
+  await work.waitFor()
+  if ((await work.getAttribute('aria-expanded')) === 'false') await work.click()
+  await settled
+    .locator('[data-slot="child-work-group"]')
+    .filter({ hasText: /1 failed/ })
+    .waitFor()
   await shot(p, 'mobile-subagents')
   await click(p, 'Back to sessions')
   await click(from, host.ready.label)

@@ -30,6 +30,16 @@ export async function readLaunch(
   return { ...view, catalog: matching ? catalog : undefined, choice }
 }
 
+// Only use the catalog paired with the reviewed revision. Never forward a
+// provider diagnostic or switch an unsent draft to another source.
+export function unavailableLaunch({ catalog }: Launch, host: string) {
+  if (catalog && !catalog.editable && !catalog.models.length)
+    return 'Check Settings → Providers on ' + host + ', then select this session again.'
+  if (catalog?.editable && !catalog.truncated && !remoteModelSelection(catalog, catalog.selection).ok)
+    return 'Choose an available model and effort in the source session on ' + host + ', then select it again.'
+  return 'Choose another session or check the project and permissions on ' + host + '.'
+}
+
 export function draftRevision(launch: Launch) {
   const { revision, choice } = launch
   return choice ? JSON.stringify([revision, choice.model, choice.effort]) : revision

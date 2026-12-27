@@ -393,7 +393,7 @@ export async function operateClient(app, request) {
       return { session }
     }
     case 'expectSubagents': {
-      await app.terminal('completed', { expand: false })
+      await app.terminal('completed')
       const answers = (await jsonLines(join(app.control, 'peer.jsonl'))).filter((r) => r.stage === 'answer')
       assert.equal(answers.length, 1)
       assert.equal((await app.identity()).session, app.result.localChildParent)

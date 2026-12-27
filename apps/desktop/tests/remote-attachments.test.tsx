@@ -252,6 +252,37 @@ test('files and previews belong to their exact grant and target, in captured ord
   await assert.rejects(first.source.listSent(session.id, 0))
 })
 
+test('remote drafts refuse nonportable names before a send or a desktop file read', async (t) => {
+  let reads = 0
+  const { source, close } = createMessageAttachments({
+    async listenDrag() {
+      return () => {}
+    },
+    async take() {
+      reads++
+      return new ArrayBuffer(1)
+    }
+  })
+  t.after(close)
+  const valid = new File(['data'], 'ğ'.repeat(125) + 'a.txt')
+  const keep = source.files(draft, 'drop', [valid])
+  assert.equal(keep.ids.length, 1)
+  for (const name of ['a\\b.txt', 'a/b', ' \t', 'line\nbreak', '\u0085', 'ğ'.repeat(128)]) {
+    const result = source.files(draft, 'paste', [valid, new File(['data'], name)])
+    assert.match(result.reason ?? '', /valid name/)
+    assert.deepEqual(result.ids, [])
+  }
+  assert.deepEqual(
+    source.draft(draft).map((item) => item.id),
+    keep.ids
+  )
+  assert.ok((await source.prepareSend(draft, keep.ids)).ready)
+  const dropped = source.paths(session, 'drop', ['a\\b.txt'], 7)
+  const send = await source.prepareSend(session, dropped.ids)
+  assert.equal(send.ready, false)
+  assert.equal(reads, 0)
+})
+
 test('each draft enforces count, file and total size limits before reading content', async (t) => {
   const { source, close } = createMessageAttachments()
   t.after(close)

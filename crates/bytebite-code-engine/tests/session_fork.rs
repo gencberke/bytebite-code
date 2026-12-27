@@ -112,9 +112,13 @@ fn send(engine: &Engine, source: &str, text: &str) -> CommandReceipt {
 async fn settle(engine: &Engine, receipt: CommandReceipt) -> String {
     assert!(receipt.accepted, "{receipt:?}");
     let id = receipt.session_id.unwrap();
+    wait_completed(engine, &id).await;
+    id
+}
+async fn wait_completed(engine: &Engine, id: &str) {
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
-            let view = engine.read_session_control(&id).unwrap();
+            let view = engine.read_session_control(id).unwrap();
             if !view.summary.latest_turn_status.is_active() && !view.runtime_present {
                 assert_eq!(
                     view.summary.latest_turn_status,
@@ -128,7 +132,6 @@ async fn settle(engine: &Engine, receipt: CommandReceipt) -> String {
     })
     .await
     .unwrap();
-    id
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -333,5 +336,150 @@ async fn multiline_fork_refusal_leaves_history_readable_and_writable() {
     .await
     .unwrap();
     settle(&engine, send(&engine, &source, "still writable")).await;
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn remote_fork_and_first_send_recover_across_host_restarts() {
+    use bytebite_code_contracts::{
+        RemoteAgentCall as Call, RemoteAgentReply as Reply, RemoteSendStatus, RemoteSessionAction,
+        SessionControl,
+    };
+    use bytebite_code_engine::RemoteOwner;
+
+    async fn call(engine: &Engine, request: Call) -> Reply {
+        let link = RemoteOwner::new("owner/host/phone".into());
+        engine
+            .remote_owner_call_if(&link, request, |_| true)
+            .await
+            .unwrap()
+    }
+    async fn view(engine: &Engine, session: &str) -> (Box<SessionControl>, String) {
+        let Reply::SessionView {
+            control, revision, ..
+        } = call(
+            engine,
+            Call::SessionChanges {
+                session_id: session.into(),
+                epoch: "reconnect".into(),
+                after: None,
+            },
+        )
+        .await
+        else {
+            panic!("missing session view")
+        };
+        (control, revision)
+    }
+    async fn fork(engine: &Engine, request: Call) -> String {
+        let Reply::SessionAction { receipt } = call(engine, request).await else {
+            panic!("missing fork receipt")
+        };
+        assert!(receipt.accepted, "{receipt:?}");
+        receipt.session_id.unwrap()
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let peer = Peer::default();
+    let engine = open(&dir, &peer);
+    let root = settle(
+        &engine,
+        engine.dispatch(Command::StartSession {
+            command_id: "first".into(),
+            text: "A".into(),
+            expected_draft_revision: None,
+        }),
+    )
+    .await;
+    let (parent, revision) = view(&engine, &root).await;
+    let create = Call::SessionAction {
+        session_id: root.clone(),
+        intent_id: "create".into(),
+        action: RemoteSessionAction::Fork {
+            revision,
+            turn_id: Some(parent.latest_turn.unwrap().id),
+        },
+    };
+    let branch = fork(&engine, create.clone()).await;
+    engine.shutdown().await;
+    drop(engine);
+
+    // The phone has only the request from the previous host epoch.
+    let engine = open(&dir, &peer);
+    assert_eq!(fork(&engine, create).await, branch);
+    let (draft, revision) = view(&engine, &branch).await;
+    assert!(!draft.summary.remote_fork.unwrap().bound);
+    assert!(draft.latest_turn.is_none());
+    let first = Call::Send {
+        session_id: branch.clone(),
+        intent_id: "first-message".into(),
+        revision,
+        queue: false,
+        text: "B".into(),
+        files: None,
+    };
+    let Reply::Receipt {
+        status: RemoteSendStatus::Admitted,
+        turn_id: Some(turn),
+        ..
+    } = call(&engine, first.clone()).await
+    else {
+        panic!("first message refused")
+    };
+    wait_completed(&engine, &branch).await;
+    engine.shutdown().await;
+    drop(engine);
+
+    let engine = open(&dir, &peer);
+    for request in [
+        Call::Receipt {
+            intent_id: "first-message".into(),
+        },
+        first,
+    ] {
+        let Reply::Receipt {
+            status: RemoteSendStatus::Admitted,
+            turn_id,
+            session_id,
+            ..
+        } = call(&engine, request).await
+        else {
+            panic!("lost first message receipt")
+        };
+        assert_eq!(turn_id.as_ref(), Some(&turn));
+        assert_eq!(session_id.as_ref(), Some(&branch));
+    }
+    let (bound, revision) = view(&engine, &branch).await;
+    assert!(bound.summary.remote_fork.unwrap().bound);
+    let nested = fork(
+        &engine,
+        Call::SessionAction {
+            session_id: branch.clone(),
+            intent_id: "nested".into(),
+            action: RemoteSessionAction::Fork {
+                revision,
+                turn_id: Some(turn),
+            },
+        },
+    )
+    .await;
+    assert_eq!(
+        view(&engine, &nested)
+            .await
+            .0
+            .summary
+            .fork
+            .unwrap()
+            .source_id,
+        branch
+    );
+    assert_eq!(bound.summary.fork.unwrap().source_id, root);
+    assert_eq!(
+        peer.prompts.lock().unwrap().as_slice(),
+        [
+            ("original".into(), "A".into()),
+            ("independent".into(), "B".into())
+        ]
+    );
     engine.shutdown().await;
 }

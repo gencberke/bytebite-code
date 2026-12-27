@@ -3,6 +3,12 @@ import { RealAttachments } from '../real-source/attachment-source.ts'
 
 const MiB = 1024 * 1024
 
+// Match attachment_content::prepare before claiming a native drop or uploading bytes.
+function nameIssue(name: string) {
+  if (/^\p{White_Space}*$/u.test(name) || /[\\/\p{Cc}]/u.test(name) || new TextEncoder().encode(name).length > 255)
+    return 'Choose a file with a valid name.'
+}
+
 async function unavailable(): Promise<never> {
   throw new Error('Open saved attachments on the host computer.')
 }
@@ -59,6 +65,8 @@ export function createMessageAttachments(drops?: AttachmentDrops): {
       localFiles: {
         takeDrop: drops
           ? async (id, index, name, current) => {
+              const issue = nameIssue(name)
+              if (issue) throw new Error(issue)
               const remaining = 80 * MiB - current.reduce((sum, item) => sum + item.size, 0)
               const bytes = await drops.take(id, index, remaining)
               const image = /\.(png|jpe?g|gif|webp)$/i.exec(name)?.[1]?.toLowerCase()
@@ -70,6 +78,8 @@ export function createMessageAttachments(drops?: AttachmentDrops): {
           if (current.length + files.length > 100) return 'A message can contain up to 100 attachments.'
           let size = current.reduce((sum, item) => sum + item.size, 0)
           for (const file of files) {
+            const issue = nameIssue(file.name)
+            if (issue) return issue
             if (!file.size) return 'Choose a file that is not empty.'
             if (file.size > 50 * MiB) return 'Choose a file up to 50 MiB.'
             size += file.size
