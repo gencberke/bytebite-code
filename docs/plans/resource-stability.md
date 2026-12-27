@@ -13,7 +13,7 @@ The first implementation increment covers the comparison and sidebar
 workload below. See the [measurement commands](../testing-native.md#measurement-runs). The measurement owner owns
 `scripts/measure-matrix*.mjs`, `tests/native/measurement-*.mjs` and tooling
 tests. The desktop owner owns presentation and data sources. The engine owner
-owns workspace admission. One integration lead owns the combined revision,
+owns workspace admission. One main agent owns the combined revision,
 serialized checks, independent QA for control changes and final evidence.
 Proposed runs follow the [measurement rules](../testing.md#measuring-performance)
 and existing approval limits. No live providers, new platform features,

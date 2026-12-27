@@ -19,7 +19,7 @@ file, not every document in a category.
 | What needs attention today? | [Reading the board](workflows/tracking.md#reading-the-board) |
 | Who evaluates the complete experience? | [Roles](working-agreement.md#roles-and-delegation) → [whole-app audit](workflows/ui-review.md#whole-app-audit) → [subscription usage](testing.md#subscription-usage) |
 | What shipped and what is in scope now? | [Published builds](https://github.com/gencberke/bytebite-code/releases) → [current capabilities](status.md) → [scope](roadmap.md#later-milestone-work-in-linear) |
-| Which development session owns a change? | [Lead and workers](working-agreement.md#the-lead-session) → [handoff](working-agreement.md#feature-ownership-and-handoffs) → [current issue](workflows/tracking.md#resuming-work) |
+| Which development session owns a change? | [Main agent and workers](working-agreement.md#the-main-agent) → [handoff](working-agreement.md#feature-ownership-and-handoffs) → [current issue](workflows/tracking.md#resuming-work) |
 | How does a message reach a provider or another Session? | [Communication paths](architecture.md#communication-paths) → [Session tools and delivery](specs/session-delegation.md) |
 | Where do I discuss an existing design or verify a fix? | [Design checkpoint](design/ui-implementation-checkpoint.md) → [comparison](workflows/ui-parity.md) → [owner acceptance](workflows/tracking.md#issues-with-visible-ui) |
 | Is an old plan still actionable? | [Plan lifecycle](plans/README.md), [issue policy](workflows/tracking.md#where-work-belongs) and the current request |

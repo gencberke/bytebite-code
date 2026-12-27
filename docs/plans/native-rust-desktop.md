@@ -12,7 +12,7 @@ Provider processes remain independent. Ordinary use must never start a web
 context. Preserve browser and phone access.
 
 **Authority.** On 2026-12-28 the owner requested this plan and research.
-There is no overnight deadline. When assigned to execute GEN-410, the lead
+There is no overnight deadline. When assigned to execute GEN-410, the main agent
 owns the comparison and decides whether the migration is worthwhile. If yes,
 continue through every step without a second kickoff. The prototype is part
 of this plan. Existing [owner boundaries](../working-agreement.md#owner-decisions-and-agent-decisions)
@@ -70,7 +70,7 @@ decision ends the attempt without claiming migration or acceptance.
 
 ## 3. Complete the migration on a positive decision
 
-One integration lead owns the combined result, serialized checks and handoff.
+One main agent owns the combined result, serialized checks and handoff.
 Work in dependency order. The following areas seed the inventory. Reconcile
 them with the installed beta before claiming full coverage.
 

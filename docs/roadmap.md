@@ -124,7 +124,7 @@ to the highest remaining risk within the owner's goal.
    task through approval to its result. In a second Session, queue a
    follow-up during Stop, restart and check that it waits for Resume.
    Recheck affected measurements and any shared navigation
-   or controls changed after the audit. The lead brings independent
+   or controls changed after the audit. The main agent brings independent
    [Design and QA findings](working-agreement.md#roles-and-delegation)
    together with a recommendation to fix, defer or proceed for each gap.
 

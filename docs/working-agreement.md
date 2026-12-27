@@ -29,7 +29,7 @@ Resolve what the repo already answers. Separate facts, inferences and unknowns.
 
 Match initiative to the request. For a specific fix, follow the cause across
 affected callers and keep the change focused. For a broad improvement goal,
-the lead owns discovery, prioritization, delivery and verification across
+the main agent owns discovery, prioritization, delivery and verification across
 that goal. Explicit limits such as “only these two fixes” still bind.
 
 For broad work, walk the journey as a user before choosing the first batch. Compare it
@@ -62,12 +62,12 @@ details when asked.
 For UI, show design and app captures in the same state. Point out usability
 or accessibility problems and recommend a remedy.
 
-### The lead session
+### The main agent
 
-The session the owner talks to is the lead. It does the work and reports the
+The session the owner talks to is the main agent. It does the work and reports the
 outcome. When [delegating](#when-to-delegate), it gives each worker a
 [full brief](#parallel-sessions), reads the reports and checks the decisive
-evidence itself. The owner gets one report from the lead.
+evidence itself. The owner gets one report from the main agent.
 
 ### The owner brief
 
@@ -180,7 +180,7 @@ integration within current authority and removes each worktree once its branch
 is merged; record any worktree in the issue while it exists. A solo feature
 needs no worktree split.
 
-On one machine, the lead schedules builds and tests serially across
+On one machine, the main agent schedules builds and tests serially across
 worktrees, including overnight. Workers can investigate and edit in parallel.
 Assign one runner for shared checks on the assembled change.
 
@@ -188,7 +188,7 @@ Give each worker a self-contained brief with the user goal, their part in
 it, context, write boundaries, done criteria and checks. For broad work ask
 specialists to find what the plan missed, including risks in unchanged areas.
 Workers investigate related risks, fix what their brief permits and report
-evidence, gaps and recommendations. The lead acts on cross-role findings
+evidence, gaps and recommendations. The main agent acts on cross-role findings
 and checks the decisive evidence on the assembled result.
 
 ## Git

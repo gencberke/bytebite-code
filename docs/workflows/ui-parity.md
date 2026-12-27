@@ -5,6 +5,20 @@ and [checkpoint](../design/ui-implementation-checkpoint.md). A new surface,
 new composite or major redesign requires [independent review](#independent-design-reviewer-protocol).
 For other changes the implementer compares the result (D-96).
 
+## Choose the reference
+
+- **Existing screens.** Compare with the latest installed release in the same
+  state. Name its version and say if a newer release exists. Only look at the
+  owner's installed app: send nothing and change no settings or data. For
+  captures, prefer the same release with its own store and synthetic data.
+- **Newly approved designs.** Use the approved image or pinned revision until
+  that design ships and is installed.
+- **Fixtures.** Use them to open a state. A matching fixture alone does not
+  prove parity, because fixtures can fall behind the app.
+
+If the installed screen has a defect or departs from an approved design,
+report the difference instead of copying it.
+
 ## Process
 
 1. Identify supported states and the approved target. For an alignment fix
@@ -15,7 +29,7 @@ For other changes the implementer compares the result (D-96).
    Show the proposed interaction and get the owner's decision on a new visual
    direction. Label any explicitly authorized provisional comparison. Never
    alter the reference to make the app appear compliant.
-3. Compare against the pinned reference in the same state, viewport and theme.
+3. Compare against the [chosen reference](#choose-the-reference) in the same state, viewport and theme.
    Use a fresh app capture with scripted external peers. Check light and dark,
    Warm and Cool for color changes, and affected widths, focus, hover, disabled,
    motion and real-data states. Record missing evidence.
@@ -53,7 +67,7 @@ The reviewer did not implement the change and makes no edits, live model calls
 or external-state changes. This protocol is harness-independent; the
 [Claude wrapper](../../.claude/agents/design-reviewer.md) only configures it.
 
-Work from the brief, relevant design rules, pinned references and fresh app
+Work from the brief, relevant design rules, [chosen references](#choose-the-reference) and fresh app
 captures. Open the images; source reading explains causes, not appearance.
 Capture missing states through available fixture/native capture tools or report
 them unavailable. Compare the dimensions above. Separately note unclear states,

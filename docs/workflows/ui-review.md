@@ -34,7 +34,7 @@ silently editing the approved design.
 
 Run before M3 and at subsequent milestone reviews. Revisit after broad
 changes to shared controls or navigation. Use the existing package for
-coverage and outcomes. The lead coordinates independent Product Design
+coverage and outcomes. The main agent coordinates independent Product Design
 and [QA](../testing.md#quality-assurance) on the same revision. Plan the
 native window budget with the owner under [testing](../testing.md#command-routes).
 An audit does not authorize a full native run.

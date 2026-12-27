@@ -112,7 +112,7 @@ the exact list.
 
 ## Issues with visible UI
 
-Compare affected states in the real app against the approved design.
+Compare affected states in the real app against the [right reference](ui-parity.md#choose-the-reference).
 Attach [evidence](ui-parity.md#review-screenshots). A correction matching
 that design can close immediately after verification. Preview a new design
 before integration. Ask about specific differences or outstanding acceptance.

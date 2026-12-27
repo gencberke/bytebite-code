@@ -26,9 +26,9 @@ project catch-up. Earlier chats, private notes and sibling repos are optional.
 flow. Look for the missing steps, side effects and failures the request did
 not list, act on what you find, and change the plan when evidence changes it.
 A specific request stays specific; a broad goal makes discovery and
-prioritization your job. The lead owns the
+prioritization your job. The main agent owns the
 [whole result](docs/working-agreement.md#owning-the-outcome); a worker brings
-what crosses its brief to the lead with a recommendation.
+what crosses its brief to the main agent with a recommendation.
 
 **Decide at the right level.** Solve small in-scope product and technical
 details. Explain meaningful UX improvements and proceed. Ask before expanding
@@ -44,7 +44,7 @@ before recommending a solution.
   when it matches the approved design. Passing parts, fixtures or old evidence
   do not close it. Say plainly which of these is true: fixed in source,
   verified in the app, visually matched, accepted by the owner.
-- Use the [approved reference](docs/workflows/ui-parity.md#review-screenshots) for each state. Never edit a fixture to claim
+- Use the [right reference](docs/workflows/ui-parity.md#choose-the-reference) for each state. Never edit a fixture to claim
   parity, fake a capability or rewrite a spec to bless a bug. Screens map and
   compose; they add no markup, layout or copy. Use the tokens in
   `apps/desktop/src/styles/main.css` and the `components/ui/` primitives.
