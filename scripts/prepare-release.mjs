@@ -57,7 +57,7 @@ function prepare(channel, mode, ...extra) {
     ...git('tag', '--list', 'v*').split(/\r?\n/)
   ])
   const next = nextReleaseVersion({ current: version(), channel, existingVersions })
-  console.log(`${base}: ${version()} -> ${next}. Prepare both packages as an unpublished draft.`)
+  console.log(`${base}: ${version()} -> ${next}. Prepare all three packages as an unpublished draft.`)
   if (mode !== '--push') return
 
   if (!readFileSync(`apps/desktop/releases/${next}.md`, 'utf8').trim())

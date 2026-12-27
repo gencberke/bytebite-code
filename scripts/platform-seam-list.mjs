@@ -170,7 +170,10 @@ export const SEAMS = [
     files: ['apps/desktop/src-tauri/src/clipboard.rs', 'apps/desktop/src-tauri/src/clipboard_gtk.rs']
   },
   { seam: 'Standalone Codex process environment', files: ['crates/bytebite-code-codex/src/runtime.rs'] },
-  { seam: 'App update installation and relaunch', files: ['apps/desktop/src-tauri/src/app_updates.rs'] },
+  {
+    seam: 'App update installation and relaunch',
+    files: ['apps/desktop/src-tauri/src/app_updates.rs', 'apps/desktop/src-tauri/src/app_updates/linux.rs']
+  },
   { seam: 'Keep awake', files: ['apps/desktop/src-tauri/src/keep_awake.rs'] },
   {
     seam: 'Window: frame, material, close and quit, single instance',

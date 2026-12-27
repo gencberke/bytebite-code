@@ -235,6 +235,10 @@ jobs:
             key: UPDATER_WINDOWS_KEY
             public_key: UPDATER_WINDOWS_PUBLIC_KEY
             triple: x86_64-pc-windows-msvc
+          - runner: ubuntu-24.04
+            key: UPDATER_LINUX_KEY
+            public_key: UPDATER_LINUX_PUBLIC_KEY
+            triple: x86_64-unknown-linux-gnu
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
@@ -258,10 +262,20 @@ jobs:
         with:
           node-version: 26.9.0
           package-manager-cache: false
+      - name: Install Linux build and window check dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libssl-dev libdbus-1-dev libayatana-appindicator3-dev librsvg2-dev patchelf dbus-x11 xvfb xauth xdotool
       - *install-tools
       - *rust-key
       - *restore-rust
       - *ensure-clean
+      - name: Check Linux update selection, installation and relaunch
+        if: runner.os == 'Linux'
+        run: |
+          node --test tests/tooling/linux-package.test.mjs
+          cargo test --locked --release -p bytebite-code-desktop -- --test-threads=1 app_updates::
       - name: Build and sign the updater package
         env:
           SIGNING_KEY: ${{ secrets[matrix.key] }}
@@ -275,6 +289,7 @@ jobs:
           printf %s "$SIGNING_KEY" > "$key"
           printf %s "$PUBLIC_KEY" > "$key.pub"
           unset SIGNING_KEY PUBLIC_KEY
+          if [[ "$RUNNER_OS" == Linux ]]; then umask 022; fi
           export TAURI_SIGNING_PRIVATE_KEY="$key" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=''
           args=()
           if [[ "$RUNNER_OS" == macOS ]]; then args+=(--identity -); fi
@@ -304,6 +319,18 @@ jobs:
           sleep 10
           kill -0 "$pid"
           kill "$pid"
+      - name: Install and launch the Debian package on the disposable runner
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y ./artifacts/updates/*/"$CHANNEL"/"$TRIPLE"/*.deb
+          dbus-run-session -- xvfb-run -a bash -eu <<'CHECK'
+          /usr/bin/bytebite-code &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          timeout 30 xdotool search --sync --onlyvisible --pid "$pid" --name 'ByteBite Code'
+          kill -0 "$pid"
+          CHECK
       - name: Attach only verified assets to the draft
         env:
           GH_TOKEN: ${{ github.token }}

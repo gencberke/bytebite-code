@@ -188,7 +188,7 @@ export function createRealSessionSource(): RealSessionSource {
     previewDeletion: (sessionId) => invoke('preview_session_deletion', { sessionId })
   }
   const shared: Omit<RealSessionSource, 'connect'> = {
-    appUpdates: isLinuxPlatform ? undefined : appUpdates(),
+    appUpdates: isLinuxPlatform && !import.meta.env?.VITE_RELEASE_CHANNEL ? undefined : appUpdates(),
     appearance: settingsStore.appearance,
     customScenes,
     attachments,

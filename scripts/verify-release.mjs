@@ -6,12 +6,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { channelForVersion } from './release-version.mjs'
-import { assetName } from './update-package.mjs'
+import { assetName, linuxPublicKey } from './update-package.mjs'
 
 const repo = 'gencberke/bytebite-code'
-// Public Minisign keys embedded in the 0.2.23-beta.1 desktop builds.
+// Public Minisign keys pinned at each platform’s first signed release.
 // A different key would strand existing installations, even with a valid new signature.
 const keys = {
+  'x86_64-unknown-linux-gnu': linuxPublicKey,
   'aarch64-apple-darwin': 'RWTQhNqZPKhI4tkKt3jizCbyoxW6ba0/Hg62jlGpjL7b/xupEdVyCyb8',
   'x86_64-pc-windows-msvc': 'RWQiwnULZVdniMLFc2Gr9WszmrBqE9jYVc+k581xKK812ppkJYLqFXKJ'
 }

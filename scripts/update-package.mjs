@@ -5,6 +5,8 @@ import { isAbsolute, join, relative, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { channelForVersion } from './release-version.mjs'
 
+export const linuxPublicKey = 'RWTRMmauX4TWXT8XfqrMkKxOLAkT2B4lMeLQSh2wvNJtAkIcriGIF006'
+
 export function updateBuild(channel, env, source, version) {
   delete env.VITE_RELEASE_CHANNEL
   if (channel === undefined) return []
@@ -20,11 +22,16 @@ export function updateBuild(channel, env, source, version) {
   if (!key || !isAbsolute(key) || !relative(process.cwd(), key).startsWith('..') || !statSync(key).isFile())
     throw new Error('Set TAURI_SIGNING_PRIVATE_KEY to an absolute key path outside the checkout.')
   const pubkey = readFileSync(key + '.pub', 'utf8').trim()
+  if (
+    process.platform === 'linux' &&
+    Buffer.from(pubkey, 'base64').toString().trim().split(/\r?\n/).at(-1) !== linuxPublicKey
+  )
+    throw new Error('Linux updater public key does not match the release pin.')
   env.VITE_RELEASE_CHANNEL = channel
   return [
     '--config',
     JSON.stringify({
-      bundle: { createUpdaterArtifacts: true },
+      bundle: { createUpdaterArtifacts: process.platform !== 'linux' },
       plugins: { updater: { pubkey, requireSignedVersion: true, windows: { installMode: 'passive' } } }
     })
   ]
@@ -38,6 +45,8 @@ export function assetName(triple) {
       return 'ByteBite-Code-macos-x64.app.tar.gz'
     case 'x86_64-pc-windows-msvc':
       return 'ByteBite-Code-windows-x64-setup.exe'
+    case 'x86_64-unknown-linux-gnu':
+      return 'ByteBite-Code-linux-x64.deb'
     default:
       throw new Error('Unsupported release target: ' + triple)
   }

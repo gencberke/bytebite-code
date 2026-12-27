@@ -1,10 +1,9 @@
 # Releasing ByteBite Code
 
 Maintain [three desktop platforms](platform-maintenance.md). The signed
-Stable and Beta workflows currently package macOS arm64 and Windows x64.
-Linux x86_64 uses [local packages](../platforms.md#local-linux-packages)
-and [development builds](#download-a-development-build-without-a-version-bump)
-with manual updates.
+Stable and Beta workflows package macOS arm64, Windows x64 and Linux x86_64
+(Debian and Ubuntu). [Local packages](../platforms.md#local-linux-packages),
+including Arch, and development builds use manual updates.
 
 **Start a signed release from macOS or Windows.** Both channels require an explicit
 request. Ordinary pushes never start a release. Only **Publish release** after
@@ -65,7 +64,8 @@ for the offline lock refresh). Review changes and target gaps since each
    pushed but never dispatched, use **Run workflow** for that commit.
 3. Wait for **all** [Actions jobs](https://github.com/gencberke/bytebite-code/actions/workflows/desktop-release.yml).
    The macOS and Windows jobs run the non-window checks and updater selection
-   tests separately from packaging. The verification job downloads the six
+   tests separately from packaging. The Linux packaging job tests updates before signing.
+   The verification job downloads the nine
    files and checks the channel, commit, hashes, pinned update keys and signed
    versions. A draft may exist even if a check failed. Hold it on any failure.
 4. On the candidate commit, `pnpm release:verify --draft` repeats the download
@@ -86,12 +86,12 @@ for the offline lock refresh). Review changes and target gaps since each
    run `pnpm check --quick`, commit and—with owner approval—push to `main`.
 2. [Run the workflow](#prepare-a-draft-with-github-actions). The workflow derives
    the channel from the version (`-beta.N` → Beta, `X.Y.Z` → Stable) and builds
-   both Apple silicon and Windows x64 into a draft.
+   Apple silicon, Windows x64 and Linux x86_64 into a draft.
    Full checks are the default. When the owner requests targeted verification
    after local testing, dispatch with `-f candidate=<full-main-sha> -F focused=true`.
    Record local coverage and omissions. The focused jobs check platform boundaries,
    the Windows worktree cancellation regression, desktop updates and applicable
-   Mac relaunch and preview tests. Both package launches and signed download
+   Mac relaunch and preview tests. All package launches and signed download
    verification still run. Wait for all selected jobs before publishing.
 3. [Verify each package](#verify-each-package) against the same commit.
    **Stop here** when preparing a preview for review.
@@ -108,7 +108,7 @@ while Windows work is pending.
    ship, be deferred or remain experimental. Run the
    [platform catch-up](platform-maintenance.md#catch-up-before-a-release)
    for the targets in scope. If only Windows fails, hold its package.
-   A release promised for both platforms waits for both or an explicit
+   A release promised for multiple platforms waits for all of them or an explicit
    change of scope. A shared defect holds every affected package.
 2. Check [Releases](https://github.com/gencberke/bytebite-code/releases)
    including drafts, [tags](https://github.com/gencberke/bytebite-code/tags)
@@ -157,7 +157,7 @@ before saving Cargo dependencies. No release bundle, installer or signing
 key belongs in the cache. A miss builds from scratch. A cache hit never
 skips package creation, launch checks or download verification. If results
 suggest a stale cache, select **Rebuild Rust dependencies** (`-F cold=true`) on a fresh draft
-before proceeding. This bypasses cache reads and writes on both platforms.
+before proceeding. This bypasses cache reads and writes on all platforms.
 
 1. Review the commit, dependencies and build scripts before granting a signing
    job access to the [signing keys](#signing-keys). Confirm the local and
@@ -171,7 +171,7 @@ before proceeding. This bypasses cache reads and writes on both platforms.
 2. Open [Actions → Prepare desktop release](https://github.com/gencberke/bytebite-code/actions/workflows/desktop-release.yml).
    Choose **Run workflow**, branch **main**, and confirm once. The workflow
    reads the synced desktop version, derives `beta` (`X.Y.Z-beta.N`) or `stable`
-   (`X.Y.Z`), reserves a draft and builds both targets. It never bumps the
+   (`X.Y.Z`), reserves a draft and builds all three targets. It never bumps the
    version, publishes the release or requires a separate tag push.
 3. Wait for the draft, checks, package and verification jobs to pass. Open the draft in
    [Releases](https://github.com/gencberke/bytebite-code/releases). Compare
@@ -192,13 +192,14 @@ a new candidate. Discard an obsolete draft only with approval.
 
 ## Verify each package
 
-Expect six files for a two-platform draft. Each package below needs its
+Expect nine files for a three-platform draft. Each package below needs its
 matching `.sig` file and the listed checksum file. Keep the exact filenames.
 
 | Target | Installer or update | Checksums |
 | --- | --- | --- |
 | Apple silicon | `ByteBite-Code-macos-arm64.app.tar.gz` | `SHA256SUMS-aarch64-apple-darwin` |
 | Windows x64 | `ByteBite-Code-windows-x64-setup.exe` | `SHA256SUMS-x86_64-pc-windows-msvc` |
+| Linux x86_64 | `ByteBite-Code-linux-x64.deb` | `SHA256SUMS-x86_64-unknown-linux-gnu` |
 
 The workflow checks package contents. Record these additional checks separately.
 
@@ -267,7 +268,10 @@ The desktop reads the latest 100 public GitHub Releases without credentials.
 Keep a current release for each supported target and channel in this window.
 Users with a local-only build install a signed distribution package once.
 On macOS extract the archive and move the app to Applications. On Windows
-quit the app and run the installer. Users do not need development tools.
+quit the app and run the installer. On Debian 13 or Ubuntu 24.04 and newer,
+quit and run `sudo apt install ./ByteBite-Code-linux-x64.deb`. System updates
+require a graphical polkit agent and `pkexec`. The updater authenticates the
+final repacked Debian bytes and version before invoking APT. Users do not need development tools.
 
 **Settings → General → App updates** selects the channel. The app checks at
 launch and every six hours. Users can also check manually in the updates
@@ -279,8 +283,8 @@ run separately. See [app behavior](../specs/provider-checks.md#desktop-app-updat
 Restrict repository write access. Each platform uses a permanent Tauri key
 across both channels. The workflow reads the private key and adjacent `.pub`
 file from GitHub Actions Secrets as `UPDATER_MACOS_KEY` and
-`UPDATER_MACOS_PUBLIC_KEY`, or `UPDATER_WINDOWS_KEY` and
-`UPDATER_WINDOWS_PUBLIC_KEY`. These automated keys have no passphrase.
+`UPDATER_MACOS_PUBLIC_KEY`, `UPDATER_WINDOWS_KEY` and
+`UPDATER_WINDOWS_PUBLIC_KEY`, or `UPDATER_LINUX_KEY` and `UPDATER_LINUX_PUBLIC_KEY`. These automated keys have no passphrase.
 Keep originals in owner-only storage with an encrypted offline backup.
 Losing a key can require users to reinstall manually.
 
@@ -295,7 +299,7 @@ signature is independent of Apple signing, notarization and Authenticode.
 | --- | --- | --- |
 | macOS | `pnpm package` builds and signs `target/release/bundle/macos/ByteBite Code.app` on the Mac. Use `pnpm package --identity "<name>"` when needed. | Inspect the checks in `artifacts/package/<run>/package.json`. The free preview uses `--identity -` for ad-hoc signing. Verify first launch on a clean Mac and disclose Gatekeeper warnings. Developer ID signing and notarization are separate. |
 | Windows 11 x64 | Experimental unsigned per-user NSIS installer from `pnpm package`. | Resolve signing, test clean installation, upgrade and removal, and verify the WebView2 bootstrapper on Windows. |
-| Linux x86_64 | Local [Debian, Ubuntu and Arch packages](../platforms.md#local-linux-packages) with manual updates. | Check the package manifest, runtime dependencies and installed behavior on each target. Keep the signed release and updater matrix unchanged until a Linux publishing channel is approved. |
+| Linux x86_64 | Signed Debian package for Debian and Ubuntu. Arch remains [local](../platforms.md#local-linux-packages). | Check dependency resolution, the installed desktop and launcher, update authorization and restart. |
 
 The [packaging script](../../scripts/package.mjs) checks the license, notices,
 absence of acceptance hooks, metadata and signatures. Reject a dirty build

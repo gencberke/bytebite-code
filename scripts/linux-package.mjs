@@ -8,6 +8,7 @@ import { parseArgs } from 'node:util'
 import { prepareArch } from './arch-package.mjs'
 import { fileSha256 } from './process-staging.mjs'
 import { sourceChanged, sourceIdentity } from './source-identity.mjs'
+import { stageUpdate, updateBuild } from './update-package.mjs'
 import { runTool, toolEnvironment } from './toolchain.mjs'
 
 const output = (name, ...args) => execFileSync(name, args, { encoding: 'utf8' }).trim()
@@ -41,12 +42,14 @@ export function linuxOptions(args) {
   const { values } = parseArgs({
     args,
     options: {
+      channel: { type: 'string' },
       format: { type: 'string', default: 'deb' },
       'from-deb': { type: 'string' },
       'prepare-only': { type: 'boolean' }
     }
   })
   const arch = values.format === 'arch'
+  if (arch && values.channel !== undefined) throw new Error('Signed Linux updates require a Debian package.')
   if (!arch && values.format !== 'deb') throw new Error('Use --format deb or --format arch.')
   if (!arch && (values['from-deb'] !== undefined || values['prepare-only']))
     throw new Error('--from-deb and --prepare-only require --format arch.')
@@ -55,7 +58,6 @@ export function linuxOptions(args) {
 }
 
 export async function packageForLinux(channel) {
-  if (channel) throw new Error('Linux packages are installed manually. Omit --channel.')
   const { arch, record, prepareOnly } = linuxOptions(process.argv.slice(2))
   const triple = 'x86_64-unknown-linux-gnu'
   if (!record && /host: (\S+)/.exec(output('rustc', '-vV'))?.[1] !== triple)
@@ -71,6 +73,7 @@ export async function packageForLinux(channel) {
   }
   const root = 'apps/desktop/src-tauri'
   const { version } = JSON.parse(await readFile(join(root, 'tauri.conf.json'), 'utf8'))
+  const configArgs = updateBuild(channel, env, { dirty: source.uncommittedFiles !== 0 }, version)
   const build = { source, triple, version, prepareOnly, env }
   if (record) {
     // Accept only a locally verified Debian build from this exact checkout.
@@ -103,6 +106,7 @@ export async function packageForLinux(channel) {
     'src-tauri/tauri.package.conf.json',
     '--config',
     'src-tauri/tauri.package.linux.conf.json',
+    ...configArgs,
     ...(arch ? ['--no-bundle'] : ['--bundles', 'deb']),
     '--',
     '--locked'
@@ -181,6 +185,13 @@ export async function packageForLinux(channel) {
       join(folder, 'package.json'),
       JSON.stringify({ source, triple, version, file, sha256, files }, null, 2)
     )
+    if (channel) {
+      // Only the final, normalized .deb may be signed.
+      env.TAURI_SIGNING_PRIVATE_KEY_PATH = env.TAURI_SIGNING_PRIVATE_KEY
+      delete env.TAURI_SIGNING_PRIVATE_KEY
+      run('pnpm', ['--dir', 'apps/desktop', 'tauri', 'signer', 'sign', '--app-version', version, file])
+      stageUpdate({ source, triple, version, installer: file }, channel, started)
+    }
     console.log(`Verified ${file}\nSHA-256 ${sha256}`)
   } finally {
     await rm(stage, { recursive: true, force: true })

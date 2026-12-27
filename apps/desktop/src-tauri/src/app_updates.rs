@@ -8,6 +8,9 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
 
+#[cfg(target_os = "linux")]
+mod linux;
+
 const CATALOG: &str = "https://api.github.com/repos/gencberke/bytebite-code/releases";
 const DOWNLOADS: &str = "https://github.com/gencberke/bytebite-code/releases/download";
 const NETWORK: &str = "Could not check GitHub Releases. Try again later.";
@@ -59,6 +62,8 @@ fn package() -> Result<&'static str, &'static str> {
         ("macos", "aarch64") => Ok("ByteBite-Code-macos-arm64.app.tar.gz"),
         ("macos", "x86_64") => Ok("ByteBite-Code-macos-x64.app.tar.gz"),
         ("windows", "x86_64") => Ok("ByteBite-Code-windows-x64-setup.exe"),
+        #[cfg(target_os = "linux")]
+        ("linux", "x86_64") if linux::destination().is_ok() => Ok("ByteBite-Code-linux-x64.deb"),
         _ => Err(UNSUPPORTED),
     }
 }
@@ -217,13 +222,34 @@ pub async fn finish(app: &AppHandle, clean: bool) {
 }
 
 // The Windows installer takes over and exits this process on success.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn install_and_relaunch(
     _: &AppHandle,
     update: Update,
     bytes: Vec<u8>,
 ) -> tauri_plugin_updater::Result<()> {
     update.install(bytes)
+}
+
+#[cfg(target_os = "linux")]
+fn install_and_relaunch(
+    _: &AppHandle,
+    update: Update,
+    bytes: Vec<u8>,
+) -> tauri_plugin_updater::Result<()> {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+
+    let destination = linux::destination()?;
+    let binary = std::env::current_exe()?;
+    linux::install(destination, &bytes, &update.version)?;
+    after_exit(std::process::id(), &binary)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()?;
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -257,8 +283,8 @@ fn install_and_relaunch(
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
-fn after_exit(pid: u32, program: &str) -> std::process::Command {
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn after_exit(pid: u32, program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     // Only positional arguments cross the shell boundary. Bound the wait in
     // case shutdown stalls or the PID is reused.
     let mut command = std::process::Command::new("/bin/sh");
@@ -267,10 +293,17 @@ fn after_exit(pid: u32, program: &str) -> std::process::Command {
             "-c",
             r#"
         failed() {
+            if [ "$platform" = linux ]; then
+                /usr/bin/logger -t bytebite-code "Update installed but restart failed"
+                exec /usr/bin/gdbus call --session --dest org.freedesktop.Notifications \
+                  --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.Notify \
+                  "ByteBite Code" 0 "" "ByteBite Code could not restart" "Reopen the app to finish the update." "[]" "{}" 0
+            fi
             exec /usr/bin/osascript -e 'display alert "ByteBite Code could not restart" message "Reopen the app to finish the update."'
         }
-        pid=$1
-        shift
+        platform=$1
+        pid=$2
+        shift 2
         remaining=300
         while kill -0 "$pid" 2>/dev/null; do
             [ "$remaining" -gt 0 ] || failed
@@ -281,6 +314,7 @@ fn after_exit(pid: u32, program: &str) -> std::process::Command {
     "#,
             "bytebite-relaunch",
         ])
+        .arg(std::env::consts::OS)
         .arg(pid.to_string())
         .arg(program);
     command
@@ -290,7 +324,7 @@ fn after_exit(pid: u32, program: &str) -> std::process::Command {
 mod tests {
     use super::*;
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn relaunch_waits_for_exit_and_preserves_literal_arguments() {
         use std::process::{Command, Stdio};

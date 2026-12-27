@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
+import { assetName } from '../../scripts/update-package.mjs'
 import { archVersion, checkArchMetadata } from '../../scripts/arch-package.mjs'
 import { debianVersion, linuxOptions } from '../../scripts/linux-package.mjs'
 
@@ -19,6 +20,9 @@ test(
 )
 
 test('Linux packaging defaults to Debian and never silently builds the wrong format', () => {
+  assert.equal(assetName('x86_64-unknown-linux-gnu'), 'ByteBite-Code-linux-x64.deb')
+  assert.equal(linuxOptions(['--channel', 'stable']).arch, false)
+  assert.throws(() => linuxOptions(['--format', 'arch', '--channel', 'beta']), /Debian/)
   assert.equal(linuxOptions([]).arch, false)
   assert.throws(() => linuxOptions(['--format', 'other']), /format/)
   assert.throws(() => linuxOptions(['--from-deb', 'package.json']), /require/)

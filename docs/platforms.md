@@ -189,6 +189,20 @@ From the repository root, run `pnpm install --frozen-lockfile` and then
 `pnpm dev`. Development uses the `dev.bytebite.code.dev` XDG data directory.
 Both package formats use `dev.bytebite.code`.
 
+### Signed Linux updates
+
+The x86_64 release .deb supports Debian 13 and Ubuntu 24.04 or newer.
+Install it with `sudo apt install ./ByteBite-Code-linux-x64.deb`. System
+updates use pkexec and APT after normal shutdown. Canceling authorization
+leaves the existing install in place. Reopen it manually.
+
+For an existing user-only install, extract the verified .deb into a new
+dedicated `~/.local/lib/bytebite-code` directory with `dpkg-deb -x`. Create
+an empty `.bytebite-managed` file there and link both executables in its
+`usr/bin` to `~/.local/bin`. Keep the desktop entry outside the tree pointing
+to that stable link. Updates exchange the entire managed directory atomically.
+Never put user files there. Other layouts and Arch use manual updates.
+
 ### Local Linux packages
 
 Build as a regular user. Both commands package the production app and its

@@ -32,6 +32,7 @@ copy before a manual install.
 | --- | --- |
 | macOS on Apple silicon | Extract `ByteBite-Code-macos-arm64.app.tar.gz` and move ByteBite Code to Applications. |
 | Windows 11 x64 (experimental) | Run `ByteBite-Code-windows-x64-setup.exe` for your user. WebView2 setup may need internet access. |
+| Debian 13 and Ubuntu 24.04 or newer, x86_64 (experimental) | Run `sudo apt install ./ByteBite-Code-linux-x64.deb`. In-app updates require a graphical polkit agent and `pkexec`. |
 
 The app verifies signed updates. The preview lacks Apple notarization and Windows Authenticode, so Gatekeeper or SmartScreen may warn or block launch. Use only the official release files. Choose **Settings → General → App updates** for Stable or Beta. The app checks at startup and every six hours. Finish active work before choosing **Update & restart** in the updates menu.
 
