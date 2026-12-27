@@ -32,7 +32,7 @@ function sceneOptions(value: SceneSetting, own: OwnScenesView | undefined): Scen
   return options
 }
 
-/** The scenes as their own drawings, picked like Dashboard's layouts. */
+/** The scenes as their own drawings, picked from a grid of previews. */
 function ScenePicker({
   value,
   options,

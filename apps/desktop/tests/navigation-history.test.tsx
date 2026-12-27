@@ -852,18 +852,29 @@ test('search can open local work while the selected computer has no snapshot', a
   }
 })
 
-test('Dashboard opens the local draft and Back retains an explicitly visited offline computer draft', async () => {
+test('a new local draft keeps its text and Back retains an explicitly visited offline computer draft', async () => {
   const screen = await mountScreen(true)
   try {
+    screen.controller.source.sessionSearch!.search = async ({ query }) => ({
+      epoch: screen.controller.read().snapshot!.epoch,
+      sequence: 1,
+      query,
+      sessions: [{ sessionId: 'a', title: 'a', titleMatches: [], recentAtMs: 1 }],
+      messages: []
+    })
     await screen.typeDraft('Local work stays here')
     await screen.open('a')
     await screen.switchEnvironment(true)
     const remote = screen.document.querySelector('[data-tab-id][data-current]')?.getAttribute('data-tab-id')
     assert.match(remote ?? '', /^#remote-/)
-    await screen.shortcut('d')
-    assert.ok(screen.document.querySelector('[aria-current="page"]')?.textContent?.includes('Dashboard'))
+    await screen.shortcut('k')
+    await screen.act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+    await screen.click(screen.document.querySelector<HTMLElement>('[cmdk-item]:has([data-slot="search-computer"])'))
+    assert.equal(screen.selected(), 'a')
     await screen.shortcut('t')
     assert.equal(screen.draft()?.value, 'Local work stays here')
+    await screen.click(screen.button('Back'))
+    assert.equal(screen.selected(), 'a')
     await screen.click(screen.button('Back'))
     assert.equal(screen.document.querySelector('[data-tab-id][data-current]')?.getAttribute('data-tab-id'), remote)
     await screen.click(screen.button('Back'))
@@ -971,14 +982,6 @@ test('one list holds the Sessions of every connected computer and opens each on 
     assert.ok(!ids().includes('server/server-session'))
     await screen.setPeers([computer('studio')], undefined, status?.snapshot)
     assert.deepEqual(parts(), ['Mac Air', 'studio'], 'a cached directory cannot bring back a removed computer')
-    await open('studio/studio-session')
-    await screen.shortcut('d')
-    assert.ok(document.querySelector('[aria-current="page"]')?.textContent?.includes('Dashboard'))
-    await screen.shortcut('n')
-    assert.equal(screen.chosen.at(-1), undefined, 'Dashboard starts local work even from a read-only computer')
-    assert.ok(screen.draft())
-    await screen.click(screen.button('Back'))
-    assert.equal(screen.selected(), 'studio-session', 'Dashboard did not visit an imaginary remote draft')
   } finally {
     await screen.close()
   }

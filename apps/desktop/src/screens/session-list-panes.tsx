@@ -50,10 +50,8 @@ export function SidebarPane({
 }: {
   controller: SessionController
   workspace?: SessionWorkspace
-  onDashboard?: () => void
   mobile?: boolean
   onOpenSession?: () => void
-  dashboard?: boolean
   extensions?: boolean
   onExtensions?: () => void
   selected?: string
@@ -158,10 +156,8 @@ export function SidebarPane({
             />
           ) : undefined
         }
-        dashboard={props.dashboard}
         extensions={props.extensions}
         onExtensions={props.onExtensions}
-        onDashboard={!props.mobile ? props.onDashboard : undefined}
         archive={
           <>
             {failure && failed && (

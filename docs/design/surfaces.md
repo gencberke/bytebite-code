@@ -56,7 +56,7 @@ anchored preview puts state, model and time above two lines of prompt and
 three of reply. The reference shows the local title with the chat mark
 and a remove button in drafts. See [navigation](../specs/projects-and-sessions.md#multi-session-navigation).
 
-The window has two full-height parts (owner, 2026-12-25, after the Claude and Codex apps): the sidebar on a darker chrome, and the main frame, flush with the window's top, right and bottom edges and set off by a step of tone alone. No bar crosses both; each has its own top row on one line. The sidebar's holds the traffic lights and the sidebar toggle, then at its right edge Back and Forward through the places opened in this window (D-59). The main frame's holds the Session tabs and the Session's actions. The optional side panel stands beside the main frame at full height, in the main frame's tone, parted from it by a hairline alone (owner, 2026-12-27). On Windows and Linux the app draws [window controls](../plans/windows-frame.md) in the top right corner. The row that reaches that corner makes room for them. When the sidebar is hidden, its controls stay in place at the start of the main frame's row, with Back and Forward beside the toggle. In a split, each pane carries its own row and a hairline parts the panes; there and in the Dashboard the frame's own row shows only while the sidebar is hidden. After Codex (owner, 2026-11-23), the sidebar opens under its controls with the app's name, ByteBite Code, in `text-title`, and at its right the search icon; the New session row follows. The search icon opens the Session palette. The sidebar's current row is a soft fill without a border. A Project is a monochrome folder, open while its group is unfolded (after Codex, owner 2026-11-23). Project view has a pinned section, project groups in manual order (pinned projects first), and projectless Sessions below in a Recents section (D-37). Sessions within groups are newest started first; activity does not reorder them. A Project or Recents lists its newest five Sessions, then a quiet Show N more row that reveals the rest 25 at a time, and once more than five show, Show less; the selected Session and any that needs the user, is at work (background tasks included), has a held queue or failed unread stay listed past the five, and Pinned has no limit. How many each group shows lasts while the sidebar is shown (after T3 Code's settled shelf; [GEN-290](https://linear.app/gencberke/issue/GEN-290)); folded Projects and Recents are remembered on the device (owner, 2026-12-25, [#10](https://github.com/gencberke/bytebite-code/pull/10)). Project names and Session titles share size, weight and indentation; space separates groups without guide lines. Top-level sections use sentence-case headings and spacing, not hairlines. The project groups have no heading of their own: the Projects tab names them, and its row ends with Add project where Activity has its settings (owner, 2026-12-27). The Recents heading folds its Sessions as a Project bar does; without a folder to show it, a chevron beside the label says whether it is open (owner, 2026-12-25, [#5](https://github.com/gencberke/bytebite-code/issues/5)). The status bar is the sidebar's foot, one row of icons after Capy's; with the sidebar hidden the icons group at the lower left of the main panel without moving the composer up. They stack vertically when the panel is too narrow for a row beside the composer.
+The window has two full-height parts (owner, 2026-12-25, after the Claude and Codex apps): the sidebar on a darker chrome, and the main frame, flush with the window's top, right and bottom edges and set off by a step of tone alone. No bar crosses both; each has its own top row on one line. The sidebar's holds the traffic lights and the sidebar toggle, then at its right edge Back and Forward through the places opened in this window (D-59). The main frame's holds the Session tabs and the Session's actions. The optional side panel stands beside the main frame at full height, in the main frame's tone, parted from it by a hairline alone (owner, 2026-12-27). On Windows and Linux the app draws [window controls](../plans/windows-frame.md) in the top right corner. The row that reaches that corner makes room for them. When the sidebar is hidden, its controls stay in place at the start of the main frame's row, with Back and Forward beside the toggle. In a split, each pane carries its own row and a hairline parts the panes; there the frame's own row shows only while the sidebar is hidden. After Codex (owner, 2026-11-23), the sidebar opens under its controls with the app's name, ByteBite Code, in `text-title`, and at its right the search icon; the New session row follows. The search icon opens the Session palette. The sidebar's current row is a soft fill without a border. A Project is a monochrome folder, open while its group is unfolded (after Codex, owner 2026-11-23). Project view has a pinned section, project groups in manual order (pinned projects first), and projectless Sessions below in a Recents section (D-37). Sessions within groups are newest started first; activity does not reorder them. A Project or Recents lists its newest five Sessions, then a quiet Show N more row that reveals the rest 25 at a time, and once more than five show, Show less; the selected Session and any that needs the user, is at work (background tasks included), has a held queue or failed unread stay listed past the five, and Pinned has no limit. How many each group shows lasts while the sidebar is shown (after T3 Code's settled shelf; [GEN-290](https://linear.app/gencberke/issue/GEN-290)); folded Projects and Recents are remembered on the device (owner, 2026-12-25, [#10](https://github.com/gencberke/bytebite-code/pull/10)). Project names and Session titles share size, weight and indentation; space separates groups without guide lines. Top-level sections use sentence-case headings and spacing, not hairlines. The project groups have no heading of their own: the Projects tab names them, and its row ends with Add project where Activity has its settings (owner, 2026-12-27). The Recents heading folds its Sessions as a Project bar does; without a folder to show it, a chevron beside the label says whether it is open (owner, 2026-12-25, [#5](https://github.com/gencberke/bytebite-code/issues/5)). The status bar is the sidebar's foot, one row of icons after Capy's; with the sidebar hidden the icons group at the lower left of the main panel without moving the composer up. They stack vertically when the panel is too narrow for a row beside the composer.
 
 The Session tabs in a single pane are one strip. A tab shows its provider's mark, the Session's title fading at its end as a sidebar row's does, and at its end the Session's state as the row's icon, by the row's rules (owner, 2026-12-03). With a pointer, its close button and "···" show only while the tab is hovered, keyboard-focused or its menu is open, in the state's place. The New session draft is one tab at most. Choosing a Session anywhere shows it in its open tab, otherwise in place of the current tab; + opens the draft in a new tab beside it. Closing the current tab selects the tab that takes its place, else the one before; the strip is never empty. Tabs are view state ([Projects and Sessions](../specs/projects-and-sessions.md#ui)).
 
@@ -82,75 +82,12 @@ Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberk
 
 [Behavior](../specs/extensions.md) · [Visual reference](ui-implementation-checkpoint.md#extensions).
 
-Open the page from the sidebar below Dashboard, outside the Session tabs.
+Open the page from the sidebar below New session, outside the Session tabs.
 Keep the header, local search and task collections. Separate Discover,
 Installed and Updates. Group entries under Plugins, MCP servers and Skills.
 Installed starts with All projects, All harnesses and All types together.
 Show overlapping harness marks with their scope on hover and focus. Keep
 ordinary defaults in details. A combined view has no bulk access switch.
-
-## Dashboard
-
-[First design, D-89](../decisions.md#d-89-keep-recent-project-recaps-visible-while-asking-questions)
-· [Visual reference](ui-implementation-checkpoint.md#dashboard).
-
-- Keep the New session and Dashboard shortcuts visible in the sidebar.
-  Dashboard uses Cmd+D on macOS and Ctrl+D elsewhere. Include Dashboard in
-  Search and actions and the keyboard reference.
-- The conversation leads. In both layouts the composer stays at the foot,
-  the conversation takes the height above it and scrolls in its own area.
-  Settings → Dashboard shows the two layout diagrams with a description.
-  Both share one chat and draft.
-- Before the first question, Overview shows Recent work for the last
-  seven days. Each Project has a recap excerpt or a labeled latest Session
-  preview, plus a link to a Session needing attention or its latest Session.
-  The right column lists Projects with Session counts and waiting and
-  working counts where applicable. Either Project entry opens the full
-  recap in the conversation and points the next question at it. A chip in
-  the composer names the Project and removes it.
-- Reading & chat puts the full recap on the left. Before the first
-  question, show that Project's latest Sessions in the conversation area.
-  Project chips in the header switch both.
-- Both columns have three independently scrolling sections. Projects or
-  the reader sits above Sessions, with Usage at the foot. Resize the inner
-  edge by dragging or with the arrow keys. Remember each layout's width.
-  In narrow windows put Projects or the reader and Sessions side by side
-  above Usage, all above chat. Omit the bars and week's estimate there.
-- Keep Usage in view in both layouts: each provider's tightest limit and the
-  week's estimate. The heading folds it to the tightest limit of all, such as
-  Codex 42% left. The readings open the full panel. Remember the fold.
-- Sessions shows All by default. Group Needs you and To review under
-  Waiting for you when present. Follow with the remaining Sessions by
-  latest activity, without duplicates. The filter beside Sessions offers
-  All, Needs you, To review, Working and Done with counts. Offer a local
-  search across Project names, Session titles and previews.
-- Under a reply, offer Save to notes. Add Open session and Message session
-  when the answer concerns one Project.
-- Use the Session card composer for a multiline question.
-  Enter asks or requests a draft. Shift+Enter starts a new line.
-- With Provider colors on, use the full-color Antigravity mark, coral Claude, a
-  theme-contrasting OpenAI mark and the two-tone OpenCode mark. Stack
-  daily bars by provider using Antigravity blue, Claude coral, foreground
-  for Codex and gray for OpenCode. Show week shares by name and daily
-  amounts and shares on hover and keyboard focus. Label today. Keep normal
-  remaining-limit meters neutral. Use the same critical threshold
-  as Settings (10% or less on any meter in the window).
-- Projects cover the last seven days of activity. Older Projects remain
-  available by asking for them by name.
-- Show suggested questions above the empty composer. Keep one
-  conversation. When only a recap is open, Overview returns to Recent work
-  and keeps the unsent question. Once there are replies, Clear chat resets
-  the conversation and question and leaves recaps, notes and Sessions intact.
-  Offer a brief undo. Notes shows its count, supports adding and deleting notes
-  and can save a reply. Show which notes informed an answer.
-- Use the composer model picker beside @ Session and Notes. Browse ready
-  accounts, search models and adjust reasoning effort. Dashboard keeps its
-  selection separate from the Session composer. Clear model removes the choice.
-- Use @ Session for a draft or one direct send
-  to a chosen Session. Settings → Dashboard holds the same layout, model
-  and effort choices and controls [automatic recap](../specs/dashboard.md).
-- The full Usage panel shows remaining subscription limits and a seven-day
-  chart that switches between tokens and estimated API cost.
 
 ## First run
 
@@ -577,7 +514,7 @@ expand the implementation scope above.
 - Settings opens in a tab of its own, last in the strip, and fills the main frame
   (owner, 2026-12-25, amending D-59). Its pages are listed at the left in named groups
   ([D-100](../decisions.md#d-100-settings-uses-one-control-per-kind-and-a-page-per-area)):
-  App (General, Appearance, Scene, Notifications), Work (Sessions, Transcript, Dashboard,
+  App (General, Appearance, Scene, Notifications), Work (Sessions, Transcript,
   Archive) and Agents (Providers, Usage), the current page under its name beside it. In a narrow frame a menu replaces the list. The
   sidebar stays in reach. The Session it covers stays mounted with its draft, place
   and side panel, and its shortcuts wait. Choosing a Session, New session or Back
@@ -701,7 +638,7 @@ expand the implementation scope above.
   API-equivalent estimate, not a bill; a row per provider (series dot, mark, name and
   amount, with sessions and share below, or a note when no usage was reported); a stacked area chart per
   provider over the period's hours or days using the same provider colors or gray steps
-  as Dashboard; Totals (processed, input, cache reads and writes,
+  as the other surfaces; Totals (processed, input, cache reads and writes,
   output, estimated cache savings); Cost by type as a segmented bar; and a Breakdown
   by Model (rank, mark, model, a thin bar by share, cost or Unpriced, share,
   tokens) or by Day/Hour (hours or days with usage, newest first). Tokens is the

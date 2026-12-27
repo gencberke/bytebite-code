@@ -136,7 +136,6 @@ export class SessionWorkspace {
     const controller = group.controller
     if (
       group.tabs.current === key &&
-      !controller.read().dashboard &&
       !controller.read().selectionPending &&
       controller.read().selected === target.sessionId &&
       target.sessionId &&
@@ -153,16 +152,6 @@ export class SessionWorkspace {
     if (!accepted) return false
     if (!target.sessionId) await this.active().openDraft(options?.project)
     return true
-  }
-
-  /** Dashboard belongs to the window's local computer, including when a remote tab has focus. */
-  openDashboard = () => {
-    const current = this.active()
-    const local =
-      this.computer(current) === 'local'
-        ? current
-        : (this.groups().find((pane) => this.computer(pane.controller) === 'local')?.controller ?? this.root)
-    return local.openDashboard()
   }
 
   private bind(controller: SessionController) {
@@ -204,24 +193,12 @@ export class SessionWorkspace {
       },
       selected: () => {
         const pane = this.groups().find((p) => p.controller === controller)
-        const { selected, dashboard } = controller.read()
-        if (!pane) {
-          // A confirmed Dashboard selection can bring a background local computer
-          // to the front. Keep the remote tab and its real draft in the strip.
-          if (controller === this.root && dashboard) {
-            const { layout, focused } = this.view.read()
-            const group =
-              panes(layout).find((p) => p.tabs.ids.includes(draftTab)) ?? panes(layout).find((p) => p.key === focused)!
-            const tabs = followSelection({ ...group.tabs, besideNext: true }, draftTab)
-            this.apply(replacePane(layout, { key: group.key, tabs }), group.key, false, controller)
-          }
-          return
-        }
+        const { selected } = controller.read()
+        if (!pane) return
         const besideNext = this.beside.delete(controller) && !selected
         const id = this.key(controller, selected)
         const { layout } = this.view.read()
-        const tabs =
-          dashboard || id === pane.tabs.current ? pane.tabs : followSelection({ ...pane.tabs, besideNext }, id)
+        const tabs = id === pane.tabs.current ? pane.tabs : followSelection({ ...pane.tabs, besideNext }, id)
         this.view.publish({ layout: replacePane(layout, { key: pane.key, tabs }), focused: pane.key })
         this.prune()
       },
@@ -268,38 +245,15 @@ export class SessionWorkspace {
     return this.controllers.get(this.view.read().focused)!
   }
 
-  private apply(layout: Layout, focused: string, archived = false, dashboard?: SessionController) {
+  private apply(layout: Layout, focused: string, archived = false) {
     const next = new Map<string, SessionController>()
     const available = new Set(this.controllers.values())
     const created = new Set<SessionController>()
-    const preservedDashboards = new Set<SessionController>()
     const groups = panes(layout)
-    if (dashboard) {
-      next.set(focused, dashboard)
-      preservedDashboards.add(dashboard)
-    }
-    // Preserve panes currently showing Dashboard when their pane key and underlying tab stay unchanged.
-    for (const pane of groups) {
-      const preferred = this.controllers.get(pane.key)
-      const previousPane = panes(this.view.read().layout).find((p) => p.key === pane.key)
-      if (
-        preferred &&
-        available.has(preferred) &&
-        preferred.read().dashboard &&
-        preferred.read().selected === undefined &&
-        previousPane?.tabs.current === pane.tabs.current
-      ) {
-        next.set(pane.key, preferred)
-        available.delete(preferred)
-        preservedDashboards.add(preferred)
-      }
-    }
     // Retain visible histories first, even when the group they came from disappeared.
     for (const pane of groups) {
       if (next.has(pane.key)) continue
-      const existing = [...available].find(
-        (c) => this.key(c, c.read().selected) === pane.tabs.current && !c.read().dashboard
-      )
+      const existing = [...available].find((c) => this.key(c, c.read().selected) === pane.tabs.current)
       if (existing) {
         next.set(pane.key, existing)
         available.delete(existing)
@@ -325,10 +279,9 @@ export class SessionWorkspace {
     this.controllers = next
     for (const pane of groups) {
       const controller = next.get(pane.key)!
-      if (preservedDashboards.has(controller)) continue
       const target = this.target(pane.tabs.current)!.sessionId
       const view = controller.read()
-      if (created.has(controller) || view.selectionPending || view.selected !== target || view.dashboard)
+      if (created.has(controller) || view.selectionPending || view.selected !== target)
         controller.showPane(target, archived && pane.key === focused)
     }
     for (const controller of available) {
@@ -353,15 +306,8 @@ export class SessionWorkspace {
   private async commit(layout: Layout, focused: string, archived = false) {
     const start = this.view.read()
     const focusedPane = panes(layout).find((p) => p.key === focused)!
-    const previousFocusedPane = panes(start.layout).find((p) => p.key === focused)
-    const focusedController = this.controllers.get(focused)
-    const staysDashboard =
-      focusedController?.read().dashboard === true &&
-      focusedController.read().selected === undefined &&
-      previousFocusedPane?.tabs.current === focusedPane.tabs.current
     const target = this.target(focusedPane.tabs.current)
     if (!target) return false
-    const targetSession = staysDashboard ? undefined : target.sessionId
     const operation = ++this.operation
     this.navigation++
     this.switching.publish({ pending: true })
@@ -369,9 +315,9 @@ export class SessionWorkspace {
       const active = this.active()
       const accepted =
         (this.computer(active) === target.id &&
-          active.read().selected === targetSession &&
+          active.read().selected === target.sessionId &&
           !active.read().selectionPending) ||
-        (await target.root.requestPaneFocus(targetSession))
+        (await target.root.requestPaneFocus(target.sessionId))
       if (!accepted || this.operation !== operation || this.view.read() !== start) return false
       this.apply(layout, focused, archived)
       return true
@@ -451,7 +397,7 @@ export class SessionWorkspace {
       ...tabs,
       target: (tab: string) => this.target(tab),
       select: (id: string) => {
-        if (id === tabs.current && !controller.read().dashboard) void this.focus(controller)
+        if (id === tabs.current) void this.focus(controller)
         else void this.open(id)
       },
       close: (id: string) => {

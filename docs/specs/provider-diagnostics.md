@@ -65,10 +65,6 @@ streams when counting processes or idle connections.
   `succeeded`, `failed` or `cancelled`. A discarded result can be cancelled
   after an attempt. A title succeeds on valid output even if a manual rename
   wins. `joined` and `reused` are standalone events without a new read.
-- `dashboardRecap`, `dashboardAsk` and `dashboardDraft` cover isolated
-  Dashboard generation requests. Each starts with `started`, marks
-  `attempted` at the provider boundary and ends with `succeeded`, `failed`
-  or `cancelled`. A timeout counts as a failure and Stop as cancellation.
 - `limitResume`, `restartResume` and `delegatedTurn` mark admission
   (`admitted`), with automatic recovery taking precedence for a child.
   `nativeChild` and `nativeChildReopened` mark a new child observation

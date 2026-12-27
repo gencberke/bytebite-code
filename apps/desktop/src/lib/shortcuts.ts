@@ -3,7 +3,6 @@ import { hasModKey, isMacPlatform } from './platform-keys'
 /** The app's keyboard shortcuts (orca-screens.md, answer 13). Ctrl takes ⌘'s place off macOS. */
 export type ShortcutId =
   | 'new-session'
-  | 'dashboard'
   | 'search-sessions'
   | 'show-shortcuts'
   | 'next-waiting'
@@ -36,14 +35,16 @@ type Chord = {
 }
 
 export const shortcuts: Record<ShortcutId, { title: string; chord: Chord }> = {
-  dashboard: { title: 'Dashboard', chord: { key: 'd', glyph: 'D', mod: true } },
   'new-session': { title: 'New session', chord: { key: 'n', glyph: 'N', mod: true } },
   'search-sessions': { title: 'Search and actions', chord: { key: 'k', glyph: 'K', mod: true } },
   'show-shortcuts': { title: 'Keyboard shortcuts', chord: { key: '/', glyph: '/', mod: true } },
   'next-waiting': { title: 'Next session that needs you', chord: { key: 'j', glyph: 'J', mod: true } },
   'new-tab': { title: 'New tab', chord: { key: 't', glyph: 'T', mod: true } },
   'close-tab': { title: 'Close tab', chord: { key: 'w', glyph: 'W', mod: true } },
-  'select-reading-text': { title: 'Select text in the current message or code block', chord: { key: 'a', glyph: 'A', mod: true } },
+  'select-reading-text': {
+    title: 'Select text in the current message or code block',
+    chord: { key: 'a', glyph: 'A', mod: true }
+  },
   'find-in-session': { title: 'Find in session', chord: { key: 'f', glyph: 'F', mod: true } },
   'toggle-sidebar': { title: 'Toggle sidebar', chord: { key: 'b', glyph: 'B', mod: true } },
   'open-settings': { title: 'Settings', chord: { key: ',', glyph: ',', mod: true } },
@@ -121,7 +122,10 @@ export function matchesShortcut(event: KeyEventLike, id: ShortcutId): boolean {
 
 /** The app's shortcuts as the reference lists them, by what they act on. */
 export const shortcutSections: { title: string; ids: ShortcutId[] }[] = [
-  { title: 'Go to', ids: ['search-sessions', 'dashboard', 'next-waiting', 'previous-session', 'next-session', 'navigate-back', 'navigate-forward'] },
+  {
+    title: 'Go to',
+    ids: ['search-sessions', 'next-waiting', 'previous-session', 'next-session', 'navigate-back', 'navigate-forward']
+  },
   { title: 'Sessions', ids: ['new-session', 'new-tab', 'close-tab', 'find-in-session', 'toggle-changes'] },
   { title: 'Window', ids: ['toggle-sidebar', 'projects-view', 'activity-view', 'open-settings', 'show-shortcuts'] }
 ]

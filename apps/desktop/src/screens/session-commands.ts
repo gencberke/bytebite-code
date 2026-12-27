@@ -190,7 +190,6 @@ export function useSessionShortcuts(
   {
     listOwner = controller,
     windowController = controller,
-    onDashboard,
     selected,
     navigate,
     filteredDraft,
@@ -206,7 +205,6 @@ export function useSessionShortcuts(
     /** Holds the list's view when it shows several computers. */
     listOwner?: SessionController
     windowController?: SessionController
-    onDashboard?: () => void
     selected?: string
     navigate?: SessionNavigation
     filteredDraft?: EnvironmentList
@@ -232,7 +230,6 @@ export function useSessionShortcuts(
       'open-settings': onOpenSettings,
       'toggle-sidebar': onToggleSidebar,
       'toggle-changes': onToggleChanges,
-      dashboard: onDashboard ?? (windowController.source.dashboard ? controller.openDashboard : undefined),
       'new-session': canOperate
         ? () => {
             if (filteredDraft) return filteredDraft.draft()

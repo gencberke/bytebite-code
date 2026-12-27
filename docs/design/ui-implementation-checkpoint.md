@@ -261,29 +261,6 @@ in WebKit, including the return from a slash miss. The example capabilities and 
 are not evidence of native support. App parity and owner acceptance of
 the implementation remain open.
 
-## Dashboard
-
-The owner approved two chat-first layouts from interactive drafts on
-2026-12-23 ([GEN-356](https://linear.app/gencberke/issue/GEN-356),
-[D-94](../decisions.md#d-94-use-two-chat-first-dashboard-layouts)). The
-connected composite is `dashboard/dashboard`. Its states cover
-[Overview](../images/dashboard-overview.png), a conversation, a
-[recap in the conversation](../images/dashboard-recap.png) with Usage folded,
-a pending answer, [Reading & chat](../images/dashboard-reading.png), an empty
-week and both narrow layouts. The images show the fixtures with sample data.
-The earlier drafts are retired. The December 24 revision of these states
-with Recent work, Project activity, a resizable column, separate scroll
-areas and searchable Sessions is provisional. The linked images preserve
-the December 23 layouts.
-
-Compare the overview, conversation, recap and reader in the native `dashboard`
-case, with the Sessions list, folded and full Usage, Settings and the narrow
-window. Compare brand marks and the stacked cost and token shares in both
-themes. The model selector names the available account and model. The Session
-link names its real target. Scheduled recaps and direct delivery follow D-90.
-Acceptance in the app remains with the owner.
-Use the visual replies case for keyboard and resting table controls.
-
 ## Visual replies
 
 The [GEN-357](https://linear.app/gencberke/issue/GEN-357) comparison uses
@@ -295,3 +272,4 @@ The linked page card (`linkedPage` at `e4d24691`, native case `html-page`) is
 provisional for [GEN-363](https://linear.app/gencberke/issue/GEN-363) and
 [Windows](https://linear.app/gencberke/issue/GEN-371). The fixture's blank
 frame compares the card chrome. The test app runs an interactive page.
+Use the visual replies case for keyboard and resting table controls.

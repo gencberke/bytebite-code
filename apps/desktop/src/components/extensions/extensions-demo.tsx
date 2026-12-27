@@ -1,6 +1,5 @@
 // GEN-386 concept preview. The running app does not import this module.
 import { useState, useRef, useLayoutEffect } from 'react'
-import { DashboardStudy } from '@/components/dashboard/dashboard-demo'
 import { AppShell } from '@/components/app-shell/app-shell'
 import { NavigationButtons } from '@/components/app-shell/navigation-buttons'
 import { SidebarContent } from '@/components/app-shell/sidebar-content'
@@ -10,7 +9,7 @@ import { SidebarViewToggle, type SidebarView } from '@/components/app-shell/side
 import { ActivityByAttentionSample, ProjectViewSample } from '@/components/session-list/sidebar-samples'
 import { StatusBarDemo } from '@/components/status-bar/status-bar-demo'
 import { Button } from '@/components/ui/button'
-import { ArrowLeftIcon, ComposeEditSquareIcon, GridIcon, PluginIcon } from '@/components/ui/icons'
+import { ArrowLeftIcon, ComposeEditSquareIcon, PluginIcon } from '@/components/ui/icons'
 import { allExtensions, LibraryHeader, KindChoice } from './extension-library'
 import { cn } from '@/lib/class-names'
 import { useAccessDemo } from './extension-access-demo'
@@ -33,13 +32,8 @@ type Sample = 'discover' | 'installed' | 'updates' | 'configuration' | 'review' 
 export function ExtensionsDemo({ start = 'discover', narrow = false }: { start?: Sample; narrow?: boolean }) {
   const [collapsed, collapse] = useState(narrow)
   const [view, setView] = useState<SidebarView>('projects')
-  const [route, navigate] = useState<'workspace' | 'dashboard' | 'chat'>(start === 'slash' ? 'chat' : 'workspace')
+  const [route, navigate] = useState<'workspace' | 'chat'>(start === 'slash' ? 'chat' : 'workspace')
   const page = route === 'workspace'
-  const [returnTo, setReturnTo] = useState<'dashboard' | 'chat'>('chat')
-  const leave = (destination: 'dashboard' | 'chat') => {
-    setReturnTo(destination)
-    navigate(destination)
-  }
   const show = () => navigate('workspace')
   const [section, go] = useState<Section>(
     start === 'updates' || start === 'review'
@@ -96,7 +90,7 @@ export function ExtensionsDemo({ start = 'discover', narrow = false }: { start?:
   const back = () => {
     if (selected) select(undefined)
     else if (collection) selectCollection(undefined)
-    else leave(returnTo)
+    else navigate('chat')
   }
   const shared = {
     items,
@@ -119,14 +113,7 @@ export function ExtensionsDemo({ start = 'discover', narrow = false }: { start?:
             label="New session"
             shortcut="new-session"
             current={route === 'chat'}
-            onSelect={() => leave('chat')}
-          />
-          <SidebarNavButton
-            icon={GridIcon}
-            label="Dashboard"
-            shortcut="dashboard"
-            current={route === 'dashboard'}
-            onSelect={() => leave('dashboard')}
+            onSelect={() => navigate('chat')}
           />
           <SidebarNavButton icon={PluginIcon} label="Extensions" current={page} onSelect={show} />
         </>
@@ -274,7 +261,6 @@ export function ExtensionsDemo({ start = 'discover', narrow = false }: { start?:
         navigation={<NavigationButtons canGoBack={page} canGoForward={!page} onBack={back} onForward={show} />}
       >
         {content}
-        {route === 'dashboard' && <DashboardStudy />}
         <div className={cn('flex min-h-0 flex-1', route !== 'chat' && 'hidden')}>
           <ExtensionSlashDemo
             active={route === 'chat'}

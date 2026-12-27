@@ -130,7 +130,6 @@ export const DOMAINS = [
       'apps/desktop/tests/palette-commands.test.tsx',
       'apps/desktop/tests/shortcut-macos.test.tsx',
       'apps/desktop/tests/linux-desktop.test.tsx',
-      'apps/desktop/tests/dashboard.test.tsx',
       'apps/desktop/tests/session-row-state.test.tsx',
       'apps/desktop/tests/model-labels.test.tsx',
       'apps/desktop/tests/session-screen-render.test.tsx',
@@ -807,7 +806,6 @@ export const DOMAINS = [
     appTests: [],
     componentTests: [
       'apps/desktop/tests/computer-archive.test.tsx',
-      'apps/desktop/tests/dashboard-environments.test.tsx',
       'apps/desktop/tests/mobile-computers.test.tsx',
       'apps/desktop/tests/remote-controls.test.tsx',
       'apps/desktop/tests/remote-mentions.test.tsx',
@@ -948,7 +946,7 @@ export const DOMAINS = [
         id: 'usage-page',
         args: ['--ui-parity', '--case', 'usage-page'],
         evidenceTier: 'native-scripted-provider',
-        description: 'Usage history dashboard and period breakdown'
+        description: 'Usage history and period breakdown'
       }
     ],
     measureCases: [],

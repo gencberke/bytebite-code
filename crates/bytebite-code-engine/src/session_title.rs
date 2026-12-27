@@ -42,15 +42,9 @@ pub(super) fn fallback(text: &str) -> String {
     text.chars().take(64).collect()
 }
 
-pub(super) enum Generation {
-    Title,
-    Dashboard,
-}
-
 pub(super) fn generation_choice(
     state: &State,
     selection: TitleModelSelection,
-    purpose: Generation,
 ) -> Result<(ModelSelection, &ProviderAvailability), String> {
     let check = state
         .provider_checks
@@ -59,14 +53,8 @@ pub(super) fn generation_choice(
             !check.checking && check.error.is_none() && check.catalog_revision.is_some()
         })
         .ok_or("The provider's model catalog is unavailable")?;
-    match purpose {
-        Generation::Title if check.capabilities.title_generation != Some(true) => {
-            return Err("This provider does not support title generation".into());
-        }
-        Generation::Dashboard if check.capabilities.dashboard_generation != Some(true) => {
-            return Err("This provider does not support Dashboard".into());
-        }
-        _ => {}
+    if check.capabilities.title_generation != Some(true) {
+        return Err("This provider does not support title generation".into());
     }
     let availability = check
         .availability
@@ -90,7 +78,7 @@ pub(super) fn validate_title_setting(state: &State, setting: &Setting) -> Result
     if selection.provider_instance.trim().is_empty() || selection.model.trim().is_empty() {
         return Err("Choose a provider and model for titles".into());
     }
-    generation_choice(state, selection, Generation::Title).map(|_| ())
+    generation_choice(state, selection).map(|_| ())
 }
 
 impl Engine {
@@ -112,8 +100,7 @@ impl Engine {
         if state.provider_is_updating(&binding) {
             return;
         }
-        let Ok((selection, availability)) = generation_choice(state, selection, Generation::Title)
-        else {
+        let Ok((selection, availability)) = generation_choice(state, selection) else {
             return;
         };
         let Some(provider) = state.providers.adapter(&binding) else {

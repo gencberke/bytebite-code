@@ -16,7 +16,6 @@ registerHooks({
   }
 })
 const { UsagePage } = await import('../src/components/usage/usage-page')
-const { DashboardUsage } = await import('../src/components/dashboard/dashboard-usage')
 
 function summaries(history: UsageHistoryView, metric: UsageMetric = 'cost') {
   return new JSDOM(
@@ -29,7 +28,6 @@ function summaries(history: UsageHistoryView, metric: UsageMetric = 'cost') {
           onPeriodChange={() => {}}
           onRefreshHistory={() => {}}
         />
-        <DashboardUsage usage={{ providers: [] }} history={history} retry={() => {}} />
       </TooltipProvider>
     )
   ).window.document
@@ -79,8 +77,8 @@ test('no reports never imply a zero bill and a reported zero still counts as a s
   assert.match(zero.body.textContent!, /0 tokens/)
 })
 
-test('Dashboard names providers with tokens even when no price is available', () => {
-  const doc = summaries({
+test('Usage names providers with tokens even when no price is available', () => {
+  const history = {
     ...emptyHistory,
     sources: [],
     sessions: 1,
@@ -97,10 +95,11 @@ test('Dashboard names providers with tokens even when no price is available', ()
         tokenShare: 1
       }
     ]
-  })
-  const dashboard = doc.querySelector('section[aria-label="Usage"]')!
-  assert.match(dashboard.textContent!, /Antigravity.*570 tokens/)
-  assert.doesNotMatch(dashboard.textContent!, /\$0\.00/)
+  }
+  assert.match(summaries(history, 'tokens').body.textContent!, /Antigravity.*570/)
+  const cost = summaries(history).body.textContent!
+  assert.match(cost, /Antigravity.*Unpriced/)
+  assert.doesNotMatch(cost, /\$0\.00/)
 })
 
 /** The first provider always has a price. The second reports tokens in every bucket. */

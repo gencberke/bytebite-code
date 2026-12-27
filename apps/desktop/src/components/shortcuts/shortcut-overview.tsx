@@ -3,24 +3,16 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Kbd } from '@/components/ui/kbd'
 import { composerKeys, shortcutKeys, shortcuts, shortcutSections } from '@/lib/shortcuts'
 
-const sections = (dashboardAvailable: boolean) => [
+const sections = [
   ...shortcutSections.map(({ title, ids }) => ({
     title,
-    rows: ids
-      .filter((id) => dashboardAvailable || id !== 'dashboard')
-      .map((id) => ({ title: shortcuts[id].title, keys: shortcutKeys(id) }))
+    rows: ids.map((id) => ({ title: shortcuts[id].title, keys: shortcutKeys(id) }))
   })),
   { title: 'Message box', rows: composerKeys }
 ]
 
 /** Every shortcut in one place, by what it acts on. ⌘/ opens it. */
-export function ShortcutOverview({
-  onClose,
-  dashboardAvailable = true
-}: {
-  onClose: () => void
-  dashboardAvailable?: boolean
-}) {
+export function ShortcutOverview({ onClose }: { onClose: () => void }) {
   const opener = useRef<HTMLElement | null>(null)
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
@@ -32,8 +24,9 @@ export function ShortcutOverview({
           event.preventDefault()
           const target = opener.current?.isConnected
             ? opener.current
-            : (document.querySelector<HTMLElement>('textarea[aria-label="Message"]:not([data-pane-active="false"] *)') ??
-              document.querySelector<HTMLElement>('button[aria-label="Archived"]'))
+            : (document.querySelector<HTMLElement>(
+                'textarea[aria-label="Message"]:not([data-pane-active="false"] *)'
+              ) ?? document.querySelector<HTMLElement>('button[aria-label="Archived"]'))
           target?.focus({ preventScroll: true })
         }}
         onOpenAutoFocus={(event) => {
@@ -45,7 +38,7 @@ export function ShortcutOverview({
       >
         <DialogTitle>Keyboard shortcuts</DialogTitle>
         <div className="gap-8 sm:columns-2">
-          {sections(dashboardAvailable).map((section) => (
+          {sections.map((section) => (
             <section key={section.title} aria-label={section.title} className="mb-6 break-inside-avoid">
               <h3 className="pb-1 text-xs font-medium text-muted-foreground">{section.title}</h3>
               <dl>

@@ -19,7 +19,7 @@ Do not change it to match the app. Bring a conflict back with pictures.
 - The root draws it once, above dialogs, so the window can always be closed.
 - `WindowControlsArea covered` tells the shell that the buttons are there. The one
   top row that reaches the right corner then makes room: the main frame, the side
-  panel, the Settings tab, the top right pane of a split, or the Dashboard.
+  panel, the Settings tab, or the top right pane of a split.
 - When the top right pane of a split has less than 448 px, its minimum and the
   buttons, both panes start one row lower. Narrow panes scroll sideways, and their
   Close would otherwise lie under the window's buttons.

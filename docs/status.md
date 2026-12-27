@@ -19,8 +19,8 @@ a browser or another desktop to a running host. Both are opt-in. Check the
 [qualification record](plans/remote-access.md#evidence-so-far) for what has
 been exercised before treating a build as a release.
 
-Use [What’s New](../apps/desktop/releases/0.3.1.md) for the Dashboard and
-split-pane release, [draft 0.4.0 notes](../apps/desktop/releases/0.4.0.md) for
+Use [What’s New](../apps/desktop/releases/0.3.1.md) for the split-pane
+release, [draft 0.4.0 notes](../apps/desktop/releases/0.4.0.md) for
 the changes prepared on `main`,
 [platform evidence](platforms.md) for tested revisions and
 [the board](workflows/tracking.md#reading-the-board) for pending decisions.

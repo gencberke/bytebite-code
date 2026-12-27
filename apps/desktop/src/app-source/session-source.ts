@@ -82,7 +82,6 @@ export interface SessionSource {
   canManageSessions?(): boolean
   /** Another selection on the window's existing connection. Closing it releases only that view. */
   createPane?(purpose?: 'side-chat'): SessionSource
-  readonly dashboard?: import('./dashboard-source').DashboardSource
   readonly extensions?: {
     read(): Promise<import('../generated/contracts').ExtensionInventory>
     marketplace(

@@ -2018,23 +2018,23 @@ accepted the built screens at `baf6cffe` the same day.
 
 ## D-89: Keep recent project recaps visible while asking questions
 
-Status: accepted
+Status: superseded by D-101
 
 2026-12-22 · Owner, [GEN-356](https://linear.app/gencberke/issue/GEN-356).
-The owner accepted the first [Dashboard design](design/surfaces.md#dashboard).
+The owner accepted the first Dashboard design.
 Project cards stay above one clearable chat so a reply never replaces the
 overview. Session status and usage remain together below. Acceptance covers
-the [preview](design/ui-implementation-checkpoint.md#dashboard) only.
+the preview only.
 
 ## D-90: Let the owner schedule recaps and address one Session
 
-Status: accepted
+Status: superseded by D-101
 
 2026-12-22 · Owner, [GEN-356](https://linear.app/gencberke/issue/GEN-356).
 Settings controls automatic Dashboard refresh and its interval. Offer 5, 10,
 20 or 30 minutes, 1, 3 or 5 hours and daily. When the owner explicitly chooses
 a target Session and asks to write and send, the model may generate and
-deliver one message without further confirmation. See [Dashboard](specs/dashboard.md).
+deliver one message without further confirmation.
 
 ## D-91: Keep explanatory visuals local to the reply
 
@@ -2067,18 +2067,17 @@ only macOS offers it.
 
 ## D-93: Choose a Dashboard layout in Settings
 
-Status: superseded by D-94
+Status: superseded by D-94, then D-101
 
 2026-12-23 · Owner, [GEN-356](https://linear.app/gencberke/issue/GEN-356).
 Keep all three arrangements from the interactive comparison. A user can
 prioritize pending decisions or reserve more space for reading and chat
 without losing the overview as an option. Expose the layout and Focus in
-Settings → Dashboard. See [behavior](specs/dashboard.md) and
-[visual details](design/surfaces.md#dashboard). App acceptance is separate.
+Settings → Dashboard. App acceptance is separate.
 
 ## D-94: Use two chat-first Dashboard layouts
 
-Status: accepted
+Status: superseded by D-101
 
 2026-12-23 · Owner, [GEN-356](https://linear.app/gencberke/issue/GEN-356).
 Supersedes [D-93](#d-93-choose-a-dashboard-layout-in-settings). The owner
@@ -2086,8 +2085,7 @@ found the three layouts laborious and repetitive and wanted the conversation
 in front. Overview joins Balanced and Priorities. Reading & chat keeps one full
 recap beside the chat. A separate Focus mode is gone because a recap opens
 inside the conversation. Usage stays visible and folds in both layouts, since
-hiding it behind a button lost the sense of a dashboard. See
-[behavior](specs/dashboard.md) and [visual details](design/surfaces.md#dashboard).
+hiding it behind a button lost the sense of a dashboard.
 App acceptance is separate.
 
 ## D-95: ByteBite Code owns product decisions
@@ -2260,3 +2258,16 @@ separate pages ahead of new areas such as remote access.
   a list that grows and shrinks moves the pages below the pointer.
 
 The owner has not yet accepted the drawings. See [Settings](design/surfaces.md).
+
+## D-101: Remove Dashboard
+
+Status: accepted
+
+Owner, 2026-12-28. Dashboard is an unnecessary surface and leaves the app
+entirely: the page, its chat, recaps, notes and direct delivery, its Settings
+page and shortcut, and the provider requests behind it. Sessions, Usage and
+Extensions stay. Supersedes [D-89](#d-89-keep-recent-project-recaps-visible-while-asking-questions),
+[D-90](#d-90-let-the-owner-schedule-recaps-and-address-one-session),
+[D-93](#d-93-choose-a-dashboard-layout-in-settings) and
+[D-94](#d-94-use-two-chat-first-dashboard-layouts), and drops the Dashboard
+layout exception in [D-100](#d-100-settings-uses-one-control-per-kind-and-a-page-per-area).

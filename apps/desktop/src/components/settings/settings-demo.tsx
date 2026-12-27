@@ -1,7 +1,5 @@
 import { useState } from 'react'
 import { defaultTimelineDetail } from '@/components/session-timeline/timeline-detail'
-import { DashboardSettings } from '@/components/dashboard/dashboard-settings'
-import { sampleDashboard } from '@/components/dashboard/dashboard-samples'
 import { Button } from '@/components/ui/button'
 import { UsagePage } from '@/components/usage/usage-page'
 import { readyPanel, sampleLimits } from '@/components/usage/usage-samples'
@@ -36,8 +34,6 @@ export function SettingsDemo({
   /** One file in the scenes folder is wrong. */
   sceneProblem?: boolean
 }) {
-  const [dashboard, setDashboard] = useState(sampleDashboard)
-  const [minutes, setMinutes] = useState(0)
   const [saveFailed, setSaveFailed] = useState(failed)
   const [period, setPeriod] = useState(readyPanel.period)
   const [page, setPage] = useState(initial)
@@ -92,24 +88,12 @@ export function SettingsDemo({
             phase: 'current',
             saveError: false,
             version: '0.3.1',
-            history: [{ version: '0.3.1', notes: 'Dashboard and split panes.' }]
+            history: [{ version: '0.3.1', notes: 'Split panes.' }]
           }}
           view={general}
           onSidebar={(sidebar) => setGeneral({ ...general, sidebar })}
           onFileLinkTarget={(fileLinkTarget) => setGeneral({ ...general, fileLinkTarget })}
           onEditor={(editor) => setGeneral({ ...general, editor })}
-        />
-      )}
-      {page === 'dashboard' && (
-        <DashboardSettings
-          view={dashboard}
-          minutes={minutes}
-          onChange={setMinutes}
-          actions={{
-            setLayout: (layout) => setDashboard({ ...dashboard, layout }),
-            update: (change) => setDashboard({ ...dashboard, ...change }),
-            setEffort: (effort) => setDashboard({ ...dashboard, effort })
-          }}
         />
       )}
       {page === 'sessions' && (

@@ -450,19 +450,6 @@ pub trait Provider: Send + Sync + 'static {
     async fn generate_title(&self, _request: title::TitleRequest) -> Result<String, String> {
         Err("Provider does not support title generation".into())
     }
-    /// Check the installed CLI before offering read-only generation.
-    fn supports_dashboard(&self, _version: &str) -> bool {
-        false
-    }
-    /// One read-only Dashboard generation. Only the engine can authorize
-    /// resuming a previous answer via the opaque ID returned alongside it.
-    async fn dashboard(
-        &self,
-        _request: title::TitleRequest,
-        _conversation: Option<&str>,
-    ) -> Result<(bytebite_code_contracts::DashboardReply, Option<String>), String> {
-        Err("Provider does not support Dashboard".into())
-    }
     /// End only the runtime named by a durable store-owned token.
     fn reap_runtime(&self, _token: &str) -> Result<(), String> {
         Err("Provider cannot reap owned runtime".into())

@@ -10,7 +10,7 @@ import { SidebarViewToggle } from '@/components/app-shell/sidebar-view-toggle'
 import { ProjectViewSample } from '@/components/session-list/sidebar-samples'
 import { StatusBarDemo } from '@/components/status-bar/status-bar-demo'
 import { Button } from '@/components/ui/button'
-import { ArrowLeftIcon, ComposeEditSquareIcon, GlobeIcon, GridIcon, PluginIcon, PlusIcon } from '@/components/ui/icons'
+import { ArrowLeftIcon, ComposeEditSquareIcon, GlobeIcon, PluginIcon, PlusIcon } from '@/components/ui/icons'
 import { RowButton } from '@/components/ui/row-button'
 import { cn } from '@/lib/class-names'
 import { ResourceIcon } from './extension-artwork'
@@ -180,7 +180,6 @@ export function SharedExtensionsDemo({ start = 'discover', narrow = false }: { s
             current={page === 'chat' && step === 'draft'}
             onSelect={() => ask('')}
           />
-          <SidebarNavButton icon={GridIcon} label="Dashboard" shortcut="dashboard" onSelect={() => {}} />
           <SidebarNavButton
             icon={PluginIcon}
             label="Extensions"

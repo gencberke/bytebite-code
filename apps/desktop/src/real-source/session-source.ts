@@ -240,11 +240,6 @@ export function createRealSessionSource(): RealSessionSource {
         }
       }
     },
-    dashboard: {
-      usage: () => readUsageHistory({ period: 'past7Days' }),
-      request: (query) => invoke('dashboard_request', { query }),
-      cancel: (requestId) => invoke('cancel_dashboard_request', { requestId })
-    },
     editor,
     branches,
     worktrees,

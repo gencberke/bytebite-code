@@ -76,9 +76,6 @@ import { SidebarPane, TabsPane, type SettingsTab } from './session-list-panes'
 const { Deferred: ExtensionsScreen } = deferredScreen(() =>
   import('./extensions-screen').then((module) => module.ExtensionsScreen)
 )
-const { Deferred: DashboardScreen } = deferredScreen(() =>
-  import('./dashboard-screen').then((module) => module.DashboardScreen)
-)
 const unsubscribe = () => () => undefined
 const remoteModelLabel = modelLabels(undefined, undefined)
 
@@ -405,7 +402,7 @@ export function SessionScreen({
   const { gallery, dialog, closeGallery } = useImageGallery()
   useEffect(() => {
     closeGallery()
-  }, [savedSession, controller, covered, frame.dashboard, closeGallery])
+  }, [savedSession, controller, covered, closeGallery])
   const archiveChoice = useSyncExternalStore(controller.archiveChoice.subscribe, controller.archiveChoice.read)
   // A dialog over the window keeps the window's shortcuts from acting behind it (sixth outside review).
   const shortcutsEnabled = !searchOpen && !shortcutsOpen && !inspection.target && !dialog && !archiveChoice && !deleting
@@ -445,9 +442,7 @@ export function SessionScreen({
     navigation.openSession,
     mobile
   )
-  const onDashboard = root.source.dashboard ? workspace.openDashboard : undefined
   useSessionShortcuts(controller, {
-    onDashboard,
     windowController: root,
     listOwner: sidebarOwner,
     navigate,
@@ -457,7 +452,7 @@ export function SessionScreen({
     onOpenSession: navigation.openSession,
     onToggleSidebar: toggleSidebar,
     onToggleChanges: toggleChanges,
-    onNewTab: frame.dashboard || extensions ? () => void openDraft() : tabs.openDraftTab,
+    onNewTab: extensions ? () => void openDraft() : tabs.openDraftTab,
     onCloseTab: extensions
       ? closeExtensions
       : settingsShown
@@ -538,11 +533,7 @@ export function SessionScreen({
     Boolean(deleting) ||
     Boolean(archiveChoice)
 
-  const shellRef = useSessionTabDrag(
-    focused,
-    layout,
-    mobile || modalCovered || covered || frame.dashboard ? undefined : workspace.place
-  )
+  const shellRef = useSessionTabDrag(focused, layout, mobile || modalCovered || covered ? undefined : workspace.place)
   const settingsPane = workspace.settingsPane()
   const settingsGroup = groups.find(({ key }) => key === settingsPane)
   const settingsTab: SettingsTab = {
@@ -613,11 +604,9 @@ export function SessionScreen({
       sidebar={
         <SidebarPane
           workspace={workspace}
-          onDashboard={onDashboard}
           key={mobile ? 'mobile' : 'desktop'}
           mobile={mobile}
           onOpenSession={navigation.openSession}
-          dashboard={frame.dashboard}
           extensions={!!extensions}
           onExtensions={root.source.extensions && !storageError ? workspace.openExtensions : undefined}
           controller={controller}
@@ -682,7 +671,6 @@ export function SessionScreen({
             picks={picks.current}
             onSelectTarget={openSearchTarget}
             actions={{
-              onDashboard,
               windowController: root,
               listOwner: sidebarOwner,
               navigate,
@@ -715,12 +703,7 @@ export function SessionScreen({
             }
           />
         )}
-        {shortcutsOpen ? (
-          <ShortcutOverview
-            dashboardAvailable={Boolean(root.source.dashboard) && !storageError}
-            onClose={() => setShortcutsOpen(false)}
-          />
-        ) : null}
+        {shortcutsOpen ? <ShortcutOverview onClose={() => setShortcutsOpen(false)} /> : null}
         {dialog}
         {native && inspection.target ? (
           <InspectedAttachment
@@ -787,9 +770,6 @@ export function SessionScreen({
                 tabs={workspace.tabs(group)}
                 settingsTab={key === settingsPane ? settingsTab : undefined}
                 sessionActions={actionsFor(group.controller)}
-                selectListed={(id) => void workspace.openAt('local', id)}
-                selectTarget={(owner, id) => void workspace.open(workspace.key(owner, id))}
-                dashboardProviders={providers}
                 providers={remote ? undefined : providers}
                 modelLabelFor={remote ? remoteModelLabel : modelLabelFor}
                 versionWarnings={versionWarnings}
@@ -831,9 +811,6 @@ function SessionContent({
   tabs,
   settingsTab,
   sessionActions,
-  selectListed,
-  selectTarget,
-  dashboardProviders,
   providers,
   modelLabelFor,
   versionWarnings,
@@ -855,9 +832,6 @@ function SessionContent({
   tabs: ReturnType<SessionWorkspace['tabs']>
   settingsTab?: SettingsTab
   sessionActions: ReturnType<typeof sessionMenuActions>
-  selectListed: (id: string) => void
-  selectTarget: (controller: SessionController, id: string) => void
-  dashboardProviders: ReturnType<typeof useProviders>
   providers: ReturnType<typeof useProviders>
   modelLabelFor: ReturnType<typeof modelLabels>
   versionWarnings: VersionWarnings
@@ -1021,7 +995,7 @@ function SessionContent({
       <OpenFileContext.Provider value={openFile}>
         {selected && active && <SideChatClosing controller={controller} parent={selected} />}
         {render({
-          tabs: (mobile || !frame.dashboard) && (
+          tabs: (
             <TabsPane
               mobile={mobile}
               controller={controller}
@@ -1030,7 +1004,7 @@ function SessionContent({
               sessionActions={sessionActions}
             />
           ),
-          actions: (mobile || !frame.dashboard) && (
+          actions: (
             <SessionActions
               compact={mobile}
               sideRequest={
@@ -1093,16 +1067,7 @@ function SessionContent({
               />
             ),
           children:
-            !mobile && frame.dashboard && root.source.dashboard && !storageError ? (
-              <DashboardScreen
-                covered={modalCovered}
-                controller={root}
-                source={root.source.dashboard}
-                providers={dashboardProviders}
-                onSelect={selectListed}
-                onSelectTarget={selectTarget}
-              />
-            ) : !selected && remote && !storageError ? (
+            !selected && remote && !storageError ? (
               navigation.page !== 'list' && (
                 <RemoteLaunchPane
                   key={scope + ':' + frame.draftProjectId}

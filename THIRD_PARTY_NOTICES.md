@@ -394,7 +394,7 @@ SOFTWARE.
 - License: MIT, Copyright (c) 2023 LobeHub
 - Used in:
   - `apps/desktop/src/assets/provider-marks/antigravity.svg`, `antigravity-color.svg`, `claude.svg` and `openai.svg` (from the same names under `icons/`); the `width`, `height` and `style` attributes were removed.
-  - Dashboard uses the blue from `icons/antigravity-color.svg` and the coral from `icons/claude-color.svg` for provider shares.
+  - Usage uses the blue from `icons/antigravity-color.svg` and the coral from `icons/claude-color.svg` for provider shares.
   - The Extensions preview uses the same-named files under `apps/desktop/src/assets/extension-marks/` for Brave, Cloudflare, Figma, Firecrawl, GitHub, n8n, Notion, Obsidian, Railway and Vercel. Width, height and style attributes were removed. Each brand belongs to its respective owner.
 - The marks themselves are trademarks of Google, Anthropic and OpenAI. They are used only to name each provider in ByteBite Code.
 

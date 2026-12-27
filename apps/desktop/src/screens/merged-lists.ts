@@ -55,7 +55,7 @@ export function useMergedLists(controller: SessionController, activity: boolean)
   const menu = useContext(EnvironmentContext)
   const environments = useContext(EnvironmentListsContext)
   const lists = useSyncExternalStore(environments?.subscribe ?? subscribeToNothing, () => environments?.read() ?? none)
-  // A split or the Dashboard may render a computer other than the focused one.
+  // A split may render a computer other than the focused one.
   const current =
     lists.find((list) => list.controller === controller)?.id ??
     lists.find((list) => list.controller.source.draftScope === controller.source.draftScope)?.id ??

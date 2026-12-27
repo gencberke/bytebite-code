@@ -476,7 +476,6 @@ async fn race_read(outcome: ReadOutcome) {
     #[derive(Clone)]
     struct RacingPeer {
         outcome: ReadOutcome,
-        dashboard_started: Arc<tokio::sync::Notify>,
         reads: Arc<AtomicU32>,
         second_started: Arc<tokio::sync::Notify>,
         release_second: Arc<tokio::sync::Notify>,
@@ -499,10 +498,7 @@ async fn race_read(outcome: ReadOutcome) {
                 name: "Claude".into(),
                 requires_setup: true,
                 runtime_mode: "test".into(),
-                capabilities: bytebite_code_contracts::ProviderCapabilities {
-                    dashboard_generation: Some(true),
-                    ..Default::default()
-                },
+                capabilities: Default::default(),
             }
         }
         fn for_turn(&self) -> Arc<dyn Provider> {
@@ -528,9 +524,6 @@ async fn race_read(outcome: ReadOutcome) {
             })
         }
         fn reads_usage_limits(&self) -> bool {
-            true
-        }
-        fn supports_dashboard(&self, _: &str) -> bool {
             true
         }
         async fn read_usage_limits(
@@ -604,36 +597,12 @@ async fn race_read(outcome: ReadOutcome) {
                 ),
             )
         }
-        async fn dashboard(
-            &self,
-            request: bytebite_code_provider::title::TitleRequest,
-            _: Option<&str>,
-        ) -> Result<(bytebite_code_contracts::DashboardReply, Option<String>), String> {
-            if let Some(activity) = &request.activity {
-                activity.record(bytebite_code_provider::diagnostics::Phase::Attempted);
-            }
-            if request.first_message.contains("WAIT_FOR_STOP") {
-                self.dashboard_started.notify_one();
-                return std::future::pending().await;
-            }
-            Ok((
-                bytebite_code_contracts::DashboardReply {
-                    answer: "ok".into(),
-                    draft: String::new(),
-                    recaps: vec![],
-                    suggestions: vec![],
-                    used_notes: vec![],
-                },
-                None,
-            ))
-        }
     }
 
     let root = tempfile::tempdir().unwrap();
     let workspace = root.path().canonicalize().unwrap();
     let peer = RacingPeer {
         outcome,
-        dashboard_started: Default::default(),
         reads: Arc::new(AtomicU32::new(0)),
         second_started: Arc::new(tokio::sync::Notify::new()),
         release_second: Arc::new(tokio::sync::Notify::new()),
@@ -800,41 +769,6 @@ async fn race_read(outcome: ReadOutcome) {
         "untouched model_scoped Sonnet from full read must apply"
     );
 
-    // Also verify Dashboard records content-free activity diagnostics.
-    let query = |id: &str, secret: &str| bytebite_code_contracts::DashboardQuery {
-        request_id: id.into(),
-        previous_request_id: None,
-        selection: bytebite_code_contracts::TitleModelSelection {
-            provider_instance: "default".into(),
-            model: "sonnet".into(),
-            effort: Some("medium".into()),
-        },
-        input: serde_json::json!({"task":"recap","secret":secret}).to_string(),
-    };
-    let reply = engine
-        .dashboard_request(query("dash-1", "SHOULD_NOT_LOG"))
-        .await
-        .unwrap();
-    assert_eq!(reply.answer, "ok");
-    let (stopped, ()) = tokio::join!(
-        engine.dashboard_request(query("stop", "WAIT_FOR_STOP")),
-        async {
-            peer.dashboard_started.notified().await;
-            engine.cancel_dashboard_request("stop").unwrap();
-        }
-    );
-    assert_eq!(stopped.unwrap_err(), "Dashboard request stopped.");
-    let (timeout, ()) = tokio::join!(
-        engine.dashboard_request(query("timeout", "WAIT_FOR_STOP")),
-        async {
-            peer.dashboard_started.notified().await;
-            tokio::time::pause();
-            advance(Duration::from_secs(76)).await;
-        }
-    );
-    tokio::time::resume();
-    assert_eq!(timeout.unwrap_err(), "Dashboard request timed out.");
-
     engine.shutdown().await;
     let raw = std::fs::read_to_string(
         engine
@@ -856,25 +790,4 @@ async fn race_read(outcome: ReadOutcome) {
             && r["event"]["limitReading"]["scoped"] == true
             && r["event"]["limitReading"]["usedPercentTenths"] == 730
     }));
-    let phases: Vec<_> = events
-        .iter()
-        .map(|r| &r["event"]["activity"])
-        .filter(|a| a["operation"] == "dashboardRecap")
-        .map(|a| a["phase"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        phases,
-        [
-            "started",
-            "attempted",
-            "succeeded",
-            "started",
-            "attempted",
-            "cancelled",
-            "started",
-            "attempted",
-            "failed"
-        ]
-    );
-    assert!(!raw.contains("SHOULD_NOT_LOG"));
 }

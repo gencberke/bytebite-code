@@ -17,7 +17,6 @@ and opt-in Part 2 cleanup (off by default).
 
 - [Projects and Sessions](projects-and-sessions.md)
 - [Activity view](activity-view.md)
-- [Dashboard](dashboard.md)
 - [Session lifecycle](session-lifecycle.md)
 - [Session archive](session-archive.md)
 - [Window close and Quit](window-close-and-quit.md)

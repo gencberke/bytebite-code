@@ -5,7 +5,6 @@ import {
   ChatsIcon,
   ColorThemeIcon,
   EyeIcon,
-  GridIcon,
   GlobeIcon,
   ImageSquareIcon,
   PluginIcon,
@@ -33,7 +32,6 @@ export const settingsGroups = [
     pages: [
       { id: 'sessions', label: 'Sessions', icon: ChatsIcon },
       { id: 'session-view', label: 'Transcript', icon: EyeIcon },
-      { id: 'dashboard', label: 'Dashboard', icon: GridIcon },
       { id: 'archive', label: 'Archive', icon: ArchiveIcon }
     ]
   },

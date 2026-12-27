@@ -13,7 +13,6 @@ import { chooseSidebar } from './sidebar-preferences'
 /** The actions whose state the window's frame owns. */
 export type FrameActions = {
   windowController?: SessionController
-  onDashboard?: () => void
   listOwner?: SessionController
   navigate?: SessionNavigation
   filteredDraft?: EnvironmentList
@@ -37,7 +36,7 @@ export function windowCommands(
   const { source } = controller
   const windowController = frame.windowController ?? controller
   const listOwner = frame.listOwner ?? windowController
-  const { appearance, dashboard } = windowController.source
+  const { appearance } = windowController.source
   const { selected, control } = selection
   const { sessions } = sidebar
   const { filteredDraft } = frame
@@ -55,7 +54,6 @@ export function windowCommands(
     void controller.openDraft(project)
   }
   const actions: AppCommandActions = {
-    dashboard: frame.onDashboard ?? (dashboard ? controller.openDashboard : undefined),
     newSession: canStart ? () => start() : undefined,
     projects: !canStart
       ? []

@@ -112,7 +112,6 @@ function instance(id: string, check?: ProviderCheck, profile?: ProviderProfile):
       check?.capabilities.titleGeneration === true &&
       !!check.catalogRevision &&
       availability.titleUnavailableReason == null,
-    dashboardGeneration: check?.capabilities.dashboardGeneration,
     titleUnavailableReason: availability?.titleUnavailableReason,
     capabilities: {
       questions: check?.capabilities.questions ?? false,

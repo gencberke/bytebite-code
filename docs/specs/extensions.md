@@ -4,7 +4,7 @@ Status: draft
 
 [GEN-386](https://linear.app/gencberke/issue/GEN-386) covers management and
 the handoff to the [slash menu](slash-menu.md). The owner chose an Extensions
-page from the sidebar below Dashboard, assignments by Project and harness,
+page from the sidebar below New session, assignments by Project and harness,
 update visibility and native configuration that can also affect the CLI
 (2026-12-26). The owner chose the standalone layout in `ce1ab270` with grouped
 types, clearer filters and larger stacked harness marks. See the
@@ -16,7 +16,7 @@ uses fixed examples. Fixture controls never change native settings.
 
 See what a Session can use, change access for a specific Project and provider
 profile, and review what an update will affect. Settings can hold preferences.
-Extensions is a destination like Dashboard. The Session tab strip stays
+Extensions is a destination of its own. The Session tab strip stays
 out of this page. Its sidebar entry remains available from a conversation.
 
 ## Connected scope

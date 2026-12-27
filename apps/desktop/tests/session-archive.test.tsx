@@ -765,17 +765,17 @@ test('Undo restores the Session just archived, opens it again if it was open, an
     assert.ok(screen.rowIds().includes('open'))
     assert.equal(screen.buttons('Undo').length, 0)
 
-    // Moving on to another Session or Dashboard before clicking Undo restores the Session without reopening it.
-    for (const destination of ['other', 'dashboard']) {
+    // Moving on to another Session or a new draft before clicking Undo restores the Session without reopening it.
+    for (const destination of ['other', 'draft']) {
       await screen.openMenu('open')
       await screen.choose('Archive')
       await screen.act(() => {
-        if (destination === 'dashboard') void app.controller.openDashboard()
+        if (destination === 'draft') void app.controller.openDraft()
         else void app.controller.select(destination)
       })
       await screen.act(() => void app.controller.undoArchive())
       assert.ok(app.controller.read().snapshot?.sessions.some((row) => row.id === 'open'))
-      if (destination === 'dashboard') assert.equal(app.controller.read().dashboard, true)
+      if (destination === 'draft') assert.equal(app.controller.read().selected, undefined)
       else assert.equal(app.controller.read().selected, 'other')
       await screen.act(() => void app.controller.select('open'))
     }

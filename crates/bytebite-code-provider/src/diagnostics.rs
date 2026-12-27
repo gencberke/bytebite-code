@@ -108,9 +108,6 @@ pub fn next_connection() -> u64 {
 #[serde(rename_all = "camelCase")]
 pub enum Operation {
     Title,
-    DashboardRecap,
-    DashboardAsk,
-    DashboardDraft,
     LimitsCheck,
     LimitsOpen,
     LimitsManual,

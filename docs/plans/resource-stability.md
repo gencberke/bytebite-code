@@ -109,11 +109,11 @@ cannot establish a leak, a trackpad result or a calibrated speedup.
   during a minute hidden before `ff76639c` and zero times after. The two
   presentation intervals now pause while hidden and refresh together on
   return. Keep the visible but unfocused case ticking. Check process CPU and
-  wakeups separately on a release build. One-shot Dashboard and limit
+  wakeups separately on a release build. One-shot limit
   deadlines in `lib/presentation-clock.tsx` remain independent.
 - Keep visibility, focus, viewport intersection and surface coverage distinct.
   Ocean already gates its frame loop. Resource sampling follows visibility
-  and holders. Dashboard automatic work also depends on focus and coverage.
+  and holders.
   Share a signal when two consumers need identical semantics. Add native
   occlusion only after demonstrating a missed transition on that platform.
 - For the next animated surface, measure it alone and beside Ocean. Verify

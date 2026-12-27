@@ -140,13 +140,13 @@ export const linkedPage = defineFixture({
             message={{
               timeLabel: '',
               text: [
-                'I compared three Dashboard layouts with the same sample data.',
+                'I compared three settings layouts with the same sample data.',
                 '',
-                '[Dashboard layouts](artifacts/dashboard-variants/dashboard.html)',
+                '[Settings layouts](artifacts/settings-variants/settings.html)',
                 '',
-                'Layout C keeps the recap and the conversation side by side.',
+                'Layout C keeps the preview and the controls side by side.',
                 '',
-                '[**Every state in one page**](artifacts/dashboard-variants/full.html)'
+                '[**Every state in one page**](artifacts/settings-variants/full.html)'
               ].join('\n')
             }}
           />

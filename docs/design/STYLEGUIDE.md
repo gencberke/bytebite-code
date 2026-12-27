@@ -27,7 +27,7 @@ Monochrome and quiet. Neutral grays carry the chrome; color is reserved for stat
 
 Two exceptions identify providers and the app itself.
 
-- Use the model maker's original mark (OpenCode uses its own). Appearance → Provider colors is on by default. Use the [Dashboard](surfaces.md#dashboard) brand artwork and matching series across the app. When off, marks inherit text color and provider series use distinct chart grays. Keep critical limit warnings visible in both modes.
+- Use the model maker's original mark (OpenCode uses its own). Appearance → Provider colors is on by default. Use the full-color Antigravity mark, coral Claude, a theme-contrasting OpenAI mark and the two-tone OpenCode mark. Provider series match across the app: Antigravity blue, Claude coral, foreground for Codex and gray for OpenCode. When off, marks inherit text color and provider series use distinct chart grays. Keep critical limit warnings visible in both modes.
 - The field behind New session's scenes, such as the ocean's light, `--ocean-water`, used by the scenes alone: the text color in the neutral themes, blue in Cool and Midnight, green in Forest ([D-68](../decisions.md#d-68-the-ocean-scene-replaces-the-turn-sketch-behind-new-session)).
 
 The hammerhead is monochrome in the app and on its icon.
@@ -195,7 +195,7 @@ target outside them.
 - An icon-only control is an `IconButton`. Its `label` is required: it is the accessible name and the tooltip. `hint` adds a `ShortcutHint` after it.
 - A full-width row that acts is a `RowButton`: `wash` in lists, panels and cards, `quiet` for a line of the transcript, `sidebar` on the sidebar, `menu` in a popover that reads as a menu. The caller sets height and padding; hover, pressed, current, focus and disabled come from the primitive.
 - Forms: `Field` puts one label size and one gap above a control. `Input` for text, `NativeSelect` (the platform's select with the field's look) for a short list of plain values, `Switch` for on/off, `ToggleGroup` for one of a few named values that should stay in view, such as a view's tabs.
-- Settings rows use one control per kind ([D-100](../decisions.md#d-100-settings-uses-one-control-per-kind-and-a-page-per-area)): `ChoiceRow` for one of several values, `SwitchRow` for on/off, `outline` buttons at `sm` for actions, always at the row's right edge. A choice opens from a `SelectButton`, one width whatever it says; a picker of its own, such as the Dashboard model's, uses the same button. No segmented choice or `NativeSelect` in a settings row.
+- Settings rows use one control per kind ([D-100](../decisions.md#d-100-settings-uses-one-control-per-kind-and-a-page-per-area)): `ChoiceRow` for one of several values, `SwitchRow` for on/off, `outline` buttons at `sm` for actions, always at the row's right edge. A choice opens from a `SelectButton`, one width whatever it says; a picker of its own uses the same button. No segmented choice or `NativeSelect` in a settings row.
 - Each button size sets its own text and icon size; do not size an icon inside a button. `PendingIcon` follows the button it sits in.
 - The fixture `components/ui/controls` shows the scale, the states, fields, rows and surfaces on one page; a new control is right when it could sit in one of its rows unnoticed.
 - A command list (`Command`) owns the inset of its rows, grouped or not. The palette's own search field (`CommandInput size="lg"`) is 48px. Its search icon, group headings and the rows' leading marks share one left edge.

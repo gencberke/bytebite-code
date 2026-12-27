@@ -267,9 +267,8 @@ Cost and Tokens list each configured provider once, even when it has no
 complete reports for the period. Such rows say no usage was reported and
 add no series, sessions or amounts. Historical usage remains visible after
 removal. A complete report without a reliable price still shows its tokens.
-Empty periods show a dash in both Usage and Dashboard. Explicit zero-token
-reports keep their session count. Dashboard names unpriced providers with
-their token count even when their share of estimated cost is absent.
+Empty periods show a dash. Explicit zero-token reports keep their session
+count.
 
 Each source reports `state`:
 

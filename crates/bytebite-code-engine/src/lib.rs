@@ -18,7 +18,6 @@ mod child_request_notices;
 mod command_catalog;
 mod compaction;
 mod continuation;
-mod dashboard;
 mod default_runtime_mode;
 mod delegated_children;
 mod delegated_tasks;
@@ -280,9 +279,6 @@ struct State {
     /// Sessions whose unfinished new worktree startup is still cleaning up;
     /// no Turn starts in them until it ends (GEN-74).
     recovering_worktrees: HashSet<String>,
-    dashboard: Option<dashboard::Pending>,
-    dashboard_chat: Option<dashboard::Chat>,
-    dashboard_cancelled: Option<String>,
     finishing_title_jobs: Vec<JoinHandle<()>>,
     admissions: HashMap<String, Admission>,
     queue_kicks: Vec<watch::Receiver<bool>>,
@@ -735,7 +731,6 @@ struct StoreRuntimeRegistry {
     provider_instance: String,
     pending: Mutex<HashSet<String>>,
     provider_update: bool,
-    dashboard_fences: Option<AdmissionFences>,
     plugin_fences: Option<(AdmissionFences, Arc<dyn Provider>)>,
     /// Whose work its jobs are, for the resource readout (GEN-44).
     owner: resource_usage::JobOwner,
@@ -747,7 +742,6 @@ impl StoreRuntimeRegistry {
             provider_instance,
             pending: Mutex::new(HashSet::new()),
             provider_update: false,
-            dashboard_fences: None,
             plugin_fences: None,
             owner: resource_usage::JobOwner::App,
         }
@@ -780,28 +774,6 @@ impl StoreRuntimeRegistry {
                     .is_none_or(|p| !Arc::ptr_eq(provider, &p))
             {
                 return Err("The harness or profile changed. Refresh Extensions.".into());
-            }
-        }
-        if let Some(fences) = &self.dashboard_fences {
-            let instance = &self.provider_instance;
-            if state
-                .dashboard
-                .as_ref()
-                .is_none_or(|job| job.stop.is_none())
-                || state.runtime_recovery_error.is_some()
-                || state.providers.is_retired(instance)
-                || state.provider_is_updating(instance)
-                || state.setup_jobs.contains_key(instance)
-                || fences.binding_changed(state, instance)
-                || fences.update_changed(state, instance)
-                || fences.check_generation
-                    != state
-                        .provider_check_generations
-                        .get(instance)
-                        .copied()
-                        .unwrap_or(0)
-            {
-                return Err("Dashboard stopped or its provider changed. Try again.".into());
             }
         }
         let refusal = if self.provider_update {
@@ -1084,9 +1056,6 @@ impl Engine {
             provider_check_attempted: HashSet::new(),
             provider_check_jobs: HashMap::new(),
             finishing_check_jobs: vec![],
-            dashboard: None,
-            dashboard_chat: None,
-            dashboard_cancelled: None,
             finishing_title_jobs: vec![],
             admissions: HashMap::new(),
             queue_kicks: vec![],
@@ -4299,7 +4268,6 @@ impl Engine {
             usage_jobs,
             setup_jobs,
             title_jobs,
-            dashboard_finished,
             startup_check_waiter,
             admissions,
             queue_kicks,
@@ -4314,7 +4282,6 @@ impl Engine {
                 Err(poisoned) => (poisoned.into_inner(), true),
             };
             state.closing = true;
-            let dashboard_finished = state.dashboard.take().map(|job| job.finished);
             self.0.agent_credentials.close();
             state.archive_sweep = None;
             state.output_worker = None;
@@ -4395,7 +4362,6 @@ impl Engine {
                     .map(AbortOnDrop)
                     .collect::<Vec<_>>(),
                 std::mem::take(&mut state.finishing_title_jobs),
-                dashboard_finished,
                 startup_check_waiter,
                 admissions,
                 state.queue_kicks.clone(),
@@ -4456,9 +4422,6 @@ impl Engine {
             }
             if let Some(job) = startup_check_waiter {
                 let _ = job.await;
-            }
-            if let Some(finished) = dashboard_finished {
-                let _ = finished.await;
             }
             for job in title_jobs {
                 let _ = job.await;

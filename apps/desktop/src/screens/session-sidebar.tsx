@@ -1,6 +1,6 @@
 import type { BackgroundActivity, BackgroundSessions } from '@/app-source/background-tasks-source'
 import { foldedGroups, rememberFoldedGroups } from '@/app/project-preferences'
-import { ComposeEditSquareIcon, GridIcon, PluginIcon, PlusIcon } from '@/components/ui/icons'
+import { ComposeEditSquareIcon, PluginIcon, PlusIcon } from '@/components/ui/icons'
 import {
   type ReactNode,
   memo,
@@ -102,8 +102,6 @@ type Props = SidebarPart & {
   archive?: ReactNode
   mobile?: boolean
   mobileAccount?: ReactNode
-  dashboard?: boolean
-  onDashboard?: () => void
   extensions?: boolean
   onExtensions?: () => void
   onSearch?: () => void
@@ -271,8 +269,6 @@ export function SessionSidebar({
   archive,
   mobile,
   mobileAccount,
-  dashboard,
-  onDashboard,
   extensions,
   onExtensions,
   onSearch,
@@ -632,18 +628,9 @@ export function SessionSidebar({
               icon={ComposeEditSquareIcon}
               label={sidebarLabels.newSession}
               shortcut="new-session"
-              current={!selected && !dashboard && !extensions}
+              current={!selected && !extensions}
               onSelect={() => onNew()}
             />
-            {onDashboard && (
-              <SidebarNavButton
-                icon={GridIcon}
-                label={sidebarLabels.dashboard}
-                shortcut="dashboard"
-                current={dashboard && !extensions}
-                onSelect={onDashboard}
-              />
-            )}
             {onExtensions && (
               <SidebarNavButton
                 icon={PluginIcon}

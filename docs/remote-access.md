@@ -11,7 +11,7 @@ Remote is optional. A **host** is an open ByteBite desktop app with incoming acc
 5. Every computer that approved the device connects by itself while it is online. Their Sessions form one list, and each card names its computer after the Project. Choose a Session to work on its computer. A new Session starts on the computer named below the composer.
 6. On a phone use **Sessions**, **Devices** and **Settings**. The computer filter covers Projects, Activity, **Search** and **Archived**. With all computers visible, results name their computer and open there. The host remains responsible for accepted work after a client leaves.
 
-On a desktop, switching computers keeps your window, tabs, scene, shortcuts, Settings, Dashboard and Extensions. The computer on each Session owns its history, workspace, provider and running work. The model list comes from that computer. Usage and application settings belong to the desktop you are using. Drafts stay on the device where you wrote them, separate for each connection.
+On a desktop, switching computers keeps your window, tabs, scene, shortcuts, Settings and Extensions. The computer on each Session owns its history, workspace, provider and running work. The model list comes from that computer. Usage and application settings belong to the desktop you are using. Drafts stay on the device where you wrote them, separate for each connection.
 
 Opening a completed Session on one device updates read progress on the host and other devices on the same account. Viewing a list, another computer or a hidden conversation does not count. The **Done** check can remain visible for 30 seconds after reading. **Mark as unread** keeps the reminder until you open the Session again, explicitly mark it read or see new activity.
 

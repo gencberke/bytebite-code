@@ -4,34 +4,6 @@ use bytebite_code_provider::title::{OUTPUT_LIMIT, SCHEMA, TitleRequest, prompt};
 impl ClaudeProvider {
     pub(crate) async fn title(&self, request: TitleRequest) -> Result<String, String> {
         let input = prompt(&request.first_message);
-        let result = self.structured_response(request, SCHEMA, &input).await?;
-        result["title"]
-            .as_str()
-            .map(str::to_owned)
-            .ok_or_else(|| "Missing title".into())
-    }
-
-    pub(crate) async fn dashboard_reply(
-        &self,
-        request: TitleRequest,
-    ) -> Result<bytebite_code_contracts::DashboardReply, String> {
-        let input = request.first_message.clone();
-        let result = self
-            .structured_response(
-                request,
-                bytebite_code_provider::title::DASHBOARD_SCHEMA,
-                &input,
-            )
-            .await?;
-        serde_json::from_value(result).map_err(|_| "Invalid Dashboard response".into())
-    }
-
-    async fn structured_response(
-        &self,
-        request: TitleRequest,
-        schema_text: &str,
-        input: &str,
-    ) -> Result<Value, String> {
         let mut executable = self.resolve_executable().await?;
         let detected = version(
             &executable,
@@ -85,7 +57,7 @@ impl ClaudeProvider {
                 "--output-format",
                 "json",
                 "--json-schema",
-                schema_text,
+                SCHEMA,
                 "--model",
                 &request.selection.model,
                 "--effort",
@@ -107,7 +79,7 @@ impl ClaudeProvider {
             request.runtime_registry,
             self.home_environment(),
             crate::process_policy::POLICY,
-            input,
+            &input,
             OUTPUT_LIMIT,
         )
         .await?;
@@ -119,6 +91,9 @@ impl ClaudeProvider {
         {
             return Err("Claude did not confirm generation".into());
         }
-        Ok(result["structured_output"].clone())
+        result["structured_output"]["title"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| "Missing title".into())
     }
 }

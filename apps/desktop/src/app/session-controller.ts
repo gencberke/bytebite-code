@@ -45,7 +45,6 @@ import type { AttachmentTarget } from '../app-source/attachment-source'
 export type QuestionDraft = { step: number; answers: QuestionAnswer[] }
 
 export type SessionControllerState = {
-  dashboard?: boolean
   snapshot?: Snapshot
   control?: SessionControl
   timeline?: SessionHistoryState
@@ -86,7 +85,6 @@ export type SidebarView = {
 
 /** What the app frame reads: the selection, the snapshot-wide state and the draft's target. */
 export type FrameView = {
-  dashboard?: boolean
   selected?: string
   selectionPending: boolean
   connected: boolean
@@ -933,7 +931,6 @@ export class SessionController {
       canOperate: this.source.canOperate?.()
     })
     this.frame.publish({
-      dashboard: !selected && this.state.dashboard,
       selected,
       selectionPending,
       connected: !!snapshot,
@@ -1437,11 +1434,11 @@ export class SessionController {
   /** The workspace has already obtained a selection receipt for the focus destination.
    * Its other visible panes only need local projections, never another engine selection. */
   showPane(id?: string, fromArchive = false) {
-    if (!this.state.selectionPending && this.state.selected === id && !this.state.dashboard) return
+    if (!this.state.selectionPending && this.state.selected === id) return
     this.selectionGeneration++
     this.archivedSelection = fromArchive ? id : undefined
     void this.connection.select(id)
-    this.update({ selected: id, selectionPending: false, dashboard: false, error: undefined })
+    this.update({ selected: id, selectionPending: false, error: undefined })
     this.historyResyncs = 0
     this.openAtReadingPosition()
   }
@@ -1484,13 +1481,11 @@ export class SessionController {
     })
   }
 
-  openDashboard = () => this.selectSession(undefined, false, true)
-
-  private selectSession(id?: string, fromArchive = false, dashboard = false): Promise<boolean> {
+  private selectSession(id?: string, fromArchive = false): Promise<boolean> {
     if (this.closed) return Promise.resolve(false)
-    const other = !dashboard && this.paneNavigation?.redirect(id)
+    const other = this.paneNavigation?.redirect(id)
     if (other) {
-      if (other.read().selected === id && !other.read().dashboard) return other.paneNavigation!.focus()
+      if (other.read().selected === id) return other.paneNavigation!.focus()
       return other.selectSession(id, fromArchive)
     }
     const currentPane = this.paneNavigation?.begin()
@@ -1515,7 +1510,7 @@ export class SessionController {
         await this.connection.select(id)
         if (this.closed || !this.pendingSelections.has(request) || (currentPane && !currentPane())) return
         // A first-message receipt can create a visible tab while this choice is in flight.
-        const visible = !dashboard && this.paneNavigation?.redirect(id)
+        const visible = this.paneNavigation?.redirect(id)
         if (visible) {
           await visible.paneNavigation!.focus()
           return
@@ -1529,7 +1524,6 @@ export class SessionController {
         }
         this.update({
           selected: id,
-          dashboard,
           ...(generation === this.selectionGeneration ? { error: undefined } : {})
         })
         this.historyResyncs = 0
@@ -1605,7 +1599,7 @@ export class SessionController {
 
   prepareArchiveUndo(sessionId: string, title: string) {
     const selectionGeneration = this.paneNavigation?.generation() ?? this.selectionGeneration
-    const wasOpen = this.state.selected === sessionId && !this.state.dashboard && !this.state.selectionPending
+    const wasOpen = this.state.selected === sessionId && !this.state.selectionPending
     return () => {
       if (!(this.owner ?? this).closed) this.archiveUndo.offer({ sessionId, title, wasOpen, selectionGeneration })
     }
@@ -1624,7 +1618,7 @@ export class SessionController {
         restored = receipt.accepted
         return receipt
       }, sessionTarget(sessionId))
-      // Leaving on archive preserves the generation. Selecting a Session or Dashboard advances it.
+      // Leaving on archive preserves the generation. Selecting a Session advances it.
       if (
         restored &&
         wasOpen &&

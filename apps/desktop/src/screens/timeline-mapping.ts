@@ -9,7 +9,7 @@ import type {
 } from '@/components/session-timeline/timeline-view'
 import { turnDurationLabel } from '@/components/session-timeline/turn-wording'
 
-export const messageTime = (timestamp: number) =>
+const messageTime = (timestamp: number) =>
   new Date(timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 
 export function userMessage(item: Item): UserMessageView {

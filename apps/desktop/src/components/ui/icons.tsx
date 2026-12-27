@@ -499,7 +499,7 @@ export const ExclamationMarkCircleIcon = createIcon('exclamation-mark-circle', '
     }
   ]
 ])
-// Dashboard expansion uses a pair of outward corners drawn on the same grid.
+// Expanding uses a pair of outward corners drawn on the same grid.
 export const ExpandIcon = createIcon('expand', '0 0 24 24', [
   [
     'path',

@@ -60,7 +60,7 @@ const container = document.getElementById('root')!
 if (isWindowsPlatform) document.documentElement.dataset.windowsFrame = ''
 if (usesAppFrame) document.documentElement.dataset.backdrop = 'sharp'
 // Tauri listens on document for presses on drag regions. Leave native scrollbars
-// on scrollable drag headers (tab strips, Dashboard header) to the WebView.
+// on scrollable drag headers (tab strips) to the WebView.
 container.addEventListener('mousedown', (event) => {
   const target = event.target
   if (

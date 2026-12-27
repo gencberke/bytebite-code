@@ -127,7 +127,7 @@ entry, and attachment identity.
   replaces the composer error of its own target, so the latest error for the
   target in view is the one shown. A later success of an action, or a send,
   clears that target's action error, and so does Dismiss; switching away and
-  back keeps it. The Dashboard shows it under its header.
+  back keeps it.
 - `prepare_message_attachment` takes optional `draftSessionId` and an
   `input` of kind `selectedPath` with `path`, `bytes` with `name`
   and `dataBase64`, or `savedMessage` with `itemId` and `attachmentId`. It returns the attachment's ID, name, kind, canonical

@@ -1,7 +1,6 @@
 export type SettingsPageId =
   | 'general'
   | 'remote'
-  | 'dashboard'
   | 'sessions'
   | 'archive'
   | 'appearance'
