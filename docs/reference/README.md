@@ -23,6 +23,7 @@ are recorded in the [Capy appearance study](../design/capy-appearance-study.md).
 
 ## Files here
 
+- [Native Rust desktop findings](native-rust-findings.md) — shared Remote UI, GPUI, isolated web content and migration risks for GEN-410.
 - [T3 Code side chats](t3code-side-chat-findings.md) — panel navigation, starting beside an active Turn, context limits and recovery for GEN-374.
 - [Remote access research](remote-access-findings.md) — T3 Connect, private relay options, host authority and Linux capacity for GEN-380.
 - [History disk space research and measurements](history-disk-space-findings.md) — T3 Code PR lessons, store breakdowns, unselected compression design and SQLite/engine benchmarks for GEN-388.
