@@ -694,3 +694,116 @@ async fn a_refused_optional_server_retries_the_same_native_fork() {
     assert!(fixture.servers().last().unwrap().1.is_null());
     fixture.finish().await;
 }
+
+#[tokio::test]
+async fn remote_start_from_legacy_workspace_write_requires_user_approval() {
+    use bytebite_code_contracts::{
+        RemoteAgentCall as Call, RemoteAgentReply as Reply, RemoteSendStatus,
+    };
+
+    let f = Fixture::new("agent-endpoint");
+    f.ready().await;
+    let source = f.start("original").await;
+    assert_eq!(f.settled(&source, 0).await, TurnStatus::Completed);
+    // Startup restores the next mode to Ask but preserves the historical Turn.
+    let db = rusqlite::Connection::open(f._root.path().join("store/history.sqlite3")).unwrap();
+    let view = || {
+        f.engine.remote_call(
+            "account/host/phone",
+            "account",
+            Call::SessionView {
+                session_id: source.clone(),
+            },
+        )
+    };
+    for (old, interaction, next, allowed) in [
+        ("unknown", "default", "manual", false),
+        ("workspace-write", "default", "auto", false),
+        ("workspace-write", "default", "full-access", false),
+        ("workspace-write", "plan", "manual", false),
+        ("workspace-write", "default", "manual", true),
+    ] {
+        let updated = db
+            .execute(
+                "UPDATE paging_turns SET header=json_set(header,
+                '$.workModes.runtimeMode',?1,'$.workModes.interactionMode',?2)
+             WHERE session_id=?3",
+                rusqlite::params![old, interaction, source],
+            )
+            .unwrap();
+        assert_eq!(updated, 1);
+        let case = format!("{old}-{interaction}-{next}");
+        let changed = f.engine.dispatch(Command::ConfigureWorkModes {
+            command_id: format!("mode-{case}"),
+            session_id: Some(source.clone()),
+            expected_provider_instance: f.engine.detail(&source).unwrap().session.provider_instance,
+            expected_draft_revision: None,
+            modes: WorkModes {
+                runtime_mode: next.into(),
+                interaction_mode: InteractionMode::Default,
+            },
+        });
+        assert!(changed.accepted, "{changed:?}");
+        let Reply::SessionView {
+            template, revision, ..
+        } = view().await.unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            template.as_ref().map(|t| t.mode.as_str()),
+            allowed.then_some("Ask"),
+            "{case}"
+        );
+        let reply = f
+            .engine
+            .remote_call(
+                "account/host/phone",
+                "account",
+                Call::Start {
+                    files: None,
+                    session_id: source.clone(),
+                    revision,
+                    intent_id: case.clone(),
+                    text: "new session".into(),
+                    selection: None,
+                },
+            )
+            .await
+            .unwrap();
+        if !allowed {
+            assert!(
+                matches!(
+                    reply,
+                    Reply::Receipt {
+                        status: RemoteSendStatus::Refused,
+                        ..
+                    }
+                ),
+                "{case}"
+            );
+            continue;
+        }
+        let Reply::Receipt {
+            status: RemoteSendStatus::Admitted,
+            session_id: Some(created),
+            ..
+        } = reply
+        else {
+            panic!("remote start refused")
+        };
+        assert_eq!(f.settled(&created, 0).await, TurnStatus::Completed);
+        assert_eq!(
+            f.engine
+                .read_session_control(&created)
+                .unwrap()
+                .latest_turn
+                .unwrap()
+                .work_modes
+                .unwrap()
+                .runtime_mode,
+            "manual"
+        );
+    }
+    f.finish().await;
+}

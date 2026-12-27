@@ -261,6 +261,11 @@ pub trait Provider: Send + Sync + 'static {
     fn work_mode_catalog(&self) -> Option<WorkModeCatalog> {
         None
     }
+    /// A current mode no more permissive than a retired Turn mode, solely
+    /// for comparing remote launch permissions. Unknown modes stay blocked.
+    fn historical_mode_ceiling(&self, _mode: &str) -> Option<&'static str> {
+        None
+    }
     /// The longest, in seconds and with margin, this provider holds one tool
     /// call on the app's agent endpoint open: the cap of a waiting call its
     /// agent makes there (`wait`, `task_wait`, a waiting `delegate`).

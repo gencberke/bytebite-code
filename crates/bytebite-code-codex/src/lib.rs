@@ -609,6 +609,11 @@ impl Provider for CodexProvider {
             },
         }
     }
+    fn historical_mode_ceiling(&self, mode: &str) -> Option<&'static str> {
+        // Legacy workspace writes used a human reviewer. Auto would delegate approval.
+        (mode == "workspace-write").then_some("manual")
+    }
+
     fn work_mode_catalog(&self) -> Option<WorkModeCatalog> {
         Some(WorkModeCatalog {
             default_modes: default_modes(),

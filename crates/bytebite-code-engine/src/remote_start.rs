@@ -66,19 +66,25 @@ impl Engine {
         latest: &bytebite_code_contracts::TurnOverview,
     ) -> Option<RemoteTemplate> {
         let modes = &s.next_work_modes;
+        let mut previous = latest.work_modes.clone();
+        if let Some(old) = &mut previous
+            && !Self::valid_work_modes(state, &s.provider_instance, Some(old))
+        {
+            let provider = state.providers.adapter(&s.provider_instance)?;
+            old.runtime_mode = provider.historical_mode_ceiling(&old.runtime_mode)?.into();
+            if !Self::valid_work_modes(state, &s.provider_instance, Some(old)) {
+                return None;
+            }
+        }
         // A provider upgrade can silently substitute new defaults on startup.
         // Do not turn that fallback into a more powerful independent Session.
         if wider(
             caller_level(state, &s.provider_instance, modes.as_ref()),
-            caller_level(state, &s.provider_instance, latest.work_modes.as_ref()),
-        ) || (caller_interaction(state, &s.provider_instance, latest.work_modes.as_ref())
+            caller_level(state, &s.provider_instance, previous.as_ref()),
+        ) || (caller_interaction(state, &s.provider_instance, previous.as_ref())
             == InteractionMode::Plan
             && caller_interaction(state, &s.provider_instance, modes.as_ref())
                 != InteractionMode::Plan)
-            || latest
-                .work_modes
-                .as_ref()
-                .is_some_and(|m| !Self::valid_work_modes(state, &s.provider_instance, Some(m)))
         {
             return None;
         }
