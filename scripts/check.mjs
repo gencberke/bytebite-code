@@ -16,7 +16,11 @@ const steps = [
   ['tooling-tests', 'pnpm', ['test:tooling']],
   ['rust-format', 'cargo', ['fmt', '--all', '--check']],
   ['ui-format', 'pnpm', ['format:check']],
-  ['rust-lint', 'cargo', ['clippy', '--workspace', '--all-targets', '--all-features', '--', '-D', 'warnings']],
+  [
+    'rust-lint',
+    'cargo',
+    ['clippy', '--workspace', '--all-targets', '--all-features', '--keep-going', '--', '-D', 'warnings']
+  ],
   ['normal-host', 'cargo', ['check', '-p', 'bytebite-code-desktop', '--no-default-features']],
   ['ui-typecheck', 'pnpm', ['--dir', 'apps/desktop', 'typecheck']],
   ['ui-lint', 'pnpm', ['lint']],

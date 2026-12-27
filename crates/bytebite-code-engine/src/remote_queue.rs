@@ -627,26 +627,18 @@ mod tests {
         host.pause(&session);
         let (paused_revision, entries) = view(&host, &session).await;
         assert_eq!(entries.len(), 1);
-        assert!(matches!(
-            act(
-                &host,
-                &session,
-                &revision,
-                "stale-resume",
-                RemoteQueueAction::Resume,
-            ),
-            Err(_)
-        ));
-        assert!(matches!(
-            act(
-                &host,
-                &session,
-                &paused_revision,
-                "stale-resume",
-                RemoteQueueAction::Resume,
-            ),
-            Err(_)
-        ));
+        for seen in [&revision, &paused_revision] {
+            assert!(
+                act(
+                    &host,
+                    &session,
+                    seen,
+                    "stale-resume",
+                    RemoteQueueAction::Resume,
+                )
+                .is_err()
+            );
+        }
         assert!(host.engine.detail(&session).unwrap().session.queue.paused);
         assert!(matches!(
             act(

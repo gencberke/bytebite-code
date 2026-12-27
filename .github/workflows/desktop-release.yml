@@ -203,7 +203,8 @@ jobs:
       - name: Install desktop and package test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libssl-dev libdbus-1-dev libayatana-appindicator3-dev librsvg2-dev patchelf pacman-package-manager libarchive-tools
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libssl-dev libdbus-1-dev libayatana-appindicator3-dev librsvg2-dev patchelf pacman-package-manager makepkg libarchive-tools
+          command -v vercmp
       - name: Prepare the pinned build environment
         uses: ./.github/actions/desktop-dependencies
         id: dependencies
@@ -271,6 +272,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libssl-dev libdbus-1-dev libayatana-appindicator3-dev librsvg2-dev patchelf dbus-x11 xvfb xauth xdotool pacman-package-manager makepkg libarchive-tools fakeroot zstd
+          # makepkg queries the local package database for .BUILDINFO.
+          # Ubuntu has no pacman-managed build dependencies.
+          if [[ ! -d /var/lib/pacman ]]; then sudo install -d -o "$USER" /var/lib/pacman; fi
       - name: Prepare the pinned build environment
         uses: ./.github/actions/desktop-dependencies
         id: dependencies

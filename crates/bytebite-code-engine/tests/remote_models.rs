@@ -24,10 +24,12 @@ use tokio::{
 
 const PHONE: &str = "account/host/phone";
 
+type ReceivedFiles = Vec<(String, Vec<u8>)>;
+
 #[derive(Clone)]
 struct Peer {
     inspected: Arc<AtomicU64>,
-    files: Arc<std::sync::Mutex<Vec<(String, Vec<u8>)>>>,
+    files: Arc<std::sync::Mutex<ReceivedFiles>>,
     release: Arc<tokio::sync::Notify>,
     large: Arc<AtomicBool>,
 }
