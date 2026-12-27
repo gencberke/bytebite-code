@@ -1147,21 +1147,22 @@ async fn checks_read_the_version_and_catalog_without_a_conversation() {
     // No ACP process, so no conversation and no login.
     assert_eq!(fixture.launches(), ["--version", "models"]);
 
-    let signed_out = Fixture::new("signed-out");
-    let error = signed_out
-        .provider
-        .inspect_with_version(signed_out.workspace(), None, &mut None)
-        .await
-        .unwrap_err();
-    assert_eq!(
-        error.failure,
-        bytebite_code_contracts::ProviderCheckFailure::SignedOut
-    );
-    assert_eq!(
-        error.message,
-        "Antigravity did not list its models. Sign in to Antigravity in a terminal, then retry."
-    );
-
+    for scenario in ["signed-out", "signed-out-1.6.4"] {
+        let signed_out = Fixture::new(scenario);
+        let error = signed_out
+            .provider
+            .inspect_with_version(signed_out.workspace(), None, &mut None)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.failure,
+            bytebite_code_contracts::ProviderCheckFailure::SignedOut
+        );
+        assert_eq!(
+            error.message,
+            "Antigravity did not list its models. Sign in to Antigravity in a terminal, then retry."
+        );
+    }
     let old = Fixture::new("old-version");
     let availability = old.provider.inspect(old.workspace(), None).await.unwrap();
     assert!(matches!(

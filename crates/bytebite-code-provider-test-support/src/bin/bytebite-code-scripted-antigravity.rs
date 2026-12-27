@@ -101,6 +101,12 @@ fn main() {
         }
         Some("models") => {
             eprintln!("Fetching available models...");
+            if scenario == "signed-out-1.6.4" {
+                eprintln!(
+                    "Error: Please sign in to view available models. Launch the CLI without arguments to sign in."
+                );
+                exit(1);
+            }
             if scenario == "signed-out" {
                 eprintln!("Error: you are not signed in.");
                 exit(1);

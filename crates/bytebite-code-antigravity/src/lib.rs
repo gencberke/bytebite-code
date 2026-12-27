@@ -171,8 +171,11 @@ async fn models(
         |output, detail| {
             if !output.success
                 && detail.as_deref().is_some_and(|text| {
-                    text.lines()
-                        .any(|line| line.trim() == "Error: you are not signed in.")
+                    text.lines().any(|line| matches!(
+                        line.trim(),
+                        "Error: you are not signed in."
+                        | "Error: Please sign in to view available models. Launch the CLI without arguments to sign in."
+                    ))
                 })
             {
                 return Ok(None);
