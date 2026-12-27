@@ -478,14 +478,21 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   await shortcut('2', true)
   const section = (state, label) => state.sections.find((entry) => entry.label === label)
   const listedOnce = (state) => isDeepStrictEqual([...state.rows].sort(), [...active].sort())
+  // The read completions fade together; the unread projectless card stays in Done.
+  await observe(
+    'only the unread completion remains in Done after the read marks expire',
+    async () => isDeepStrictEqual(section(await sidebar(), 'Done')?.sessions, [ids.projectless]),
+    40000
+  )
   const combined = await sidebar()
   observed.activity.combined = combined
   expect(
     isDeepStrictEqual(
-      combined.sections.slice(0, 3).map((entry) => entry.label),
-      ['Needs you', 'Working', 'Today']
+      combined.sections.slice(0, 4).map((entry) => entry.label),
+      ['Needs you', 'Working', 'Done', 'Today']
     ) &&
       isDeepStrictEqual(section(combined, 'Needs you')?.sessions, [ids.approval]) &&
+      section(combined, 'Done')?.count === '1' &&
       listedOnce(combined),
     'Activity starts with attention above working and local days, listing each Session once',
     combined.sections
@@ -520,9 +527,9 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   expect(
     isDeepStrictEqual(
       attention.sections.map((entry) => entry.label),
-      ['Needs you', 'Working', 'Recent']
+      ['Needs you', 'Working', 'Done', 'Recent']
     ),
-    'Attention shows Needs you, Working and Recent',
+    'Attention shows Needs you, Working, Done and Recent',
     attention.sections.map((entry) => entry.label)
   )
   // The failed Session was open when its Turn failed, so it is read: a read failure is in Recent (GEN-290).
@@ -608,13 +615,13 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   await closeSettings()
   await openGroupingMenu()
   await toggleGrouping('Attention')
-  await observe('with both groups off, Working and Recent remain', async () => {
+  await observe('with both groups off, Working, Done and Recent remain', async () => {
     const state = await sidebar()
     return (
       listedOnce(state) &&
       isDeepStrictEqual(
         state.sections.map((entry) => entry.label),
-        ['Working', 'Recent']
+        ['Working', 'Done', 'Recent']
       )
     )
   })

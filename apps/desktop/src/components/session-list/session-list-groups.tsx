@@ -30,7 +30,7 @@ import { showMoreSessions, sidebarLabels } from './session-list-wording'
 
 /**
  * A top-level section of the sidebar: Pinned and Projects in the project view; Needs you,
- * Working, Recent or the date groups in the activity view. Space above it and a sentence-case
+ * Working, Done, Recent or the date groups in the activity view. Space above it and a sentence-case
  * heading set it apart, so sections never read as more sessions. No rule between sections
  * (owner's choice). Its action, such as Add project, sits at the end of the heading (after Capy).
  * With `onToggle` the heading folds the section as a project bar does; it has no folder to show

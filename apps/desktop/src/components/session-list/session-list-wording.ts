@@ -24,6 +24,7 @@ export const activityLabels = {
   offline: 'Offline',
   needsYou: 'Needs you',
   working: 'Working',
+  done: 'Done',
   recent: 'Recent',
   today: 'Today',
   yesterday: 'Yesterday',

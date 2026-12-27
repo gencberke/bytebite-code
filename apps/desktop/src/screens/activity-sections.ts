@@ -1,5 +1,6 @@
 import type { BackgroundActivity } from '@/app-source/background-tasks-source'
 import type { ActivityGrouping } from '@/lib/activity-grouping'
+import { markExpiresAt } from '@/components/session-list/session-activity-time'
 import type { SessionState } from '@/components/session-list/session-list-view'
 import { activityDateLabel, activityLabels } from '@/components/session-list/session-list-wording'
 import type { SessionSummary } from '@/generated/contracts'
@@ -10,6 +11,7 @@ export type ActivitySection = {
   id: string
   label: string
   count?: number
+  nextExpiry?: number
   sessions: SessionSummary[]
 }
 
@@ -56,10 +58,14 @@ export function activitySections(
   sessions: SessionSummary[],
   grouping: ActivityGrouping,
   background: (session: SessionSummary) => BackgroundActivity | undefined,
-  todayStartMs: number
+  todayStartMs: number,
+  now = Date.now(),
+  readAt?: (session: SessionSummary) => number | undefined
 ): ActivitySection[] {
   const needsYou: { session: SessionSummary; rank: number }[] = []
   const working: SessionSummary[] = []
+  const done: SessionSummary[] = []
+  let nextExpiry: number | undefined
   const rest: SessionSummary[] = []
   for (const session of sessions) {
     const state = sessionState(session, background(session))
@@ -67,7 +73,14 @@ export function activitySections(
     const rank = state === 'failed' && !session.unread ? undefined : needsYouRank[state]
     if (workingStates.has(state)) working.push(session)
     else if (grouping.attention && rank !== undefined) needsYou.push({ session, rank })
-    else rest.push(session)
+    else if (state === 'done') {
+      const expiry = session.unread ? undefined : markExpiresAt(session.lastActivityAtMs, readAt?.(session))
+      if (expiry !== undefined && expiry <= now) rest.push(session)
+      else {
+        done.push(session)
+        if (expiry !== undefined && (nextExpiry === undefined || expiry < nextExpiry)) nextExpiry = expiry
+      }
+    } else rest.push(session)
   }
   working.sort(byTurnStart)
   rest.sort(byActivity)
@@ -83,6 +96,14 @@ export function activitySections(
     })
   if (working.length)
     sections.push({ id: 'working', label: activityLabels.working, count: working.length, sessions: working })
+  if (done.length)
+    sections.push({
+      id: 'done',
+      label: activityLabels.done,
+      count: done.length,
+      sessions: done.sort(byActivity),
+      nextExpiry
+    })
   if (!grouping.lastActivity) {
     if (rest.length) sections.push({ id: 'recent', label: activityLabels.recent, sessions: rest })
     return sections

@@ -110,6 +110,7 @@ test('the sidebar view and Activity groups are saved, restored, and a refused sa
   let refuse = false
   const engine = new ScriptedEngine()
   engine.addSession('done', { summary: { lastActivityAtMs: Date.now() } })
+  engine.addSession('stopped', { summary: { latestTurnStatus: 'interrupted', lastActivityAtMs: Date.now() } })
   engine.addSession('waiting', { summary: { pendingRequests: 1, lastActivityAtMs: 1 } })
   engine.addSession('running', { status: 'working', summary: { latestTurnStatus: 'working' } })
   engine.handlers.set('read_settings', () => ({
@@ -230,7 +231,7 @@ test('the sidebar view and Activity groups are saved, restored, and a refused sa
     await React.act(async () => checks()[0]!.click())
     await flush()
     assert.equal(toggle().getAttribute('aria-pressed'), 'true')
-    assert.deepEqual(sectionLabels(), ['Needs you', 'Working', 'Today'])
+    assert.deepEqual(sectionLabels(), ['Needs you', 'Working', 'Done', 'Today'])
     assert.deepEqual(
       checks().map((item) => item.getAttribute('aria-checked')),
       ['true', 'true']
@@ -244,7 +245,7 @@ test('the sidebar view and Activity groups are saved, restored, and a refused sa
       checks().map((item) => item.getAttribute('aria-checked')),
       ['false', 'false']
     )
-    assert.deepEqual(sectionLabels(), ['Working', 'Recent'])
+    assert.deepEqual(sectionLabels(), ['Working', 'Done', 'Recent'])
     pending.release()
     await flush()
     assert.deepEqual(stored, { view: 'activity', activityGrouping: { attention: false, lastActivity: false } })
@@ -253,7 +254,7 @@ test('the sidebar view and Activity groups are saved, restored, and a refused sa
     await React.act(async () => reset.click())
     await flush()
     assert.equal(checks().length, 0)
-    assert.deepEqual(sectionLabels(), ['Needs you', 'Working', 'Today'])
+    assert.deepEqual(sectionLabels(), ['Needs you', 'Working', 'Done', 'Today'])
     assert.deepEqual(stored, { view: 'activity', activityGrouping: combined })
     await press('2')
     await flush()

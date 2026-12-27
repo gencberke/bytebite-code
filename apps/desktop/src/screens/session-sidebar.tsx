@@ -1,7 +1,7 @@
 import type { BackgroundActivity, BackgroundSessions } from '@/app-source/background-tasks-source'
 import { foldedGroups, rememberFoldedGroups } from '@/app/project-preferences'
 import { ComposeEditSquareIcon, GridIcon, PluginIcon, PlusIcon } from '@/components/ui/icons'
-import { type ReactNode, memo, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, memo, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import type { Command, Project, SessionSummary, WorkspaceCheckout } from '@/generated/contracts'
 import type { SidebarView } from '@/app-source/sidebar-preferences-source'
 import { defaultActivityGrouping, type ActivityGrouping } from '@/lib/activity-grouping'
@@ -26,6 +26,7 @@ import type { SessionPreviewView } from '@/components/session-list/session-previ
 import { sidebarLabels } from '@/components/session-list/session-list-wording'
 import { IconButton } from '@/components/ui/icon-button'
 import { activitySections } from './activity-sections'
+import { PresentationClock } from '@/lib/presentation-clock'
 import { useTodayStart } from './use-today-start'
 import {
   keepsListed,
@@ -305,23 +306,48 @@ export function SessionSidebar({
   }, [renaming, renamingGroup])
   const activity = view === 'activity'
   const todayStart = useTodayStart()
-  const sections = useMemo(() => {
-    if (!activity) return []
-    const background = new Map<SessionSummary, BackgroundActivity | undefined>()
-    for (const part of others ?? [])
-      for (const session of part.sessions) background.set(session, part.backgroundTaskSessions?.get(session.id))
-    return activitySections(
-      others ? [...sessions, ...others.flatMap((part) => part.sessions)] : sessions,
-      activityGrouping,
-      (session) => (background.has(session) ? background.get(session) : backgroundTaskSessions?.get(session.id)),
-      todayStart
-    )
-  }, [activity, sessions, others, activityGrouping, backgroundTaskSessions, todayStart])
+  const clock = useContext(PresentationClock)
+  const [expiryTick, refresh] = useReducer((value: number) => value + 1, 0)
   const cardOwners = useMemo(() => {
     const owners = new Map<SessionSummary, SidebarPart>()
     if (activity) for (const part of others ?? []) for (const session of part.sessions) owners.set(session, part)
     return owners
   }, [activity, others])
+  const sections = useMemo(() => {
+    if (!activity) return []
+    return activitySections(
+      others ? [...sessions, ...others.flatMap((part) => part.sessions)] : sessions,
+      activityGrouping,
+      (session) =>
+        (cardOwners.has(session) ? cardOwners.get(session)?.backgroundTaskSessions : backgroundTaskSessions)?.get(
+          session.id
+        ),
+      todayStart,
+      clock.now(),
+      (session) => (cardOwners.has(session) ? cardOwners.get(session)?.readAtMs : own.readAtMs)?.[session.id]
+    )
+  }, [
+    activity,
+    sessions,
+    others,
+    cardOwners,
+    activityGrouping,
+    backgroundTaskSessions,
+    own.readAtMs,
+    todayStart,
+    clock,
+    expiryTick
+  ])
+  // Share the icon clock, but regroup only when the next read Done mark fades.
+  const nextExpiry = sections.find((section) => section.id === 'done')?.nextExpiry
+  useEffect(() => {
+    if (nextExpiry === undefined) return
+    const check = () => {
+      if (clock.now() >= nextExpiry) refresh()
+    }
+    check()
+    return clock.subscribe(check)
+  }, [clock, nextExpiry])
   const rowId = (part: SidebarPart, session: SessionSummary) => (part === own ? session.id : `${part.id}/${session.id}`)
   const renderSession = (
     part: SidebarPart,

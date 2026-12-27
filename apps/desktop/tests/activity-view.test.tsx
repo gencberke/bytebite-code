@@ -287,22 +287,49 @@ test('Attention puts errors, then approvals, then questions in Needs you, runnin
   })
 })
 
-test('a preview stays in Recent as Done gives way to the background ring 30 seconds after reading', async () => {
+test('a preview moves from Done to Recent as its mark gives way to the background ring 30 seconds after reading', async () => {
   await withSidebar(async ({ show, sections, card, tick }) => {
     const preview = session('bg', { lastActivityAtMs: now, unread: true })
     const mark = () => card('bg').querySelector('[data-slot="session-state-icon"]')?.textContent
     await show({ view: 'activity', grouping: attentionOnly, rows: [preview] })
     await tick(now + 60_000)
     assert.equal(mark(), 'Done', 'unread completion does not expire')
-    assert.deepEqual(sections(), [['Recent', ['bg']]])
+    assert.deepEqual(sections(), [['Done', ['bg']]])
     await show({ rows: [{ ...preview, unread: false }], readAtMs: { bg: now + 60_000 } })
     await tick(now + 89_999)
+    assert.deepEqual(sections(), [['Done', ['bg']]])
     assert.equal(mark(), 'Done')
     await tick(now + 90_000)
     assert.equal(mark(), 'Background tasks running')
     assert.deepEqual(sections(), [['Recent', ['bg']]])
     await show({ background: new Map() })
     assert.equal(mark(), undefined, 'ending the preview clears the ring')
+  })
+})
+
+test('Done orders completions by activity and releases each read card to its own day', async () => {
+  await withSidebar(async ({ show, sections, tick }) => {
+    const rows = [
+      session('older', { lastActivityAtMs: at(11, 28, 10), unread: true }),
+      session('first', { lastActivityAtMs: now - 10_000 }),
+      session('second'),
+      session('running', { latestTurnStatus: 'working' })
+    ]
+    await show({ view: 'activity', grouping: datesOnly, rows })
+    assert.deepEqual(sections(), [
+      ['Working', ['running']],
+      ['Done', ['second', 'first', 'older']]
+    ])
+    await tick(now + 20_000)
+    assert.deepEqual(sections().slice(1), [
+      ['Done', ['second', 'older']],
+      ['Today', ['first']]
+    ])
+    await tick(now + 30_000)
+    assert.deepEqual(sections().slice(1), [
+      ['Done', ['older']],
+      ['Today', ['second', 'first']]
+    ])
   })
 })
 
@@ -342,7 +369,7 @@ test('both groups start on and an older approval stays above Working until answe
     const approval = session('approval', { pendingRequests: 1, lastActivityAtMs: at(11, 28, 16) })
     const rest = [
       session('running', { latestTurnStatus: 'working' }),
-      session('today'),
+      session('today', { lastActivityAtMs: now - minute }),
       session('earlier', { lastActivityAtMs: at(11, 28, 9) })
     ]
     await show({ view: 'activity', rows: [approval, ...rest] })
@@ -387,7 +414,7 @@ test('running work keeps its place while its Turns produce events, and moves whe
 })
 
 test('a Session whose state changes moves once to its new section and keeps keyboard focus', async () => {
-  await withSidebar(async ({ show, sections, card, act, container }) => {
+  await withSidebar(async ({ show, sections, card, act, container, tick }) => {
     await show({ view: 'activity', grouping: attentionOnly })
     await act(() => card('run').focus())
     assert.equal(container.ownerDocument.activeElement, card('run'))
@@ -395,6 +422,9 @@ test('a Session whose state changes moves once to its new section and keeps keyb
       row.id === 'run' ? { ...row, latestTurnStatus: 'completed' as const, lastActivityAtMs: now } : row
     )
     await show({ rows: finished })
+    assert.deepEqual(sections()[1], ['Done', ['run']])
+    assert.equal(container.ownerDocument.activeElement, card('run'))
+    await tick(now + 30_000)
     const groups = sections()
     assert.equal(groups[1]![0], 'Recent')
     assert.deepEqual(groups[1]![1].slice(0, 2), ['run', 'bg'], 'it joins Recent at its completion time')

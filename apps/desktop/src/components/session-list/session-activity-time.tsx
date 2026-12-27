@@ -32,6 +32,10 @@ const newsStates = new Set<SessionState>(['done', 'failed'])
 /** How long a read Session keeps its news mark after it was read or, read already, finished (owner, 2026-12-03). */
 export const readMarkMs = 30_000
 
+export function markExpiresAt(lastActivityAtMs: number, readAtMs?: number) {
+  return Math.max(lastActivityAtMs, readAtMs ?? 0) + readMarkMs
+}
+
 /**
  * The state a row or card shows, as its icon alone. Done and Failed show while the Session is
  * unread and give way to the background ring or idle 30 seconds after it was read (or finished, if it finished while read),
@@ -41,7 +45,7 @@ export const readMarkMs = 30_000
 export function useShownState(session: { state: SessionState; unread: boolean } & SessionActivity): SessionState {
   const until =
     newsStates.has(session.state) && !session.unread && 'lastActivityAtMs' in session
-      ? Math.max(session.lastActivityAtMs, session.readAtMs ?? 0) + readMarkMs
+      ? markExpiresAt(session.lastActivityAtMs, session.readAtMs)
       : undefined
   const clock = useContext(PresentationClock)
   // Only a read mark that has not faded yet waits on the clock for the second that fades it.

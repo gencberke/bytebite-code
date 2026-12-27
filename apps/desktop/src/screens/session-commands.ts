@@ -18,7 +18,7 @@ function backgroundOf(controller: SessionController) {
  * active parent leads to is not among them (D-77, sixth outside review).
  */
 function sidebarOrder(controller: SessionController, listOwner: SessionController) {
-  const { sessions: all, projects } = controller.sidebar.read()
+  const { sessions: all, projects, readAtMs } = controller.sidebar.read()
   const sessions = listedSessions(all)
   const preferences = listOwner.source.sidebarPreferences?.read()
   if (preferences?.view === 'activity')
@@ -26,7 +26,9 @@ function sidebarOrder(controller: SessionController, listOwner: SessionControlle
       sessions,
       preferences.activityGrouping,
       backgroundOf(controller),
-      localDayStart(Date.now())
+      localDayStart(Date.now()),
+      Date.now(),
+      (session) => readAtMs[session.id]
     ).flatMap((section) => section.sessions)
   const allSessions = orderedSessions(sessions)
   const allProjects = orderedProjects(projects)

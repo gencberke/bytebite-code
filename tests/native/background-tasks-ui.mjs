@@ -145,21 +145,27 @@ export async function backgroundTasksUi(app, capture) {
   const preview = (await app.identity()).session
   const toggle = browser.$('button[aria-label="Activity view"]')
   if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click()
-  const recentMark = () =>
+  const mark = (section) =>
     browser.$(
-      `[data-slot="session-section"][aria-label="Recent"] [data-session-row-id="${preview}"] [data-slot="session-state-icon"]`
+      `[data-slot="session-section"][aria-label="${section}"] [data-session-row-id="${preview}"] [data-slot="session-state-icon"]`
     )
-  await recentMark().waitForExist()
-  assert.equal(await recentMark().getProperty('textContent'), 'Done')
+  await mark('Done').waitForExist()
+  assert.equal(await mark('Done').getProperty('textContent'), 'Done')
   await capture('preview-done')
-  await browser.waitUntil(async () => (await recentMark().getProperty('textContent')) === 'Background tasks running', {
-    timeout: 40000,
-    interval: 500,
-    timeoutMsg: 'the read completion in Recent gives way to its still-running command'
-  })
+  await browser.waitUntil(
+    async () => {
+      const today = mark('Today')
+      return (await today.isExisting()) && (await today.getProperty('textContent')) === 'Background tasks running'
+    },
+    {
+      timeout: 40000,
+      interval: 500,
+      timeoutMsg: 'the card moves from Done to Today with its still-running command'
+    }
+  )
   await capture('preview-background')
   app.result.assertions.push(
-    'A command that finished during its Turn folds into the work with its exit code. Its running sibling stays above the composer. In Recent the read Done mark gives way to the background ring.'
+    'A command that finished during its Turn folds into the work with its exit code. Its running sibling stays above the composer. The card moves from Done to Today as the background ring returns.'
   )
 }
 
