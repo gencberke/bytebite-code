@@ -319,6 +319,7 @@ impl RemoteHost {
                 digits,
                 approve,
                 scopes,
+                session_controls,
             } => {
                 let live = self.state()?.online()?;
                 let _sync = live.sync.lock().await;
@@ -339,6 +340,11 @@ impl RemoteHost {
                 {
                     return Err(EXPIRED.into());
                 }
+                let controls = if approve {
+                    approved_session_controls(&scopes, session_controls)?
+                } else {
+                    None
+                };
                 {
                     let mut state = self.state()?;
                     if !state.current(&live) {
@@ -354,6 +360,7 @@ impl RemoteHost {
                             request_id: request_id.clone(),
                             label: request.label,
                             scopes: scopes.clone(),
+                            session_controls: controls,
                         });
                         self.store()?.save(&p)?;
                         state.profile = Some(p);
@@ -377,6 +384,37 @@ impl RemoteHost {
                     m.snapshot.pending.retain(|v| v.request_id != request_id);
                 }
                 live.wake.notify_one();
+                Ok(Outcome::Ok)
+            }
+            Action::SetSessionControls {
+                client_id,
+                request_id,
+                allow,
+            } => {
+                let live = self.state()?.live.clone();
+                let _sync = match &live {
+                    Some(live) => Some(live.sync.lock().await),
+                    None => None,
+                };
+                let mut state = self.state()?;
+                let mut p = state.profile.clone().ok_or(CHANGED)?;
+                if !change_session_controls(&mut p, &client_id, &request_id, allow)? {
+                    return Ok(Outcome::Ok);
+                }
+                self.store()?.save(&p)?;
+                state.profile = Some(p);
+                let current = live.as_ref().is_some_and(|live| state.current(live));
+                let profile = state.profile.clone();
+                drop(state);
+                if current
+                    && let Some(live) = live.as_ref()
+                    && let Some(profile) = profile
+                    && let Some(snapshot) = live.snapshot()
+                {
+                    // Capability changes close only the affected connection so the
+                    // client renegotiates scopes and features; its drafts stay.
+                    live.hub.update_grants(&profile, &snapshot);
+                }
                 Ok(Outcome::Ok)
             }
         }
@@ -858,6 +896,39 @@ fn grant_notifiable(profile: &Profile, grant: &RemoteGrant) -> bool {
         })
 }
 
+fn approved_session_controls(
+    scopes: &[RemoteScope],
+    requested: Option<bool>,
+) -> Result<Option<bool>, String> {
+    match requested {
+        Some(true) if !scopes.contains(&RemoteScope::Operate) => Err(EXPIRED.into()),
+        Some(true) => Ok(Some(true)),
+        _ => Ok(None),
+    }
+}
+
+fn change_session_controls(
+    profile: &mut Profile,
+    client_id: &str,
+    request_id: &str,
+    allow: bool,
+) -> Result<bool, String> {
+    let grant = profile
+        .grants
+        .iter_mut()
+        .find(|grant| grant.client_id == client_id && grant.request_id == request_id)
+        .ok_or_else(|| EXPIRED.to_owned())?;
+    if allow && !grant.scopes.contains(&RemoteScope::Operate) {
+        return Err("Operate access is required to manage sessions on this computer.".into());
+    }
+    let next = allow.then_some(true);
+    if grant.session_controls == next {
+        return Ok(false);
+    }
+    grant.session_controls = next;
+    Ok(true)
+}
+
 // Keep the approval guard in effect if committing the acknowledgement fails.
 fn acknowledge_revocation(
     store: &Store,
@@ -885,6 +956,7 @@ mod tests {
             request_id: "old".into(),
             label: "Phone".into(),
             scopes: vec![RemoteScope::Read],
+            session_controls: None,
         };
         let mut profile = Profile {
             version: 1,
@@ -943,7 +1015,48 @@ mod tests {
             request_id: "pairing".into(),
             label: "Phone".into(),
             scopes: vec![RemoteScope::Read],
+            session_controls: None,
         }
+    }
+
+    #[test]
+    fn approval_requires_explicit_consent_with_operate_and_old_grants_stay_without_it() {
+        assert_eq!(
+            approved_session_controls(&[RemoteScope::Read], Some(true)),
+            Err(EXPIRED.to_owned())
+        );
+        assert_eq!(
+            approved_session_controls(&[RemoteScope::Read, RemoteScope::Operate], Some(true)),
+            Ok(Some(true))
+        );
+        assert_eq!(
+            approved_session_controls(&[RemoteScope::Read, RemoteScope::Operate], None),
+            Ok(None)
+        );
+        assert_eq!(
+            approved_session_controls(&[RemoteScope::Read, RemoteScope::Operate], Some(false)),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn session_controls_consent_is_tied_to_the_exact_grant_and_needs_operate() {
+        let mut profile = profile_with(RemoteGrant {
+            scopes: vec![RemoteScope::Read, RemoteScope::Operate],
+            ..grant()
+        });
+        assert!(change_session_controls(&mut profile, "phone", "pairing", true).unwrap());
+        assert_eq!(profile.grants[0].session_controls, Some(true));
+        assert!(!change_session_controls(&mut profile, "phone", "pairing", true).unwrap());
+        // A replacement grant has another request ID and never inherits consent.
+        assert!(change_session_controls(&mut profile, "phone", "replacement", false).is_err());
+        assert_eq!(profile.grants[0].session_controls, Some(true));
+        assert!(change_session_controls(&mut profile, "phone", "pairing", false).unwrap());
+        assert_eq!(profile.grants[0].session_controls, None);
+
+        let mut read_only = profile_with(grant());
+        assert!(change_session_controls(&mut read_only, "phone", "pairing", true).is_err());
+        assert_eq!(read_only.grants[0].session_controls, None);
     }
 
     fn profile_with(grant: RemoteGrant) -> Profile {

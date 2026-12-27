@@ -41,14 +41,14 @@ async function smoke() {
     await browser.$('input[name="password"]').setValue(password)
     await browser.$('input[name="label"]').setValue('WebKit phone')
     await browser.$('form button[type="submit"]').click()
-    await browser.$('.bb-header').waitForDisplayed({ timeout })
+    await browser.$('h2=No computers yet').waitForDisplayed({ timeout })
     // WebKit can acknowledge refresh before replacing the previous document.
     await browser.execute(() => {
       globalThis.__previousDocument = true
     })
     await browser.refresh()
     await browser.waitUntil(() => browser.execute(() => !globalThis.__previousDocument), { timeout })
-    await browser.$('.bb-header').waitForDisplayed({ timeout })
+    await browser.$('h2=No computers yet').waitForDisplayed({ timeout })
   } finally {
     await browser.deleteSession()
   }

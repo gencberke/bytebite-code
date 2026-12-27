@@ -11,6 +11,7 @@ import { RemoteSessionContext } from '@/components/remote/session-context'
 export function ConnectedWorkspace({
   peer,
   shown = true,
+  obscured,
   initialSessionId,
   mobileTabs,
   saveDownload
@@ -18,11 +19,12 @@ export function ConnectedWorkspace({
   peer: RemotePeer
   /** Its Sessions stay in the list while another computer is on screen. */
   shown?: boolean
+  obscured?: boolean
   initialSessionId?: string
   mobileTabs?: ReactNode
   saveDownload?: (name: string, blob: Blob) => Promise<void>
 }) {
-  const current = useRemoteWorkspace(peer, shown)
+  const current = useRemoteWorkspace(peer)
   if (!current) return null
   return (
     <RemoteSessionContext.Provider value={{ peer, saveDownload }}>
@@ -30,6 +32,7 @@ export function ConnectedWorkspace({
         key={current.identity}
         id={peer.grantId}
         shown={shown}
+        obscured={obscured}
         controller={current.controller}
         initialSessionId={initialSessionId}
         mobileTabs={mobileTabs}
@@ -41,12 +44,14 @@ export function ConnectedWorkspace({
 function ListedWorkspace({
   id,
   shown,
+  obscured,
   controller,
   initialSessionId,
   mobileTabs
 }: {
   id: string
   shown: boolean
+  obscured?: boolean
   controller: SessionController
   initialSessionId?: string
   mobileTabs?: ReactNode
@@ -59,6 +64,7 @@ function ListedWorkspace({
     <SessionScreen
       controller={controller}
       retainedWorkspace={workspace}
+      obscured={obscured}
       initialSessionId={initialSessionId}
       mobileTabs={mobileTabs}
     />

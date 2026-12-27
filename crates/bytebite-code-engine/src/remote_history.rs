@@ -1,6 +1,62 @@
 //! Remote projections for the desktop history reader. Never expose a local
 //! snapshot, provider binding, checkout or queued attachment through a read.
 use super::*;
+use sha2::{Digest, Sha256};
+
+const TASK_TOKEN_PREFIX: &str = "corr-";
+
+fn is_task_token(value: &str) -> bool {
+    value
+        .strip_prefix(TASK_TOKEN_PREFIX)
+        .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
+// The task identifiers are internal addresses. Remote clients only need a
+// deterministic token that joins the same task across every projected field.
+pub(super) fn task_token(id: &str) -> String {
+    if id.is_empty() || is_task_token(id) {
+        return id.to_string();
+    }
+    let mut hash = Sha256::new();
+    hash.update(b"bytebite-remote-task\0");
+    hash.update(id.as_bytes());
+    format!("{TASK_TOKEN_PREFIX}{:x}", hash.finalize())
+}
+
+fn replace_known_tasks(value: &mut String, known: &[String]) -> bool {
+    let mut ids: Vec<String> = known
+        .iter()
+        .filter(|id| !id.is_empty() && !is_task_token(id))
+        .cloned()
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids.sort_by(|a, b| b.len().cmp(&a.len()));
+    let mut changed = false;
+    for id in ids {
+        if value.contains(&id) {
+            let token = task_token(&id);
+            *value = value.replace(&id, &token);
+            changed = true;
+        }
+    }
+    changed
+}
+
+// Only typed engine metadata identifies a task. A JSON key in a user's
+// message or an unrelated tool's output is ordinary application content.
+fn project_text(value: &mut HistoryTextValue, known: &[String]) {
+    if replace_known_tasks(&mut value.preview, known) {
+        bound_history_text(value);
+    }
+}
+
+fn bound_history_text(value: &mut HistoryTextValue) {
+    value.complete = true;
+    value.byte_length = value.preview.len().to_string();
+    value.text_ref.id.clear();
+    value.text_ref.revision.clear();
+}
 
 pub(super) fn folder(path: &str) -> String {
     path.rsplit(['/', '\\'])
@@ -29,7 +85,7 @@ fn selection(model: &ModelSelection) -> ModelSelection {
 
 // Construct the allowed metadata explicitly so adding a local field cannot
 // silently widen the remote protocol. Avoid cloning potentially large queues.
-fn session_summary(v: &SessionSummary, remote: &RemoteSession) -> SessionSummary {
+fn session_summary(state: &State, v: &SessionSummary, remote: &RemoteSession) -> SessionSummary {
     SessionSummary {
         id: remote.id.clone(),
         title: if v.title == v.workspace {
@@ -45,9 +101,21 @@ fn session_summary(v: &SessionSummary, remote: &RemoteSession) -> SessionSummary
         external_origin: None,
         side_chat_parent_id: None,
         side_chat_expires_at_ms: None,
-        fork: None,
+        remote_fork: Some(bytebite_code_contracts::RemoteForkState {
+            bound: v.provider_conversation_reference.is_some(),
+            available: v.archive.is_none() && v.delegated_by.is_none() && state.fork_available(v),
+        }),
+        fork: v.fork.as_ref().map(|fork| {
+            Box::new(bytebite_code_contracts::SessionFork {
+                source_id: fork.source_id.clone(),
+                source_reference: String::new(),
+                turn_id: fork.turn_id.clone(),
+                position: fork.position,
+                boundary: None,
+            })
+        }),
         fork_markers: None,
-        earlier_fork_point: None,
+        earlier_fork_point: v.earlier_fork_point.clone(),
         steerable_turn_id: None,
         steering_unavailable: Some(true),
         latest_steer: None,
@@ -89,10 +157,10 @@ fn session_summary(v: &SessionSummary, remote: &RemoteSession) -> SessionSummary
         worktree: None,
         created_by_session_id: None,
         // Link the same readable Sessions and their outstanding Requests.
-        // The task identifier stays local, as it does in a subagent Item.
+        // The private task identifier becomes an opaque correlation token.
         delegated_by: v.delegated_by.as_ref().map(|link| DelegatedBy {
             parent_session_id: link.parent_session_id.clone(),
-            task_id: String::new(),
+            task_id: task_token(&link.task_id),
         }),
         child_requests: v.child_requests.clone(),
         archive_wait: None,
@@ -103,7 +171,11 @@ fn session_summary(v: &SessionSummary, remote: &RemoteSession) -> SessionSummary
 impl Engine {
     // Streaming updates usually affect one Session. Avoid paging through the
     // whole workspace under the engine lock for every change in its history.
-    pub(super) fn remote_rows(&self, account: &str, ids: &[String]) -> Result<Reply, String> {
+    pub(super) fn remote_rows(
+        &self,
+        account: Option<&str>,
+        ids: &[String],
+    ) -> Result<Reply, String> {
         if ids.is_empty() || ids.len() > 32 || ids.iter().any(|id| id.is_empty() || id.len() > 256)
         {
             return Err(SIZE.into());
@@ -114,7 +186,9 @@ impl Engine {
             .iter()
             .filter_map(|id| state.sessions.get(id))
             .filter(|s| s.summary.side_chat_parent_id.is_none() && s.summary.archive.is_none())
-            .map(|s| summary(db, account, s).map(|remote| session_summary(&s.summary, &remote)))
+            .map(|s| {
+                summary(db, account, s).map(|remote| session_summary(&state, &s.summary, &remote))
+            })
             .collect::<Result<_, _>>()?;
         Ok(Reply::SessionRows {
             epoch: state.epoch.clone(),
@@ -125,7 +199,7 @@ impl Engine {
 
     pub(super) fn remote_overview(
         &self,
-        account: &str,
+        account: Option<&str>,
         archived: bool,
         offset: u32,
     ) -> Result<Reply, String> {
@@ -169,10 +243,77 @@ impl Engine {
                 .into_iter()
                 .skip(offset as usize)
                 .take(PAGE)
-                .map(|s| summary(db, account, s).map(|remote| session_summary(&s.summary, &remote)))
+                .map(|s| {
+                    summary(db, account, s)
+                        .map(|remote| session_summary(&state, &s.summary, &remote))
+                })
                 .collect::<Result<_, _>>()?,
             next_offset,
         })
+    }
+}
+
+pub(super) fn queue_entries(
+    state: &State,
+    queued: &[QueuedMessage],
+) -> Result<Vec<QueuedMessage>, String> {
+    let mut entries = Vec::new();
+    let mut remaining = 128 * 1024usize;
+    for q in queued {
+        let child_request = q.child_request.clone();
+        let mut text = if let Some(notice) = &child_request {
+            super::super::child_request_notices::visible_line(notice)
+        } else if q.text.trim().is_empty()
+            && q.attachments
+                .as_ref()
+                .is_some_and(|files| !files.is_empty())
+        {
+            "Attachments".into()
+        } else {
+            q.text.clone()
+        };
+        if let Some(ids) = &q.delegated_task_ids {
+            replace_known_tasks(&mut text, ids);
+        }
+        let entry = QueuedMessage {
+            id: q.id.clone(),
+            text: text.chars().take(4096).collect(),
+            model_selection: selection(&q.model_selection),
+            runtime_mode: label(&q.runtime_mode),
+            delivery_turn_id: q.delivery_turn_id.clone(),
+            possible_repeat: q.possible_repeat,
+            skills: None,
+            attachments: None,
+            work_modes: None,
+            background_task_id: None,
+            sender_session_id: q
+                .sender_session_id
+                .clone()
+                .filter(|id| !state.is_side_chat(id)),
+            delegated_task_ids: q
+                .delegated_task_ids
+                .as_ref()
+                .map(|ids| ids.iter().map(|id| task_token(id)).collect()),
+            child_request_id: q.child_request_id.clone(),
+            child_request,
+        };
+        let Some(left) =
+            remaining.checked_sub(serde_json::to_vec(&entry).map_err(|_| STORAGE)?.len())
+        else {
+            break;
+        };
+        remaining = left;
+        entries.push(entry);
+    }
+    Ok(entries)
+}
+
+/// Markers are needed only for an open timeline, not every list row.
+pub(super) fn fork_markers(source: &SessionSummary, summary: &mut SessionSummary) {
+    if let Some(markers) = &source.fork_markers {
+        // Keep control replies bounded even for heavily branched histories.
+        let start = markers.len().saturating_sub(128);
+        summary.fork_markers = Some(markers[start..].to_vec());
     }
 }
 
@@ -183,33 +324,14 @@ pub(super) fn control(
     mut latest: Option<TurnOverview>,
     files: bool,
 ) -> Result<SessionControl, String> {
-    let mut summary = session_summary(&s.summary, remote);
-    let mut remaining = 128 * 1024usize;
-    for q in &s.summary.queue.entries {
-        let entry = QueuedMessage {
-            id: q.id.clone(),
-            text: q.text.chars().take(4096).collect(),
-            model_selection: selection(&q.model_selection),
-            runtime_mode: label(&q.runtime_mode),
-            delivery_turn_id: q.delivery_turn_id.clone(),
-            possible_repeat: q.possible_repeat,
-            skills: None,
-            attachments: None,
-            work_modes: None,
-            background_task_id: None,
-            sender_session_id: None,
-            delegated_task_ids: None,
-            child_request_id: None,
-            child_request: None,
-        };
-        let Some(left) =
-            remaining.checked_sub(serde_json::to_vec(&entry).map_err(|_| STORAGE)?.len())
-        else {
-            break;
-        };
-        remaining = left;
-        summary.queue.entries.push(entry);
+    let mut summary = session_summary(state, &s.summary, remote);
+    if summary.archive.is_none() && summary.latest_turn_status == TurnStatus::Working {
+        summary
+            .steerable_turn_id
+            .clone_from(&s.summary.steerable_turn_id);
+        summary.steering_unavailable = s.summary.steering_unavailable;
     }
+    summary.queue.entries = queue_entries(state, &s.summary.queue.entries)?;
     let mut pending_requests = vec![];
     if let Some(turn) = &mut latest {
         sanitize_turn(turn, files);
@@ -285,9 +407,14 @@ pub(super) fn sanitize_turn(t: &mut TurnOverview, file_read: bool) {
                 && item.skills.as_ref().is_none_or(Vec::is_empty)
         }))
     .then_some(true);
-    t.native_boundary = None;
+    if t.native_boundary.take().is_some() {
+        t.has_native_boundary = Some(true);
+    }
     t.background_task_id = None;
-    t.delegated_task_ids = None;
+    let delivered = t.delegated_task_ids.take();
+    t.delegated_task_ids = delivered
+        .as_ref()
+        .map(|ids| ids.iter().map(|id| task_token(id)).collect());
     t.failure_detail = None;
     t.limit_continuation = None;
     t.resolved_model = None;
@@ -339,18 +466,63 @@ pub(super) fn sanitize_turn(t: &mut TurnOverview, file_read: bool) {
     .into_iter()
     .flatten()
     {
-        sanitize_item(item);
+        sanitize_item_with_tasks(item, delivered.as_deref().unwrap_or_default());
     }
 }
 
 pub(super) fn sanitize_item(item: &mut HistoryItem) {
+    sanitize_item_with_tasks(item, &[]);
+}
+
+fn sanitize_item_with_tasks(item: &mut HistoryItem, delivered: &[String]) {
+    let mut known = delivered.to_vec();
+    if let Some(ids) = &item.delegated_task_ids {
+        known.extend(ids.iter().cloned());
+    }
+    if let Some(id) = item
+        .work
+        .as_ref()
+        .and_then(|work| work.delegated_task_id.as_ref())
+    {
+        known.push(id.clone());
+    }
+    if let Some(id) = item
+        .subagent
+        .as_ref()
+        .and_then(|child| child.task_id.as_ref())
+    {
+        known.push(id.clone());
+    }
+    if item.text.complete
+        && item.text.preview.trim().is_empty()
+        && item
+            .attachments
+            .as_ref()
+            .is_some_and(|files| !files.is_empty())
+    {
+        item.text.preview = "Attachments".into();
+        bound_history_text(&mut item.text);
+    }
     item.attachments = None;
     item.skills = None;
     item.compaction = None;
-    item.delegated_task_ids = None;
-    item.sender_session_id = None;
+    item.delegated_task_ids = item
+        .delegated_task_ids
+        .take()
+        .map(|ids| ids.into_iter().map(|id| task_token(&id)).collect());
+    project_text(&mut item.text, &known);
     if let Some(work) = &mut item.work {
-        work.delegated_task_id = None;
+        project_text(&mut work.title, &known);
+        project_text(&mut work.output, &known);
+        if crate::history_index::is_delegation(item.kind, &work.title.preview) {
+            // The engine indexes the full receipt when the tool completes.
+            // A partial JSON fragment cannot safely carry its task address.
+            if work.status == WorkStatus::Running {
+                work.output.preview.clear();
+            }
+            bound_history_text(&mut work.output);
+        }
+        work.delegated_task_id = work.delegated_task_id.take().map(|id| task_token(&id));
         if let Some(action) = &mut work.action {
             action.path = None;
             if matches!(
@@ -361,13 +533,35 @@ pub(super) fn sanitize_item(item: &mut HistoryItem) {
                     | ToolActionKind::Create
             ) {
                 action.target = label(&action.target);
+            } else {
+                replace_known_tasks(&mut action.target, &known);
+            }
+            if let Some(intent) = &mut action.intent {
+                replace_known_tasks(intent, &known);
             }
         }
     }
     if let Some(child) = &mut item.subagent {
-        child.provider_instance = None;
-        child.provider = None;
-        child.task_id = None;
+        let provider = child.provider.as_deref().map(label);
+        child.provider_instance.clone_from(&provider);
+        child.provider = provider;
+        child.task_id = child.task_id.take().map(|id| task_token(&id));
+        for text in [
+            Some(&mut child.title),
+            child.role.as_mut(),
+            child.brief.as_mut(),
+            child.model.as_mut(),
+            child.effort.as_mut(),
+            child.progress.as_mut(),
+            child.last_message.as_mut(),
+            child.result.as_mut(),
+            child.failure.as_mut(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            replace_known_tasks(text, &known);
+        }
     }
 }
 

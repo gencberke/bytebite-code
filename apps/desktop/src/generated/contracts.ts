@@ -947,7 +947,11 @@ itemId: string, requests: number,
  */
 questions: number, };
 
-export type SessionSummary = { sideChatParentId?: string, sideChatExpiresAtMs?: number, fork?: SessionFork, forkMarkers?: Array<ForkMarker>, earlierForkPoint?: string, externalOrigin?: ExternalOrigin, providerConfigHome?: string, nextModelSelection?: ModelSelection, steerableTurnId?: string,
+export type SessionSummary = {
+/**
+ * Present only on a host's restricted history projection.
+ */
+remoteFork?: RemoteForkState, sideChatParentId?: string, sideChatExpiresAtMs?: number, fork?: SessionFork, forkMarkers?: Array<ForkMarker>, earlierForkPoint?: string, externalOrigin?: ExternalOrigin, providerConfigHome?: string, nextModelSelection?: ModelSelection, steerableTurnId?: string,
 /**
  * The active runtime lacks steering even though the adapter supports it.
  */
@@ -1054,7 +1058,11 @@ export type TurnOverview = {
  * Set by a restricted history projection when the original user input
  * can be reproduced as text, with no omitted attachment or Skill.
  */
-textOnlyRetry?: boolean, nativeBoundary?: string, changes?: TurnChanges, backgroundTaskId?: string,
+textOnlyRetry?: boolean, nativeBoundary?: string,
+/**
+ * A restricted projection can identify an earlier fork point without its provider token.
+ */
+hasNativeBoundary?: boolean, changes?: TurnChanges, backgroundTaskId?: string,
 /**
  * The delegated tasks a delivery Turn delivers (GEN-69).
  */
@@ -1284,19 +1292,31 @@ export type RemoteOperation = { "kind": "hello" } | { "kind": "wait", cursor: st
 
 export type RemoteFrame = { version: number, accountId: string, hostId: string, grantId: string, operation: RemoteOperation, };
 
-export type RemoteResponse = { "kind": "ready", version: number, cursor: string, hostId: string, scopes: Array<RemoteScope>, } | { "kind": "changed", cursor: string,
+export type RemoteResponse = { "kind": "ready", version: number, cursor: string, hostId: string, scopes: Array<RemoteScope>,
+/**
+ * Negotiated on protocol v2. Omitted on v1 so old peers see the same response.
+ */
+features?: Array<string>, } | { "kind": "changed", cursor: string,
 /**
  * None requires a complete reload. IDs alone never grant access.
  */
 sessionIds: Array<string> | null, } | { "kind": "notification", sessionId: string, } | { "kind": "agent", reply: RemoteAgentReply, } | { "kind": "io", reply: RemoteIoReply, } | { "kind": "denied" } | { "kind": "incompatible" } | { "kind": "error", message: string, };
 
-export type RemoteGrant = { clientId: string, label: string, requestId: string, scopes: Array<RemoteScope>, };
+export type RemoteGrant = { clientId: string, label: string, requestId: string, scopes: Array<RemoteScope>,
+/**
+ * Host-local consent for Session management on this exact request.
+ */
+sessionControls?: boolean, };
 
 export type RemoteHostMode = "off" | "connecting" | "online" | "unavailable";
 
 export type RemoteHostStatus = { mode: RemoteHostMode, message: string | null, origin: string | null, label: string | null, username: string | null, hostId: string | null, grants: Array<RemoteGrant>, connected: Array<string>, devices: Array<RemoteDirectoryDevice>, pending: Array<RemotePairRequest>, activity: Array<RemoteIoActivity>, pendingRevocations: number, };
 
-export type RemoteHostAction = { "kind": "status" } | { "kind": "allow" } | { "kind": "resume" } | { "kind": "disable" } | { "kind": "signOut" } | { "kind": "decide", requestId: string, clientId: string, digits: string, approve: boolean, scopes: Array<RemoteScope>, } | { "kind": "revoke", clientId: string, } | { "kind": "stopActivity", id: string, };
+export type RemoteHostAction = { "kind": "status" } | { "kind": "allow" } | { "kind": "resume" } | { "kind": "disable" } | { "kind": "signOut" } | { "kind": "decide", requestId: string, clientId: string, digits: string, approve: boolean, scopes: Array<RemoteScope>,
+/**
+ * Explicit local consent for Session management when Operate is chosen.
+ */
+sessionControls?: boolean, } | { "kind": "setSessionControls", clientId: string, requestId: string, allow: boolean, } | { "kind": "revoke", clientId: string, } | { "kind": "stopActivity", id: string, };
 
 export type RemoteHostResult = { "kind": "status", status: RemoteHostStatus, } | { "kind": "ok" };
 
@@ -1312,9 +1332,24 @@ export type RemoteTurn = { id: string, position: number, status: TurnStatus, sta
 
 export type RemoteSendStatus = "admitted" | "queued" | "refused" | "uncertain" | "closedUnseen" | "conflict" | "expired";
 
-export type RemoteAgentCall = { "kind": "importPreview", sessionId: string, revision: string, } | { "kind": "importSession", sessionId: string, revision: string, sourceRevision: string, } | { "kind": "search", query: SessionSearchQuery, titlesOnly: boolean, } | { "kind": "find", query: SessionFindQuery, } | { "kind": "diff", sessionId: string, } | { "kind": "overview", offset: number, archived: boolean, } | { "kind": "sessionRows", sessionIds: Array<string>, } | { "kind": "sessionView", sessionId: string, } | { "kind": "timeline", sessionId: string, window: HistoryWindow, } | { "kind": "activity", sessionId: string, turnId: string, collection: HistoryItemCollection, window: HistoryWindow, } | { "kind": "children", sessionId: string, window: HistoryWindow, list: boolean, } | { "kind": "childActivity", sessionId: string, childItemId: string, window: HistoryWindow, } | { "kind": "browse", query: string, archived: boolean, projectId: string | null, offset: number, } | { "kind": "control", sessionId: string, } | { "kind": "turns", sessionId: string, window: HistoryWindow, } | { "kind": "items", sessionId: string, turnId: string, window: HistoryWindow, } | { "kind": "requests", sessionId: string, turnId: string, window: HistoryWindow, } | { "kind": "questions", sessionId: string, requestId: string, window: HistoryWindow, } | { "kind": "selections", sessionId: string, requestId: string, questionId: string, window: HistoryWindow, } | { "kind": "itemChanges", sessionId: string, itemId: string, window: HistoryWindow, } | { "kind": "text", sessionId: string, textRef: HistoryTextRef, window: HistoryTextWindow, } | { "kind": "workspace", sessionId: string, } | { "kind": "patch", sessionId: string, revision: string, path: string, layer: WorkspaceChangeLayer, } | { "kind": "markRead", sessionId: string, activity: string, } | { "kind": "start", sessionId: string, revision: string, intentId: string, text: string, } | { "kind": "send", sessionId: string, revision: string, intentId: string, text: string, queue: boolean, } | { "kind": "receipt", intentId: string, } | { "kind": "closeUnseen", intentId: string, } | { "kind": "stop", sessionId: string, turnId: string, } | { "kind": "approve", sessionId: string, turnId: string, requestId: string, optionId: string, } | { "kind": "answer", sessionId: string, turnId: string, requestId: string, answers: Array<QuestionAnswer>, };
+export type RemoteMessageFile = { name: string, sizeBytes: number, sha256: string, };
 
-export type RemoteAgentReply = { "kind": "importPreview", sessions: ExternalSessions, } | { "kind": "imported", sessionId: string, } | { "kind": "search", results: SessionSearchResults, } | { "kind": "find", results: SessionFindResults, } | { "kind": "overview", epoch: string, sequence: number, projects: Array<Project>, sessions: Array<SessionSummary>, nextOffset: number | null, } | { "kind": "sessionRows", epoch: string, sequence: number, sessions: Array<SessionSummary>, } | { "kind": "sessionView", control: SessionControl, revision: string, activity: string, template: RemoteTemplate | null, } | { "kind": "timeline", page: HistoryPage<TurnOverview>, } | { "kind": "activity", page: HistoryPage<HistoryItem>, } | { "kind": "browse", epoch: string, sequence: number, projects: Array<RemoteProject>, sessions: Array<RemoteSession>, nextOffset: number | null, } | { "kind": "control", epoch: string, sequence: number, session: RemoteSession, template: RemoteTemplate | null, revision: string, latest: RemoteTurn | null, requests: Array<RemoteRequest>, } | { "kind": "turns", page: HistoryPage<RemoteTurn>, } | { "kind": "items", page: HistoryPage<HistoryItem>, } | { "kind": "requests", page: HistoryPage<HistoryRequest>, } | { "kind": "questions", page: HistoryPage<HistoryQuestionAnswer>, } | { "kind": "selections", page: HistoryPage<HistoryQuestionSelection>, } | { "kind": "itemChanges", page: HistoryPage<HistoryFileChange>, } | { "kind": "text", chunk: HistoryTextChunk, } | { "kind": "workspace", revision: string, data: WorkspaceChangesData, } | { "kind": "patch", file: WorkspaceFileChange, } | { "kind": "receipt", intentId: string, status: RemoteSendStatus, sessionId: string | null, turnId: string | null, } | { "kind": "accepted" };
+export type RemoteAgentCall = { "kind": "messageBlock", sessionId: string, intentId: string, index: number, offset: number, dataBase64: string, } | { "kind": "sessionChanges", sessionId: string, epoch: string, after: number | null, } | { "kind": "mentions", sessionId: string, } | { "kind": "models", sessionId: string, } | { "kind": "setModel", sessionId: string, revision: string, intentId: string, selection: ModelSelection, } | { "kind": "sessionAction", sessionId: string, intentId: string, action: RemoteSessionAction, } | { "kind": "queueAction", sessionId: string, revision: string, intentId: string, action: RemoteQueueAction, } | { "kind": "importPreview", sessionId: string, revision: string, } | { "kind": "importSession", sessionId: string, revision: string, sourceRevision: string, } | { "kind": "search", query: SessionSearchQuery, titlesOnly: boolean, } | { "kind": "find", query: SessionFindQuery, } | { "kind": "diff", sessionId: string, } | { "kind": "overview", offset: number, archived: boolean, } | { "kind": "sessionRows", sessionIds: Array<string>, } | { "kind": "sessionView", sessionId: string, } | { "kind": "timeline", sessionId: string, window: HistoryWindow, } | { "kind": "activity", sessionId: string, turnId: string, collection: HistoryItemCollection, window: HistoryWindow, } | { "kind": "children", sessionId: string, window: HistoryWindow, list: boolean, } | { "kind": "childActivity", sessionId: string, childItemId: string, window: HistoryWindow, } | { "kind": "browse", query: string, archived: boolean, projectId: string | null, offset: number, } | { "kind": "control", sessionId: string, } | { "kind": "turns", sessionId: string, window: HistoryWindow, } | { "kind": "items", sessionId: string, turnId: string, window: HistoryWindow, } | { "kind": "requests", sessionId: string, turnId: string, window: HistoryWindow, } | { "kind": "questions", sessionId: string, requestId: string, window: HistoryWindow, } | { "kind": "selections", sessionId: string, requestId: string, questionId: string, window: HistoryWindow, } | { "kind": "itemChanges", sessionId: string, itemId: string, window: HistoryWindow, } | { "kind": "text", sessionId: string, textRef: HistoryTextRef, window: HistoryTextWindow, } | { "kind": "workspace", sessionId: string, } | { "kind": "patch", sessionId: string, revision: string, path: string, layer: WorkspaceChangeLayer, } | { "kind": "markRead", sessionId: string, activity: string, } | { "kind": "start", sessionId: string, revision: string, intentId: string, text: string,
+/**
+ * The host validates a one-session choice against the source's catalog.
+ * Omitting it preserves the original template-only request and digest.
+ */
+selection?: ModelSelection, files?: Array<RemoteMessageFile>, } | { "kind": "send", sessionId: string, revision: string, intentId: string, text: string, queue: boolean, files?: Array<RemoteMessageFile>, } | { "kind": "receipt", intentId: string, } | { "kind": "closeUnseen", intentId: string, } | { "kind": "stop", sessionId: string, turnId: string, } | { "kind": "approve", sessionId: string, turnId: string, requestId: string, optionId: string, } | { "kind": "answer", sessionId: string, turnId: string, requestId: string, answers: Array<QuestionAnswer>, };
+
+export type RemoteAgentReply = { "kind": "messageBlock", received: number, } | { "kind": "mentions", index: WorkspaceMentionIndex, } | { "kind": "models", catalog: RemoteModelCatalog, } | { "kind": "sessionAction", receipt: CommandReceipt, } | { "kind": "importPreview", sessions: ExternalSessions, } | { "kind": "imported", sessionId: string, } | { "kind": "search", results: SessionSearchResults, } | { "kind": "find", results: SessionFindResults, } | { "kind": "overview", epoch: string, sequence: number, projects: Array<Project>, sessions: Array<SessionSummary>, nextOffset: number | null, } | { "kind": "sessionRows", epoch: string, sequence: number, sessions: Array<SessionSummary>, } | { "kind": "sessionView", control: SessionControl,
+/**
+ * Absent on an initial read or gap. An empty list covers a control-only change.
+ */
+updates?: Array<EngineEvent>,
+/**
+ * Safe user edits. Absent for a partial queue or an older reader.
+ */
+editableQueueIds?: Array<string>, revision: string, activity: string, template: RemoteTemplate | null, } | { "kind": "timeline", page: HistoryPage<TurnOverview>, } | { "kind": "activity", page: HistoryPage<HistoryItem>, } | { "kind": "browse", epoch: string, sequence: number, projects: Array<RemoteProject>, sessions: Array<RemoteSession>, nextOffset: number | null, } | { "kind": "control", epoch: string, sequence: number, session: RemoteSession, template: RemoteTemplate | null, revision: string, latest: RemoteTurn | null, requests: Array<RemoteRequest>, } | { "kind": "turns", page: HistoryPage<RemoteTurn>, } | { "kind": "items", page: HistoryPage<HistoryItem>, } | { "kind": "requests", page: HistoryPage<HistoryRequest>, } | { "kind": "questions", page: HistoryPage<HistoryQuestionAnswer>, } | { "kind": "selections", page: HistoryPage<HistoryQuestionSelection>, } | { "kind": "itemChanges", page: HistoryPage<HistoryFileChange>, } | { "kind": "text", chunk: HistoryTextChunk, } | { "kind": "workspace", revision: string, data: WorkspaceChangesData, } | { "kind": "patch", file: WorkspaceFileChange, } | { "kind": "receipt", intentId: string, status: RemoteSendStatus, sessionId: string | null, turnId: string | null, } | { "kind": "accepted" };
 
 export type RemoteClientAction = { "kind": "status" } | { "kind": "enable", origin: string, label: string, username: string, password: string, register: boolean, } | { "kind": "googleStatus", origin: string, } | { "kind": "googleBegin", origin: string, } | { "kind": "googleEnable", origin: string, label: string, code: string, } | { "kind": "join" } | { "kind": "request", hostId: string, scopes: Array<RemoteScope>, } | { "kind": "rename", endpointId: string, label: string, } | { "kind": "forget", endpointId: string, } | { "kind": "connect", hostId: string, grantId: string, } | { "kind": "exchange", hostId: string, grantId: string, operation: RemoteOperation, } | { "kind": "signOut" };
 
@@ -1336,7 +1371,11 @@ cursor: string,
 /**
  * The computer itself refused the grant. Only an explicit connect retries.
  */
-ended: boolean, message: string | null, };
+ended: boolean, message: string | null,
+/**
+ * Capabilities negotiated with the current connection on protocol v2.
+ */
+features?: Array<string>, };
 
 export type RemoteClientResult = { "kind": "status", status: RemoteClientStatus, } | { "kind": "enabled", recoveryCode: string | null, } | { "kind": "registrationIncomplete", recoveryCode: string, message: string, } | { "kind": "googleStatus", enabled: boolean, } | { "kind": "googleAuthorization", url: string, expiresAtMs: number, } | { "kind": "pending", request: RemotePairRequest, } | { "kind": "response", response: RemoteResponse, } | { "kind": "ok" };
 
@@ -1381,6 +1420,41 @@ export type RemoteIoCall = { "kind": "terminalOpen", sessionId: string, label: s
 wait?: boolean, } | { "kind": "terminalInput", sessionId: string, terminalId: string, data: string, } | { "kind": "terminalResize", sessionId: string, terminalId: string, cols: number, rows: number, } | { "kind": "terminalDetach", sessionId: string, terminalId: string, } | { "kind": "terminalClose", sessionId: string, terminalId: string, } | { "kind": "terminalList", sessionId: string, } | { "kind": "fileList", sessionId: string, path: string, after: string | null, } | { "kind": "fileInspect", sessionId: string, path: string, } | { "kind": "uploadStart", sessionId: string, path: string, size: number, sha256: string, expectedVersion: string | null, } | { "kind": "uploadChunk", sessionId: string, transferId: string, offset: number, data: string, } | { "kind": "uploadCommit", sessionId: string, transferId: string, } | { "kind": "downloadStart", sessionId: string, path: string, } | { "kind": "downloadChunk", sessionId: string, transferId: string, offset: number, } | { "kind": "transferStatus", sessionId: string, transferId: string, upload: boolean, } | { "kind": "transferCancel", sessionId: string, transferId: string, upload: boolean, };
 
 export type RemoteIoReply = { "kind": "ok", } | { "kind": "terminal", terminalId: string, } | { "kind": "terminals", items: Array<RemoteIoActivity>, } | { "kind": "output", offset: number, nextOffset: number, data: string, gap: boolean, exited: boolean, } | { "kind": "file", version: string | null, size: number, } | { "kind": "transfer", path: string, transferId: string, offset: number, size: number, sha256: string, } | { "kind": "chunk", offset: number, nextOffset: number, data: string, } | { "kind": "directory", items: Array<RemoteFileEntry>, next: string | null, };
+
+export type RemoteForkState = { bound: boolean, available: boolean, };
+
+export type RemoteSessionAction = { "kind": "fork", revision: string, turnId: string | null, } | { "kind": "rename", title: string, } | { "kind": "pin", pinned: boolean, } | { "kind": "markUnread", unread: boolean, } | { "kind": "archive" } | { "kind": "archiveWithDelegatedTasks", tasks: ArchiveDelegatedTasks, } | { "kind": "cancelArchiveWait" } | { "kind": "restore" };
+
+export type RemoteModelOption = { id: string, label: string, efforts: Array<string>, defaultEffort?: string, isDefault: boolean, };
+
+export type RemoteModelCatalog = { sessionId: string,
+/**
+ * The provider name, never the host's provider instance or binding.
+ */
+provider: string,
+/**
+ * The Session revision a next-turn selection must present.
+ */
+revision: string,
+/**
+ * The effective next-turn selection on the host right now.
+ */
+selection: ModelSelection, models: Array<RemoteModelOption>,
+/**
+ * Informational only. Changing host permissions is not a remote command.
+ */
+permission?: WorkModeInfo, supportsAttachments?: boolean,
+/**
+ * False while the selection cannot be changed (archived, unavailable
+ * catalog, missing or changed provider binding, and so on).
+ */
+editable: boolean, reason?: string,
+/**
+ * Some models or efforts were omitted to keep the reply bounded.
+ */
+truncated: boolean, };
+
+export type RemoteQueueAction = { "kind": "edit", entryId: string, expectedText: string, text: string, } | { "kind": "remove", entryId: string, expectedText: string, } | { "kind": "resume" } | { "kind": "steer", entryId: string, expectedText: string, };
 
 export const providerRemovedReasons: readonly string[] = [
   "This session's provider was removed. Add it back in Settings → Providers to continue.",

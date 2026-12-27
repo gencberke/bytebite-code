@@ -11,6 +11,7 @@ import '@/styles/app.css'
 import { TooltipProvider } from '@/components/ui/tooltip'
 
 import { EnvironmentWorkspace } from '@/screens/environment-workspace'
+import { desktopAttachmentDrops } from '@/real-source/attachment-drops'
 import { saveRemoteDownload } from '@/real-source/remote-download'
 import { FirstRunGate } from '@/screens/onboarding-screen'
 import { SessionController } from './session-controller'
@@ -76,7 +77,12 @@ function render(ready: boolean) {
   const app = ready && (
     <ClipboardWriter.Provider value={writeClipboardText}>
       <FirstRunGate controller={controller}>
-        <EnvironmentWorkspace controller={controller} client={remoteClient} saveDownload={saveRemoteDownload} />
+        <EnvironmentWorkspace
+          controller={controller}
+          client={remoteClient}
+          saveDownload={saveRemoteDownload}
+          drops={desktopAttachmentDrops}
+        />
       </FirstRunGate>
     </ClipboardWriter.Provider>
   )

@@ -6,6 +6,7 @@ use bytebite_code_engine::Engine;
 use std::{
     collections::VecDeque,
     fs::{File, OpenOptions},
+    io::Read,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -17,6 +18,7 @@ use tauri_plugin_dialog::DialogExt;
 
 struct SelectedFile {
     path: String,
+    drop_key: Option<(u64, usize)>,
     file: Result<File, String>,
 }
 
@@ -40,13 +42,27 @@ impl Default for AttachmentSelections {
 
 impl AttachmentSelections {
     fn grant(&self, paths: impl IntoIterator<Item = PathBuf>) -> Vec<String> {
+        self.grant_files(paths, None)
+    }
+
+    fn grant_drop(&self, id: u64, paths: impl IntoIterator<Item = PathBuf>) -> Vec<String> {
+        self.grant_files(paths, Some(id))
+    }
+
+    fn grant_files(
+        &self,
+        paths: impl IntoIterator<Item = PathBuf>,
+        drag: Option<u64>,
+    ) -> Vec<String> {
         let selected: Vec<_> = paths
             .into_iter()
             .filter(|path| path.is_absolute())
             .filter_map(|path| path.into_os_string().into_string().ok())
             .take(100)
-            .map(|path| SelectedFile {
+            .enumerate()
+            .map(|(index, path)| SelectedFile {
                 file: open_selection(Path::new(&path)),
+                drop_key: drag.map(|id| (id, index)),
                 path,
             })
             .collect();
@@ -65,10 +81,18 @@ impl AttachmentSelections {
     }
 
     fn take(&self, path: &str) -> Result<File, String> {
+        self.claim(|file| file.path == path)
+    }
+
+    fn take_drop(&self, id: u64, index: usize) -> Result<File, String> {
+        self.claim(|file| file.drop_key == Some((id, index)))
+    }
+
+    fn claim(&self, matches: impl Fn(&SelectedFile) -> bool) -> Result<File, String> {
         let mut files = self.files.lock().unwrap();
         let index = files
             .iter()
-            .position(|file| file.path == path)
+            .position(matches)
             .ok_or("Select or drop this attachment again before preparing it.")?;
         files.remove(index).expect("selected file exists").file
     }
@@ -112,12 +136,64 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
             let window = window.clone();
             let paths = paths.clone();
             tauri::async_runtime::spawn_blocking(move || {
-                let paths = window.state::<AttachmentSelections>().grant(paths);
+                let paths = window.state::<AttachmentSelections>().grant_drop(id, paths);
                 let _ = window.emit(ATTACHMENT_DRAG_EVENT, AttachmentDrag::Drop { id, paths });
             });
         }
         _ => {}
     }
+}
+
+/// A remote draft lives in the main WebView. Consume the same open handle
+/// the local composer would claim, without accepting or reopening a path.
+#[tauri::command]
+pub async fn take_dropped_attachment(
+    window: tauri::WebviewWindow,
+    selections: State<'_, AttachmentSelections>,
+    drag_id: u64,
+    index: usize,
+    remaining_bytes: usize,
+) -> Result<tauri::ipc::Response, String> {
+    if window.label() != "main" {
+        return Err("Drop files in the main window.".into());
+    }
+    let file = selections.take_drop(drag_id, index)?;
+    let permit = selections
+        .preparation
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|err| err.to_string())?;
+    let bytes = background_worker::run("Attachment preparation failed", move || {
+        let _permit = permit;
+        read_drop(file, remaining_bytes)
+    })
+    .await??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+fn read_drop(file: File, remaining_bytes: usize) -> Result<Vec<u8>, String> {
+    const UNREADABLE: &str = "The dropped file could not be read.";
+    let before = file.metadata().map_err(|_| UNREADABLE)?;
+    if !before.is_file() || !(1..=50 * 1024 * 1024).contains(&before.len()) {
+        return Err("Choose a non-empty regular file up to 50 MiB.".into());
+    }
+    if before.len() > remaining_bytes as u64 {
+        return Err("A message can contain up to 80 MiB of attachments.".into());
+    }
+    let mut bytes = Vec::with_capacity(before.len() as usize);
+    (&file)
+        .take(before.len() + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| UNREADABLE)?;
+    let after = file.metadata().map_err(|_| UNREADABLE)?;
+    if bytes.len() as u64 != before.len()
+        || before.len() != after.len()
+        || before.modified().ok() != after.modified().ok()
+    {
+        return Err("The file changed during preparation. Drop it again.".into());
+    }
+    Ok(bytes)
 }
 
 #[tauri::command]
@@ -280,5 +356,30 @@ mod tests {
         assert!(selections.take(&format!("{selected}/../other")).is_err());
         assert!(selections.take(selected).is_ok());
         assert!(selections.take(selected).is_err());
+    }
+
+    #[test]
+    fn a_drop_can_only_be_taken_once_by_its_own_gesture_and_index() {
+        let selections = AttachmentSelections::default();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let name = path.to_str().unwrap();
+        selections.grant([path.clone()]);
+        assert!(selections.take_drop(4, 0).is_err());
+        assert!(selections.take(name).is_ok());
+        selections.grant_drop(4, [path.clone()]);
+        assert!(selections.take_drop(5, 0).is_err());
+        assert!(selections.take_drop(4, 1).is_err());
+        let file = selections.take_drop(4, 0).unwrap();
+        let bytes = include_bytes!("../Cargo.toml");
+        assert_eq!(read_drop(file, bytes.len()).unwrap(), bytes.as_slice());
+        assert!(selections.take_drop(4, 0).is_err());
+        assert!(selections.take(name).is_err());
+        selections.grant_drop(5, [path.clone()]);
+        let file = selections.take_drop(5, 0).unwrap();
+        assert!(read_drop(file, bytes.len() - 1).is_err());
+        assert!(selections.take_drop(5, 0).is_err());
+        selections.grant_drop(6, [path.clone()]);
+        assert!(selections.take(name).is_ok());
+        assert!(selections.take_drop(6, 0).is_err());
     }
 }

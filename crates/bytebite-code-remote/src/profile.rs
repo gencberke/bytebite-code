@@ -230,6 +230,7 @@ mod tests {
             label: "phone".into(),
             request_id: "fresh".into(),
             scopes: vec![RemoteScope::Read],
+            session_controls: None,
         };
         host.grants.push(RemoteGrant {
             request_id: "old".into(),
@@ -279,5 +280,86 @@ mod tests {
         snapshot.bindings[0].scopes.push(RemoteScope::Terminal);
         changed.reconcile(&snapshot, |_| {});
         assert!(changed.grants.is_empty());
+    }
+
+    #[test]
+    fn old_grants_keep_their_shape_and_never_gain_session_controls() {
+        let grant = RemoteGrant {
+            client_id: "client".into(),
+            label: "phone".into(),
+            request_id: "old".into(),
+            scopes: vec![RemoteScope::Read, RemoteScope::Operate],
+            session_controls: None,
+        };
+        let json = serde_json::to_value(&grant).unwrap();
+        assert!(json.get("sessionControls").is_none());
+        let old = r#"{"clientId":"client","label":"phone","requestId":"old","scopes":["read","operate"]}"#;
+        let restored: RemoteGrant = serde_json::from_str(old).unwrap();
+        assert_eq!(restored.session_controls, None);
+    }
+
+    #[test]
+    fn explicit_session_controls_survive_confirmation_and_end_with_the_exact_grant() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::new(temp.path());
+        let mut host = Profile {
+            version: 1,
+            origin: "https://remote.example".into(),
+            account_id: "account".into(),
+            username: "test".into(),
+            label: "host".into(),
+            host_id: SecretKey::generate().public().to_string(),
+            enabled: true,
+            grants: Vec::new(),
+            approvals: Vec::new(),
+            revocations: Vec::new(),
+        };
+        let grant = RemoteGrant {
+            client_id: "client".into(),
+            label: "phone".into(),
+            request_id: "fresh".into(),
+            scopes: vec![RemoteScope::Read, RemoteScope::Operate],
+            session_controls: Some(true),
+        };
+        host.stage(grant.clone());
+        store.save(&host).unwrap();
+        let snapshot = RemoteDirectorySnapshot {
+            account_id: "account".into(),
+            username: "test".into(),
+            devices: vec![],
+            pending: vec![],
+            bindings: vec![RemoteDirectoryBinding {
+                host_id: host.host_id.clone(),
+                client_id: "client".into(),
+                request_id: "fresh".into(),
+                scopes: grant.scopes.clone(),
+                active: true,
+            }],
+            version: 1,
+            language: "en".into(),
+            theme: "system".into(),
+            lease_until_ms: 0,
+        };
+        let mut restored = store.load().unwrap().unwrap();
+        assert!(restored.reconcile(&snapshot, |_| {}));
+        assert_eq!(restored.grants[0].session_controls, Some(true));
+        assert!(restored.approvals.is_empty());
+        // A new request for the same device starts without consent.
+        let replacement = RemoteGrant {
+            request_id: "replacement".into(),
+            session_controls: None,
+            ..grant.clone()
+        };
+        restored.grants.clear();
+        restored.stage(replacement.clone());
+        let mut snapshot = snapshot;
+        snapshot.bindings[0].request_id = "replacement".into();
+        restored.reconcile(&snapshot, |_| {});
+        assert_eq!(restored.grants[0].request_id, "replacement");
+        assert_eq!(restored.grants[0].session_controls, None);
+        // Removing the grant also removes its local consent.
+        snapshot.bindings.clear();
+        restored.reconcile(&snapshot, |_| {});
+        assert!(restored.grants.is_empty());
     }
 }

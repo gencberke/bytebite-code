@@ -26,13 +26,16 @@ pub use remote_client::{
 };
 pub mod remote_directory;
 pub mod remote_io;
+mod remote_lifecycle;
+mod remote_models;
+mod remote_queue;
 pub use remote::{
     RemoteFrame, RemoteGrant, RemoteHostAction, RemoteHostMode, RemoteHostResult, RemoteHostStatus,
     RemoteOperation, RemoteResponse, RemoteScope,
 };
 pub use remote_agent::{
-    RemoteAgentCall, RemoteAgentReply, RemoteProject, RemoteRequest, RemoteSendStatus,
-    RemoteSession, RemoteTemplate, RemoteTurn,
+    RemoteAgentCall, RemoteAgentReply, RemoteMessageFile, RemoteProject, RemoteRequest,
+    RemoteSendStatus, RemoteSession, RemoteTemplate, RemoteTurn,
 };
 pub use remote_directory::{
     RemoteDeviceKind, RemoteDirectoryBinding, RemoteDirectoryCall, RemoteDirectoryDevice,
@@ -40,6 +43,9 @@ pub use remote_directory::{
     RemotePairRequest, RemoteProofPurpose, RemotePushCategory, RemotePushPayload, RemoteRole,
 };
 pub use remote_io::{RemoteFileEntry, RemoteIoActivity, RemoteIoCall, RemoteIoReply};
+pub use remote_lifecycle::{RemoteForkState, RemoteSessionAction};
+pub use remote_models::{RemoteModelCatalog, RemoteModelOption};
+pub use remote_queue::RemoteQueueAction;
 mod resource_usage;
 mod session_archive;
 mod session_search;
@@ -649,6 +655,10 @@ pub struct SteerReceipt {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSummary {
+    /// Present only on a host's restricted history projection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub remote_fork: Option<RemoteForkState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub side_chat_parent_id: Option<String>,
@@ -827,6 +837,7 @@ impl Session {
         SessionSummary {
             side_chat_parent_id: None,
             side_chat_expires_at_ms: None,
+            remote_fork: None,
             fork: None,
             fork_markers: None,
             earlier_fork_point: None,
@@ -2515,7 +2526,10 @@ pub fn typescript() -> String {
         .chain(remote_agent::declarations(&config))
         .chain(remote_client::declarations(&config))
         .chain(remote_directory::declarations(&config))
-        .chain(remote_io::declarations(&config));
+        .chain(remote_io::declarations(&config))
+        .chain(remote_lifecycle::declarations(&config))
+        .chain(remote_models::declarations(&config))
+        .chain(remote_queue::declarations(&config));
     // The user took these Sessions' provider away, so the shell does not show them as errors.
     let retired_reasons = [PROVIDER_REMOVED_REASON, PROFILE_RETIRED_REASON]
         .map(|reason| format!("  {reason:?}"))

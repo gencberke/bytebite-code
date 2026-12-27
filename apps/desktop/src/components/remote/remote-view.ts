@@ -39,7 +39,7 @@ export type ConnectionRequest = {
   postponed: boolean
   postpone(): void
   review(): void
-  decide(approve: boolean, chosen: Permission[]): void
+  decide(approve: boolean, chosen: Permission[], sessionControls?: boolean): void
 }
 
 export type DeviceView = {
@@ -58,6 +58,13 @@ export type DeviceView = {
   waiting?: { digits: string; expires: number; cancel(): void }
   /** What the device may do on this computer. */
   allowed?: Permission[]
+  /** Host-local consent for Session management on this exact grant. */
+  manage?: {
+    hostName: string
+    granted: boolean
+    canGrant: boolean
+    change(allow: boolean): void
+  }
   stopAccess?(): void
   rename?(name: string): void
   remove(): void
@@ -107,3 +114,6 @@ export type RemoteView = {
   refresh(): void
   signOut(): void
 }
+
+export const sessionManagementDescription =
+  'Rename, pin, mark unread, fork, archive and restore sessions, choose models, attach files to messages, edit or remove queued messages, resume or steer work, and stop subagents when archiving.'

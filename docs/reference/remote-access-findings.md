@@ -29,6 +29,12 @@ The [reference pin](README.md) is `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`. Th
 
 T3 demonstrates why a host remains authoritative. Its managed tunnel fleet, account provider and mobile delivery stack are separable choices. A tailnet remains useful for a private diagnostic baseline, but requiring every invitee to administer a VPN changes onboarding. Provider-specific remote clients would also split the Session, queue and Request experience.
 
+## Keeping a view while reconnecting
+
+On 2026-12-27 we also reviewed [Pi Roam](https://pi.dev/roam) at `295ba95e`. Its [held value](https://github.com/earendil-works/pi/blob/295ba95efc37a1096fe9aea1f6ee518447968008/apps/roam/src/api/v1/web/held.ts#L34-L49) preserves the last projection while the connection recovers. Its [reference store](https://github.com/earendil-works/pi/blob/295ba95efc37a1096fe9aea1f6ee518447968008/apps/roam/src/api/v1/web/held-store.ts#L1-L40) shares subscriptions and treats visibility separately. These patterns allow the screen to stay mounted. They do not guarantee that a full snapshot never crosses the wire.
+
+ByteBite resumes from the last applied cursor of the same authorized device and shares simultaneous history reads only at identical positions. Each pane still owns its draft, visibility and decision to mark a revision read. A changed grant invalidates the view. Following the [performance notes](https://github.com/earendil-works/pi/blob/295ba95efc37a1096fe9aea1f6ee518447968008/apps/roam/docs/performance.md), the regression tests count requests as well as checking the visible result. We did not adopt another transport or a subscription cache.
+
 ## Where ByteBite already helps and where it would break
 
 | Source inspected | Finding | Implication |

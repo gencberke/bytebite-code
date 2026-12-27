@@ -1,3 +1,4 @@
+import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
 import { ClipboardWriter } from '@/components/session-timeline/copy-button'
 import { useContext, useSyncExternalStore } from 'react'
 import { EnvironmentListsContext, type EnvironmentLists } from '@/app/environment-lists'
@@ -11,14 +12,12 @@ import type { SessionController } from '@/app/session-controller'
 import { MobileSessionTitle } from '@/components/app-shell/mobile-session-title'
 import { SessionTabStrip } from '@/components/session-tabs/session-tab-strip'
 import { settingsTabTitle } from '@/components/session-tabs/session-tab-wording'
-import { settingsTab } from '@/components/session-tabs/session-tabs'
+import { draftTab, settingsTab } from '@/components/session-tabs/session-tabs'
 import type { SessionWorkspace } from './session-workspace'
 import type { SessionMenuActions } from '@/components/session-list/session-menu'
 import type { SessionSummary } from '@/generated/contracts'
-import { ArchiveTray } from '@/components/session-list/archive-tray'
-import { useArchivedSessions } from './use-archived-sessions'
-import type { ArchivedSessionsSource } from '@/app-source/session-archive-source'
-import { sessionIdActions, sessionMenuActions } from './session-commands'
+import { ComputerArchive } from './computer-archive'
+import { sessionMenuActions } from './session-commands'
 import { SessionSidebar, type SidebarPart } from './session-sidebar'
 import { subscribeToNothing } from './session-background-tasks'
 import { sessionTabs } from './session-list-mapping'
@@ -50,6 +49,8 @@ export function SidebarPane({
   ...props
 }: {
   controller: SessionController
+  workspace?: SessionWorkspace
+  onDashboard?: () => void
   mobile?: boolean
   onOpenSession?: () => void
   dashboard?: boolean
@@ -67,12 +68,11 @@ export function SidebarPane({
   const menu = useContext(EnvironmentContext)
   const environments = useContext(EnvironmentListsContext)
   const writeText = useContext(ClipboardWriter)
-  const archive = controller.source.sessionArchive ?? controller.source.archivedSessions
   const owner = listOwner(environments, menu, controller)
   const preferences = useSidebarPreferences(owner)
   const lists = useMergedLists(controller, preferences?.view === 'activity')
   // A row's menu acts on its own computer, so its editor and dialogs do too.
-  const { only, change }: ReturnType<EnvironmentLists['view']['read']> = useSyncExternalStore(
+  const { only, change, failure }: ReturnType<EnvironmentLists['view']['read']> = useSyncExternalStore(
     environments?.view.subscribe ?? subscribeToNothing,
     () => environments?.view.read() ?? noView
   )
@@ -81,21 +81,27 @@ export function SidebarPane({
   const arrive = (id: string, act: () => void) => {
     if (!menu || !environments) return
     act()
+    if (environments.read().find((entry) => entry.id === id)?.sharedWindow) return
     environments.arriving = true
     menu.onSelect(id)
   }
   const part = ({ id, controller: from, device, other, ...list }: ListedEnvironment): SidebarPart => ({
     id,
     device,
+    tabKey:
+      props.workspace && (!other || other.sharedWindow)
+        ? (sessionId) => props.workspace!.key(from, sessionId)
+        : undefined,
     remote: from.source.draftScope !== undefined,
     canOperate: from.source.canOperate?.(),
+    canManage: !!from.source.sessionArchive,
     readPreview: props.mobile ? undefined : previewReaderOf(from),
     projects: list.projects,
     sessions: list.sessions,
     readAtMs: list.readAtMs,
     backgroundTaskSessions: list.background,
     checkouts: list.checkouts,
-    onCommand: from.action,
+    onCommand: other ? (command) => from.action(command, environments?.feedback(other)) : from.action,
     commandId: from.commandId,
     ...(other
       ? {
@@ -105,6 +111,9 @@ export function SidebarPane({
           onNew: (project) => arrive(id, () => other.draft(project)),
           sessionActions: sessionMenuActions(from, {
             writeText,
+            otherComputer: id,
+            openFork: (session) => arrive(id, () => other.open(session)),
+            report: environments?.feedback(other),
             onRename: (session) => environments?.edit({ list: other, session, kind: 'rename' }),
             onDelete: (session) => {
               if (session.worktree) from.worktrees.previewDeletion(session.id)
@@ -114,8 +123,9 @@ export function SidebarPane({
         }
       : {
           selected: props.selected,
-          renaming: props.renaming,
-          onRenameDone: props.onRenameDone,
+          renaming: change?.kind === 'rename' && change.list.id === id ? change.session.id : props.renaming,
+          onRenameDone:
+            change?.kind === 'rename' && change.list.id === id ? () => environments?.edit() : props.onRenameDone,
           onSelect: props.onSelect,
           onNew: props.onNew,
           onAddProject: from.source.draftScope === undefined ? props.onAddProject : undefined,
@@ -123,12 +133,14 @@ export function SidebarPane({
         })
   })
   const shown = lists.filter((list) => !chosen || list.id === chosen)
+  const failed = failure && shown.find((list) => list.controller === failure.list.controller)
   const own = lists.find((list) => !list.other)!
   const others = shown.filter((list) => list.other)
   // Narrowed to another computer, the one on screen lists nothing and New session starts there.
-  const ownPart = shown.includes(own)
-    ? part(own)
-    : { ...part({ ...own, sessions: [], projects: [] }), onNew: part(shown[0]!).onNew }
+  const filtered = shown.includes(own) ? undefined : part(shown[0]!)
+  const ownPart = filtered
+    ? { ...part({ ...own, sessions: [], projects: [] }), onNew: filtered.onNew, canOperate: filtered.canOperate }
+    : part(own)
   return (
     <>
       <SessionSidebar
@@ -149,19 +161,26 @@ export function SidebarPane({
         dashboard={props.dashboard}
         extensions={props.extensions}
         onExtensions={props.onExtensions}
-        onDashboard={!props.mobile && controller.source.dashboard ? controller.openDashboard : undefined}
+        onDashboard={!props.mobile ? props.onDashboard : undefined}
         archive={
-          archive && (
-            <SidebarArchive
-              controller={controller}
-              source={archive}
-              selected={props.selected}
-              onOpen={(id) => {
+          <>
+            {failure && failed && (
+              <ActionErrorNotice
+                error={failed.device ? `${failed.device.name} · ${failure.message}` : failure.message}
+                onDismiss={() => environments?.feedback(failure.list)()}
+              />
+            )}
+            <ComputerArchive
+              lists={shown}
+              selected={shown.includes(own) ? props.selected : undefined}
+              onOpen={(list, id) => {
                 props.onOpenSession?.()
-                void controller.openArchived(id)
+                const other = list.other
+                if (other) arrive(list.id, () => other.open(id, true))
+                else void controller.openArchived(id)
               }}
             />
-          )
+          </>
         }
         view={preferences?.view}
         activityGrouping={preferences?.activityGrouping}
@@ -191,37 +210,6 @@ function previewReaderOf(controller: SessionController) {
   return reader
 }
 
-function SidebarArchive({
-  controller,
-  source,
-  selected,
-  onOpen
-}: {
-  controller: SessionController
-  source: ArchivedSessionsSource
-  selected?: string
-  onOpen: (id: string) => void
-}) {
-  const writeText = useContext(ClipboardWriter)
-  const { view, watch } = useArchivedSessions(source)
-  const writable = controller.source.sessionArchive
-  const justArchived = useSyncExternalStore(controller.archiveUndo.subscribe, controller.archiveUndo.read)
-  return (
-    <ArchiveTray
-      idActions={(row) => sessionIdActions(controller, writeText, row.id, row.threadId)}
-      watch={watch}
-      view={view}
-      selected={selected}
-      justArchived={justArchived?.title}
-      onUndo={writable ? () => void controller.undoArchive() : undefined}
-      onOpen={onOpen}
-      onRestore={writable ? (id) => void writable.restore(id) : undefined}
-      onRetry={source.retryArchived}
-      onShowMore={source.loadMoreArchived}
-    />
-  )
-}
-
 /** What the strip needs of the Settings tab it holds. */
 export type SettingsTab = { current: boolean; onSelect: () => void; onClose: () => void }
 
@@ -240,22 +228,60 @@ export function TabsPane({
   sessionActions: (row: SessionSummary) => SessionMenuActions
 }) {
   const computer = useSessionComputer()
-  const { sessions, projects, readAtMs } = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
-  const source = controller.source.backgroundTasks
-  const backgroundTaskSessions = useSyncExternalStore(source?.subscribe ?? subscribeToNothing, () =>
-    source?.backgroundTaskSessions()
-  )
+  const lists = useMergedLists(controller, false)
+  const environments = useContext(EnvironmentListsContext)
+  const writeText = useContext(ClipboardWriter)
+  const own = lists.find((item) => !item.other)!
+  const projects = own.projects
   const archived = useSyncExternalStore(controller.selectedSession.subscribe, () => {
     const summary = controller.selectedSession.read().control?.summary
     return summary?.archive ? summary : undefined
   })
-  const { tabs: views, rows } = sessionTabs(
-    tabs.ids,
-    sessions,
-    archived,
-    { backgroundTaskSessions, readAtMs },
-    computer?.remote ? computer : undefined
-  )
+  const rows = new Map<string, SessionSummary>()
+  const menus = new Map<string, () => SessionMenuActions>()
+  const views = tabs.ids.map((key) => {
+    const target = tabs.target(key)
+    const list = lists.find((item) => item.controller === target?.root || item.id === target?.id) ?? own
+    const id = target?.sessionId ?? draftTab
+    const device =
+      list.controller.source.draftScope === undefined
+        ? undefined
+        : list.other && list.device
+          ? {
+              ...list.device,
+              remote: true,
+              connection: list.device.online ? ('connected' as const) : ('offline' as const)
+            }
+          : computer
+    const mapped = sessionTabs(
+      [id],
+      list.controller.sidebar.read().sessions,
+      list === own ? archived : undefined,
+      { backgroundTaskSessions: list.background, readAtMs: list.readAtMs },
+      device
+    )
+    const row = mapped.rows.get(id)
+    if (row && target) {
+      rows.set(key, row)
+      const entry = environments?.read().find((item) => item.controller === target.root)
+      if (!entry || !list.other) menus.set(key, () => sessionActions(row))
+      else
+        menus.set(key, () =>
+          sessionMenuActions(entry.controller, {
+            writeText,
+            otherComputer: entry.id,
+            openFork: (session) => entry.open(session),
+            report: controller.actionFeedback(),
+            onRename: (session) => environments?.edit({ list: entry, session, kind: 'rename' }),
+            onDelete: (session) => {
+              if (session.worktree) entry.controller.worktrees.previewDeletion(session.id)
+              environments?.edit({ list: entry, session, kind: 'delete' })
+            }
+          })(row)
+        )
+    }
+    return { ...mapped.tabs[0]!, id: key, computer: device }
+  })
   if (mobile) {
     const projectId = rows.get(tabs.current)?.projectId
     return (
@@ -274,7 +300,7 @@ export function TabsPane({
       onNewTab={controller.source.canOperate?.() === false ? undefined : tabs.openDraftTab}
       menu={(sessionId) => {
         const row = rows.get(sessionId)
-        return row ? { view: { pinned: row.pinned, unread: row.unread }, actions: sessionActions(row) } : undefined
+        return row ? { view: { pinned: row.pinned, unread: row.unread }, actions: menus.get(sessionId)!() } : undefined
       }}
     />
   )

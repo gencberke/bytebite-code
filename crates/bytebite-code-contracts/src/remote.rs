@@ -80,6 +80,10 @@ pub enum RemoteResponse {
         cursor: String,
         host_id: String,
         scopes: Vec<RemoteScope>,
+        /// Negotiated on protocol v2. Omitted on v1 so old peers see the same response.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        features: Option<Vec<String>>,
     },
     Changed {
         cursor: String,
@@ -109,6 +113,10 @@ pub struct RemoteGrant {
     pub label: String,
     pub request_id: String,
     pub scopes: Vec<RemoteScope>,
+    /// Host-local consent for Session management on this exact request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub session_controls: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
@@ -159,6 +167,16 @@ pub enum RemoteHostAction {
         digits: String,
         approve: bool,
         scopes: Vec<RemoteScope>,
+        /// Explicit local consent for Session management when Operate is chosen.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        session_controls: Option<bool>,
+    },
+    /// Grant or retract local Session management consent on one exact grant.
+    SetSessionControls {
+        client_id: String,
+        request_id: String,
+        allow: bool,
     },
     Revoke {
         client_id: String,

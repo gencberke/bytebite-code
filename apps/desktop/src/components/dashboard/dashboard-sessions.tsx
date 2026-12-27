@@ -12,22 +12,52 @@ import { IconButton } from '@/components/ui/icon-button'
 import { Input } from '@/components/ui/input'
 import { ChevronDownMdIcon, SearchIcon, XIcon } from '@/components/ui/icons'
 import { RowButton } from '@/components/ui/row-button'
-import { filters, type DashboardRow } from './dashboard-view'
+import { activityLabels } from '@/components/session-list/session-list-wording'
+import type { SessionDevice } from '@/components/session-list/session-list-view'
+import { deviceIcon } from '@/components/remote/remote-view'
+import { cn } from '@/lib/class-names'
+import { filters, type DashboardActions, type DashboardRow } from './dashboard-view'
 
 type Filter = (typeof filters)[number]
+const rowKey = (row: DashboardRow) => `${row.environmentId ?? ''}:${row.id}`
 
-function SessionRow({ row, open }: { row: DashboardRow; open: (id: string) => void }) {
+function DeviceLabel({ device }: { device: SessionDevice }) {
+  const Icon = deviceIcon(device.kind)
   return (
-    <RowButton className="items-start px-2 py-1.5" onClick={() => open(row.id)}>
+    <span
+      data-slot="dashboard-device"
+      title={device.name}
+      className={cn('flex shrink-0 items-center gap-1', !device.online && 'opacity-50')}
+    >
+      <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+      <bdi className="max-w-32 truncate">{device.name}</bdi>
+      {!device.online && <span className="shrink-0">· {activityLabels.offline}</span>}
+    </span>
+  )
+}
+
+function SessionRow({ row, open }: { row: DashboardRow; open: DashboardActions['open'] }) {
+  return (
+    <RowButton className="items-start px-2 py-1.5" onClick={() => open(row.id, row.environmentId)}>
       <SessionStateIcon state={row.state} className="mt-0.5" />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-xs text-muted-foreground">
         <span className="flex items-baseline gap-2">
           <span className="flex-1 truncate text-row text-foreground">{row.title}</span>
           {row.time}
         </span>
-        <span className="truncate">
-          {[row.project, row.group, row.preview !== row.title && row.preview].filter(Boolean).join(' · ')}
-        </span>
+        {row.device ? (
+          <span className="flex min-w-0 items-center gap-1.5">
+            <DeviceLabel device={row.device} />
+            <span aria-hidden="true">·</span>
+            <span className="truncate">
+              {[row.project, row.group, row.preview !== row.title && row.preview].filter(Boolean).join(' · ')}
+            </span>
+          </span>
+        ) : (
+          <span className="truncate">
+            {[row.project, row.group, row.preview !== row.title && row.preview].filter(Boolean).join(' · ')}
+          </span>
+        )}
       </span>
     </RowButton>
   )
@@ -39,7 +69,7 @@ export const DashboardSessions = memo(function DashboardSessions({
   open
 }: {
   rows: DashboardRow[]
-  open: (id: string) => void
+  open: DashboardActions['open']
 }) {
   const search = useRef<HTMLButtonElement>(null)
   const [query, setQuery] = useState<string>()
@@ -142,7 +172,7 @@ export const DashboardSessions = memo(function DashboardSessions({
           <section aria-label="Waiting for you">
             <h3 className="px-2 py-1 text-xs text-muted-foreground">Waiting for you {waiting.length}</h3>
             {waiting.slice(0, limit).map((row) => (
-              <SessionRow key={row.id} row={row} open={open} />
+              <SessionRow key={rowKey(row)} row={row} open={open} />
             ))}
           </section>
         )}
@@ -150,7 +180,7 @@ export const DashboardSessions = memo(function DashboardSessions({
           <h3 className="px-2 pt-2 pb-1 text-xs text-muted-foreground">Other sessions</h3>
         )}
         {rest.slice(0, Math.max(0, limit - waiting.length)).map((row) => (
-          <SessionRow key={row.id} row={row} open={open} />
+          <SessionRow key={rowKey(row)} row={row} open={open} />
         ))}
         {!count && (
           <p className="p-2 text-row text-muted-foreground">{term ? 'No matching sessions.' : 'No sessions here.'}</p>

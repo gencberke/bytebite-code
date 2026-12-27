@@ -87,6 +87,10 @@ pub struct RemoteClientConnection {
     /// The computer itself refused the grant. Only an explicit connect retries.
     pub ended: bool,
     pub message: Option<String>,
+    /// Capabilities negotiated with the current connection on protocol v2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub features: Option<Vec<String>>,
 }
 
 #[derive(Clone, Serialize, Deserialize, TS)]

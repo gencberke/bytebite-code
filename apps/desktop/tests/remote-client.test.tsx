@@ -214,6 +214,7 @@ test('watch advances from the exact prior cursor and drops stale changes on reco
   await update(online)
   assert.ok(client.read().peer?.online)
   assert.equal(client.read().peer?.change, undefined)
+  assert.ok(client.read().peer?.awaitingChanges)
   assert.equal(waits[2]!.cursor, 'next')
   waits[1]!.reply({ kind: 'changed', cursor: 'obsolete', sessionIds: ['wrong'] })
   await settle()
@@ -221,6 +222,7 @@ test('watch advances from the exact prior cursor and drops stale changes on reco
   waits[2]!.reply({ kind: 'changed', cursor: 'full', sessionIds: null })
   await settle()
   assert.equal(client.read().peer?.cursor, 'full')
+  assert.equal(client.read().peer?.awaitingChanges, false)
   assert.equal(client.read().peer?.change, undefined)
 })
 
@@ -334,7 +336,13 @@ test('a slow connect does not stop the checks the other computers depend on', as
       checks++
       return {
         kind: 'status',
-        status: { ...online, connections: [{ ...linked, connected: false }, { ...linked, grantId: 'other' }] }
+        status: {
+          ...online,
+          connections: [
+            { ...linked, connected: false },
+            { ...linked, grantId: 'other' }
+          ]
+        }
       }
     },
     async () => assert.fail('Unexpected authorization')

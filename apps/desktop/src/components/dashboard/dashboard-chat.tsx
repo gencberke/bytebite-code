@@ -11,8 +11,14 @@ import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
 import { NotepadIcon, StopIcon, XIcon } from '@/components/ui/icons'
 import { RowButton } from '@/components/ui/row-button'
-import type { DashboardView, DashboardActions, DashboardCard } from './dashboard-view'
+import type { DashboardView, DashboardActions, DashboardCard, DashboardRow } from './dashboard-view'
 type Props = { view: DashboardView; actions: DashboardActions; project?: DashboardCard }
+
+/** Chat targets and receipts belong to the local computer; another computer's rows stay read-only here. */
+const localRow = (row: DashboardRow, view: DashboardView) =>
+  row.environmentId === undefined ||
+  view.localEnvironmentId === undefined ||
+  row.environmentId === view.localEnvironmentId
 
 /** The conversation's reading column, the width of a Session's. */
 const column = 'mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-3'
@@ -32,7 +38,8 @@ export function DashboardChat({ view, actions, project }: Props) {
       })
   const newestRecap = opened.at(-1)?.card.id
   const started = !!last || view.asking !== undefined || opened.length > 0
-  const target = view.rows.find((r) => r.id === view.target)
+  const localRows = view.rows.filter((row) => localRow(row, view))
+  const target = localRows.find((r) => r.id === view.target)
   const busy = !!view.busy
   const delivering = view.busy === 'Sending…'
   const editorOpen = note !== undefined || !!view.draft
@@ -201,7 +208,7 @@ export function DashboardChat({ view, actions, project }: Props) {
                   }}
                 >
                   <option value="">Choose one session</option>
-                  {view.rows.map((r) => (
+                  {localRows.map((r) => (
                     <option key={r.id} value={r.id}>
                       {[r.project, r.title, r.id.slice(0, 8)].filter(Boolean).join(' · ')}
                     </option>
@@ -270,7 +277,7 @@ export function DashboardChat({ view, actions, project }: Props) {
                         variant="ghost"
                         title="Choose a session"
                         aria-pressed={choosing}
-                        disabled={busy || !!view.pending || !view.rows.length}
+                        disabled={busy || !!view.pending || !localRows.length}
                         onClick={() => setChoosing(!choosing)}
                       >
                         <span>@</span> <span>Session</span>
@@ -348,7 +355,7 @@ export function DashboardChat({ view, actions, project }: Props) {
         {view.pending && (
           <div className="break-words p-2 text-row" role="alert">
             Delivery unconfirmed for{' '}
-            {view.rows.find((r) => r.id === view.pending?.sessionId)?.title ?? view.pending.sessionId}. Retrying sends
+            {localRows.find((r) => r.id === view.pending?.sessionId)?.title ?? view.pending.sessionId}. Retrying sends
             the same request once if not yet accepted.
             <p>{view.pending.text}</p>
             <Button size="xs" onClick={actions.retry} disabled={busy}>
@@ -384,7 +391,7 @@ function ReplyActions({
   actions: DashboardActions
   onNote: (note: string) => void
 }) {
-  const session = view.rows.find((row) => row.id === turn.sessionId)
+  const session = view.rows.find((row) => row.id === turn.sessionId && localRow(row, view))
   return (
     <>
       {session && (

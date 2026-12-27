@@ -83,6 +83,56 @@ test('a file link refused at the tab limit opens a closed panel, so its notice i
     await React.act(async () => root.unmount())
   }))
 
+test('switching computers isolates the same Session id and discards delayed panel actions', () =>
+  withDom(async () => {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { useSidePanel, useRecentFiles } = await import('../src/components/side-panel/use-side-panel')
+    const root = createRoot(document.getElementById('root')!)
+    let panel!: ReturnType<typeof useSidePanel>
+    let recent: string[] = []
+    const saved: SidePanels[] = []
+    const store = {
+      read: () => saved.at(-1) ?? empty,
+      subscribe: () => () => {},
+      save: (panels: SidePanels) => saved.push(panels)
+    }
+    const empty: SidePanels = {}
+    function Probe({ scope, desktop }: { scope?: string; desktop?: boolean }) {
+      panel = useSidePanel('same', { scope, store: desktop ? store : undefined })
+      const active = panel.tabs.find((tab) => tab.id === panel.activeTabId)
+      recent = useRecentFiles(panel.sessionKey, active?.kind === 'file' ? active : undefined).map(([path]) => path)
+      return null
+    }
+    try {
+      await React.act(async () => root.render(<Probe scope="grant-a" />))
+      await React.act(async () => panel.showFile({ path: 'a/private.ts' }))
+      await React.act(async () => panel.showSubagent('child-a'))
+      assert.deepEqual(recent, ['a/private.ts'])
+      const pending = panel.showFile
+
+      await React.act(async () => root.render(<Probe scope="grant-b" />))
+      assert.equal(panel.open, false)
+      assert.deepEqual(recent, [])
+      await React.act(async () => panel.showFile({ path: 'b/report.ts' }))
+      await React.act(async () => root.render(<Probe desktop />))
+      assert.deepEqual(recent, [])
+      await React.act(async () => pending({ path: 'a/late.ts' }))
+      assert.equal(saved.length, 0, 'a late remote file cannot write into desktop settings')
+      await React.act(async () => panel.showTool('changes'))
+      assert.equal(saved[0]?.same?.activeTabId, 'changes', 'desktop settings keep the original Session key')
+
+      await React.act(async () => root.render(<Probe scope="grant-a" />))
+      assert.deepEqual(recent, ['a/private.ts'])
+      assert.deepEqual(panel.tabs.at(-1), { id: 'subagents', kind: 'subagents', childId: 'child-a' })
+      await React.act(async () => root.render(<Probe scope="grant-b" />))
+      assert.deepEqual(recent, ['b/report.ts'])
+      assert.equal(panel.activeTabId, 'file:b/report.ts')
+    } finally {
+      await React.act(async () => root.unmount())
+    }
+  }))
+
 test('a busy refresh keeps keyboard focus and ignores another press', () =>
   withDom(async () => {
     const React = await import('react')

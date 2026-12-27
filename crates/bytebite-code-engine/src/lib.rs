@@ -64,6 +64,7 @@ mod provider_setup;
 mod question;
 mod queue;
 mod remote_agent;
+pub use remote_agent::RemoteOwner;
 mod reported_model_options;
 mod resource_usage;
 mod restart_continuation;
@@ -213,6 +214,7 @@ struct State {
     store: Option<HistoryStore>,
     epoch: String,
     sequence: u32,
+    remote_updates: remote_agent::RemoteUpdates,
     /// A worker is returning the disk space of deleted Sessions (GEN-388).
     returning_space: bool,
     // `fault` tells a refused write (committed history stays readable and navigation
@@ -709,6 +711,8 @@ impl AdmissionFences {
 /// Work performed outside the state lock and revalidated at admission.
 #[derive(Default)]
 struct CommandReads<'a> {
+    /// A paired client owns its navigation independently of the host window.
+    keep_selection: bool,
     remote: Option<&'a remote_agent::SendFence<'a>>,
     folders: folder_reads::FolderReads,
     images: attachments::ImageCopies,
@@ -1059,6 +1063,7 @@ impl Engine {
             store: None,
             epoch,
             sequence: 0,
+            remote_updates: Default::default(),
             returning_space: false,
             sessions: HashMap::new(),
             projects: HashMap::new(),
@@ -1496,6 +1501,14 @@ impl Engine {
         });
         state.stop_live_work();
     }
+    /// Durable and live history use the same sequence for local and remote readers.
+    fn broadcast_update(&self, state: &mut State, update: EngineUpdate) {
+        let sequence = state.sequence;
+        state
+            .remote_updates
+            .observe(sequence, &update, &state.sessions);
+        let _ = self.0.updates.send(EngineEvent { sequence, update });
+    }
     /// Publish an unsaved engine-wide projection: no entity row, no receipt.
     fn publish_projection(&self, state: &mut State, update: EngineUpdate) {
         let Some(sequence) = state.sequence.checked_add(1) else {
@@ -1503,7 +1516,7 @@ impl Engine {
             return;
         };
         state.sequence = sequence;
-        let _ = self.0.updates.send(EngineEvent { sequence, update });
+        self.broadcast_update(state, update);
     }
     fn publish(&self, state: &mut State, update: EntityUpdate) {
         let Some(sequence) = state.sequence.checked_add(1) else {
@@ -1645,12 +1658,7 @@ impl Engine {
             })
         });
         match wire {
-            Ok(update) => {
-                let _ = self.0.updates.send(EngineEvent {
-                    sequence: state.sequence,
-                    update,
-                });
-            }
+            Ok(update) => self.broadcast_update(state, update),
             Err(error) if !Self::storage_failed(state) => self.fail_storage_read(state, &error),
             Err(_) => {}
         }
@@ -1693,13 +1701,13 @@ impl Engine {
             return false;
         };
         state.sequence = sequence;
-        let _ = self.0.updates.send(EngineEvent {
-            sequence: state.sequence,
-            update: EngineUpdate::TurnChanged {
+        self.broadcast_update(
+            state,
+            EngineUpdate::TurnChanged {
                 session_id,
                 turn: Box::new(turn),
             },
-        });
+        );
         true
     }
     /// Prepare changed entities, commit the saved subset, then expose live changes.
@@ -2929,7 +2937,9 @@ impl Engine {
                     Ok(fork) => {
                         receipt.accepted = true;
                         receipt.session_id = Some(fork.clone());
-                        next_selection = Some(Some(fork));
+                        if !inputs.keep_selection {
+                            next_selection = Some(Some(fork));
+                        }
                     }
                     Err(error) => receipt.error = Some(error),
                 },
@@ -3487,6 +3497,7 @@ impl Engine {
                                 side_chat_parent_id: None,
                                 side_chat_expires_at_ms: None,
 
+                                remote_fork: None,
                                 fork: None,
                                 fork_markers: None,
                                 earlier_fork_point: None,
@@ -3996,6 +4007,16 @@ impl Engine {
             receipt.archive_blocker = None;
             receipt.error = Some("History write failed; command was not accepted".into());
             return receipt;
+        }
+        if receipt.accepted
+            && let Command::MarkSession {
+                session_id,
+                unread: true,
+                ..
+            } = operation.as_ref()
+            && let Some(session) = state.sessions.get_mut(session_id)
+        {
+            session.unread_generation = session.unread_generation.wrapping_add(1);
         }
         // The receipt is committed: the engine's durable acceptance or refusal.
         #[cfg(feature = "measure")]

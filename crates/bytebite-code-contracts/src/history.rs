@@ -172,6 +172,10 @@ pub struct TurnOverview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub native_boundary: Option<String>,
+    /// A restricted projection can identify an earlier fork point without its provider token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub has_native_boundary: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub changes: Option<super::TurnChanges>,

@@ -1,4 +1,13 @@
-import { createContext, useContext, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode
+} from 'react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { ChatIcon, XIcon } from '@/components/ui/icons'
@@ -9,13 +18,27 @@ type SessionNavigation = {
     read: () => { sessions: readonly { id: string; title: string }[] }
     subscribe: (listener: () => void) => () => void
   }
-  onOpen: (id: string) => void
+  onOpen: (id: string, archived?: boolean) => void
+  resolveArchived?: (id: string, signal: AbortSignal) => Promise<string | undefined>
+  onReconnect?: (listener: () => void) => () => void
+  resolveDrop?: (key: string) => string | undefined
 }
 
 const Navigation = createContext<SessionNavigation | undefined>(undefined)
 
-export function SessionReferenceProvider({ children, source, onOpen }: SessionNavigation & { children: ReactNode }) {
-  return <Navigation.Provider value={{ source, onOpen }}>{children}</Navigation.Provider>
+export function SessionReferenceProvider({
+  children,
+  source,
+  onOpen,
+  resolveArchived,
+  onReconnect,
+  resolveDrop
+}: SessionNavigation & { children: ReactNode }) {
+  return (
+    <Navigation.Provider value={{ source, onOpen, resolveDrop, resolveArchived, onReconnect }}>
+      {children}
+    </Navigation.Provider>
+  )
 }
 
 // Resolve at pointer release. The composer under the pointer can belong to an unfocused pane.
@@ -39,8 +62,9 @@ export function useSessionReferences(
   useLayoutEffect(() => {
     const element = owner.current
     if (!element || !enabled || !accepts || !navigation) return
-    targets.set(element, (id) => {
-      if (!accepts() || !navigation.source.read().sessions.some((session) => session.id === id)) return
+    targets.set(element, (key) => {
+      const id = navigation.resolveDrop ? navigation.resolveDrop(key) : key
+      if (!id || !accepts() || !navigation.source.read().sessions.some((session) => session.id === id)) return
       return () => {
         if (!ids.includes(id)) change(withSessionReferences(text, [...ids, id]))
       }
@@ -65,9 +89,38 @@ export function useSessionReferences(
 }
 
 function SessionLink({ id, navigation, remove }: { id: string; navigation: SessionNavigation; remove?: () => void }) {
-  const { source, onOpen } = navigation
-  const title = useSyncExternalStore(source.subscribe, () => source.read().sessions.find((row) => row.id === id)?.title)
-  const label = title ?? `Unavailable session (${id})`
+  const { source, onOpen, resolveArchived, onReconnect } = navigation
+  const active = useSyncExternalStore(
+    source.subscribe,
+    () => source.read().sessions.find((row) => row.id === id)?.title
+  )
+  const [saved, setSaved] = useState<{ source: SessionNavigation['source']; id: string; title?: string }>()
+  useEffect(() => {
+    if (active !== undefined || !resolveArchived) {
+      setSaved(undefined)
+      return
+    }
+    let request: AbortController
+    const load = () => {
+      request?.abort()
+      request = new AbortController()
+      const { signal } = request
+      void resolveArchived(id, signal)
+        .catch(() => undefined)
+        .then((title) => {
+          if (!signal.aborted) setSaved({ source, id, title })
+        })
+    }
+    load()
+    const stop = onReconnect?.(load)
+    return () => {
+      request.abort()
+      stop?.()
+    }
+  }, [source, id, active, resolveArchived, onReconnect])
+  const archived = saved?.source === source && saved.id === id ? saved : undefined
+  const title = active ?? archived?.title
+  const label = title ?? (resolveArchived && !archived ? 'Loading session…' : `Unavailable session (${id})`)
   return (
     <li className="flex max-w-full min-w-0 items-center rounded-md bg-accent text-accent-foreground">
       <Button
@@ -76,7 +129,7 @@ function SessionLink({ id, navigation, remove }: { id: string; navigation: Sessi
         className="min-w-0 shrink hover:underline"
         disabled={title === undefined}
         aria-label={title === undefined ? label : `Open session ${label}`}
-        onClick={() => onOpen(id)}
+        onClick={() => onOpen(id, active === undefined)}
       >
         <ChatIcon aria-hidden="true" />
         <span className="truncate">{label}</span>

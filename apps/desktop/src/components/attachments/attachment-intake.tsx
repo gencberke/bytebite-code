@@ -2,10 +2,22 @@ import { useRef, useState, type ReactNode } from 'react'
 import { FileUploadIcon } from '@/components/ui/icons'
 import { isMacPlatform } from '@/lib/platform-keys'
 
-function isPasteAsTextShortcut(event: { key: string; code?: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }) {
+function isPasteAsTextShortcut(event: {
+  key: string
+  code?: string
+  metaKey: boolean
+  ctrlKey: boolean
+  altKey: boolean
+  shiftKey: boolean
+}) {
   const key = event.key.toLowerCase()
   const isV = /^[a-z]$/.test(key) ? key === 'v' : event.code === 'KeyV'
-  return isV && event.shiftKey && !event.altKey && (isMacPlatform ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
+  return (
+    isV &&
+    event.shiftKey &&
+    !event.altKey &&
+    (isMacPlatform ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
+  )
 }
 
 /** Routes browser files and paste; the source owns preparation and platform effects. */
@@ -17,7 +29,7 @@ export function AttachmentIntake({
   preview = false
 }: {
   children: ReactNode
-  onFiles(origin: 'drop' | 'paste', files: File[]): void
+  onFiles?(origin: 'drop' | 'paste', files: File[]): void
   onTextPaste?: (text: string) => boolean
   nativeDragging?: boolean
   preview?: boolean
@@ -33,14 +45,14 @@ export function AttachmentIntake({
         if (isPasteAsTextShortcut(event)) bypassTextAttachment.current = true
       }}
       onDragEnter={(event) => {
-        if (event.dataTransfer.types.includes('Files')) {
+        if (onFiles && event.dataTransfer.types.includes('Files')) {
           event.preventDefault()
           depth.current++
           setDragging(true)
         }
       }}
       onDragOver={(event) => {
-        if (event.dataTransfer.types.includes('Files')) {
+        if (onFiles && event.dataTransfer.types.includes('Files')) {
           event.preventDefault()
           event.dataTransfer.dropEffect = 'copy'
         }
@@ -56,18 +68,24 @@ export function AttachmentIntake({
       onDrop={(event) => {
         // Leave text moves and copies to the editor, including its native Undo history.
         const files = Array.from(event.dataTransfer.files)
-        if (!files.length && !event.dataTransfer.types.includes('Files') &&
-          event.target instanceof Element && event.target.matches('textarea') && event.dataTransfer.types.includes('text/plain')) return
+        if (
+          !files.length &&
+          !event.dataTransfer.types.includes('Files') &&
+          event.target instanceof Element &&
+          event.target.matches('textarea') &&
+          event.dataTransfer.types.includes('text/plain')
+        )
+          return
         event.preventDefault()
         depth.current = 0
         setDragging(false)
-        if (files.length) onFiles('drop', files)
+        if (files.length) onFiles?.('drop', files)
       }}
       onPaste={(event) => {
         const inlineOnly = bypassTextAttachment.current
         bypassTextAttachment.current = false
         const files = Array.from(event.clipboardData.files)
-        if (files.length) {
+        if (files.length && onFiles) {
           event.preventDefault()
           onFiles('paste', files)
         } else if (!inlineOnly && onTextPaste?.(event.clipboardData.getData('text/plain'))) {

@@ -214,6 +214,15 @@ test('a phone opens a read-only notification and starts in the chosen remote pro
     assert.ok(document.querySelector('[data-slot="frame-bar"]')?.textContent?.includes(archived.title))
     assert.equal(calls.includes('markRead'), false)
     assert.equal(document.querySelector('button[aria-label^="Restore"]'), null)
+    // The newest Session belongs to its parent. It cannot supply the new draft's settings.
+    const child = sessionSummary('delegated', {
+      title: 'Private subtask',
+      projectId: other.id,
+      workspace: 'Child workspace',
+      createdAtMs: otherSession.createdAtMs + 1,
+      delegatedBy: { parentSessionId: otherSession.id, taskId: 'task' }
+    })
+    sessions = [summary, otherSession, child]
     await render(undefined, { ...peer, grantId: 'with-control', scopes: ['read', 'operate'] })
     const start = document.querySelector<HTMLButtonElement>('button[aria-label="New session in Another project"]')
     assert.ok(start)
@@ -229,10 +238,14 @@ test('a phone opens a read-only notification and starts in the chosen remote pro
       'the new launch stays open after changing hosts'
     )
     assert.equal(templates.at(-1), otherSession.id)
-    assert.equal(
-      document.querySelector('button[aria-label="Choose project and session settings"]')?.textContent,
-      other.root
-    )
+    const picker = document.querySelector<HTMLButtonElement>('button[aria-label="Choose project and session settings"]')
+    assert.ok(picker)
+    assert.equal(picker.textContent, other.root)
+    await React.act(async () => picker.click())
+    const options = [...document.querySelectorAll('[role="option"]')].map((item) => item.textContent)
+    assert.ok(options.some((label) => label?.includes(otherSession.title)))
+    assert.ok(!options.some((label) => label?.includes(child.title)))
+    await React.act(async () => picker.click())
     assert.equal(window.localStorage.getItem('bytebite.lastProject'), 'local-only')
 
     const openNew = async (label?: string) => {

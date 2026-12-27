@@ -7,6 +7,20 @@ use bytebite_code_provider::{RuntimeGeneration, execution::NativeFork, protocol:
 use std::sync::Arc;
 
 impl State {
+    pub(super) fn fork_available(&self, source: &bytebite_code_contracts::SessionSummary) -> bool {
+        source.provider_conversation_reference.is_some()
+            && !self.deleting_sessions.contains(&source.id)
+            && source
+                .worktree
+                .as_ref()
+                .is_none_or(|w| w.state == SessionWorktreeState::Ready)
+            && self
+                .providers
+                .descriptor(&source.provider_instance)
+                .is_some_and(|p| p.capabilities.fork)
+            && self.providers.adapter(&source.provider_instance).is_some()
+    }
+
     pub(super) fn create_fork(
         &self,
         source_id: &str,
@@ -20,17 +34,7 @@ impl State {
             .provider_conversation_reference
             .as_ref()
             .ok_or(unavailable)?;
-        if self.deleting_sessions.contains(source_id)
-            || source
-                .worktree
-                .as_ref()
-                .is_some_and(|w| w.state != SessionWorktreeState::Ready)
-            || !self
-                .providers
-                .descriptor(&source.provider_instance)
-                .is_some_and(|p| p.capabilities.fork)
-            || self.providers.adapter(&source.provider_instance).is_none()
-        {
+        if !self.fork_available(source) {
             return Err(unavailable.into());
         }
         let store = self.store.as_ref().ok_or("History is unavailable")?;

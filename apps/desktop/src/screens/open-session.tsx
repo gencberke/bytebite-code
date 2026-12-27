@@ -84,7 +84,7 @@ export const OpenSession = memo(function OpenSession({
         moving={sceneMoving}
       >
         <SessionView
-          key={selected}
+          key={JSON.stringify([controller.source.draftScope, selected])}
           sessionId={selected}
           readingPositions={controller.readingPositions}
           history={paging}

@@ -1,5 +1,7 @@
+import { sessionManagementDescription } from './remote-view'
 import { useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -154,12 +156,13 @@ function Confirm({
   )
 }
 
-type Panel = 'rename' | 'access' | 'stop' | 'remove'
+type Panel = 'rename' | 'access' | 'manage' | 'stop' | 'remove'
 
 export function DeviceRow({ device, busy }: { device: DeviceView; busy: boolean }) {
   const [panel, setPanel] = useState<Panel>()
   const [rights, setRights] = useState<Permission[]>(usualPermissions)
-  const { connect, open, waiting, allowed, stopAccess, rename } = device
+  const [consent, setConsent] = useState(false)
+  const { connect, open, waiting, allowed, manage, stopAccess, rename } = device
   const menu = useRef<HTMLButtonElement>(null)
   const detailBox = useRef<HTMLDivElement>(null)
   const opening = useRef(false)
@@ -170,6 +173,7 @@ export function DeviceRow({ device, busy }: { device: DeviceView; busy: boolean 
   const show = (next: Panel) => {
     opening.current = true
     if (next === 'access') setRights(device.granted ?? usualPermissions)
+    if (next === 'manage') setConsent(device.manage?.granted ?? false)
     setPanel(next)
   }
   const detail = waiting ? (
@@ -211,6 +215,38 @@ export function DeviceRow({ device, busy }: { device: DeviceView; busy: boolean 
         </Button>
       </div>
     </div>
+  ) : panel === 'manage' && manage ? (
+    <div className="flex flex-col gap-3">
+      <label className="flex items-start gap-2 text-row">
+        <Checkbox
+          className="mt-0.5"
+          checked={consent}
+          disabled={busy || (!consent && !manage.canGrant)}
+          onCheckedChange={(checked) => setConsent(checked === true)}
+        />
+        <span className="flex flex-col gap-0.5">
+          <span>
+            Allow <bdi>{device.name}</bdi> to manage sessions on <bdi>{manage.hostName}</bdi>
+          </span>
+          <span className="text-xs text-muted-foreground">{sessionManagementDescription}</span>
+        </span>
+      </label>
+      <div className="flex gap-2">
+        <Button
+          size="sm"
+          disabled={busy || (consent && !manage.canGrant) || consent === manage.granted}
+          onClick={() => {
+            close()
+            manage.change(consent)
+          }}
+        >
+          Save
+        </Button>
+        <Button size="sm" variant="ghost" onClick={close}>
+          Cancel
+        </Button>
+      </div>
+    </div>
   ) : panel === 'remove' ? (
     <Confirm
       action="Remove device"
@@ -244,7 +280,9 @@ export function DeviceRow({ device, busy }: { device: DeviceView; busy: boolean 
       online={device.online}
       status={
         allowed
-          ? `${device.status} · Can use this computer (${permissionSummary(allowed).toLowerCase()})`
+          ? `${device.status} · Can use this computer (${permissionSummary(allowed).toLowerCase()})${
+              manage?.granted ? ' · Manages sessions' : ''
+            }`
           : device.status
       }
       detail={
@@ -305,10 +343,15 @@ export function DeviceRow({ device, busy }: { device: DeviceView; busy: boolean 
               {open ? 'Change access…' : 'Choose access…'}
             </DropdownMenuItem>
           )}
+          {manage && (
+            <DropdownMenuItem onSelect={() => show('manage')}>
+              {manage.granted ? 'Stop managing sessions…' : 'Allow managing sessions…'}
+            </DropdownMenuItem>
+          )}
           {stopAccess && (
             <DropdownMenuItem onSelect={() => show('stop')}>Stop its access to this computer…</DropdownMenuItem>
           )}
-          {(rename || connect || stopAccess) && <DropdownMenuSeparator />}
+          {(rename || connect || manage || stopAccess) && <DropdownMenuSeparator />}
           <DropdownMenuItem variant="destructive" onSelect={() => show('remove')}>
             Remove device…
           </DropdownMenuItem>

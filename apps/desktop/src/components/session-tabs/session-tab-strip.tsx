@@ -106,6 +106,13 @@ export function SessionTabStrip({
     current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   }, [strip, currentId, tabs.length])
   const lone = tabs.filter((tab) => !tab.settings).length === 1
+  const owners = new Map<string, string | undefined>()
+  const sharedTitles = new Set<string>()
+  for (const { title, computer, settings } of tabs) {
+    if (settings) continue
+    if (owners.has(title) && owners.get(title) !== computer?.name) sharedTitles.add(title)
+    else owners.set(title, computer?.name)
+  }
   return (
     <div data-tab-strip data-tauri-drag-region className="flex min-w-0 flex-1 items-center gap-1 self-stretch">
       <nav
@@ -116,6 +123,8 @@ export function SessionTabStrip({
       >
         {tabs.map((tab) => {
           const current = tab.id === currentId
+          const owner = sharedTitles.has(tab.title) ? tab.computer?.name : undefined
+          const label = owner ? `${tab.title} · ${owner}` : tab.title
           const Icon = tab.settings ? SettingsIcon : tab.draft ? ComposeEditSquareIcon : ChatIcon
           const closable = !(lone && tab.draft)
           const actions = tab.draft || tab.settings ? undefined : menu?.(tab.id)
@@ -147,7 +156,7 @@ export function SessionTabStrip({
                 data-tab-handle={tab.settings ? undefined : tab.id}
                 variant="quiet"
                 aria-current={current ? 'page' : undefined}
-                title={tab.title}
+                title={label}
                 onClick={() => onSelect(tab.id)}
                 className={cn(
                   'h-full gap-2 pr-2 pl-2 text-row',
@@ -168,6 +177,11 @@ export function SessionTabStrip({
                   <Icon className="size-4 shrink-0" />
                 )}
                 {tab.computer ? <TabComputer computer={tab.computer} /> : null}
+                {owner && (
+                  <bdi aria-hidden="true" className="max-w-2/5 truncate text-xs">
+                    {owner}
+                  </bdi>
+                )}
                 <span className="min-w-0 flex-1 text-fade">{tab.title}</span>
                 {tab.activity ? <TabState activity={tab.activity} /> : null}
               </RowButton>
@@ -176,7 +190,7 @@ export function SessionTabStrip({
                   <DropdownMenuTrigger asChild>
                     <IconButton
                       size="2xs"
-                      label={`Session actions: ${tab.title}`}
+                      label={`Session actions: ${label}`}
                       tooltip="Session actions"
                       className={cn('absolute right-7 can-hover:opacity-0', revealed)}
                     >
@@ -195,7 +209,7 @@ export function SessionTabStrip({
               {closable ? (
                 <IconButton
                   size="2xs"
-                  label={tab.settings ? 'Close settings' : `Close ${tab.title}`}
+                  label={tab.settings ? 'Close settings' : `Close ${label}`}
                   tooltip="Close tab"
                   onClick={() => onClose(tab.id)}
                   className={cn('absolute right-1', !tab.settings && ['can-hover:opacity-0', revealed])}

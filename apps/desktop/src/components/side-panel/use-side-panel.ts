@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   canOpenFileTab,
   closePanelTab,
@@ -29,36 +29,56 @@ const unsubscribed = () => () => undefined
 /** View state follows the selected Session, and survives restart when backed by a store. */
 export function useSidePanel(
   sessionId: string | undefined,
-  { store, initial = {}, onHide }: { store?: SidePanelStore; initial?: SidePanels; onHide?: () => void } = {}
+  {
+    store,
+    scope,
+    initial = {},
+    onHide
+  }: { store?: SidePanelStore; scope?: string; initial?: SidePanels; onHide?: () => void } = {}
 ) {
   const [limitedSession, setLimitedSession] = useState<string>()
   const [local, setLocal] = useState(initial)
   const stored = useSyncExternalStore(store?.subscribe ?? unsubscribed, () => (store ? store.read() : local))
-  const panel = sidePanelOf(stored, sessionId ?? '')
-  const latest = useRef({ sessionId, store, local, onHide })
-  latest.current = { sessionId, store, local, onHide }
-  const act = useCallback((change: (panels: SidePanels, id: string) => SidePanels) => {
-    const { sessionId: id, store: currentStore, local: currentLocal, onHide: hide } = latest.current
-    if (!id) return
-    const current = currentStore?.read() ?? currentLocal
-    const next = change(current, id)
-    if (next === current) return
-    if (sidePanelOf(current, id).open && !sidePanelOf(next, id).open) hide?.()
-    if (currentStore) currentStore.save(next)
-    else {
-      latest.current.local = next
-      setLocal(next)
+  // A source owns its store and uses raw Session ids. In-memory panels and recent files can span computers.
+  const sessionKey = JSON.stringify([scope, sessionId])
+  const id = !sessionId || store || scope === undefined ? sessionId : sessionKey
+  const panel = sidePanelOf(stored, id ?? '')
+  const target = useMemo(() => ({ store, id, sessionKey }), [store, id, sessionKey])
+  const latest = useRef<{ target: typeof target; local: SidePanels; onHide?: () => void } | undefined>(undefined)
+  useLayoutEffect(() => {
+    latest.current = { target, local, onHide }
+    return () => {
+      latest.current = undefined
     }
-  }, [])
+  }, [target, local, onHide])
+  const act = useCallback(
+    (change: (panels: SidePanels, id: string) => SidePanels) => {
+      // A late file or panel action belongs only to the selection that created it.
+      const view = latest.current
+      const { id, store } = target
+      if (!id || view?.target !== target) return
+      const current = store?.read() ?? view.local
+      const next = change(current, id)
+      if (next === current) return
+      if (sidePanelOf(current, id).open && !sidePanelOf(next, id).open) view.onHide?.()
+      if (store) store.save(next)
+      else {
+        view.local = next
+        setLocal(next)
+      }
+    },
+    [target]
+  )
   const toggle = useCallback(() => act(toggleSidePanel), [act])
   const close = useCallback(() => act(closeSidePanel), [act])
   const showNew = useCallback(() => act(showNewPanelTab), [act])
   const selectTab = useCallback((tabId: string) => act((current, id) => selectPanelTab(current, id, tabId)), [act])
   const closeTab = useCallback(
-    (tabId: string) => {
-      setLimitedSession(undefined)
-      act((current, id) => closePanelTab(current, id, tabId))
-    },
+    (tabId: string) =>
+      act((current, id) => {
+        setLimitedSession(undefined)
+        return closePanelTab(current, id, tabId)
+      }),
     [act]
   )
   const moveTab = useCallback(
@@ -72,23 +92,22 @@ export function useSidePanel(
     [act]
   )
   const showFile = useCallback(
-    (target: FileTabTarget) => {
-      const { sessionId: id, store: currentStore, local: currentLocal } = latest.current
-      const tabs = sidePanelOf(currentStore?.read() ?? currentLocal, id ?? '').tabs
-      if (!canOpenFileTab(tabs, target.path)) {
-        // The refusal is explained inside the panel, so a closed panel opens to show it.
-        setLimitedSession(id)
-        act(openSidePanel)
-        return
-      }
-      setLimitedSession(undefined)
-      act((current, currentId) => showFileTab(current, currentId, target))
-    },
-    [act]
+    (file: FileTabTarget) =>
+      act((current, id) => {
+        if (!canOpenFileTab(sidePanelOf(current, id).tabs, file.path)) {
+          // The refusal is explained inside the panel, so a closed panel opens to show it.
+          setLimitedSession(sessionKey)
+          return openSidePanel(current, id)
+        }
+        setLimitedSession(undefined)
+        return showFileTab(current, id, file)
+      }),
+    [act, sessionKey]
   )
   return {
     ...panel,
-    fileLimitReached: !!panel.fileLimitReached || (!!sessionId && limitedSession === sessionId),
+    sessionKey,
+    fileLimitReached: !!panel.fileLimitReached || limitedSession === sessionKey,
     toggle,
     close,
     showNew,

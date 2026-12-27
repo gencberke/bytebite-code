@@ -13,8 +13,25 @@ use std::{
     },
 };
 
+#[path = "remote_attachments.rs"]
+mod attachments;
+pub use attachments::RemoteOwner;
+#[path = "remote_actions.rs"]
+mod actions;
+#[path = "remote_updates.rs"]
+mod updates;
+pub(crate) use updates::RemoteUpdates;
+
+#[path = "remote_lifecycle.rs"]
+mod lifecycle;
+#[path = "remote_mentions.rs"]
+mod mentions;
+#[path = "remote_models.rs"]
+mod models;
 #[path = "remote_history.rs"]
 mod projection;
+#[path = "remote_queue.rs"]
+mod queue;
 #[path = "remote_send.rs"]
 mod send;
 pub(super) use send::SendFence;
@@ -23,6 +40,14 @@ const MISSING: &str = "Session unavailable";
 const STORAGE: &str = "Remote state unavailable";
 const STALE: &str = "State changed. Refresh before trying again.";
 const SIZE: &str = "Too large to display remotely. Open on the host.";
+
+fn valid_intent(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
 
 fn digest(value: impl serde::Serialize) -> Result<String, String> {
     let mut hash = Sha256::new();
@@ -95,17 +120,43 @@ fn activity(s: &SessionState) -> Result<String, String> {
     ))
 }
 
-fn summary(db: &Connection, account: &str, s: &SessionState) -> Result<RemoteSession, String> {
+fn read_token(s: &SessionState, account: Option<&str>) -> Result<String, String> {
+    let content = activity(s)?;
+    if account.is_some() {
+        return Ok(content);
+    }
+    digest((content, s.unread_generation))
+}
+
+fn record_read(db: &Connection, account: &str, session: &str, seen: &str) -> Result<(), String> {
+    db.execute(
+        "INSERT INTO remote_reads VALUES (?1,?2,?3)
+            ON CONFLICT(account,session_id) DO UPDATE SET activity=excluded.activity
+            WHERE activity<>excluded.activity",
+        params![account, session, seen],
+    )
+    .map_err(|_| STORAGE)?;
+    Ok(())
+}
+
+fn summary(
+    db: &Connection,
+    account: Option<&str>,
+    s: &SessionState,
+) -> Result<RemoteSession, String> {
     let v = &s.summary;
-    let activity = activity(s)?;
-    let unread = db
-        .query_row(
+    let activity = read_token(s, account)?;
+    let unread = if let Some(account) = account {
+        db.query_row(
             "SELECT NOT EXISTS(SELECT 1 FROM remote_reads
          WHERE account=?1 AND session_id=?2 AND activity=?3)",
             params![account, v.id, activity],
             |r| r.get(0),
         )
-        .map_err(|_| STORAGE)?;
+        .map_err(|_| STORAGE)?
+    } else {
+        v.unread
+    };
     Ok(RemoteSession {
         id: v.id.clone(),
         title: if v.title == v.workspace {
@@ -273,11 +324,37 @@ impl Engine {
         call: Call,
         permitted: impl Fn(RemoteScope) -> bool + Send + Sync + 'static,
     ) -> Result<Reply, String> {
-        if principal.is_empty() || account.is_empty() {
+        self.remote_call_with_reader(principal, Some(account), None, call, permitted)
+            .await
+    }
+
+    /// Only a device authenticated against the host's own account may use
+    /// its read state. It has no authority to move the host's selection.
+    pub async fn remote_owner_call_if(
+        &self,
+        owner: &RemoteOwner,
+        call: Call,
+        permitted: impl Fn(RemoteScope) -> bool + Send + Sync + 'static,
+    ) -> Result<Reply, String> {
+        self.remote_call_with_reader(&owner.principal, None, Some(owner.clone()), call, permitted)
+            .await
+    }
+
+    // Independent accounts keep separate progress. The owner's devices all
+    // use the Session's durable unread bit, including the host itself.
+    async fn remote_call_with_reader(
+        &self,
+        principal: &str,
+        account: Option<&str>,
+        owner: Option<RemoteOwner>,
+        call: Call,
+        permitted: impl Fn(RemoteScope) -> bool + Send + Sync + 'static,
+    ) -> Result<Reply, String> {
+        if principal.is_empty() || account.is_some_and(str::is_empty) {
             return Err("Identity required".into());
         }
         let engine = self.clone();
-        let account = account.to_owned();
+        let account = account.map(str::to_owned);
         let principal = principal.to_owned();
         let guard = Cancel(Arc::new(AtomicBool::new(false)));
         let cancelled = guard.0.clone();
@@ -289,6 +366,7 @@ impl Engine {
                     | Call::Turns { .. }
                     | Call::Control { .. }
                     | Call::SessionView { .. }
+                    | Call::SessionChanges { .. }
             ) && permitted(RemoteScope::FileRead);
             let revoked = || {
                 cancelled.load(Ordering::Acquire)
@@ -298,11 +376,25 @@ impl Engine {
             if revoked() {
                 return Err(STALE.into());
             }
-            let reply = engine.remote_operation(&principal, &account, call, files, &revoked)?;
+            let mut reply = engine.remote_operation(
+                &principal,
+                account.as_deref(),
+                owner.as_ref(),
+                call,
+                files,
+                &revoked,
+            )?;
             if revoked() {
                 return Err(STALE.into());
             }
             if serde_json::to_vec(&reply).map_err(|_| STORAGE)?.len() > 960 * 1024 {
+                // A large control still opens through the normal anchored read.
+                if let Reply::SessionView { updates, .. } = &mut reply
+                    && updates.take().is_some()
+                    && serde_json::to_vec(&reply).map_err(|_| STORAGE)?.len() <= 960 * 1024
+                {
+                    return Ok(reply);
+                }
                 return Err(SIZE.into());
             }
             Ok(reply)
@@ -316,7 +408,8 @@ impl Engine {
     fn remote_operation(
         &self,
         principal: &str,
-        account: &str,
+        account: Option<&str>,
+        owner: Option<&RemoteOwner>,
         call: Call,
         files: bool,
         cancelled: &dyn Fn() -> bool,
@@ -328,8 +421,44 @@ impl Engine {
         {
             return Err(MISSING.into());
         }
-        let session_view = matches!(&call, Call::SessionView { .. });
+        let session_view = matches!(
+            &call,
+            Call::SessionView { .. } | Call::SessionChanges { .. }
+        );
+        let checkpoint = match &call {
+            Call::SessionChanges { epoch, after, .. } => Some((epoch.clone(), *after)),
+            _ => None,
+        };
         match call {
+            Call::SessionAction { .. } | Call::QueueAction { .. } | Call::SetModel { .. } => {
+                self.remote_action(principal, account, call, cancelled)
+            }
+            Call::MessageBlock {
+                session_id,
+                intent_id,
+                index,
+                offset,
+                data_base64,
+            } => {
+                let owner = owner.ok_or(STALE)?;
+                let state = self.0.lock_state().map_err(|_| STORAGE)?;
+                let session = state.sessions.get(&session_id).ok_or(MISSING)?;
+                if state.closing
+                    || cancelled()
+                    || session.summary.archive.is_some()
+                    || !state
+                        .providers
+                        .descriptor(&session.summary.provider_instance)
+                        .is_some_and(|d| d.capabilities.attachments)
+                    || send::reserved(&state, principal, &intent_id)?
+                {
+                    return Err(STALE.into());
+                }
+                drop(state);
+                owner.append(&session_id, &intent_id, index, offset, data_base64)
+            }
+            Call::Mentions { session_id } => self.remote_mentions(&session_id, cancelled),
+            Call::Models { session_id } => self.remote_models(&session_id),
             Call::ImportPreview {
                 session_id,
                 revision,
@@ -410,8 +539,10 @@ impl Engine {
                 project_id,
                 offset,
             } => self.remote_browse(account, query, archived, project_id, offset),
-            Call::Control { session_id } | Call::SessionView { session_id } => {
-                let state = self.0.lock_state().map_err(|_| STORAGE)?;
+            Call::Control { session_id }
+            | Call::SessionView { session_id }
+            | Call::SessionChanges { session_id, .. } => {
+                let mut state = self.0.lock_state().map_err(|_| STORAGE)?;
                 let s = state.sessions.get(&session_id).ok_or(MISSING)?;
                 let latest = if s.next_turn == 0 {
                     None
@@ -425,8 +556,30 @@ impl Engine {
                 let session = summary(metadata(&state)?, account, s)?;
                 let revision = send::revision(&state, s)?;
                 if session_view {
+                    let mut control =
+                        Box::new(projection::control(&state, s, &session, latest, files)?);
+                    if checkpoint.is_some() {
+                        projection::fork_markers(&s.summary, &mut control.summary);
+                        if let Some(fork) = &mut control.summary.remote_fork {
+                            fork.available &= template.is_some();
+                        }
+                    } else {
+                        // Older clients cannot confirm binding without a provider reference.
+                        control.summary.fork = None;
+                    }
+                    let editable_queue_ids = (checkpoint.is_some()
+                        && control.summary.queue.entries.len() == s.summary.queue.entries.len())
+                    .then(|| queue::editable_ids(s, &control.summary.queue));
+                    let updates = checkpoint.and_then(|(epoch, after)| {
+                        let after = after.filter(|_| epoch == control.epoch);
+                        state
+                            .remote_updates
+                            .read(&session_id, after, control.sequence, files)
+                    });
                     return Ok(Reply::SessionView {
-                        control: Box::new(projection::control(&state, s, &session, latest, files)?),
+                        control,
+                        updates,
+                        editable_queue_ids,
                         revision,
                         activity: session.activity,
                         template,
@@ -547,23 +700,37 @@ impl Engine {
             } => {
                 let state = self.0.lock_state().map_err(|_| STORAGE)?;
                 let s = state.sessions.get(&session_id).ok_or(MISSING)?;
-                if activity(s)? != seen || cancelled() {
+                if read_token(s, account)? != seen || cancelled() {
                     return Err(STALE.into());
                 }
-                metadata(&state)?
-                    .execute(
-                        "INSERT INTO remote_reads VALUES (?1,?2,?3)
-                     ON CONFLICT(account,session_id) DO UPDATE SET activity=excluded.activity
-                     WHERE activity<>excluded.activity",
-                        params![account, session_id, seen],
-                    )
-                    .map_err(|_| STORAGE)?;
+                if let Some(account) = account {
+                    record_read(metadata(&state)?, account, &session_id, &seen)?;
+                } else if s.summary.unread && s.summary.archive.is_none() {
+                    // The activity fence and the actual write share the same
+                    // lock. A delayed reader cannot clear a newer completion.
+                    let command = Command::MarkSession {
+                        command_id: id(),
+                        session_id,
+                        unread: false,
+                    };
+                    let receipt = self.dispatch_locked(
+                        state,
+                        command,
+                        None,
+                        &mut None,
+                        None,
+                        crate::CommandReads::default(),
+                    );
+                    if !receipt.accepted {
+                        return Err(STALE.into());
+                    }
+                }
                 Ok(Reply::Accepted)
             }
             Call::Start { .. }
             | Call::Send { .. }
             | Call::Receipt { .. }
-            | Call::CloseUnseen { .. } => self.remote_send(principal, call, cancelled),
+            | Call::CloseUnseen { .. } => self.remote_send(principal, owner, call, cancelled),
             Call::Stop { .. } | Call::Approve { .. } | Call::Answer { .. } => {
                 self.remote_response(call, cancelled)
             }
@@ -661,7 +828,7 @@ impl Engine {
 
     fn remote_browse(
         &self,
-        account: &str,
+        account: Option<&str>,
         query: String,
         archived: bool,
         project_id: Option<String>,

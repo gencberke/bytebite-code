@@ -5,7 +5,7 @@ use super::{
     client_profile::Account,
     directory::DENIED,
     local_relay,
-    peer::{RelayEndpoint, VERSION, relay},
+    peer::{FEATURE_SESSION_CONTROLS, LEGACY_VERSION, RelayEndpoint, VERSION, relay},
 };
 use bytebite_code_contracts::{
     RemoteClientConnection as Connected, RemoteDirectoryBinding as Binding,
@@ -21,7 +21,10 @@ use iroh::{
 };
 use std::{
     collections::HashMap,
-    sync::Arc,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU8, Ordering},
+    },
     time::{Duration, Instant},
 };
 use tokio::{sync::Semaphore, time::timeout};
@@ -166,10 +169,25 @@ impl Dialer {
                     account: self.account.clone(),
                     grant,
                     capacity: Semaphore::new(12),
+                    version: AtomicU8::new(VERSION),
+                    features: OnceLock::new(),
                 });
-                match peer.exchange(Op::Hello).await? {
-                    Response::Ready { cursor, .. } => Ok((peer, cursor)),
+                let response = peer.exchange(Op::Hello).await?;
+                let response = if let Some(next) = retry_version(VERSION, &response) {
+                    peer.version.store(next, Ordering::Release);
+                    peer.exchange(Op::Hello).await?
+                } else {
+                    response
+                };
+                match response {
+                    Response::Ready {
+                        cursor, features, ..
+                    } => {
+                        let _ = peer.features.set(features);
+                        Ok((peer, cursor))
+                    }
                     Response::Denied => Err(DENIED.into()),
+                    Response::Error { message } => Err(message),
                     _ => Err(INCOMPATIBLE.into()),
                 }
             },
@@ -177,6 +195,10 @@ impl Dialer {
         .await
         .map_err(|_| INTERRUPTED)?
     }
+}
+
+fn retry_version(version: u8, response: &Response) -> Option<u8> {
+    (version == VERSION && matches!(response, Response::Incompatible)).then_some(LEGACY_VERSION)
 }
 
 /// An accepted connection and the cursor its change stream starts from.
@@ -189,6 +211,8 @@ pub(super) struct Peer {
     grant: Binding,
     /// A busy computer never takes the slots of another one.
     pub capacity: Semaphore,
+    version: AtomicU8,
+    features: OnceLock<Option<Vec<String>>>,
 }
 
 impl Drop for Peer {
@@ -201,8 +225,19 @@ impl Peer {
     fn close(&self) {
         self.connection.close(0u32.into(), b"left");
     }
+    pub fn needs_session_controls(operation: &Op) -> bool {
+        matches!(operation, Op::Agent { call } if call.requires_session_controls())
+    }
     pub fn permits(&self, operation: &Op) -> bool {
-        self.grant.scopes.contains(&operation.scope())
+        operation_permitted(
+            &self.grant.scopes,
+            self.features.get().and_then(|features| features.as_deref()),
+            operation,
+            Self::needs_session_controls(operation),
+        )
+    }
+    pub fn features(&self) -> Option<Vec<String>> {
+        self.features.get().cloned().flatten()
     }
     pub async fn exchange(&self, operation: Op) -> Result<Response, String> {
         let deadline = if matches!(operation, Op::Wait { .. }) {
@@ -210,8 +245,9 @@ impl Peer {
         } else {
             40
         };
+        let version = self.version.load(Ordering::Acquire);
         let frame = RemoteFrame {
-            version: VERSION,
+            version,
             account_id: self.account.clone(),
             host_id: self.grant.host_id.clone(),
             grant_id: self.grant.request_id.clone(),
@@ -237,16 +273,30 @@ impl Peer {
         .ok()
         .flatten()
         .ok_or(INTERRUPTED)?;
-        if matches!(result, Response::Ready { .. }) && !ready(&self.grant, &result) {
+        if matches!(result, Response::Ready { .. }) && !ready(&self.grant, &result, version) {
             return Err(INCOMPATIBLE.into());
         }
         Ok(result)
     }
 }
 
-fn ready(grant: &Binding, response: &Response) -> bool {
-    matches!(response,Response::Ready{version:VERSION,host_id,scopes,..}
-        if *host_id==grant.host_id && scopes.len()==grant.scopes.len()
+fn feature_enabled(features: Option<&[String]>, feature: &str) -> bool {
+    features.is_some_and(|features| features.iter().any(|item| item == feature))
+}
+
+fn operation_permitted(
+    scopes: &[Scope],
+    features: Option<&[String]>,
+    operation: &Op,
+    controls: bool,
+) -> bool {
+    scopes.contains(&operation.scope())
+        && (!controls || feature_enabled(features, FEATURE_SESSION_CONTROLS))
+}
+
+fn ready(grant: &Binding, response: &Response, version: u8) -> bool {
+    matches!(response,Response::Ready{version: ready_version,host_id,scopes,..}
+        if matches!(version, LEGACY_VERSION | VERSION) && *ready_version==version && *host_id==grant.host_id && scopes.len()==grant.scopes.len()
             && grant.scopes.iter().all(|s|scopes.contains(s)) && scopes.contains(&Scope::Read))
 }
 
@@ -278,6 +328,22 @@ impl Route {
     fn disconnect(&mut self) {
         if let Some(peer) = self.peer.take() {
             peer.close()
+        }
+    }
+    fn receive(&mut self, response: &Response) {
+        match response {
+            // A failed local slot reservation does not close a healthy route.
+            // Its status must reflect the last Wait, not only the initial Hello.
+            Response::Changed { cursor, .. } => self.cursor.clone_from(cursor),
+            Response::Denied => {
+                self.disconnect();
+                self.ended = true;
+            }
+            Response::Incompatible => {
+                self.disconnect();
+                self.postpone(INCOMPATIBLE.into());
+            }
+            _ => {}
         }
     }
     fn postpone(&mut self, message: String) {
@@ -367,16 +433,8 @@ impl Routes {
             route.disconnect();
             return result.and(Err(INTERRUPTED.into()));
         }
-        match result {
-            Ok(Response::Denied) => {
-                route.disconnect();
-                route.ended = true;
-            }
-            Ok(Response::Incompatible) => {
-                route.disconnect();
-                route.postpone(INCOMPATIBLE.into());
-            }
-            _ => {}
+        if let Ok(response) = &result {
+            route.receive(response);
         }
         result
     }
@@ -483,13 +541,17 @@ impl Routes {
         let mut entries: Vec<_> = self
             .routes
             .values()
-            .map(|route| Connected {
-                host_id: route.target.host_id.clone(),
-                grant_id: route.target.request_id.clone(),
-                connected: self.live(route).is_some(),
-                cursor: route.cursor.clone(),
-                ended: route.ended,
-                message: route.message.clone(),
+            .map(|route| {
+                let live = self.live(route);
+                Connected {
+                    host_id: route.target.host_id.clone(),
+                    grant_id: route.target.request_id.clone(),
+                    connected: live.is_some(),
+                    cursor: route.cursor.clone(),
+                    ended: route.ended,
+                    message: route.message.clone(),
+                    features: live.and_then(|peer| peer.features()),
+                }
             })
             .collect();
         entries.sort_by(|a, b| a.grant_id.cmp(&b.grant_id));
@@ -531,6 +593,30 @@ mod tests {
     fn hosts(due: &[Dial]) -> Vec<&str> {
         due.iter().map(|d| d.binding.host_id.as_str()).collect()
     }
+    #[test]
+    fn resumed_watch_sees_the_last_change_on_the_same_route() {
+        let mut routes = Routes::default();
+        routes.refresh(
+            &snapshot(vec![grant("server", "a"), grant("laptop", "b")]),
+            "client",
+        );
+        let route = routes.routes.get_mut("a").unwrap();
+        route.cursor = "epoch-1".into();
+        route.receive(&Response::Changed {
+            cursor: "epoch-2".into(),
+            session_ids: Some(vec!["session".into()]),
+        });
+        // A busy local slot can interrupt the next Wait without closing the route.
+        // Status must tell a returning UI that its last applied cursor is current.
+        routes.refresh(
+            &snapshot(vec![grant("server", "a"), grant("laptop", "b")]),
+            "client",
+        );
+        let status = routes.status();
+        assert_eq!(status[0].cursor, "epoch-2");
+        assert_eq!(status[1].cursor, "");
+    }
+
     #[test]
     fn every_online_computer_is_dialed_once_and_one_failure_holds_back_only_itself() {
         let mut routes = Routes::default();
@@ -622,21 +708,127 @@ mod tests {
             active: true,
             scopes: vec![Scope::Read],
         };
-        let hello = |version, id: &str, scopes| Response::Ready {
+        let hello = |version, id: &str, scopes, features| Response::Ready {
             version,
             host_id: id.into(),
             scopes,
             cursor: "cursor".into(),
+            features,
         };
-        assert!(ready(&grant, &hello(VERSION, "host", vec![Scope::Read])));
-        assert!(!ready(&grant, &hello(VERSION, "other", vec![Scope::Read])));
-        assert!(!ready(
+        assert!(ready(
             &grant,
-            &hello(VERSION + 1, "host", vec![Scope::Read])
+            &hello(
+                VERSION,
+                "host",
+                vec![Scope::Read],
+                Some(vec!["catalog".into()])
+            ),
+            VERSION
+        ));
+        assert!(ready(
+            &grant,
+            &hello(LEGACY_VERSION, "host", vec![Scope::Read], None),
+            LEGACY_VERSION
         ));
         assert!(!ready(
             &grant,
-            &hello(VERSION, "host", vec![Scope::Read, Scope::Terminal])
+            &hello(LEGACY_VERSION, "host", vec![Scope::Read], None),
+            VERSION
+        ));
+        assert!(!ready(
+            &grant,
+            &hello(VERSION, "host", vec![Scope::Read], None),
+            LEGACY_VERSION
+        ));
+        assert!(!ready(
+            &grant,
+            &hello(VERSION, "other", vec![Scope::Read], None),
+            VERSION
+        ));
+        assert!(!ready(
+            &grant,
+            &hello(VERSION + 1, "host", vec![Scope::Read], None),
+            VERSION + 1
+        ));
+        assert!(!ready(
+            &grant,
+            &hello(VERSION, "host", vec![Scope::Read, Scope::Terminal], None),
+            VERSION
+        ));
+    }
+
+    #[test]
+    fn hello_downgrades_only_on_an_explicit_incompatible_from_v2() {
+        assert_eq!(
+            retry_version(VERSION, &Response::Incompatible),
+            Some(LEGACY_VERSION)
+        );
+        assert_eq!(retry_version(LEGACY_VERSION, &Response::Incompatible), None);
+        assert_eq!(retry_version(VERSION, &Response::Denied), None);
+        assert_eq!(
+            retry_version(
+                VERSION,
+                &Response::Error {
+                    message: "busy".into()
+                }
+            ),
+            None
+        );
+        assert_eq!(
+            retry_version(
+                VERSION,
+                &Response::Ready {
+                    version: VERSION,
+                    cursor: String::new(),
+                    host_id: "host".into(),
+                    scopes: vec![Scope::Read],
+                    features: None,
+                }
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn session_controls_need_the_negotiated_feature_and_operate_scope() {
+        let call = Op::Agent {
+            call: bytebite_code_contracts::RemoteAgentCall::Stop {
+                session_id: "session".into(),
+                turn_id: "turn".into(),
+            },
+        };
+        let features = vec![FEATURE_SESSION_CONTROLS.to_owned()];
+        assert!(operation_permitted(
+            &[Scope::Read, Scope::Operate],
+            Some(features.as_slice()),
+            &call,
+            true
+        ));
+        assert!(!operation_permitted(
+            &[Scope::Read, Scope::Operate],
+            None,
+            &call,
+            true
+        ));
+        let old = vec!["catalog".to_owned()];
+        assert!(!operation_permitted(
+            &[Scope::Read, Scope::Operate],
+            Some(old.as_slice()),
+            &call,
+            true
+        ));
+        assert!(!operation_permitted(
+            &[Scope::Read],
+            Some(features.as_slice()),
+            &call,
+            true
+        ));
+        // Existing calls keep working without the new feature.
+        assert!(operation_permitted(
+            &[Scope::Read, Scope::Operate],
+            None,
+            &call,
+            false
         ));
     }
 }

@@ -1,3 +1,5 @@
+import { useContext } from 'react'
+import { WindowPresentation } from './window-presentation'
 import type { CustomScenesSource, CustomScenesState } from '@/app-source/custom-scenes-source'
 import type { SessionSource } from '@/app-source/session-source'
 import { useCustomScenes } from '@/app/use-custom-scenes'
@@ -38,10 +40,8 @@ export function chosenScene(
 }
 
 /** The scene as Appearance has it, for the surfaces that draw it. */
-export function useChosenScene(
-  { appearance: source, customScenes }: SessionSource,
-  surface: 'launch' | 'session' = 'launch'
-) {
+export function useChosenScene(session: SessionSource, surface: 'launch' | 'session' = 'launch') {
+  const { appearance: source, customScenes } = useContext(WindowPresentation) ?? session
   const appearance = useAppearance(source)?.draft
   const choice = appearance?.newSessionScene
   const needed = typeof choice === 'object' && (surface === 'launch' || appearance?.sceneInSessions)

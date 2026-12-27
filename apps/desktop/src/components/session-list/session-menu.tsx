@@ -50,7 +50,7 @@ export type SessionMenuActions =
       onArchive?: () => void
       onPromote?: () => void
       onMove?: () => void
-      onDelete: () => void
+      onDelete?: () => void
     }
 
 export type SessionMenuEntry = {
@@ -88,7 +88,7 @@ export function sessionMenuEntries(view: SessionMenuView, actions: SessionMenuAc
     ...(actions.onArchive
       ? [{ label: 'Archive', icon: ArchiveIcon, onSelect: actions.onArchive, groupStart: true }]
       : []),
-    { label: 'Delete…', icon: TrashIcon, onSelect: actions.onDelete, destructive: true }
+    ...(actions.onDelete ? [{ label: 'Delete…', icon: TrashIcon, onSelect: actions.onDelete, destructive: true }] : [])
   ]
 }
 

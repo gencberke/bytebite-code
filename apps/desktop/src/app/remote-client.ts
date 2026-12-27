@@ -45,6 +45,12 @@ function bindingFor(status: RemoteClientStatus, target: Target) {
     (b) => b.hostId === target.hostId && b.requestId === target.grantId && b.clientId === status.clientId
   )
 }
+function sameList<T>(left?: readonly T[], right?: readonly T[]) {
+  return (
+    left === right ||
+    (!!left && !!right && left.length === right.length && left.every((value, index) => value === right[index]))
+  )
+}
 
 /** Follows every computer that granted access and which of them is on screen. A peer is pinned to one
  * grant, so an old view can never follow another computer. Enrollment and incoming access are separate so selecting a computer cannot share this one. */
@@ -244,8 +250,27 @@ export class RemoteClient {
         continue
       }
       const label = this.hostOf(status, peer.hostId)?.label ?? peer.label
-      if (connected === peer.online && label === peer.label) continue
-      const next = { ...peer, label, online: connected, change: connected === peer.online ? peer.change : undefined }
+      const nextScopes = grant?.scopes ?? peer.scopes
+      const nextFeatures = connection.features
+      if (
+        connected === peer.online &&
+        label === peer.label &&
+        sameList(nextScopes, peer.scopes) &&
+        sameList(nextFeatures, peer.features)
+      )
+        continue
+      const next: RemotePeer = {
+        ...peer,
+        label,
+        scopes: nextScopes,
+        features: nextFeatures,
+        online: connected,
+        // Watch resumes from peer.cursor. The fresh Hello tells us whether
+        // its first Wait will return the missing rows immediately.
+        awaitingChanges:
+          connected && (peer.online ? peer.awaitingChanges : !!peer.cursor && peer.cursor !== connection.cursor),
+        change: connected === peer.online ? peer.change : undefined
+      }
       if (connected === peer.online) this.replace(next)
       else {
         this.advanceStream(peer.grantId)
@@ -340,12 +365,13 @@ export class RemoteClient {
         const current = latest()
         if (!current) return
         if (response.kind !== 'changed') throw new Error(interrupted)
-        if (cursor !== response.cursor) {
+        if (cursor !== response.cursor || current.awaitingChanges) {
           const from = cursor
           cursor = response.cursor
           this.replace({
             ...current,
             cursor,
+            awaitingChanges: false,
             change: response.sessionIds ? { from, sessionIds: response.sessionIds } : undefined
           })
         }
@@ -375,6 +401,7 @@ export class RemoteClient {
       deviceId: status.clientId,
       label: host.label,
       scopes,
+      features: connection.features,
       online: true,
       cursor: connection.cursor,
       agent: async (call) => {

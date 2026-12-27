@@ -11,6 +11,8 @@ pub(super) struct SessionState {
     pub detail: Session,
     /// Session-local frontier for unread live output, independent of desktop selection.
     pub content_sequence: u32,
+    /// Fence in-flight reads when the owner deliberately marks a Session unread.
+    pub unread_generation: u32,
     /// Only remote file and terminal owners keep strong references. Their
     /// last drop releases the workspace without taking the engine lock.
     remote_workspace: std::sync::Weak<()>,
@@ -137,6 +139,7 @@ impl SessionState {
             summary,
             detail,
             content_sequence: 0,
+            unread_generation: 0,
             remote_workspace: std::sync::Weak::new(),
             next_turn: 0,
             next_item: 0,

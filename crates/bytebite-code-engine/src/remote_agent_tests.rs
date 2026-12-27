@@ -44,6 +44,7 @@ async fn control(
 async fn send(engine: &Engine, session: &str, text: &str, queue: bool, intent: &str) -> Call {
     let (_, revision, _) = control(engine, "account", session).await;
     Call::Send {
+        files: None,
         session_id: session.into(),
         revision,
         intent_id: intent.into(),
@@ -222,6 +223,94 @@ async fn remote_receipts_survive_restart_and_fence_content_caller_and_expiry() {
         Status::Expired
     ));
     assert!(f.script.prompts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn owner_devices_share_host_reads_without_moving_selection_or_clearing_a_newer_turn() {
+    let f = fixture();
+    let (s, _) = f.session("hold:owner").await;
+    let other = f.start("elsewhere");
+    f.settled(&other, 0).await;
+    f.script.release("hold:owner");
+    f.settled(&s, 0).await;
+    let local = || f.engine.read_session_control(&s).unwrap().summary.unread;
+    let phone = crate::RemoteOwner::new(PHONE.into());
+    let laptop = crate::RemoteOwner::new(PEER.into());
+    let owner = |who| {
+        f.engine.remote_owner_call_if(
+            who,
+            Call::Control {
+                session_id: s.clone(),
+            },
+            |_| true,
+        )
+    };
+    let Reply::Control { session, .. } = owner(&phone).await.unwrap() else {
+        panic!()
+    };
+    assert!(local() && session.unread);
+    let seen = Call::MarkRead {
+        session_id: s.clone(),
+        activity: session.activity,
+    };
+    f.engine
+        .remote_owner_call_if(&phone, seen.clone(), |_| true)
+        .await
+        .unwrap();
+    let Reply::Control { session, .. } = owner(&laptop).await.unwrap() else {
+        panic!()
+    };
+    assert!(!session.unread && !local());
+    assert_eq!(
+        f.engine.0.lock_state().unwrap().selected_session.as_ref(),
+        Some(&other)
+    );
+    assert!(control(&f.engine, "independent", &s).await.0.unread);
+
+    let manual = Call::SessionAction {
+        session_id: s.clone(),
+        intent_id: id(),
+        action: bytebite_code_contracts::RemoteSessionAction::MarkUnread { unread: true },
+    };
+    f.engine
+        .remote_owner_call_if(&laptop, manual.clone(), |_| true)
+        .await
+        .unwrap();
+    assert!(
+        f.engine
+            .remote_owner_call_if(&phone, seen.clone(), |_| true)
+            .await
+            .is_err(),
+        "an earlier automatic read cannot undo a deliberate unread mark"
+    );
+    assert!(local());
+    let receipt = f.engine.dispatch(Command::MarkSession {
+        command_id: id(),
+        session_id: s.clone(),
+        unread: false,
+    });
+    assert!(receipt.accepted);
+    f.engine
+        .remote_owner_call_if(&laptop, manual, |_| true)
+        .await
+        .unwrap();
+    let Reply::Control { session, .. } = owner(&phone).await.unwrap() else {
+        panic!()
+    };
+    assert!(
+        !session.unread && !local(),
+        "replayed action must not undo the host read"
+    );
+
+    f.follow(&s, "next owner");
+    f.settled(&s, 1).await;
+    assert!(
+        f.engine
+            .remote_owner_call_if(&phone, seen, |_| true)
+            .await
+            .is_err()
+    );
+    assert!(local());
 }
 
 #[tokio::test]
@@ -538,10 +627,12 @@ async fn fresh(engine: &Engine, source: &str, intent: &str) -> Call {
     assert_eq!(template.provider, "Peer");
     assert!(!template.mode.is_empty() && !template.model.is_empty());
     Call::Start {
+        files: None,
         session_id: source.into(),
         revision,
         intent_id: intent.into(),
         text: "hold:from phone".into(),
+        selection: None,
     }
 }
 
@@ -740,10 +831,12 @@ async fn remote_start_does_not_upgrade_permissions_or_reuse_a_removed_folder() {
     };
     assert!(template.is_none());
     let wider = Call::Start {
+        files: None,
         session_id: source.clone(),
         revision,
         intent_id: "wider".into(),
         text: "forged".into(),
+        selection: None,
     };
     assert!(matches!(
         status(&f.engine, PHONE, wider).await,
@@ -1545,3 +1638,385 @@ async fn remote_retries_require_the_entire_original_input_to_be_plain_text() {
         assert!(!projected.to_string().contains("private"));
     }
 }
+
+#[tokio::test]
+async fn remote_delegated_child_projection_keeps_correlated_grouping_results_and_sender_links() {
+    use super::agent_delegate_tests::delegate_call;
+    use bytebite_code_contracts::agent_calls::DelegateCall;
+    use bytebite_code_contracts::{SubagentOrigin, SubagentState};
+
+    let (f, _store) = checked_fixture().await;
+    let (parent, token) = f.session("hold:parent").await;
+    let task = f
+        .delegate(
+            &token,
+            DelegateCall {
+                title: Some("Child work".into()),
+                ..delegate_call("hold:child")
+            },
+        )
+        .await
+        .unwrap();
+    let child = task.session_id.clone();
+    let raw_task = task.task_id.clone();
+    f.received_all(&["hold:child"]).await;
+
+    let reply = f
+        .engine
+        .remote_call(
+            PHONE,
+            "account",
+            Call::Children {
+                session_id: parent.clone(),
+                window: HistoryWindow::Latest,
+                list: true,
+            },
+        )
+        .await
+        .unwrap();
+    let wire = serde_json::to_string(&reply).unwrap();
+    assert!(!wire.contains(&raw_task), "{wire}");
+    assert!(!wire.contains("\"providerReference\""), "{wire}");
+    assert!(!wire.contains("\"providerInstance\":\"default\""), "{wire}");
+    let Reply::Activity { page: children } = reply else {
+        panic!("missing children")
+    };
+    let entry = children
+        .entries
+        .iter()
+        .find(|item| {
+            item.subagent
+                .as_ref()
+                .is_some_and(|child| child.origin == Some(SubagentOrigin::Delegated))
+        })
+        .expect("missing child entry");
+    let entry_id = entry.id.clone();
+    let subagent = entry.subagent.as_ref().unwrap();
+    let projected = subagent.task_id.clone().expect("task correlation");
+    assert_ne!(projected, raw_task);
+    assert_eq!(subagent.child_session_id.as_deref(), Some(child.as_str()));
+    assert_eq!(subagent.provider.as_deref(), Some("Peer"));
+    assert_eq!(subagent.provider_instance.as_deref(), Some("Peer"));
+    assert_eq!(subagent.origin, Some(SubagentOrigin::Delegated));
+
+    let parent_turn = f.working_turn(&parent);
+    let injected_call = {
+        let mut state = f.engine.0.lock_state().unwrap();
+        let position = u32::try_from(state.sessions[&parent].next_item).unwrap();
+        let mut item = crate::history_paging_tests::item(
+            &parent,
+            &parent_turn,
+            position,
+            ItemKind::McpToolCall,
+            String::new(),
+        );
+        item.provider_reference = Some("private-provider-binding".into());
+        item.work = Some(WorkItem {
+            title: "bytebite-code.delegate".into(),
+            status: WorkStatus::Succeeded,
+            output: format!("{{\"task_id\":\"{raw_task}\",\"result\":\"kept\"}}"),
+            output_dropped_bytes: 0,
+            changes: vec![],
+            action: None,
+        });
+        let item_id = item.id.clone();
+        assert!(f.engine.transition(
+            &mut state,
+            vec![EntityUpdate::ItemChanged {
+                session_id: parent.clone(),
+                item,
+            }],
+            None,
+            true,
+        ));
+        item_id
+    };
+    let activity = f
+        .engine
+        .remote_call(
+            PHONE,
+            "account",
+            Call::Activity {
+                session_id: parent.clone(),
+                turn_id: parent_turn,
+                collection: HistoryItemCollection::All,
+                window: HistoryWindow::Latest,
+            },
+        )
+        .await
+        .unwrap();
+    let wire = serde_json::to_string(&activity).unwrap();
+    assert!(!wire.contains(&raw_task), "{wire}");
+    assert!(!wire.contains("private-provider-binding"), "{wire}");
+    let Reply::Activity { page: activity } = activity else {
+        panic!("missing activity")
+    };
+    let same = activity
+        .entries
+        .iter()
+        .find(|item| item.id == entry_id)
+        .expect("same child entry");
+    assert_eq!(
+        same.subagent.as_ref().unwrap().task_id.as_deref(),
+        Some(projected.as_str())
+    );
+    assert_eq!(
+        same.subagent.as_ref().unwrap().provider.as_deref(),
+        Some("Peer")
+    );
+    let call = activity
+        .entries
+        .iter()
+        .find(|item| item.id == injected_call)
+        .expect("missing injected delegate call");
+    let work = call.work.as_ref().expect("missing delegate work");
+    assert_eq!(work.status, WorkStatus::Succeeded);
+    assert_eq!(work.delegated_task_id.as_deref(), Some(projected.as_str()));
+    assert!(!work.output.preview.contains(&raw_task));
+    assert!(work.output.preview.contains(&projected));
+    assert!(work.output.preview.contains("kept"));
+    assert!(work.output.complete && work.output.text_ref.id.is_empty());
+
+    let rows = f
+        .engine
+        .remote_call(
+            PHONE,
+            "account",
+            Call::SessionRows {
+                session_ids: vec![parent.clone(), child.clone()],
+            },
+        )
+        .await
+        .unwrap();
+    let wire = serde_json::to_string(&rows).unwrap();
+    assert!(!wire.contains(&raw_task), "{wire}");
+    let Reply::SessionRows { sessions, .. } = rows else {
+        panic!("missing session rows")
+    };
+    let parent_row = sessions.iter().find(|row| row.id == parent).unwrap();
+    let child_row = sessions.iter().find(|row| row.id == child).unwrap();
+    assert_eq!(child_row.provider, "Peer");
+    assert_eq!(child_row.provider_instance, "Peer");
+    assert_eq!(
+        child_row.delegated_by.as_ref().unwrap().parent_session_id,
+        parent_row.id
+    );
+    assert_eq!(child_row.delegated_by.as_ref().unwrap().task_id, projected);
+
+    f.script.release("hold:child");
+    until(|| {
+        f.engine
+            .read_session_control(&parent)
+            .ok()
+            .is_some_and(|control| {
+                control
+                    .summary
+                    .queue
+                    .entries
+                    .iter()
+                    .any(|entry| entry.delegated_task_ids.is_some())
+            })
+    })
+    .await;
+    let view = f
+        .engine
+        .remote_call(
+            PHONE,
+            "account",
+            Call::SessionView {
+                session_id: parent.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    let wire = serde_json::to_string(&view).unwrap();
+    assert!(!wire.contains(&raw_task), "{wire}");
+    let Reply::SessionView {
+        control: view_control,
+        ..
+    } = view
+    else {
+        panic!("missing session view")
+    };
+    let queued = view_control
+        .summary
+        .queue
+        .entries
+        .iter()
+        .find(|entry| entry.delegated_task_ids.is_some())
+        .expect("missing queued result");
+    assert_eq!(
+        queued.delegated_task_ids.as_deref(),
+        Some(std::slice::from_ref(&projected))
+    );
+    assert_eq!(queued.text, "Delegated task ended: Child work");
+
+    f.script.release("hold:parent");
+    f.settled(&parent, 1).await;
+    let timeline = f
+        .engine
+        .remote_call(
+            PHONE,
+            "account",
+            Call::Timeline {
+                session_id: parent.clone(),
+                window: HistoryWindow::Latest,
+            },
+        )
+        .await
+        .unwrap();
+    let wire = serde_json::to_string(&timeline).unwrap();
+    assert!(!wire.contains(&raw_task), "{wire}");
+    let Reply::Timeline { page: timeline } = timeline else {
+        panic!("missing timeline")
+    };
+    let delivery = timeline
+        .entries
+        .iter()
+        .find(|turn| turn.delegated_task_ids.is_some())
+        .expect("missing delivery turn");
+    assert_eq!(
+        delivery.delegated_task_ids.as_deref(),
+        Some(std::slice::from_ref(&projected))
+    );
+
+    let settled = f
+        .engine
+        .remote_call(
+            PHONE,
+            "account",
+            Call::Children {
+                session_id: parent.clone(),
+                window: HistoryWindow::Latest,
+                list: false,
+            },
+        )
+        .await
+        .unwrap();
+    let wire = serde_json::to_string(&settled).unwrap();
+    assert!(!wire.contains(&raw_task), "{wire}");
+    let Reply::Activity { page: children } = settled else {
+        panic!("missing settled children")
+    };
+    let settled_entry = children
+        .entries
+        .iter()
+        .find(|item| item.id == entry_id)
+        .expect("missing settled child");
+    let settled_subagent = settled_entry.subagent.as_ref().unwrap();
+    assert_eq!(settled_subagent.state, SubagentState::Completed);
+    assert_eq!(
+        settled_subagent.result.as_deref(),
+        Some("reply to hold:child")
+    );
+    assert_eq!(
+        settled_subagent.task_id.as_deref(),
+        Some(projected.as_str())
+    );
+    assert_eq!(settled_subagent.provider.as_deref(), Some("Peer"));
+}
+
+#[tokio::test]
+async fn remote_child_request_queue_preserves_sender_notice_and_correlated_ids() {
+    use super::agent_delegate_tests::delegate_call;
+    use bytebite_code_contracts::agent_calls::DelegateCall;
+    use bytebite_code_contracts::{ChildRequestKind, SubagentOrigin};
+
+    let (f, _store) = checked_fixture().await;
+    let (parent, token) = f.session("hold:parent").await;
+    let task = f
+        .delegate(
+            &token,
+            DelegateCall {
+                title: Some("Asking child".into()),
+                ..delegate_call("question: which crate")
+            },
+        )
+        .await
+        .unwrap();
+    let child = task.session_id.clone();
+    let raw_task = task.task_id.clone();
+    until(|| {
+        f.engine
+            .read_session_control(&parent)
+            .ok()
+            .is_some_and(|control| {
+                control
+                    .summary
+                    .queue
+                    .entries
+                    .iter()
+                    .any(|entry| entry.child_request.is_some())
+            })
+    })
+    .await;
+
+    let reply = f
+        .engine
+        .remote_call(
+            PHONE,
+            "account",
+            Call::SessionView {
+                session_id: parent.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    let wire = serde_json::to_string(&reply).unwrap();
+    assert!(!wire.contains(&raw_task), "{wire}");
+    let Reply::SessionView { control: view, .. } = reply else {
+        panic!("missing session view")
+    };
+    let queued = view
+        .summary
+        .queue
+        .entries
+        .iter()
+        .find(|entry| entry.child_request.is_some())
+        .expect("missing child request notice");
+    assert_eq!(queued.sender_session_id.as_deref(), Some(child.as_str()));
+    assert!(queued.child_request_id.is_some());
+    assert_eq!(queued.text, "Asking child asked a question");
+    let notice = queued.child_request.as_ref().unwrap();
+    assert_eq!(notice.task_title, "Asking child");
+    assert!(matches!(notice.kind, ChildRequestKind::Question));
+
+    let children = f
+        .engine
+        .remote_call(
+            PHONE,
+            "account",
+            Call::Children {
+                session_id: parent.clone(),
+                window: HistoryWindow::Latest,
+                list: true,
+            },
+        )
+        .await
+        .unwrap();
+    let wire = serde_json::to_string(&children).unwrap();
+    assert!(!wire.contains(&raw_task), "{wire}");
+    let Reply::Activity { page: children } = children else {
+        panic!("missing children")
+    };
+    let entry = children
+        .entries
+        .iter()
+        .find(|item| {
+            item.subagent
+                .as_ref()
+                .is_some_and(|child| child.origin == Some(SubagentOrigin::Delegated))
+        })
+        .expect("missing child entry");
+    let subagent = entry.subagent.as_ref().unwrap();
+    let projected = subagent.task_id.clone().expect("task correlation");
+    assert_ne!(projected, raw_task);
+    assert_eq!(
+        queued.sender_session_id.as_deref(),
+        subagent.child_session_id.as_deref()
+    );
+    assert_eq!(subagent.provider.as_deref(), Some("Peer"));
+}
+
+#[path = "remote_update_tests.rs"]
+mod remote_update_tests;

@@ -142,7 +142,7 @@ export function SidePanelPane({
     const control = selectedSession.read().control
     return control?.sessionId === selected ? control.checkout?.label : undefined
   })
-  const recent = useRecentFiles(selected, active?.kind === 'file' && !active.transient ? active : undefined)
+  const recent = useRecentFiles(sidePanel.sessionKey, active?.kind === 'file' && !active.transient ? active : undefined)
   const paths = new Map(recent)
   if (active?.kind === 'new') {
     for (const tab of sidePanel.tabs) {
@@ -175,6 +175,7 @@ export function SidePanelPane({
   if (currentId === 'new' && !hasNew) tabs.push({ id: 'new', kind: 'new', title: newTabTitle })
   return (
     <PanelTabs
+      key={sidePanel.sessionKey}
       tabs={tabs}
       currentId={currentId}
       onSelect={sidePanel.selectTab}
@@ -208,7 +209,6 @@ export function SidePanelPane({
       ) : null}
       {workspaceChanges && tabs.some((tab) => tab.kind === 'changes') && (
         <ChangesPanel
-          key={selected}
           visible={showingChanges}
           branch={branch}
           state={changesView}
@@ -223,7 +223,7 @@ export function SidePanelPane({
         />
       )}
       {active?.kind === 'side-chat' ? (
-        <SideChatPane key={selected} controller={controller} parent={selected} modelLabelFor={modelLabelFor} />
+        <SideChatPane controller={controller} parent={selected} modelLabelFor={modelLabelFor} />
       ) : active?.kind === 'subagents' ? (
         // The tab waits for the Session's history rather than showing the Open page.
         !history ? (
@@ -248,7 +248,6 @@ export function SidePanelPane({
         )
       ) : showingChanges && workspaceChanges ? null : active?.kind === 'files' && source && tree ? (
         <FileBrowser
-          key={selected}
           load={findFiles}
           initialSearch={tree.search}
           rememberSearch={(query) => source.rememberTreeSearch(selected, query)}

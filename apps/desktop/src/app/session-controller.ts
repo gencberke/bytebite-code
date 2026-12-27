@@ -25,6 +25,8 @@ import type {
   WorkspaceCheckout,
   WorkspaceChoice
 } from '../generated/contracts'
+import { listedSessions } from './listed-sessions.ts'
+import { readRelative } from './session-relative.ts'
 import { SessionHistoryState } from './session-history-state.ts'
 import { ChildRequestControls } from './child-request-controls.ts'
 import { DelegatedChildHistories } from './delegated-child-histories.ts'
@@ -70,6 +72,8 @@ const STOP_ACKNOWLEDGE_MS = 5000
 
 /** What the sidebar and the tab strip list. */
 export type SidebarView = {
+  canManage?: boolean
+  canOperate?: boolean
   sessions: SessionSummary[]
   projects: Project[]
   /**
@@ -135,6 +139,7 @@ export type ComposerView = {
   work?: SessionWorkControl
   workDraft?: WorkControlState['draft']
   workDraftCatalog?: WorkControlState['draftCatalog']
+  draftModels?: WorkControlState['draftModels']
   configuring: boolean
   /** Stop was clicked for this Turn and the engine has not reported it yet: Stop shows progress. */
   stopRequested: boolean
@@ -455,13 +460,14 @@ export class SessionController {
           this.currentHistory?.event(event.sequence, update)
         }
       },
-      refresh: async () => {
+      watches: (ids) => this.childHistories.watches(ids),
+      refresh: async (ids) => {
         const current = this.currentHistory
         if (this.closed || !current) return
         const id = current.scope.sessionId
-        let changed = false
+        let result: Awaited<ReturnType<SessionHistoryState['refresh']>> = 'current'
         try {
-          changed = await current.control.refresh(() => this.source.historyReader.control(id))
+          if (!ids || ids.has(id)) result = await current.refresh()
         } catch (error) {
           if (
             !this.closed &&
@@ -475,11 +481,9 @@ export class SessionController {
           }
           throw error
         }
-        if (!changed || this.closed || current !== this.currentHistory || id !== this.state.selected) return
-        this.childRequests.clear()
-        this.childHistories.reset()
-        this.update(this.conversationUpdate())
-        this.openHistory(true)
+        if (result === 'closed' || this.closed || current !== this.currentHistory || id !== this.state.selected) return
+        if (result === 'gap') this.openHistory(true)
+        await Promise.all([this.childRequests.refresh(ids), this.childHistories.refresh(ids)])
       },
       resync: () => {
         this.cancelForkWaits()
@@ -605,6 +609,7 @@ export class SessionController {
       this.timelineRevision++
       const control = view.control.read()
       if (
+        control?.summary !== this.state.control?.summary ||
         control?.sequence !== this.state.control?.sequence ||
         control?.epoch !== this.state.control?.epoch ||
         control?.sessionId !== this.state.control?.sessionId
@@ -887,7 +892,11 @@ export class SessionController {
     this.publish()
     // An edited message that started or was removed meanwhile ends its edit (T3 Code).
     const sessions = value.workControl?.sessions
-    if (sessions) this.composer.reconcileEdits((id) => sessions[id]?.queue.map((message) => message.id))
+    if (sessions)
+      this.composer.reconcileEdits((id) => {
+        const work = sessions[id]
+        return work?.partialQueue ? undefined : work?.queue.map((message) => message.id)
+      })
   }
   /** The listed sessions `readAtMs` was last worked out for, so other updates do not visit them. */
   private readTimesOf: { sessions: SessionSummary[]; readAtMs: Record<string, number> } = { sessions: [], readAtMs: {} }
@@ -916,7 +925,13 @@ export class SessionController {
     const control = this.state.control?.sessionId === selected ? this.state.control : undefined
     const timeline = this.state.timeline?.scope.sessionId === selected ? this.state.timeline : undefined
     const sessions = snapshot?.sessions ?? []
-    this.sidebar.publish({ sessions, projects: snapshot?.projects ?? [], readAtMs: this.readTimes(sessions) })
+    this.sidebar.publish({
+      sessions,
+      projects: snapshot?.projects ?? [],
+      readAtMs: this.readTimes(sessions),
+      canManage: !!this.source.sessionArchive,
+      canOperate: this.source.canOperate?.()
+    })
     this.frame.publish({
       dashboard: !selected && this.state.dashboard,
       selected,
@@ -972,6 +987,7 @@ export class SessionController {
       work,
       workDraft: workControl?.draft,
       workDraftCatalog: workControl?.draftCatalog,
+      draftModels: selected ? undefined : workControl?.draftModels,
       configuring: isConfiguring(workControl, selected),
       stopRequested: this.stopRequested,
       context: turn ? conversation?.progress[turn.id]?.context : undefined,
@@ -1326,9 +1342,11 @@ export class SessionController {
   }
 
   canFork = (session: SessionSummary | undefined, turn?: TurnOverview) => {
-    if (!session?.providerConversationReference || (session.worktree && session.worktree.state !== 'ready'))
-      return false
-    if (
+    if (!session || (session.worktree && session.worktree.state !== 'ready')) return false
+    if (this.source.draftScope !== undefined) {
+      if (!this.source.canManageSessions?.() || !session.remoteFork?.available) return false
+    } else if (
+      !session.providerConversationReference ||
       !this.state.snapshot?.providerChecks.some(
         (check) => check.providerInstance === session.providerInstance && check.capabilities.fork
       )
@@ -1338,30 +1356,49 @@ export class SessionController {
     return (
       turn.sessionId === session.id &&
       turn.status === 'completed' &&
-      (!!turn.nativeBoundary || this.state.control?.latestTurn?.id === turn.id)
+      (!!turn.nativeBoundary || !!turn.hasNativeBoundary || this.state.control?.latestTurn?.id === turn.id)
     )
   }
 
   private creatingFork = false
-  createFork = async (sessionId: string, turnId: string | null = null) => {
+  createFork = async (
+    sessionId: string,
+    turnId: string | null = null,
+    other?: {
+      open?: (id: string) => void
+      report?: (message?: string) => void
+    }
+  ) => {
     if (this.closed || this.creatingFork) return
     this.creatingFork = true
+    const navigation = this.paneNavigation?.generation()
     const generation = this.selectionGeneration
     try {
-      await this.workAction(async () => {
-        const receipt = await this.source.submit({ kind: 'createFork', commandId: this.commandId(), sessionId, turnId })
-        if (receipt.accepted && receipt.sessionId && !this.closed) {
-          if (generation === this.selectionGeneration) await this.select(receipt.sessionId)
-          else this.restoreEngineSelection()
-        }
-        return receipt
-      })
+      await this.workAction(
+        async () => {
+          const receipt = await this.source.submit({
+            kind: 'createFork',
+            commandId: this.commandId(),
+            sessionId,
+            turnId
+          })
+          if (receipt.accepted && receipt.sessionId && !this.closed) {
+            if (generation === this.selectionGeneration && navigation === this.paneNavigation?.generation()) {
+              if (other?.open) other.open(receipt.sessionId)
+              else await this.select(receipt.sessionId)
+            } else if (this.source.draftScope === undefined) this.restoreEngineSelection()
+          }
+          return receipt
+        },
+        undefined,
+        other?.report
+      )
     } finally {
       this.creatingFork = false
     }
   }
 
-  selectSearchResult = (id: string) => this.selectSession(id)
+  selectSearchResult = (id: string, archived = false) => this.selectSession(id, archived)
 
   /** Changing focused panes does not re-open the history or invalidate a pending send. */
   async requestPaneFocus(id?: string) {
@@ -1399,9 +1436,11 @@ export class SessionController {
 
   /** The workspace has already obtained a selection receipt for the focus destination.
    * Its other visible panes only need local projections, never another engine selection. */
-  showPane(id?: string) {
+  showPane(id?: string, fromArchive = false) {
     if (!this.state.selectionPending && this.state.selected === id && !this.state.dashboard) return
     this.selectionGeneration++
+    this.archivedSelection = fromArchive ? id : undefined
+    void this.connection.select(id)
     this.update({ selected: id, selectionPending: false, dashboard: false, error: undefined })
     this.historyResyncs = 0
     this.openAtReadingPosition()
@@ -1427,7 +1466,8 @@ export class SessionController {
     const generation = this.selectionGeneration
     this.selectionQueue = this.selectionQueue.then(async () => {
       if (this.closed) return
-      const id = (this.paneNavigation?.active() ?? this).read().selected
+      const active = this.paneNavigation?.active() ?? this
+      const id = (active.owner ?? active) === (this.owner ?? this) ? active.read().selected : this.state.selected
       try {
         const receipt = await this.submitSelection(id)
         if (!receipt.accepted) throw new Error(receipt.error ?? 'Selection was rejected')
@@ -1542,6 +1582,23 @@ export class SessionController {
   }
 
   /** Opens an archived Session to read its history; sending waits for a restore. */
+  // A reference may outlive the sidebar row. Look up that one Session
+  // on its own computer without selecting it, marking it read or opening the tray.
+  archivedReference = async (id: string, signal: AbortSignal) => {
+    const epoch = this.state.snapshot?.epoch
+    if (this.closed || !epoch) return
+    const release = await this.historyReads.wait(signal)
+    if (!release) return
+    try {
+      if (this.closed || signal.aborted) return
+      const row = await readRelative(this, id, epoch)
+      if (this.closed || signal.aborted || this.state.snapshot?.epoch !== epoch) return
+      if (row?.id === id && row.archive && !row.delegatedBy && !row.sideChatParentId) return row.title
+    } finally {
+      release()
+    }
+  }
+
   openArchived = async (id: string) => {
     await this.selectSession(id, true)
   }
@@ -1591,14 +1648,21 @@ export class SessionController {
    * pin) therefore reports where the user is, as T3 Code's toasts do, rather
    * than inside a Session the user may not open again.
    */
-  action = async (command: Command) => {
-    const target = this.composerTarget()
+  action = (command: Command, report = this.actionFeedback()) =>
+    this.runAction(() => this.source.submit(command), 'Action was rejected', report)
+
+  actionFeedback(target = this.composerTarget()) {
+    return (message?: string) => this.setActionError(target, message)
+  }
+
+  private async runAction(action: () => Promise<CommandReceipt>, fallback: string, report: (message?: string) => void) {
+    if (this.closed) return false
     try {
-      const receipt = await this.source.submit(command)
-      this.setActionError(target, receipt.accepted ? undefined : (receipt.error ?? 'Action was rejected'))
+      const receipt = await action()
+      report(receipt.accepted ? undefined : (receipt.error ?? fallback))
       return receipt.accepted
     } catch (error) {
-      this.setActionError(target, String(error))
+      report(String(error))
       return false
     }
   }
@@ -1767,8 +1831,11 @@ export class SessionController {
   }
 
   private waitForFork(id: string, turnId: string) {
-    // A receipt can beat its events. Only a conversation reference proves binding.
+    // The host confirms binding without revealing its provider reference.
     return new Promise<string | undefined>((resolve, reject) => {
+      let reading = false
+      let listed = false
+      let checkedSequence = -1
       let control: SessionControl | undefined
       const finish = (error?: Error, failedItem?: string) => {
         if (!this.forkWaits.delete(cancel)) return
@@ -1778,20 +1845,42 @@ export class SessionController {
         else resolve(failedItem)
       }
       const cancel = () => finish(new Error('Could not confirm the fork. Retry the message to check again.'))
+      const read = () => {
+        if (reading) return
+        reading = true
+        void this.source.historyReader.control(id).then((value) => {
+          if (!this.forkWaits.has(cancel)) return
+          reading = false
+          control = value
+          check()
+        }, cancel)
+      }
       const check = () => {
         const snapshot = this.state.snapshot
         if (this.closed || this.awaitingHistorySnapshot || !snapshot || snapshot.storage?.error) return cancel()
         const session = snapshot.sessions.find((row) => row.id === id)
-        if (!session) return cancel()
+        // A new remote fork can already be open and writable while the
+        // sidebar still shows the source alone. A later removal is different.
+        if (session) listed = true
+        else if (listed || this.source.draftScope === undefined) return cancel()
         if (!control) return
         if (snapshot.epoch !== control.epoch) return cancel()
-        if (control.summary.providerConversationReference) return finish()
+        const live = this.state.control
+        if (live?.sessionId === id && live.epoch === control.epoch && live.sequence > control.sequence) control = live
+        if (control.summary.providerConversationReference || control.summary.remoteFork?.bound) return finish()
         const turn = control.latestTurn
         if (turn?.id !== turnId) return cancel()
         if (turn.status === 'working' || turn.status === 'stopping') {
-          if (snapshot.sequence < control.sequence) return
-          if (session.providerConversationReference) return finish()
+          if (!session || snapshot.sequence < control.sequence) return
+          if (session.providerConversationReference || session.remoteFork?.bound) return finish()
           if (session.latestTurnStatus === 'working' || session.latestTurnStatus === 'stopping') return
+          // A partial snapshot can be newer solely because another Session
+          // changed. Only a settled control for this Turn proves failure.
+          if (!reading && checkedSequence < snapshot.sequence) {
+            checkedSequence = snapshot.sequence
+            read()
+          }
+          return
         }
         if (!turn.userMessage) return cancel()
         finish(undefined, turn.userMessage.id)
@@ -1802,17 +1891,13 @@ export class SessionController {
       const stop = this.subscribe(check)
       this.forkWaits.add(cancel)
       check()
-      if (!this.forkWaits.has(cancel)) return
-      void this.source.historyReader.control(id).then((value) => {
-        if (!this.forkWaits.has(cancel)) return
-        control = value
-        check()
-      }, cancel)
+      if (this.forkWaits.has(cancel)) read()
     })
   }
 
   private composerContext = () => {
     const { selected, control } = this.state
+    const navigation = this.paneNavigation?.generation()
     const selectionGeneration = this.selectionGeneration
     const draftOwner = this.owner ?? this
     const configureGeneration = draftOwner.configureGeneration
@@ -1844,16 +1929,20 @@ export class SessionController {
         }
       },
       waitForFork:
-        selected && control?.summary.fork && !control.summary.providerConversationReference
+        selected &&
+        control?.summary.fork &&
+        !control.summary.providerConversationReference &&
+        !control.summary.remoteFork?.bound
           ? (turnId: string) => this.waitForFork(selected, turnId)
           : undefined,
       firstMessageAccepted: (sessionId: string) => {
         const window = this.owner ?? this
         const focused = window.paneNavigation?.active() ?? this
-        if (currentTarget() && focused === this) void this.select(sessionId)
+        if (currentTarget() && focused === this && navigation === this.paneNavigation?.generation())
+          void this.select(sessionId)
         else {
           if (currentTarget()) this.paneNavigation?.received(sessionId)
-          focused.restoreEngineSelection()
+          window.restoreEngineSelection()
         }
       }
     }
@@ -1862,14 +1951,12 @@ export class SessionController {
   send = (mode?: ComposerSendMode, expectedTurnId?: string) => this.composer.send(mode, expectedTurnId)
 
   /** Runs a work action; its error belongs to `target`, the target in view when it started by default. */
-  workAction = async (action: () => Promise<CommandReceipt>, target = this.composerTarget()) => {
-    if (this.closed) return
-    try {
-      const receipt = await action()
-      this.setActionError(target, receipt.accepted ? undefined : (receipt.error ?? 'Work control rejected'))
-    } catch (error) {
-      this.setActionError(target, String(error))
-    }
+  workAction = async (
+    action: () => Promise<CommandReceipt>,
+    target = this.composerTarget(),
+    report = this.actionFeedback(target)
+  ) => {
+    await this.runAction(action, 'Work control rejected', report)
   }
   /**
    * Asks the providers for their plan limits again. It is no composer action, so an accepted
@@ -2095,7 +2182,9 @@ export class SessionController {
         if (generation !== this.configureGeneration) return
         this.setActionError(target, receipt.accepted ? notice : (receipt.error ?? 'Setup was rejected'))
         if (receipt.accepted && applyDefault) rememberProject(projectId, true)
-        if (receipt.accepted)
+        // A remote model change updates a host-reviewed template. Only a local
+        // folder selection is paired with desiredProjectId and needs this check.
+        if (receipt.accepted && !this.source.prepareStart)
           this.update({
             workspaceDraft: {
               ...this.state.workspaceDraft,
@@ -2127,7 +2216,7 @@ export class SessionController {
     // template lives only in this window. Never bind that text to the newest Session.
     if (!id && !project && this.composer.readDraft(target)) return
     const projectId = retained ? retained.projectId : (project?.id ?? this.state.draftProjectId)
-    const rows = snapshot.sessions.filter((row) => !row.archive)
+    const rows = listedSessions(snapshot.sessions.filter((row) => !row.archive))
     // Match the picker's newest-first order only for a new choice. An existing
     // template that disappeared or moved must not redirect an unsent message.
     const row = id

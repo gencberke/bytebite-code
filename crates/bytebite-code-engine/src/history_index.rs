@@ -11,16 +11,20 @@ use uuid::Uuid;
 const PREVIEW_BYTES: usize = 512;
 const PART_BYTES: usize = 64 * 1024;
 
+pub(super) fn is_delegation(kind: ItemKind, title: &str) -> bool {
+    matches!(kind, ItemKind::Tool | ItemKind::McpToolCall)
+        && matches!(
+            title,
+            "bytebite-code.delegate" | "mcp__bytebite-code__delegate"
+        )
+}
+
 // A waiting delegation can return the child's entire result. Read only the
 // top-level id while the full output is already in hand, before paging it.
 fn delegation_id(kind: ItemKind, work: &bytebite_code_contracts::WorkItem) -> Option<String> {
-    if !matches!(kind, ItemKind::Tool | ItemKind::McpToolCall)
+    if !is_delegation(kind, &work.title)
         || work.status != bytebite_code_contracts::WorkStatus::Succeeded
         || work.output_dropped_bytes != 0
-        || !matches!(
-            work.title.as_str(),
-            "bytebite-code.delegate" | "mcp__bytebite-code__delegate"
-        )
     {
         return None;
     }

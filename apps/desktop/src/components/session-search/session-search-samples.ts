@@ -6,6 +6,7 @@ import type { MatchRange, MessageResultView, SessionResultView, SessionSearchRes
 const entries = Object.entries(sessions) as [string, SessionCardView][]
 
 const asResult = ([id, session]: [string, SessionCardView], titleMatches: MatchRange[] = []): SessionResultView => ({
+  environmentId: 'local',
   sessionId: id,
   title: session.title,
   titleMatches,
@@ -17,15 +18,18 @@ const asResult = ([id, session]: [string, SessionCardView], titleMatches: MatchR
 
 const messages: Omit<MessageResultView, 'snippetMatches'>[] = [
   {
+    environmentId: 'local',
     messageId: 'm1',
     sessionId: 'backpressure',
     sessionTitle: sessions.backpressure.title,
     project: sessions.backpressure.project,
     author: 'assistant',
-    snippet: '…the reader now pauses once the buffer passes the high-water mark, so a slow reader no longer grows memory without limit.',
+    snippet:
+      '…the reader now pauses once the buffer passes the high-water mark, so a slow reader no longer grows memory without limit.',
     timeLabel: '9m'
   },
   {
+    environmentId: 'local',
     messageId: 'm2',
     sessionId: 'engineIpc',
     sessionTitle: sessions.engineIpc.title,
@@ -35,6 +39,7 @@ const messages: Omit<MessageResultView, 'snippetMatches'>[] = [
     timeLabel: '2m'
   },
   {
+    environmentId: 'local',
     messageId: 'm3',
     sessionId: 'idempotency',
     sessionTitle: sessions.idempotency.title,
@@ -57,7 +62,10 @@ function find(text: string, query: string): MatchRange[] {
   }
 }
 
-export const recentResults: SessionSearchResultsView = { kind: 'recent', sessions: entries.slice(0, 6).map((entry) => asResult(entry)) }
+export const recentResults: SessionSearchResultsView = {
+  kind: 'recent',
+  sessions: entries.slice(0, 6).map((entry) => asResult(entry))
+}
 
 /** Substring search over the sample titles and messages. The real search is the engine's. */
 export function searchSamples(rawQuery: string): SessionSearchResultsView {

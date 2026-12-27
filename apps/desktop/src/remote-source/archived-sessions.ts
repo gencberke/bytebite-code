@@ -1,6 +1,11 @@
-import type { ArchivedSessionsSource, ArchivedSessionsState } from '../app-source/session-archive-source'
-import type { ArchivedSession, Snapshot } from '../generated/contracts'
+import type {
+  ArchivedSessionsSource,
+  ArchivedSessionsState,
+  SessionArchiveSource
+} from '../app-source/session-archive-source'
+import type { ArchiveDelegatedTasks, ArchivedSession, CommandReceipt, Snapshot } from '../generated/contracts'
 import type { RemotePeer } from './peer'
+import type { RemoteSessionLifecycle } from './session-lifecycle'
 
 const closed: ArchivedSessionsState = {
   status: 'closed',
@@ -11,9 +16,15 @@ const closed: ArchivedSessionsState = {
   restoreErrors: {}
 }
 
+function errorText(error: unknown, fallback: string) {
+  return error instanceof Error && error.message ? error.message : typeof error === 'string' && error ? error : fallback
+}
+
 // The host pages archived summaries separately. Never merge these into the active
 // snapshot, which is also used to decide which workspaces and templates can open.
-export function createArchivedSessions(peer: RemotePeer) {
+// A supplied lifecycle adds write actions; without one (or on a read-only
+// connection) this remains the legacy read-only ArchivedSessionsSource.
+export function createArchivedSessions(peer: RemotePeer, lifecycle?: RemoteSessionLifecycle) {
   let state = closed
   let snapshot: Snapshot | undefined
   let disposed = false
@@ -72,6 +83,66 @@ export function createArchivedSessions(peer: RemotePeer) {
     }
   }
 
+  async function restore(sessionId: string): Promise<CommandReceipt> {
+    const intentId = lifecycle?.intentId() ?? ''
+    if (!lifecycle)
+      return {
+        commandId: intentId,
+        projectId: null,
+        sessionId,
+        turnId: null,
+        accepted: false,
+        error: 'Restoring archived sessions is unavailable for this connection.'
+      }
+    if (state.status !== 'closed') {
+      const { [sessionId]: _, ...restoreErrors } = state.restoreErrors
+      publish({
+        ...state,
+        restoring: new Set(state.restoring).add(sessionId),
+        restoreErrors
+      })
+    }
+    let receipt: CommandReceipt
+    try {
+      receipt = await lifecycle.send(sessionId, intentId, { kind: 'restore' })
+    } catch (error) {
+      receipt = {
+        commandId: intentId,
+        projectId: null,
+        sessionId,
+        turnId: null,
+        accepted: false,
+        error: errorText(error, 'The session could not be restored.')
+      }
+    }
+    if (state.status !== 'closed') {
+      const restoring = new Set(state.restoring)
+      restoring.delete(sessionId)
+      if (receipt.accepted) {
+        // A restored row leaves the host's archived order. Later offsets move
+        // back by one so Show more does not skip the row that followed it.
+        if (nextOffset !== null) nextOffset = Math.max(0, nextOffset - 1)
+        const { [sessionId]: _, ...restoreErrors } = state.restoreErrors
+        publish({
+          ...state,
+          restoring,
+          restoreErrors,
+          sessions: state.sessions.filter((session) => session.sessionId !== sessionId)
+        })
+      } else {
+        publish({
+          ...state,
+          restoring,
+          restoreErrors: {
+            ...state.restoreErrors,
+            [sessionId]: receipt.error || 'The session could not be restored.'
+          }
+        })
+      }
+    }
+    return receipt
+  }
+
   const source: ArchivedSessionsSource = {
     readArchived: () => state,
     subscribeArchived(listener) {
@@ -93,8 +164,28 @@ export function createArchivedSessions(peer: RemotePeer) {
       if (state.error) void load(nextOffset ?? 0)
     }
   }
+
+  const sessionArchive: SessionArchiveSource | undefined = lifecycle
+    ? Object.assign({}, source, {
+        archive: (sessionId: string) => lifecycle.archive(sessionId),
+        archiveWithDelegatedTasks: (sessionId: string, tasks: ArchiveDelegatedTasks) =>
+          lifecycle.archiveWithDelegatedTasks(sessionId, tasks),
+        cancelArchiveWait: (sessionId: string) => lifecycle.cancelArchiveWait(sessionId),
+        restore
+      })
+    : undefined
+
+  function close() {
+    disposed = true
+    source.closeArchived()
+    snapshot = undefined
+    listeners.clear()
+  }
+
   return {
     source,
+    sessionArchive,
+    restore,
     snapshot(value: Snapshot) {
       const previous = snapshot
       snapshot = value
@@ -108,20 +199,30 @@ export function createArchivedSessions(peer: RemotePeer) {
       }
     },
     updatePeer(next: RemotePeer) {
+      if (disposed) return
       const previous = peer
-      const wasReadable = readable()
+      if (
+        next.accountId !== peer.accountId ||
+        next.deviceId !== peer.deviceId ||
+        next.hostId !== peer.hostId ||
+        next.grantId !== peer.grantId
+      )
+        return close()
       peer = next
       if (state.status === 'closed') return
-      if (wasReadable !== readable()) return void load(0)
-      if (!readable() || previous.cursor === next.cursor) return
+      if (!peer.scopes.includes('read')) return void load(0)
+      // A dropped transport invalidates outstanding reads, not the pages already
+      // shown for this pairing. Resume at the same offset if the cursor agrees.
+      if (!peer.online) {
+        generation++
+        if (state.loadingMore) publish({ ...state, loadingMore: false })
+        return
+      }
+      if (!previous.scopes.includes('read') || (!previous.online && state.status !== 'ready')) return void load(0)
+      if (previous.cursor === next.cursor) return
       const ids = next.change?.from === previous.cursor ? next.change.sessionIds : undefined
       if (!ids?.length || !ids.every((id) => snapshot?.sessions.some((s) => s.id === id))) void load(0)
     },
-    close() {
-      disposed = true
-      source.closeArchived()
-      snapshot = undefined
-      listeners.clear()
-    }
+    close
   }
 }

@@ -7,7 +7,7 @@ import type { DashboardSource } from '@/app-source/dashboard-source'
 import type { ProviderState } from '@/app-source/provider-source'
 import { Dashboard } from '@/components/dashboard/dashboard'
 import type { DashboardRow, DashboardView } from '@/components/dashboard/dashboard-view'
-import { sessionStateLabel } from '@/components/session-list/session-list-view'
+import { sessionStateLabel, type SessionDevice } from '@/components/session-list/session-list-view'
 import { activityTimeLabel } from '@/components/session-list/session-list-wording'
 import { usePresentationTimeUntilChange } from '@/lib/presentation-clock'
 import { listedSessions, sessionRow } from './session-list-mapping'
@@ -16,15 +16,29 @@ import { usageHistoryView } from './usage-history-mapping'
 import { subscribeToNothing } from './session-background-tasks'
 import { useDashboardModels } from './dashboard-preferences'
 import { messageTime } from './timeline-mapping'
+import { useMergedLists } from './merged-lists'
 
 type Connection = { controller: SessionController; source: DashboardSource }
+
+function dashboardGroup(state: DashboardRow['state'], unread: boolean): DashboardRow['group'] {
+  if (state === 'working' || state === 'background') return 'Working'
+  if (state === 'done') return unread ? 'To review' : 'Done'
+  return 'Needs you'
+}
+
 export function DashboardScreen({
   controller,
   source,
   providers,
   covered,
-  onSelect
-}: Connection & { providers?: ProviderState; covered: boolean; onSelect: (id: string) => void }) {
+  onSelect,
+  onSelectTarget
+}: Connection & {
+  providers?: ProviderState
+  covered: boolean
+  onSelect: (id: string) => void
+  onSelectTarget?: (controller: SessionController, id: string) => void
+}) {
   const flow = dashboardFor(controller, source)
   const state = useSyncExternalStore(flow.view.subscribe, flow.view.read)
   const actionError = useSyncExternalStore(controller.subscribe, () => controller.actionError)
@@ -36,24 +50,27 @@ export function DashboardScreen({
   const sidebar = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
   const tasks = controller.source.backgroundTasks
   const background = useSyncExternalStore(tasks?.subscribe ?? subscribeToNothing, () => tasks?.backgroundTaskSessions())
-  const { rows, projects, byProject } = useMemo(() => {
+  const merged = useMergedLists(controller, false)
+  const localEnvironment = merged.find((environment) => !environment.other)
+  const localEnvironmentId = localEnvironment?.id || 'local'
+  const otherEnvironments = useMemo(
+    () => merged.filter((environment) => environment.other && environment.controller !== controller),
+    [merged, controller]
+  )
+  const localDevice: SessionDevice | undefined =
+    localEnvironment?.device ?? (otherEnvironments.length ? { name: localEnvironmentId, online: true } : undefined)
+
+  const local = useMemo(() => {
     const names = new Map(sidebar.projects.map((p) => [p.id, p.name]))
     const groups = new Map<string, SummaryInput>()
     const byProject = new Map<string, DashboardRow[]>()
-    const rows = listedSessions(sidebar.sessions)
+    const entries = listedSessions(sidebar.sessions)
       .filter((s) => !s.archive)
       .sort((a, b) => b.lastActivityAtMs - a.lastActivityAtMs)
-      .map((s): DashboardRow => {
+      .map((s) => {
         const row = sessionRow(s, background?.get(s.id))
         const project = s.projectId ? names.get(s.projectId) : undefined
-        const group =
-          row.state === 'working' || row.state === 'background'
-            ? 'Working'
-            : row.state === 'done'
-              ? s.unread
-                ? 'To review'
-                : 'Done'
-              : 'Needs you'
+        const group = dashboardGroup(row.state, s.unread)
         if (s.projectId && project) {
           const entry = groups.get(s.projectId) ?? { projectId: s.projectId, name: project, sessions: [] }
           if (entry.sessions.length < 5)
@@ -68,6 +85,8 @@ export function DashboardScreen({
         }
         const item: DashboardRow = {
           id: s.id,
+          environmentId: localEnvironmentId,
+          device: localDevice,
           title: s.title,
           time: activityTimeLabel(row.lastActivityAtMs, minute),
           preview: row.preview,
@@ -80,16 +99,89 @@ export function DashboardScreen({
           if (list) list.push(item)
           else byProject.set(s.projectId, [item])
         }
-        return item
+        return { lastActivityAtMs: row.lastActivityAtMs, row: item }
       })
-    return { rows, projects: [...groups.values()], byProject }
-  }, [sidebar.sessions, sidebar.projects, background, minute])
+    return { entries, projects: [...groups.values()], byProject }
+  }, [
+    sidebar.sessions,
+    sidebar.projects,
+    background,
+    minute,
+    localEnvironmentId,
+    localDevice?.name,
+    localDevice?.kind,
+    localDevice?.online
+  ])
+
+  const remoteEntries = useMemo(
+    () =>
+      otherEnvironments.flatMap((environment) => {
+        const names = new Map(environment.projects.map((p) => [p.id, p.name]))
+        const device: SessionDevice = environment.device ?? { name: environment.id, online: true }
+        return environment.sessions
+          .filter((s) => !s.archive)
+          .sort((a, b) => b.lastActivityAtMs - a.lastActivityAtMs)
+          .map((s) => {
+            const row = sessionRow(s, environment.background?.get(s.id))
+            const project = s.projectId ? names.get(s.projectId) : undefined
+            const item: DashboardRow = {
+              id: s.id,
+              environmentId: environment.id,
+              device,
+              title: s.title,
+              time: activityTimeLabel(row.lastActivityAtMs, minute),
+              preview: row.preview,
+              project,
+              state: row.state,
+              group: dashboardGroup(row.state, s.unread)
+            }
+            return { lastActivityAtMs: row.lastActivityAtMs, row: item }
+          })
+      }),
+    [otherEnvironments, minute]
+  )
+  const rows = useMemo(
+    () =>
+      [...local.entries, ...remoteEntries]
+        .sort((a, b) => b.lastActivityAtMs - a.lastActivityAtMs)
+        .map((entry) => entry.row),
+    [local.entries, remoteEntries]
+  )
+  const { projects, byProject } = local
   const recentCount = projects.findIndex((p) => p.sessions[0]!.time < now - 7 * 86400000)
   const recent = useMemo(() => (recentCount < 0 ? projects : projects.slice(0, recentCount)), [projects, recentCount])
   const { catalogs, selection } = useDashboardModels(providers, state)
   const resume =
     providers?.instances.find((instance) => instance.id === selection?.providerInstance)?.provider === 'Antigravity'
-  const { open, refresh } = useDashboardRefresh(controller, flow, state, selection, recent, covered, onSelect)
+  const { open: openLocal, refresh } = useDashboardRefresh(
+    controller,
+    flow,
+    state,
+    selection,
+    recent,
+    covered,
+    onSelect
+  )
+  const routes = useMemo(
+    () => ({
+      localEnvironmentId,
+      openLocal,
+      onSelectTarget,
+      controllers: new Map(otherEnvironments.map((environment) => [environment.id, environment.controller]))
+    }),
+    [localEnvironmentId, openLocal, onSelectTarget, otherEnvironments]
+  )
+  const open = useCallback(
+    (id: string, environmentId?: string) => {
+      if (!environmentId || environmentId === routes.localEnvironmentId) {
+        routes.openLocal(id)
+        return
+      }
+      const target = routes.controllers.get(environmentId)
+      if (target && routes.onSelectTarget) routes.onSelectTarget(target, id)
+    },
+    [routes]
+  )
   const cards = useMemo(
     () =>
       recent.map((p) => {
@@ -113,6 +205,7 @@ export function DashboardScreen({
   const turns = useMemo(() => state.turns.map((turn) => ({ ...turn, time: messageTime(turn.atMs) })), [state.turns])
   const view: DashboardView = {
     ...state,
+    localEnvironmentId,
     turns,
     rows,
     cards,
