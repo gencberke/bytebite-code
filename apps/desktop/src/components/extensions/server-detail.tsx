@@ -33,14 +33,16 @@ function HarnessRow({
   busy: boolean
   signIns: ServerSignIns
   change: (run: () => Promise<void>) => Promise<void>
-  remove: () => void
+  /** Ask before an entry that could not be added back from here. */
+  remove: (item: InstalledExtension) => void
   open: (item: InstalledExtension) => void
 }) {
   const [pending, wait] = useState(false)
   const [error, fail] = useState('')
   const on = !!item && inUse(item)
   const input = serverInput(product)
-  const only = product.defaults.length + product.projects.length === 1
+  const others = [...product.defaults, ...product.projects].filter((entry) => entry !== item)
+  const last = !others.length || (!product.listing && !others.some((entry) => entry.origin))
   // A harness without an off setting drops the entry. Keep that to entries that can be added again.
   const removes = on && !item.setEnabled && !!item.remove && !!item.origin
   const next = on
@@ -56,7 +58,7 @@ function HarnessRow({
         : undefined
   const run = async () => {
     if (!next || pending) return
-    if (removes && only) return remove()
+    if (removes && last) return remove(item)
     wait(true)
     fail('')
     try {
@@ -136,35 +138,44 @@ export function ServerDetail({
   addToProject?: () => void
   removed: () => void
 }) {
-  const [removing, ask] = useState(false)
+  const [removing, ask] = useState<InstalledExtension['target']['id'][]>()
+  const [changing, setChanging] = useState(false)
   const [pending, wait] = useState(false)
   const [error, fail] = useState('')
   const declared = [...product.defaults, ...product.projects]
   const removable = declared.filter((item) => item.remove)
+  const listed = removable.filter((item) => removing?.includes(item.target.id))
   const rows = [
     ...product.defaults.map((item) => ({ target: item.target, item })),
     ...targets
       .filter((target) => !product.defaults.some((item) => item.target.id === target.id))
       .map((target) => ({ target, item: undefined }))
   ].sort((a, b) => harnessNames(a.target).localeCompare(harnessNames(b.target)))
+  // One change at a time: the engine refuses a second while a harness command runs.
   const change = async (run: () => Promise<void>) => {
+    setChanging(true)
     try {
       await run()
     } finally {
+      setChanging(false)
       refresh()
     }
   }
-  const removeAll = async () => {
+  const removeListed = async () => {
     wait(true)
     fail('')
+    // Removing one entry makes the review of its file's other entries stale.
+    const first = listed.filter((item, i) => listed.findIndex((other) => other.target.id === item.target.id) === i)
     try {
-      for (const item of removable) await item.remove!()
-      removed()
+      for (const item of first) await item.remove!()
+      if (first.length < listed.length) fail('One file listed this server more than once. Remove again to finish.')
+      else if (first.length === declared.length) return removed()
+      else ask(undefined)
     } catch (e) {
       fail(e instanceof Error ? e.message : String(e))
-      wait(false)
-      refresh()
     }
+    wait(false)
+    refresh()
   }
   return (
     <div className="space-y-8">
@@ -179,7 +190,12 @@ export function ServerDetail({
           </p>
         </div>
         {removable.length > 0 && (
-          <Button variant="outline" size="sm" disabled={busy} onClick={() => ask(true)}>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() => ask(removable.map((item) => item.target.id))}
+          >
             Remove…
           </Button>
         )}
@@ -196,10 +212,10 @@ export function ServerDetail({
               product={product}
               target={target}
               item={item}
-              busy={busy}
+              busy={busy || changing}
               signIns={signIns}
               change={change}
-              remove={() => ask(true)}
+              remove={(entry) => ask([entry.target.id])}
               open={open}
             />
           ))}
@@ -238,7 +254,7 @@ export function ServerDetail({
         </section>
       )}
       {removing && (
-        <Dialog open onOpenChange={(value) => !value && !pending && ask(false)}>
+        <Dialog open onOpenChange={(value) => !value && !pending && ask(undefined)}>
           <DialogContent showCloseButton={!pending}>
             <DialogHeader>
               <DialogTitle>Remove {product.name}?</DialogTitle>
@@ -248,15 +264,15 @@ export function ServerDetail({
               </DialogDescription>
             </DialogHeader>
             <ul className="surface-inset space-y-2 p-3 text-row">
-              {removable.map(({ id, target }) => (
+              {listed.map(({ id, target }) => (
                 <li key={id} className="flex flex-wrap justify-between gap-x-4">
                   <span>{(target.project ? target.project.name + ' · ' : '') + harnessNames(target)}</span>
                   <span className="font-mono break-all text-muted-foreground">{target.source}</span>
                 </li>
               ))}
             </ul>
-            {removable.length < declared.length && (
-              <p className="text-row text-muted-foreground">Other entries must be removed in their harness.</p>
+            {listed.length < declared.length && (
+              <p className="text-row text-muted-foreground">Entries not listed here stay as they are.</p>
             )}
             {error && (
               <p role="alert" className="text-row text-destructive">
@@ -264,10 +280,10 @@ export function ServerDetail({
               </p>
             )}
             <DialogFooter>
-              <Button variant="outline" disabled={pending} onClick={() => ask(false)}>
+              <Button variant="outline" disabled={pending} onClick={() => ask(undefined)}>
                 Cancel
               </Button>
-              <Button variant="destructive" disabled={pending || busy} onClick={() => void removeAll()}>
+              <Button variant="destructive" disabled={pending || busy} onClick={() => void removeListed()}>
                 {pending ? 'Removing…' : 'Remove'}
               </Button>
             </DialogFooter>

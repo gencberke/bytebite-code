@@ -3,6 +3,7 @@ use super::*;
 use bytebite_code_contracts::{ExtensionEdit, ServerSignIn};
 use bytebite_code_provider::extensions::command_name;
 use bytebite_code_provider::sign_in::SignInRequest;
+use tokio::sync::oneshot;
 
 impl Source {
     /// The reviewed address of a server that holds nothing else to carry over.
@@ -101,22 +102,78 @@ impl Engine {
             .map_err(|_| STALE)??;
         let registry = self.cli_registry(&request.instance, &provider)?;
         let workspace = self.cli_directory(&request.instance, &provider).await?;
-        let (_running, cancel) = tokio::sync::oneshot::channel();
-        let result = provider
-            .sign_in_to_server(
-                workspace.path(),
-                &request.name,
-                SignInRequest {
-                    email: None,
-                    registry: Some(registry),
-                    on_url: Box::new(|_| {}),
-                    cancel,
+        let (cancel, cancelled) = oneshot::channel();
+        let (finish, finished) = oneshot::channel();
+        let id = uuid::Uuid::new_v4();
+        // The engine owns the harness, so Quit can stop it while this call still waits.
+        {
+            let mut state = self.0.lock_state()?;
+            if state.closing {
+                return Err("The app is closing.".into());
+            }
+            let engine = self.clone();
+            let job = tokio::spawn(async move {
+                let result = provider
+                    .sign_in_to_server(
+                        workspace.path(),
+                        &request.name,
+                        SignInRequest {
+                            email: None,
+                            registry: Some(registry),
+                            on_url: Box::new(|_| {}),
+                            cancel: cancelled,
+                        },
+                    )
+                    .await;
+                if let Ok(mut state) = engine.0.lock_state() {
+                    state.server_sign_ins.remove(&id);
+                    engine.forget_command_catalogs(&mut state, &request.instance);
+                }
+                let _ = finish.send(result);
+            });
+            state.server_sign_ins.insert(
+                id,
+                ServerSignInRun {
+                    cancel: Some(cancel),
+                    job,
                 },
-            )
-            .await;
-        let mut state = self.0.lock_state()?;
-        self.forget_command_catalogs(&mut state, &request.instance);
-        result
+            );
+        }
+        let _abandoned = Abandoned(self, id);
+        finished
+            .await
+            .unwrap_or_else(|_| Err("Sign-in cancelled.".into()))
+    }
+}
+
+/// A harness waiting for the user's browser.
+pub(crate) struct ServerSignInRun {
+    cancel: Option<oneshot::Sender<()>>,
+    job: tokio::task::JoinHandle<()>,
+}
+
+impl ServerSignInRun {
+    pub(crate) fn cancel(&mut self) {
+        if let Some(cancel) = self.cancel.take() {
+            let _ = cancel.send(());
+        }
+    }
+
+    pub(crate) fn stop(mut self) -> tokio::task::JoinHandle<()> {
+        self.cancel();
+        self.job
+    }
+}
+
+/// Stops the harness when the page no longer waits. A finished run is already gone.
+struct Abandoned<'a>(&'a Engine, uuid::Uuid);
+impl Drop for Abandoned<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.0.0.lock_state()
+            && let Some(run) = state.server_sign_ins.get_mut(&self.1)
+        {
+            run.cancel();
+        }
     }
 }
 

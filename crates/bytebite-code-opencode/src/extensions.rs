@@ -16,6 +16,7 @@ const JSON: Format = Config(
         edit: edit::<false>,
         kind: WriterKind::Servers,
         skill_rules: None,
+        identity: None,
     }),
 );
 const JSONC: Format = Config(
@@ -24,6 +25,7 @@ const JSONC: Format = Config(
         edit: edit::<true>,
         kind: WriterKind::Servers,
         skill_rules: None,
+        identity: None,
     }),
 );
 

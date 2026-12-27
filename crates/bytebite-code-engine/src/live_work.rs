@@ -34,6 +34,7 @@ impl Engine {
             || Self::storage_failed(&state)
             || state.has_live_work()
             || !state.worktree_launches.is_empty()
+            || !state.server_sign_ins.is_empty()
             || !state.branch_switches.is_empty()
             || !state.removing_worktrees.is_empty()
             || state.provider_checks.values().any(|check| {

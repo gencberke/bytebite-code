@@ -32,8 +32,14 @@ import { addedServer, harnessNames, joined, validName, validUrl } from './server
 import { ServerSignIn, SignInError, type ServerSignIns } from './server-sign-in'
 
 /** A server to add: reviewed, already declared elsewhere, or a link the user pasted. */
-export type NewServer = ExtensionIdentity & { input: ServerInput; listing?: ServerListing; projectOnly?: boolean }
-type Result = 'saving' | 'added' | { failed: string }
+export type NewServer = ExtensionIdentity & {
+  input: ServerInput
+  listing?: ServerListing
+  projectOnly?: boolean
+  /** Targets that already have this server. */
+  installed?: string[]
+}
+type Result = 'saving' | { added: string } | { failed: string }
 
 export function listed(listing: ServerListing): NewServer {
   return { name: listing.name, kind: 'MCP server', listing, input: { name: listing.id, url: listing.source } }
@@ -82,6 +88,7 @@ export function ServerAddDialog({
   const [project, setProject] = useState(start?.projectOnly ? (available[0]?.id ?? '') : '')
   const [skipped, skip] = useState<string[]>([])
   const [results, record] = useState<Record<string, Result>>()
+  const [reviewing, review] = useState(true)
   const running = useRef(false)
   const link = pasted(text)
   const suggestions = link
@@ -90,16 +97,22 @@ export function ServerAddDialog({
       ? serverDirectory.filter((item) => matches(item, text, '')).map(listed)
       : []
   const scoped = targets.filter((target) => (target.project?.id ?? '') === project)
+  const added = (target: NativeTarget) => {
+    const result = results?.[target.id]
+    return typeof result === 'object' && 'added' in result ? result.added : undefined
+  }
   const has = (target: NativeTarget) =>
-    items.some(
-      (item) =>
-        item.target.id === target.id &&
-        (server?.listing ? item.service === server.listing.name : addedServer([item], target, name))
-    )
+    !!added(target) ||
+    !!server?.installed?.includes(target.id) ||
+    (!!server?.listing && items.some((item) => item.target.id === target.id && item.service === server.listing!.name))
   const chosen = scoped.filter((target) => !skipped.includes(target.id) && !has(target))
   const custom = !!server && 'url' in server.input && !server.listing
   const working = !!results && Object.values(results).includes('saving')
-  const failures = results ? targets.filter((target) => typeof results[target.id] === 'object') : []
+  const failures = targets.filter((target) => {
+    const result = results?.[target.id]
+    return typeof result === 'object' && 'failed' in result
+  })
+  const naming = custom || failures.length > 0
   const select = (next: NewServer) => {
     choose(next)
     rename(next.input.name)
@@ -108,9 +121,10 @@ export function ServerAddDialog({
   const add = async (destinations: NativeTarget[]) => {
     if (!server || running.current) return
     running.current = true
+    review(false)
     record((all) => ({ ...all, ...Object.fromEntries(destinations.map(({ id }) => [id, 'saving' as const])) }))
     for (const target of destinations) {
-      let result: Result = 'added'
+      let result: Result = { added: name }
       try {
         await target.add!({ ...server.input, name })
       } catch (e) {
@@ -169,7 +183,7 @@ export function ServerAddDialog({
             <DialogHeader>
               <DialogTitle className="flex items-center gap-3">
                 <ResourceIcon item={server} />
-                {!results
+                {reviewing
                   ? 'Add ' + server.name
                   : working
                     ? 'Setting up ' + server.name
@@ -178,12 +192,12 @@ export function ServerAddDialog({
                       : server.name + ' is added'}
               </DialogTitle>
               <DialogDescription>
-                {!results
+                {reviewing
                   ? (server.listing?.description ?? 'Choose where this server is available.')
                   : 'New sessions can use it. Restart open sessions to use it there.'}
               </DialogDescription>
             </DialogHeader>
-            {!results ? (
+            {reviewing ? (
               <>
                 {'url' in server.input && (
                   <div className="flex flex-wrap items-center justify-between gap-2 text-row text-muted-foreground">
@@ -194,12 +208,12 @@ export function ServerAddDialog({
                     <span className="break-all">{server.input.url}</span>
                   </div>
                 )}
-                {custom && (
+                {naming && (
                   <Field label="Server name">
                     <Input value={name} maxLength={40} onChange={(event) => rename(event.currentTarget.value)} />
                   </Field>
                 )}
-                {custom && !validName(name) && (
+                {naming && !validName(name) && (
                   <p className="text-row text-destructive">
                     Use an unreserved name with letters, numbers, hyphens or underscores.
                   </p>
@@ -270,8 +284,8 @@ export function ServerAddDialog({
                   </p>
                 )}
                 <DialogFooter>
-                  <Button variant="outline" onClick={() => (start ? close() : choose(undefined))}>
-                    {start ? 'Cancel' : 'Back'}
+                  <Button variant="outline" onClick={() => (start || results ? close() : choose(undefined))}>
+                    {start || results ? 'Cancel' : 'Back'}
                   </Button>
                   <Button disabled={!chosen.length || !validName(name) || reloading} onClick={() => void add(chosen)}>
                     {chosen.length === 1
@@ -286,10 +300,11 @@ export function ServerAddDialog({
               <>
                 <div className="text-row" aria-live="polite">
                   {targets
-                    .filter((target) => results[target.id])
+                    .filter((target) => results?.[target.id])
                     .map((target) => {
-                      const result = results[target.id]!
-                      const item = result === 'added' ? addedServer(items, target, name) : undefined
+                      const result = results![target.id]!
+                      const savedAs = added(target)
+                      const item = savedAs ? addedServer(items, target, savedAs) : undefined
                       return (
                         <div
                           key={target.id}
@@ -306,7 +321,7 @@ export function ServerAddDialog({
                               <PendingIcon className="size-3.5" />
                               Adding…
                             </span>
-                          ) : typeof result === 'object' ? (
+                          ) : 'failed' in result ? (
                             <>
                               <Button
                                 size="sm"
@@ -348,11 +363,21 @@ export function ServerAddDialog({
                   <p className="text-row text-muted-foreground">Sign in only if this server uses an account.</p>
                 )}
                 <DialogFooter>
+                  {failures.length > 0 && (
+                    <Button variant="ghost" disabled={working} onClick={() => review(true)}>
+                      Change name
+                    </Button>
+                  )}
                   <Button
                     variant="outline"
                     disabled={working || reloading}
                     onClick={() => {
-                      const item = targets.map((target) => addedServer(items, target, name)).find(Boolean)
+                      const item = targets
+                        .map((target) => {
+                          const savedAs = added(target)
+                          return savedAs ? addedServer(items, target, savedAs) : undefined
+                        })
+                        .find(Boolean)
                       if (item) view(item)
                       else close()
                     }}

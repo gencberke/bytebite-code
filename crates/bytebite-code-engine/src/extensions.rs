@@ -3,7 +3,7 @@
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod edit;
 mod marketplace;
-mod servers;
+pub(crate) mod servers;
 
 static WRITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -15,7 +15,7 @@ use bytebite_code_contracts::{
 };
 use bytebite_code_provider::{
     agent_endpoint::AGENT_SERVER,
-    extensions::{ExtensionSource, Format, Location, ServerChange, WriterKind},
+    extensions::{ConfigWriter, ExtensionSource, Format, Location, ServerChange, WriterKind},
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -30,6 +30,8 @@ const BUSY: &str = "Another extension change is in progress.";
 const STALE: &str =
     "The file, project or profile changed. Refresh Extensions and review the new settings.";
 const LIMIT: u64 = 1024 * 1024;
+/// A harness keeps its own state beside the servers in the file it rewrites.
+const HARNESS_FILE_LIMIT: u64 = 16 * LIMIT;
 const MAX_ROWS: usize = 4000;
 const MAX_SOURCES: usize = 1024;
 
@@ -224,7 +226,9 @@ impl Engine {
                 enabled: *enabled,
             };
         }
-        if let bytebite_code_contracts::ExtensionEdit::AddServer { name, .. } = &mut change.edit {
+        if let bytebite_code_contracts::ExtensionEdit::AddServer { name, url, .. } =
+            &mut change.edit
+        {
             if name.len() > 40
                 || name.is_empty()
                 || name.eq_ignore_ascii_case(AGENT_SERVER)
@@ -234,15 +238,14 @@ impl Engine {
                 return Err("Use a server name of 1 to 40 characters.".into());
             }
             let label = name.clone();
-            source.check_server_key(&sources, &label, true)?;
+            source.check_server_key(&sources, &label, Some(url))?;
             name.push_str(&format!(
                 "--bb-{}",
                 &uuid::Uuid::new_v4().simple().to_string()[..16]
             ));
         }
         let skill_path = source.assignment(&change.edit, &sources)?;
-        if matches!(source.format, Format::Config(_, Some(w)) if w.kind == WriterKind::UserServers)
-        {
+        if source.harness_owned() {
             return source.command(&change).map(Some);
         }
         let storage = self
@@ -269,7 +272,7 @@ impl Engine {
                 enabled: true,
             } = &change.edit
             {
-                source.check_server_key(&sources, name, false)?;
+                source.check_server_key(&sources, name, None)?;
             }
             let state = self.0.lock_state()?;
             if state.ordered_projects() != context.projects
@@ -587,7 +590,12 @@ impl Source {
     }
 
     fn read_text(&self, root: &OpenWorkspace, budget: &mut u64) -> Result<String, Error> {
-        Self::read_file(root, Path::new(self.relative), budget)
+        let path = Path::new(self.relative);
+        if self.harness_owned() {
+            // Its size says nothing about how much configuration there is to read.
+            return Self::read_limited(root, path, &mut { HARNESS_FILE_LIMIT }, HARNESS_FILE_LIMIT);
+        }
+        Self::read_file(root, path, budget)
     }
 
     fn compare_plugins(
@@ -649,9 +657,23 @@ impl Source {
         root.verify()
     }
 
+    /// Only the harness's own command changes this file.
+    fn harness_owned(&self) -> bool {
+        matches!(self.format, Format::Config(_, Some(w)) if w.kind == WriterKind::UserServers)
+    }
+
     fn read_file(root: &OpenWorkspace, path: &Path, budget: &mut u64) -> Result<String, Error> {
+        Self::read_limited(root, path, budget, LIMIT)
+    }
+
+    fn read_limited(
+        root: &OpenWorkspace,
+        path: &Path,
+        budget: &mut u64,
+        limit: u64,
+    ) -> Result<String, Error> {
         let file = root.entry(path, false)?;
-        if file.size > LIMIT || file.size > *budget {
+        if file.size > limit || file.size > *budget {
             return Err(Error::Limit);
         }
         *budget -= file.size;
@@ -675,16 +697,19 @@ impl Source {
                 return Err(Error::Changed);
             }
         }
-        // A running harness rewrites this file for unrelated reasons. Only its servers matter.
-        if let Format::Config(read, Some(writer)) = self.format
-            && writer.kind == WriterKind::UserServers
+        // A running harness rewrites this file for unrelated reasons.
+        if let Format::Config(
+            _,
+            Some(ConfigWriter {
+                identity: Some(identity),
+                ..
+            }),
+        ) = self.format
         {
-            let rows = read(text.unwrap_or_default()).ok_or(Error::Changed)?;
-            let rows = serde_json::to_vec(&rows).map_err(|_| Error::Io)?;
-            let owner = format!("{:?}|{:?}|", root.identity()?, self.readers);
+            let part = identity(text.unwrap_or_default()).ok_or(Error::Changed)?;
             return Ok(format!(
                 "{:x}",
-                Sha256::digest([owner.into_bytes(), rows].concat())
+                Sha256::digest(format!("{:?}|{:?}|{part}", root.identity()?, self.readers))
             ));
         }
         let mut digest = Sha256::new();

@@ -12,6 +12,7 @@ const WRITER: ConfigWriter = ConfigWriter {
     edit,
     kind: WriterKind::Codex,
     skill_rules: Some(skill_rules),
+    identity: None,
 };
 
 pub(super) const SOURCES: &[ExtensionSource] = &[

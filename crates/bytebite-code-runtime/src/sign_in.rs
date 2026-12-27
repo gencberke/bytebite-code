@@ -190,8 +190,15 @@ fn in_terminal(executable: &Path, arguments: &[&str]) -> Option<(&'static Path, 
         .collect::<Vec<_>>()
         .join(" ");
     Some((
-        Path::new("/usr/bin/script"),
-        vec!["-qec".into(), command, "/dev/null".into()],
+        // `script` runs the command in $SHELL, and this quoting is for a POSIX shell.
+        Path::new("/usr/bin/env"),
+        vec![
+            "SHELL=/bin/sh".into(),
+            "script".into(),
+            "-qec".into(),
+            command,
+            "/dev/null".into(),
+        ],
     ))
 }
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]

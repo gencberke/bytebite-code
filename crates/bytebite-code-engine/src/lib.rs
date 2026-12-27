@@ -292,6 +292,7 @@ struct State {
     provider_check_generations: HashMap<String, u64>,
     // Installations and sign-ins started from the app, by instance.
     setup_jobs: HashMap<String, provider_setup::SetupRun>,
+    server_sign_ins: HashMap<uuid::Uuid, extensions::servers::ServerSignInRun>,
     provider_observed_versions: HashMap<String, (u64, String)>,
     /// The models each instance's last check listed, before what Sessions
     /// reported is merged in (GEN-302 slice 5).
@@ -320,6 +321,9 @@ impl State {
             job.abort();
         }
         for sign_in in self.setup_jobs.values_mut() {
+            sign_in.cancel();
+        }
+        for sign_in in self.server_sign_ins.values_mut() {
             sign_in.cancel();
         }
         self.usage.stop();
@@ -1064,6 +1068,7 @@ impl Engine {
             usage_history: usage_history::TranscriptCache::default(),
             provider_check_generations: HashMap::new(),
             setup_jobs: HashMap::new(),
+            server_sign_ins: HashMap::new(),
             provider_observed_versions: HashMap::new(),
             listed_models: HashMap::new(),
             provider_check_attempted: HashSet::new(),
@@ -4351,7 +4356,16 @@ impl Engine {
                     .command_catalogs
                     .take_jobs()
                     .into_iter()
-                    .chain(state.setup_jobs.drain().map(|(_, run)| run.stop()))
+                    .chain(
+                        std::mem::take(&mut state.setup_jobs)
+                            .into_values()
+                            .map(|run| run.stop()),
+                    )
+                    .chain(
+                        std::mem::take(&mut state.server_sign_ins)
+                            .into_values()
+                            .map(|run| run.stop()),
+                    )
                     .map(AbortOnDrop)
                     .collect::<Vec<_>>(),
                 std::mem::take(&mut state.finishing_title_jobs),

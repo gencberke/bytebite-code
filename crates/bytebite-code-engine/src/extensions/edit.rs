@@ -180,7 +180,7 @@ impl Source {
         &self,
         others: &BTreeMap<String, Source>,
         name: &str,
-        adding: bool,
+        adding: Option<&str>,
     ) -> Result<(), String> {
         let mut budget = 16 * LIMIT;
         for source in std::iter::once(self).chain(others.values()) {
@@ -206,11 +206,23 @@ impl Source {
             let text = match source.read_text(&root, &mut budget) {
                 Ok(text) => text,
                 Err(Error::Missing) => continue,
+                // A new entry gets a unique key, so an unreadable harness file cannot collide.
+                Err(_) if source.harness_owned() && !std::ptr::eq(self, source) => continue,
                 Err(_) => return Err(STALE.into()),
             };
-            let own = !adding && std::ptr::eq(self, source);
-            if read(&text).ok_or(STALE)?.iter().any(|entry| {
+            let target = std::ptr::eq(self, source);
+            let own = adding.is_none() && target;
+            let entries = read(&text).ok_or(STALE)?;
+            // Another file may declare the same server under this name. One file needs it once.
+            let same = |entry: &LocalExtension| {
+                adding.is_some_and(|url| entry.address.as_deref() == Some(url))
+            };
+            if target && entries.iter().any(same) {
+                return Err("This configuration already has this server.".into());
+            }
+            if entries.iter().any(|entry| {
                 entry.kind == ExtensionKind::McpServer
+                    && !same(entry)
                     && ((!own && entry.name.eq_ignore_ascii_case(name))
                         || entry
                             .name

@@ -357,7 +357,11 @@ test('one add reaches every chosen harness, retries only a failed one and then s
       const url = 'https://api.elevenlabs.io/v1/mcp'
       assert.deepEqual(adds, [`codex:r1:elevenlabs:${url}`, `claude:r1:elevenlabs:${url}`])
       assert.match(dialog().querySelector('[role="alert"]')?.textContent ?? '', /changed/)
-      await click(dialog(), 'Try again for Claude Code')
+      assert.equal(dialog().querySelectorAll('[role="alert"]').length, 1)
+      await click(dialog(), 'Change name')
+      assert.equal(button(dialog(), 'Codex')!.disabled, true, 'the harness that succeeded stays done')
+      assert.equal(dialog().querySelector<HTMLInputElement>('input')?.value, 'elevenlabs')
+      await click(dialog(), 'Add to Claude Code')
       assert.deepEqual(adds.slice(2), [`claude:r2:elevenlabs:${url}`])
       assert.equal(dialog().querySelector('[role="alert"]'), null)
       await click(dialog(), 'Sign in to ElevenLabs for Codex')
@@ -464,6 +468,52 @@ test('a harness without an off setting drops its entry, and the last entry needs
       await click('Use docs in Claude Code')
       assert.equal(dialog(), null)
       assert.equal(calls[1], 'remove claude')
+    })
+  })
+})
+
+test('turning off the only entry that can be copied asks first and removes nothing else', async () => {
+  await withDom(async (window, flush) => {
+    const removed: string[] = []
+    const entry = (harness: typeof provider | typeof claude): InstalledExtension => ({
+      id: harness.id + '-docs',
+      name: 'docs',
+      nativeName: 'docs',
+      kind: 'MCP server',
+      endpoint: 'same',
+      target: target(harness, async () => {}),
+      remove: async () => void removed.push(harness.id),
+      ...(harness === provider
+        ? { enabled: true, setEnabled: async () => {} }
+        : { origin: { declaration: 'claude', sourceRevision: 'r1', server: 'docs' } })
+    })
+    const library = (): LocalLibrary => ({
+      markets: [],
+      items: [provider, claude].filter((harness) => !removed.includes(harness.id)).map(entry),
+      versions: [],
+      targets: [target(provider, async () => {}), target(claude, async () => {})],
+      partial: false
+    })
+    await renderExtensions(window, library, async (React, dialog) => {
+      const click = async (root: ParentNode, label: string) => {
+        const found = button(root, label)
+        assert.ok(found, label)
+        await React.act(async () => found.click())
+        await flush()
+      }
+      await React.act(async () =>
+        [...window.document.querySelectorAll<HTMLButtonElement>('nav button')]
+          .find((candidate) => candidate.textContent?.startsWith('Installed'))!
+          .click()
+      )
+      await click(window.document, 'Configure docs · On in Codex and Claude Code')
+      await click(window.document, 'Use docs in Claude Code')
+      assert.deepEqual(removed, [])
+      assert.doesNotMatch(dialog().querySelector('ul')!.textContent!, /Codex/)
+      await click(dialog(), 'Remove')
+      assert.deepEqual(removed, ['claude'])
+      assert.equal(dialog(), null)
+      assert.ok(button(window.document, 'Use docs in Codex'))
     })
   })
 })

@@ -706,6 +706,7 @@ fn a_custom_server_reaches_another_harness_without_its_address_leaving_the_engin
     // Its header would be lost, so the harness has to add this one.
     assert!(copy("private").is_err());
     copy("docs").unwrap();
+    assert!(copy("docs").is_err(), "one file needs a server once");
     let (from, to) = files();
     let source = from.entries.iter().find(|e| e.name == "docs").unwrap();
     let copied = &to.entries[0];

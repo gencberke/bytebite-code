@@ -13,11 +13,13 @@ const SERVERS: ConfigWriter = ConfigWriter {
     edit: edit_servers,
     kind: WriterKind::Servers,
     skill_rules: None,
+    identity: None,
 };
 const PLUGINS: ConfigWriter = ConfigWriter {
     edit: edit_plugins,
     kind: WriterKind::Plugins,
     skill_rules: None,
+    identity: None,
 };
 
 pub(super) const SOURCES: &[ExtensionSource] = &[

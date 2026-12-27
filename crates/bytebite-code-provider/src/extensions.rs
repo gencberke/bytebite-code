@@ -29,6 +29,8 @@ pub struct ConfigWriter {
     pub edit: EditConfig,
     pub kind: WriterKind,
     pub skill_rules: Option<SkillRules>,
+    /// The part a review depends on, for a file its harness rewrites while running.
+    pub identity: Option<fn(&str) -> Option<String>>,
 }
 
 #[derive(Clone, Copy)]
@@ -96,7 +98,8 @@ pub fn address(url: &str) -> Option<String> {
     valid_address(url).then(|| url.to_owned())
 }
 
-/// Whether a declaration has nothing beyond these settings.
+/// Whether a declaration has nothing beyond these settings. The caller checks
+/// what `type` says, since another transport cannot be recreated from an address.
 pub fn plain<'a>(keys: impl IntoIterator<Item = &'a str>, address: &str, flag: &str) -> bool {
     keys.into_iter()
         .all(|key| key == address || key == flag || key == "type")

@@ -71,7 +71,7 @@ native ID. Each harness reports its own result and retry.
 - Sign-in runs the harness's own command and opens the browser. The harness
   keeps the credentials. It is offered for profile entries only, because a
   Project's configuration would run in that Project. Leaving the page or
-  cancelling stops the command. No sign-in state is read, so the page never
+  cancelling stops the command, and so does Quit. No sign-in state is read, so the page never
   claims that an account is connected before the user signs in there.
 - Claude Code refuses to sign in without a terminal. macOS and Linux provide
   one through `script`. On Windows, and for Antigravity, the page says to

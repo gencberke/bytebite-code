@@ -300,9 +300,8 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
   }
   const directoryInstalled = serverDirectory.filter((s) => products.some((entry) => entry.listing === s))
   const input = product && serverInput(product)
-  const projectTargets = targets.filter(
-    (target) => target.project && !product?.projects.some((item) => item.target.id === target.id)
-  )
+  const projectTargets = targets.filter((target) => target.project)
+  const installedIn = product?.projects.map((item) => item.target.id) ?? []
   const finishEdit = (message: string) => {
     if (!activeEdit) return
     if ('rule' in activeEdit)
@@ -492,7 +491,7 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
                 refresh={refresh}
                 open={open}
                 addToProject={
-                  input && projectTargets.length
+                  input && projectTargets.some((target) => !installedIn.includes(target.id))
                     ? () =>
                         add({
                           server: {
@@ -501,7 +500,8 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
                             artwork: product.artwork,
                             listing: product.listing,
                             input,
-                            projectOnly: true
+                            projectOnly: true,
+                            installed: installedIn
                           }
                         })
                     : undefined

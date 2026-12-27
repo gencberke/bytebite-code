@@ -15,6 +15,7 @@ const fn writer(kind: WriterKind) -> Option<ConfigWriter> {
         edit,
         kind,
         skill_rules: None,
+        identity: None,
     })
 }
 /// Claude Code rewrites this file while it runs. Read it, and change it only with its CLI.
@@ -24,6 +25,7 @@ const USER_SERVERS: Format = Config(
         edit: |_, _, _| Err(INVALID),
         kind: WriterKind::UserServers,
         skill_rules: None,
+        identity: Some(|text| Some(json::read(text, false)?["mcpServers"].to_string())),
     }),
 );
 /// A chosen configuration directory holds the file. The default one keeps it beside `.claude`.
@@ -110,7 +112,8 @@ fn servers(text: &str) -> Option<Vec<LocalExtension>> {
                 row.service = server["url"].as_str().and_then(service).map(str::to_owned);
                 row.endpoint = server["url"].as_str().and_then(endpoint);
                 row.address = server["url"].as_str().and_then(address);
-                row.plain = plain(object.keys().map(String::as_str), "url", "type");
+                row.plain = server.get("type").is_none_or(|kind| kind == "http")
+                    && plain(object.keys().map(String::as_str), "url", "type");
             }
             rows.push(row);
         }
