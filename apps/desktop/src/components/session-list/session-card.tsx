@@ -39,11 +39,7 @@ type SessionCardProps = {
   onArchive?: () => void
 }
 
-/**
- * Session card of the activity view, three lines: the Project and its branch or worktree, then the
- * state as its icon alone (owner, 2026-12-03); the title; the latest Turn with the harness mark at
- * its end.
- */
+/** The title and last activity above the workspace and harness. The Turn stays in SessionPreview. */
 export function SessionCard({
   preview,
   session,
@@ -78,10 +74,21 @@ export function SessionCard({
         .join(', ')}
       current={current}
       onSelect={onSelect}
-      className={cn('gap-1 px-2 py-2', showActions && 'group/session')}
+      className={cn('@container gap-0.5 px-2 py-1.5', showActions && 'group/session')}
     >
       <div className="relative flex min-w-0 items-center gap-2">
-        <ProjectAndWorktree project={session.project} device={session.device} branch={session.branch} />
+        {renaming && onRenameCommit && onRenameCancel ? (
+          <SessionTitleEditor
+            title={session.title}
+            onCommit={onRenameCommit}
+            onCancel={onRenameCancel}
+            className="text-row"
+          />
+        ) : (
+          <span className={cn('min-w-0 flex-1 text-fade text-row', session.unread && 'font-medium')}>
+            {session.title}
+          </span>
+        )}
         <span
           className={cn(
             'flex shrink-0 items-center gap-1.5 text-xs text-sidebar-secondary-foreground',
@@ -89,8 +96,8 @@ export function SessionCard({
             hiddenUnderActions
           )}
         >
-          <SessionStateIcon state={state} />
           <SessionAge session={session} />
+          <SessionStateIcon state={state} />
         </span>
         {showActions ? (
           <div
@@ -113,17 +120,14 @@ export function SessionCard({
           </div>
         ) : null}
       </div>
-      {renaming && onRenameCommit && onRenameCancel ? (
-        <SessionTitleEditor
-          title={session.title}
-          onCommit={onRenameCommit}
-          onCancel={onRenameCancel}
-          className="text-row"
+      <div className="flex min-w-0 items-center gap-2 text-xs text-sidebar-secondary-foreground">
+        <ProjectAndWorktree project={session.project} device={session.device} branch={session.branch} />
+        <SessionMetaLine
+          session={{ provider: session.provider, childCount: session.childCount }}
+          childrenExpanded={childrenExpanded}
+          onToggleChildren={onToggleChildren}
         />
-      ) : (
-        <span className={cn('text-fade text-row', session.unread && 'font-medium')}>{session.title}</span>
-      )}
-      <SessionMetaLine session={session} childrenExpanded={childrenExpanded} onToggleChildren={onToggleChildren} />
+      </div>
     </SessionSurface>
   )
 }
@@ -133,7 +137,7 @@ export function SessionCard({
  * list holds several, and, when the Session runs in its own
  * worktree, that worktree's mark and the branch it has checked out. A plain checkout's branch is
  * left to the Session's details: it moves with every switch, so it says little about the Session.
- * One line that fades at its end, so a long worktree name ends before the state mark.
+ * Keep the harness visible, even with long device and branch names.
  */
 function ProjectAndWorktree({
   project,
@@ -147,27 +151,34 @@ function ProjectAndWorktree({
   const Device = deviceIcon(device?.kind)
   const worktree = branch?.kind === 'worktree' ? branch : undefined
   return (
-    <span className="flex min-w-0 flex-1 items-center gap-1.5 text-fade text-xs text-sidebar-secondary-foreground">
-      {project ? <ProjectIcon className="size-3.5 shrink-0" /> : null}
-      <span className="shrink-0">{project?.name ?? activityLabels.withoutProject}</span>
-      {device ? (
-        <span
-          data-slot="session-device"
-          title={device.name}
-          className={cn('ml-1.5 flex shrink-0 items-center gap-1.5', !device.online && 'text-muted-foreground')}
-        >
-          <Device aria-hidden="true" className="size-3.5 shrink-0" />
-          <bdi>{device.name}</bdi>
-          {!device.online && <span>· {activityLabels.offline}</span>}
-        </span>
-      ) : null}
-      {worktree ? (
-        <span title={`Worktree · ${worktree.name}`} className="ml-1.5 flex shrink-0 items-center gap-1.5">
+    <span className="flex min-w-0 flex-1 items-center gap-1.5">
+      {project && <ProjectIcon className="hidden size-3.5 shrink-0 @min-[13rem]:block" />}
+      <span className="min-w-0 truncate" title={project?.name}>
+        {project?.name ?? activityLabels.withoutProject}
+      </span>
+      {device && (
+        <>
+          <span aria-hidden className="@min-[13rem]:hidden">
+            ·
+          </span>
+          <Device aria-hidden="true" className="ml-1.5 hidden size-3.5 shrink-0 @min-[13rem]:block" />
+          <bdi
+            data-slot="session-device"
+            title={device.name}
+            className={cn('max-w-1/2 shrink-0 truncate', !device.online && 'text-muted-foreground')}
+          >
+            {device.name}
+          </bdi>
+          {!device.online && <span className="shrink-0">{activityLabels.offline}</span>}
+        </>
+      )}
+      {worktree && (
+        <span title={`Worktree · ${worktree.name}`} className="flex min-w-4 items-center gap-1.5">
           <FolderGit2Icon aria-hidden="true" className="size-3.5 shrink-0" />
           <span className="sr-only">Worktree</span>
-          {worktree.name}
+          <span className="truncate">{worktree.name}</span>
         </span>
-      ) : null}
+      )}
     </span>
   )
 }

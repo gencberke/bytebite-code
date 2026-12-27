@@ -244,8 +244,11 @@ async function secondComputer(p, client, label) {
   await client.call('approve', { label: 'Phone', digits })
   const connected = p.getByRole('status').filter({ hasText: /^Connected$/ })
   await connected.waitFor()
-  const from = p.getByRole('group', { name: 'Show sessions from' })
+  await click(p, 'Environment, All devices')
+  const from = p.getByRole('dialog', { name: 'Environment' })
   for (const name of [host.ready.label, label]) await button(from, name).waitFor()
+  await click(from, host.ready.label)
+  await p.keyboard.press('Escape')
   await rows(p).first().waitFor()
   assert.ok((await p.locator('[data-slot="session-device"]').first().innerText()).trim() === host.ready.label)
   // Two endpoints of one key would push each other off the relay within a few seconds.
@@ -380,7 +383,7 @@ async function newSession(p, resumeDraft = false) {
       : 'Starting a new session in the host project from the phone'
   )
   await click(p, 'Back to sessions')
-  if (!resumeDraft) await click(p, 'Activity view')
+  if (!resumeDraft) await click(p, 'Projects view')
   await click(p, resumeDraft ? 'New session' : 'New session in remote-workbench')
   const text = resumeDraft ? firstMessage : 'Summarize the existing fixture in a new session.'
   if (resumeDraft) assert.equal(await composer(p).inputValue(), text)

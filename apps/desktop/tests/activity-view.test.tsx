@@ -66,6 +66,7 @@ const attentionOnly = { attention: true, lastActivity: false }
 const datesOnly = { attention: false, lastActivity: true }
 
 type ShownProps = {
+  otherRows?: SessionSummary[]
   readPreview?: (id: string) => Promise<{ prompt: string; reply: string }>
   view?: 'projects' | 'activity'
   grouping?: ActivityGrouping
@@ -98,6 +99,12 @@ async function withSidebar(
     document: window.document,
     navigator: window.navigator,
     HTMLElement: window.HTMLElement,
+    NodeFilter: window.NodeFilter,
+    HTMLInputElement: window.HTMLInputElement,
+    HTMLButtonElement: window.HTMLButtonElement,
+    Document: window.Document,
+    DocumentFragment: window.DocumentFragment,
+    Event: window.Event,
     Element: window.Element,
     Node: window.Node,
     MutationObserver: window.MutationObserver,
@@ -152,6 +159,32 @@ async function withSidebar(
           <TooltipProvider>
             <PresentationClock.Provider value={clock}>
               <SessionSidebar
+                id="local"
+                device={current.otherRows ? { name: 'MacBook', online: true, kind: 'laptop' } : undefined}
+                others={
+                  current.otherRows
+                    ? [
+                        {
+                          id: 'office',
+                          remote: true,
+                          device: { name: 'Windows', online: true },
+                          sessions: current.otherRows,
+                          projects,
+                          onSelect: (id) => selected.push('office/' + id),
+                          onRenameDone: noOp,
+                          onNew: noOp,
+                          commandId: () => 'other',
+                          onCommand: async () => true,
+                          sessionActions: () => ({
+                            onRename: noOp,
+                            onTogglePin: noOp,
+                            onToggleUnread: noOp,
+                            onDelete: noOp
+                          })
+                        }
+                      ]
+                    : undefined
+                }
                 readPreview={current.readPreview}
                 projects={projects}
                 sessions={current.rows ?? sessions}
@@ -247,12 +280,12 @@ test('Attention puts errors, then approvals, then questions in Needs you, runnin
     assert.equal(card('approve').getAttribute('aria-description'), 'Needs approval, app')
     assert.match(container.querySelector('[data-session-row-id="loose"]')!.textContent!, /Without a project/)
     const cardText = (id: string) => container.querySelector(`[data-session-row-id="${id}"]`)!.textContent!
-    assert.doesNotMatch(cardText('run'), /10m/, 'a working card shows its state without an age, as its row does')
+    assert.match(cardText('run'), /10m/, 'a working card dates its last activity')
     assert.match(cardText('bg'), /20m/)
     assert.equal(card('bg').getAttribute('aria-description'), 'Background tasks running, app')
     assert.match(cardText('loose'), /1h/, 'a settled card dates its last activity')
     for (const id of ['approve', 'question']) {
-      assert.equal(card(id).querySelector('[data-slot="activity-age"]'), null)
+      assert.ok(card(id).querySelector('[data-slot="activity-age"]'))
     }
     assert.equal(card('loose').getAttribute('aria-current'), 'true', 'the selected Session stays selected')
     // GEN-245: a held queue waits for the user's Resume, so it needs them, after every Request.
@@ -456,7 +489,7 @@ test('switching views and reordering select nothing, mark nothing read and keep 
     await show({ grouping: datesOnly })
     await show({ rows: sessions.map((row) => (row.id === 'err' ? { ...row, unread: true } : row)) })
     assert.equal(listed(sections()).length, sessions.length)
-    await act(() => toggle().click())
+    await act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Projects view"]')!.click())
     assert.deepEqual(viewChanges, ['activity', 'projects'])
     await show({ view: 'projects', rows: sessions })
 
@@ -526,12 +559,12 @@ test("an activity card shows its worktree beside its Project; the view button's 
     assert.match(card('in-worktree').getAttribute('aria-description')!, /app, Worktree feature\/cards/)
     assert.match(
       text('in-worktree'),
-      /^app\s*Worktree\s*feature\/cards/,
+      /app\s*Worktree\s*feature\/cards/,
       'a worktree names its branch beside the Project'
     )
     assert.match(
       text('on-main'),
-      /^Without a project\s*1m\s*on-main/,
+      /^on-main\s*1m.*Without a project/,
       "a plain checkout leaves its branch to the Session's details"
     )
     assert.doesNotMatch(text('outside-git'), /Branch|Worktree/, 'a workspace outside Git shows nothing')
@@ -545,7 +578,7 @@ test("an activity card shows its worktree beside its Project; the view button's 
     await act(() => {
       toggle.dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }))
     })
-    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')]
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].slice(0, 2)
     assert.deepEqual(
       items.map((item) => [item.textContent, item.getAttribute('aria-checked')]),
       [
@@ -595,5 +628,62 @@ test('Projects and Activity preview only the focused Session without opening it 
     assert.deepEqual(selected, [])
     await act(() => card('err').click())
     assert.deepEqual(selected, ['err'])
+  })
+})
+
+test('filtering across computers keeps identical Session and Project IDs separate and never changes selection', async () => {
+  await withSidebar(async ({ show, sections, card, act, commands, selected }) => {
+    const click = async (selector: string, label?: string) => {
+      const target = [...document.querySelectorAll<HTMLElement>(selector)].find(
+        (e) => !label || e.textContent === label
+      )
+      assert.ok(target, label ?? selector)
+      await act(() => target.click())
+    }
+    const close = async () => {
+      await act(() => {
+        document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      })
+      // Radix returns focus to the trigger on the next task.
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+    }
+    await show({
+      view: 'activity',
+      rows: [session('same', { pendingRequests: 1 })],
+      otherRows: [
+        session('same', { latestTurnStatus: 'working', latestTurnPreview: 'Private reply' }),
+        session('second', { provider: 'Claude', projectId: 'docs' })
+      ]
+    })
+    await click('[aria-label="Environment, All devices"]')
+    await click('[role="dialog"] button', 'Windows')
+    await close()
+    assert.deepEqual(listed(sections()), ['office/same', 'office/second'])
+    assert.doesNotMatch(card('office/same').textContent!, /Private reply/)
+    assert.match(document.body.textContent!, /1 hidden session needs you/)
+    await click('[aria-label="Add filter"]')
+    await click('[role="dialog"] button', 'Project')
+    await click('[role="dialog"] button', 'app · Windows')
+    await close()
+    assert.deepEqual(listed(sections()), ['office/same'])
+    await click('[aria-label="Environment, Windows"]')
+    await click('[role="dialog"] button', 'MacBook')
+    await close()
+    assert.deepEqual(listed(sections()), ['office/same'])
+    await click('[aria-label="Remove Project: app · Windows"]')
+    assert.equal(listed(sections()).length, 3)
+    await click('[aria-label="Status"]')
+    await click('[role="dialog"] button', 'Working')
+    await close()
+    await show({ view: 'projects' })
+    assert.equal(listed(sections()).length, 3)
+    await show({ view: 'activity' })
+    assert.deepEqual(listed(sections()), ['office/same'])
+    assert.deepEqual(selected, [])
+    assert.deepEqual(commands, [])
+    await act(() => card('office/same').click())
+    assert.deepEqual(selected, ['office/same'])
+    await click('[role="status"] button', 'Show')
+    assert.equal(listed(sections()).length, 3)
   })
 })

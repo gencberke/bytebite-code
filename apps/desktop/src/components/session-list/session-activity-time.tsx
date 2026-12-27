@@ -62,10 +62,7 @@ export function ActivityTime({ timestamp }: { timestamp: number }) {
   return useSyncExternalStore(clock.subscribeMinute ?? clock.subscribe, () => activityTimeLabel(timestamp, now()))
 }
 
-const liveStates = new Set<SessionState>(['working', 'background', 'needs-approval', 'needs-answer'])
-
 export function SessionAge({ session }: { session: { state: SessionState } & SessionActivity }) {
-  if (liveStates.has(session.state)) return null
   return (
     <span data-slot="activity-age" className="whitespace-nowrap tabular-nums">
       {'timeLabel' in session ? session.timeLabel : <ActivityTime timestamp={session.lastActivityAtMs} />}

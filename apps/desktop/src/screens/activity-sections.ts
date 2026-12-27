@@ -60,7 +60,8 @@ export function activitySections(
   background: (session: SessionSummary) => BackgroundActivity | undefined,
   todayStartMs: number,
   now = Date.now(),
-  readAt?: (session: SessionSummary) => number | undefined
+  readAt?: (session: SessionSummary) => number | undefined,
+  include?: (session: SessionSummary, state: SessionState, attention: boolean) => boolean
 ): ActivitySection[] {
   const needsYou: { session: SessionSummary; rank: number }[] = []
   const working: SessionSummary[] = []
@@ -71,6 +72,7 @@ export function activitySections(
     const state = sessionState(session, background(session))
     // A failed Turn is news until read, as its mark is (GEN-290); a waiting Request lasts until answered.
     const rank = state === 'failed' && !session.unread ? undefined : needsYouRank[state]
+    if (include && !include(session, state, rank !== undefined)) continue
     if (workingStates.has(state)) working.push(session)
     else if (grouping.attention && rank !== undefined) needsYou.push({ session, rank })
     else if (state === 'done') {

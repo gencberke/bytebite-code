@@ -228,7 +228,9 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
       observed.shortcuts.push({ key, delivered: true })
     } catch {
       observed.shortcuts.push({ key, delivered: false, fallback: 'Activity view toggle' })
-      await browser().$(toggleSelector).click()
+      await browser()
+        .$(activity ? toggleSelector : 'button[aria-label="Projects view"]')
+        .click()
       await until(async () => (await pressed()) === activity, `toggle shows ${activity ? 'Activity' : 'Projects'}`)
     }
   }
@@ -287,40 +289,16 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
       (selector) => document.querySelector(selector)?.scrollIntoView({ block: 'start' }),
       `${settingsPageSelector} section[aria-label="${label}"]`
     )
-  /**
-   * Right-clicks the view button for the Activity grouping menu. The embedded web view may not turn a
-   * driver's right-click into a contextmenu event (as ui-focus F4 records); then the event is sent
-   * directly and the observation says so.
-   */
   const openGroupingMenu = async () => {
-    await browser().$(toggleSelector).click({ button: 'right' })
-    try {
-      await until(async () => (await groupings()).length === 2, 'a real right-click opens the grouping menu', 2000)
-      observed.activity.orderMenuOpenedBy = 'right-click'
-      return
-    } catch {
-      observed.activity.orderMenuOpenedBy = 'contextmenu event (the driver right-click opened nothing)'
-    }
-    await browser().execute((selector) => {
-      const button = document.querySelector(selector)
-      const box = button.getBoundingClientRect()
-      button.dispatchEvent(
-        new MouseEvent('contextmenu', {
-          bubbles: true,
-          cancelable: true,
-          clientX: box.left + 4,
-          clientY: box.bottom - 4
-        })
-      )
-    }, toggleSelector)
+    await openMenu(app, 'button[aria-label="Activity settings"]')
     await until(async () => (await groupings()).length === 2, 'the Activity grouping menu opens')
+    observed.activity.orderMenuOpenedBy = 'Activity settings'
   }
   const groupings = () =>
     browser().execute(() =>
-      [...document.querySelectorAll('[role="menuitemcheckbox"]')].map((item) => [
-        item.textContent,
-        item.getAttribute('aria-checked')
-      ])
+      [...document.querySelectorAll('[role="menuitemcheckbox"]')]
+        .slice(0, 2)
+        .map((item) => [item.textContent, item.getAttribute('aria-checked')])
     )
   const toggleGrouping = (label) =>
     browser().execute((label) => {
@@ -498,6 +476,21 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     combined.sections
   )
   await capture('m2-activity-combined')
+  await browser().$('button[aria-label="Status"]').click()
+  await browser().$('[role="dialog"]').$('button=Working').click()
+  await browser().keys('Escape')
+  await observe('Working filters the list down to the running Session', async () =>
+    isDeepStrictEqual((await sidebar()).rows, [ids.working])
+  )
+  const filtered = await sidebar()
+  expect(
+    filtered.open === combined.open && (filtered.selected === null || filtered.selected === combined.selected),
+    'filtering leaves the conversation open',
+    filtered.open
+  )
+  await capture('m2-activity-filtered')
+  await browser().$('aside [role="status"]').$('button=Show').click()
+  await observe('Show reveals hidden requests', async () => listedOnce(await sidebar()))
   await openGroupingMenu()
   observed.activity.initialGroups = await groupings()
   expect(

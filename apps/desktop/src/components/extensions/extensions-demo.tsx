@@ -110,12 +110,8 @@ export function ExtensionsDemo({ start = 'discover', narrow = false }: { start?:
   }
   const sidebar = (
     <SidebarContent
-      actions={
-        <>
-          <SidebarViewToggle view={view} onViewChange={setView} />
-          <SidebarSearchButton />
-        </>
-      }
+      actions={<SidebarSearchButton />}
+      filter={<SidebarViewToggle view={view} onViewChange={setView} />}
       nav={
         <>
           <SidebarNavButton

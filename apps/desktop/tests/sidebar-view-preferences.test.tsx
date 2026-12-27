@@ -220,7 +220,7 @@ test('the sidebar view and Activity groups are saved, restored, and a refused sa
     await React.act(async () => {
       toggle().dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }))
     })
-    const checks = () => [...window.document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')]
+    const checks = () => [...window.document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].slice(0, 2)
     assert.deepEqual(
       checks().map((item) => [item.textContent, item.getAttribute('aria-checked')]),
       [
@@ -250,7 +250,7 @@ test('the sidebar view and Activity groups are saved, restored, and a refused sa
     await flush()
     assert.deepEqual(stored, { view: 'activity', activityGrouping: { attention: false, lastActivity: false } })
     const reset = window.document.querySelector<HTMLElement>('[role="menuitem"]')!
-    assert.equal(reset.textContent, 'Reset filters')
+    assert.equal(reset.textContent, 'Reset to defaults')
     await React.act(async () => reset.click())
     await flush()
     assert.equal(checks().length, 0)
@@ -265,7 +265,9 @@ test('the sidebar view and Activity groups are saved, restored, and a refused sa
     assert.ok(savedMessage())
     refuse = true
     const held = engine.hold((call) => call.name === 'dispatch' && isSidebarSave(call.args.command))
-    await React.act(async () => toggle().click())
+    await React.act(async () =>
+      container.querySelector<HTMLButtonElement>('button[aria-label="Projects view"]')!.click()
+    )
     assert.equal(toggle().getAttribute('aria-pressed'), 'false', 'the choice shows at once')
     held.release()
     await flush()
@@ -300,6 +302,28 @@ test('the sidebar view and Activity groups are saved, restored, and a refused sa
     await press('ArrowDown')
     await flush()
     assert.equal(controller.read().selected, 'waiting', 'next follows the combined sidebar, even for an old request')
+    const status = container.querySelector<HTMLButtonElement>('button[aria-label="Status"]')!
+    await React.act(async () => status.click())
+    const working = [...window.document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+      (button) => button.textContent === 'Working'
+    )!
+    await React.act(async () => working.click())
+    await React.act(async () => {
+      window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    await flush()
+    assert.deepEqual(sectionLabels(), ['Working'])
+    const heading = container.querySelector<HTMLButtonElement>('[data-slot="session-section"] header button')!
+    await React.act(async () => heading.click())
+    assert.equal(container.querySelector('[data-session-row-id]'), null)
+    await press('ArrowDown')
+    await flush()
+    assert.equal(controller.read().selected, 'waiting', 'navigation skips folded sections')
+    await React.act(async () => heading.click())
+    assert.equal(heading.getAttribute('aria-expanded'), 'true')
+    await press('ArrowDown')
+    await flush()
+    assert.equal(controller.read().selected, 'running', 'navigation skips hidden Sessions')
   } finally {
     await React.act(async () => root.unmount())
     app.close()

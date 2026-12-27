@@ -237,8 +237,8 @@ Use `pnpm test:native --ui-parity --case composer-design` to open the live
 launch controls, select a Git Project whose headline names it and its branch,
 check a narrow window, send a message and stop its Turn with both side panels
 open at the 800px minimum. There the card composer's foot must drop to one row
-of icons over an empty draft with two lines' room, and the window bar over the
-sidebar must hold its toggle and the Activity view toggle. The case pairs the
+of icons over an empty draft with two lines' room, and the sidebar must offer
+its window toggle and Activity above the list. The case pairs the
 New session canvas with `new-session/new-session:gitProjectReady` and the
 working card with `composer/composer:workingCodex` (GEN-290, accepted
 2026-12-05), in light and dark and captures the launch glow in the Warm and Cool
@@ -1545,7 +1545,7 @@ person.
 of the scripted Codex peer: a failed Turn, then settled, pinned, projectless,
 waiting-for-approval and working Sessions, the read failure in Recent and,
 marked unread, in Needs you before the approval (GEN-290), ⌘1/⌘2, all four combinations of the Activity checkboxes from
-the view button's right-click, a card's worktree from a worktree Project, the saved
+Activity settings, filtering to Working and revealing hidden requests, a card's worktree from a worktree Project, the saved
 view across relaunch, Archive from the Session menu and its working-Turn
 refusal, the Activity archive shortcut, independent archive and deletion presets (Off, 3, 7, 30 days), Open, Restore from the
 composer and the list, and archive state across relaunch. Refused saves come

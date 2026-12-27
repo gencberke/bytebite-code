@@ -1,7 +1,17 @@
 import type { BackgroundActivity, BackgroundSessions } from '@/app-source/background-tasks-source'
 import { foldedGroups, rememberFoldedGroups } from '@/app/project-preferences'
 import { ComposeEditSquareIcon, GridIcon, PluginIcon, PlusIcon } from '@/components/ui/icons'
-import { type ReactNode, memo, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import {
+  type ReactNode,
+  memo,
+  useContext,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore
+} from 'react'
 import type { Command, Project, SessionSummary, WorkspaceCheckout } from '@/generated/contracts'
 import type { SidebarView } from '@/app-source/sidebar-preferences-source'
 import { defaultActivityGrouping, type ActivityGrouping } from '@/lib/activity-grouping'
@@ -25,7 +35,11 @@ import type { ListMemory } from '@/lib/list-memory'
 import type { SessionPreviewView } from '@/components/session-list/session-preview-view'
 import { sidebarLabels } from '@/components/session-list/session-list-wording'
 import { IconButton } from '@/components/ui/icon-button'
-import { activitySections } from './activity-sections'
+import { activityList, projectKey } from './activity-list'
+import { activityPreferences, rememberActivity, toggleActivitySection } from '@/app/activity-preferences'
+import { ActivityFilterBar, ActivityNotice } from '@/components/app-shell/activity-filter-bar'
+import { providerDisplayName } from './provider-mapping'
+import { activityLabels } from '@/components/session-list/session-list-wording'
 import { PresentationClock } from '@/lib/presentation-clock'
 import { useTodayStart } from './use-today-start'
 import {
@@ -87,7 +101,7 @@ type Props = SidebarPart & {
   activityGrouping?: ActivityGrouping
   /** Absent while the view cannot be chosen: the toggle holds its place and says so. */
   onViewChange?: (view: SidebarView) => void
-  /** The view toggle's right-click; changing the grouping also shows Activity. */
+  /** Changing the grouping also shows Activity. */
   onActivityGroupingChange?: (grouping: ActivityGrouping) => void
 }
 
@@ -102,7 +116,7 @@ type SidebarSessionItemProps = {
   readAtMs?: number
   current: boolean
   underProject: boolean
-  /** In Activity: a three-line card with its Project and worktree. */
+  /** In Activity: a two-line card with its Project and worktree. */
   card?: { project?: Project; checkout?: WorkspaceCheckout; device?: SessionDevice }
   renaming: boolean
   onSelect: (id: string) => void
@@ -308,38 +322,57 @@ export function SessionSidebar({
   const todayStart = useTodayStart()
   const clock = useContext(PresentationClock)
   const [expiryTick, refresh] = useReducer((value: number) => value + 1, 0)
-  const cardOwners = useMemo(() => {
-    const owners = new Map<SessionSummary, SidebarPart>()
-    if (activity) for (const part of others ?? []) for (const session of part.sessions) owners.set(session, part)
-    return owners
-  }, [activity, others])
-  const sections = useMemo(() => {
-    if (!activity) return []
-    return activitySections(
-      others ? [...sessions, ...others.flatMap((part) => part.sessions)] : sessions,
-      activityGrouping,
-      (session) =>
-        (cardOwners.has(session) ? cardOwners.get(session)?.backgroundTaskSessions : backgroundTaskSessions)?.get(
-          session.id
-        ),
-      todayStart,
-      clock.now(),
-      (session) => (cardOwners.has(session) ? cardOwners.get(session)?.readAtMs : own.readAtMs)?.[session.id]
-    )
+  const store = activityPreferences()
+  const preferences = useSyncExternalStore(store.subscribe, store.read)
+  const { filters } = preferences
+  const options = useMemo(() => {
+    if (!activity) return {}
+    const inputs = [...(others ?? [])]
+    inputs.splice(before, 0, own)
+    const providers = new Set<string>()
+    const environment = inputs.map((part) => ({
+      id: part.id || 'local',
+      label: part.device?.name ?? activityLabels.local,
+      laptop: part.device?.kind === 'laptop'
+    }))
+    const project = inputs.flatMap((part) => {
+      for (const session of part.sessions) providers.add(session.provider)
+      return part.projects.map((item) => ({
+        id: projectKey(part.id, item.id),
+        label: part.device ? item.name + ' · ' + part.device.name : item.name
+      }))
+    })
+    project.push({ id: 'none', label: activityLabels.withoutProject })
+    return {
+      environment,
+      project,
+      provider: [...providers].sort().map((id) => ({ id, label: providerDisplayName(id) }))
+    }
+  }, [activity, own.id, own.device, own.projects, sessions, others, before])
+  const {
+    sections,
+    owners: cardOwners,
+    nextExpiry,
+    hidden
+  } = useMemo(() => {
+    if (!activity)
+      return { sections: [], owners: new Map<SessionSummary, SidebarPart>(), hidden: 0, nextExpiry: undefined }
+    return activityList(own, others, activityGrouping, filters, todayStart, clock.now())
   }, [
     activity,
     sessions,
     others,
-    cardOwners,
     activityGrouping,
+    filters,
     backgroundTaskSessions,
+    own.id,
+    own.checkouts,
     own.readAtMs,
     todayStart,
     clock,
     expiryTick
   ])
-  // Share the icon clock, but regroup only when the next read Done mark fades.
-  const nextExpiry = sections.find((section) => section.id === 'done')?.nextExpiry
+  // Share the icon clock, but regroup only when the next relevant read mark fades.
   useEffect(() => {
     if (nextExpiry === undefined) return
     const check = () => {
@@ -523,12 +556,6 @@ export function SessionSidebar({
       memory={memory}
       actions={
         <>
-          <SidebarViewToggle
-            view={view}
-            onViewChange={onViewChange}
-            activityGrouping={activityGrouping}
-            onActivityGroupingChange={onActivityGroupingChange}
-          />
           <SidebarSearchButton onOpen={onSearch} />
           {mobile && canOperate && (
             <IconButton
@@ -542,7 +569,22 @@ export function SessionSidebar({
         </>
       }
       title={mobile ? sidebarLabels.sessions : undefined}
-      filter={mobileAccount}
+      filter={
+        <SidebarViewToggle
+          view={view}
+          onViewChange={onViewChange}
+          activityGrouping={activityGrouping}
+          onActivityGroupingChange={onActivityGroupingChange}
+          preferences={preferences}
+          onPreferences={rememberActivity}
+        >
+          {activity ? (
+            <ActivityFilterBar preferences={preferences} options={options} onChange={rememberActivity} />
+          ) : (
+            mobileAccount
+          )}
+        </SidebarViewToggle>
+      }
       nav={
         mobile ? undefined : (
           <>
@@ -578,7 +620,13 @@ export function SessionSidebar({
       {activity ? (
         <SessionFocusKeeper>
           {sections.map((section) => (
-            <SessionSection key={section.id} label={section.label} count={section.count}>
+            <SessionSection
+              key={section.id}
+              label={section.label}
+              count={section.count}
+              expanded={!preferences.folded.includes(section.id)}
+              onToggle={() => toggleActivitySection(section.id)}
+            >
               {renderGroup(
                 section.sessions,
                 (session) => cardOwners.get(session) ?? own,
@@ -593,6 +641,11 @@ export function SessionSidebar({
               )}
             </SessionSection>
           ))}
+          <ActivityNotice
+            hidden={hidden}
+            empty={!sections.length && Object.keys(filters).length > 0}
+            onClear={() => rememberActivity({ ...preferences, filters: {} })}
+          />
         </SessionFocusKeeper>
       ) : parts.length === 1 ? (
         renderProjects(own)

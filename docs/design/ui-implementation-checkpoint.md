@@ -22,6 +22,15 @@ The retention decision on GEN-335 is separate.
 
 ## Surface references
 
+**Activity filters and cards ([GEN-407](https://linear.app/gencberke/issue/GEN-407)).**
+On 2026-12-27 the owner approved the right sidebar in the
+[comparison](../images/activity-compact.png) and the [narrow layout](../images/activity-narrow.png).
+These are the original isolated compact study on the GEN-400 sidebar with
+the Done group from `931fd73c` (280 × 758 dark and 220 × 758 light, neutral,
+2×). Use the borderless filter bar, two-line cards, age before state and
+harness at bottom right. The previous three-line card is on the left for
+comparison. This approval covers the design. See the issue for app evidence.
+
 **Files and continuous previews ([GEN-397](https://linear.app/gencberke/issue/GEN-397)).**
 The owner accepted the compact tab strip with tool icons, Files search
 and tree, and frameless continuous reading on 2026-12-26 after checking

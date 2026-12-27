@@ -1,3 +1,8 @@
+import { useContext } from 'react'
+import { activityPreferences } from '@/app/activity-preferences'
+import { EnvironmentListsContext, type EnvironmentList } from '@/app/environment-lists'
+import { EnvironmentContext } from '@/components/remote/environment'
+import { activityList } from './activity-list'
 import type { SessionController } from '@/app/session-controller'
 import type { SessionIdActions, SessionMenuActions } from '@/components/session-list/session-menu'
 import { archiveFailed, copyIdFailed } from '@/components/session-list/session-list-wording'
@@ -17,19 +22,9 @@ function backgroundOf(controller: SessionController) {
  * The Sessions in the order the sidebar lists them, in the view it shows: a delegated child its
  * active parent leads to is not among them (D-77, sixth outside review).
  */
-function sidebarOrder(controller: SessionController, listOwner: SessionController) {
-  const { sessions: all, projects, readAtMs } = controller.sidebar.read()
+function projectOrder(controller: SessionController) {
+  const { sessions: all, projects } = controller.sidebar.read()
   const sessions = listedSessions(all)
-  const preferences = listOwner.source.sidebarPreferences?.read()
-  if (preferences?.view === 'activity')
-    return activitySections(
-      sessions,
-      preferences.activityGrouping,
-      backgroundOf(controller),
-      localDayStart(Date.now()),
-      Date.now(),
-      (session) => readAtMs[session.id]
-    ).flatMap((section) => section.sessions)
   const allSessions = orderedSessions(sessions)
   const allProjects = orderedProjects(projects)
   return [
@@ -57,21 +52,16 @@ export function nextWaitingSession(controller: SessionController, selected: stri
   return next?.id === selected ? undefined : next
 }
 
-/** Selects the Session `step` rows away from the selected one, in the sidebar's list order. */
-function changeSelection(
-  controller: SessionController,
-  selected: string | undefined,
-  step: number,
-  listOwner: SessionController,
-  onOpenSession?: () => void
-) {
-  const listOrder = sidebarOrder(controller, listOwner)
-  if (!listOrder.length) return
-  const current = listOrder.findIndex((row) => row.id === selected)
-  const next =
-    current < 0 ? (step > 0 ? 0 : listOrder.length - 1) : Math.max(0, Math.min(listOrder.length - 1, current + step))
-  onOpenSession?.()
-  void controller.select(listOrder[next]!.id)
+function navigationPart(controller: SessionController, id?: string, other?: EnvironmentList) {
+  const { sessions, readAtMs } = controller.sidebar.read()
+  return {
+    id,
+    other,
+    sessions: listedSessions(sessions),
+    readAtMs,
+    backgroundTaskSessions: controller.source.backgroundTasks?.backgroundTaskSessions(),
+    checkouts: controller.source.sessionCheckouts?.read()
+  }
 }
 
 /** The Session screen's keyboard shortcuts; the frame supplies the ones that change its own state. */
@@ -103,6 +93,42 @@ export function useSessionShortcuts(
     onShowShortcuts?: () => void
   }
 ) {
+  const menu = useContext(EnvironmentContext)
+  const environments = useContext(EnvironmentListsContext)
+  const changeSelection = (step: number) => {
+    const preferences = listOwner.source.sidebarPreferences?.read()
+    const now = Date.now()
+    const { filters, folded } = activityPreferences().read()
+    const activity =
+      preferences?.view === 'activity'
+        ? activityList(
+            navigationPart(controller, menu?.id),
+            environments
+              ?.read()
+              .filter((list) => list.id !== menu?.id)
+              .map((list) => navigationPart(list.controller, list.id, list)),
+            preferences.activityGrouping,
+            filters,
+            localDayStart(now),
+            now
+          )
+        : undefined
+    const rows = activity
+      ? activity.sections.flatMap((section) => (folded.includes(section.id) ? [] : section.sessions))
+      : projectOrder(controller)
+    if (!rows.length) return
+    const current = rows.findIndex((row) => row.id === selected && !activity?.owners.has(row))
+    const index =
+      current < 0 ? (step > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, current + step))
+    const row = rows[index]!
+    const other = activity?.owners.get(row)?.other
+    onOpenSession?.()
+    if (other && environments && menu) {
+      other.open(row.id)
+      environments.arriving = true
+      menu.onSelect(other.id)
+    } else void controller.select(row.id)
+  }
   const canOperate = controller.source.canOperate?.() ?? true
   const requestClose = controller.platform.requestWindowClose
   const closeWindow = requestClose
@@ -136,8 +162,8 @@ export function useSessionShortcuts(
           void controller.select(next.id)
         }
       },
-      'previous-session': () => changeSelection(controller, selected, -1, listOwner, onOpenSession),
-      'next-session': () => changeSelection(controller, selected, 1, listOwner, onOpenSession),
+      'previous-session': () => changeSelection(-1),
+      'next-session': () => changeSelection(1),
       'projects-view': listOwner.source.sidebarPreferences
         ? () => chooseSidebar(listOwner, { view: 'projects' })
         : undefined,

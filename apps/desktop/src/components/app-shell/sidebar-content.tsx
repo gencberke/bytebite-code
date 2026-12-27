@@ -5,11 +5,11 @@ import { isWindowsPlatform } from '@/lib/desktop-platform'
 
 type SidebarContentProps = {
   title?: string
-  /** Icons at the right of the app's name: the view toggle and search. */
+  /** Icons at the right of the app's name: search and mobile actions. */
   actions?: ReactNode
   /** Fixed entries at the top (`SidebarNavButton`): New session, later other destinations. */
   nav?: ReactNode
-  /** Narrows the list, on a phone: which computers it shows. */
+  /** View and filter controls above the scrolling list. */
   filter?: ReactNode
   /** The session list: sections and project groups. It scrolls; the entries stay. */
   children: ReactNode
@@ -19,7 +19,7 @@ type SidebarContentProps = {
 }
 
 /**
- * The sidebar under the window bar, after Codex: the app's name with the view toggle and search
+ * The sidebar under the window bar, after Codex: the app's name with search
  * at its right, the fixed entries, then the scrolling session list. The status bar is the
  * sidebar's foot.
  */

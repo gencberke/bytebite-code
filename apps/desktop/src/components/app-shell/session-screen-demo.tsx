@@ -133,20 +133,17 @@ export function SessionScreen({
         }
         sidebar={
           <SidebarContent
-            actions={
-              <>
-                <SidebarViewToggle
-                  view={view}
-                  onViewChange={setView}
-                  activityGrouping={activityGrouping}
-                  onActivityGroupingChange={(grouping) => {
-                    setActivityGrouping(grouping)
-                    setView('activity')
-                  }}
-                />
-                {/* As the app: Search holds its place, dimmed, until it is connected (GEN-49). */}
-                <SidebarSearchButton />
-              </>
+            actions={<SidebarSearchButton />}
+            filter={
+              <SidebarViewToggle
+                view={view}
+                onViewChange={setView}
+                activityGrouping={activityGrouping}
+                onActivityGroupingChange={(grouping) => {
+                  setActivityGrouping(grouping)
+                  setView('activity')
+                }}
+              />
             }
             nav={
               <SidebarNavButton

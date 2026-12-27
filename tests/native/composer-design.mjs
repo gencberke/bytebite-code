@@ -28,8 +28,7 @@ export async function composerDesign(app, { shot, viewport }) {
   await app.seedProject(project)
   await app.chooseProject('ledger-api')
 
-  // The sidebar toggle stays beside the traffic lights; the view toggle sits beside the app's name
-  // at the top of the sidebar and starts in Projects view.
+  // The sidebar toggle stays beside the traffic lights; the list starts in Projects view.
   const viewToggle = browser.$('aside button[aria-label="Activity view"]')
   assert.equal(await viewToggle.getAttribute('aria-pressed'), 'false')
   assert.ok(await browser.$('header button[aria-label="Hide sidebar"]').isDisplayed())
@@ -115,7 +114,7 @@ export async function composerDesign(app, { shot, viewport }) {
   await app.terminal('interrupted', { expand: false })
   await composer.$('button[aria-label="Send"]').waitForDisplayed()
   app.result.assertions.push(
-    'An actual Git Project was selected and the headline named it and its branch, the model menu opened on its harness rail, the card fit an 800px window even with the side panel open, its foot dropping to one row of icons over an empty draft with two lines of room, the window bar over the sidebar held its toggle and the Activity view toggle in Projects view, and the round Send and Stop buttons started and interrupted the Turn.'
+    'An actual Git Project was selected and the headline named it and its branch, the model menu opened on its harness rail, the card fit an 800px window even with the side panel open, its foot dropping to one row of icons over an empty draft with two lines of room, the sidebar offered Activity while showing Projects, and the round Send and Stop buttons started and interrupted the Turn.'
   )
 }
 

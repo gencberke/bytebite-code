@@ -22,13 +22,14 @@ export function showMoreSessions(count: number) {
 /** The Activity view's sections: by attention, then the Working section and date groups by last activity. */
 export const activityLabels = {
   offline: 'Offline',
+  local: 'This computer',
   needsYou: 'Needs you',
   working: 'Working',
   done: 'Done',
   recent: 'Recent',
   today: 'Today',
   yesterday: 'Yesterday',
-  /** The first line of a card whose Session has no Project, as the Project picker says it. */
+  /** The second line of a card whose Session has no Project, as the Project picker says it. */
   withoutProject: 'Without a project'
 }
 

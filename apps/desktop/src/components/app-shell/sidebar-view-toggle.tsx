@@ -1,97 +1,127 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { defaultActivityGrouping, type ActivityGrouping } from '@/lib/activity-grouping'
-import { FilterIcon } from '@/components/ui/icons'
-import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
+import { defaultFilters, type FilterPreferences } from '@/lib/activity-filters'
+import { Button } from '@/components/ui/button'
+import { SettingsSliderIcon } from '@/components/ui/icons'
 import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuLabel,
-  ContextMenuCheckboxItem,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger
-} from '@/components/ui/context-menu'
-import { IconButton } from '@/components/ui/icon-button'
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuCheckboxItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuItem
+} from '@/components/ui/dropdown-menu'
+import { filterLabels } from './activity-filter-bar'
+import { cn } from '@/lib/class-names'
 
 export type SidebarView = 'projects' | 'activity'
 
-const groupings = [
-  { key: 'attention', label: 'Attention' },
-  { key: 'lastActivity', label: 'Last activity' }
-] as const
-
 type SidebarViewToggleProps = {
   view: SidebarView
-  /** Absent while Activity view is not connected: the toggle holds its place and says so. */
   onViewChange?: (view: SidebarView) => void
   activityGrouping?: ActivityGrouping
-  /** Right-click changes the grouping and shows Activity. */
   onActivityGroupingChange?: (grouping: ActivityGrouping) => void
+  preferences?: FilterPreferences
+  onPreferences?: (value: FilterPreferences) => void
+  children?: ReactNode
 }
 
-/**
- * Switches the session list between Projects view and Activity view. Pressed is Activity: the
- * list then follows what happened last instead of the project groups. Right-click chooses how
- * Activity orders its Sessions.
- */
 export function SidebarViewToggle({
   view,
   onViewChange,
   activityGrouping = defaultActivityGrouping,
-  onActivityGroupingChange
+  onActivityGroupingChange,
+  preferences = defaultFilters,
+  onPreferences,
+  children
 }: SidebarViewToggleProps) {
-  const [overlay, setOverlay] = useState<'hint' | 'menu' | null>(null)
-  const activity = view === 'activity'
-  if (!onViewChange)
-    return (
-      <IconButton
-        label="Activity view"
-        tooltip="Activity view is not available yet"
-        aria-disabled
-        className="text-sidebar-secondary-foreground opacity-50 hover:bg-transparent active:scale-100"
-      >
-        <FilterIcon />
-      </IconButton>
-    )
-  const toggle = (
-    <IconButton
-      label="Activity view"
-      hint={<ShortcutHint id={activity ? 'projects-view' : 'activity-view'} />}
-      tooltipOpen={overlay === 'hint'}
-      onTooltipOpenChange={(open) => {
-        setOverlay((current) => (current === 'menu' ? current : open ? 'hint' : null))
-      }}
-      aria-pressed={activity}
-      onClick={() => onViewChange(activity ? 'projects' : 'activity')}
-      className="text-sidebar-secondary-foreground"
-    >
-      <FilterIcon />
-    </IconButton>
-  )
-  if (!onActivityGroupingChange) return toggle
+  const [open, setOpen] = useState(false)
+  if (!onViewChange) return children
+  const { pinned } = preferences
   return (
-    <ContextMenu modal={false} onOpenChange={(open) => setOverlay(open ? 'menu' : null)}>
-      <ContextMenuTrigger asChild>{toggle}</ContextMenuTrigger>
-      <ContextMenuContent className="min-w-44">
-        <ContextMenuLabel>Group by</ContextMenuLabel>
-        {groupings.map(({ key, label }) => (
-          <ContextMenuCheckboxItem
-            key={key}
-            checked={activityGrouping[key]}
-            onSelect={(event) => event.preventDefault()}
-            onCheckedChange={(checked) => onActivityGroupingChange({ ...activityGrouping, [key]: checked })}
-          >
-            {label}
-          </ContextMenuCheckboxItem>
-        ))}
-        <ContextMenuSeparator />
-        <ContextMenuItem
-          disabled={groupings.every(({ key }) => activityGrouping[key] === defaultActivityGrouping[key])}
-          onSelect={() => onActivityGroupingChange(defaultActivityGrouping)}
-        >
-          Reset filters
-        </ContextMenuItem>
-      </ContextMenuContent>
-    </ContextMenu>
+    <div className="flex shrink-0 flex-col gap-1 px-2 pb-2">
+      <div className="flex items-center gap-4 pl-2 pr-1 text-sidebar-secondary-foreground">
+        {(['projects', 'activity'] as const).map((key) => {
+          const label = key === 'projects' ? 'Projects' : 'Activity'
+          return (
+            <Button
+              key={key}
+              variant="ghost"
+              aria-label={label + ' view'}
+              aria-pressed={view === key}
+              onClick={() => onViewChange(key)}
+              onContextMenu={(event) => {
+                if (key === 'activity' && onActivityGroupingChange) {
+                  event.preventDefault()
+                  setOpen(true)
+                }
+              }}
+              className={cn(
+                'relative rounded-none px-0 hover:bg-transparent aria-pressed:bg-transparent',
+                view === key && 'text-sidebar-foreground'
+              )}
+            >
+              {label}
+              {view === key && <span className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-current" />}
+            </Button>
+          )
+        })}
+        {onActivityGroupingChange && (
+          <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
+            <DropdownMenuTrigger asChild>
+              <Button className="ml-auto" variant="ghost" size="icon-sm" aria-label="Activity settings">
+                <SettingsSliderIcon />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-52">
+              <DropdownMenuLabel>Group by</DropdownMenuLabel>
+              {(['attention', 'lastActivity'] as const).map((key) => (
+                <DropdownMenuCheckboxItem
+                  key={key}
+                  checked={activityGrouping[key]}
+                  onSelect={(e) => e.preventDefault()}
+                  onCheckedChange={(value) => onActivityGroupingChange({ ...activityGrouping, [key]: value })}
+                >
+                  {key === 'attention' ? 'Attention' : 'Last activity'}
+                </DropdownMenuCheckboxItem>
+              ))}
+              {onPreferences && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel>Show in filter bar (up to 2)</DropdownMenuLabel>
+                  {(['environment', 'status', 'project', 'provider', 'read'] as const).map((key) => (
+                    <DropdownMenuCheckboxItem
+                      key={key}
+                      checked={pinned.includes(key)}
+                      disabled={pinned.length >= 2 && !pinned.includes(key)}
+                      onSelect={(e) => e.preventDefault()}
+                      onCheckedChange={(value) =>
+                        onPreferences({
+                          ...preferences,
+                          pinned: value ? [...pinned, key] : pinned.filter((k) => k !== key)
+                        })
+                      }
+                    >
+                      {filterLabels[key]}
+                    </DropdownMenuCheckboxItem>
+                  ))}
+                </>
+              )}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onSelect={() => {
+                  onPreferences?.(defaultFilters)
+                  onActivityGroupingChange(defaultActivityGrouping)
+                }}
+              >
+                Reset to defaults
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </div>
+      {children}
+    </div>
   )
 }
