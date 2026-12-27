@@ -67,7 +67,7 @@ Run from the repository root. Test selection and commands live in testing.
 | `pnpm check --quick` | Check staged paths, or working tree changes if nothing is staged. Preview with `--dry-run`. Run [affected behavior checks](testing.md#change-to-check-selection) once. Only `pnpm check --quick --all` runs all 15 non-window steps. |
 | `pnpm test:engine --suite <target> [--test <name>]` | Run one staged engine suite/test; unknown or ambiguous selections fail. |
 | `pnpm check:rust-boundaries` | Reject forbidden Rust normal/build dependency paths. |
-| `pnpm check:platform-seams` | Reject Rust code that names an operating system outside the listed [platform seams](plans/windows-phase.md#platform-seams); `node scripts/platform-seams.mjs --list` prints every file that names one. Not part of `pnpm check` until the owner accepts the seam rule. |
+| `pnpm check:platform-seams` | Reject Rust code that names an operating system outside the listed [platform seams](workflows/platform-maintenance.md#platform-seams); `node scripts/platform-seams.mjs --list` prints every file that names one. Not part of `pnpm check` until the owner accepts the seam rule. |
 | `pnpm test:tooling` | Test spec structure, Rust boundary checks, engine test selection, aggregate outcomes, and native runner argument, fixture-pair and measurement tooling. |
 | `pnpm test:app` | Check controller, history and source ordering and reset behavior on the real source. |
 | `pnpm --dir apps/desktop test` | Run the rendered-component tests, including the selected UI SDK pattern checks (`apps/desktop/tests/*.test.tsx`). |

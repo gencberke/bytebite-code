@@ -25,6 +25,7 @@ are recorded in the [Capy appearance study](../design/capy-appearance-study.md).
 
 - [T3 Code side chats](t3code-side-chat-findings.md) — panel navigation, starting beside an active Turn, context limits and recovery for GEN-374.
 - [Remote access research](remote-access-findings.md) — T3 Connect, private relay options, host authority and Linux capacity for GEN-380.
+- [History disk space research and measurements](history-disk-space-findings.md) — T3 Code PR lessons, store breakdowns, unselected compression design and SQLite/engine benchmarks for GEN-388.
 - [t3code-inventory.md](t3code-inventory.md): every T3 Code capability with a keep / cut / later decision by the owner. Written in roadmap step 1; the decision column is filled in step 2.
 - [orca-screens.md](orca-screens.md): which Orca layout and component patterns carry which ByteBite Code concept.
 - [orca-composer-findings.md](orca-composer-findings.md), [orca-timeline-findings.md](orca-timeline-findings.md): Orca detail behind the composer and timeline sections of [orca-screens.md](orca-screens.md).

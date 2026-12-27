@@ -18,12 +18,8 @@ link for who is working, what is next and what waits for acceptance.
 | --- | --- |
 | [Resource stability](resource-stability.md) | Compare repeated sidebar and split-pane use before changing scheduling or cache limits ([GEN-395](https://linear.app/gencberke/issue/GEN-395)). |
 | [Remote access](remote-access.md) | Qualification and remaining evidence for the thirteen Remote capabilities ([GEN-380](https://linear.app/gencberke/issue/GEN-380)). |
-| [Documentation and project workflows](documentation.md) | Give owners, agents, contributors and users a short route from feedback to a supported release ([GEN-379](https://linear.app/gencberke/issue/GEN-379)). |
-| [Multi-Session workspace](multi-session.md) | Sidebar previews, Session references and up to two conversation panes ([GEN-367](https://linear.app/gencberke/issue/GEN-367)). |
-| [Provider activity](provider-activity.md) | Auxiliary requests, shared limit reads and Claude child usage ([GEN-369](https://linear.app/gencberke/issue/GEN-369)). |
 | [Workspace Changes read boundary](changes-read-boundary.md) | Workspace binding, Git read isolation, per-file patches and large status listings ([GEN-99](https://linear.app/gencberke/issue/GEN-99)). |
 | [ByteBite's ASCII identity](ascii-character-family.md) | The ocean scene, character family, decorated surfaces and icon ([GEN-271](https://linear.app/gencberke/issue/GEN-271)). |
-| [OpenCode provider adapter](opencode-adapter.md) | Code map, slices, probes and owner answers for the OpenCode adapter ([GEN-302](https://linear.app/gencberke/issue/GEN-302)). |
 | [Windows phase](windows-phase.md) | Experimental Windows 11 port, outstanding work and platform checks (D-86, [GEN-330](https://linear.app/gencberke/issue/GEN-330)). |
 | [Windows frame](windows-frame.md) | Host work and acceptance for the window buttons the app draws on Windows. |
 

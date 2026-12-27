@@ -35,7 +35,7 @@ The client needs one addition: OpenCode withdraws an open request with a
 `$/cancel_request` notification, which the client must accept without treating
 it as a protocol error.
 
-(Correction from the GEN-302 build plan, 2026-12-06, [plan](../plans/opencode-adapter.md).) Reading the client shows three additions, not one.
+(Correction from the GEN-302 build plan, 2026-12-06, [archived plan](../archive/opencode-adapter.md).) Reading the client shows three additions, not one.
 The client already decodes `$/cancel_request` as an ordinary notification; it
 needs a reader for the withdrawn request id. `session/set_config_option` must
 also accept the requested value from the `config_option_update` that follows
@@ -70,7 +70,7 @@ Session's workspace. Every launch:
    `session/set_config_option`. The effort option exists only after the model
    is set. Each setting counts as applied when the reply or the following
    `config_option_update` reports the requested value; no prompt is written
-   before that. (Correction from the GEN-302 build plan, 2026-12-06, [plan](../plans/opencode-adapter.md).) A Turn without an effort, for a model that
+   before that. (Correction from the GEN-302 build plan, 2026-12-06, [archived plan](../archive/opencode-adapter.md).) A Turn without an effort, for a model that
    offers one, applies `default`, so an effort restored by `session/load` never
    carries over unasked.
 
@@ -251,7 +251,7 @@ Of the points the build left open, the owner settled two on 2026-12-07
 (D-76): Stop now ends children, and a background child holds its runtime.
 Manual now uses the effective agent list. Still as built: a child's request between Turns is
 refused, and the conversation's own reply after a child ends is not shown
-([plan](../plans/opencode-adapter.md#subagents-on-opencode)).
+([archived plan](../archive/opencode-adapter.md#subagents-on-opencode)).
 
 ## Agent endpoint
 
@@ -619,7 +619,7 @@ Settled by the owner on 2026-12-06 (D-74), each as recommended:
    rules for the launched process through `OPENCODE_CONFIG_CONTENT`, writing
    nothing to the user's settings (see [Runtime modes](#runtime-modes)). How
    those rules rank against the user's own rules is still to be observed when
-   it is built. (Correction from the GEN-302 build plan, 2026-12-06, [plan](../plans/opencode-adapter.md).) OpenCode's permissions documentation says rules
+   it is built. (Correction from the GEN-302 build plan, 2026-12-06, [archived plan](../archive/opencode-adapter.md).) OpenCode's permissions documentation says rules
    from every source are appended in precedence order and the last match wins.
    If the launch value ranks above the user's files, its `ask` rules override
    the user's `deny` rules, and Full access would then allow what the user

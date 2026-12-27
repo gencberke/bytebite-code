@@ -1,5 +1,5 @@
-// The lists `scripts/platform-seams.mjs` checks. The seams follow the table in
-// docs/plans/windows-phase.md ("Platform seams"); a seam's files may name a
+// The lists `scripts/platform-seams.mjs` checks. See the platform seam rule in
+// docs/workflows/platform-maintenance.md#platform-seams; a seam's files may name a
 // platform. The two ledgers below it record what is not confined yet: each
 // entry is debt with a reason, removed when the code no longer names a platform.
 

@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { CONFINED_LATER, SEAMS, TESTS_OF_ONE_PLATFORM } from './platform-seam-list.mjs'
 
 // Rust code differs by operating system only inside a platform seam
-// (docs/plans/windows-phase.md, "Platform seams"). This check finds every Rust
+// (docs/workflows/platform-maintenance.md#platform-seams). This check finds every Rust
 // file that names a platform and requires it to be on one of three lists:
 // a seam, production code still to be confined to one, or a test that covers
 // one platform's mechanism. A platform named anywhere else fails, so the

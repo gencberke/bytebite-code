@@ -1,5 +1,7 @@
 # Multi-Session workspace
 
+> Archived 2026-12-27 from `docs/plans/multi-session.md`. [GEN-329](https://linear.app/gencberke/issue/GEN-329), [GEN-366](https://linear.app/gencberke/issue/GEN-366) and [GEN-367](https://linear.app/gencberke/issue/GEN-367) closed as Done on 2026-12-26. Current behavior lives in [Projects and Sessions](../specs/projects-and-sessions.md#multi-session-navigation). Note that the two-pane limit and narrowing tools had author tests and macOS WebKit captures after the 2026-12-23 independent review, and inherited history/archive Undo across panes had no separate native proof recorded in this plan.
+
 Status: active. Candidate ready for owner review. The owner assigned [GEN-329](https://linear.app/gencberke/issue/GEN-329),
 [GEN-366](https://linear.app/gencberke/issue/GEN-366) and
 [GEN-367](https://linear.app/gencberke/issue/GEN-367) together. Design and

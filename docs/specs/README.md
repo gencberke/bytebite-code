@@ -7,7 +7,9 @@ For a change that crosses boundaries, follow links to the owning rules.
 Check the [decision status](#decision-status) before implementing.
 Earlier references to D-50 explain how behavior was selected. [D-95](../decisions.md#d-95-bytebite-code-owns-product-decisions)
 governs new decisions. For a mixed draft, apply only the settled parts.
-For example, Session fork defers Bring back and History disk space separates shipped Part 1 from pending Part 2.
+For example, Session fork defers Bring back while Extensions remains draft.
+History disk space (`Status: agreed`) covers both approved Part 1 reclamation
+and opt-in Part 2 cleanup (off by default).
 
 ## Index
 

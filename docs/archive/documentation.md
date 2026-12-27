@@ -1,5 +1,7 @@
 # Documentation and project workflows
 
+> Archived 2026-12-27 from `docs/plans/documentation.md`. [GEN-379](https://linear.app/gencberke/issue/GEN-379) closed as Done on 2026-12-26 (`96c4f0cc..267da31d`). Current maintenance rules live in [documentation maintenance](../workflows/documentation.md) and the [documentation map](../README.md). Follow-up tooling landed separately under [GEN-387](https://linear.app/gencberke/issue/GEN-387).
+
 Status: active. [GEN-379](https://linear.app/gencberke/issue/GEN-379)
 owns progress and handoffs. On December 25, 2026 the owner requested the
 documentation changes below. This assignment covers instructions and public

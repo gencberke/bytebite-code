@@ -1,5 +1,7 @@
 # OpenCode provider adapter
 
+> Archived 2026-12-27 from `docs/plans/opencode-adapter.md`. [GEN-302](https://linear.app/gencberke/issue/GEN-302) closed as Done on 2026-12-26. Current behavior and provider differences live in the [OpenCode spec](../specs/opencode.md). Surviving limits preserved here: ACP updates carry no request id (an update from an earlier change arriving after a stale reply can still confirm it), and the post-reply wait relies on Tokio's cooperative budget under a flooding peer.
+
 Status: active. The original slice order below records the build from its
 starting revision. Check the linked issues and [M2 baseline](../status.md)
 before resuming. Earlier review results cover only their named revisions.

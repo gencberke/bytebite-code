@@ -106,3 +106,20 @@ the next candidate, including both Mac updates.
 For a new platform, name the first OS and CPU, define the supported flows,
 implement the native differences and provide a reproducible package and
 upgrade test before advertising support.
+
+## Platform seams
+
+A platform seam is a named place where behavior differs by operating system.
+Conditional compilation, `std::os::*`, `libc`, operating system APIs and
+absolute system paths belong only inside a seam; everything else stays
+platform-neutral. Each seam exposes one platform-neutral interface describing
+behavior and guarantees, with one file per platform (`macos.rs`, `windows.rs`,
+`linux.rs`, or `unix.rs` where shared) and a typed unavailable result where
+unimplemented.
+
+The enforced file allowlist and remaining debt ledgers live in
+[`scripts/platform-seam-list.mjs`](../../scripts/platform-seam-list.mjs).
+Run `pnpm check:platform-seams` to verify changes (`node scripts/platform-seams.mjs --list`
+prints every Rust file naming a platform). Keep the allowlist narrow and
+remove debt entries once code becomes platform-neutral. The original 17-seam
+design table is preserved in the [Windows phase plan](../plans/windows-phase.md#platform-seams).

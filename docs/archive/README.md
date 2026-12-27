@@ -15,6 +15,18 @@ a dated annotation or successor link, not silent rewriting of an observation.
 
 [Earlier visual references](design-pins-2026-12-13.md) preserve the original design revisions and comparisons.
 
+## Plans retired on 2026-12-27
+
+Earlier links to `docs/plans/<name>.md` resolve here by the same filename and
+heading. Surviving limits remain in the linked specs and each archived notice.
+
+| Delivery record | Current contract | Closed issues |
+| --- | --- | --- |
+| [Documentation and project workflows](documentation.md) | [documentation maintenance](../workflows/documentation.md), [documentation map](../README.md) | [GEN-379](https://linear.app/gencberke/issue/GEN-379) |
+| [Multi-Session workspace](multi-session.md) | [Projects and Sessions](../specs/projects-and-sessions.md#multi-session-navigation) | [GEN-329](https://linear.app/gencberke/issue/GEN-329), [GEN-366](https://linear.app/gencberke/issue/GEN-366), [GEN-367](https://linear.app/gencberke/issue/GEN-367) |
+| [OpenCode provider adapter](opencode-adapter.md) | [OpenCode](../specs/opencode.md) | [GEN-302](https://linear.app/gencberke/issue/GEN-302) |
+| [Provider activity](provider-activity.md) | [provider diagnostics](../specs/provider-diagnostics.md), [usage limits](../specs/usage-limits.md), [usage history](../specs/usage-history.md) | [GEN-369](https://linear.app/gencberke/issue/GEN-369) |
+
 ## Plans retired on 2026-12-25
 
 Earlier issue links to `docs/plans/<name>.md` resolve here by the same

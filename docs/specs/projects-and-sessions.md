@@ -233,7 +233,7 @@ The owner specified the three destinations, and at most two panes (2026-12-23). 
   target. Closing a pane leaves work, drafts and saved Sessions intact.
   A late response cannot redirect a newer selection or submit a message again.
   The layout lasts for the window. The existing Session panel settings survive
-  relaunch. See [the delivery plan](../plans/multi-session.md).
+  relaunch. See [the archived delivery plan](../archive/multi-session.md).
 
 ## UI
 

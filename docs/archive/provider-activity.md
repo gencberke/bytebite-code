@@ -1,5 +1,7 @@
 # Provider activity
 
+> Archived 2026-12-27 from `docs/plans/provider-activity.md`. [GEN-369](https://linear.app/gencberke/issue/GEN-369) closed as Done on 2026-12-26. Current behavior and limits live in [provider diagnostics](../specs/provider-diagnostics.md), [usage limits](../specs/usage-limits.md) and [usage history](../specs/usage-history.md) (history can establish a gap only where the preceding reply was scanned; title attempts have no verified token price).
+
 Status: active
 
 [GEN-369](https://linear.app/gencberke/issue/GEN-369) separates observable
