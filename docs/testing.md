@@ -91,8 +91,9 @@ acceptance open. Record it on the [existing issue](workflows/tracking.md).
 [Cargo defaults](../.cargo/config.toml) limit local compilation to two jobs.
 Development and test builds keep incremental compilation, assertions, overflow
 checks and backtrace locations. For variable inspection, temporarily set
-`CARGO_PROFILE_DEV_DEBUG=full` for the affected command. Release settings
-are unchanged and hosted packaging uses the runner's CPU count.
+`CARGO_PROFILE_DEV_DEBUG=full` for the affected command. Hosted packaging uses the
+runner's CPU count. The desktop release binary uses 64 code generation
+units with the normal release optimization level.
 
 Reuse the checkout's `target`. Avoid routine `cargo clean`, per-agent builds
 and sharing writable targets between worktrees. Skip Rust builds for isolated
@@ -256,7 +257,10 @@ Debug-build timings are not performance evidence.
 
 ## Command routes
 
-Run from the root. Node suites run files serially to bound memory.
+Run from the root. The aggregate app and component suites use at most
+two isolated file processes at once. Tooling and focused checks stay serial.
+The quick check batches paths under one coordinator per test runner. Per-file
+time and memory guards still apply.
 `pnpm check:ui` checks [class names](design/STYLEGUIDE.md#verifying-ui-work)
 for appearance changes. Visual comparison remains necessary.
 

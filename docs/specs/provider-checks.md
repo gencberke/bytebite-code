@@ -254,6 +254,9 @@ or provider installation, including work started during download. Take the
 [normal Quit path](window-close-and-quit.md), release history ownership and
 install only after clean shutdown. On failure before shutdown allow another
 check. After shutdown report a failed handoff and let the user reopen.
+On Linux the recognized installation selects a Debian or Arch archive
+and its matching updater signature. Respect package ownership and polkit.
+Use the same idle shutdown and relaunch checks for both formats.
 See [distribution](../workflows/release.md#signed-app-updates).
 
 ## Provider installation

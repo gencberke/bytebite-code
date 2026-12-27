@@ -31,6 +31,8 @@ const toolingTests = new Map([
   ['.claude/settings.json', ['agent-guard']],
   ['scripts/check.mjs', ['check-selection', 'check-outcome', 'fixture-impact']],
   ['scripts/release-checks.mjs', ['check-selection']],
+  ['scripts/arch-package.mjs', ['linux-package']],
+  ['scripts/update-package.mjs', ['linux-package', 'verify-release']],
   ['tests/remote/private-exchange.mjs', ['remote-exchange']],
   ['scripts/ui-capture.mjs', ['fixture-impact']],
   ['scripts/source-identity.mjs', ['check-selection', 'fixture-impact']],

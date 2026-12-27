@@ -6,16 +6,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { channelForVersion } from './release-version.mjs'
-import { assetName, linuxPublicKey } from './update-package.mjs'
+import { releaseFiles, linuxPublicKey } from './update-package.mjs'
 
 const repo = 'gencberke/bytebite-code'
 // Public Minisign keys pinned at each platform’s first signed release.
 // A different key would strand existing installations, even with a valid new signature.
-const keys = {
-  'x86_64-unknown-linux-gnu': linuxPublicKey,
-  'aarch64-apple-darwin': 'RWTQhNqZPKhI4tkKt3jizCbyoxW6ba0/Hg62jlGpjL7b/xupEdVyCyb8',
-  'x86_64-pc-windows-msvc': 'RWQiwnULZVdniMLFc2Gr9WszmrBqE9jYVc+k581xKK812ppkJYLqFXKJ'
-}
+const packages = [
+  [releaseFiles('x86_64-unknown-linux-gnu'), linuxPublicKey],
+  [releaseFiles('x86_64-unknown-linux-gnu', 'arch'), linuxPublicKey],
+  [releaseFiles('aarch64-apple-darwin'), 'RWTQhNqZPKhI4tkKt3jizCbyoxW6ba0/Hg62jlGpjL7b/xupEdVyCyb8'],
+  [releaseFiles('x86_64-pc-windows-msvc'), 'RWQiwnULZVdniMLFc2Gr9WszmrBqE9jYVc+k581xKK812ppkJYLqFXKJ']
+]
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const decode = (value) => Buffer.from(value, 'base64')
 
@@ -36,13 +37,11 @@ export function verifyUpdate(bytes, encoded, version, publicKey) {
 
 export function verifyAssets(version, assets, files) {
   const expected = []
-  for (const [triple, key] of Object.entries(keys)) {
-    const name = assetName(triple)
-    const sums = 'SHA256SUMS-' + triple
-    expected.push(name, name + '.sig', sums)
-    const checksums = [name, name + '.sig'].map((file) => hash(files.get(file)) + '  ' + file + '\n').join('')
+  for (const [[name, signature, sums], key] of packages) {
+    expected.push(name, signature, sums)
+    const checksums = [name, signature].map((file) => hash(files.get(file)) + '  ' + file + '\n').join('')
     assert.equal(files.get(sums).toString(), checksums)
-    verifyUpdate(files.get(name), files.get(name + '.sig'), version, key)
+    verifyUpdate(files.get(name), files.get(signature), version, key)
     console.log(name, hash(files.get(name)), 'signature and version verified')
   }
   assert.deepEqual(assets.map((a) => a.name).sort(), expected.sort())
@@ -61,11 +60,7 @@ async function check(draft) {
   const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
   const beta = channelForVersion(version) === 'beta'
   const files = new Map()
-  const names = Object.keys(keys).flatMap((triple) => [
-    assetName(triple),
-    assetName(triple) + '.sig',
-    'SHA256SUMS-' + triple
-  ])
+  const names = packages.flatMap(([files]) => files)
   if (draft) {
     const gh = (...args) => execFileSync('gh', ['release', ...args, '-R', repo], { encoding: 'utf8' })
     const release = JSON.parse(gh('view', tag, '--json', 'tagName,targetCommitish,isDraft,isPrerelease,assets'))
@@ -88,8 +83,11 @@ async function check(draft) {
     const release = releases.find((r) => r.tag_name === tag)
     assert.ok(release && !release.draft && release.prerelease === beta, 'Release missing from public update channel')
     assert.equal(JSON.parse(await download(api + '/commits/' + tag)).sha, sha)
-    for (const name of names)
-      files.set(name, await download('https://github.com/' + repo + '/releases/download/' + tag + '/' + name))
+    await Promise.all(
+      names.map(async (name) => {
+        files.set(name, await download('https://github.com/' + repo + '/releases/download/' + tag + '/' + name))
+      })
+    )
     verifyAssets(version, release.assets, files)
   }
   console.log(

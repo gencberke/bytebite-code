@@ -52,7 +52,15 @@ export function assetName(triple) {
   }
 }
 
-// Only expose the two public release assets and a target-specific checksums file.
+// pacman reserves <archive>.sig for its own OpenPGP signatures. The app
+// verifies a separate updater signature with the pinned Linux key.
+export function releaseFiles(triple, format) {
+  if (format === 'arch' && triple !== 'x86_64-unknown-linux-gnu') throw new Error('Arch requires Linux x86_64.')
+  const arch = format === 'arch'
+  const name = arch ? 'ByteBite-Code-linux-x64.pkg.tar.zst' : assetName(triple)
+  return [name, name + (arch ? '.updater.sig' : '.sig'), 'SHA256SUMS-' + triple + (arch ? '-arch' : '')]
+}
+
 export function stageUpdate(record, channel, startedAt) {
   if (channel === undefined) return
   const { source, version, triple, app, installer } = record
@@ -60,18 +68,21 @@ export function stageUpdate(record, channel, startedAt) {
   if (git('rev-parse', 'HEAD') !== source.commit || git('status', '--porcelain'))
     throw new Error('Source changed during packaging.')
   const file = installer ?? app + '.tar.gz'
-  const name = assetName(triple)
+  const [name, signature, checksums] = releaseFiles(triple, record.format)
   const directory = resolve('artifacts', 'updates', version, channel, triple)
   mkdirSync(directory, { recursive: true })
   const sums = []
-  for (const suffix of ['', '.sig']) {
+  for (const [suffix, asset] of [
+    ['', name],
+    ['.sig', signature]
+  ]) {
     const input = file + suffix
     const stats = statSync(input)
     if (!stats.size || stats.mtimeMs < startedAt) throw new Error('Missing fresh update asset: ' + input)
-    const target = join(directory, name + suffix)
+    const target = join(directory, asset)
     copyFileSync(input, target)
-    sums.push(createHash('sha256').update(readFileSync(target)).digest('hex') + '  ' + name + suffix)
+    sums.push(createHash('sha256').update(readFileSync(target)).digest('hex') + '  ' + asset)
   }
-  writeFileSync(join(directory, 'SHA256SUMS-' + triple), sums.join('\n') + '\n')
+  writeFileSync(join(directory, checksums), sums.join('\n') + '\n')
   console.log(`Ready for GitHub Release v${version} (${channel}, ${source.commit}): ${directory}`)
 }

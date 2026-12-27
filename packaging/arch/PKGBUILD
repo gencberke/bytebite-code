@@ -1,4 +1,4 @@
-# Local package for a verified production build. Run pnpm package --format arch
+# Arch package for a verified production build. Run pnpm package --format arch
 # --prepare-only first. makepkg runs in the generated directory, not here.
 pkgname=bytebite-code
 pkgver='@VERSION@'
@@ -8,8 +8,9 @@ arch=('x86_64')
 url='https://github.com/gencberke/bytebite-code'
 license=('MIT')
 depends=('glibc>=2.39' 'libgcc' 'openssl' 'gtk3' 'glib2' 'cairo' 'gdk-pixbuf2'
-         'dbus' 'libsoup3' 'webkit2gtk-4.1' 'curl' 'git' 'xdg-utils')
-optdepends=('gnome-keyring: Secret Service for Remote access, unless another provider is available')
+         'dbus' 'libsoup3' 'webkit2gtk-4.1' 'wayland' 'curl' 'git' 'xdg-utils')
+optdepends=('gnome-keyring: Secret Service for Remote access, unless another provider is available'
+            'polkit: authorize a signed system update from ByteBite Code')
 options=('!strip' '!debug')
 source=('bytebite-code.tar')
 sha256sums=('@SHA256@')

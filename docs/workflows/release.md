@@ -2,8 +2,8 @@
 
 Maintain [three desktop platforms](platform-maintenance.md). The signed
 Stable and Beta workflows package macOS arm64, Windows x64 and Linux x86_64
-(Debian and Ubuntu). [Local packages](../platforms.md#local-linux-packages),
-including Arch, and development builds use manual updates.
+(Debian, Ubuntu and Arch). [Local packages](../platforms.md#local-linux-packages)
+and development builds use manual updates.
 
 **Start a signed release from macOS or Windows.** Both channels require an explicit
 request. Ordinary pushes never start a release. Only **Publish release** after
@@ -64,8 +64,8 @@ for the offline lock refresh). Review changes and target gaps since each
    pushed but never dispatched, use **Run workflow** for that commit.
 3. Wait for **all** [Actions jobs](https://github.com/gencberke/bytebite-code/actions/workflows/desktop-release.yml).
    The macOS and Windows jobs run the non-window checks and updater selection
-   tests separately from packaging. The Linux packaging job tests updates before signing.
-   The verification job downloads the nine
+   tests separately from packaging. Linux tests update selection and installation in a parallel job.
+   Once checks and packages pass, verification downloads the twelve
    files and checks the channel, commit, hashes, pinned update keys and signed
    versions. A draft may exist even if a check failed. Hold it on any failure.
 4. On the candidate commit, `pnpm release:verify --draft` repeats the download
@@ -145,14 +145,18 @@ jobs. Each builds the same regular test targets, lists their cases and
 runs its share serially. The first shard also runs measurement targets and
 doc tests. Windows runs UI component tests separately. macOS keeps them
 with the other checks to leave a runner available for packaging.
-Retry only failed jobs on the same commit. Every shard must pass, even
-if package verification has already finished.
+Retry only failed jobs on the same commit. Every shard and Linux update job
+must pass before final verification.
 
 Checks and packaging keep separate caches of compiled Rust dependencies
 across version bumps. Engine shards share one cache per platform with
 the first shard as its only writer. Each cache requires the same OS, architecture, hosted image,
-toolchain, build profile, dependency inputs and local Wry patch. The [dependency key](../../scripts/release-cache.mjs)
-tracks the resolved graph. After checks or upload, exclude local and patched crates
+toolchain, build profile and local Wry patch. The [dependency key](../../scripts/release-cache.mjs)
+tracks the manifest inputs and locked graph. A partial hit reuses external
+crates from that runner family. Cargo checks fingerprints and rebuilds changed
+inputs under the lockfile. The new graph gets its own key. Development and
+signed builds share only external dependencies. Each job reports the cache
+state and the build or check time in its summary. After checks or upload, exclude local and patched crates
 before saving Cargo dependencies. No release bundle, installer or signing
 key belongs in the cache. A miss builds from scratch. A cache hit never
 skips package creation, launch checks or download verification. If results
@@ -192,14 +196,17 @@ a new candidate. Discard an obsolete draft only with approval.
 
 ## Verify each package
 
-Expect nine files for a three-platform draft. Each package below needs its
-matching `.sig` file and the listed checksum file. Keep the exact filenames.
+Expect twelve files for four packages on three platforms. Each package
+needs its signature and checksum file. Append `.sig` for Mac, Windows and
+Debian. Append `.updater.sig` for Arch to keep pacman’s OpenPGP namespace
+separate. Keep the exact filenames.
 
 | Target | Installer or update | Checksums |
 | --- | --- | --- |
 | Apple silicon | `ByteBite-Code-macos-arm64.app.tar.gz` | `SHA256SUMS-aarch64-apple-darwin` |
 | Windows x64 | `ByteBite-Code-windows-x64-setup.exe` | `SHA256SUMS-x86_64-pc-windows-msvc` |
-| Linux x86_64 | `ByteBite-Code-linux-x64.deb` | `SHA256SUMS-x86_64-unknown-linux-gnu` |
+| Debian / Ubuntu x86_64 | `ByteBite-Code-linux-x64.deb` | `SHA256SUMS-x86_64-unknown-linux-gnu` |
+| Arch x86_64 | `ByteBite-Code-linux-x64.pkg.tar.zst` | `SHA256SUMS-x86_64-unknown-linux-gnu-arch` |
 
 The workflow checks package contents. Record these additional checks separately.
 
@@ -269,9 +276,11 @@ Keep a current release for each supported target and channel in this window.
 Users with a local-only build install a signed distribution package once.
 On macOS extract the archive and move the app to Applications. On Windows
 quit the app and run the installer. On Debian 13 or Ubuntu 24.04 and newer,
-quit and run `sudo apt install ./ByteBite-Code-linux-x64.deb`. System updates
+quit and run `sudo apt install ./ByteBite-Code-linux-x64.deb`. On Arch Linux
+run `sudo pacman -U ./ByteBite-Code-linux-x64.pkg.tar.zst`. System updates
 require a graphical polkit agent and `pkexec`. The updater authenticates the
-final repacked Debian bytes and version before invoking APT. Users do not need development tools.
+final package bytes and version before invoking the owning package manager.
+See [Linux updates](../platforms.md#signed-linux-updates) for restrictions.
 
 **Settings → General → App updates** selects the channel. The app checks at
 launch and every six hours. Users can also check manually in the updates
@@ -299,7 +308,7 @@ signature is independent of Apple signing, notarization and Authenticode.
 | --- | --- | --- |
 | macOS | `pnpm package` builds and signs `target/release/bundle/macos/ByteBite Code.app` on the Mac. Use `pnpm package --identity "<name>"` when needed. | Inspect the checks in `artifacts/package/<run>/package.json`. The free preview uses `--identity -` for ad-hoc signing. Verify first launch on a clean Mac and disclose Gatekeeper warnings. Developer ID signing and notarization are separate. |
 | Windows 11 x64 | Experimental unsigned per-user NSIS installer from `pnpm package`. | Resolve signing, test clean installation, upgrade and removal, and verify the WebView2 bootstrapper on Windows. |
-| Linux x86_64 | Signed Debian package for Debian and Ubuntu. Arch remains [local](../platforms.md#local-linux-packages). | Check dependency resolution, the installed desktop and launcher, update authorization and restart. |
+| Linux x86_64 | Signed Debian and Arch packages from the same verified binaries. | Check dependency resolution, the installed desktop and launcher, update authorization and restart. |
 
 The [packaging script](../../scripts/package.mjs) checks the license, notices,
 absence of acceptance hooks, metadata and signatures. Reject a dirty build
@@ -324,6 +333,9 @@ locally, use the same clean candidate on each target. Set
 `TAURI_SIGNING_PRIVATE_KEY` to the absolute key file path and supply
 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` through a secure environment.
 Run `pnpm package --channel beta` or `pnpm package --channel stable`.
+For Linux, install `pacman-package-manager`, `makepkg`, `libarchive-tools`,
+`fakeroot` and `zstd` on the Ubuntu builder. The signed Linux command builds
+both formats from one checked Debian payload and verifies each before signing.
 Remove signing variables afterwards.
 
 Create one draft targeting the verified commit and attach the files from

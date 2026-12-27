@@ -186,11 +186,18 @@ export async function packageForLinux(channel) {
       JSON.stringify({ source, triple, version, file, sha256, files }, null, 2)
     )
     if (channel) {
-      // Only the final, normalized .deb may be signed.
+      // The Arch updater receives exactly the same checked host and launcher.
+      // Build both packages before signing either of them.
+      const archFile = await prepareArch({ ...build, debian: { root: unpacked, sha256 } })
       env.TAURI_SIGNING_PRIVATE_KEY_PATH = env.TAURI_SIGNING_PRIVATE_KEY
       delete env.TAURI_SIGNING_PRIVATE_KEY
-      run('pnpm', ['--dir', 'apps/desktop', 'tauri', 'signer', 'sign', '--app-version', version, file])
-      stageUpdate({ source, triple, version, installer: file }, channel, started)
+      for (const [format, installer] of [
+        ['deb', file],
+        ['arch', archFile]
+      ]) {
+        run('pnpm', ['--dir', 'apps/desktop', 'tauri', 'signer', 'sign', '--app-version', version, installer])
+        stageUpdate({ source, triple, version, installer, format }, channel, started)
+      }
     }
     console.log(`Verified ${file}\nSHA-256 ${sha256}`)
   } finally {

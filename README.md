@@ -33,8 +33,9 @@ copy before a manual install.
 | macOS on Apple silicon | Extract `ByteBite-Code-macos-arm64.app.tar.gz` and move ByteBite Code to Applications. |
 | Windows 11 x64 (experimental) | Run `ByteBite-Code-windows-x64-setup.exe` for your user. WebView2 setup may need internet access. |
 | Debian 13 and Ubuntu 24.04 or newer, x86_64 (experimental) | Run `sudo apt install ./ByteBite-Code-linux-x64.deb`. In-app updates require a graphical polkit agent and `pkexec`. |
+| Arch Linux x86_64 (experimental) | On an up-to-date system, run `sudo pacman -U ./ByteBite-Code-linux-x64.pkg.tar.zst`. In-app updates use pacman, `pkexec` and a graphical polkit agent. |
 
-The app verifies signed updates. The preview lacks Apple notarization and Windows Authenticode, so Gatekeeper or SmartScreen may warn or block launch. Use only the official release files. Choose **Settings → General → App updates** for Stable or Beta. The app checks at startup and every six hours. Finish active work before choosing **Update & restart** in the updates menu.
+The app verifies signed updates. On Arch the `.updater.sig` file is for ByteBite Code. Pacman uses its own signature policy. The preview lacks Apple notarization and Windows Authenticode, so Gatekeeper or SmartScreen may warn or block launch. Use only the official release files. Choose **Settings → General → App updates** for Stable or Beta. The app checks at startup and every six hours. Finish active work before choosing **Update & restart** in the updates menu.
 
 ByteBite Code works with **Codex, Claude Code, Antigravity and OpenCode** through their local command-line tools. Bring your own provider account. Each session keeps its own provider, conversation and work history.
 
@@ -74,7 +75,7 @@ runs as the host user. Grant it only to a device you control.
 ## Build from source
 
 For Windows, follow [Building on Windows](docs/platforms.md#building-on-windows).
-For Linux x86_64, follow [Building on Linux](docs/platforms.md#building-on-linux). Local Debian, Ubuntu and Arch Linux packages use manual updates.
+For Linux x86_64, follow [Building on Linux](docs/platforms.md#building-on-linux). Locally built packages use manual updates. To enable in-app updates, install an official release once.
 For macOS, use the steps below. Installed builds need no development toolchain.
 
 ## Run on macOS

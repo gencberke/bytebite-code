@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
-import { assetName } from '../../scripts/update-package.mjs'
+import { assetName, releaseFiles } from '../../scripts/update-package.mjs'
 import { archVersion, checkArchMetadata } from '../../scripts/arch-package.mjs'
 import { debianVersion, linuxOptions } from '../../scripts/linux-package.mjs'
 
@@ -32,6 +32,17 @@ test('Linux packaging defaults to Debian and never silently builds the wrong for
     record: 'package.json',
     prepareOnly: true
   })
+})
+
+test('Arch and Debian can share the Linux target without overwriting files or confusing pacman', () => {
+  const triple = 'x86_64-unknown-linux-gnu'
+  const deb = releaseFiles(triple)
+  const arch = releaseFiles(triple, 'arch')
+  assert.equal(new Set([...deb, ...arch]).size, 6)
+  assert.equal(deb[1], deb[0] + '.sig')
+  assert.equal(arch[0], 'ByteBite-Code-linux-x64.pkg.tar.zst')
+  assert.equal(arch[1], arch[0] + '.updater.sig')
+  assert.throws(() => releaseFiles('x86_64-pc-windows-msvc', 'arch'))
 })
 
 test('Arch metadata must name exactly one expected x86_64 package and release', () => {

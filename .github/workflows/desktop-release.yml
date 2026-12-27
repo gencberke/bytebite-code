@@ -322,18 +322,24 @@ jobs:
           sleep 10
           kill -0 "$pid"
           kill "$pid"
-      - name: Install and launch the Debian package on the disposable runner
+      - name: Launch the checked Arch payload and installed Debian package on Ubuntu
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
+          arch=$(mktemp -d)
+          tar --zstd -xf artifacts/updates/*/"$CHANNEL"/"$TRIPLE"/*.pkg.tar.zst -C "$arch"
           sudo apt-get install -y ./artifacts/updates/*/"$CHANNEL"/"$TRIPLE"/*.deb
-          dbus-run-session -- xvfb-run -a bash -eu <<'CHECK'
-          /usr/bin/bytebite-code &
+          cmp "$arch/usr/bin/bytebite-code" /usr/bin/bytebite-code
+          cmp "$arch/usr/bin/bytebite-code-launcher" /usr/bin/bytebite-code-launcher
+          for binary in "$arch/usr/bin/bytebite-code" /usr/bin/bytebite-code; do
+          dbus-run-session -- xvfb-run -a bash -eu -s -- "$binary" <<'CHECK'
+          "$1" &
           pid=$!
-          trap 'kill "$pid" || true' EXIT
+          trap 'kill "$pid" || true; wait "$pid" || true' EXIT
           timeout 30 xdotool search --sync --onlyvisible --pid "$pid" --name 'ByteBite Code'
           kill -0 "$pid"
           CHECK
+          done
       - name: Attach only verified assets to the draft
         env:
           GH_TOKEN: ${{ github.token }}
@@ -342,7 +348,9 @@ jobs:
           test "$(gh release view "$TAG" --json isDraft,targetCommitish --jq 'select(.isDraft) | .targetCommitish')" = "$GITHUB_SHA"
           dir="artifacts/updates/${TAG#v}/$CHANNEL/$TRIPLE"
           files=("$dir"/*)
-          test "${#files[@]}" = 3
+          expected=3
+          if [[ "$RUNNER_OS" == Linux ]]; then expected=6; fi
+          test "${#files[@]}" = "$expected"
           gh release upload "$TAG" "${files[@]}"
 
       - name: Save verified external dependencies
@@ -355,7 +363,7 @@ jobs:
           local: ${{ steps.dependencies.outputs.local }}
 
   verify:
-    needs: [draft, package]
+    needs: [draft, package, checks, linux-updates]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

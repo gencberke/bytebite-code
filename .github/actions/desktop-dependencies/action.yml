@@ -21,7 +21,7 @@ runs:
         echo "NODE_COMPILE_CACHE=$RUNNER_TEMP/node-compile-cache" >> "$GITHUB_ENV"
         if [[ "${CACHE_SCOPE:-}" != components ]]; then
           (
-            host=$(rustc -vV | awk '/^host:/ {print $2}')
+            host=$(rustc -vV | tr -d '\r' | awk '/^host:/ {print $2}')
             test -n "$host" && test "$host" = "${TRIPLE:-$host}" || exit 1
             cargo fetch --locked --target "$host" --quiet
           ) &

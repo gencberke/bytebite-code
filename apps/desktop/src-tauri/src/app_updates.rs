@@ -40,8 +40,17 @@ fn is_beta_prerelease(pre: &str) -> bool {
     })
 }
 
+// pacman reserves a neighboring .sig for its own OpenPGP signatures.
+fn signature_name(file: &str) -> String {
+    if file.ends_with(".pkg.tar.zst") {
+        format!("{file}.updater.sig")
+    } else {
+        format!("{file}.sig")
+    }
+}
+
 fn candidate(releases: &[Release], current: &Version, beta: bool, file: &str) -> Option<Version> {
-    let signature = format!("{file}.sig");
+    let signature = signature_name(file);
     releases
         .iter()
         .filter(|r| !r.draft && (beta || !r.prerelease))
@@ -63,7 +72,9 @@ fn package() -> Result<&'static str, &'static str> {
         ("macos", "x86_64") => Ok("ByteBite-Code-macos-x64.app.tar.gz"),
         ("windows", "x86_64") => Ok("ByteBite-Code-windows-x64-setup.exe"),
         #[cfg(target_os = "linux")]
-        ("linux", "x86_64") if linux::destination().is_ok() => Ok("ByteBite-Code-linux-x64.deb"),
+        ("linux", "x86_64") => linux::destination()
+            .map(|target| target.asset())
+            .map_err(|_| UNSUPPORTED),
         _ => Err(UNSUPPORTED),
     }
 }
@@ -152,9 +163,10 @@ pub async fn install_app_update(
     {
         return Err("The release changed. Check again.");
     }
-    let url = format!("{DOWNLOADS}/v{version}/{}", package()?);
+    let file = package()?;
+    let url = format!("{DOWNLOADS}/v{version}/{file}");
     let signature = client()?
-        .get(format!("{url}.sig"))
+        .get(format!("{DOWNLOADS}/v{version}/{}", signature_name(file)))
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
@@ -323,6 +335,35 @@ fn after_exit(pid: u32, program: impl AsRef<std::ffi::OsStr>) -> std::process::C
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arch_requires_its_own_updater_signature_even_when_debian_is_available() {
+        let file = "ByteBite-Code-linux-x64.pkg.tar.zst";
+        let mut releases = [Release {
+            tag_name: "v0.4.0".to_owned(),
+            prerelease: false,
+            draft: false,
+            body: None,
+            assets: [
+                "ByteBite-Code-linux-x64.deb",
+                "ByteBite-Code-linux-x64.deb.sig",
+                file,
+                "ByteBite-Code-linux-x64.pkg.tar.zst.sig",
+            ]
+            .into_iter()
+            .map(|name| Asset { name: name.into() })
+            .collect(),
+        }];
+        let current = Version::parse("0.4.0-beta.2").unwrap();
+        assert_eq!(candidate(&releases, &current, true, file), None);
+        releases[0].assets.push(Asset {
+            name: "ByteBite-Code-linux-x64.pkg.tar.zst.updater.sig".into(),
+        });
+        assert_eq!(
+            candidate(&releases, &current, false, file),
+            Some(Version::new(0, 4, 0))
+        );
+    }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]

@@ -88,7 +88,7 @@ export async function prepareArch({ source, triple, version, debian, prepareOnly
       env: { ...env, PKGDEST: stage, SRCDEST: stage, BUILDDIR: stage, PKGEXT: '.pkg.tar.zst' }
     })
     await copyFile(join(stage, packageName(version)), join(bundle, packageName(version)))
-    await verifyArch()
+    return await verifyArch()
   } finally {
     await rm(stage, { recursive: true, force: true })
   }
@@ -146,6 +146,7 @@ async function verifyArch() {
     JSON.stringify({ ...record, payloadSha256: record.sha256, file, sha256 }, null, 2)
   )
   console.log(`Verified ${file}\nSHA-256 ${sha256}`)
+  return file
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

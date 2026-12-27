@@ -1,5 +1,5 @@
 //! Install only bytes verified by the updater after idle shutdown.
-//! A user install owns one dedicated tree. System installs stay under APT.
+//! A user install owns one dedicated tree. System installs stay with their owning package manager.
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use std::{
     fs, io,
@@ -10,8 +10,26 @@ use std::{
 };
 
 pub(super) enum Destination {
-    System,
+    Debian,
+    Arch,
     User(PathBuf),
+}
+
+impl Destination {
+    pub(super) fn asset(&self) -> &'static str {
+        match self {
+            Self::Arch => "ByteBite-Code-linux-x64.pkg.tar.zst",
+            Self::Debian | Self::User(_) => "ByteBite-Code-linux-x64.deb",
+        }
+    }
+}
+
+fn owns_binary(manager: &str, args: &[&str], expected: &[u8]) -> bool {
+    Command::new(manager)
+        .args(args)
+        .arg("/usr/bin/bytebite-code")
+        .output()
+        .is_ok_and(|out| out.status.success() && out.stdout == expected)
 }
 
 const HOST: &str = "usr/bin/bytebite-code";
@@ -21,8 +39,22 @@ const MARKER: &str = ".bytebite-managed";
 pub(super) fn destination() -> io::Result<Destination> {
     let binary = std::env::current_exe()?;
     if binary == Path::new("/usr/bin/bytebite-code") {
-        if Path::new("/usr/bin/pkexec").is_file() && Path::new("/usr/bin/apt-get").is_file() {
-            return Ok(Destination::System);
+        if Path::new("/usr/bin/pkexec").is_file() {
+            if Path::new("/usr/bin/bsdtar").is_file()
+                && Path::new("/usr/bin/vercmp").is_file()
+                && owns_binary("/usr/bin/pacman", &["-Qoq", "--"], b"bytebite-code\n")
+            {
+                return Ok(Destination::Arch);
+            }
+            if Path::new("/usr/bin/apt-get").is_file()
+                && owns_binary(
+                    "/usr/bin/dpkg-query",
+                    &["-S", "--"],
+                    b"bytebite-code: /usr/bin/bytebite-code\n",
+                )
+            {
+                return Ok(Destination::Debian);
+            }
         }
         return Err(io::Error::other("System updater unavailable"));
     }
@@ -50,7 +82,7 @@ fn run(command: &mut Command) -> io::Result<()> {
 
 // APT checks dependencies before unpacking and rejects downgrades with -y.
 // No command or path comes from the release, the renderer or the calling user.
-const SYSTEM_INSTALL: &str = r#"
+const DEBIAN_INSTALL: &str = r#"
     umask 077
     dir=$(/usr/bin/mktemp -d /var/tmp/bytebite-update.XXXXXXXX)
     trap '/usr/bin/rm -f -- "$dir/update.deb"; /usr/bin/rmdir -- "$dir"' EXIT
@@ -59,11 +91,66 @@ const SYSTEM_INSTALL: &str = r#"
     /usr/bin/apt-get install -y --no-remove --no-install-recommends "$dir/update.deb" </dev/null
 "#;
 
+const ARCH_INSTALL: &str = include_str!("arch-install.sh");
+
+fn verify_arch(metadata: &str, version: &str) -> io::Result<()> {
+    let version = format!("{}-1", version.replace("-beta.", "beta"));
+    for (field, expected) in [
+        ("pkgname", "bytebite-code"),
+        ("arch", "x86_64"),
+        ("pkgver", version.as_str()),
+    ] {
+        let mut values = metadata.lines().filter_map(|line| {
+            let (name, value) = line.split_once('=')?;
+            (name.trim() == field).then(|| value.trim())
+        });
+        if values.next() != Some(expected) || values.next().is_some() {
+            return Err(io::Error::other("Unexpected Arch package metadata"));
+        }
+    }
+    Ok(())
+}
+
+fn install_system(command: &str, bytes: &[u8]) -> io::Result<()> {
+    // Never give root a user-writable package path. Pipe the authenticated
+    // bytes directly into a private root-owned directory after approval.
+    // Disable terminal authentication because stdin carries the payload.
+    let mut child = Command::new("/usr/bin/pkexec")
+        .args(["--disable-internal-agent", "/bin/sh", "-eu", "-c", command])
+        .stdin(Stdio::piped())
+        .spawn()?;
+    let write = child.stdin.take().unwrap().write_all(bytes);
+    let status = child.wait()?;
+    write?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other("System update failed"))
+    }
+}
+
 pub(super) fn install(destination: Destination, bytes: &[u8], version: &str) -> io::Result<()> {
     let stage = match &destination {
         Destination::User(root) => tempfile::tempdir_in(root.parent().unwrap())?,
-        Destination::System => tempfile::tempdir()?,
+        Destination::Debian | Destination::Arch => tempfile::tempdir()?,
     };
+    if matches!(destination, Destination::Arch) {
+        let package = stage.path().join("update.pkg.tar.zst");
+        fs::write(&package, bytes)?;
+        let metadata = Command::new("/usr/bin/bsdtar")
+            .arg("-xOf")
+            .arg(package)
+            .arg(".PKGINFO")
+            .output()?;
+        if !metadata.status.success() {
+            return Err(io::Error::other("Unreadable Arch package"));
+        }
+        verify_arch(
+            std::str::from_utf8(&metadata.stdout).map_err(io::Error::other)?,
+            version,
+        )?;
+        return install_system(ARCH_INSTALL, bytes);
+    }
     let deb = stage.path().join("update.deb");
     fs::write(&deb, bytes)?;
     for (field, expected) in [
@@ -81,27 +168,7 @@ pub(super) fn install(destination: Destination, bytes: &[u8], version: &str) -> 
         }
     }
     let Destination::User(root) = destination else {
-        // Never give root a user-writable package path. Pipe the authenticated
-        // bytes directly into a private root-owned directory after approval.
-        // Disable terminal authentication because stdin carries the payload.
-        let mut child = Command::new("/usr/bin/pkexec")
-            .args([
-                "--disable-internal-agent",
-                "/bin/sh",
-                "-eu",
-                "-c",
-                SYSTEM_INSTALL,
-            ])
-            .stdin(Stdio::piped())
-            .spawn()?;
-        let write = child.stdin.take().unwrap().write_all(bytes);
-        let status = child.wait()?;
-        write?;
-        return if status.success() {
-            Ok(())
-        } else {
-            Err(io::Error::other("System update failed"))
-        };
+        return install_system(DEBIAN_INSTALL, bytes);
     };
     let next = stage.path().join("next");
     run(Command::new("/usr/bin/dpkg-deb")
@@ -124,6 +191,23 @@ pub(super) fn install(destination: Destination, bytes: &[u8], version: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arch_accepts_only_the_matching_channel_version_and_single_package_identity() {
+        let preview = "arch = x86_64\npkgname = bytebite-code\npkgver = 0.4.0beta12-1\n";
+        verify_arch(preview, "0.4.0-beta.12").unwrap();
+        assert!(verify_arch(preview, "0.4.0").is_err());
+        let stable = preview.replace("beta12", "");
+        verify_arch(&stable, "0.4.0").unwrap();
+        for bad in [
+            stable.replace("x86_64", "any"),
+            stable.replace("bytebite-code", "other"),
+            format!("{stable}pkgver = 0.3.0-1\n"),
+            stable.replace("-1", "-2"),
+        ] {
+            assert!(verify_arch(&bad, "0.4.0").is_err());
+        }
+    }
 
     #[test]
     fn user_upgrade_rejects_incomplete_or_wrong_versions_then_switches_both_binaries() {

@@ -209,7 +209,22 @@ dedicated `~/.local/lib/bytebite-code` directory with `dpkg-deb -x`. Create
 an empty `.bytebite-managed` file there and link both executables in its
 `usr/bin` to `~/.local/bin`. Keep the desktop entry outside the tree pointing
 to that stable link. Updates exchange the entire managed directory atomically.
-Never put user files there. Other layouts and Arch use manual updates.
+Never put user files there. Other user layouts require manual updates.
+
+On a current Arch Linux x86_64 desktop, install the official package with
+`sudo pacman -U ./ByteBite-Code-linux-x64.pkg.tar.zst`. The app chooses the
+format by looking up the owner of `/usr/bin/bytebite-code`. The Arch update
+uses the same pinned Linux key as the Debian update. Its `.updater.sig` is
+separate from pacman’s OpenPGP signature convention. Keep local signature
+policy in place. A stricter policy may require a manual, administrator-managed
+install. A first installation of a signed build enables future in-app updates.
+
+Both system formats require `pkexec` and a graphical polkit agent. The Arch
+installer checks the package name, version and architecture before asking for
+approval. A pacman pre-transaction hook checks ownership, strictly increasing
+version and a single ByteBite Code target under the transaction lock. If the
+system needs other packages, update Arch normally, then retry. Canceling the
+prompt or refusing a transaction leaves the installed release in place.
 
 ### Local Linux packages
 
