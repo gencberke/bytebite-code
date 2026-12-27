@@ -1,6 +1,5 @@
 import { ComputerMark, connectionLabel, type SessionComputer } from '@/components/remote/session-computer'
 import { useLocalHistory, type LocalHistory } from './local-history'
-import { Checkbox } from '@/components/ui/checkbox'
 import { changedFilesSummary } from '@/components/side-panel/panel-tool-wording'
 import {
   ArrowRotateCwIcon,
@@ -18,7 +17,7 @@ import {
 import { SentImage } from '@/components/attachments/attachment-details'
 import type { AttachmentDetailView } from '@/components/attachments/attachment-view'
 import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
-import { ClipboardWriter, CopyButton } from '@/components/session-timeline/copy-button'
+import { ClipboardWriter } from '@/components/session-timeline/copy-button'
 import { ContextRingMark } from '@/components/composer/context-usage-ring'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { BackgroundTaskMark } from '@/components/session-timeline/background-task-row'
@@ -103,7 +102,6 @@ export function SessionInspector({
   const outliving = view.subagents?.afterTurn ?? 0
   // A subagent running after its Turn lights the trigger too, named as a subagent (owner, 2026-12-06).
   const running = tasks + outliving
-  const sync = useLocalHistory(view.resumeCommand && !running ? localHistory : undefined)
   const runningLabel = [tasks ? tasksLabel(tasks) : '', outliving ? subagentsRunningLabel(outliving) : '']
     .filter(Boolean)
     .join(', ')
@@ -135,7 +133,7 @@ export function SessionInspector({
       <PopoverContent
         align="end"
         aria-label="Session details"
-        className="flex max-h-(--radix-popover-content-available-height) w-82 max-w-(--radix-popover-content-available-width) flex-col gap-2 overflow-y-auto p-2"
+        className="surface-quiet flex max-h-(--radix-popover-content-available-height) w-72 max-w-(--radix-popover-content-available-width) flex-col gap-2 overflow-y-auto p-1.5"
         onFocusOutside={defaultOpen ? stayOpen : undefined}
         // A fixture shows the popover at rest; opened from the keyboard, focus moves into it.
         onCloseAutoFocus={(event) => {
@@ -241,31 +239,13 @@ export function SessionInspector({
           </Row>
           <Context view={view} />
         </Section>
-        {sync && (
-          <Section label="Local history">
-            <RowButton variant="menu" disabled={sync.busy || sync.attached} onClick={sync.refresh}>
-              <ArrowRotateCwIcon /> {sync.busy ? 'Checking history…' : 'Check for new messages'}
-            </RowButton>
-            <label className="flex items-center gap-2 px-2 py-1 text-row">
-              <Checkbox checked={sync.enabled} onCheckedChange={(value) => sync.toggle(value === true)} />
-              Check when I return to this session
-            </label>
-            <p
-              role="status"
-              className={cn(
-                'px-2 py-1 text-xs wrap-anywhere',
-                sync.error ? 'text-chat-warning' : 'text-muted-foreground'
-              )}
-            >
-              {sync.message ||
-                (sync.attached
-                  ? 'Checks resume after the provider disconnects.'
-                  : 'Adds matching local messages here without running the provider.')}
-            </p>
-          </Section>
-        )}
         {view.resumeCommand && !running ? (
-          <SessionExport key={view.resumeCommand.command} {...view.resumeCommand} view={view} />
+          <SessionExport
+            key={view.resumeCommand.command}
+            {...view.resumeCommand}
+            view={view}
+            localHistory={localHistory}
+          />
         ) : null}
       </PopoverContent>
     </Popover>
@@ -291,11 +271,11 @@ function Environment({ computer }: { computer: SessionComputer }) {
   )
 }
 
-/** Each section after the first starts under a hairline, as a menu's groups do. */
+/** Sections are parted by space and their quiet headings, so the card stays light. */
 function Section({ label, count, children }: { label: string; count?: number; children: ReactNode }) {
   return (
     <section aria-label={label} className="flex shrink-0 flex-col">
-      <h3 className="flex items-center justify-between border-t px-2 pt-3 pb-1 text-xs font-medium text-muted-foreground">
+      <h3 className="flex items-center justify-between px-2 pt-1 pb-1 text-xs font-medium text-muted-foreground">
         {label}
         {count !== undefined && <span className="tabular-nums">{count}</span>}
       </h3>
@@ -593,7 +573,7 @@ function Context({ view }: { view: SessionInspectorView }) {
         </span>
       }
     >
-      <span className={cn('tabular-nums', critical && 'text-destructive')}>{percent}% context used</span>
+      <span className={cn('tabular-nums', critical && 'text-destructive')}>{percent}% context</span>
     </Row>
   )
 }
@@ -603,68 +583,88 @@ const tasksLabel = (n: number) => (n === 1 ? '1 background task' : `${n} backgro
 const stayOpen = (event: Event) => event.preventDefault()
 const subagentsRunningLabel = (n: number) => (n === 1 ? '1 subagent running' : `${n} subagents running`)
 
+/**
+ * The way out to the CLI and back: copy the resume command, then bring in what was said there. The
+ * command itself shows only when it could not be copied.
+ */
 function SessionExport({
   command,
   automatic,
-  view
+  view,
+  localHistory
 }: {
   command: string
   automatic: boolean
   view: SessionInspectorView
+  localHistory?: LocalHistory
 }) {
   const writeText = useContext(ClipboardWriter)
-  const [message, setMessage] = useState('')
+  const history = useLocalHistory(localHistory)
+  const [copy, setCopy] = useState<{ label: string; text: string; failed: boolean }>()
+  const copyText = async (label: string, text: string) => {
+    try {
+      await writeText(text)
+      setCopy({ label, text, failed: false })
+    } catch {
+      setCopy({ label, text, failed: true })
+    }
+  }
+  const profile = view.provider.name === 'Claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME'
   return (
     <Section label="Export session">
-      <p className="px-2 py-1 text-xs text-muted-foreground">
-        {automatic
-          ? 'Quit ByteBite, then paste into Terminal. The command uses the original folder and profile.'
-          : 'Quit ByteBite and run in the original folder with the same profile.'}
-      </p>
+      <CopyRow label="resume command" text={command} onCopy={copyText} />
       {!automatic && (
         <>
-          <ExportPath label="Working folder" path={view.workspace.path} />
-          {view.profileHome ? (
-            <ExportPath
-              label={view.provider.name === 'Claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME'}
-              path={view.profileHome}
-            />
-          ) : (
-            <p className="px-2 text-xs text-chat-warning">
-              Profile folder unknown. Check the original profile before resuming.
+          <CopyRow label="working folder" text={view.workspace.path} onCopy={copyText} />
+          {view.profileHome && <CopyRow label={profile} text={view.profileHome} onCopy={copyText} />}
+        </>
+      )}
+      <p role="status" className="px-2 py-1 text-xs text-muted-foreground">
+        {copy && (copy.failed ? 'Copy failed. Select the text below. ' : `Copied ${copy.label}. `)}
+        {automatic
+          ? 'Quit ByteBite, then paste the command into Terminal.'
+          : 'Quit ByteBite, then run the command in the same folder and profile.'}
+      </p>
+      {copy?.failed && <code className="px-2 py-1 text-xs wrap-anywhere select-text">{copy.text}</code>}
+      {!automatic && !view.profileHome && (
+        <p className="px-2 py-1 text-xs text-chat-warning">
+          Profile folder unknown. Check the original profile before resuming.
+        </p>
+      )}
+      {history && (
+        <>
+          <RowButton variant="menu" disabled={history.busy} onClick={history.refresh}>
+            <ArrowRotateCwIcon /> {history.busy ? 'Checking history…' : 'Check for new messages'}
+          </RowButton>
+          {history.message && (
+            <p
+              role="status"
+              className={cn(
+                'px-2 py-1 text-xs wrap-anywhere',
+                history.error ? 'text-chat-warning' : 'text-muted-foreground'
+              )}
+            >
+              {history.message}
             </p>
           )}
         </>
       )}
-      <RowButton
-        variant="menu"
-        onClick={async () => {
-          try {
-            await writeText(command)
-            setMessage('Resume command copied')
-          } catch {
-            setMessage('Copy failed. Select the command below.')
-          }
-        }}
-      >
-        <CopyIcon /> Copy resume command
-      </RowButton>
-      <p role="status" className="px-2 text-xs text-muted-foreground">
-        {message}
-      </p>
-      <code className="px-2 py-1 text-xs wrap-anywhere select-text">{command}</code>
     </Section>
   )
 }
 
-function ExportPath({ label, path }: { label: string; path: string }) {
+function CopyRow({
+  label,
+  text,
+  onCopy
+}: {
+  label: string
+  text: string
+  onCopy: (label: string, text: string) => Promise<void>
+}) {
   return (
-    <div className="flex items-center gap-2 px-2 py-1 text-xs">
-      <div className="min-w-0 flex-1">
-        <p className="text-muted-foreground">{label}</p>
-        <code className="wrap-anywhere select-text">{path}</code>
-      </div>
-      <CopyButton label={'Copy ' + label} text={path} />
-    </div>
+    <RowButton variant="menu" title={text} onClick={() => void onCopy(label, text)}>
+      <CopyIcon /> Copy {label}
+    </RowButton>
   )
 }

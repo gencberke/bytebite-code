@@ -4,6 +4,7 @@ import { appendFile, mkdir, realpath, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { executableName } from '../../scripts/toolchain.mjs'
 import { until } from './codex-app.mjs'
+import { readClipboard, readClipboardText, writeClipboard } from './os-clipboard.mjs'
 
 const id = '4f607aed-bc67-4768-86b7-b598d6ed1cd6'
 export async function prepareImport(app) {
@@ -90,10 +91,18 @@ export async function externalSessions(app, { shot }) {
   await until(async () => (await app.browser.$('body').getText()).includes('Existing reply'), 'imported reply')
   await app.browser.$('button[aria-label="Session details"]').click()
   await button('Copy resume command').waitForDisplayed()
-  assert.ok((await dialog().getText()).includes('codex resume ' + id))
-  const paths = await dialog()
-    .$$('section[aria-label="Export session"] code')
-    .map(async (item) => item.getText())
+  const labels = process.platform === 'darwin' ? ['resume command'] : ['working folder', 'CODEX_HOME', 'resume command']
+  const paths = []
+  const previous = readClipboard()
+  try {
+    for (const label of labels) {
+      await button('Copy ' + label).click()
+      await until(async () => (await dialog().getText()).includes(`Copied ${label}.`), label + ' copied')
+      paths.push(readClipboardText())
+    }
+  } finally {
+    writeClipboard(previous)
+  }
   const folder = await realpath(join(app.output, 'ledger-api'))
   const home = await realpath(join(app.output, 'codex'))
   if (process.platform === 'darwin') {
@@ -113,8 +122,8 @@ export async function externalSessions(app, { shot }) {
     assert.deepEqual(paths, [folder, home, 'codex resume ' + id])
   }
   const stored = (await app.identity()).session
-  const history = () => app.browser.$('section[aria-label="Local history"]')
-  await history().$('[role="checkbox"]').click()
+  const history = () => app.browser.$('section[aria-label="Export session"]')
+  await button('Check for new messages').click()
   await until(async () => (await history().getText()).includes('No new messages.'), 'initial history check')
   await shot(app, 'export', { keepFocus: true })
   await app.close()
@@ -132,13 +141,15 @@ export async function externalSessions(app, { shot }) {
   )
   await app.open()
   await app.selectSession(stored, { expand: false })
-  await until(
-    async () => (await app.browser.$('body').getText()).includes('Reply from terminal'),
-    'automatic update after restart'
-  )
-  await shot(app, 'terminal-reply')
   await app.browser.$('button[aria-label="Session details"]').click()
   await shot(app, 'history-check', { keepFocus: true })
+  await button('Check for new messages').waitForDisplayed()
+  await button('Check for new messages').click()
+  await until(
+    async () => (await app.browser.$('body').getText()).includes('Reply from terminal'),
+    'terminal reply after restart'
+  )
+  await shot(app, 'terminal-reply', { keepFocus: true })
   await button('Check for new messages').waitForDisplayed()
   await button('Check for new messages').click()
   await until(async () => (await history().getText()).includes('No new messages.'), 'repeat refresh')

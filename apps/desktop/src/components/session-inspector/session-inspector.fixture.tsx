@@ -8,6 +8,7 @@ import { defineFixture } from '@/fixtures/define-fixture'
 import { WindowBarEnd } from '@/fixtures/window-bar-frame'
 import type { SessionComputer } from '@/components/remote/session-computer'
 import { SessionActions } from '@/components/session-view/session-actions'
+import type { LocalHistory } from './local-history'
 import { SessionInspector } from './session-inspector'
 import {
   contextUnknownInspector,
@@ -25,7 +26,13 @@ import type { SessionInspectorView } from './session-inspector-view'
 
 const ignore = () => undefined
 
-const fixture = (view: SessionInspectorView, open = true, withAttachments = false, computer?: SessionComputer) =>
+const fixture = (
+  view: SessionInspectorView,
+  open = true,
+  withAttachments = false,
+  computer?: SessionComputer,
+  localHistory?: LocalHistory
+) =>
   defineFixture({
     render: () => (
       <WindowBarEnd>
@@ -44,6 +51,7 @@ const fixture = (view: SessionInspectorView, open = true, withAttachments = fals
           }
           view={view}
           computer={computer}
+          localHistory={localHistory}
           onOpenChanges={ignore}
           onOpenSubagents={ignore}
           onShowTask={ignore}
@@ -68,6 +76,24 @@ export const attachments = fixture(
   },
   true,
   true
+)
+const terminalReplies: LocalHistory = { id: 'sample', attached: false, refresh: async () => 2 }
+const resume = 'codex resume 4f607aed-bc67-4768-86b7-b598d6ed1cd6'
+const idleInspector: SessionInspectorView = {
+  ...inspector,
+  tasks: { live: [], ended: 0 },
+  profileHome: '/Users/sam/.codex',
+  resumeCommand: { command: resume, automatic: true }
+}
+/** An idle Session: its resume command, and the way to bring the CLI's replies back. */
+export const exportSession = fixture(idleInspector, true, true, undefined, terminalReplies)
+/** Where one command cannot carry the folder and profile: each is copied on its own. */
+export const exportSessionSeparately = fixture(
+  { ...idleInspector, resumeCommand: { command: resume, automatic: false } },
+  true,
+  false,
+  undefined,
+  terminalReplies
 )
 /** The computer the Session runs on, and its connection while it is not simply there. Pending owner review. */
 export const onThisComputer = fixture(noTasksInspector, true, false, {

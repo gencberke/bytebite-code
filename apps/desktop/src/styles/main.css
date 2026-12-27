@@ -940,6 +940,12 @@
   outline: none;
 }
 
+/* A summary that rests over the conversation: the main frame's own tone, held by its hairline and a small lift. */
+@utility surface-quiet {
+  background-color: var(--panel);
+  box-shadow: var(--elevation-raised);
+}
+
 /*
  * How a floating surface arrives and leaves. Radix sets data-state and data-side; the
  * surface grows from the side it is anchored to.

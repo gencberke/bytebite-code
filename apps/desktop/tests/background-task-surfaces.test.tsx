@@ -415,7 +415,7 @@ test('the selected Session shows, opens, stops and follows background tasks thro
     })
     await settle()
   })
-  assert.match(inspector().textContent!, /24% context used/)
+  assert.match(inspector().textContent!, /24% context/)
   assert.match(inspector().textContent!, /24 of 100/)
   const changes = button('Open Changes, 1 file', inspector())
   assert.match(changes.textContent!, /\+12/)

@@ -209,7 +209,7 @@ export function SessionScreen({
         <aside
           aria-label="Workspace"
           data-translucent={translucent || undefined}
-          className={`relative flex w-2/5 min-w-80 max-w-120 shrink-0 flex-col border-l text-sidebar-foreground ${translucent ? 'bg-sidebar/(--translucent-sidebar)' : 'bg-sidebar'}`}
+          className="surface-frame relative flex w-2/5 min-w-80 max-w-120 shrink-0 flex-col border-l text-foreground"
         >
           {panelPreview}
         </aside>

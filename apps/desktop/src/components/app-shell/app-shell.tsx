@@ -302,8 +302,9 @@ export function AppShell({
           inert={!!cover}
           style={{ width: mobile ? undefined : rightWidth }}
           className={cn(
-            mobile ? 'absolute inset-y-0 right-0 z-50 w-9/10 bg-sidebar shadow-floating' : 'relative',
-            'flex shrink-0 flex-col border-l has-[[data-panel-tab=subagents][aria-current]]:border-transparent',
+            // The conversation's own tone, so only the hairline parts them.
+            mobile ? 'absolute inset-y-0 right-0 z-50 w-9/10 bg-panel shadow-floating' : 'surface-frame relative',
+            'flex shrink-0 flex-col border-l text-foreground',
             cover && 'invisible'
           )}
         >

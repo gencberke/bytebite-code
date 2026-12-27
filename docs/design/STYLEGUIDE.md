@@ -74,7 +74,7 @@ Tokens pair a surface with a foreground that meets contrast on it; use them toge
 | `border`                           | Hairlines: floating surfaces, control edges, and a one-sided rule where two areas of the same tone meet  | Boxing a surface (use a tone step)     |
 | `ring`                             | Focus-visible outlines and selection halos                                                               | Persistent decoration                  |
 | `sidebar*`                         | The window chrome: the sidebar with the window's controls, the status bar, the margin around the first run's panel | Any surface inside the main frame      |
-| `panel`                            | The main frame: the tabs, the conversation and the settings pages; the first run's inset panel | The chrome                             |
+| `panel`                            | The main frame: the tabs, the conversation, the side panel and the settings pages; the first run's inset panel | The chrome                             |
 | `editor-surface`                   | Diff and code viewer panes                                                                               | App chrome                             |
 | `agent-working`, `agent-question`  | Agent run state: working, waiting on the user                                                            | Generic warning or emphasis            |
 | `status-success`, `status-warning` | Result and needs-attention states                                                                        | Decoration                             |
@@ -233,7 +233,7 @@ Surfaces separate by tone, and the eye reads the layers without counting lines. 
 | Step   | Token                           | Holds                                                                                                   |
 | ------ | ------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | Chrome | `sidebar`                       | The sidebar with the window's controls, the status bar, the margin around the first run's panel |
-| Panel  | `panel` (`surface-frame`, `surface-panel`) | The main frame with its tabs and the conversation, the settings pages |
+| Panel  | `panel` (`surface-frame`, `surface-panel`) | The main frame with its tabs and the conversation, the side panel, the settings pages |
 | Raised | `card`, `popover`, the composer | Cards that ask for something, menus, popovers, dialogs, the composer                                    |
 | Inset  | `inset` (`surface-inset`)       | Wells inside a surface: code, output, a diff, a plan, a settings group, a list or a box inside a dialog |
 
@@ -245,6 +245,7 @@ Surfaces separate by tone, and the eye reads the layers without counting lines. 
 | Recipe                    | Use for                                                                                                                                                                                                                                         |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `surface-floating`        | Menus, popovers, pickers and the slash menu                                                                                                                                                                                                     |
+| `surface-quiet`           | Over `surface-floating`: the Session details, which rest over the conversation in the main frame's own tone |
 | `surface-card`            | A card raised off the panel: a pending request, a setup prompt. Its edge shows in light only, where card and panel share a tone; a border color class (`border-agent-question`) turns it into an attention edge.                                |
 | `surface-glass`           | The composer and the docked task tray on top of it: an opaque pane with a light top rim, liquid glass the transcript blurs through while the window is translucent (`data-composer-glass`). Nothing else. The shared request/queue tray (`ComposerTray`) sits on `surface-card` with a `bg-inset` queue list and `bg-card` rows so entries read apart from each other and from the composer. |
 | `text-fade`               | One line of text that fades out at its end instead of an ellipsis: sidebar titles, project names, an Activity card's Project line and latest Turn                                                                                                |
@@ -253,7 +254,7 @@ Surfaces separate by tone, and the eye reads the layers without counting lines. 
 | `surface-inset`           | A well one step below its surface, with no edge: code, a command and its output, a diff, a plan, a settings group, a list or a box inside a dialog or card. `BlockHeader` (`components/session-timeline`) is its title row in the conversation. |
 | `menu-item`, `menu-label` | Every row and group heading of a menu, picker or command list                                                                                                                                                                                   |
 | `sidebar-row`             | A selectable row on the sidebar surface                                                                                                                                                                                                         |
-| `surface-frame` | The window's main frame and the Settings page over it (`AppShell`), flush with the window's edges; nothing else. With `data-translucent` it lets the window material through |
+| `surface-frame` | The window's main frame, the side panel and the Settings page (`AppShell`), flush with the window's edges; nothing else. With `data-translucent` it lets the window material through |
 | `surface-panel`           | The inset panel of the first run; nothing else.                                   |
 | `HammerheadArt`           | The app's mark: the still ASCII hammerhead (`components/brand`), above the New session greeting                                                                                                                                          |
 | `text-label`              | Category labels                                                                                                                                                                                                                                 |

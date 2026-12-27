@@ -49,7 +49,7 @@ async function liveProgress(app, capture, { provider, tasks, current, contextTex
   await capture(app, `${provider}-live-tasks`)
   const popup = await openDetails(app)
   await until(async () => contextText.test(await popup.getText()), `${provider} context in the Session details`)
-  if (provider === 'claude') assert.doesNotMatch(await popup.getText(), /% context used/)
+  if (provider === 'claude') assert.doesNotMatch(await popup.getText(), /% context/)
   await capture(app, `${provider}-live-context`, { keepFocus: true })
   await app.browser.keys('Escape')
   assert.equal(await app.browser.$('[data-slot="turn-activity-line"]*=Finalizing changes').isExisting(), false)
@@ -71,7 +71,7 @@ export async function codexTurnProgress(app, capture) {
     provider: 'codex',
     tasks: 'Tasks 0/2',
     current: 'Inspect files',
-    contextText: /18% context used\s*175 of 1,000/
+    contextText: /18% context\s*175 of 1,000/
   })
   const first = await settled(app, 0, '285 tokens')
   await until(async () => (await first.getText()).includes('Final written plan'), 'plan stays visible when folded')

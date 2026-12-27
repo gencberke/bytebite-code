@@ -104,15 +104,16 @@ after quitting ByteBite. On macOS a subshell sets the working folder and
 provider home for that command alone. Require absolute paths with only
 letters, marks, numbers, spaces and simple path punctuation. Quote both
 paths and stop if either directory is missing. Otherwise offer the bare
-command and separately copyable paths, warning on an unknown home. This
+command and separately copyable paths, warning on an unknown home. The
+command and paths stay out of view and show only if copying fails. This
 does not write provider files.
 
 ### Check for terminal messages (GEN-396)
 
-In Session details, **Check for new messages** reads the original profile
-for this project. Opt in per Session on this device to check on reopening
-the Session or returning focus to ByteBite. No timer or provider request.
-Only use one client at a time. An attached runtime must close first.
+Under **Export session**, **Check for new messages** reads the original
+profile for this project, only when pressed. No timer, check on return or
+provider request (owner, 2026-12-27). Only use one client at a time. The
+row is absent while a runtime is attached, which must close first.
 
 Match the original provider, home, workspace and native conversation.
 Compare saved user and assistant texts and roles in order, ignoring only
