@@ -442,6 +442,8 @@ async function librarySkill(app, { shot }) {
   await claude.click()
   await until(async () => (await claude.getAttribute('aria-checked')) === 'true', 'library Skill in use')
   assert.equal(await realpath(link), await realpath(folder))
+  // OpenCode reads Claude's folder too, but the user did not choose it.
+  assert.equal(await named('Use house-style in OpenCode').getAttribute('aria-checked'), 'false')
   await shot(app, 'library-skill')
   await browser.$('button=Remove from library…').waitForEnabled()
   await browser.$('button=Remove from library…').click()

@@ -158,7 +158,13 @@ impl Source {
                 revision,
                 ..
             } => {
-                let origin = related(directory)?;
+                // A harness can turn a profile Skill off before a link brings it there.
+                let origin = related(directory).or_else(|_| {
+                    sources
+                        .get(directory)
+                        .filter(|other| !other.ambiguous && other.project.is_none())
+                        .ok_or(STALE)
+                })?;
                 if self.project.is_some() {
                     return Err(STALE.into());
                 }

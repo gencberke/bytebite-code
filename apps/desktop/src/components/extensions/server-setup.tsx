@@ -14,7 +14,7 @@ import { PendingIcon } from '@/components/ui/pending-icon'
 import { SelectButton } from '@/components/ui/select-button'
 import type { LibraryOption } from './extension-library'
 import type { InstalledExtension, NativeTarget } from './extension-view'
-import type { NewServer } from './server-add-dialog'
+import type { NewServer } from './server-listing'
 import { addedServer, harnessNames, joined } from './server-products'
 import { ServerSignIn, SignInError, type ServerSignIns } from './server-sign-in'
 

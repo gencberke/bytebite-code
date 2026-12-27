@@ -100,11 +100,17 @@ switch each harness. The app never moves, copies or deletes that folder.
 | OpenCode    | Link in `~/.config/opencode/skills` | Remove the link, or a `skill` permission     |
 | Antigravity | Link in `~/.gemini/config/skills`   | Remove the link. It has no other off setting |
 
-- OpenCode also reads Claude's folder, and Codex, OpenCode and Antigravity all
-  read `~/.agents/skills`. A link that another harness also reads stays, and
+- OpenCode also reads Claude's folder. Turning a Skill on in Claude Code first
+  turns it off in OpenCode if it was not on there. Turning it off again removes
+  that setting unless another Skill has the same name.
+- Codex, OpenCode and Antigravity all
+  read `~/.agents/skills`. A link that another harness still uses stays, and
   the harness's own setting hides the Skill instead.
 - Claude Code and OpenCode settings name the Skill, so one covers every Skill
   of that name. Codex names the file.
+- The only link to a Skill is never removed, since the app could then no longer
+  show it. The harness's setting hides it, and Antigravity's switch explains
+  that it has none.
 - A setting the user made by hand, such as `name-only` or `ask`, is left for
   the harness.
 - Windows uses a folder junction, which needs no special permission.
@@ -127,8 +133,8 @@ button, and it carries only the typed name or repository.
 - An added Skill goes to `skills` in the app data folder, turned off
   everywhere. The app never runs its files. A chosen folder stays in place
   and the library links to it.
-- **Remove from library** deletes a downloaded copy only when no harness uses
-  it. For a chosen folder it removes only the library's link.
+- **Remove from library** deletes a downloaded copy only when no harness links
+  to it, including one removed from the app. An incomplete check removes nothing. For a chosen folder it removes only the library's link.
 - The library has no update check. Remove a Skill and add it again.
 
 ### Agent proposals
@@ -145,7 +151,8 @@ without addresses or another Project's entries.
 - One proposal waits per Session and a newer one replaces it. It is kept in
   memory, so Quit drops it. A declined change is refused for the rest of
   that Turn.
-- The engine accepts the same HTTPS addresses as the Add dialog. A server that
+- The engine accepts the same HTTPS addresses as the Add dialog, in plain ASCII
+  so that a look-alike letter cannot pass for a known host. A server that
   needs a key or a command stays with the user.
 - Side chats and delegated children cannot propose. The phone does not show
   the card.
@@ -183,7 +190,7 @@ the result immediately. A check and update is a single confirmed CLI operation.
 Failure or interruption can leave partial changes. Refresh the catalog before
 retrying.
 
-Standalone Skill installation, automatic update checks, permission comparisons,
+Automatic update checks, permission comparisons,
 policy and live Session reconciliation, worktree-specific edits and the wider
 assignment matrix below remain open. The [native case](../../tests/native/extensions.mjs)
 uses disposable homes, scripted providers and real file writes.

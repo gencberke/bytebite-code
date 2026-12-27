@@ -104,7 +104,8 @@ impl Engine {
                 .declined_extensions
                 .get(&scope.session_id)
                 .is_some_and(|(declined, change_declined)| {
-                    *declined == turn.id && same_change(change_declined, &change)
+                    *declined == turn.id
+                        && change_declined.iter().any(|old| same_change(old, &change))
                 })
             {
                 return Err(invalid(
@@ -165,9 +166,14 @@ impl Engine {
             .and_then(|session| session.detail.turns.last())
             .map(|turn| turn.id.clone());
         if !accepted && let Some(turn) = turn {
-            state
+            let declined = state
                 .declined_extensions
-                .insert(session_id.into(), (turn, proposal.change));
+                .entry(session_id.into())
+                .or_default();
+            if declined.0 != turn {
+                *declined = (turn, Vec::new());
+            }
+            declined.1.push(proposal.change);
         }
         self.publish_proposal(&mut state, session_id);
         Ok(())
@@ -332,7 +338,11 @@ fn proposed(
     let action = match call.action {
         ExtensionsAction::AddServer => {
             let url = call.url.as_deref().map(str::trim).unwrap_or_default();
-            if name.len() > 40 || name.contains("--bb-") || !valid_server(name, url) {
+            if name.len() > 40
+                || name.contains("--bb-")
+                || !url.is_ascii()
+                || !valid_server(name, url)
+            {
                 return Err(invalid(
                     "Give a name of up to 40 letters, digits, hyphens or underscores and an HTTPS address without credentials, query parameters or fragments. A server that needs a key or a command must be added by the user in the harness.",
                 ));

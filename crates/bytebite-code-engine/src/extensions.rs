@@ -216,9 +216,17 @@ impl Engine {
     /// Write a change, or return the one its harness must make with its own command.
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     fn write_extension(&self, change: ExtensionChange) -> Result<Written, String> {
-        let context = self.extension_context()?;
+        let mut context = self.extension_context()?;
         let mut list = Sources::default();
         let deadline = Instant::now() + Duration::from_secs(4);
+        let removing = matches!(
+            change.edit,
+            bytebite_code_contracts::ExtensionEdit::RemoveSkill { .. }
+        );
+        if removing {
+            // A harness removed from the app still runs on its own and reads its links.
+            context.providers.set_removed([]);
+        }
         if !context.collect(&mut list, deadline, Scope::Configs) {
             return Err(STALE.into());
         }
@@ -230,7 +238,9 @@ impl Engine {
                 | bytebite_code_contracts::ExtensionEdit::RemoveSkill { .. }
         ) {
             // assignment verifies the specific origin and its revision below.
-            context.collect(&mut list, deadline, Scope::Discovery);
+            if !context.collect(&mut list, deadline, Scope::Discovery) && removing {
+                return Err(skills::UNCHECKED.into());
+            }
         }
         let mut sources = list.files;
         let source = sources
@@ -380,6 +390,25 @@ impl Inventory {
     fn collect(&self, list: &mut Sources, deadline: Instant, scope: Scope<'_>) -> bool {
         let user = std::env::home_dir();
         let mut partial = false;
+        // First, so a scan that stops early still lists the app's own Skills.
+        if let Some(data) = self
+            .data
+            .as_ref()
+            .filter(|data| matches!(scope, Scope::Discovery) && data.join("skills").is_dir())
+        {
+            let id = skill_id(&data.join("skills"));
+            list.files.entry(id).or_insert_with(|| Source {
+                root: data.clone(),
+                relative: "skills",
+                project: None,
+                readers: Vec::new(),
+                owners: Vec::new(),
+                library: true,
+                format: Format::SkillHome,
+                ambiguous: false,
+                alternatives: Vec::new(),
+            });
+        }
         for instance in self.providers.instance_ids() {
             if matches!(scope, Scope::Packages(id) if instance != id) {
                 continue;
@@ -550,24 +579,6 @@ impl Inventory {
                 }
             }
         }
-        if let Some(data) = self
-            .data
-            .as_ref()
-            .filter(|data| matches!(scope, Scope::Discovery) && data.join("skills").is_dir())
-        {
-            let id = skill_id(&data.join("skills"));
-            list.files.entry(id).or_insert_with(|| Source {
-                root: data.clone(),
-                relative: "skills",
-                project: None,
-                readers: Vec::new(),
-                owners: Vec::new(),
-                library: true,
-                format: Format::SkillHome,
-                ambiguous: false,
-                alternatives: Vec::new(),
-            });
-        }
         !partial
     }
 }
@@ -708,7 +719,7 @@ impl Source {
     fn skill(&self, root: &OpenWorkspace, name: &str, linked: bool) -> Result<Skill, Error> {
         let place = Path::new(self.relative).join(name);
         let folder =
-            path_spelling::canonical(&self.root.join(&place)).map_err(|_| Error::Missing)?;
+            path_spelling::canonical(self.root.join(&place)).map_err(|_| Error::Missing)?;
         let (path, revision) = if linked {
             let target = OpenWorkspace::open(&folder)?;
             let file = Path::new("SKILL.md");

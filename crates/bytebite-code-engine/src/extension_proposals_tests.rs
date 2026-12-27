@@ -238,6 +238,15 @@ async fn a_declined_change_is_not_offered_again_in_the_same_turn() {
     );
     assert_eq!(case.proposal(&session), None);
     case.ask(&token, add()).await.unwrap();
+
+    // Declining something else does not reopen the first answer.
+    let third = case.proposal(&session).unwrap();
+    engine
+        .resolve_extension_proposal(&session, &third.id, false)
+        .unwrap();
+    for again in [call(ExtensionsAction::Remove, "Linear"), add()] {
+        assert!(case.ask(&token, again).await.is_err());
+    }
     case.fixture.script.release("hold:setup");
 }
 

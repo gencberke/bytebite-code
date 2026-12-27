@@ -22,8 +22,9 @@ import {
 } from './extension-library'
 import type { ExtensionSources, InstalledExtension, LocalLibrary } from './extension-view'
 import { changeExtension, changeSetup, findExtension } from './extension-requests'
-import { listed, ServerAddDialog, type NewServer } from './server-add-dialog'
-import { RegistrySearch } from './source-search'
+import { listed, type NewServer } from './server-listing'
+import { ServerAddDialog } from './server-add-dialog'
+import { RegistrySearch, useRegistry } from './source-search'
 import { ServerDetail } from './server-detail'
 import { serverCollections, serverDirectory, type ServerListing } from './server-directory'
 import { sharedSkill, skillProducts, usesSkill } from './skill-products'
@@ -186,6 +187,7 @@ export function Extensions({
   const [market, openMarket] = useState(false)
   const [adding, add] = useState<{ server?: NewServer }>()
   const signIns = useServerSignIns()
+  const registry = useRegistry()
   const list = useRef<HTMLDivElement>(null)
   const last = useRef<HTMLElement | null>(null)
   const heading = useRef<HTMLButtonElement>(null)
@@ -534,7 +536,7 @@ export function Extensions({
                 />
                 {sources && search.trim() && (
                   <RegistrySearch
-                    key={search.trim()}
+                    registry={registry}
                     query={search.trim()}
                     sources={sources}
                     select={(server) => add({ server })}
@@ -606,6 +608,12 @@ export function Extensions({
               <SkillDetail
                 key={skill.id}
                 product={skill}
+                namesake={items.some(
+                  (item) =>
+                    item.nativeName === skill.name &&
+                    item.skill &&
+                    item.skill.folder !== skill.entries[0]!.skill!.folder
+                )}
                 targets={library?.targets ?? []}
                 busy={loading}
                 miss={miss}

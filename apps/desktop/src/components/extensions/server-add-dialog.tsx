@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -14,29 +14,15 @@ import { Input } from '@/components/ui/input'
 import { RowButton } from '@/components/ui/row-button'
 import { ResourceIcon } from './extension-artwork'
 import { matches } from './extension-directory'
-import type { ExtensionIdentity, LibraryOption } from './extension-library'
-import type { ExtensionSources, InstalledExtension, NativeTarget, ServerInput } from './extension-view'
+import type { LibraryOption } from './extension-library'
+import type { ExtensionSources, InstalledExtension, NativeTarget } from './extension-view'
 import { findExtension } from './extension-requests'
-import { serverDirectory, type ServerListing } from './server-directory'
+import { serverDirectory } from './server-directory'
 import { harnessNames, validName, validUrl } from './server-products'
-import { RegistrySearch, repositoryName, RepositorySkills } from './source-search'
+import { listed, type NewServer } from './server-listing'
+import { RegistrySearch, repositoryName, RepositorySkills, useRegistry } from './source-search'
 import { ServerDestinations, ServerResults, useServerSetup } from './server-setup'
 import type { ServerSignIns } from './server-sign-in'
-
-/** A server to add: reviewed, already declared elsewhere, or a link the user pasted. */
-export type NewServer = ExtensionIdentity & {
-  input: ServerInput
-  listing?: ServerListing
-  /** Named by the MCP Registry, which checks the account but not the server. */
-  publisher?: string
-  projectOnly?: boolean
-  /** Targets that already have this server. */
-  installed?: string[]
-}
-
-export function listed(listing: ServerListing): NewServer {
-  return { name: listing.name, kind: 'MCP server', listing, input: { name: listing.id, url: listing.source } }
-}
 
 export function pasted(text: string): NewServer | undefined {
   const url = text.trim()
@@ -44,6 +30,7 @@ export function pasted(text: string): NewServer | undefined {
   const known = serverDirectory.find((entry) => entry.source === url)
   if (known) return listed(known)
   const { hostname } = new URL(url)
+  if (/^(www\.)?github\.com$/.test(hostname)) return undefined
   const name = hostname.replace(/^(mcp|api|www)\./, '')
   return {
     name: hostname,
@@ -85,6 +72,8 @@ export function ServerAddDialog({
   const [server, choose] = useState(start)
   const setup = useServerSetup({ server, targets, items, projects, refresh, name: start?.input.name })
   const { name, rename, chosen, results, reviewing, review, working, failures, add } = setup
+  const registry = useRegistry()
+  const input = useRef<HTMLInputElement>(null)
   const [folderError, failFolder] = useState('')
   const repository = repositoryName(text)
   const chooseFolder = async (from: ExtensionSources) => {
@@ -119,6 +108,7 @@ export function ServerAddDialog({
             </DialogHeader>
             <Field label="Name or link">
               <Input
+                ref={input}
                 value={text}
                 maxLength={2048}
                 placeholder="ElevenLabs, https://… or owner/repository"
@@ -136,8 +126,9 @@ export function ServerAddDialog({
                   <ResourceIcon item={item} />
                   <span className="flex min-w-0 flex-col text-row">
                     <span className="truncate font-medium">{item.name}</span>
-                    <span className="truncate text-muted-foreground">
-                      {item.listing?.description ?? 'MCP server · Not verified'}
+                    <span className="flex items-center gap-1 text-muted-foreground">
+                      {item.listing && <ShieldCheckIcon className="size-4" />}
+                      {item.listing ? 'MCP server · Verified address' : 'MCP server · Not reviewed by ByteBite'}
                     </span>
                   </span>
                 </RowButton>
@@ -150,21 +141,28 @@ export function ServerAddDialog({
                         key={listing.skills}
                         aria-label={'Browse ' + name + ' Skills'}
                         className="min-h-14 gap-3 px-2"
-                        onClick={() => type(listing.skills!)}
+                        onClick={() => {
+                          type(listing.skills!)
+                          input.current?.focus()
+                        }}
                       >
                         <ResourceIcon item={{ name: name + ' Skills', kind: 'Skill' }} />
                         <span className="flex min-w-0 flex-col text-row">
                           <span className="truncate font-medium">{name} Skills</span>
-                          <span className="truncate text-muted-foreground">github.com/{listing.skills}</span>
+                          <span className="truncate text-muted-foreground">Skills from GitHub · {listing.skills}</span>
                         </span>
                       </RowButton>
                     )
                 )}
-              {text.trim() && !suggestions.length && !(repository && sources) && (
+              {text.trim() && !suggestions.length && !(repository && sources) && registry.query !== text.trim() && (
                 <p role="status" className="px-2 py-3 text-row text-muted-foreground">
-                  {/^https?:/.test(text.trim())
-                    ? 'Use an HTTPS link without credentials, query parameters or fragments.'
-                    : 'No match. Paste its link, or ask an agent to find it.'}
+                  {/^https?:\/\/(www\.)?github\.com/.test(text.trim())
+                    ? 'Use a link to a repository, such as github.com/owner/repository.'
+                    : /^https?:/.test(text.trim())
+                      ? 'Use an HTTPS link without credentials, query parameters or fragments.'
+                      : sources
+                        ? 'Not in the reviewed list. Paste its link or search the registry.'
+                        : 'No match. Paste its link, or ask an agent to find it.'}
                 </p>
               )}
             </div>
@@ -175,7 +173,7 @@ export function ServerAddDialog({
               text.trim() &&
               !link &&
               !/^https?:/.test(text.trim()) && (
-                <RegistrySearch key={text.trim()} query={text.trim()} sources={sources} select={select} />
+                <RegistrySearch registry={registry} query={text.trim()} sources={sources} select={select} />
               )
             )}
             {folderError && (
@@ -184,9 +182,11 @@ export function ServerAddDialog({
               </p>
             )}
             <DialogFooter className="sm:justify-between">
-              <Button variant="ghost" onClick={() => ask(findExtension(text))}>
-                Ask an agent
-              </Button>
+              {!repository && (
+                <Button variant="ghost" onClick={() => ask(findExtension(text))}>
+                  Ask an agent
+                </Button>
+              )}
               {sources && (
                 <Button variant="outline" onClick={() => void chooseFolder(sources)}>
                   <FolderIcon />
@@ -210,7 +210,7 @@ export function ServerAddDialog({
               </DialogTitle>
               <DialogDescription>
                 {reviewing
-                  ? (server.listing?.description ?? 'Choose where this server is available.')
+                  ? (server.listing?.description ?? server.description ?? 'Choose where this server is available.')
                   : 'New sessions can use it. Restart open sessions to use it there.'}
               </DialogDescription>
             </DialogHeader>
@@ -223,8 +223,8 @@ export function ServerAddDialog({
                       {server.listing
                         ? 'Verified address'
                         : server.publisher
-                          ? server.publisher + ' · Not reviewed'
-                          : 'Not verified'}
+                          ? server.publisher + ' · Not reviewed by ByteBite'
+                          : 'Not reviewed by ByteBite'}
                     </span>
                     <span className="break-all">{server.input.url}</span>
                   </div>

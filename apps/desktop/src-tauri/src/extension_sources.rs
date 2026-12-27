@@ -105,6 +105,7 @@ fn offered(bytes: &[u8]) -> Option<RegistrySearch> {
         let remote = server.remotes.iter().find(|remote| {
             remote.kind == "streamable-http"
                 && remote.headers.is_empty()
+                && remote.url.is_ascii()
                 && valid_server("server", &remote.url)
         });
         match (publisher(&server.name), remote) {
@@ -177,6 +178,10 @@ fn repository(text: &str) -> Option<Repository> {
         Some("tree") => (parts.next()?, parts.collect::<Vec<_>>().join("/")),
         Some(_) => return None,
     };
+    // GitHub also serves a fork's commits here, so a commit does not prove whose it is.
+    if reference.len() >= 7 && reference.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
     let folders = folder.is_empty() || folder.split('/').all(segment);
     (segment(owner) && segment(name) && segment(reference) && folders).then(|| Repository {
         name: format!("{owner}/{name}"),
@@ -254,7 +259,8 @@ async fn tree(name: &str, commit: &str) -> Result<Tree, String> {
 
 #[tauri::command]
 pub async fn find_repository_skills(repository: String) -> Result<SkillRepository, String> {
-    let source = self::repository(&repository).ok_or("Enter a repository as owner/name.")?;
+    let source = self::repository(&repository)
+        .ok_or("Enter a repository as owner/name, or a link to one of its branches.")?;
     let commit = read(
         client()?
             .get(format!(
@@ -435,6 +441,7 @@ mod tests {
             "https://example.org/a/b",
             "a/b/tree/main/../x",
             "a/b?x=1",
+            "a/b/tree/08a1959f/skills",
         ] {
             assert_eq!(named(refused), None, "{refused}");
         }

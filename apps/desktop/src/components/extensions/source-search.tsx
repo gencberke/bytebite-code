@@ -1,11 +1,12 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { GlobeIcon } from '@/components/ui/icons'
 import { PendingIcon } from '@/components/ui/pending-icon'
 import { RowButton } from '@/components/ui/row-button'
 import { ResourceIcon } from './extension-artwork'
 import type { ExtensionSources, RegistryListing, SkillListing } from './extension-view'
-import type { NewServer } from './server-add-dialog'
+import { listed, type NewServer } from './server-listing'
+import { serverDirectory } from './server-directory'
 
 type Found<T> = { state: 'loading' } | { state: 'failed'; message: string } | { state: 'done'; value: T }
 
@@ -44,75 +45,132 @@ function Failure({ message }: { message: string }) {
   )
 }
 
-/** Key it by the query, so an answer never belongs to other text. */
+type RegistryResult = Awaited<ReturnType<ExtensionSources['searchRegistry']>>
+
+/** Held above the results, so reviewing one and going back asks nothing again. */
+export function useRegistry() {
+  const [query, search] = useState('')
+  const asked = useAsked<RegistryResult>()
+  return {
+    query,
+    found: asked.found,
+    ask: (text: string, sources: ExtensionSources) => {
+      search(text)
+      return asked.ask(() => sources.searchRegistry(text))
+    }
+  }
+}
+
+/** Results take the focus their search button had. */
+function ResultsHeading({ children }: { children: string }) {
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => heading.current?.focus({ preventScroll: true }), [])
+  return (
+    <h2 ref={heading} tabIndex={-1} className="text-reading font-medium">
+      {children}
+    </h2>
+  )
+}
+
+function SearchButton({
+  loading,
+  label,
+  busy,
+  ask
+}: {
+  loading: boolean
+  label: string
+  busy: string
+  ask: () => void
+}) {
+  return (
+    <Button variant="outline" aria-disabled={loading} onClick={() => !loading && ask()}>
+      {loading ? <PendingIcon /> : <GlobeIcon />}
+      <span role="status">{loading ? busy : label}</span>
+    </Button>
+  )
+}
+
 export function RegistrySearch({
   query,
+  registry,
   sources,
   select
 }: {
   query: string
+  registry: ReturnType<typeof useRegistry>
   sources: ExtensionSources
   select: (server: NewServer) => void
 }) {
-  const { found, ask } = useAsked<Awaited<ReturnType<ExtensionSources['searchRegistry']>>>()
+  // An answer never belongs to other text.
+  const found = registry.query === query ? registry.found : undefined
   if (!found || found.state !== 'done')
     return (
       <div className="space-y-2">
-        <Button
-          variant="outline"
-          disabled={found?.state === 'loading'}
-          onClick={() => void ask(() => sources.searchRegistry(query))}
-        >
-          {found?.state === 'loading' ? <PendingIcon /> : <GlobeIcon />}
-          Search the MCP Registry
-        </Button>
+        <SearchButton
+          loading={found?.state === 'loading'}
+          label="Search the MCP Registry"
+          busy="Searching the MCP Registry…"
+          ask={() => void registry.ask(query, sources)}
+        />
         {found?.state === 'failed' && <Failure message={found.message} />}
       </div>
     )
   const { servers, unsupported } = found.value
   return (
     <section aria-label="MCP Registry" className="min-w-0 space-y-2">
-      <h2 className="text-reading font-medium">MCP Registry</h2>
-      <p className="text-row text-muted-foreground">
+      <ResultsHeading>MCP Registry</ResultsHeading>
+      <p role="status" className="text-row text-muted-foreground">
         {servers.length
           ? 'Not reviewed by ByteBite. Check the publisher before you add one.'
-          : 'No server to add here.'}
-        {unsupported > 0 && ' ' + unsupported + ' more need a key or a local command, so add those in the harness.'}
+          : 'No server to add from here.'}
       </p>
       <div className="max-h-80 overflow-y-auto">
         {servers.map((server) => (
           <RegistryRow key={server.publisher + server.url} server={server} select={select} />
         ))}
       </div>
+      {unsupported > 0 && (
+        <p className="text-row text-muted-foreground">
+          {unsupported === 1 ? '1 result needs' : unsupported + ' results need'} a key or a local command. Set that up
+          in the harness.
+        </p>
+      )}
     </section>
   )
 }
 
 function RegistryRow({ server, select }: { server: RegistryListing; select: (server: NewServer) => void }) {
   const item = { name: server.name, kind: 'MCP server' as const, artwork: null }
+  const known = serverDirectory.find((entry) => entry.source === server.url)
   return (
     <RowButton
       aria-label={'Set up ' + server.name + ' from ' + server.publisher}
       className="min-h-14 gap-3 px-2"
       onClick={() =>
-        select({
-          ...item,
-          publisher: server.publisher,
-          input: {
-            name: server.name
-              .replace(/[^a-zA-Z0-9_-]+/g, '-')
-              .replace(/^-|-$/g, '')
-              .slice(0, 40),
-            url: server.url
-          }
-        })
+        select(
+          known
+            ? listed(known)
+            : {
+                ...item,
+                description: server.description,
+                publisher: server.publisher,
+                input: {
+                  name: server.name
+                    .replace(/[^a-zA-Z0-9_-]+/g, '-')
+                    .replace(/^-|-$/g, '')
+                    .slice(0, 40),
+                  url: server.url
+                }
+              }
+        )
       }
     >
       <ResourceIcon item={item} />
       <span className="flex min-w-0 flex-col text-row">
-        <span className="truncate">
-          <span className="font-medium">{server.name}</span>
-          <span className="text-muted-foreground"> · {server.publisher}</span>
+        <span className="flex min-w-0 gap-2">
+          <span className="truncate font-medium">{server.name}</span>
+          <span className="max-w-1/2 shrink-0 break-all">{server.publisher}</span>
         </span>
         <span className="truncate text-muted-foreground">{server.description}</span>
       </span>
@@ -145,28 +203,27 @@ export function RepositorySkills({
   if (!found || found.state !== 'done')
     return (
       <div className="space-y-2">
-        <Button
-          variant="outline"
-          disabled={found?.state === 'loading'}
-          onClick={() => void ask(() => sources.findSkills(repository))}
-        >
-          {found?.state === 'loading' ? <PendingIcon /> : <GlobeIcon />}
-          Find Skills on GitHub
-        </Button>
+        <SearchButton
+          loading={found?.state === 'loading'}
+          label="Find Skills on GitHub"
+          busy="Finding Skills…"
+          ask={() => void ask(() => sources.findSkills(repository))}
+        />
         {found?.state === 'failed' && <Failure message={found.message} />}
       </div>
     )
   const source = found.value
   return (
     <section aria-label="Skills on GitHub" className="min-w-0 space-y-2 text-row">
-      <p className="text-muted-foreground">
+      <ResultsHeading>Skills on GitHub</ResultsHeading>
+      <p role="status" className="text-muted-foreground">
         {source.skills.length
-          ? source.repository +
-            ' at ' +
-            source.commit.slice(0, 7) +
-            '. A Skill can include scripts, so only add one you trust. It starts turned off.'
+          ? source.repository + ' at ' + source.commit.slice(0, 7) + '. Added Skills start turned off.'
           : 'No Skill found in ' + source.repository + '.'}
       </p>
+      {source.skills.length > 0 && (
+        <p className="text-status-warning-text">Only add a Skill you trust. It can include scripts.</p>
+      )}
       {error && <Failure message={error} />}
       <div className="max-h-80 overflow-y-auto">
         {source.skills.map((skill) => (

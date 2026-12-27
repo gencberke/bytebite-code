@@ -294,8 +294,8 @@ struct State {
     // Installations and sign-ins started from the app, by instance.
     setup_jobs: HashMap<String, provider_setup::SetupRun>,
     server_sign_ins: HashMap<uuid::Uuid, extensions::servers::ServerSignInRun>,
-    /// The last change declined in each Session, and the Turn that proposed it.
-    declined_extensions: HashMap<String, (String, bytebite_code_contracts::ProposedChange)>,
+    /// Changes declined in each Session's latest Turn, and that Turn.
+    declined_extensions: HashMap<String, (String, Vec<bytebite_code_contracts::ProposedChange>)>,
     provider_observed_versions: HashMap<String, (u64, String)>,
     /// The models each instance's last check listed, before what Sessions
     /// reported is merged in (GEN-302 slice 5).

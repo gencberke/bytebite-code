@@ -795,6 +795,25 @@ fn a_skill_is_linked_hidden_and_unlinked_without_touching_its_folder() {
         name: "review".into(),
         revision: found.revision.clone(),
     };
+    // A harness can be kept off before a link brings the Skill to it.
+    for enabled in [Some(false), None] {
+        let file = config("codex", "config.toml");
+        apply(
+            &file.id,
+            &file.revision,
+            ExtensionEdit::SkillRule {
+                directory: origin.id.clone(),
+                name: "review".into(),
+                revision: found.revision.clone(),
+                enabled,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            config("codex", "config.toml").skill_rules.unwrap().len(),
+            usize::from(enabled.is_some())
+        );
+    }
     apply(&target.id, "", link()).unwrap();
     assert!(apply(&target.id, "", link()).is_err());
     let linked = owned("codex").entries[0].skill.clone().unwrap();
@@ -860,8 +879,8 @@ fn a_skill_is_linked_hidden_and_unlinked_without_touching_its_folder() {
 }
 
 /// Added Skills start off everywhere, and a used one cannot be deleted (GEN-386).
-#[test]
-fn an_added_skill_waits_in_the_library_until_a_harness_uses_it() {
+#[tokio::test]
+async fn an_added_skill_waits_in_the_library_until_a_harness_uses_it() {
     let _writes = EXTENSION_WRITES.lock().unwrap();
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
@@ -885,6 +904,7 @@ fn an_added_skill_waits_in_the_library_until_a_harness_uses_it() {
         vec![file("SKILL.md"), file("../escaped")],
         vec![file("SKILL.md"), file(".git/config")],
         vec![file("README.md")],
+        vec![file("SKILL.md"), file("NUL.txt")],
     ] {
         assert!(engine.add_skill_files("review", &refused).is_err());
     }
@@ -944,6 +964,24 @@ fn an_added_skill_waits_in_the_library_until_a_harness_uses_it() {
         revision: skill(name).revision,
     };
     assert!(apply(&start.id, remove("review")).is_err());
+    // Codex still reads its folder after it is removed from the app.
+    assert!(
+        engine
+            .dispatch(Command::RemoveProvider {
+                command_id: "remove".into(),
+                provider_instance: "codex".into(),
+            })
+            .accepted
+    );
+    assert!(apply(&start.id, remove("review")).is_err());
+    assert!(
+        engine
+            .dispatch(Command::RestoreProvider {
+                command_id: "restore".into(),
+                provider_instance: "codex".into(),
+            })
+            .accepted
+    );
     apply(
         &home.id,
         ExtensionEdit::UnlinkSkill {
@@ -968,4 +1006,11 @@ fn an_added_skill_waits_in_the_library_until_a_harness_uses_it() {
     assert!(library().entries.is_empty());
     assert!(codex.join("skills/notes/SKILL.md").is_file());
     assert_eq!(fs::read_to_string(chosen.join("SKILL.md")).unwrap(), "mine");
+
+    // A chosen folder that moved away does not keep its name.
+    engine.add_skill_folder(&chosen).unwrap();
+    fs::rename(&chosen, root.join("moved")).unwrap();
+    engine
+        .add_skill_files("notes", &[file("SKILL.md")])
+        .unwrap();
 }

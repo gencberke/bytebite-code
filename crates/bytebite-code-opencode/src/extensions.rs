@@ -1,4 +1,5 @@
 //! Local OpenCode declarations. Only package and server identities reach the UI.
+use crate::launch_rules::wildcard_matches;
 use bytebite_code_contracts::{ExtensionEdit, ExtensionKind, LocalExtension};
 use bytebite_code_provider::{
     AGENT_SERVER,
@@ -8,7 +9,7 @@ use bytebite_code_provider::{
     },
 };
 use serde_json::{Map, Value, json};
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 const JSON: Format = Config(
     read::<false>,
@@ -106,18 +107,38 @@ fn skill_effect<'a>(rule: &'a Value, name: Option<&str>) -> Option<(&'a str, &'a
     .then_some((resource, rule.get("effect")?.as_str()?))
 }
 
-/// Later rules win, as they do in OpenCode. Asking first still offers the Skill.
+/// The outcome for each named Skill, and `*` for the others when one rule covers
+/// them all. Later rules win, as in OpenCode. Asking first still offers the Skill.
 fn skill_rules<const COMMENTS: bool>(text: &str) -> Option<Vec<(String, bool)>> {
     let config = json::read(text, COMMENTS)?;
     let Some(rules) = config.as_object()?.get("permissions") else {
         return Some(Vec::new());
     };
+    let rules: Vec<_> = rules
+        .as_array()?
+        .iter()
+        .filter(|rule| rule.get("action").is_some_and(|action| action == "skill"))
+        .filter_map(|rule| {
+            Some((
+                rule.get("resource")?.as_str()?,
+                rule.get("effect")?.as_str()?,
+            ))
+        })
+        .collect();
+    let names: BTreeSet<_> = rules
+        .iter()
+        .map(|(name, _)| *name)
+        .filter(|name| *name == "*" || !name.contains(['*', '?']))
+        .collect();
     Some(
-        rules
-            .as_array()?
-            .iter()
-            .filter_map(|rule| skill_effect(rule, None))
-            .map(|(name, effect)| (name.to_owned(), effect != "deny"))
+        names
+            .into_iter()
+            .filter_map(|name| {
+                let (_, effect) = rules
+                    .iter()
+                    .rfind(|(pattern, _)| wildcard_matches(pattern, name))?;
+                Some((name.to_owned(), *effect != "deny"))
+            })
             .collect(),
     )
 }
@@ -435,11 +456,16 @@ mod tests {
         let off = edit::<true>(initial, &rule(Some(false)), None).unwrap();
         assert_eq!(
             skill_rules::<true>(&off).unwrap(),
-            [("review".to_owned(), false)]
+            [("*".to_owned(), true), ("review".to_owned(), false)]
         );
         let rules = json::read(&off, true).unwrap()["permissions"].clone();
         assert_eq!(rules[1]["effect"], "deny");
         assert_eq!(edit::<true>(&off, &rule(None), None).unwrap(), initial);
+        let later = r#"{"permissions":[{"action":"skill","resource":"review","effect":"deny"},{"action":"skill","resource":"re*","effect":"allow"}]}"#;
+        assert_eq!(
+            skill_rules::<true>(later).unwrap(),
+            [("review".to_owned(), true)]
+        );
         assert!(edit::<true>(r#"{"permission":"ask"}"#, &rule(Some(false)), None).is_err());
     }
 

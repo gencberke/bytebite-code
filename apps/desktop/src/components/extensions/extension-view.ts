@@ -18,6 +18,13 @@ export type NativeTarget = {
   /** Harnesses that keep their own Skills in this folder. */
   owners?: string[]
   link?: (from: SkillOrigin) => Promise<void>
+  /** This harness's own on and off setting for a Skill. */
+  skillRule?: {
+    /** The setting covers every Skill with this name, not one file. */
+    byName: boolean
+    setting: (skill: { file: string; name: string }) => boolean | undefined
+    apply: (from: SkillOrigin, enabled: boolean | null) => Promise<void>
+  }
   /** Name the agent's proposal when the server comes from one. */
   add?: (server: ServerInput, proposal?: string) => Promise<void>
 }
@@ -39,7 +46,7 @@ export type InstalledExtension = ExtensionIdentity & {
   enabled?: boolean
   version?: string
   /** Entries with one `folder` are the same Skill. Removing a link keeps it. */
-  skill?: { folder: string; from: SkillOrigin; unlink?: () => Promise<void> }
+  skill?: { folder: string; file: string; from: SkillOrigin; unlink?: () => Promise<void> }
   setEnabled?: (enabled: boolean) => Promise<void>
   /** Equal values name the same server address. */
   endpoint?: string

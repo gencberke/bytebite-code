@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { Button } from '@/components/ui/button'
 import {
@@ -12,11 +12,12 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { ResourceIcon } from './extension-artwork'
 import type { NativeTarget } from './extension-view'
-import { skillAccess, type SkillProduct } from './skill-products'
+import { skillAccess, skillPlace, type SkillProduct } from './skill-products'
 
 export function SkillDetail({
   product,
   targets,
+  namesake,
   busy,
   miss,
   refresh,
@@ -24,11 +25,14 @@ export function SkillDetail({
 }: {
   product: SkillProduct
   targets: NativeTarget[]
+  /** Another listed Skill has this name. */
+  namesake: boolean
   busy: boolean
   miss?: string
   refresh: () => void
   removed: () => void
 }) {
+  const notes = useId()
   const [pending, wait] = useState(false)
   const [error, fail] = useState<{ harness: string; message: string }>()
   const [removing, ask] = useState(false)
@@ -63,14 +67,17 @@ export function SkillDetail({
     <div className="space-y-8">
       <header className="flex flex-wrap items-center gap-4">
         <ResourceIcon item={product} size="large" />
-        <div className="min-w-0 space-y-1">
+        <div className="min-w-0 flex-1 basis-60 space-y-1">
           <h1 className="text-title break-all">{product.name}</h1>
-          <p className="text-muted-foreground">Skill</p>
+          <p className="text-muted-foreground">Skill · {skillPlace(product)}</p>
         </div>
         {stored && (!used || stored.skill?.unlink) && (
-          <Button variant="outline" size="sm" className="ml-auto" disabled={pending || busy} onClick={() => ask(true)}>
+          <Button variant="outline" size="sm" disabled={pending || busy} onClick={() => ask(true)}>
             Remove from library…
           </Button>
+        )}
+        {stored && used && !stored.skill?.unlink && (
+          <p className="text-muted-foreground">Turn it off in every harness to remove it.</p>
         )}
       </header>
       {miss && <p className="text-secondary-foreground">{miss}</p>}
@@ -80,16 +87,19 @@ export function SkillDetail({
           Every harness uses the same folder, so an edit reaches all of them. Restart open sessions to load changes.
         </p>
         <div>
-          {skillAccess(product, targets).map(({ harness, on, note, change }) => (
+          {skillAccess(product, targets, namesake).map(({ harness, on, note, change }) => (
             <div key={harness.id} className="flex min-h-14 flex-wrap items-center gap-3 border-b py-2 last:border-b-0">
               <ProviderMark provider={harness.provider} iconClassName="size-5" />
               <span className="mr-auto flex min-w-0 flex-col">
                 <span aria-hidden="true">{harness.name}</span>
-                <span className="text-xs break-all text-muted-foreground">{note}</span>
+                <span id={notes + harness.id} className="text-xs break-words text-muted-foreground">
+                  {note}
+                </span>
               </span>
               <Switch
                 checked={on}
                 disabled={!change || pending || busy}
+                aria-describedby={notes + harness.id}
                 aria-label={'Use ' + product.name + ' in ' + harness.name}
                 onCheckedChange={() => change && void run(harness.id, change)}
               />
@@ -123,7 +133,7 @@ export function SkillDetail({
                 Cancel
               </Button>
               <Button variant="destructive" disabled={pending || busy} onClick={() => void remove()}>
-                Remove
+                {pending ? 'Removing…' : 'Remove'}
               </Button>
             </DialogFooter>
           </DialogContent>

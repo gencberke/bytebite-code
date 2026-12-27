@@ -746,7 +746,26 @@ test('a Skill switches by the least change each harness offers', async () => {
     owners: [owner.id],
     link: async (from) => void calls.push(['link', owner.id, from.directory])
   })
-  const homes = [home(codex), home(claude, opencode), home(opencode), home(antigravity)]
+  const off = new Set<string>()
+  const config = (owner: typeof codex): NativeTarget => ({
+    id: owner.id + '-config',
+    source: owner.id + '.json',
+    harnesses: [owner],
+    skillRule: {
+      byName: owner !== codex,
+      setting: ({ name }) => (name === 'review' && off.has(owner.id) ? false : undefined),
+      apply: async (_, enabled) => void calls.push(['rule', owner.id, enabled])
+    }
+  })
+  const homes = [
+    home(codex),
+    home(claude, opencode),
+    home(opencode),
+    home(antigravity),
+    config(codex),
+    config(claude),
+    config(opencode)
+  ]
   const entry = (target: NativeTarget, linked: boolean, excluded: string[] = []): InstalledExtension => ({
     id: target.id,
     name: 'review',
@@ -756,6 +775,7 @@ test('a Skill switches by the least change each harness offers', async () => {
     excluded,
     skill: {
       folder: 'one',
+      file: 'one-file',
       from: { directory: target.id, name: 'review', revision: '1' },
       unlink: linked ? async () => void calls.push(['unlink', target.id]) : undefined
     },
@@ -787,7 +807,7 @@ test('a Skill switches by the least change each harness offers', async () => {
   await first.claude!.change!()
   await first.codex!.change!()
 
-  // OpenCode also reads Claude's folder, so hiding the Skill there must leave the link alone.
+  // OpenCode also reads Claude's folder, so showing the Skill there again must leave the link alone.
   const linked = product([entry(homes[1]!, true, ['opencode']), entry(homes[0]!, true)])
   assert.deepEqual([linked.claude!.on, linked.opencode!.on], [true, false])
   await linked.claude!.change!()
@@ -796,9 +816,28 @@ test('a Skill switches by the least change each harness offers', async () => {
   assert.deepEqual(calls, [
     ['link', 'claude', 'shared'],
     ['rule', 'codex', false],
-    ['rule', 'claude', false],
+    ['unlink', 'claude-skills'],
+    ['rule', 'opencode', null],
     ['rule', 'opencode', null],
     ['unlink', 'codex-skills']
+  ])
+
+  // From the library, OpenCode is kept off before the link into Claude's folder exists.
+  const library = { id: 'library', source: 'skills', harnesses: [] }
+  calls.length = 0
+  await product([entry(library, false)]).claude!.change!()
+  // Turning Claude Code off again drops the link and the setting it needed.
+  await product([entry(library, false), entry(homes[1]!, true, ['opencode'])]).claude!.change!()
+  // A setting left over from elsewhere does not block a later choice.
+  off.add('opencode')
+  await product([entry(library, false)]).opencode!.change!()
+  assert.deepEqual(calls, [
+    ['rule', 'opencode', false],
+    ['link', 'claude', 'library'],
+    ['unlink', 'claude-skills'],
+    ['rule', 'opencode', null],
+    ['rule', 'opencode', null],
+    ['link', 'opencode', 'library']
   ])
 })
 
@@ -844,7 +883,11 @@ test('public sources are asked only on request, and an added Skill opens turned 
           nativeName: 'render',
           kind: 'Skill',
           target: { id: 'library', source: 'skills', harnesses: [] },
-          skill: { folder: 'render-folder', from: { directory: 'library', name: 'render', revision: '1' } },
+          skill: {
+            folder: 'render-folder',
+            file: 'render-file',
+            from: { directory: 'library', name: 'render', revision: '1' }
+          },
           remove: async () => {}
         })
         return 'render-folder'
@@ -867,7 +910,7 @@ test('public sources are asked only on request, and an added Skill opens turned 
         assert.deepEqual(asked, [])
         await click(dialog(), 'Search the MCP Registry')
         assert.match(dialog().textContent ?? '', /ledger\.example.*/)
-        assert.match(dialog().textContent ?? '', /2 more need a key/)
+        assert.match(dialog().textContent ?? '', /2 results need a key/)
         await writeInput(window, React, input(), 'hyperframes')
         assert.doesNotMatch(dialog().textContent ?? '', /ledger\.example/)
         await click(dialog(), 'Browse HyperFrames Skills')

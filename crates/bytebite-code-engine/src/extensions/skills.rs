@@ -4,10 +4,22 @@ use super::*;
 use bytebite_code_checkpoint::folder_link;
 use bytebite_code_contracts::ExtensionEdit;
 
+pub(super) const UNCHECKED: &str = "Could not check every Skill folder, so nothing was removed.";
 const ADD: &str = "Could not add this Skill. Check the app data folder.";
 
+/// A name every platform can store, so a copy never differs from its source.
 fn plain_name(name: &str) -> bool {
-    !name.is_empty()
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    let stem = stem.to_ascii_uppercase();
+    let device = matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ["COM", "LPT"].iter().any(|port| {
+        stem.strip_prefix(port)
+            .is_some_and(|n| n.chars().count() == 1 && "0123456789¹²³".contains(n))
+    });
+    !device
+        && !name.is_empty()
         && name.len() <= 128
         && !name.starts_with('.')
         && !name.ends_with(['.', ' '])
@@ -93,6 +105,16 @@ impl Engine {
             .and_then(|root| root.entry(Path::new("skills"), true))
             .map_err(|_| ADD)?;
         let place = library.join(name);
+        if let Ok(entry) = place.symlink_metadata() {
+            // The chosen folder behind this link is gone, so the name is free again.
+            let broken = entry.file_type().is_symlink()
+                && place
+                    .metadata()
+                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
+            if broken {
+                folder_link::remove(&place).map_err(|_| ADD)?;
+            }
+        }
         if place.symlink_metadata().is_ok() {
             return Err(format!("The library already has a Skill named {name}."));
         }
@@ -206,10 +228,7 @@ impl Source {
                         }),
                         Ok(None) | Err(Error::Missing) => false,
                         Err(_) => {
-                            return Err(
-                                "Could not check every Skill folder, so nothing was removed."
-                                    .into(),
-                            );
+                            return Err(UNCHECKED.into());
                         }
                     };
                     if used {

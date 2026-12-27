@@ -5,7 +5,8 @@ import { PluginIcon, ShieldCheckIcon } from '@/components/ui/icons'
 import { ResourceIcon } from './extension-artwork'
 import type { InstalledExtension, LocalLibrary, ProposedExtension } from './extension-view'
 import type { LibraryOption } from './extension-library'
-import { listed, pasted } from './server-add-dialog'
+import { listed } from './server-listing'
+import { pasted } from './server-add-dialog'
 import { serverDirectory } from './server-directory'
 import { harnessNames, joined } from './server-products'
 import { ServerDestinations, ServerResults, useServerSetup } from './server-setup'
@@ -60,7 +61,8 @@ export function ExtensionProposalCard({ change, ...props }: Props & { change: Pr
 }
 
 function title(agent: string, change: ProposedExtension) {
-  if (change.kind === 'changeServer') return agent + ' wants to change ' + serverName(change.name)
+  if (change.kind === 'changeServer')
+    return agent + (change.action === 'remove' ? ' wants to remove ' : ' wants to change ') + serverName(change.name)
   const known = serverDirectory.find((entry) => entry.source === change.url)
   return agent + ' wants to add ' + (known?.name ?? change.name)
 }
@@ -164,7 +166,7 @@ function AddCard({
                 {server.listing && <span>{server.listing.description}</span>}
                 <span className="inline-flex items-center gap-1 text-muted-foreground">
                   {server.listing && <ShieldCheckIcon className="size-3.5 shrink-0" />}
-                  {server.listing ? 'Verified address' : 'Not verified'}
+                  {server.listing ? 'Verified address' : 'Not reviewed by ByteBite'}
                 </span>
                 <span className="break-all text-muted-foreground">{change.url}</span>
               </span>

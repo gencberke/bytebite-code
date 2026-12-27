@@ -25,8 +25,9 @@ function accessSummary(item: InstalledExtension, rule: Assignment, miss?: string
     )
   }
   const names = rule.target.harnesses.map((p) => p.name).join(', ')
-  if (rule.setting === false) return 'Off for ' + names + '. This preference applies to this exact Skill file.'
-  return miss ?? 'Set a preference for this exact Skill file. The harness decides when to use it.'
+  const reach = rule.target.skillRule?.byName ? 'every Skill named ' + item.nativeName : 'this exact Skill file'
+  if (rule.setting === false) return 'Off for ' + names + '. This preference applies to ' + reach + '.'
+  return miss ?? 'Set a preference for ' + reach + '. The harness decides when to use it.'
 }
 
 export function ExtensionAssignments({
@@ -61,7 +62,7 @@ export function ExtensionAssignments({
         {(focused || rejection) && assignments[0]
           ? accessSummary(item, assignments[0], miss)
           : skill
-            ? 'Set a preference for this exact Skill file. The harness decides when to use it.'
+            ? 'Codex settings cover this exact file. Claude Code and OpenCode settings cover every Skill with this name.'
             : 'Project settings apply to all profiles of this harness using the project. Other projects keep their settings.'}
       </p>
       {assignments.map((rule) => {

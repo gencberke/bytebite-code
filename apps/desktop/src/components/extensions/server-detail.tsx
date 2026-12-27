@@ -189,7 +189,7 @@ export function ServerDetail({
           {product.listing && <p>{product.listing.description}</p>}
           <p className="flex items-center gap-1 text-muted-foreground">
             {product.listing && <ShieldCheckIcon className="size-3.5 shrink-0" />}
-            {product.listing ? 'Verified address' : 'MCP server · Not verified'}
+            {product.listing ? 'Verified address' : 'MCP server · Not reviewed by ByteBite'}
           </p>
         </div>
         {removable.length > 0 && (

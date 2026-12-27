@@ -9,7 +9,7 @@ pub(crate) const VARIABLE: &str = "OPENCODE_CONFIG_CONTENT";
 
 /// Whether OpenCode's wildcard `pattern` (`*` any text, `?` one character)
 /// matches all of `text`.
-fn wildcard_matches(pattern: &str, text: &str) -> bool {
+pub(crate) fn wildcard_matches(pattern: &str, text: &str) -> bool {
     let (pattern, text): (Vec<char>, Vec<char>) =
         (pattern.chars().collect(), text.chars().collect());
     // The classic two-pointer match with backtracking to the last `*`.

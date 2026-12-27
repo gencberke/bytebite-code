@@ -16,7 +16,7 @@ type Source = NonNullable<SessionSource['extensions']>
 
 /** Codex names a Skill's file in its settings. Claude Code and OpenCode use the Skill's name. */
 function skillRule(rules: Record<string, boolean | undefined>, id: string, name: string) {
-  return rules[id] ?? rules['name:' + name]
+  return rules[id] ?? rules['name:' + name] ?? rules['name:*']
 }
 
 /** Reads the local sources once for the surface that shows them. */
@@ -127,6 +127,14 @@ export function useExtensionLibrary(controller: SessionController, source: Sourc
         owners: file.owners,
         link:
           file.writer === 'skills' && !file.projectId ? (from) => change({ kind: 'linkSkill', ...from }) : undefined,
+        skillRule:
+          file.skillRules && !file.projectId
+            ? {
+                byName: file.writer !== 'codex',
+                setting: (skill) => skillRule(file.skillRules!, skill.file, skill.name),
+                apply: (from, enabled) => change({ kind: 'skillRule', ...from, enabled })
+              }
+            : undefined,
         add:
           file.writer === 'codex' ||
           file.writer === 'servers' ||
@@ -224,6 +232,7 @@ export function useExtensionLibrary(controller: SessionController, source: Sourc
           skill: item.skill
             ? {
                 folder: item.skill.origin,
+                file: item.skill.id,
                 from: { directory: file.id, name: item.name, revision: item.skill.revision },
                 unlink:
                   item.skill.linked && file.writer === 'skills'
