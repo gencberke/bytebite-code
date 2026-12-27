@@ -255,8 +255,8 @@ identifies the tested builds and which checks used isolated user spaces.
   The desktop has no macOS-style background window, translucency or app badge.
 - A second launch uses the desktop session bus to show the first window.
   Remote access on either the host or the desktop client also needs an
-  unlocked Secret Service keyring such as GNOME Keyring. Local Sessions
-  work without a keyring.
+  unlocked Secret Service keyring such as GNOME Keyring or KWallet. Local
+  Sessions work without a keyring.
 - Provider discovery reads the login shell’s PATH. A remote terminal runs
   the host’s login shell from `$SHELL`, falling back to `/bin/sh`. WebKitGTK
   media playback depends on the installed GStreamer codecs.
