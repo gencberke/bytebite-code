@@ -6,6 +6,8 @@ export function appearanceSettingsValue(value: AppearancePreferences): Appearanc
   return {
     theme: value.mode,
     palette: value.colorTheme,
+    lightColors: value.lightColors,
+    darkColors: value.darkColors,
     providerColors: value.providerColors,
     contrast: value.contrast,
     translucency: value.translucency,
@@ -17,6 +19,9 @@ export function appearanceSettingsValue(value: AppearancePreferences): Appearanc
     sceneInSessions: value.sceneInSessions,
     font: value.font,
     uiFontSize: value.uiFontSize,
+    conversationFont: value.conversationFont,
+    conversationFontSize: value.conversationFontSize,
+    codeFont: value.codeFont,
     codeFontSize: value.codeFontSize
   }
 }
@@ -26,6 +31,8 @@ export function appearanceFromSettings(value: AppearanceSettingsValue): Appearan
   return {
     mode: value.theme,
     colorTheme: value.palette,
+    lightColors: value.lightColors,
+    darkColors: value.darkColors,
     providerColors: value.providerColors,
     contrast: value.contrast,
     translucency: value.translucency,
@@ -37,6 +44,9 @@ export function appearanceFromSettings(value: AppearanceSettingsValue): Appearan
     sceneInSessions: value.sceneInSessions,
     font: value.font,
     uiFontSize: value.uiFontSize,
+    conversationFont: value.conversationFont,
+    conversationFontSize: value.conversationFontSize,
+    codeFont: value.codeFont,
     codeFontSize: value.codeFontSize
   }
 }

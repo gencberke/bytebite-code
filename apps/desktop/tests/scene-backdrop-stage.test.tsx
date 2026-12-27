@@ -273,6 +273,22 @@ test('the two sides of a conversation keep one scene and recover together after 
   })
 })
 
+test('each side of a conversation takes its own room when the text column leaves the middle', async (t) => {
+  await withStage(t, async (stage) => {
+    const quiet = { current: document.createElement('div') }
+    const scene = await mount({ quiet, sides: true })
+    await stage.resize(1200, 600)
+    const [left, right] = scene.container.querySelectorAll('canvas')
+    assert.ok(left && right)
+    // Session details takes room at the end of the row; the scene keeps the whole width.
+    quiet.current.getBoundingClientRect = () => new stage.window.DOMRect(100, 0, 600, 600)
+    await stage.resize(1200, 600)
+    assert.equal(right.style.left, '700px')
+    assert.equal((stage.viewport() as number[])[2], 500, 'the right side reaches the end of the view')
+    await scene.unmount()
+  })
+})
+
 test('a shared conversation buffer presents both edges again after losing its context', async (t) => {
   await withStage(t, async (stage) => {
     const { act } = await import('react')

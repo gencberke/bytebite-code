@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
+import { applyColors, colorTheme, colorThemeIds, type ColorThemeId } from '@/lib/color-theme'
 import type { FixtureModule } from './fixture-registry'
 import { fixtureFiles } from './fixture-registry'
 
@@ -13,9 +14,9 @@ type Motion = 'system' | 'full' | 'reduced'
 
 const nextMotion: Record<Motion, Motion> = { system: 'full', full: 'reduced', reduced: 'system' }
 
-/** The color theme (main.css, Color themes). Neutral sets no attribute. */
-const palettes = ['neutral', 'warm', 'cool', 'midnight', 'forest', 'graphite'] as const
-type Palette = (typeof palettes)[number]
+/** The color theme (main.css, Color themes). */
+const palettes = colorThemeIds
+type Palette = ColorThemeId
 
 const nextPalette = (palette: Palette): Palette =>
   palettes[(palettes.indexOf(palette) + 1) % palettes.length] ?? 'neutral'
@@ -75,8 +76,7 @@ export function FixtureGallery() {
     document.documentElement.classList.toggle('dark', location.theme === 'dark')
     if (location.motion === 'system') delete document.documentElement.dataset.motion
     else document.documentElement.dataset.motion = location.motion
-    if (location.palette === 'neutral') delete document.documentElement.dataset.palette
-    else document.documentElement.dataset.palette = location.palette
+    applyColors(document.documentElement, colorTheme(location.palette)[location.theme], 50, location.theme)
     writeLocation(location)
   }, [location])
 

@@ -36,15 +36,20 @@ export function SessionScene({
 }) {
   const column = useRef<HTMLDivElement>(null)
   return (
-    <div data-inspector-open={inspectorOpen || undefined} className="relative isolate flex min-h-0 flex-1 flex-col">
+    <div className="relative isolate flex min-h-0 flex-1 flex-col">
       {view ? (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
-          {/* Taller than the view, so the scene fades toward the sides and never at the top or bottom. */}
-          <div ref={column} className="absolute inset-x-0 -inset-y-full mx-auto max-w-(--chat-content-max-width)" />
           <SceneBackdrop {...view} quiet={column} sides={!behindTextShown(view.behindText)} moving={moving} />
         </div>
       ) : null}
-      {children}
+      {/* Only the text makes room for Session details; the scene goes on behind that card. */}
+      <div data-inspector-open={inspectorOpen || undefined} className="relative flex min-h-0 flex-1 flex-col">
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
+          {/* Taller than the view, so the scene fades toward the sides and never at the top or bottom. */}
+          <div ref={column} className="absolute inset-x-0 -inset-y-full mx-auto max-w-(--chat-content-max-width)" />
+        </div>
+        {children}
+      </div>
     </div>
   )
 }

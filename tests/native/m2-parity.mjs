@@ -17,7 +17,7 @@ import { until } from './codex-app.mjs'
 const shotName = (file, state) => `${file.replaceAll('/', '_')}-${state}`
 const sidebarViews = 'session-list/sidebar-views'
 const activityView = 'session-list/activity-view'
-const sidebarSettings = 'settings/application-settings'
+const sidebarSettings = 'settings/sidebar-settings'
 const sessionArchive = 'session-list/session-archive'
 const archiveSettings = 'settings/session-archive-settings'
 
@@ -29,8 +29,8 @@ const pairStates = [
   ['m2-activity-last', 'sidebar', sidebarViews, 'activityByLastActivity', 'root', true],
   ['m2-activity-attention', 'sidebar', activityView, 'projectlessCards', 'root', false],
   ['m2-activity-empty', 'sidebar', activityView, 'empty', 'root', false],
-  ['m2-settings-sidebar', 'settingsPage', sidebarSettings, 'sidebarRows', 'root', false],
-  ['m2-settings-sidebar-failed', 'settingsPage', sidebarSettings, 'sidebarSaveFailed', 'root', false],
+  ['m2-settings-sidebar', 'settingsPage', sidebarSettings, 'latestReply', 'root', false],
+  ['m2-settings-sidebar-failed', 'settingsPage', sidebarSettings, 'saveFailed', 'root', false],
   ['m2-menu-archive', 'sidebar', sessionArchive, 'menuWithIds', 'root', false],
   ['m2-archive-heading', 'sidebar', 'session-list/archive-tray', 'collapsed', 'root', false],
   ['m2-archive-tray', 'sidebar', 'session-list/archive-tray', 'expanded', 'root', false],
@@ -592,9 +592,9 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   // From here on the failed Session is unread by that mark, not by a view change.
   unread[ids.failed] = 'true'
   await capture('m2-activity-attention')
-  // Settings → General: the Sidebar rows, the default Archive rows and the empty archived list.
-  await openSettingsPage('General')
-  await observe('Settings shows the Activity view chosen by shortcut', () => chosen('Sidebar view', 'Activity'))
+  // Settings → Sidebar: the view and the cards, the default Archive rows and the empty archived list.
+  await openSettingsPage('Sidebar')
+  await observe('Settings shows the Activity view chosen by shortcut', () => chosen('View', 'Activity'))
   await observe(
     'Settings no longer chooses the Activity order',
     async () => !(await browser().$('[aria-label="Activity order"]').isExisting())
@@ -623,7 +623,11 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   })
   await toggleGrouping('Last activity')
   await browser().keys('Escape')
-  const datesOnly = { view: 'activity', activityGrouping: { attention: false, lastActivity: true } }
+  const datesOnly = {
+    view: 'activity',
+    activityGrouping: { attention: false, lastActivity: true },
+    cards: { layout: 'reply', harness: 'start', computerNames: 'others' }
+  }
   await observe('Last activity alone is saved', async () =>
     isDeepStrictEqual((await savedSettings())['general.sidebar'], datesOnly)
   )
@@ -738,21 +742,19 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   await browser().$('[role="menu"][data-state="open"]').waitForExist({ reverse: true })
 
   // A refused sidebar save, last in this launch: a store fault latches until the engine reopens.
-  await reach(`${sidebarSettings}:sidebarSaveFailed`, async () => {
-    await openSettingsPage('General')
+  await reach(`${sidebarSettings}:saveFailed`, async () => {
+    await openSettingsPage('Sidebar')
     const fault = refuseSetting('general.sidebar')
     try {
       const before = fault.stored()
-      await chooseSetting(browser(), 'Sidebar view', 'Projects')
+      await chooseSetting(browser(), 'View', 'Projects')
       await observe('a refused sidebar save says so in Settings', async () =>
         (await settingsText()).includes('The sidebar view could not be saved')
       )
-      await observe('a refused sidebar save returns to the saved Activity view', () =>
-        chosen('Sidebar view', 'Activity')
-      )
+      await observe('a refused sidebar save returns to the saved Activity view', () => chosen('View', 'Activity'))
       expect(fault.stored() === before, 'the refused sidebar choice was not written', fault.stored())
       observed.activity.saveFailed = { notices: await noticeTexts(), stored: fault.stored() }
-      await scrollToGroup('Sidebar')
+      await scrollToGroup('List')
       expect(await noticeInSettingsView(), 'the refused sidebar save notice is in view in Settings', null)
       await capture('m2-settings-sidebar-failed')
     } finally {

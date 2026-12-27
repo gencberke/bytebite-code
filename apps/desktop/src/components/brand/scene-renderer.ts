@@ -291,7 +291,14 @@ export type SceneRenderer = {
    * Fit the full grid in device pixels and draw just `strip` when given. The buffer can have up
    * to `BUFFER_MARGIN` spare pixels beyond the drawn area at its right and bottom.
    */
-  resize(width: number, height: number, font: string, fontPixels: number, strip?: { x: number; width: number }): void
+  /** `strip` is the part drawn; a buffer shared by both sides also takes the `right` one's width. */
+  resize(
+    width: number,
+    height: number,
+    font: string,
+    fontPixels: number,
+    strip?: { x: number; width: number; right?: number }
+  ): void
   setLook(look: SceneLook): void
   setCalm(calm: SceneCalm | undefined): void
   /** Draws the scene `time` seconds along, as `picture` has it. */
@@ -453,7 +460,7 @@ function setUpScene(
   let cols = 0
   let rows = 0
   let cell = { width: 1, height: 1 }
-  let view = { x: 0, width: 1, height: 1, right: 0 }
+  let view = { x: 0, width: 1, height: 1, right: { x: 0, width: 1 } }
   // The font used for the current glyph texture and whether it had loaded.
   let drawnFace = ''
   let calm: SceneCalm | undefined
@@ -487,12 +494,13 @@ function setUpScene(
         drawnFace = wanted
       }
       // Assigning either side makes the browser replace the drawing buffer, even with the same number.
-      const bufferWidth = bufferSize(strip?.width ?? width, canvas.width, !cols)
+      const span = strip?.width ?? width
+      const rightSpan = strip?.right ?? span
+      const bufferWidth = bufferSize(edges ? Math.max(span, rightSpan) : span, canvas.width, !cols)
       const bufferHeight = bufferSize(height, canvas.height, !rows)
       if (canvas.width !== bufferWidth) canvas.width = bufferWidth
       if (canvas.height !== bufferHeight) canvas.height = bufferHeight
-      const span = strip?.width ?? width
-      view = { x: strip?.x ?? 0, width: span, height, right: width - span }
+      view = { x: strip?.x ?? 0, width: span, height, right: { x: width - rightSpan, width: rightSpan } }
       if (edges) {
         for (const { canvas: output } of [edges.left, edges.right]) {
           if (output.width !== bufferWidth) output.width = bufferWidth
@@ -538,7 +546,8 @@ function setUpScene(
       if (edges && !gl.isContextLost()) {
         // A transfer replaces only the drawing buffer. The cell texture serves both strips.
         edges.left.transferFromImageBitmap(edges.buffer.transferToImageBitmap())
-        gl.uniform3f(charactersAt.uFlip, canvas.height, rows, view.right)
+        gl.viewport(0, canvas.height - view.height, view.right.width, view.height)
+        gl.uniform3f(charactersAt.uFlip, canvas.height, rows, view.right.x)
         gl.drawArrays(gl.TRIANGLES, 0, 3)
         edges.right.transferFromImageBitmap(edges.buffer.transferToImageBitmap())
       }

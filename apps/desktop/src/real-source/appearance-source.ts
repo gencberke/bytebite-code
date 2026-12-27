@@ -78,6 +78,8 @@ export class RealAppearance implements AppearanceSource {
   }
 
   private async persist(attempt: number, draft: AppearancePreferences) {
+    // A later choice takes this one's place, so dragging a color saves where it lands.
+    if (attempt !== this.pending) return
     let error: string | null = null
     try {
       const receipt = await this.submit({

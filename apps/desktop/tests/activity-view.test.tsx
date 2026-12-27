@@ -566,7 +566,7 @@ test("an activity card shows its worktree beside its Project; the view button's 
     )
     assert.match(
       text('on-main'),
-      /^on-main\s*1m.*Without a project/,
+      /^Without a project\s*1m.*on-main/,
       "a plain checkout leaves its branch to the Session's details"
     )
     assert.doesNotMatch(text('outside-git'), /Branch|Worktree/, 'a workspace outside Git shows nothing')
@@ -683,28 +683,31 @@ test('filtering across computers keeps identical Session and Project IDs separat
       view: 'activity',
       rows: [session('same', { pendingRequests: 1 })],
       otherRows: [
-        session('same', { latestTurnStatus: 'working', latestTurnPreview: 'Private reply' }),
+        session('same', { latestTurnStatus: 'working', latestTurnPreview: 'Reading the tests' }),
         session('second', { provider: 'Claude', projectId: 'docs' })
       ]
     })
-    await open('Devices, All devices')
+    await open('Computers, All computers')
     await pick('Windows')
     await close()
     assert.deepEqual(listed(sections()), ['office/same', 'office/second'])
-    assert.doesNotMatch(card('office/same').textContent!, /Private reply/)
+    assert.match(card('office/same').textContent!, /Windows.*Reading the tests/, 'a card names another computer')
     assert.match(document.body.textContent!, /1 hidden session needs you/)
     assert.equal(settingsButton()!.getAttribute('aria-label'), 'Activity settings', 'the device is not counted there')
     await filter('Project', 'app · Windows')
     assert.deepEqual(listed(sections()), ['office/same'])
     assert.equal(settingsButton()!.getAttribute('aria-label'), 'Activity settings, 1 filter')
-    await open('Devices, Windows')
+    await open('Computers, Windows')
     await pick('MacBook')
     await close()
     assert.deepEqual(listed(sections()), ['office/same'])
     await open('Activity settings')
     await pick('Clear filters')
     assert.equal(listed(sections()).length, 3)
-    assert.ok(document.querySelector('[aria-label="Devices, 2 devices"]'), 'clearing the menu keeps the device choice')
+    assert.ok(
+      document.querySelector('[aria-label="Computers, 2 computers"]'),
+      'clearing the menu keeps the device choice'
+    )
     await filter('Status', 'Working')
     await show({ view: 'projects' })
     assert.equal(listed(sections()).length, 3)
@@ -716,7 +719,7 @@ test('filtering across computers keeps identical Session and Project IDs separat
     assert.equal(listed(sections()).length, 3)
     assert.equal(sections()[0]![0], 'Needs you')
     assert.equal(settingsButton(), null)
-    assert.equal(document.querySelector('[aria-label^="Devices"]'), null)
+    assert.equal(document.querySelector('[aria-label^="Computers"]'), null)
     await show({ mobile: false, grouping: undefined })
 
     assert.deepEqual(selected, [])
@@ -736,7 +739,7 @@ test('the open Session stays in a filtered list after opening reads it, until an
     const listedIds = () => [...listed(sections())].sort()
 
     await show({ view: 'activity', rows, selected: undefined })
-    assert.equal(document.querySelector('[aria-label^="Devices"]'), null, 'one computer leaves nothing to choose')
+    assert.equal(document.querySelector('[aria-label^="Computers"]'), null, 'one computer leaves nothing to choose')
     await filter('Read status', 'Unread')
     assert.deepEqual(listedIds(), ['first', 'second'])
 

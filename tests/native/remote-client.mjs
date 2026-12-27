@@ -6,6 +6,7 @@ import { chooseMode } from './work-modes.mjs'
 import { jsonLines, modelPickerSelector, showModelList, until, waitForPopoverControl } from './codex-app.mjs'
 import { inspect } from './durable-history.mjs'
 import { chooseScene } from './steps/settings-steps.mjs'
+import { clickLatestFork } from './steps/fork-steps.mjs'
 
 const dialog = '[data-slot="dialog-content"][data-state="open"]'
 // Signing in gives this computer the name its owner chose.
@@ -253,9 +254,7 @@ async function send(app, { title, text, alternate }) {
 async function forkOnComputer(app, { source, text }) {
   assert.match(source, /^[\w-]+$/)
   const { browser } = app
-  const fork = browser.$('button[aria-label="Fork session"]')
-  await fork.waitForEnabled({ timeout: 30000 })
-  await fork.click()
+  await clickLatestFork(browser)
   await browser.$('[data-slot="fork-marker"][data-direction="from"]').waitForDisplayed({ timeout: 30000 })
   // A fork inherits the original history without copying its rows into a second store.
   await browser.$(`[data-session-id="${source}"][data-turn-status="completed"]`).waitForExist()

@@ -34,7 +34,8 @@ import { showMoreSessions, sidebarLabels } from './session-list-wording'
  * heading set it apart, so sections never read as more sessions. No rule between sections
  * (owner's choice). Its action, such as New session, sits at the end of the heading (after Capy).
  * With `onToggle` the heading folds the section as a project bar does; it has no folder to show
- * whether it is open, so a chevron does.
+ * whether it is open, so a chevron does, once the pointer or focus is on it or while it is folded
+ * (owner, 2026-12-28: a chevron on every heading was noise).
  */
 export function SessionSection({
   label,
@@ -61,7 +62,7 @@ export function SessionSection({
       {!headless && (
         <header
           className={cn(
-            'flex h-control-sm items-center gap-2 pr-1 text-label text-sidebar-secondary-foreground',
+            'group/section flex h-control-xs items-center gap-2 pr-2 text-xs font-medium text-muted-foreground',
             onToggle ? 'rounded-md transition-colors can-hover:hover:bg-sidebar-row-hover' : 'pl-2'
           )}
         >
@@ -75,12 +76,18 @@ export function SessionSection({
               className="h-full flex-1 gap-1 pl-2"
             >
               <span className="min-w-0 truncate">{label}</span>
-              <Chevron className="size-4 shrink-0" />
+              <Chevron
+                className={cn(
+                  'size-3.5 shrink-0',
+                  expanded &&
+                    'can-hover:opacity-0 can-hover:group-focus-within/section:opacity-100 can-hover:group-hover/section:opacity-100'
+                )}
+              />
             </RowButton>
           ) : (
             <span className="min-w-0 flex-1 truncate">{label}</span>
           )}
-          {count !== undefined && <span className="text-xs font-normal tabular-nums">{count}</span>}
+          {count !== undefined && <span className="font-normal tabular-nums">{count}</span>}
           {action}
         </header>
       )}

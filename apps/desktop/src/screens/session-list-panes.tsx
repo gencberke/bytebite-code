@@ -180,6 +180,7 @@ export function SidebarPane({
         }
         view={preferences?.view}
         activityGrouping={preferences?.activityGrouping}
+        cards={preferences?.cards}
         onViewChange={preferences ? (view) => chooseSidebar(owner, { view }) : undefined}
         onActivityGroupingChange={
           preferences ? (activityGrouping) => chooseSidebar(owner, { view: 'activity', activityGrouping }) : undefined

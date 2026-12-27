@@ -24,7 +24,7 @@ function Details({ children }: { children: ReactNode }) {
         branchControl={children}
         defaultOpen
       />
-      <SessionActions sidePanelOpen={false} onSidePanelOpenChange={ignore} onFork={ignore} />
+      <SessionActions sidePanelOpen={false} onSidePanelOpenChange={ignore} />
     </WindowBarEnd>
   )
 }

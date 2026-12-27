@@ -142,6 +142,41 @@ export async function appearanceSettings(app) {
   await app.gate('continue')
   await app.terminal('completed', { expand: false })
 
+  // A theme, the user's own accent, the conversation's own type and the card's layout survive a restart.
+  const radio = (group, name) => browser.$(`[role="radiogroup"][aria-label="${group}"] [aria-label="${name}"]`)
+  const drawn = () =>
+    browser.execute(() => {
+      const size = (selector) => getComputedStyle(document.querySelector(selector)).fontSize
+      return {
+        accent: document.documentElement.style.getPropertyValue('--theme-accent'),
+        side: getComputedStyle(document.querySelector('[data-slot="app-shell"]')).backgroundColor,
+        conversation: size('[data-text-area="conversation"] textarea'),
+        sidebar: size('nav[aria-label="Sidebar"] button')
+      }
+    })
+  await openAppearance()
+  await browser.$('[role="radiogroup"][aria-label="Theme"]').$('button=Ember').click()
+  await saved()
+  await browser.$('input[aria-label="Accent color value"]').setValue('#ff5fa2')
+  await browser.$('input[aria-label="Sidebar color value"]').setValue('#efe3d2')
+  await browser.$('button[aria-label="Larger conversation text"]').click()
+  await browser.$('button[aria-label="Larger conversation text"]').click()
+  await saved()
+  await browser.saveScreenshot(join(app.output, 'app-appearance.png'))
+  await openPage('Sidebar', 'Harness icon')
+  await chooseSetting(browser, 'View', 'Activity')
+  await chooseSetting(browser, 'Harness icon', 'Bottom right')
+  await radio('Session cards', 'Details first').click()
+  await browser.saveScreenshot(join(app.output, 'app-sidebar-settings.png'))
+  await closeSettings()
+  const looks = await drawn()
+  assert.deepEqual(
+    { accent: looks.accent, sidebar: looks.sidebar, side: looks.side },
+    { accent: '#ff5fa2', sidebar: '14px', side: 'rgb(239, 227, 210)' }
+  )
+  assert.notEqual(looks.conversation, looks.sidebar, 'the conversation has a size of its own')
+  await browser.saveScreenshot(join(app.output, 'app-own-colors-session.png'))
+
   await openScene()
   await chosen('Ocean')
   await chooseScene(browser, 'Orbit')
@@ -152,6 +187,11 @@ export async function appearanceSettings(app) {
   await app.close()
   await app.open()
   browser = app.browser
+  const reopened = await drawn()
+  assert.deepEqual([reopened.accent, reopened.side], [looks.accent, looks.side])
+  await openPage('Sidebar', 'Harness icon')
+  await browser.$('button[aria-label="Harness icon, Bottom right"]').waitForDisplayed()
+  assert.equal(await radio('Session cards', 'Details first').getAttribute('aria-checked'), 'true')
   await openScene()
   await chosen('Orbit')
   await openAppearance()
@@ -168,7 +208,7 @@ export async function appearanceSettings(app) {
     ['Light', 'light'],
     ['Dark', 'dark']
   ]) {
-    await chooseSetting(browser, 'Theme', label)
+    await chooseSetting(browser, 'Mode', label)
     await saved()
     await until(
       async () =>
@@ -297,6 +337,6 @@ export async function appearanceSettings(app) {
   await browser.url(origin)
   await browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
   app.result.assertions.push(
-    'Full is the default. System follows the webview media query, Full and Reduced override it on the one-shot working dot. The time and sidebar stay still, and Reduced persists across restart, as does the New session scene, each of which draws. A scene file in the data folder is offered, drawn after a restart and replaced by the ocean once removed; a wrong one is explained. The scene plays beside an open conversation only when chosen, and None leaves both plain. Transparency is one choice that reaches the shell behind Settings and Settings itself, and its controls match in light and dark.'
+    'A theme, own accent and sidebar color, conversation size, card layout and harness place are applied and persist across restart. Full is the default. System follows the webview media query, Full and Reduced override it on the one-shot working dot. The time and sidebar stay still, and Reduced persists across restart, as does the New session scene, each of which draws. A scene file in the data folder is offered, drawn after a restart and replaced by the ocean once removed; a wrong one is explained. The scene plays beside an open conversation only when chosen, and None leaves both plain. Transparency is one choice that reaches the shell behind Settings and Settings itself, and its controls match in light and dark.'
   )
 }

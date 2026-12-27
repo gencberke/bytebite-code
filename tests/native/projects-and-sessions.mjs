@@ -10,6 +10,7 @@ import { CodexApp, exists, until } from './codex-app.mjs'
 import { browserFiles } from './attachments.mjs'
 import { ClaudeApp } from './claude-app.mjs'
 import { assertCodexTeardown, inspect, passiveStartup, currentHistorySchema } from './durable-history.mjs'
+import { clickLatestFork } from './steps/fork-steps.mjs'
 
 const dbPath = (app) => join(app.dataDir, 'history.sqlite3')
 const sessions = (app) => inspect(app).history.sessions
@@ -615,7 +616,6 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     await app.browser.$(marker).waitForDisplayed()
     await until(async () => (await app.browser.$$('[data-turn-status]')).length === 1, 'only inherited first reply')
     assert.equal(await app.browser.$(action).isExisting(), false)
-    assert.equal(await app.browser.$('button[aria-label="Fork session"]').isExisting(), false)
     const fork = sessions(app).find((row) => row.fork?.sourceId === source)
     assert.equal(fork.fork.turnId, original.turns[0].id)
     assert.equal(fork.turns.length, 0)
@@ -639,7 +639,7 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     await app.browser.$(marker + ' button').click()
     await app.browser.$('[data-slot="fork-marker"][data-direction="to"]').waitForDisplayed()
     await app.appearance('source')
-    await app.browser.$('button[aria-label="Fork session"]').click()
+    await clickLatestFork(app.browser)
     await app.browser.$(marker).waitForDisplayed()
     const latest = sessions(app).find((row) => row.fork?.turnId === original.turns[1].id)
     assert.ok(latest)

@@ -1,6 +1,5 @@
 import type { ActivityGrouping } from '@/lib/activity-grouping'
 import { withFilter, type ActivityFilters, type FilterKey, type FilterOptions } from '@/lib/activity-filters'
-import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -14,6 +13,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
+import { IconButton } from '@/components/ui/icon-button'
 import {
   BranchIcon,
   CircleDashedIcon,
@@ -24,6 +24,7 @@ import {
   SettingsSliderIcon,
   XIcon
 } from '@/components/ui/icons'
+import { cn } from '@/lib/class-names'
 import { sessionStateLabel } from '@/components/session-list/session-list-view'
 
 /** The device has its own control above the list. */
@@ -79,17 +80,15 @@ export function ActivitySettingsMenu({
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange} modal={false}>
       <DropdownMenuTrigger asChild>
-        <Button
-          className="ml-auto gap-1 font-normal tabular-nums has-[>svg]:px-1.5"
+        <IconButton
+          size="xs"
+          className={cn(active && 'w-auto gap-1 px-1.5 text-xs font-normal tabular-nums')}
           variant={active ? 'secondary' : 'ghost'}
-          size={active ? 'sm' : 'icon-sm'}
-          aria-label={
-            active ? `Activity settings, ${active} ${active === 1 ? 'filter' : 'filters'}` : 'Activity settings'
-          }
+          label={active ? `Activity settings, ${active} ${active === 1 ? 'filter' : 'filters'}` : 'Activity settings'}
         >
           <SettingsSliderIcon />
           {active || null}
-        </Button>
+        </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-60">
         <DropdownMenuLabel>Filter</DropdownMenuLabel>

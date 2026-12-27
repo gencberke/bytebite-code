@@ -10,7 +10,7 @@
  * Like Lucide, an icon is 24px unless its control or a size class sets it, takes the text color,
  * and is hidden from assistive technology unless it is given an accessible name.
  */
-import { Coffee, FolderGit2, Monitor, TextWrap, type LucideIcon } from 'lucide-react'
+import { Blocks, Coffee, FolderGit2, Monitor, TextWrap, type LucideIcon } from 'lucide-react'
 import type { ComponentProps, JSX } from 'react'
 
 export type IconProps = ComponentProps<'svg'> & { size?: number | string }
@@ -88,6 +88,8 @@ export const PhoneIcon = createIcon('phone', '0 0 24 24', [
 export const TextWrapIcon = fromLucide('text-wrap', TextWrap)
 export const ComputerIcon = fromLucide('monitor', Monitor)
 export const CoffeeIcon = fromLucide('coffee', Coffee)
+/** Extensions: parts that fit the app (owner, 2026-12-28). */
+export const BlocksIcon = fromLucide('blocks', Blocks)
 export const FolderGit2Icon = fromLucide('folder-git-2', FolderGit2)
 
 export const ArchiveIcon = createIcon('archive', '0 0 24 24', [
@@ -765,6 +767,9 @@ export const PluginIcon = createIcon('plugin', '0 0 24 24', [
       clipRule: 'evenodd'
     }
   ]
+])
+export const MinusIcon = createIcon('minus', '0 0 24 24', [
+  ['path', { d: 'M6 11h12a1 1 0 1 1 0 2H6a1 1 0 1 1 0-2Z' }]
 ])
 export const PlusIcon = createIcon('plus', '0 0 24 24', [
   [

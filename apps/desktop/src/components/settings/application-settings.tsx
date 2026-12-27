@@ -5,10 +5,8 @@ import { ExclamationMarkCircleIcon } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 import { PendingIcon } from '@/components/ui/pending-icon'
 import { modKeyLabel } from '@/lib/platform-keys'
-import { shortcutLabel } from '@/lib/shortcuts'
 import { ChoiceRow, SettingsGroup, SettingsNote, SettingsRow, SwitchRow } from './settings-rows'
 import { fullAccessCaution, settingsSaveFailure } from './application-settings-wording'
-import type { SidebarSettingsValue } from './settings-sections'
 import { CompactIdleSessionsRow, type IdleCompactionView } from './compaction-setting'
 import type { ApplicationSettingsView, DefaultPermissionView } from './application-settings-view'
 
@@ -51,35 +49,22 @@ export function AppUpdateSettings({ appUpdate }: { appUpdate: ChannelSetting }) 
 type GeneralProps = {
   appUpdate?: ChannelSetting
   view: ApplicationSettingsView
-  onSidebar?(value: SidebarSettingsValue): void
   onFileLinkTarget(value: FileLinkTarget): void
   onEditor?(value: NonNullable<ApplicationSettingsView['editor']>): void
 }
 
-export function GeneralSettings({ appUpdate, view, onSidebar, onFileLinkTarget, onEditor }: GeneralProps) {
-  const sidebar = onSidebar ? view.sidebar : undefined
-  const editor = onEditor ? view.editor : undefined
+export function GeneralSettings({ appUpdate, view, onFileLinkTarget, onEditor }: GeneralProps) {
+  const { editor } = view
   return (
     <>
-      {sidebar || editor !== undefined ? (
+      {editor !== undefined && onEditor ? (
         <SettingsGroup title="Workspace">
-          {sidebar && onSidebar ? (
-            <ChoiceRow
-              label="Sidebar view"
-              description={`Switch with ${shortcutLabel('projects-view')} and ${shortcutLabel('activity-view')}. Use Activity settings above the list to choose groups and filters.`}
-              value={sidebar.sidebarView}
-              options={{ projects: 'Projects', activity: 'Activity' }}
-              onChange={(sidebarView) => onSidebar({ sidebarView })}
-            />
-          ) : null}
-          {editor !== undefined && onEditor ? (
-            <FileLinkRows
-              editor={editor}
-              openIn={view.fileLinkTarget ?? 'side-panel'}
-              onOpenIn={onFileLinkTarget}
-              onEditor={onEditor}
-            />
-          ) : null}
+          <FileLinkRows
+            editor={editor}
+            openIn={view.fileLinkTarget ?? 'side-panel'}
+            onOpenIn={onFileLinkTarget}
+            onEditor={onEditor}
+          />
         </SettingsGroup>
       ) : null}
       {appUpdate && <AppUpdateSettings appUpdate={appUpdate} />}

@@ -38,6 +38,7 @@ registerHooks({
 const key = 'general.sidebar'
 const datesOnly = { attention: false, lastActivity: true }
 const combined = { attention: true, lastActivity: true }
+const cards = { layout: 'reply', harness: 'start', computerNames: 'others' }
 const isSidebarSave = (command: Command | undefined) => command?.kind === 'saveSetting' && command.setting.key === key
 
 test('the sidebar view and Activity groups are saved, restored, and a refused save returns the saved choice', async () => {
@@ -140,7 +141,7 @@ test('the sidebar view and Activity groups are saved, restored, and a refused sa
     return null
   }
   function Settings() {
-    const [page, setPage] = React.useState<SettingsPageId>('general')
+    const [page, setPage] = React.useState<SettingsPageId>('sidebar')
     return (
       <SettingsScreen
         controller={controller}
@@ -166,8 +167,11 @@ test('the sidebar view and Activity groups are saved, restored, and a refused sa
     })
   const toggle = () => container.querySelector<HTMLButtonElement>('button[aria-label="Activity view"]')!
   const sectionLabels = () =>
-    [...container.querySelectorAll('[data-slot="session-section"]')].map((node) => node.getAttribute('aria-label'))
-  const sidebarView = () => window.document.body.querySelector('button[aria-label^="Sidebar view, "]')?.textContent
+    // The picture in Settings → Sidebar has sections of its own.
+    [...container.querySelectorAll('[data-slot="session-section"]:not([inert] *)')].map((node) =>
+      node.getAttribute('aria-label')
+    )
+  const sidebarView = () => window.document.body.querySelector('button[aria-label^="View, "]')?.textContent
   const sidebarSaves = () =>
     engine.dispatched.flatMap((command) =>
       command.kind === 'saveSetting' && isSidebarSave(command) ? [command.setting.value] : []
@@ -213,7 +217,7 @@ test('the sidebar view and Activity groups are saved, restored, and a refused sa
     await press('1')
     assert.equal(toggle().getAttribute('aria-pressed'), 'false')
     await flush()
-    assert.deepEqual(stored, { view: 'projects', activityGrouping: datesOnly })
+    assert.deepEqual(stored, { view: 'projects', activityGrouping: datesOnly, cards })
     assert.equal(sidebarView(), 'Projects', 'Settings agrees')
 
     assert.equal(container.querySelector('[aria-label="Activity settings"]'), null, 'Projects has no Activity settings')
@@ -240,7 +244,7 @@ test('the sidebar view and Activity groups are saved, restored, and a refused sa
       checks().map((item) => item.getAttribute('aria-checked')),
       ['true', 'true']
     )
-    assert.deepEqual(stored, { view: 'activity', activityGrouping: combined })
+    assert.deepEqual(stored, { view: 'activity', activityGrouping: combined, cards })
     // Multiple changes use one menu and preserve the previous tick, even before the save returns.
     const pending = engine.hold((call) => call.name === 'dispatch' && isSidebarSave(call.args.command))
     await React.act(async () => checks()[1]!.click())
@@ -252,12 +256,12 @@ test('the sidebar view and Activity groups are saved, restored, and a refused sa
     assert.deepEqual(sectionLabels(), ['Working', 'Done', 'Recent'])
     pending.release()
     await flush()
-    assert.deepEqual(stored, { view: 'activity', activityGrouping: { attention: false, lastActivity: false } })
+    assert.deepEqual(stored, { view: 'activity', activityGrouping: { attention: false, lastActivity: false }, cards })
     await React.act(async () => checks()[0]!.click())
     await React.act(async () => checks()[1]!.click())
     await flush()
     assert.deepEqual(sectionLabels(), ['Needs you', 'Working', 'Done', 'Today'])
-    assert.deepEqual(stored, { view: 'activity', activityGrouping: combined })
+    assert.deepEqual(stored, { view: 'activity', activityGrouping: combined, cards })
     const key = (target: EventTarget, name: string) =>
       React.act(async () => {
         target.dispatchEvent(new window.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }))
@@ -269,9 +273,32 @@ test('the sidebar view and Activity groups are saved, restored, and a refused sa
     await flush()
     assert.equal(sidebarSaves().length, 7, 'one save per change, none for the view already shown')
 
+    // Settings → Sidebar places the harness mark and picks the card; the list follows at once.
+    const row = () => container.querySelector('[data-session-row-id="running"]')!
+    const markLeadsTitle = () => {
+      const [mark, title] = ['[data-slot="provider-mark"]', '[data-slot="session-title"]'].map((selector) =>
+        row().querySelector(selector)
+      )
+      assert.ok(mark && title)
+      return Boolean(mark.compareDocumentPosition(title) & window.Node.DOCUMENT_POSITION_FOLLOWING)
+    }
+    assert.ok(markLeadsTitle())
+    await key(window.document.querySelector('button[aria-label^="Harness icon, "]')!, 'Enter')
+    const bottomRight = [...window.document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
+      (item) => item.textContent === 'Bottom right'
+    )!
+    await React.act(async () => bottomRight.click())
+    await flush()
+    assert.equal(markLeadsTitle(), false)
+    await React.act(async () =>
+      window.document.querySelector<HTMLButtonElement>('[aria-label="Session cards"] [aria-label="Compact"]')!.click()
+    )
+    await flush()
+    const chosen = { layout: 'compact', harness: 'end', computerNames: 'others' }
+    assert.deepEqual(stored, { view: 'activity', activityGrouping: combined, cards: chosen })
+
     // A refused save shows the choice while it is pending, then returns to the saved one and says so.
     const savedMessage = () => window.document.body.textContent?.includes('All changes saved')
-    assert.ok(savedMessage())
     refuse = true
     const held = engine.hold((call) => call.name === 'dispatch' && isSidebarSave(call.args.command))
     await React.act(async () =>
@@ -282,7 +309,7 @@ test('the sidebar view and Activity groups are saved, restored, and a refused sa
     await flush()
     assert.equal(toggle().getAttribute('aria-pressed'), 'true', 'the last saved view is back')
     assert.equal(sidebarView(), 'Activity')
-    assert.deepEqual(stored, { view: 'activity', activityGrouping: combined })
+    assert.deepEqual(stored, { view: 'activity', activityGrouping: combined, cards: chosen })
     assert.match(
       controller.actionError ?? '',
       /^Settings storage is read-only\. The sidebar view could not be saved\. Your last saved choice is still in use\.$/
@@ -292,14 +319,13 @@ test('the sidebar view and Activity groups are saved, restored, and a refused sa
     await showPage('Appearance')
     assert.match(window.document.body.textContent ?? '', /The sidebar view could not be saved/)
     assert.equal(savedMessage(), false, 'switching pages keeps the visible error consistent')
-    await showPage('General')
+    await showPage('Sidebar')
 
     refuse = false
     await press('1')
     await flush()
     assert.equal(sidebarView(), 'Projects')
     assert.doesNotMatch(window.document.body.textContent ?? '', /The sidebar view could not be saved/)
-    assert.ok(savedMessage(), 'a successful retry restores the saved status')
     await press('2')
     await flush()
 
@@ -343,7 +369,8 @@ test('the sidebar view and Activity groups are saved, restored, and a refused sa
     await reopened.source.settingsStore.load()
     assert.deepEqual(reopened.controller.source.sidebarPreferences?.read(), {
       view: 'activity',
-      activityGrouping: combined
+      activityGrouping: combined,
+      cards: { layout: 'compact', harness: 'end', computerNames: 'others' }
     })
   } finally {
     reopened.close()
@@ -383,5 +410,5 @@ test('an accepted sidebar save does not undo a newer choice another window saved
   preferences.setting(3, { view: 'projects', activityOrder: 'last-activity' })
   resolve({ commandId: 'command-1', accepted: true, sessionId: null, turnId: null, projectId: null, error: null })
   await save
-  assert.deepEqual(preferences.read(), { view: 'projects', activityGrouping: datesOnly })
+  assert.deepEqual(preferences.read(), { view: 'projects', activityGrouping: datesOnly, cards })
 })

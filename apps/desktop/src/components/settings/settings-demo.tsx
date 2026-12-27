@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { UsagePage } from '@/components/usage/usage-page'
 import { readyPanel, sampleLimits } from '@/components/usage/usage-samples'
 import { ApplicationSettings, GeneralSettings, SettingsSaveStatus } from './application-settings'
-import { applicationSettings, appSettingsPages, errorLog } from './application-settings-samples'
+import { applicationSettings, appSettingsPages, errorLog, appearanceSample } from './application-settings-samples'
 import type { ApplicationSettingsView } from './application-settings-view'
 import { LocalErrorLog } from './local-error-log'
 import { NotificationSettings } from './notification-settings'
@@ -17,7 +17,8 @@ import { readScene } from '@/components/brand/scene-definition'
 import { scenePrompt } from '@/components/brand/scene-prompt'
 import meadow from '@/components/brand/scenes/meadow.json'
 import { SceneSettings } from './scene-settings'
-import { AppearanceSettings, SessionViewSettings, type AppearanceSettingsValue } from './settings-sections'
+import { AppearanceSettings } from './appearance-settings'
+import { SessionViewSettings } from './settings-sections'
 
 import type { SettingsPageId } from './settings-view'
 
@@ -41,7 +42,6 @@ export function SettingsDemo({
   const [closed, setClosed] = useState(false)
   const [general, setGeneral] = useState<ApplicationSettingsView>({
     ...applicationSettings,
-    sidebar: { sidebarView: 'projects' },
     keepRunning: true,
     autoResumeLimited: false,
     idleCompaction: 'beforeCacheExpires',
@@ -52,22 +52,7 @@ export function SettingsDemo({
   const [outputDays, setOutputDays] = useState<number | null>(null)
   const [rows, setRows] = useState(archivedRows)
   const [log, setLog] = useState(false)
-  const [appearance, setAppearance] = useState<AppearanceSettingsValue>({
-    theme: 'system',
-    palette: 'neutral',
-    providerColors: true,
-    contrast: 'standard',
-    motion: 'system',
-    scene: 'ocean',
-    sceneMovement: 'normal',
-    sceneStrength: 'standard',
-    sceneBehindText: 'clear',
-    sceneInSessions: false,
-    translucency: 'off',
-    font: 'system',
-    uiFontSize: 14,
-    codeFontSize: 12
-  })
+  const [appearance, setAppearance] = useState(appearanceSample)
   const [channel, setChannel] = useState<'stable' | 'beta'>('stable')
   const [detail, setDetail] = useState(defaultTimelineDetail)
   const [notifications, setNotifications] = useState({ enabled: true, workCompletes: true, inputNeeded: true })
@@ -91,7 +76,6 @@ export function SettingsDemo({
             history: [{ version: '0.3.1', notes: 'Split panes.' }]
           }}
           view={general}
-          onSidebar={(sidebar) => setGeneral({ ...general, sidebar })}
           onFileLinkTarget={(fileLinkTarget) => setGeneral({ ...general, fileLinkTarget })}
           onEditor={(editor) => setGeneral({ ...general, editor })}
         />

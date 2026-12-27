@@ -6,7 +6,7 @@ const saved = {
   mode: 'dark',
   colorTheme: 'warm',
   providerColors: false,
-  contrast: 'high',
+  contrast: 100,
   translucency: 'medium',
   motion: 'reduced',
   newSessionScene: 'orbit',
@@ -16,7 +16,12 @@ const saved = {
   sceneInSessions: true,
   font: 'geist',
   uiFontSize: 15,
-  codeFontSize: 13
+  codeFontSize: 13,
+  conversationFont: 'serif',
+  conversationFontSize: 18,
+  codeFont: 'classic',
+  lightColors: null,
+  darkColors: { accent: '#ff5fa2', background: '#101014', text: '#eeeef2', sidebar: '#2b1d3a' }
 }
 const receipt = (command, patch = {}) => ({
   commandId: command.commandId,
@@ -56,6 +61,10 @@ test('a saved value from another version keeps the fields it can read and defaul
         sceneStrength: 2,
         sceneBehindText: 'gone',
         sceneInSessions: 'yes',
+        conversationFont: 'comic',
+        conversationFontSize: 60,
+        codeFont: 7,
+        darkColors: { accent: 'pink', background: '#101014', text: '#eeeef2' },
         uiFontSize: 30,
         codeFontSize: '13',
         extra: true
@@ -67,7 +76,11 @@ test('a saved value from another version keeps the fields it can read and defaul
     ...saved,
     colorTheme: 'neutral',
     providerColors: true,
-    contrast: 'standard',
+    contrast: 50,
+    conversationFont: 'system',
+    conversationFontSize: 14,
+    codeFont: 'system',
+    darkColors: null,
     translucency: 'off',
     motion: 'full',
     newSessionScene: 'ocean',
@@ -95,6 +108,17 @@ test('a scene of the user’s own is read back by its file name', async () => {
     await source.load()
     assert.deepEqual(source.read().committed.newSessionScene, shown)
   }
+})
+
+test('the conversation starts from the interface’s type until it has its own', async () => {
+  const source = appearanceSource(
+    async (command) => receipt(command),
+    async () => snapshot(1, { font: 'geist', uiFontSize: 16, contrast: 'high' }),
+    commandId
+  )
+  await source.load()
+  const { conversationFont, conversationFontSize, contrast } = source.read().committed
+  assert.deepEqual([conversationFont, conversationFontSize, contrast], ['geist', 16, 100])
 })
 
 test('a saved interface size is read down to 10 px', async () => {
@@ -170,23 +194,26 @@ test('an old failure cannot replace a newer appearance choice that is still savi
     commandId
   )
   await source.load()
-  const first = source.update({ motion: 'full' })
-  const second = source.update({ motion: 'reduced' })
-  const last = source.update({ motion: 'full' })
+  const first = source.update({ contrast: 10 })
   await new Promise(setImmediate)
+  // A drag passes many values while the first save is out.
+  const passed = [20, 30, 40].map((contrast) => source.update({ contrast }))
+  const last = source.update({ contrast: 60 })
   requests[0].resolve(receipt(requests[0].command, { accepted: false, error: 'Old save failed' }))
-  await first
+  await Promise.all([first, ...passed])
   await new Promise(setImmediate)
 
   assert.equal(source.read().status, 'saving')
-  assert.equal(source.read().draft.motion, 'full')
+  assert.equal(source.read().draft.contrast, 60)
+  assert.deepEqual(
+    requests.map(({ command }) => command.setting.value.contrast),
+    [10, 60],
+    'only where the drag landed is stored'
+  )
   requests[1].resolve(receipt(requests[1].command))
-  await second
-  await new Promise(setImmediate)
-  requests[2].resolve(receipt(requests[2].command))
   await last
   assert.equal(source.read().status, 'saved')
-  assert.equal(source.read().draft.motion, 'full')
+  assert.equal(source.read().draft.contrast, 60)
 })
 
 test('changes older than the read are ignored and newer ones, including removal, are adopted', async () => {

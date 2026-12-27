@@ -8,7 +8,8 @@ import {
   GlobeIcon,
   ImageSquareIcon,
   PluginIcon,
-  SettingsSliderIcon
+  SettingsSliderIcon,
+  SidebarFloatingLeftIcon
 } from '@/components/ui/icons'
 
 /**
@@ -22,6 +23,7 @@ export const settingsGroups = [
     pages: [
       { id: 'general', label: 'General', icon: SettingsSliderIcon },
       { id: 'appearance', label: 'Appearance', icon: ColorThemeIcon },
+      { id: 'sidebar', label: 'Sidebar', icon: SidebarFloatingLeftIcon },
       { id: 'scene', label: 'Scene', icon: ImageSquareIcon },
       { id: 'notifications', label: 'Notifications', icon: BellIcon },
       { id: 'remote', label: 'Remote access', icon: GlobeIcon }

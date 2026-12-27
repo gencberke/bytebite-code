@@ -32,6 +32,12 @@ function sceneOptions(value: SceneSetting, own: OwnScenesView | undefined): Scen
   return options
 }
 
+/** The scene the app draws for a choice. The ocean stands in for a file that is gone. */
+export function drawnScene(value: SceneSetting, own: OwnScenesView | undefined): SceneId | Scene | undefined {
+  if (value === 'none') return undefined
+  return sceneOptions(value, own).find(({ id }) => id === value)?.scene ?? 'ocean'
+}
+
 /** The scenes as their own drawings, picked from a grid of previews. */
 function ScenePicker({
   value,
@@ -138,9 +144,7 @@ export function SceneSettings({
 }) {
   const [surface, setSurface] = useState<SceneSurface>('launch')
   const options = sceneOptions(value.scene, ownScenes)
-  const chosen = options.find(({ id }) => id === value.scene)
-  // The ocean stands in for a file that is gone, as in the app.
-  const drawn = value.scene === 'none' ? undefined : (chosen?.scene ?? 'ocean')
+  const drawn = drawnScene(value.scene, ownScenes)
   const shown = surface === 'launch' || value.sceneInSessions
   return (
     <>

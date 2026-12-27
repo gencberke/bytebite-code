@@ -2271,3 +2271,47 @@ Extensions stay. Supersedes [D-89](#d-89-keep-recent-project-recaps-visible-whil
 [D-93](#d-93-choose-a-dashboard-layout-in-settings) and
 [D-94](#d-94-use-two-chat-first-dashboard-layouts), and drops the Dashboard
 layout exception in [D-100](#d-100-settings-uses-one-control-per-kind-and-a-page-per-area).
+
+## D-102: Three colors, and text by area
+
+Status: accepted
+
+Owner, 2026-12-28. Appearance offers more detailed coloring and separate text
+settings for the sidebar and the conversation, over a live picture of the app.
+
+- A theme is an accent, a background and a text color for each mode. Every
+  other tone derives from them, and the scenes follow. The user can change each
+  color; light and dark keep their own, and choosing a theme gives back the
+  colors of the mode on screen. Text or an accent that is hard to see on its
+  background gets a warning, not a block.
+- The sidebar can have a color of its own in each mode (owner, 2026-12-28).
+  Until it does, it follows the background. Its text, icons and states turn
+  light or dark to read on it, and likewise in the conversation when a dark
+  background is chosen for light mode.
+- Ember and Orchid join the six themes. The tint steps of D-59 are gone, so a
+  theme and the user's own colors go through one path.
+- Contrast is an amount from 0 to 100. The saved High is 100 and Standard is 50.
+- The interface, the conversation with its composer, and code each have a face
+  and a size. A value saved before keeps its look: the conversation takes the
+  interface's until it has its own.
+
+Amends [D-59](#d-59-readable-type-and-one-appearance-system-after-codex-desktop).
+
+## D-103: Session cards are a choice
+
+Status: accepted
+
+Owner, 2026-12-28. How an Activity card is laid out is a setting, on a new
+Settings → Sidebar page that also takes the view choice from General. Every
+layout keeps the Project's icon, which will later be the user's to change.
+
+- Latest reply (three lines) is the default; Details first, Title first and
+  Compact are the others.
+- The harness mark sits before the title or at the bottom right. There, every
+  line starts at the card's edge, so long titles keep more of their words.
+- The Session details and the sidebar while it peeks are floating cards, and
+  the scene goes on behind them. The window's frame stays flush: the owner
+  tried a fully floating frame and declined it. A faint handle on the left edge
+  marks a hidden sidebar.
+- The window bar shows the computer of a Session that runs elsewhere, in place
+  of Fork session.

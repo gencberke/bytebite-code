@@ -64,7 +64,7 @@ A Session row in Projects view is one line: the harness mark, the title, then it
 
 Closing the last window keeps work running by default and shows the same window again from the Dock ([GEN-76](https://linear.app/gencberke/issue/GEN-76), [spec](../specs/window-close-and-quit.md)). With "Keep sessions running when the window closes" off, a close that would stop live work asks first in a dialog: "Stop running work and quit?", Cancel and a destructive Quit, after the dialog recipe; Escape is Cancel and focus returns where it was. See the [dialog reference](ui-implementation-checkpoint.md).
 
-Activity view ([GEN-77](https://linear.app/gencberke/issue/GEN-77), [spec](../specs/activity-view.md)): the Projects and Activity buttons above the list, ⌘1/⌘2 and Settings → General choose the view. Activity settings offers Attention and Last activity independently ([GEN-400](https://linear.app/gencberke/issue/GEN-400)). Attention puts Needs you above Working. Done follows Working with a count and holds each card while its Done mark is visible. Last activity divides the remaining Sessions by day in place of Recent. The menu stays open after each check and saves the choices. The [compact layout](https://linear.app/gencberke/issue/GEN-407) keeps one control above Activity: the device menu, once the list holds several computers. The other filters live in Activity settings, whose button fills and counts them while any is set. A phone shows its device chips alone, with both groups on (owner, 2026-12-27). Cards put title, age and state on the first line. The second names the Project, computer and any linked worktree with the child count and harness at the end. Narrow cards separate Project and computer with a dot. Hover or focus for the latest Turn. A card without a Project says "Without a project" in the Project's place. Child Requests surface on the parent. See the [Activity references](ui-implementation-checkpoint.md). See [Orca mapping](../reference/orca-screens.md).
+Activity view ([GEN-77](https://linear.app/gencberke/issue/GEN-77), [spec](../specs/activity-view.md)): the Projects and Activity buttons above the list, ⌘1/⌘2 and Settings → Sidebar choose the view. Activity settings offers Attention and Last activity independently ([GEN-400](https://linear.app/gencberke/issue/GEN-400)). Attention puts Needs you above Working. Done follows Working with a count and holds each card while its Done mark is visible. Last activity divides the remaining Sessions by day in place of Recent. The menu stays open after each check and saves the choices. One row holds the view buttons, the device menu once the list holds several computers, and Activity settings with the other filters. The device menu is an icon until a computer is chosen; the settings button fills and counts the filters while any is set. Section headings are quiet and show their chevron on hover, on focus or while folded. A phone shows its device chips alone, with both groups on (owner, 2026-12-27). Settings → Sidebar chooses the card ([D-103](../decisions.md#d-103-session-cards-are-a-choice)): Latest reply, the default, puts the Project, computer, age and state over the title and the latest reply; Details first leaves out the reply, Title first puts the details below, and Compact is one line. The harness mark sits before the title, with the other lines starting under the title, or at the card's bottom right, with every line at the card's edge. A card names another computer, or every computer by choice. A read title at rest is a touch quieter. Hover or focus for the latest Turn. A card without a Project says "Without a project" in the Project's place. Child Requests surface on the parent. See the [Activity references](ui-implementation-checkpoint.md). See [Orca mapping](../reference/orca-screens.md).
 
 Notification permission states were accepted on 2026-12-06 ([GEN-41](https://linear.app/gencberke/issue/GEN-41), [spec](../specs/notifications.md)): Settings → Notifications shows the approved master switch and the Work completes and Input is needed switches with their saved values. Turning it on while macOS asks shows a still clock beside the busy switch and "Asking macOS for permission…"; a denied permission puts how to allow it (System Settings › Notifications › ByteBite Code) in the master row's description, also when it is withdrawn while on; a build that cannot notify shows only the master row with "Unavailable in this build" and no switch. The fixture `settings/notification-settings` holds them with alternatives for each (a note under the rows or a warning above the group; disabled rows or the group's description; the switch shown on, or a still clock in its place). A click on a notification for a Session that no longer exists opens New session with the existing action error notice, "The session from this notification no longer exists."
 
@@ -514,7 +514,7 @@ expand the implementation scope above.
 - Settings opens in a tab of its own, last in the strip, and fills the main frame
   (owner, 2026-12-25, amending D-59). Its pages are listed at the left in named groups
   ([D-100](../decisions.md#d-100-settings-uses-one-control-per-kind-and-a-page-per-area)):
-  App (General, Appearance, Scene, Notifications), Work (Sessions, Transcript,
+  App (General, Appearance, Sidebar, Scene, Notifications), Work (Sessions, Transcript,
   Archive) and Agents (Providers, Usage), the current page under its name beside it. In a narrow frame a menu replaces the list. The
   sidebar stays in reach. The Session it covers stays mounted with its draft, place
   and side panel, and its shortcuts wait. Choosing a Session, New session or Back
@@ -534,8 +534,10 @@ expand the implementation scope above.
   edge: a choice is one menu button at one width (`ChoiceRow`), an on/off setting a
   switch (`SwitchRow`), an action an outline button. A group keeps to one kind of
   control where it can, and its first group goes unheaded when it is the page's own subject.
-  General holds Workspace (sidebar view, file links, editor), App updates and
-  Diagnostics. Appearance holds the theme, Text and Color; Scene holds the drawing and
+  General holds Workspace (file links, editor), App updates and
+  Diagnostics. Appearance opens with a picture of the app that stays in view over Theme,
+  Colors and Text. Sidebar holds the view and the Session cards beside a picture of the
+  list. Scene holds the drawing and
   the user's own scenes. Sessions holds New sessions, Conversation, Unattended work and
   Session titles. Transcript offers three detail choices. Archive groups automatic
   archiving, deletion and the archived list. Providers keeps the check for updates in a
@@ -553,7 +555,6 @@ expand the implementation scope above.
   [GEN-302](https://linear.app/gencberke/issue/GEN-302).
   The compact `settings:providers` and `settings:general` fixtures retired with
   their unused sections (GEN-245); `settings/provider-management` and
-  `settings/application-settings:sidebarRows` carry those references.
   Accepted by the owner on 2026-12-05 (GEN-245): a page or group no longer repeats its own
   title. Appearance and Providers show no group heading under the page title
   (Providers keeps its description and actions), and the editor's row reads Preferred editor.
@@ -583,13 +584,11 @@ expand the implementation scope above.
   to the nearest offered level. The window has no native title bar: the traffic lights sit
   on the sidebar's top row, in the inset the shell reserves, and the top rows drag the
   window. Over a busy desktop, secondary text on a translucent surface moves toward
-  the foreground so it keeps its contrast. Neutral, Warm, Cool, Midnight, Forest and Graphite
-  are the agreed token themes (D-59), with a Standard/High contrast choice; they
-  are not permission to introduce arbitrary palette values: the tinted themes keep
-  Neutral's lightness steps and add one tint per mode, Midnight and Forest one
-  accent for the focus ring and links. Appearance (System/
-  Light/Dark, color theme, contrast, Motion, the Scene group of D-98, the Text group of D-59 and Transparency) is
-  saved and applied by the real app.
+  the foreground so it keeps its contrast. A theme is an accent, a background
+  and a text color, and the user can set their own for light and for dark
+  ([D-102](../decisions.md#d-102-three-colors-and-text-by-area)). Text is set by area: the
+  sidebar with the rest of the interface, the conversation with its composer, and code.
+  Components still use tokens alone.
 - Scene opens with a live preview of New session or a session, drawn by the app's own
   scene at the window's proportions, so every choice shows at once (owner request,
   2026-12-27). Under it each scene is picked from its own still drawing, then come

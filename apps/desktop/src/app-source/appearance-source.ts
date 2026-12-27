@@ -1,4 +1,6 @@
-import type { AppearancePreferences } from '../generated/contracts'
+import type { AppearancePreferences, ThemeColors } from '../generated/contracts'
+import { colorThemeIds, isHexColor } from '../lib/color-theme.ts'
+import { fontSizes } from '../lib/font-sizes.ts'
 
 /** Saved appearance choices; `draft` is what the window shows while a save is pending or failed. */
 export type AppearanceState = {
@@ -19,8 +21,10 @@ export interface AppearanceSource {
 export const defaultAppearance: AppearancePreferences = {
   mode: 'system',
   colorTheme: 'neutral',
+  lightColors: null,
+  darkColors: null,
   providerColors: true,
-  contrast: 'standard',
+  contrast: 50,
   translucency: 'off',
   motion: 'full',
   newSessionScene: 'ocean',
@@ -30,18 +34,16 @@ export const defaultAppearance: AppearancePreferences = {
   sceneInSessions: false,
   font: 'system',
   uiFontSize: 14,
+  conversationFont: 'system',
+  conversationFontSize: 14,
+  codeFont: 'system',
   codeFontSize: 12
 }
 
-/** Interface and code type sizes in pixels, as `UI_FONT_SIZES` and `CODE_FONT_SIZES` in the contracts. */
-export const uiFontSizes = [10, 11, 12, 13, 14, 15, 16] as const
-export const codeFontSizes = [12, 13, 14] as const
-
 const choices = {
   mode: ['system', 'light', 'dark'],
-  colorTheme: ['neutral', 'warm', 'cool', 'midnight', 'forest', 'graphite'],
+  colorTheme: colorThemeIds,
   providerColors: [true, false],
-  contrast: ['standard', 'high'],
   translucency: ['off', 'min', 'low', 'mediumLow', 'medium', 'high', 'max'],
   motion: ['system', 'full', 'reduced'],
   newSessionScene: ['none', 'ocean', 'orbit', 'koiPond', 'meadow', 'migration', 'wormRoad'],
@@ -50,9 +52,19 @@ const choices = {
   sceneBehindText: ['clear', 'faded', 'visible'],
   sceneInSessions: [true, false],
   font: ['system', 'geist'],
-  uiFontSize: uiFontSizes,
-  codeFontSize: codeFontSizes
+  conversationFont: ['system', 'geist', 'serif'],
+  codeFont: ['system', 'classic']
 } as const
+
+const wholeNumber = (value: unknown, [min, max]: readonly [number, number]): value is number =>
+  Number.isInteger(value) && (value as number) >= min && (value as number) <= max
+
+function readColors(value: unknown): ThemeColors | null {
+  if (!value || typeof value !== 'object') return null
+  const { accent, background, text, sidebar } = value as Record<string, unknown>
+  if (!isHexColor(accent) || !isHexColor(background) || !isHexColor(text)) return null
+  return { accent, background, text, sidebar: isHexColor(sidebar) ? sidebar : null }
+}
 
 /**
  * Reads a stored value leniently, like `AppearancePreferences::from_setting` in the contracts:
@@ -66,7 +78,6 @@ export function appearanceFromSetting(value: unknown): AppearancePreferences {
     'mode',
     'colorTheme',
     'providerColors',
-    'contrast',
     'translucency',
     'motion',
     'newSessionScene',
@@ -75,12 +86,26 @@ export function appearanceFromSetting(value: unknown): AppearancePreferences {
     'sceneBehindText',
     'sceneInSessions',
     'font',
-    'uiFontSize',
-    'codeFontSize'
+    'conversationFont',
+    'codeFont'
   ] as const) {
     const field = stored[key]
     if ((choices[key] as readonly unknown[]).includes(field)) Object.assign(result, { [key]: field })
   }
+  result.lightColors = readColors(stored.lightColors)
+  result.darkColors = readColors(stored.darkColors)
+  // Contrast was a switch before it was an amount.
+  if (stored.contrast === 'high') result.contrast = 100
+  else if (wholeNumber(stored.contrast, [0, 100])) result.contrast = stored.contrast
+  if (wholeNumber(stored.uiFontSize, fontSizes.uiFontSize)) result.uiFontSize = stored.uiFontSize
+  if (wholeNumber(stored.codeFontSize, fontSizes.codeFontSize)) result.codeFontSize = stored.codeFontSize
+  // The conversation had the interface's type before it had its own.
+  if (stored.conversationFont === undefined) result.conversationFont = result.font
+  result.conversationFontSize = wholeNumber(stored.conversationFontSize, fontSizes.conversationFontSize)
+    ? stored.conversationFontSize
+    : stored.conversationFontSize === undefined
+      ? result.uiFontSize
+      : defaultAppearance.conversationFontSize
   // A scene of the user's own is saved by its file name.
   const scene = stored.newSessionScene
   if (scene && typeof scene === 'object' && 'custom' in scene && typeof scene.custom === 'string')

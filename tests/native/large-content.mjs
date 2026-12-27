@@ -7,6 +7,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { until, waitForHistoryContent } from './codex-app.mjs'
 import { settledSample } from './layout-settling.mjs'
+import { clickLatestFork } from './steps/fork-steps.mjs'
 
 const outputSelector = '[data-slot="tool-line"] pre.max-h-64'
 const digest = (value) => createHash('sha256').update(value).digest('hex')
@@ -416,7 +417,7 @@ export async function outputRetention(app) {
     await app.send(text)
     await until(async () => (await browser.$$('[data-turn-status="completed"]')).length === 2, 'follow-up completed')
   }
-  await browser.$('button[aria-label="Fork session"]').click()
+  await clickLatestFork(browser)
   await browser.$('[data-slot="fork-marker"][data-direction="from"]').waitForDisplayed()
   await follow('Follow the cleaned fork')
   await app.selectSession(session)

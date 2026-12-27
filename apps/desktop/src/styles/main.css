@@ -15,6 +15,8 @@
 
 @custom-variant provider-mono (&:is([data-provider-colors='off'] *));
 @custom-variant dark (&:is(.dark *));
+/* A window with room for a picture that stays in view over the settings it shows. */
+@custom-variant tall (@media (min-height: 45rem));
 @custom-variant can-hover (@media (hover: hover));
 
 /*
@@ -45,7 +47,7 @@
 @theme {
   /*
    * Every text size derives from the interface size (`--ui-font-size`, 14px unless the owner
-   * changes it in Appearance) and the code size (D-59). Interface text sits at the base; message
+   * changes it in Appearance), which the conversation replaces with its own, and the code size (D-59). Interface text sits at the base; message
    * prose reads one pixel larger on 24px lines (owner, 2026-11-23); meta is two pixels smaller.
    * Line heights are ratios, so they scale with the size.
    */
@@ -147,6 +149,7 @@
   --color-agent-question: var(--agent-question);
   --color-agent-working: var(--agent-working);
   --color-agent-question-text: var(--agent-question-text);
+  --color-chrome: var(--chrome);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -156,6 +159,7 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-secondary-foreground: var(--sidebar-secondary-foreground);
+  --color-sidebar-resting-foreground: var(--sidebar-resting-foreground);
   --color-sidebar-row-hover: var(--sidebar-row-hover);
   --color-sidebar-row-current: var(--sidebar-row-current);
   --color-ai-action-accent: var(--ai-action-accent);
@@ -168,7 +172,7 @@
   --color-status-warning-border: var(--status-warning-border);
   --color-callout-note: var(--callout-note);
   --color-callout-important: var(--callout-important);
-  --color-theme-accent: var(--text-link, var(--callout-note));
+  --color-theme-accent: var(--theme-link, var(--callout-note));
   --color-selection: var(--selection);
   /* Provider marks and their Usage series share the same inks. */
   --color-provider-antigravity: #3186ff;
@@ -206,12 +210,54 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
+/*
+ * Color themes: three colors, and every other tone in the app is a step between them. These are
+ * Neutral; `applyColors` (lib/color-theme.ts) sets the chosen theme's or the user's own on the root,
+ * with the mixes that Contrast moves.
+ */
 :root {
-  /* The type the Appearance settings choose (D-59); `applyAppearance` sets both sizes on the root. */
+  --theme-accent: #171717;
+  --theme-on-accent: #fff;
+  --theme-background: #fff;
+  --theme-text: #0a0a0a;
+  --theme-ring: #171717;
+  --theme-reading-mix: 94%;
+  --theme-quiet-mix: 66%;
+  --theme-quiet-glass-mix: 76%;
+  --theme-line-mix: 14%;
+}
+.dark {
+  --theme-accent: #e5e5e5;
+  --theme-on-accent: #141414;
+  --theme-background: #1b1b1b;
+  --theme-text: #f0f0f0;
+  --theme-ring: #e5e5e5;
+  --theme-quiet-mix: 73%;
+  --theme-line-mix: 9.5%;
+}
+/*
+ * A sidebar with a color of its own is an area of its own: every tone in it derives again from that
+ * color, in the light or dark set it needs (`data-sidebar-tone`). The blocks below name it beside the
+ * root for this.
+ */
+:where(:root[data-sidebar-tone] [data-color-area='sidebar']) {
+  --theme-background: var(--theme-sidebar);
+  --theme-text: var(--theme-sidebar-text);
+  --theme-ring: var(--theme-sidebar-ring);
+}
+
+:root {
+  /*
+   * The type the Appearance settings choose for the interface, the conversation and code;
+   * `applyAppearance` sets the sizes and the `data-*-font` attributes on the root.
+   */
   --ui-font-size: 14px;
+  --conversation-font-size: 14px;
   --code-font-size: 12px;
   --app-font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, 'Segoe UI', sans-serif;
   --app-letter-spacing: 0;
+  --conversation-font-family: var(--app-font-family);
+  --conversation-letter-spacing: var(--app-letter-spacing);
   --font-sans: var(--app-font-family);
   --font-mono: 'SF Mono', SFMono-Regular, ui-monospace, 'Cascadia Code', Menlo, Consolas, 'Liberation Mono', monospace;
   --radius: 0.75rem;
@@ -224,11 +270,15 @@
   --motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   /* A small overshoot, for things that settle into place: a switch thumb. */
   --motion-ease-settle: cubic-bezier(0.34, 1.4, 0.64, 1);
-  --background: #fff;
-  --editor-surface: #ffffff;
-  --foreground: #0a0a0a;
+}
+
+:root,
+:where(:root[data-sidebar-tone] [data-color-area='sidebar']) {
+  --background: var(--theme-background);
+  --editor-surface: var(--background);
+  --foreground: var(--theme-text);
   --chat-canvas-mix: 0%;
-  --chat-foreground-mix: 90%;
+  --chat-foreground-mix: var(--theme-reading-mix);
   --chat-strong-mix: 100%;
   --chat-faint-mix: 100%;
   --chat-user-mix: 4%;
@@ -248,11 +298,8 @@
   /* The ink of the ASCII hammerhead (ascii-art): dark glyphs read stronger on white. */
   --ascii-hero-mix: 10%;
   --ascii-mark-mix: 72%;
-  /*
-   * The light on the ocean scene's water (GEN-271): the text color in the neutral themes; the
-   * themes with a hue give it theirs below, an identity exception.
-   */
-  --ocean-water: var(--foreground);
+  /* The light on the scenes' field (GEN-271): the theme's accent. */
+  --ocean-water: var(--theme-accent);
   /*
    * Chart inks (the Usage page's series and token types): steps of the text color, so a chart
    * stays monochrome in every theme. The first is the text color itself.
@@ -278,19 +325,19 @@
    */
   --switch-off: color-mix(in srgb, var(--foreground) 20%, transparent);
   --switch-edge: color-mix(in srgb, var(--foreground) 18%, transparent);
-  --card: #fff;
-  --card-foreground: #0a0a0a;
-  --popover: #fff;
-  --popover-foreground: #0a0a0a;
+  --card: var(--background);
+  --card-foreground: var(--foreground);
+  --popover: var(--background);
+  --popover-foreground: var(--foreground);
   --floating-surface: rgba(255, 255, 255, 0.82);
   --dialog-surface: color-mix(in srgb, var(--background) 96%, transparent);
-  --primary: #171717;
-  --primary-foreground: #fafafa;
-  --secondary: #f5f5f5;
+  --primary: var(--theme-accent);
+  --primary-foreground: var(--theme-on-accent);
+  --secondary: color-mix(in oklab, var(--foreground) 4%, var(--background));
   --secondary-hover: color-mix(in srgb, var(--foreground) 9%, var(--background));
-  --secondary-foreground: #171717;
-  --muted: #f5f5f5;
-  --muted-foreground: #696969;
+  --secondary-foreground: var(--foreground);
+  --muted: var(--secondary);
+  --muted-foreground: color-mix(in oklab, var(--foreground) var(--theme-quiet-mix), var(--background));
   /*
    * State washes are translucent, so one value reads the same on the canvas, a card, a menu
    * and the sidebar: hover and the current row, then the pressed step (STYLEGUIDE, States).
@@ -298,10 +345,10 @@
   --accent: color-mix(in srgb, var(--foreground) 7%, transparent);
   --accent-pressed: color-mix(in srgb, var(--foreground) 11%, transparent);
   --accent-foreground: var(--foreground);
-  --border: #e5e5e5;
-  --input: #e5e5e5;
-  /* The focus indicator: strong enough to meet 3:1 on every surface, and still neutral. */
-  --ring: color-mix(in srgb, var(--foreground) 60%, var(--background));
+  --border: color-mix(in srgb, var(--foreground) var(--theme-line-mix), transparent);
+  --input: var(--border);
+  /* The focus indicator: the accent, or the text color where the accent would not reach 3:1. */
+  --ring: var(--theme-ring);
   --selection: color-mix(in srgb, var(--callout-note) 24%, transparent);
   /* What dims the app behind a dialog. */
   --scrim: rgb(0 0 0 / 0.36);
@@ -319,14 +366,18 @@
    * The window chrome: the sidebar and the margin around an inset panel (the first run) sit
    * on it. It is a step darker than the panel in light and dark (capy-appearance-study.md).
    */
-  --sidebar: #f3f3f3;
-  --sidebar-foreground: #0a0a0a;
-  --sidebar-primary: #171717;
-  --sidebar-primary-foreground: #fafafa;
-  --sidebar-accent: #e8e8e8;
-  --sidebar-accent-foreground: #171717;
-  --sidebar-border: #e5e5e5;
+  --sidebar: color-mix(in srgb, var(--foreground) 4%, var(--background));
+  /* What the window paints beneath the sidebar: its own color where the user gave it one. */
+  --chrome: var(--theme-sidebar, var(--sidebar));
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: color-mix(in oklab, var(--foreground) 8%, var(--sidebar));
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
   --sidebar-ring: var(--ring);
+  /* The title of a read Session at rest: a touch below one that is new, at work or open. */
+  --sidebar-resting-foreground: color-mix(in srgb, var(--sidebar-foreground) 88%, var(--sidebar));
   /* Meta lines in the sidebar: between the foreground and muted-foreground. */
   --sidebar-secondary-foreground: color-mix(in srgb, var(--sidebar-foreground) 80%, var(--sidebar));
   --sidebar-row-hover: color-mix(in srgb, var(--sidebar-foreground) 4%, transparent);
@@ -341,13 +392,47 @@
   --app-font-family: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --app-letter-spacing: 0.01em;
 }
+:root[data-conversation-font='system'] {
+  --conversation-font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, 'Segoe UI', sans-serif;
+  --conversation-letter-spacing: 0;
+}
+:root[data-conversation-font='geist'] {
+  --conversation-font-family: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --conversation-letter-spacing: 0.01em;
+}
+:root[data-conversation-font='serif'] {
+  --conversation-font-family: 'New York', ui-serif, Charter, Georgia, 'Noto Serif', serif;
+  --conversation-letter-spacing: 0;
+}
+:root[data-code-font='classic'] {
+  --font-mono: Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace;
+}
 
-.dark {
-  --background: #0a0a0a;
-  --editor-surface: #1e1e1e;
-  --foreground: #f0f0f0;
-  --chat-canvas-mix: 7.5%;
-  --chat-foreground-mix: 94%;
+/*
+ * The conversation and its composer read at their own size and in their own face. The root resolves
+ * the text steps once, so this area states them again. A menu opened from it hangs off the page and
+ * keeps the interface's.
+ */
+[data-text-area='conversation'] {
+  --ui-font-size: var(--conversation-font-size);
+  --app-font-family: var(--conversation-font-family);
+  --app-letter-spacing: var(--conversation-letter-spacing);
+  --font-sans: var(--app-font-family);
+  --text-row: var(--ui-font-size);
+  --text-sm: var(--ui-font-size);
+  --text-reading: calc(var(--ui-font-size) + 1px);
+  --text-xs: calc(var(--ui-font-size) - 2px);
+  font-family: var(--app-font-family);
+  letter-spacing: var(--app-letter-spacing);
+}
+
+.dark,
+:where(:root[data-sidebar-tone='dark'] [data-color-area='sidebar']) {
+  --background: var(--theme-background);
+  --editor-surface: color-mix(in oklab, var(--foreground) 3%, var(--background));
+  --foreground: var(--theme-text);
+  --chat-canvas-mix: 0%;
+  --chat-foreground-mix: var(--theme-reading-mix);
   --chat-strong-mix: 100%;
   --chat-faint-mix: 83%;
   --chat-user-mix: 7%;
@@ -371,31 +456,31 @@
   --ascii-mark-mix: 78%;
   --inset-mix: 5%;
   /*
-   * Raised a clear step above the panel (#1b1b1b) and above an inset well on it (about #262626),
+   * Raised a clear step above the panel  and above an inset well on it ,
    * so a card reads as raised and a well as set in: tone is enough.
    */
   --card-edge: transparent;
   --switch-off: color-mix(in srgb, var(--foreground) 22%, transparent);
   --switch-edge: transparent;
-  --card: #2b2b2b;
-  --card-foreground: #f0f0f0;
-  --popover: #2e2e2e;
-  --popover-foreground: #f0f0f0;
+  --card: color-mix(in oklab, var(--foreground) 8%, var(--background));
+  --card-foreground: var(--foreground);
+  --popover: color-mix(in oklab, var(--foreground) 9%, var(--background));
+  --popover-foreground: var(--foreground);
   --floating-surface: rgba(0, 0, 0, 0.72);
-  --dialog-surface: rgba(46, 46, 46, 0.96);
-  --primary: #e5e5e5;
-  --primary-foreground: #171717;
-  --secondary: #262626;
+  --dialog-surface: color-mix(in srgb, var(--popover) 96%, transparent);
+  --primary: var(--theme-accent);
+  --primary-foreground: var(--theme-on-accent);
+  --secondary: color-mix(in oklab, var(--foreground) 6%, var(--background));
   --secondary-hover: color-mix(in srgb, var(--foreground) 17%, var(--background));
-  --secondary-foreground: #f0f0f0;
-  --muted: #262626;
-  --muted-foreground: #b8b8b8;
+  --secondary-foreground: var(--foreground);
+  --muted: var(--secondary);
+  --muted-foreground: color-mix(in oklab, var(--foreground) var(--theme-quiet-mix), var(--background));
   --accent: color-mix(in srgb, var(--foreground) 10%, transparent);
   --accent-pressed: color-mix(in srgb, var(--foreground) 15%, transparent);
   --accent-foreground: var(--foreground);
-  --border: rgb(255 255 255 / 0.07);
-  --input: rgb(255 255 255 / 0.15);
-  --ring: color-mix(in srgb, var(--foreground) 62%, var(--background));
+  --border: color-mix(in srgb, var(--foreground) var(--theme-line-mix), transparent);
+  --input: color-mix(in srgb, var(--foreground) 15%, transparent);
+  --ring: var(--theme-ring);
   --selection: color-mix(in srgb, var(--callout-note) 34%, transparent);
   --scrim: rgb(0 0 0 / 0.56);
   --elevation-raised: 0 1px 2px 0 rgb(0 0 0 / 0.35);
@@ -406,13 +491,13 @@
   --agent-question: var(--color-orange-500);
   --agent-working: var(--color-yellow-500);
   --agent-question-text: var(--color-orange-300);
-  --sidebar: #0f0f0f;
-  --sidebar-foreground: #f0f0f0;
-  --sidebar-primary: #1447e6;
-  --sidebar-primary-foreground: #f0f0f0;
-  --sidebar-accent: #1c1c1c;
-  --sidebar-accent-foreground: #f0f0f0;
-  --sidebar-border: rgb(255 255 255 / 0.07);
+  --sidebar: color-mix(in oklab, var(--background) 74%, black);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: color-mix(in oklab, var(--foreground) 8%, var(--sidebar));
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
   --sidebar-ring: var(--ring);
   --sidebar-secondary-foreground: color-mix(in srgb, var(--sidebar-foreground) 80%, var(--sidebar));
   --sidebar-row-hover: color-mix(in srgb, var(--sidebar-foreground) 5%, transparent);
@@ -420,8 +505,14 @@
   --split-divider: #71717a;
   --split-divider-hover: #a1a1aa;
 }
+/* The area's color is the sidebar itself, not a step of it. */
+:where(:root[data-sidebar-tone] [data-color-area='sidebar']) {
+  --sidebar: var(--background);
+  color: var(--foreground);
+}
 
-:root {
+:root,
+:where(:root[data-sidebar-tone] [data-color-area='sidebar']) {
   color-scheme: light;
   --destructive: #e40014;
   --destructive-foreground: #fff;
@@ -462,7 +553,8 @@
   --syntax-constant: #90600f;
 }
 
-.dark {
+.dark,
+:where(:root[data-sidebar-tone='dark'] [data-color-area='sidebar']) {
   color-scheme: dark;
   --destructive: #ff6568;
   --destructive-foreground: #450a0a;
@@ -599,13 +691,8 @@
  */
 [data-translucent],
 [data-translucent-sidebar] [data-slot='status-bar'] {
-  --muted-foreground: color-mix(in oklab, var(--foreground) 62%, var(--background));
+  --muted-foreground: color-mix(in oklab, var(--foreground) var(--theme-quiet-glass-mix), var(--background));
   /* The chat's faint text is resolved at the root, so it is derived again here. */
-  --chat-foreground-faint: color-mix(in srgb, var(--muted-foreground) var(--chat-faint-mix), var(--chat-canvas));
-}
-.dark [data-translucent],
-.dark [data-translucent-sidebar] [data-slot='status-bar'] {
-  --muted-foreground: color-mix(in oklab, var(--foreground) 76%, var(--background));
   --chat-foreground-faint: color-mix(in srgb, var(--muted-foreground) var(--chat-faint-mix), var(--chat-canvas));
 }
 
@@ -640,153 +727,9 @@
   }
 }
 
-/*
- * Color themes (orca-screens.md, answer 18; D-46): Neutral is the default above. Warm and Cool
- * keep Neutral's lightness steps and add one quiet tint, so contrast and hierarchy stay the
- * same and only the temperature changes. A theme is a hue and two chroma amounts per mode:
- * one for surfaces, one for text. Set on the root element with the light or dark class, so
- * the derived washes, focus ring, chat and sidebar tokens follow.
- */
-:root[data-palette]:not(.dark) {
-  --background: oklch(99% var(--tint-surface) var(--tint-hue));
-  --editor-surface: var(--background);
-  --foreground: oklch(14.5% var(--tint-text) var(--tint-hue));
-  --card: var(--background);
-  --card-foreground: var(--foreground);
-  --popover: var(--background);
-  --popover-foreground: var(--foreground);
-  --secondary: oklch(96.5% var(--tint-surface) var(--tint-hue));
-  --secondary-foreground: var(--foreground);
-  --muted: var(--secondary);
-  --muted-foreground: oklch(50% var(--tint-text) var(--tint-hue));
-  --border: oklch(91.5% var(--tint-surface) var(--tint-hue));
-  --input: var(--border);
-  --sidebar: oklch(96% var(--tint-surface) var(--tint-hue));
-  --sidebar-foreground: var(--foreground);
-  --sidebar-accent: oklch(92.5% var(--tint-surface) var(--tint-hue));
-  --sidebar-accent-foreground: var(--foreground);
-  --sidebar-border: var(--border);
-}
-
-:root.dark[data-palette] {
-  --background: oklch(14.5% var(--tint-surface) var(--tint-hue));
-  --editor-surface: oklch(23.5% var(--tint-surface) var(--tint-hue));
-  --foreground: oklch(95.5% var(--tint-text) var(--tint-hue));
-  --card: oklch(28.8% var(--tint-surface) var(--tint-hue));
-  --card-foreground: var(--foreground);
-  --popover: oklch(29.6% var(--tint-surface) var(--tint-hue));
-  --popover-foreground: var(--foreground);
-  --secondary: oklch(26.9% var(--tint-surface) var(--tint-hue));
-  --secondary-foreground: var(--foreground);
-  --muted: var(--secondary);
-  --muted-foreground: oklch(74.4% var(--tint-text) var(--tint-hue));
-  --sidebar: oklch(17% var(--tint-surface) var(--tint-hue));
-  --sidebar-foreground: var(--foreground);
-  --sidebar-accent: oklch(22% var(--tint-surface) var(--tint-hue));
-  --sidebar-accent-foreground: var(--foreground);
-}
-
-:root[data-palette='warm'] {
-  --tint-hue: 70;
-  --tint-surface: 0.008;
-  --tint-text: 0.012;
-}
-:root.dark[data-palette='warm'] {
-  --tint-hue: 60;
-  --tint-surface: 0.01;
-  --tint-text: 0.01;
-}
-:root[data-palette='cool'],
-:root[data-palette='midnight'] {
-  /* Cool and Midnight keep the scene's first blue. */
-  --ocean-water: #1a669e;
-}
-:root.dark[data-palette='cool'],
-:root.dark[data-palette='midnight'] {
-  --ocean-water: #6bb3e6;
-}
-:root[data-palette='cool'] {
-  --tint-hue: 250;
-  --tint-surface: 0.008;
-  --tint-text: 0.016;
-}
-:root.dark[data-palette='cool'] {
-  --tint-hue: 255;
-  --tint-surface: 0.012;
-  --tint-text: 0.012;
-}
-
-/*
- * D-59 themes. Midnight and Forest reuse the tinted lightness steps above with a stronger hue and
- * carry one restrained accent: the focus ring and links. Graphite is Neutral at its extremes:
- * black and white, a deeper chrome and firmer dividers.
- */
-:root[data-palette='midnight'] {
-  --tint-hue: 255;
-  --tint-surface: 0.012;
-  --tint-text: 0.02;
-  --ring: oklch(55% 0.16 258);
-  --text-link: oklch(50% 0.17 258);
-}
-:root.dark[data-palette='midnight'] {
-  --tint-hue: 262;
-  --tint-surface: 0.03;
-  --tint-text: 0.016;
-  --ring: oklch(70% 0.13 258);
-  --text-link: oklch(76% 0.11 258);
-}
-:root[data-palette='forest'] {
-  --ocean-water: oklch(48% 0.11 155);
-  --tint-hue: 152;
-  --tint-surface: 0.01;
-  --tint-text: 0.016;
-  --ring: oklch(52% 0.11 155);
-  --text-link: oklch(46% 0.1 155);
-}
-:root.dark[data-palette='forest'] {
-  --ocean-water: oklch(74% 0.1 155);
-  --tint-hue: 158;
-  --tint-surface: 0.02;
-  --tint-text: 0.012;
-  --ring: oklch(70% 0.1 155);
-  --text-link: oklch(78% 0.09 155);
-}
-:root[data-palette='graphite'] {
-  --tint-hue: 0;
-  --tint-surface: 0;
-  --tint-text: 0;
-}
-:root[data-palette='graphite']:not(.dark) {
-  --background: #fff;
-  --foreground: #000;
-  --sidebar: oklch(95% 0 0);
-  --border: oklch(88% 0 0);
-}
-:root.dark[data-palette='graphite'] {
-  --background: #000;
-  --foreground: #fff;
-  --sidebar: #000;
-  --card: oklch(22% 0 0);
-  --popover: oklch(23% 0 0);
-  --secondary: oklch(21% 0 0);
-  --border: rgb(255 255 255 / 0.1);
-}
-
-/*
- * High contrast (D-59): reading text at full strength, secondary text and dividers a step
- * stronger, in every theme. It comes after the themes so it wins over their values.
- */
-:root[data-contrast='high']:not(.dark),
-:root.dark[data-contrast='high'] {
-  --chat-foreground-mix: 100%;
-  --chat-faint-mix: 100%;
-  --muted-foreground: color-mix(in oklab, var(--foreground) 78%, var(--background));
-  --sidebar-secondary-foreground: color-mix(in srgb, var(--sidebar-foreground) 90%, var(--sidebar));
-  --border: color-mix(in oklab, var(--foreground) 20%, var(--background));
-}
-
 :root,
-.dark {
+.dark,
+:where(:root[data-sidebar-tone] [data-color-area='sidebar']) {
   --chat-source-background: var(--background);
   --chat-source-foreground: var(--foreground);
   --chat-source-muted-foreground: var(--muted-foreground);
@@ -810,7 +753,7 @@
     color-mix(in srgb, var(--chat-source-muted-foreground) var(--chat-faint-mix), var(--chat-canvas))
   );
   --chat-user-surface: var(
-    --chat-user-message,
+    --theme-bubble,
     color-mix(in srgb, var(--chat-source-foreground) var(--chat-user-mix), var(--chat-canvas))
   );
   --chat-code-foreground: color-mix(in srgb, var(--chat-source-foreground) 85%, var(--chat-canvas));
@@ -836,7 +779,7 @@
   --chat-unread: color-mix(in srgb, var(--callout-note) 70%, var(--chat-source-foreground));
   --chat-diff-added: color-mix(in srgb, var(--diff-added) 70%, var(--chat-source-foreground));
   --chat-diff-removed: color-mix(in srgb, var(--diff-removed) 70%, var(--chat-source-foreground));
-  --chat-link: color-mix(in srgb, var(--text-link, var(--callout-note)) 70%, var(--chat-source-foreground));
+  --chat-link: color-mix(in srgb, var(--theme-link, var(--callout-note)) 70%, var(--chat-source-foreground));
 }
 
 /*
@@ -979,6 +922,36 @@
 @utility surface-quiet {
   background-color: var(--panel);
   box-shadow: var(--elevation-raised);
+}
+
+/* A card that rests over the window instead of growing out of its edge: Session details and the
+   temporary sidebar (owner, 2026-12-28). */
+@utility floating-card {
+  border: 1px solid color-mix(in srgb, var(--foreground) 10%, transparent);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--elevation-floating);
+}
+
+/* Session details let a little of the scene through. */
+@utility details-glass {
+  background-color: color-mix(in srgb, var(--panel) 78%, transparent);
+  backdrop-filter: blur(12px) saturate(1.4);
+  @media (prefers-reduced-transparency: reduce) {
+    background-color: var(--panel);
+    backdrop-filter: none;
+  }
+}
+
+/* A quiet mark at the window's edge while the sidebar is hidden: pointing there brings it. */
+@utility sidebar-handle {
+  position: absolute;
+  top: calc(50% - 28px);
+  left: 3px;
+  width: 3px;
+  height: 56px;
+  border-radius: 9999px;
+  background-color: var(--foreground);
+  opacity: 0.22;
 }
 
 /*
@@ -1366,7 +1339,7 @@
 @utility text-fade {
   overflow: hidden;
   white-space: nowrap;
-  mask-image: linear-gradient(to right, black calc(100% - 1.5rem), transparent);
+  mask-image: linear-gradient(to right, black calc(100% - 0.625rem), transparent);
 }
 
 /* Content fades out along its foot instead of being cut: a folded plan. */

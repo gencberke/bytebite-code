@@ -251,7 +251,7 @@ test('the first subscription reconciles an appearance save made after the startu
       }
     },
     async ({ container, controller, click, flush }) => {
-      const theme = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Theme, "]')!
+      const theme = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Mode, "]')!
       const choose = async (label: string) => {
         const { act } = await import('react')
         await act(async () => {
@@ -299,12 +299,80 @@ test('Every page is listed under its group, and another page opens at the top', 
       const page = (name: string) =>
         [...group.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === name)!
       await click(page('Appearance'))
-      assert.ok(container.querySelector('button[aria-label^="Color theme, "]'))
+      assert.ok(container.querySelector('[role="radiogroup"][aria-label="Theme"]'))
       assert.equal(container.querySelector('[data-slot="scene-preview"]'), null)
       assert.equal(content().scrollTop, 0)
       await click(page('Scene'))
       assert.ok(container.querySelector('[data-slot="scene-preview"]'))
       assert.equal(page('Scene').getAttribute('aria-current'), 'page')
+    },
+    true
+  )
+})
+
+test('Own colors belong to one mode, and choosing a theme gives back the shown mode’s', async () => {
+  const light = { accent: '#123456', background: '#ffffff', text: '#000000', sidebar: null }
+  await withSettings(
+    'appearance',
+    (engine) => {
+      engine.handlers.set('read_settings', () => ({
+        sequence: engine.snapshot.sequence,
+        settings: [
+          { key: 'appearance', value: { mode: 'dark', colorTheme: 'midnight', contrast: 'high', lightColors: light } }
+        ]
+      }))
+    },
+    async ({ container, controller, click, flush }) => {
+      const { act } = await import('react')
+      const root = document.documentElement
+      const stop = (await import('../src/app/appearance-root')).followAppearance(controller.source.appearance!)
+      const token = (name: string) => root.style.getPropertyValue(`--theme-${name}`)
+      const saved = () => controller.source.appearance!.read().draft
+      const field = (name: string) =>
+        container.querySelector<HTMLInputElement>(`input[aria-label="${name} color value"]`)!
+      const accent = () => field('Accent')
+      const type = (value: string, input = accent()) =>
+        act(async () => {
+          Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+          input.dispatchEvent(new window.Event('input', { bubbles: true }))
+        })
+      const leave = () =>
+        act(async () => void accent().dispatchEvent(new window.FocusEvent('focusout', { bubbles: true })))
+      try {
+        await flush()
+        assert.equal(saved().contrast, 100, 'the earlier High contrast switch is the most contrast')
+        const usual = token('accent')
+        assert.equal(accent().value.toLowerCase(), usual)
+        await type('#ff5f')
+        assert.equal(token('accent'), usual, 'an unfinished value changes nothing')
+        await leave()
+        assert.equal(accent().getAttribute('aria-invalid'), 'true')
+        await type('FF5FA2')
+        assert.equal(accent().getAttribute('aria-invalid'), null)
+        await flush()
+        assert.equal(token('accent'), '#ff5fa2')
+        assert.deepEqual(saved().lightColors, light, 'light keeps its own')
+        await type('#efe3d2', field('Sidebar'))
+        await flush()
+        assert.equal(root.dataset.sidebarTone, 'light')
+        await click([...container.querySelectorAll('button')].find((b) => b.textContent === 'Follow background')!)
+        await flush()
+        assert.equal(saved().darkColors?.sidebar, null)
+        assert.equal(token('sidebar'), '')
+        const midnight = [...container.querySelectorAll<HTMLElement>('[aria-label="Theme"] button')].find(
+          (item) => item.textContent === 'Midnight'
+        )!
+        await click(midnight)
+        await flush()
+        assert.equal(saved().darkColors, null)
+        assert.deepEqual(saved().lightColors, light, 'the hidden mode is not touched')
+        assert.equal(token('accent'), usual)
+      } finally {
+        stop()
+        root.removeAttribute('style')
+        root.classList.remove('dark')
+        delete root.dataset.mode
+      }
     },
     true
   )

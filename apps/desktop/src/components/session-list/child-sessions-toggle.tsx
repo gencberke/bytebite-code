@@ -1,8 +1,6 @@
 import { ArrowCurvedRightIcon } from '@/components/ui/icons'
 import type { KeyboardEvent, MouseEvent } from 'react'
 import { Button } from '@/components/ui/button'
-import { ProviderMark } from './provider-mark'
-import type { SessionRowView } from './session-list-view'
 
 type ChildSessionsToggleProps = {
   count: number
@@ -32,31 +30,5 @@ export function ChildSessionsToggle({ count, expanded, onToggle }: ChildSessions
       {count}
       <span className="sr-only">{count === 1 ? 'child session' : 'child sessions'}</span>
     </Button>
-  )
-}
-
-type SessionMetaLineProps = {
-  session: Pick<SessionRowView, 'childCount' | 'preview' | 'provider'>
-  childrenExpanded?: boolean
-  onToggleChildren?: () => void
-}
-
-/**
- * The last line of an activity card: the latest Turn, shortened from the right by what runs it
- * (child sessions, the harness mark). The branch or worktree sits beside the Project above.
- */
-export function SessionMetaLine({ session, childrenExpanded, onToggleChildren }: SessionMetaLineProps) {
-  const { childCount, preview, provider } = session
-  return (
-    <div className="flex min-w-0 items-center gap-2 text-xs">
-      {preview ? <p className="min-w-0 flex-1 text-fade text-muted-foreground">{preview}</p> : null}
-      <span className="ml-auto flex shrink-0 items-center gap-1.5 text-sidebar-secondary-foreground">
-        {childCount > 0 && (
-          <ChildSessionsToggle count={childCount} expanded={childrenExpanded} onToggle={onToggleChildren} />
-        )}
-        {/* The state icon's box, so the two share an axis on a card. */}
-        <ProviderMark provider={provider} className="w-4 justify-center" />
-      </span>
-    </div>
   )
 }

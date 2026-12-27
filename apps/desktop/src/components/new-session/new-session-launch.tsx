@@ -81,6 +81,7 @@ export function NewSessionLaunch({
   return (
     <div
       data-slot="new-session"
+      data-text-area="conversation"
       className="relative isolate flex min-h-0 flex-1 flex-col overflow-y-auto px-3 text-chat-foreground"
     >
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10">

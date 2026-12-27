@@ -6,14 +6,17 @@ import {
 } from '../app-source/sidebar-preferences-source.ts'
 import type { Command, CommandReceipt, SettingsSnapshot } from '../generated/contracts'
 
-/** The settings key of the sidebar view and Activity grouping. */
+/** The settings key of the sidebar view, Activity grouping and card layout. */
 export const sidebarPreferencesKey = 'general.sidebar'
 const key = sidebarPreferencesKey
 
 const same = (a: SidebarPreferences, b: SidebarPreferences) =>
   a.view === b.view &&
   a.activityGrouping.attention === b.activityGrouping.attention &&
-  a.activityGrouping.lastActivity === b.activityGrouping.lastActivity
+  a.activityGrouping.lastActivity === b.activityGrouping.lastActivity &&
+  a.cards.layout === b.cards.layout &&
+  a.cards.harness === b.cards.harness &&
+  a.cards.computerNames === b.cards.computerNames
 
 /**
  * The sidebar choices in the engine's settings store, fed by the settings store's reads and events.

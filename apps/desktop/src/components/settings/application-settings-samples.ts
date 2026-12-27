@@ -1,3 +1,4 @@
+import type { AppearanceSettingsValue } from './settings-sections'
 import type { ApplicationSettingsView, ErrorLogView } from './application-settings-view'
 import type { SettingsPageId } from './settings-view'
 export const applicationSettings = {
@@ -35,6 +36,7 @@ export const errorLog: ErrorLogView = {
 export const appSettingsPages: SettingsPageId[] = [
   'general',
   'appearance',
+  'sidebar',
   'scene',
   'notifications',
   'sessions',
@@ -43,3 +45,25 @@ export const appSettingsPages: SettingsPageId[] = [
   'providers',
   'usage'
 ]
+
+export const appearanceSample: AppearanceSettingsValue = {
+  theme: 'system',
+  palette: 'neutral',
+  lightColors: null,
+  darkColors: null,
+  providerColors: true,
+  contrast: 50,
+  motion: 'system',
+  scene: 'ocean',
+  sceneMovement: 'normal',
+  sceneStrength: 'standard',
+  sceneBehindText: 'clear',
+  sceneInSessions: false,
+  translucency: 'off',
+  font: 'system',
+  uiFontSize: 14,
+  conversationFont: 'system',
+  conversationFontSize: 14,
+  codeFont: 'system',
+  codeFontSize: 12
+}

@@ -18,7 +18,10 @@ const root = () => {
         contains: (name) => classes.has(name)
       },
       dataset: {},
-      style: { setProperty: (/** @type {string} */ name, /** @type {string} */ value) => (values[name] = value) }
+      style: {
+        setProperty: (/** @type {string} */ name, /** @type {string} */ value) => (values[name] = value),
+        removeProperty: (/** @type {string} */ name) => delete values[name]
+      }
     })
   )
   styles.set(element, values)
@@ -44,6 +47,40 @@ test('the font and type sizes reach the root, where every text size derives from
   applyAppearance(element, defaultAppearance, false)
   assert.equal('font' in element.dataset, false, 'the system face needs no attribute')
   assert.equal(styles.get(element)?.['--ui-font-size'], '14px')
+})
+
+test('a mode uses its own colors, or the theme’s, and a faint accent never colors links or focus', () => {
+  const element = root()
+  const token = (/** @type {string} */ name) => styles.get(element)?.[`--theme-${name}`]
+  const own = { accent: '#202028', background: '#1a1a20', text: '#f0f0f4', sidebar: null }
+  /** @type {typeof defaultAppearance} */
+  const value = { ...defaultAppearance, colorTheme: 'midnight', darkColors: own }
+  applyAppearance(element, value, true)
+  assert.equal(token('background'), own.background)
+  assert.equal(token('ring'), own.text, 'focus stays visible')
+  assert.equal(token('link'), undefined)
+  const drawn = element.dataset.theme
+  applyAppearance(element, value, false)
+  assert.notEqual(token('background'), own.background, 'light keeps the theme’s colors')
+  assert.equal(token('link'), token('accent'))
+  assert.notEqual(element.dataset.theme, drawn, 'the scenes hear about the change')
+})
+
+test('text and states follow the tone of the surface, whatever the mode, and the sidebar has its own', () => {
+  const element = root()
+  const token = (/** @type {string} */ name) => styles.get(element)?.[`--theme-${name}`]
+  const own = { accent: '#ff8a5c', background: '#131a2b', text: '#e8edf8', sidebar: '#efe3d2' }
+  /** @type {typeof defaultAppearance} */
+  const value = { ...defaultAppearance, mode: 'light', lightColors: own }
+  applyAppearance(element, value, false)
+  assert.equal(element.classList.contains('dark'), true, 'a dark background in light mode takes the light inks')
+  assert.equal(element.dataset.mode, 'light')
+  assert.equal(element.dataset.sidebarTone, 'light')
+  assert.equal(token('sidebar'), own.sidebar)
+  assert.notEqual(token('sidebar-text'), own.text, 'text that would not read on the sidebar gives way')
+  applyAppearance(element, { ...value, lightColors: { ...own, sidebar: null } }, false)
+  assert.equal(element.dataset.sidebarTone, undefined)
+  assert.equal(token('sidebar'), undefined, 'without a color of its own it follows the background')
 })
 
 test('transparency levels reach data-window-material on the root and clear when off', () => {

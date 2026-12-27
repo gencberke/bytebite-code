@@ -133,7 +133,7 @@ export function SessionInspector({
       <PopoverContent
         align="end"
         aria-label="Session details"
-        className="surface-quiet flex max-h-(--radix-popover-content-available-height) w-72 max-w-(--radix-popover-content-available-width) flex-col gap-2 overflow-y-auto p-1.5"
+        className="floating-card details-glass flex max-h-(--radix-popover-content-available-height) w-72 max-w-(--radix-popover-content-available-width) flex-col gap-2 overflow-y-auto p-1.5"
         onFocusOutside={defaultOpen ? stayOpen : undefined}
         // A fixture shows the popover at rest; opened from the keyboard, focus moves into it.
         onCloseAutoFocus={(event) => {

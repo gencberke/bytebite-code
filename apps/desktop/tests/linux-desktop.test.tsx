@@ -84,15 +84,18 @@ test('Linux uses host close and clipboard commands and exposes only supported de
 
     const { renderToStaticMarkup } = await import('react-dom/server')
     const { SettingsPage } = await import('../src/components/settings/settings-page')
-    const { AppearanceSettings } = await import('../src/components/settings/settings-sections')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const { AppearanceSettings } = await import('../src/components/settings/appearance-settings')
     const { appearanceSettingsValue } = await import('../src/screens/appearance-mapping')
     const appearance = renderToStaticMarkup(
-      <SettingsPage pageId="appearance" onClose={() => {}} onPageChange={() => {}}>
-        <AppearanceSettings
-          value={appearanceSettingsValue({ ...defaultAppearance, translucency: 'min' })}
-          onValueChange={() => {}}
-        />
-      </SettingsPage>
+      <TooltipProvider>
+        <SettingsPage pageId="appearance" onClose={() => {}} onPageChange={() => {}}>
+          <AppearanceSettings
+            value={appearanceSettingsValue({ ...defaultAppearance, translucency: 'min' })}
+            onValueChange={() => {}}
+          />
+        </SettingsPage>
+      </TooltipProvider>
     )
     assert.match(appearance, /Code size/)
     // A saved 10% shows as 20%: Linux has the Windows levels.

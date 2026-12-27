@@ -15,7 +15,8 @@ import { HammerheadArt } from '@/components/brand/hammerhead-art'
 import { SceneBackdrop } from '@/components/brand/scene-backdrop'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { CommandToCopy, RowError, SignInPageLink } from '@/components/settings/provider-parts'
-import type { PaletteSetting, ThemeSetting } from '@/components/settings/settings-sections'
+import type { ThemeSetting } from '@/components/settings/settings-sections'
+import type { ColorThemeId } from '@/lib/color-theme'
 import { OnboardingChoice, type ChoiceView } from './onboarding-choice'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
@@ -32,7 +33,7 @@ import {
 } from './onboarding-view'
 
 export type EditorSetting = 'system' | 'vscode' | 'cursor'
-export type OnboardingBasicsValue = { theme: ThemeSetting; palette: PaletteSetting; editor: EditorSetting }
+export type OnboardingBasicsValue = { theme: ThemeSetting; palette: ColorThemeId; editor: EditorSetting }
 
 /** What the agents step does; each resolves to the engine's refusal, if any, which stays on its row. */
 export type OnboardingAgentActions = {
@@ -455,7 +456,7 @@ const themeChoices: ChoiceView<ThemeSetting>[] = [
   { value: 'light', label: 'Light' },
   { value: 'dark', label: 'Dark' }
 ]
-const paletteChoices: ChoiceView<PaletteSetting>[] = [
+const paletteChoices: ChoiceView<ColorThemeId>[] = [
   { value: 'neutral', label: 'Neutral' },
   { value: 'warm', label: 'Warm' },
   { value: 'cool', label: 'Cool' }

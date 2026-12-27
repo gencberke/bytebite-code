@@ -16,12 +16,14 @@ import {
 import { ApplicationSettings, GeneralSettings, SettingsSaveStatus } from '@/components/settings/application-settings'
 import { LocalErrorLog } from '@/components/settings/local-error-log'
 import type { DiagnosticsSource } from '@/app-source/diagnostics-source'
-import { AppearanceSettings, SessionViewSettings } from '@/components/settings/settings-sections'
+import { AppearanceSettings } from '@/components/settings/appearance-settings'
+import { SessionViewSettings } from '@/components/settings/settings-sections'
 import { SceneSettings } from '@/components/settings/scene-settings'
 import type { SettingsPageId } from '@/components/settings/settings-view'
 import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
 import { providerEntry, removedProviders } from './provider-mapping'
 import { applicationSettingsView, notificationSettingsView, titleChoiceId } from './settings-mapping'
+import { SidebarSettings } from '@/components/settings/sidebar-settings'
 import { appearanceSettingsValue, appearanceFromSettings } from './appearance-mapping'
 import { useCustomScenes } from '@/app/use-custom-scenes'
 import { ownScenesView } from './custom-scenes'
@@ -307,14 +309,14 @@ export function SettingsScreen({
   const appearance = useAppearance(appearanceSource)
   const pages = settingsPages(controller)
   const shown = pages.includes(page) ? page : 'providers'
-  const scenesSource = shown === 'scene' ? controller.source.customScenes : undefined
+  const scenesSource = shown === 'scene' || shown === 'appearance' ? controller.source.customScenes : undefined
   const scenes = useCustomScenes(scenesSource, 'settings')
   const general = shown === 'general'
   const sessions = shown === 'sessions'
   const archive = shown === 'archive'
   const view =
     settingsState && (general || sessions || archive || shown === 'session-view')
-      ? applicationSettingsView(settingsState, sessions ? providers : undefined, sidebar)
+      ? applicationSettingsView(settingsState, sessions ? providers : undefined)
       : undefined
   const automatic = archive && settingsState && !settingsState.load ? controller.source.inactivityArchive : undefined
   const archived = archive ? controller.source.sessionArchive : undefined
@@ -347,8 +349,12 @@ export function SettingsScreen({
       {appearanceSource && appearance && shown === 'appearance' ? (
         <AppearanceSettings
           value={appearanceSettingsValue(appearance.draft)}
+          ownScenes={scenesSource && scenes ? ownScenesView(scenesSource, scenes) : undefined}
           onValueChange={(value) => appearanceSource.update(appearanceFromSettings(value))}
         />
+      ) : null}
+      {sidebar && shown === 'sidebar' ? (
+        <SidebarSettings value={sidebar} onChange={(patch) => chooseSidebar(controller, patch)} />
       ) : null}
       {appearanceSource && appearance && shown === 'scene' ? (
         <SceneSettings
@@ -361,7 +367,6 @@ export function SettingsScreen({
         <GeneralSettings
           appUpdate={appUpdate}
           view={view}
-          onSidebar={({ sidebarView }) => chooseSidebar(controller, { view: sidebarView })}
           onFileLinkTarget={(fileLinkTarget) => settings.update({ fileLinkTarget })}
           onEditor={(editor) => settings.update({ editor })}
         />

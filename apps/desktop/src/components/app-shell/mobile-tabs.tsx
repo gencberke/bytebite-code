@@ -65,7 +65,11 @@ export function MobilePage({
   children: ReactNode
 }) {
   return (
-    <div data-slot="mobile-page" className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
+    <div
+      data-slot="mobile-page"
+      data-color-area="sidebar"
+      className="flex h-full flex-col bg-sidebar text-sidebar-foreground"
+    >
       <header className="flex h-bar shrink-0 items-center gap-2 px-2">
         {onBack && (
           <IconButton label="Back" onClick={onBack}>

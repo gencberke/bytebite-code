@@ -20,16 +20,21 @@ test('on Windows a saved 10% or 30% shows as the level it looks like', async (t)
     else Reflect.deleteProperty(globalThis, 'navigator')
   })
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { platform: 'Win32' } })
-  const { AppearanceSettings } = await import('../src/components/settings/settings-sections')
+  const { TooltipProvider } = await import('../src/components/ui/tooltip')
+  const { AppearanceSettings } = await import('../src/components/settings/appearance-settings')
   const { defaultAppearance } = await import('../src/app-source/appearance-source')
   const { appearanceSettingsValue } = await import('../src/screens/appearance-mapping')
   const shown = (translucency: TranslucencySetting) =>
     /aria-label="Transparency, ([^"]+)"/.exec(
       renderToStaticMarkup(
-        createElement(AppearanceSettings, {
-          value: appearanceSettingsValue({ ...defaultAppearance, translucency }),
-          onValueChange() {}
-        })
+        createElement(
+          TooltipProvider,
+          null,
+          createElement(AppearanceSettings, {
+            value: appearanceSettingsValue({ ...defaultAppearance, translucency }),
+            onValueChange() {}
+          })
+        )
       )
     )?.[1]
   assert.deepEqual((['off', 'min', 'low', 'mediumLow', 'medium', 'high', 'max'] as const).map(shown), [

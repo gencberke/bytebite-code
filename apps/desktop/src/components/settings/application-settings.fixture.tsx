@@ -5,8 +5,6 @@ import { ApplicationSettings, GeneralSettings, SettingsSaveStatus } from './appl
 import { LocalErrorLog } from './local-error-log'
 import { applicationSettings, appSettingsPages, errorLog } from './application-settings-samples'
 import type { ApplicationSettingsView, ErrorLogView } from './application-settings-view'
-import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
-import { sidebarPreferenceFailed } from '@/components/session-list/session-list-wording'
 import type { ReactNode } from 'react'
 
 function Sample({
@@ -34,7 +32,7 @@ function Sample({
       >
         {page === 'general' ? (
           <>
-            <GeneralSettings view={view} onSidebar={() => {}} onEditor={() => {}} onFileLinkTarget={() => {}} />
+            <GeneralSettings view={view} onEditor={() => {}} onFileLinkTarget={() => {}} />
             <LocalErrorLog
               onOpenProviderLogs={providerLogs}
               view={logView ?? { status: 'closed', path: '', content: '' }}
@@ -59,21 +57,6 @@ function Sample({
   )
 }
 export const general = defineFixture({ render: () => <Sample /> })
-// Design (pending, GEN-77): the connected Sidebar rows of `settings:general` at the top of this page,
-// and a sidebar choice the engine refused, reported where the user is, as other sidebar actions are.
-const withSidebar: ApplicationSettingsView = {
-  ...applicationSettings,
-  sidebar: { sidebarView: 'activity' }
-}
-export const sidebarRows = defineFixture({ render: () => <Sample view={withSidebar} /> })
-export const sidebarSaveFailed = defineFixture({
-  render: () => (
-    <Sample
-      view={withSidebar}
-      notice={<ActionErrorNotice error={sidebarPreferenceFailed('Settings storage is read-only.')} />}
-    />
-  )
-})
 // The Settings window at its own size, as the app opens it; native parity compares these with the
 // app's window. Keep the earlier scrolling-status examples alongside the current ones.
 function ConnectedSample({
@@ -269,7 +252,7 @@ export const connectedLogFailed = defineFixture({
 // GEN-299. The connected General destinations in a window-sized viewport.
 function PageNavigation({ page = 'general', failed = false }: { page?: 'general' | 'sessions'; failed?: boolean }) {
   const view: ApplicationSettingsView = {
-    ...withSidebar,
+    ...applicationSettings,
     autoContinue: true,
     keepRunning: true,
     idleCompaction: 'beforeCacheExpires',
@@ -300,7 +283,7 @@ function PageNavigation({ page = 'general', failed = false }: { page?: 'general'
         />
       ) : (
         <>
-          <GeneralSettings view={view} onSidebar={ignore} onEditor={ignore} onFileLinkTarget={ignore} />
+          <GeneralSettings view={view} onEditor={ignore} onFileLinkTarget={ignore} />
           <LocalErrorLog
             view={{ status: 'closed', path: '', content: '' }}
             onOpen={ignore}

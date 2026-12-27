@@ -277,21 +277,27 @@ function startScene(
     if (width < 1 || height < 1) return
     const font = getComputedStyle(canvas).fontFamily
     const column = right && settings.quiet?.current?.getBoundingClientRect()
-    // Both strips use the full grid and meet the centered text column on a device pixel.
-    const edge = column ? Math.max(1, Math.round((width - column.width * scale) / 2)) : width
-    const key = `${width} ${height} ${scale} ${font} ${edge} ${settings.zoom}`
+    // Both strips use the full grid and meet the text column on a device pixel. The column leaves
+    // the middle while Session details takes room beside it, so each side has its own width.
+    const strip = (space: number) => Math.min(width, Math.max(1, Math.round(space * scale)))
+    const edge = column ? strip(column.left - box.left) : width
+    const rightEdge = column ? strip(box.left + box.width - column.left - column.width) : width
+    const key = `${width} ${height} ${scale} ${font} ${edge} ${rightEdge} ${settings.zoom}`
     const sizeChanged = key !== fitted
     if (sizeChanged) {
       fitted = key
       for (const { target, renderer } of surfaces) {
-        const x = target === right ? width - edge : 0
-        renderer?.resize(width, height, font, characters * scale * settings.zoom, { x, width: edge })
+        const strip =
+          target === right
+            ? { x: width - rightEdge, width: rightEdge }
+            : { x: 0, width: edge, right: right ? rightEdge : undefined }
+        renderer?.resize(width, height, font, characters * scale * settings.zoom, strip)
       }
       for (const target of right ? [canvas, right] : [canvas]) {
         // The canvas may be larger than its strip; one pixel stays one device pixel.
         target.style.width = `${target.width / scale}px`
         target.style.height = `${target.height / scale}px`
-        if (target === right) target.style.left = `${(width - edge) / scale}px`
+        if (target === right) target.style.left = `${(width - rightEdge) / scale}px`
       }
       grid = primary.renderer.grid()
       calmed = ''
@@ -379,7 +385,12 @@ function startScene(
     resized.observe(view)
   }
   let observed = settings.quiet?.current ?? undefined
-  if (observed) resized.observe(observed)
+  // The element can move without changing size, as when the room it is centered in narrows.
+  const observe = (element: HTMLElement) => {
+    resized.observe(element)
+    if (element.parentElement) resized.observe(element.parentElement)
+  }
+  if (observed) observe(observed)
   // The system may take the GPU context back, as when it runs short of graphics memory; the scene
   // waits for it and sets itself up again, or gives way to the fallback.
   const lost = (event: Event) => {
@@ -424,7 +435,7 @@ function startScene(
   })
   themed.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ['class', 'data-theme', 'data-palette', 'data-contrast', 'data-font', 'data-motion']
+    attributeFilter: ['class', 'data-theme', 'data-font', 'data-motion']
   })
 
   // The resize observer's first delivery fits and draws the scene.
@@ -437,8 +448,11 @@ function startScene(
       let redraw = false
       const element = next.quiet?.current ?? undefined
       if (element !== observed) {
-        if (observed) resized.unobserve(observed)
-        if (element) resized.observe(element)
+        if (observed) {
+          resized.unobserve(observed)
+          if (observed.parentElement) resized.unobserve(observed.parentElement)
+        }
+        if (element) observe(element)
         observed = element
         redraw = placeCalm() || redraw
       }

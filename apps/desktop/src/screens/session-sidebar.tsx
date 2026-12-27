@@ -1,6 +1,6 @@
 import type { BackgroundActivity, BackgroundSessions } from '@/app-source/background-tasks-source'
 import { foldedGroups, rememberFoldedGroups } from '@/app/project-preferences'
-import { ComposeEditSquareIcon, PluginIcon, PlusIcon } from '@/components/ui/icons'
+import { BlocksIcon, ComposeEditSquareIcon, PlusIcon } from '@/components/ui/icons'
 import {
   type ReactNode,
   memo,
@@ -15,6 +15,7 @@ import {
 import type { Command, Project, SessionSummary, WorkspaceCheckout } from '@/generated/contracts'
 import type { SidebarView } from '@/app-source/sidebar-preferences-source'
 import { defaultActivityGrouping, type ActivityGrouping } from '@/lib/activity-grouping'
+import { defaultSessionCards, type SessionCardPreferences } from '@/lib/session-card-layout'
 import { SidebarContent } from '@/components/app-shell/sidebar-content'
 import { SidebarNavButton } from '@/components/app-shell/sidebar-nav-button'
 import { SidebarSearchButton } from '@/components/app-shell/sidebar-search-button'
@@ -108,6 +109,8 @@ type Props = SidebarPart & {
   /** Projects unless Activity was chosen. */
   view?: SidebarView
   activityGrouping?: ActivityGrouping
+  /** How Activity draws its cards. */
+  cards?: SessionCardPreferences
   /** Absent while the view cannot be chosen: the toggle holds its place and says so. */
   onViewChange?: (view: SidebarView) => void
   /** Changing the grouping also shows Activity. */
@@ -127,8 +130,8 @@ type SidebarSessionItemProps = {
   readAtMs?: number
   current: boolean
   underProject: boolean
-  /** In Activity: a two-line card with its Project and worktree. */
-  card?: { project?: Project; checkout?: WorkspaceCheckout; device?: SessionDevice }
+  /** In Activity: a card with its Project and worktree. `device` is there only when the card names it. */
+  card?: { look: SessionCardPreferences; project?: Project; checkout?: WorkspaceCheckout; device?: SessionDevice }
   renaming: boolean
   onSelect: (id: string) => void
   onRenameDone: () => void
@@ -192,6 +195,8 @@ const SidebarSessionItem = memo(
       >
         {card ? (
           <SessionCard
+            layout={card.look.layout}
+            harness={card.look.harness}
             preview={preview}
             session={{
               ...row,
@@ -234,6 +239,7 @@ const SidebarSessionItem = memo(
     previous.current === next.current &&
     previous.underProject === next.underProject &&
     !previous.card === !next.card &&
+    previous.card?.look === next.card?.look &&
     previous.card?.project === next.card?.project &&
     previous.card?.checkout === next.card?.checkout &&
     previous.card?.device?.name === next.card?.device?.name &&
@@ -274,6 +280,7 @@ export function SessionSidebar({
   onSearch,
   view = 'projects',
   activityGrouping: savedGrouping = defaultActivityGrouping,
+  cards = defaultSessionCards,
   onViewChange,
   onActivityGroupingChange,
   ...own
@@ -612,12 +619,14 @@ export function SessionSidebar({
                   onFiltersChange: rememberFilters
                 }
           }
+          devices={
+            mobile ? undefined : (
+              <ActivityDeviceFilter filters={filters} devices={options.environment ?? []} onChange={rememberFilters} />
+            )
+          }
           onAddProject={own.onAddProject}
         >
           {mobileAccount}
-          {activity && !mobile && (
-            <ActivityDeviceFilter filters={filters} devices={options.environment ?? []} onChange={rememberFilters} />
-          )}
         </SidebarViewToggle>
       }
       nav={
@@ -633,7 +642,7 @@ export function SessionSidebar({
             />
             {onExtensions && (
               <SidebarNavButton
-                icon={PluginIcon}
+                icon={BlocksIcon}
                 label={sidebarLabels.extensions}
                 current={extensions}
                 onSelect={onExtensions}
@@ -661,7 +670,8 @@ export function SessionSidebar({
                   return renderSession(part, session, false, {
                     project: part.projects.find((project) => project.id === session.projectId),
                     checkout: worktreeOf(part.checkouts, session.workspace),
-                    device: part.device
+                    look: cards,
+                    device: cards.computerNames === 'every' || part.remote ? part.device : undefined
                   })
                 }
               )}

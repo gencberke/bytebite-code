@@ -62,7 +62,7 @@ const fixture = (
           }
           defaultOpen={open}
         />
-        <SessionActions sidePanelOpen={false} onSidePanelOpenChange={ignore} onFork={ignore} />
+        <SessionActions sidePanelOpen={false} onSidePanelOpenChange={ignore} />
       </WindowBarEnd>
     )
   })
@@ -160,7 +160,7 @@ const branchFixture = (pickerOpen: boolean) =>
           branchControl={<BranchControl open={pickerOpen} />}
           defaultOpen
         />
-        <SessionActions sidePanelOpen={false} onSidePanelOpenChange={ignore} onFork={ignore} />
+        <SessionActions sidePanelOpen={false} onSidePanelOpenChange={ignore} />
       </WindowBarEnd>
     )
   })
@@ -192,7 +192,7 @@ const worktreeFixture = (view: SessionInspectorView, worktreeRow?: 'inline' | 't
           worktreeRow={worktreeRow}
           defaultOpen
         />
-        <SessionActions sidePanelOpen={false} onSidePanelOpenChange={ignore} onFork={ignore} />
+        <SessionActions sidePanelOpen={false} onSidePanelOpenChange={ignore} />
       </WindowBarEnd>
     )
   })

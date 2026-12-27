@@ -109,7 +109,17 @@ function anchorDrift(element: HTMLElement, saved: Anchor) {
 }
 
 /** Shared conversation scroll: live following and stable anchors are independent of page residency. */
-export function SessionView({ readingPositions, sessionId, timeline, dock, composer, history, latestRequest, findBar, match }: SessionViewProps) {
+export function SessionView({
+  readingPositions,
+  sessionId,
+  timeline,
+  dock,
+  composer,
+  history,
+  latestRequest,
+  findBar,
+  match
+}: SessionViewProps) {
   const scrollId = useId()
   const track = useRef<HTMLDivElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
@@ -272,86 +282,90 @@ export function SessionView({ readingPositions, sessionId, timeline, dock, compo
       else held.offset = box.top - viewport.top
     }
   }, [rememberAnchor])
-  const reportViewport = useCallback((moving = false) => {
-    const onViewport = latestHistory.current?.onViewport
-    const element = scroller.current
-    if (!element || !onViewport || latestHistory.current?.task) return
-    const viewport = element.getBoundingClientRect()
-    const turns = element.querySelectorAll<HTMLElement>('[data-turn-id]:not([data-inherited="true"])')
-    const visibleIds: string[] = []
-    const nav = latestHistory.current?.navigator
-    let first = 0
-    let end: number | undefined
-    let readingId: string | undefined
-    // Turns are stacked in document order. When following the end, the upper edge
-    // is often inside the newest Turn; no earlier Turn can then be visible.
-    for (let index = turns.length - 1; index >= 0; index--) {
-      const row = turns[index]!
-      const box = row.getBoundingClientRect()
-      if (box.bottom > viewport.top && box.top < viewport.bottom) {
-        if (track.current && nav && box.height > 0) {
-          const position = nav.entries.find((turn) => turn.id === row.dataset.turnId)?.position
-          if (position !== undefined) {
-            first = position + Math.max(0, (viewport.top - box.top) / box.height)
-            end ??= position + Math.min(1, (viewport.bottom - box.top) / box.height)
+  const reportViewport = useCallback(
+    (moving = false) => {
+      const onViewport = latestHistory.current?.onViewport
+      const element = scroller.current
+      if (!element || !onViewport || latestHistory.current?.task) return
+      const viewport = element.getBoundingClientRect()
+      const turns = element.querySelectorAll<HTMLElement>('[data-turn-id]:not([data-inherited="true"])')
+      const visibleIds: string[] = []
+      const nav = latestHistory.current?.navigator
+      let first = 0
+      let end: number | undefined
+      let readingId: string | undefined
+      // Turns are stacked in document order. When following the end, the upper edge
+      // is often inside the newest Turn; no earlier Turn can then be visible.
+      for (let index = turns.length - 1; index >= 0; index--) {
+        const row = turns[index]!
+        const box = row.getBoundingClientRect()
+        if (box.bottom > viewport.top && box.top < viewport.bottom) {
+          if (track.current && nav && box.height > 0) {
+            const position = nav.entries.find((turn) => turn.id === row.dataset.turnId)?.position
+            if (position !== undefined) {
+              first = position + Math.max(0, (viewport.top - box.top) / box.height)
+              end ??= position + Math.min(1, (viewport.bottom - box.top) / box.height)
+            }
           }
+          visibleIds.push(row.dataset.turnId!)
+          if (!readingId && box.top <= viewport.top + viewport.height / 4) readingId = row.dataset.turnId
         }
-        visibleIds.push(row.dataset.turnId!)
-        if (!readingId && box.top <= viewport.top + viewport.height / 4) readingId = row.dataset.turnId
+        if (box.height > 0 && box.top <= viewport.top) break
       }
-      if (box.height > 0 && box.top <= viewport.top) break
-    }
-    if (track.current && nav && end !== undefined) {
-      const { top, maximum } = scrollGeometry(element)
-      const atEnd = !latestHistory.current?.hasNewer && maximum - top <= 1
-      const atStart = !latestHistory.current?.hasOlder && top <= 1
-      updateHistoryScrollbar(
-        track.current,
-        atEnd ? 1 : atStart ? 0 : historyProgress(nav.last + 1, first, end),
-        maximum > 0
+      if (track.current && nav && end !== undefined) {
+        const { top, maximum } = scrollGeometry(element)
+        const atEnd = !latestHistory.current?.hasNewer && maximum - top <= 1
+        const atStart = !latestHistory.current?.hasOlder && top <= 1
+        updateHistoryScrollbar(
+          track.current,
+          atEnd ? 1 : atStart ? 0 : historyProgress(nav.last + 1, first, end),
+          maximum > 0
+        )
+      }
+      visibleIds.reverse()
+      const follows = following.current || !!jump.current
+      if (follows || (chosen.current && !visibleIds.includes(chosen.current))) chosen.current = undefined
+      if (nav && !jump.current) {
+        // A previously highlighted Turn may already have left the resident page.
+        // Keep its absolute position until the new reading line resolves.
+        const id = chosen.current ?? readingId ?? visibleIds[0]
+        const position = following.current ? nav.last : nav.entries.find((turn) => turn.id === id)?.position
+        if (position !== undefined) trackTurn(position, moving ? 'scroll' : chosen.current ? 'jump' : 'layout')
+      }
+      const saved =
+        !follows && !anchor.current?.inherited && anchor.current?.turnId === visibleIds[0] ? anchor.current : undefined
+      const next: HistoryViewport = {
+        visibleIds,
+        anchorId: visibleIds[0],
+        anchorItemId: saved?.itemId,
+        anchorEntryId: saved?.entryId,
+        following: follows
+      }
+      if (sessionId && readingPositions) {
+        const reading = anchor.current?.inherited ? anchor.current : saved
+        if (follows && visibleIds.length) readingPositions.delete(sessionId)
+        else if (!follows && reading) {
+          const { block: _block, ...position } = reading
+          if (position.inherited) position.forkStart = turns[0]?.dataset.turnId
+          readingPositions.set(sessionId, position)
+        }
+      }
+      const previous = lastViewport.current
+      if (
+        previous &&
+        previous.following === next.following &&
+        previous.anchorId === next.anchorId &&
+        previous.anchorItemId === next.anchorItemId &&
+        previous.anchorEntryId === next.anchorEntryId &&
+        previous.visibleIds.length === next.visibleIds.length &&
+        previous.visibleIds.every((id, index) => id === next.visibleIds[index])
       )
-    }
-    visibleIds.reverse()
-    const follows = following.current || !!jump.current
-    if (follows || (chosen.current && !visibleIds.includes(chosen.current))) chosen.current = undefined
-    if (nav && !jump.current) {
-      // A previously highlighted Turn may already have left the resident page.
-      // Keep its absolute position until the new reading line resolves.
-      const id = chosen.current ?? readingId ?? visibleIds[0]
-      const position = following.current ? nav.last : nav.entries.find((turn) => turn.id === id)?.position
-      if (position !== undefined) trackTurn(position, moving ? 'scroll' : chosen.current ? 'jump' : 'layout')
-    }
-    const saved = !follows && !anchor.current?.inherited && anchor.current?.turnId === visibleIds[0] ? anchor.current : undefined
-    const next: HistoryViewport = {
-      visibleIds,
-      anchorId: visibleIds[0],
-      anchorItemId: saved?.itemId,
-      anchorEntryId: saved?.entryId,
-      following: follows
-    }
-    if (sessionId && readingPositions) {
-      const reading = anchor.current?.inherited ? anchor.current : saved
-      if (follows && visibleIds.length) readingPositions.delete(sessionId)
-      else if (!follows && reading) {
-        const { block: _block, ...position } = reading
-        if (position.inherited) position.forkStart = turns[0]?.dataset.turnId
-        readingPositions.set(sessionId, position)
-      }
-    }
-    const previous = lastViewport.current
-    if (
-      previous &&
-      previous.following === next.following &&
-      previous.anchorId === next.anchorId &&
-      previous.anchorItemId === next.anchorItemId &&
-      previous.anchorEntryId === next.anchorEntryId &&
-      previous.visibleIds.length === next.visibleIds.length &&
-      previous.visibleIds.every((id, index) => id === next.visibleIds[index])
-    )
-      return
-    lastViewport.current = next
-    onViewport(next)
-  }, [sessionId, readingPositions, trackTurn])
+        return
+      lastViewport.current = next
+      onViewport(next)
+    },
+    [sessionId, readingPositions, trackTurn]
+  )
   const loadOlder = useCallback(() => {
     const history = latestHistory.current
     if (!history?.hasOlder || history.loading) return
@@ -512,39 +526,42 @@ export function SessionView({ readingPositions, sessionId, timeline, dock, compo
   // All nested collections receive the same scroll event. Settle the shared anchor once,
   // before the first one reads it. Content and resize notifications always settle independently.
   const settledScrolls = useRef(new WeakSet<Event>())
-  const settleLayout = useCallback((scroll?: Event) => {
-    if (scroll) {
-      if (settledScrolls.current.has(scroll)) return
-      settledScrolls.current.add(scroll)
-    }
-    const element = scroller.current
-    if (!element || latestHistory.current?.task) return
-    const geometry = scrollGeometry(element)
-    const { top, height, client, maximum } = geometry
-    recordGeometryClamp(geometry)
-    const unchangedGeometry = previousGeometry.current.height === height && previousGeometry.current.client === client
-    // During hydration WebKit can clamp at an intermediate, shorter layout
-    // and grow again before this callback. A still-pinned reader has no input
-    // to accept in that case. Wheel, keys and pointer presses release the pin.
-    const pinned = following.current && automaticTop.current === previousTop.current
-    if (top !== previousTop.current && automaticTop.current !== top && (!pinned || unchangedGeometry))
-      acceptScroll(geometry, true)
-    const overflowed = previousGeometry.current.height - previousGeometry.current.client > 0.5
-    if (following.current) scrollToEnd(element, geometry)
-    else if (overflowed && maximum <= 0.5 && !latestHistory.current?.loading && !latestHistory.current?.hasNewer) {
-      // The whole conversation came to fit without the reader moving (the dock shrank, the window
-      // grew): their view is at the latest edge again, so what arrives next is shown (T3 Code's
-      // re-arm at the end). A reader reading older Turns has a read under way and stays.
-      following.current = true
-      anchor.current = undefined
-      setAwayFromEnd(false)
-    } else {
-      restoreAnchor()
-      // Content growing below a reader who left from the near-end zone carries them away from it.
-      setAwayFromEnd(maximum - element.scrollTop > FOLLOW_THRESHOLD)
-    }
-    previousGeometry.current = { height, client }
-  }, [acceptScroll, restoreAnchor, scrollToEnd, recordGeometryClamp])
+  const settleLayout = useCallback(
+    (scroll?: Event) => {
+      if (scroll) {
+        if (settledScrolls.current.has(scroll)) return
+        settledScrolls.current.add(scroll)
+      }
+      const element = scroller.current
+      if (!element || latestHistory.current?.task) return
+      const geometry = scrollGeometry(element)
+      const { top, height, client, maximum } = geometry
+      recordGeometryClamp(geometry)
+      const unchangedGeometry = previousGeometry.current.height === height && previousGeometry.current.client === client
+      // During hydration WebKit can clamp at an intermediate, shorter layout
+      // and grow again before this callback. A still-pinned reader has no input
+      // to accept in that case. Wheel, keys and pointer presses release the pin.
+      const pinned = following.current && automaticTop.current === previousTop.current
+      if (top !== previousTop.current && automaticTop.current !== top && (!pinned || unchangedGeometry))
+        acceptScroll(geometry, true)
+      const overflowed = previousGeometry.current.height - previousGeometry.current.client > 0.5
+      if (following.current) scrollToEnd(element, geometry)
+      else if (overflowed && maximum <= 0.5 && !latestHistory.current?.loading && !latestHistory.current?.hasNewer) {
+        // The whole conversation came to fit without the reader moving (the dock shrank, the window
+        // grew): their view is at the latest edge again, so what arrives next is shown (T3 Code's
+        // re-arm at the end). A reader reading older Turns has a read under way and stays.
+        following.current = true
+        anchor.current = undefined
+        setAwayFromEnd(false)
+      } else {
+        restoreAnchor()
+        // Content growing below a reader who left from the near-end zone carries them away from it.
+        setAwayFromEnd(maximum - element.scrollTop > FOLLOW_THRESHOLD)
+      }
+      previousGeometry.current = { height, client }
+    },
+    [acceptScroll, restoreAnchor, scrollToEnd, recordGeometryClamp]
+  )
   useHistoryOpening(content, !!navigator?.entries.length, settleLayout)
   // A new value when the reader returns to the end (or jumps there) lets nested collections
   // resume following; the follow state itself is read from `following` when they use it.
@@ -727,11 +744,18 @@ export function SessionView({ readingPositions, sessionId, timeline, dock, compo
   }
   return (
     <HistoryLayout.Provider value={layout}>
-      <div data-slot="session-view" className="@container relative flex min-h-0 flex-1 flex-col text-chat-foreground">
+      <div
+        data-slot="session-view"
+        data-text-area="conversation"
+        className="@container relative flex min-h-0 flex-1 flex-col text-chat-foreground"
+      >
         {findBar}
         {marks && <TurnNavigator view={marks} current={reading ?? marks.last} onWheel={onWheel} />}
         {navigator?.failed && (
-          <div role="alert" className="turn-navigator-position absolute ml-12 top-1/2 z-10 surface-floating p-3 text-row">
+          <div
+            role="alert"
+            className="turn-navigator-position absolute ml-12 top-1/2 z-10 surface-floating p-3 text-row"
+          >
             Could not open this turn. Select it to retry.
           </div>
         )}

@@ -84,7 +84,7 @@ export function SceneStill({ scene: chosen, className }: { scene: SceneId | Scen
     const themed = new MutationObserver(draw)
     themed.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['class', 'data-theme', 'data-palette', 'data-contrast']
+      attributeFilter: ['class', 'data-theme']
     })
     return () => {
       gone = true

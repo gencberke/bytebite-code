@@ -2,7 +2,10 @@ import type { ReactNode } from 'react'
 import { IconButton } from '@/components/ui/icon-button'
 import { ArchiveIcon, FolderGit2Icon } from '@/components/ui/icons'
 import { cn } from '@/lib/class-names'
+import { defaultSessionCards, type HarnessPlace, type SessionCardLayout } from '@/lib/session-card-layout'
+import { ChildSessionsToggle } from './child-sessions-toggle'
 import { ProjectIcon } from './project-icon'
+import { ProviderMark } from './provider-mark'
 import { SessionAge, useShownState, type SessionActivity } from './session-activity-time'
 import { deviceIcon } from '@/components/remote/remote-view'
 import {
@@ -13,7 +16,6 @@ import {
   type SessionRowView
 } from './session-list-view'
 import { activityLabels } from './session-list-wording'
-import { SessionMetaLine } from './session-meta-line'
 import { SessionStateIcon } from './session-state-icon'
 import { SessionSurface } from './session-surface'
 import type { SessionPreviewView } from './session-preview-view'
@@ -26,6 +28,8 @@ type SessionCardProps = {
     project?: ProjectView
     device?: SessionDevice
   } & SessionActivity
+  layout?: SessionCardLayout
+  harness?: HarnessPlace
   current?: boolean
   childrenExpanded?: boolean
   onSelect?: () => void
@@ -39,10 +43,16 @@ type SessionCardProps = {
   onArchive?: () => void
 }
 
-/** The title and last activity above the workspace and harness. The Turn stays in SessionPreview. */
+/**
+ * A Session in Activity. Every layout has the same parts, and every line starts where the title does:
+ * after the harness mark, or at the card's edge while the mark sits at the bottom right. What the
+ * user chose only places them (Settings → Sidebar).
+ */
 export function SessionCard({
   preview,
   session,
+  layout = defaultSessionCards.layout,
+  harness = defaultSessionCards.harness,
   current,
   childrenExpanded,
   onSelect,
@@ -54,11 +64,82 @@ export function SessionCard({
   onArchive
 }: SessionCardProps) {
   const state = useShownState(session)
-  // As on the Session row, the actions take the end of the line instead of narrowing it.
-  const showActions = actions || onArchive
-  const hiddenUnderActions =
+  const compact = layout === 'compact'
+  const leads = harness === 'start'
+  // The state icon's box, so the two share an axis down the list.
+  const mark = <ProviderMark provider={session.provider} className="w-4 justify-center" />
+  const reply = layout === 'reply' ? session.preview : undefined
+  const detailsFirst = layout === 'details' || layout === 'reply'
+  const showActions = !!(actions || onArchive)
+  // With a pointer the actions take the first line's end from the age and state; the title or the
+  // Project gives way only then, so at rest the words run up to the marks.
+  const end = cn(
+    'flex shrink-0 items-center justify-end gap-1.5 empty:-ml-2',
     showActions &&
-    'can-hover:group-hover/session:invisible can-hover:group-focus-within/session:invisible can-hover:group-has-[[data-state=open]]/session:invisible'
+      'can-hover:group-hover/session:invisible can-hover:group-focus-within/session:invisible can-hover:group-has-[[data-state=open]]/session:invisible',
+    showActions &&
+      (onArchive && actions
+        ? 'can-hover:group-hover/session:min-w-12 can-hover:group-focus-within/session:min-w-12 can-hover:group-has-[[data-state=open]]/session:min-w-12'
+        : 'can-hover:group-hover/session:min-w-6 can-hover:group-focus-within/session:min-w-6 can-hover:group-has-[[data-state=open]]/session:min-w-6')
+  )
+  const children = session.childCount > 0 && (
+    <ChildSessionsToggle count={session.childCount} expanded={childrenExpanded} onToggle={onToggleChildren} />
+  )
+  const age = <SessionAge session={session} />
+  const place = (
+    <SessionPlace
+      project={session.project}
+      device={session.device}
+      branch={session.branch}
+      deviceAtEnd={!detailsFirst}
+    />
+  )
+  const title = (
+    <>
+      {leads && mark}
+      {renaming && onRenameCommit && onRenameCancel ? (
+        <SessionTitleEditor
+          title={session.title}
+          onCommit={onRenameCommit}
+          onCancel={onRenameCancel}
+          className="text-row"
+        />
+      ) : (
+        <span
+          data-slot="session-title"
+          className={cn(
+            'min-w-0 flex-1 text-fade text-row',
+            session.unread && 'font-medium',
+            state === 'idle' && !session.unread && !current && 'text-sidebar-resting-foreground'
+          )}
+        >
+          {session.title}
+        </span>
+      )}
+    </>
+  )
+  const buttons = showActions && (
+    <div
+      className="-my-1 flex can-hover:absolute can-hover:inset-y-0 can-hover:right-0 can-hover:items-center can-hover:opacity-0 can-hover:group-hover/session:opacity-100 can-hover:group-focus-within/session:opacity-100 can-hover:group-has-[[data-state=open]]/session:opacity-100"
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      {onArchive && (
+        <IconButton
+          size="xs"
+          label={`Archive ${session.title}`}
+          tooltip="Archive"
+          className="text-sidebar-secondary-foreground"
+          onClick={onArchive}
+        >
+          <ArchiveIcon />
+        </IconButton>
+      )}
+      {actions}
+    </div>
+  )
+  const line = 'relative flex min-w-0 items-center gap-2'
+  const quiet = 'text-xs text-sidebar-secondary-foreground'
 
   return (
     <SessionSurface
@@ -74,111 +155,138 @@ export function SessionCard({
         .join(', ')}
       current={current}
       onSelect={onSelect}
-      className={cn('@container gap-0.5 px-2 py-1.5', showActions && 'group/session')}
+      className={cn('gap-0.5 px-2', compact ? 'py-1' : 'py-1.5', showActions && 'group/session')}
     >
-      <div className="relative flex min-w-0 items-center gap-2">
-        {renaming && onRenameCommit && onRenameCancel ? (
-          <SessionTitleEditor
-            title={session.title}
-            onCommit={onRenameCommit}
-            onCancel={onRenameCancel}
-            className="text-row"
-          />
-        ) : (
-          <span className={cn('min-w-0 flex-1 text-fade text-row', session.unread && 'font-medium')}>
-            {session.title}
-          </span>
-        )}
-        <span
-          className={cn(
-            'flex shrink-0 items-center gap-1.5 text-xs text-sidebar-secondary-foreground',
-            onArchive && 'can-hover:min-w-12 can-hover:justify-end',
-            hiddenUnderActions
-          )}
-        >
-          <SessionAge session={session} />
-          <SessionStateIcon state={state} />
-        </span>
-        {showActions ? (
-          <div
-            className="flex can-hover:absolute can-hover:inset-y-0 can-hover:right-0 can-hover:items-center can-hover:opacity-0 can-hover:group-hover/session:opacity-100 can-hover:group-focus-within/session:opacity-100 can-hover:group-has-[[data-state=open]]/session:opacity-100"
-            onClick={(event) => event.stopPropagation()}
-            onKeyDown={(event) => event.stopPropagation()}
-          >
-            {onArchive && (
-              <IconButton
-                size="xs"
-                label={`Archive ${session.title}`}
-                tooltip="Archive"
-                className="text-sidebar-secondary-foreground"
-                onClick={onArchive}
-              >
-                <ArchiveIcon />
-              </IconButton>
-            )}
-            {actions}
+      {detailsFirst ? (
+        <>
+          <div className={cn(line, quiet, 'min-h-4', leads && 'pl-6')}>
+            {place}
+            <span className={end}>
+              {children}
+              {age}
+              <SessionStateIcon state={state} />
+            </span>
+            {buttons}
           </div>
-        ) : null}
-      </div>
-      <div className="flex min-w-0 items-center gap-2 text-xs text-sidebar-secondary-foreground">
-        <ProjectAndWorktree project={session.project} device={session.device} branch={session.branch} />
-        <SessionMetaLine
-          session={{ provider: session.provider, childCount: session.childCount }}
-          childrenExpanded={childrenExpanded}
-          onToggleChildren={onToggleChildren}
-        />
-      </div>
+          <div className={line}>
+            {title}
+            {!leads && !reply && mark}
+          </div>
+          {reply && (
+            <div className={cn(line, leads && 'pl-6')}>
+              <p data-slot="session-reply" className="min-w-0 flex-1 text-fade text-xs text-muted-foreground">
+                {reply}
+              </p>
+              {!leads && mark}
+            </div>
+          )}
+        </>
+      ) : compact ? (
+        <div className={line}>
+          {title}
+          <span className={cn(end, quiet)}>
+            {children}
+            <SessionPlaceMarks project={session.project} device={session.device} />
+            {state === 'idle' ? age : <SessionStateIcon state={state} />}
+            {!leads && mark}
+          </span>
+          {buttons}
+        </div>
+      ) : (
+        <>
+          <div className={line}>
+            {title}
+            <span className={end}>
+              <SessionStateIcon state={state} />
+            </span>
+            {buttons}
+          </div>
+          <div className={cn(line, quiet, leads && 'pl-6')}>
+            {place}
+            {children}
+            {age}
+            {!leads && mark}
+          </div>
+        </>
+      )}
     </SessionSurface>
   )
 }
 
 /**
- * Where the Session works: its Project (or that it has none), the computer it runs on when the
- * list holds several, and, when the Session runs in its own
- * worktree, that worktree's mark and the branch it has checked out. A plain checkout's branch is
- * left to the Session's details: it moves with every switch, so it says little about the Session.
- * Keep the harness visible, even with long device and branch names.
+ * Where the Session works: its Project (or that it has none), the computer it runs on when the card
+ * names it, and, when the Session runs in its own worktree, that worktree's mark and the branch it
+ * has checked out. A plain checkout's branch is left to the Session's details: it moves with every
+ * switch, so it says little about the Session.
  */
-function ProjectAndWorktree({
+function SessionPlace({
   project,
   device,
-  branch
+  branch,
+  deviceAtEnd
 }: {
   project?: ProjectView
   device?: SessionDevice
   branch?: BranchView
+  /** Beside the age instead of after the Project. */
+  deviceAtEnd: boolean
 }) {
   const Device = deviceIcon(device?.kind)
   const worktree = branch?.kind === 'worktree' ? branch : undefined
   return (
     <span className="flex min-w-0 flex-1 items-center gap-1.5">
-      {project && <ProjectIcon className="hidden size-3.5 shrink-0 @min-[13rem]:block" />}
+      {project && <ProjectIcon className="size-3.5" />}
       <span className="min-w-0 truncate" title={project?.name}>
         {project?.name ?? activityLabels.withoutProject}
       </span>
-      {device && (
-        <>
-          <span aria-hidden className="@min-[13rem]:hidden">
-            ·
-          </span>
-          <Device aria-hidden="true" className="ml-1.5 hidden size-3.5 shrink-0 @min-[13rem]:block" />
-          <bdi
-            data-slot="session-device"
-            title={device.name}
-            className={cn('max-w-1/2 shrink-0 truncate', !device.online && 'text-muted-foreground')}
-          >
-            {device.name}
-          </bdi>
-          {!device.online && <span className="shrink-0">{activityLabels.offline}</span>}
-        </>
-      )}
       {worktree && (
-        <span title={`Worktree · ${worktree.name}`} className="flex min-w-4 items-center gap-1.5">
+        <span
+          title={`Worktree · ${worktree.name}`}
+          className="flex min-w-3.5 shrink-99 items-center gap-1 overflow-hidden"
+        >
           <FolderGit2Icon aria-hidden="true" className="size-3.5 shrink-0" />
           <span className="sr-only">Worktree</span>
           <span className="truncate">{worktree.name}</span>
         </span>
       )}
+      {device && (
+        <span
+          title={deviceTitle(device)}
+          className={cn(
+            'flex max-w-1/2 min-w-8 shrink-4 items-center gap-1',
+            deviceAtEnd && 'ml-auto',
+            !device.online && 'text-muted-foreground'
+          )}
+        >
+          <Device aria-hidden="true" className="size-3.5 shrink-0" />
+          <bdi data-slot="session-device" className="truncate">
+            {device.name}
+          </bdi>
+          {!device.online && <span className="sr-only">{activityLabels.offline}</span>}
+        </span>
+      )}
     </span>
   )
 }
+
+/** The same on one line, where only marks fit: the Project's, and the computer's when the card names it. */
+function SessionPlaceMarks({ project, device }: { project?: ProjectView; device?: SessionDevice }) {
+  const Device = deviceIcon(device?.kind)
+  return (
+    <>
+      {device && (
+        <span title={deviceTitle(device)} className={cn('flex', !device.online && 'text-muted-foreground')}>
+          <Device aria-hidden="true" className="size-3.5" />
+        </span>
+      )}
+      {project && (
+        <span title={project.name} className="flex">
+          <ProjectIcon className="size-3.5" />
+        </span>
+      )}
+    </>
+  )
+}
+
+const deviceTitle = (device: SessionDevice) =>
+  device.online ? device.name : `${device.name} · ${activityLabels.offline}`

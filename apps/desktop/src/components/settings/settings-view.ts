@@ -4,6 +4,7 @@ export type SettingsPageId =
   | 'sessions'
   | 'archive'
   | 'appearance'
+  | 'sidebar'
   | 'scene'
   | 'session-view'
   | 'notifications'

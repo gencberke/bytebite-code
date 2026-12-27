@@ -51,7 +51,7 @@ function WindowBar({ children, room }: { children: ReactNode; room?: boolean }) 
     <div className={room ? 'flex h-24 flex-col bg-sidebar' : 'flex flex-col bg-sidebar'}>
       <div className="flex h-bar items-center justify-end gap-0.5 pr-2 text-muted-foreground">
         {children}
-        <SessionActions onFork={noop} onSidePanelOpenChange={noop} />
+        <SessionActions onSidePanelOpenChange={noop} />
       </div>
     </div>
   )

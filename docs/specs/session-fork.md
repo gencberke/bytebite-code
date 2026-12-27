@@ -102,7 +102,7 @@ past it and nothing identifies the point any more.
 
 | Current state | Trigger | Result |
 | --- | --- | --- |
-| A settled reply of the source | The user chooses Fork from this response, or Fork in the Session's menu or window bar (which forks at the latest fork point) | If the Turn is a fork point (table above) and the provider instance is still registered, one saved transition creates the fork Session with its lineage and both fork markers, then opens the fork. No provider is started and nothing is sent. The source is unchanged apart from its marker. |
+| A settled reply of the source | The user chooses Fork from this response, or Fork in the Session's menu (which forks at the latest fork point) | If the Turn is a fork point (table above) and the provider instance is still registered, one saved transition creates the fork Session with its lineage and both fork markers, then opens the fork. No provider is started and nothing is sent. The source is unchanged apart from its marker. |
 | Source with no fork point | — | No Fork action is shown: an empty Session, an active Turn with nothing settled before it, a failed or stopped Turn, an unsent fork, or a provider without native fork. |
 | Source working on a later Turn | Fork from an earlier settled reply | Allowed: creating the fork needs no provider. The first Send is refused until the source settles (below). |
 | Archived source | Fork | Allowed, as in T3 Code. The fork is not archived. |
@@ -303,7 +303,7 @@ The [checkpoint](../design/ui-implementation-checkpoint.md) records the December
 
 | Surface | Covered by | Needs |
 | --- | --- | --- |
-| Fork in the Session menu and the window bar | Built and drawn: `SessionMenu` "Fork" (`components/session-list/session-menu.tsx`, fixture `session-list/session-menu`) and the window bar's "Fork session" icon (`components/session-view/session-actions.tsx`, shown in `session-inspector` fixtures); `BranchAlt` is fork's icon (D-67). Wired to CreateFork. | Nothing new: shown only when the Session has a fork point; forks at the latest one. |
+| Fork in the Session menu | Built and drawn: `SessionMenu` "Fork" (`components/session-list/session-menu.tsx`, fixture `session-list/session-menu`). The window bar's icon was removed (owner, 2026-12-28); `BranchAlt` is fork's icon (D-67). Wired to CreateFork. | Nothing new: shown only when the Session has a fork point; forks at the latest one. |
 | Fork from this response on a settled reply | `ForkReplyAction` after Copy and time (A). | Hover, focus and busy. Absent on inherited replies and unsupported points. |
 | Fork markers | `ForkMarkerLine` with Open (A). | A deleted relative leaves the notice without Open. |
 | Inherited history in the fork | Ordinary Turns with no reply actions (A). | Shown before the marker, with the fork's own Turns after it. |

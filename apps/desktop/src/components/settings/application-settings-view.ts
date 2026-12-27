@@ -1,13 +1,10 @@
 import type { FileLinkTarget } from './file-link-settings'
 import type { IdleCompactionView } from './compaction-setting'
-import type { SidebarSettingsValue } from './settings-sections'
 
 export type TitleChoiceView = { id: string; label: string; disabled?: boolean }
 /** The permissions every new session starts in; `provider` leaves each provider in its own default. */
 export type DefaultPermissionView = 'provider' | 'read-only' | 'approval-required' | 'auto' | 'full-access'
 export type ApplicationSettingsView = {
-  /** The sidebar view, where the app can save it; the view button's right-click chooses the Activity groups. */
-  sidebar?: SidebarSettingsValue
   keepRunning?: boolean
   autoContinue: boolean
   /** Resume after usage limits (GEN-72); absent where the app cannot save it. */

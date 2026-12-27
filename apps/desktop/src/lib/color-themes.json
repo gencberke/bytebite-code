@@ -1,0 +1,120 @@
+{
+  "themes": [
+    {
+      "id": "neutral",
+      "name": "Neutral",
+      "dark": {
+        "accent": "#e5e5e5",
+        "background": "#1b1b1b",
+        "text": "#f0f0f0"
+      },
+      "light": {
+        "accent": "#171717",
+        "background": "#ffffff",
+        "text": "#0a0a0a"
+      }
+    },
+    {
+      "id": "graphite",
+      "name": "Graphite",
+      "dark": {
+        "accent": "#ffffff",
+        "background": "#131313",
+        "text": "#ffffff"
+      },
+      "light": {
+        "accent": "#000000",
+        "background": "#ffffff",
+        "text": "#000000"
+      }
+    },
+    {
+      "id": "warm",
+      "name": "Warm",
+      "dark": {
+        "accent": "#d9b48a",
+        "background": "#1e1a17",
+        "text": "#f3ede7"
+      },
+      "light": {
+        "accent": "#8a5a2b",
+        "background": "#fdfaf6",
+        "text": "#1c1611"
+      }
+    },
+    {
+      "id": "cool",
+      "name": "Cool",
+      "dark": {
+        "accent": "#6bb3e6",
+        "background": "#181b20",
+        "text": "#eaf0f6"
+      },
+      "light": {
+        "accent": "#1a669e",
+        "background": "#f8fafd",
+        "text": "#0f1620"
+      }
+    },
+    {
+      "id": "midnight",
+      "name": "Midnight",
+      "dark": {
+        "accent": "#7aa8ff",
+        "background": "#131a2b",
+        "text": "#e8edf8"
+      },
+      "light": {
+        "accent": "#2f5fd0",
+        "background": "#f7f9fe",
+        "text": "#0d1526"
+      }
+    },
+    {
+      "id": "forest",
+      "name": "Forest",
+      "dark": {
+        "accent": "#7cc796",
+        "background": "#131c17",
+        "text": "#e8f1eb"
+      },
+      "light": {
+        "accent": "#2c7a4b",
+        "background": "#f7fbf8",
+        "text": "#0e1a13"
+      }
+    },
+    {
+      "id": "ember",
+      "name": "Ember",
+      "dark": {
+        "accent": "#ff8a5c",
+        "background": "#1d1614",
+        "text": "#f7ebe5"
+      },
+      "light": {
+        "accent": "#c2491d",
+        "background": "#fffaf7",
+        "text": "#21130d"
+      }
+    },
+    {
+      "id": "orchid",
+      "name": "Orchid",
+      "dark": {
+        "accent": "#c79bff",
+        "background": "#1a1622",
+        "text": "#f0eaf8"
+      },
+      "light": {
+        "accent": "#7a3fd0",
+        "background": "#fcfaff",
+        "text": "#180f24"
+      }
+    }
+  ],
+  "onAccent": {
+    "light": "#141414",
+    "dark": "#ffffff"
+  }
+}

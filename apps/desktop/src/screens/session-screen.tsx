@@ -39,6 +39,7 @@ import { EnvironmentContext } from '@/components/remote/environment'
 import { EnvironmentListsContext } from '@/app/environment-lists'
 import { listOwner } from './merged-lists'
 import { RemoteSessionContext } from '@/components/remote/session-context'
+import { ConnectedSessionMachine } from '@/components/remote/session-machine'
 import { RemoteToolActions, type FileTransferActions } from '@/components/remote-tools/tool-actions'
 import { RemoteLaunchPane } from './remote-launch'
 import { SessionActions } from '@/components/session-view/session-actions'
@@ -850,10 +851,6 @@ function SessionContent({
   const attachments = active ? inspection : paneInspection
   const mobile = !!navigation.page
   const autoFocus = active && !mobile
-  const forkable = useSyncExternalStore(controller.subscribe, () => {
-    const { control, selected } = controller.read()
-    return !!control && control.sessionId === selected && controller.canFork(control.summary)
-  })
 
   const storageError = frame.storage?.error
   const { hasWorkspace, workspaceChanges, workspaceFiles } = workspaceTools(controller, selected, frame.sessionIds)
@@ -1013,16 +1010,21 @@ function SessionContent({
                   : undefined
               }
               tools={
-                remote && selected && hasWorkspace ? (
-                  <RemoteToolActions
-                    filesRef={transfers}
-                    peer={remote.peer}
-                    sessionId={selected}
-                    saveDownload={remote.saveDownload}
-                  />
+                remote && selected ? (
+                  <>
+                    {/* On a phone the title line names the computer. */}
+                    {!mobile && <ConnectedSessionMachine onOpen={() => setInspectorSession(scope)} />}
+                    {hasWorkspace && (
+                      <RemoteToolActions
+                        filesRef={transfers}
+                        peer={remote.peer}
+                        sessionId={selected}
+                        saveDownload={remote.saveDownload}
+                      />
+                    )}
+                  </>
                 ) : undefined
               }
-              onFork={selected && forkable ? () => void controller.createFork(selected) : undefined}
               inspector={
                 selected && (
                   <SessionInspectorPane

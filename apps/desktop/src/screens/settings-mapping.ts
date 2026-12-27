@@ -1,7 +1,6 @@
 import { isLinuxPlatform, isWindowsPlatform } from '../lib/desktop-platform.ts'
 import type { SettingsState, TitleModelSelection } from '@/app-source/settings-source'
 import type { ProviderState } from '@/app-source/provider-source'
-import type { SidebarPreferences } from '@/app-source/sidebar-preferences-source'
 import type { NotificationSettingsState } from '@/app-source/notifications-source'
 import type { NotificationSettingsView } from '@/components/settings/notification-settings-view'
 import type { ApplicationSettingsView, DefaultPermissionView } from '@/components/settings/application-settings-view'
@@ -91,14 +90,9 @@ export function permissionModesView(providers?: ProviderState): ApplicationSetti
   )
 }
 
-export function applicationSettingsView(
-  settings: SettingsState,
-  providers?: ProviderState,
-  sidebar?: SidebarPreferences
-): ApplicationSettingsView {
+export function applicationSettingsView(settings: SettingsState, providers?: ProviderState): ApplicationSettingsView {
   const { draft, load } = settings
   return {
-    sidebar: sidebar && { sidebarView: sidebar.view },
     // Closing the last window on Windows or Linux always exits after confirming active work.
     keepRunning: isWindowsPlatform || isLinuxPlatform ? undefined : draft.keepRunning,
     autoContinue: draft.autoContinue,

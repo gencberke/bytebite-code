@@ -63,9 +63,13 @@ export type TitleModelSelection = { providerInstance: string, model: string, eff
 
 export type AppearanceMode = "system" | "light" | "dark";
 
-export type ColorTheme = "neutral" | "warm" | "cool" | "midnight" | "forest" | "graphite";
+export type ColorTheme = "neutral" | "warm" | "cool" | "midnight" | "forest" | "graphite" | "ember" | "orchid";
 
-export type Contrast = "standard" | "high";
+export type ThemeColors = { accent: string, background: string, text: string,
+/**
+ * The sidebar's own color; without one it is a step of the background.
+ */
+sidebar: string | null, };
 
 export type Translucency = "off" | "min" | "low" | "mediumLow" | "medium" | "high" | "max";
 
@@ -89,7 +93,23 @@ export type CustomScenes = { folder: string, files: Array<CustomSceneFile>, };
 
 export type InterfaceFont = "system" | "geist";
 
-export type AppearancePreferences = { mode: AppearanceMode, colorTheme: ColorTheme, providerColors: boolean, contrast: Contrast, translucency: Translucency, motion: MotionPreference, newSessionScene: NewSessionScene, sceneMovement: SceneMovement, sceneStrength: SceneStrength, sceneBehindText: SceneBehindText,
+export type ConversationFont = "system" | "geist" | "serif";
+
+export type CodeFont = "system" | "classic";
+
+export type AppearancePreferences = { mode: AppearanceMode, colorTheme: ColorTheme,
+/**
+ * In place of the theme's own colors in light.
+ */
+lightColors: ThemeColors | null,
+/**
+ * In place of the theme's own colors in dark.
+ */
+darkColors: ThemeColors | null, providerColors: boolean,
+/**
+ * One of [`CONTRAST_LEVELS`].
+ */
+contrast: number, translucency: Translucency, motion: MotionPreference, newSessionScene: NewSessionScene, sceneMovement: SceneMovement, sceneStrength: SceneStrength, sceneBehindText: SceneBehindText,
 /**
  * Whether the scene also plays, beside an open Session's conversation.
  */
@@ -97,7 +117,11 @@ sceneInSessions: boolean, font: InterfaceFont,
 /**
  * One of [`UI_FONT_SIZES`].
  */
-uiFontSize: number,
+uiFontSize: number, conversationFont: ConversationFont,
+/**
+ * One of [`CONVERSATION_FONT_SIZES`].
+ */
+conversationFontSize: number, codeFont: CodeFont,
 /**
  * One of [`CODE_FONT_SIZES`].
  */

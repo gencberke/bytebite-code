@@ -4,7 +4,7 @@ import { extendTailwindMerge } from 'tailwind-merge'
 // The custom steps and recipes in styles/main.css. Without them, tailwind-merge reads
 // `text-row` as a color and drops it when a real color class follows, and cannot tell that
 // `h-control-sm` and `h-6`, or `focus-ring` and `focus-ring-inset`, replace each other.
-const twMerge = extendTailwindMerge<'focus-indicator'>({
+const twMerge = extendTailwindMerge<'focus-indicator' | 'text-fade'>({
   extend: {
     theme: {
       text: ['2xs', 'row', 'reading', 'chat-code', 'label'],
@@ -14,7 +14,9 @@ const twMerge = extendTailwindMerge<'focus-indicator'>({
     },
     classGroups: {
       transition: [{ transition: ['control'] }],
-      'focus-indicator': ['focus-ring', 'focus-ring-inset', 'focus-field']
+      'focus-indicator': ['focus-ring', 'focus-ring-inset', 'focus-field'],
+      // Also read as a color without this, which let faded titles wrap.
+      'text-fade': ['text-fade']
     }
   }
 })

@@ -27,6 +27,8 @@ const RIGHT_PANEL = { initial: 480, min: 320, max: 900 }
 // The conversation has 12px of composer padding on each side. At 240px its
 // 216px message bar and wrapping controls still fit beside both panels.
 const CONVERSATION_MIN = 240
+/** Around the temporary sidebar, which rests inside the window as a card. */
+const PEEK_GAP = 8
 const STATUS_RAIL = 40 // A 24px icon with 8px padding on either side.
 
 type AppShellProps = {
@@ -157,7 +159,7 @@ export function AppShell({
       data-composer-glass={translucent || undefined}
       className={cn(
         'relative flex h-full min-h-0 text-sidebar-foreground',
-        translucent ? 'bg-sidebar/(--translucent-sidebar)' : 'bg-sidebar',
+        translucent ? 'bg-chrome/(--translucent-sidebar)' : 'bg-chrome',
         className
       )}
     >
@@ -173,6 +175,7 @@ export function AppShell({
         <header
           ref={controls}
           data-tauri-drag-region
+          data-color-area={sidebarCollapsed ? undefined : 'sidebar'}
           style={sidebarCollapsed ? undefined : { width: sidebarWidth }}
           className="absolute top-0 left-0 z-10 flex h-bar select-none items-center gap-0.5 px-2"
         >
@@ -193,26 +196,32 @@ export function AppShell({
           data-slot="sidebar-edge"
           className="absolute top-bar bottom-0 left-0 z-50 w-2"
           onPointerEnter={peek.enter}
-        />
+        >
+          <span className="sidebar-handle" />
+        </div>
       ) : null}
       {peek.open ? (
         <aside
           aria-label="Sessions"
           data-slot="sidebar-peek"
+          data-color-area="sidebar"
           ref={peek.panel}
           onPointerLeave={peek.leave}
-          style={{ width: preferredSidebarWidth }}
+          style={{ width: preferredSidebarWidth + PEEK_GAP }}
           className={cn('absolute top-bar bottom-0 left-0 z-50 max-w-full', peek.withdrawn && 'pointer-events-none')}
         >
+          {/* The gap belongs to the peek: a pointer resting on the window's edge has not left it. */}
           <div
             className={cn(
-              'flex h-full select-none flex-col rounded-r-lg bg-sidebar shadow-floating [&_input]:select-text',
+              'h-full pb-2 pl-2',
               'transition-transform duration-(--motion-base) ease-settle motion-reduce:transition-none starting:-translate-x-full',
               peek.withdrawn && '-translate-x-full'
             )}
           >
-            <div className="flex min-h-0 flex-1 flex-col">{sidebar}</div>
-            {statusBar}
+            <div className="floating-card flex h-full select-none overflow-hidden flex-col bg-sidebar pt-1 [&_input]:select-text">
+              <div className="flex min-h-0 flex-1 flex-col">{sidebar}</div>
+              {statusBar}
+            </div>
           </div>
         </aside>
       ) : mobile || !sidebarCollapsed || keepSidebar ? (
@@ -220,6 +229,7 @@ export function AppShell({
           <aside
             aria-label={sidebarCollapsed ? undefined : 'Sessions'}
             data-translucent={translucent || undefined}
+            data-color-area="sidebar"
             inert={mobile && !!cover}
             style={{ width: mobile ? undefined : expandedWidth }}
             className={cn(

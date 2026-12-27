@@ -86,7 +86,11 @@ export function SettingsPage({
         </nav>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        <div key={page} data-slot="settings-content" className="min-h-0 flex-1 overflow-y-auto">
+        <div
+          key={page}
+          data-slot="settings-content"
+          className="min-h-0 flex-1 overflow-y-auto tall:has-data-[slot=sticky-picture]:scroll-pt-80"
+        >
           <div className="mx-auto flex max-w-196 flex-col gap-6 px-6 pt-8 pb-12 @max-4xl/settings:px-4">
             <h1 ref={heading} tabIndex={focusOnMount ? -1 : undefined} className="text-title @max-2xl/settings:sr-only">
               {pageLabel}

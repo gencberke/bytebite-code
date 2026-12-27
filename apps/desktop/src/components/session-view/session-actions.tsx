@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { cn } from '@/lib/class-names'
-import { DotsHorizontalIcon, ChatsIcon, BranchAltIcon, SidebarFloatingRightIcon } from '@/components/ui/icons'
+import { DotsHorizontalIcon, ChatsIcon, SidebarFloatingRightIcon } from '@/components/ui/icons'
 import { IconButton } from '@/components/ui/icon-button'
 
 type SessionActionsProps = {
@@ -13,8 +13,6 @@ type SessionActionsProps = {
   sidePanelToggleRef?: Ref<HTMLButtonElement>
   /** Absent while the side panel has no tool to show. */
   onSidePanelOpenChange?: (open: boolean) => void
-  /** Absent when the provider instance cannot fork. */
-  onFork?: () => void
 }
 
 /**
@@ -28,8 +26,7 @@ export function SessionActions({
   tools,
   sidePanelOpen,
   sidePanelToggleRef,
-  onSidePanelOpenChange,
-  onFork
+  onSidePanelOpenChange
 }: SessionActionsProps) {
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
@@ -44,11 +41,6 @@ export function SessionActions({
   // The dialogs behind these buttons belong to them, so they stay mounted while hidden.
   const actions = (
     <>
-      {onFork ? (
-        <IconButton label="Fork session" onClick={onFork}>
-          <BranchAltIcon />
-        </IconButton>
-      ) : null}
       {tools}
       {inspector}
       {onSidePanelOpenChange ? (

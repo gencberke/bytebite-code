@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { until } from './codex-app.mjs'
+import { recolor } from './steps/theme-steps.mjs'
 
 /** Drive the controls in their new positions, then compare the two live surfaces with the approved previews. */
 export async function composerDesign(app, { shot, viewport }) {
@@ -67,10 +68,10 @@ export async function composerDesign(app, { shot, viewport }) {
   await shot(app, 'design-launch-reference-size', { keepFocus: true })
   await viewport(browser, 1280, 850)
   for (const palette of ['warm', 'cool']) {
-    await browser.execute((palette) => (document.documentElement.dataset.palette = palette), palette)
+    await recolor(browser, palette)
     await shot(app, `design-launch-${palette}`, { keepFocus: true })
   }
-  await browser.execute(() => delete document.documentElement.dataset.palette)
+  await recolor(browser, 'neutral')
 
   await viewport(browser, 800, 700)
   await controlsFit(browser)

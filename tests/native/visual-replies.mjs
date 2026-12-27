@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { jsonLines, until, waitForHistoryContent } from './codex-app.mjs'
 import { readFixturePair, renderFixturePair } from './fixture-pair.mjs'
+import { recolor } from './steps/theme-steps.mjs'
 
 const reply = [
   'At **18 requests/s**, five connections cannot keep up. Try increasing the pool to eight.',
@@ -92,16 +93,11 @@ export async function visualReplies(app, shot, themes, settle) {
       )
       assert.ok(hues >= 3, 'the TypeScript example has distinct keyword, function and number colors')
     }
-    for (const palette of ['', 'warm', 'cool']) {
-      await browser.execute((palette) => {
-        if (palette) document.documentElement.dataset.palette = palette
-        else delete document.documentElement.dataset.palette
-      }, palette)
-      await shot(app, name + (palette ? '-' + palette : ''), { extraRegions: parts })
+    for (const palette of ['neutral', 'warm', 'cool']) {
+      await recolor(browser, palette)
+      await shot(app, name + (palette === 'neutral' ? '' : '-' + palette), { extraRegions: parts })
     }
-    await browser.execute(() => {
-      delete document.documentElement.dataset.palette
-    })
+    await recolor(browser, 'neutral')
   }
   await center('[data-slot="assistant-message"] p')
   await capture('visual-app', ['visual', 'diagram'])
