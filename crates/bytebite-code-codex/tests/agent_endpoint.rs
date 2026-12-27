@@ -356,6 +356,58 @@ async fn the_apps_tools_never_ask_in_any_mode() {
 }
 
 #[tokio::test]
+async fn crossing_read_only_reopens_the_thread_with_new_permissions_on_the_same_process() {
+    let fixture = Fixture::new("agent-endpoint");
+    fixture.ready().await;
+    fixture.select_mode("full-access");
+    let session = fixture.start("first").await;
+    assert_eq!(fixture.settled(&session, 0).await, TurnStatus::Completed);
+    let thread = fixture.thread_of(&session);
+    let pid = server_processes(&fixture)[0];
+    for (position, mode) in [(1, "read-only"), (2, "full-access")] {
+        let control = fixture.engine.read_session_control(&session).unwrap();
+        let changed = fixture.engine.dispatch(Command::ConfigureWorkModes {
+            command_id: format!("change-{mode}"),
+            session_id: Some(session.clone()),
+            expected_provider_instance: control.summary.provider_instance,
+            expected_draft_revision: None,
+            modes: WorkModes {
+                runtime_mode: mode.into(),
+                interaction_mode: InteractionMode::Default,
+            },
+        });
+        assert!(changed.accepted, "{changed:?}");
+        fixture.follow(&session, mode);
+        assert_eq!(
+            fixture.settled(&session, position).await,
+            TurnStatus::Completed
+        );
+        assert_eq!(fixture.thread_of(&session), thread);
+    }
+    let resumes: Vec<_> = fixture
+        .journal("received")
+        .into_iter()
+        .filter(|row| {
+            row["value"]["method"] == "thread/resume" && row["value"]["params"].get("cwd").is_some()
+        })
+        .map(|row| row["value"]["params"].clone())
+        .collect();
+    assert_eq!(resumes.len(), 2);
+    assert_eq!(resumes[0]["sandbox"], "read-only");
+    assert_eq!(resumes[0]["config"]["features.plugins"], false);
+    assert_eq!(resumes[1]["sandbox"], "danger-full-access");
+    assert!(resumes[1]["config"].get("features.plugins").is_none());
+    assert_eq!(server_processes(&fixture), [pid; 3]);
+    let servers = fixture.servers();
+    assert!(
+        servers
+            .windows(2)
+            .all(|pair| Fixture::token(&pair[0].1) != Fixture::token(&pair[1].1))
+    );
+    fixture.finish().await;
+}
+
+#[tokio::test]
 async fn a_cold_resume_gets_a_new_credential_and_a_reused_attachment_none() {
     let fixture = Fixture::new("agent-endpoint");
     fixture.ready().await;

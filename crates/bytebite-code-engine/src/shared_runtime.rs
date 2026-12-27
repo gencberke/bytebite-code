@@ -146,6 +146,7 @@ pub(super) async fn acquire(
     provider: &Arc<dyn Provider>,
 ) -> Result<(SharedLease, Arc<dyn SharedProviderRuntime>), String> {
     let instance = &launch.provider_instance;
+    let identity = identity.shared_process();
     loop {
         let (lease, mut status) = {
             let inner = engine.upgrade().ok_or("Application is unavailable")?;
@@ -170,12 +171,12 @@ pub(super) async fn acquire(
                 );
             }
             if let Some(previous) = state.shared_runtimes.get(instance)
-                && previous.identity != *identity
+                && previous.identity != identity
                 && !previous.stale
             {
                 let old = previous.identity.clone();
                 Engine(inner.clone()).mark_stale_attachments(&mut state, false, |id, attached| {
-                    id == instance && attached == Some(&old)
+                    id == instance && attached.is_some_and(|key| key.shared_process() == old)
                 });
             }
             let runtime = state
@@ -184,7 +185,7 @@ pub(super) async fn acquire(
                 .or_insert_with(|| {
                     start(engine.clone(), launch, identity.clone(), provider.clone())
                 });
-            if runtime.identity != *identity {
+            if runtime.identity != identity {
                 runtime.stale = true;
                 if runtime.attachments == 0 {
                     runtime.request_close();

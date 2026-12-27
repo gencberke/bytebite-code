@@ -1823,6 +1823,60 @@ async fn scoped_grant_waits_for_unload_then_shared_process_loss_leaves_another_i
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn read_only_and_writable_sessions_start_while_a_sibling_is_busy() {
+    use bytebite_code_contracts::{InteractionMode, WorkModes};
+
+    let h = Harness::new("multiplexed-background");
+    h.start().await;
+    let first = h.engine.snapshot().sessions[0].id.clone();
+    let running = |id: &str| h.engine.read_background_tasks(id).unwrap().tasks.len() == 2;
+    h.wait(|_| running(&first)).await;
+    for mode in ["read-only", "full-access"] {
+        let setup = h.engine.subscribe().snapshot.draft.unwrap();
+        let changed = h.engine.dispatch(Command::ConfigureWorkModes {
+            command_id: format!("mode-{mode}"),
+            session_id: None,
+            expected_provider_instance: setup.provider_instance,
+            expected_draft_revision: Some(setup.work_mode_revision),
+            modes: WorkModes {
+                runtime_mode: mode.into(),
+                interaction_mode: InteractionMode::Default,
+            },
+        });
+        assert!(changed.accepted, "{changed:?}");
+        let receipt = h.engine.dispatch(Command::StartSession {
+            command_id: format!("start-{mode}"),
+            text: mode.into(),
+            expected_draft_revision: None,
+        });
+        assert!(receipt.accepted, "{receipt:?}");
+        let session = receipt.session_id.unwrap();
+        h.wait(|_| running(&session)).await;
+    }
+    let starts = journal(h.dir.path(), "turn-started");
+    assert_eq!(starts.len(), 3);
+    assert!(starts.iter().all(|turn| turn["pid"] == starts[0]["pid"]));
+    assert!(
+        h.engine
+            .snapshot()
+            .sessions
+            .iter()
+            .all(|s| s.turns[0].status.is_active())
+    );
+    let threads: Vec<_> = journal(h.dir.path(), "received")
+        .into_iter()
+        .filter(|event| event["value"]["method"] == "thread/start")
+        .map(|event| event["value"]["params"].clone())
+        .collect();
+    assert_eq!(threads.len(), 3);
+    assert_eq!(threads[1]["sandbox"], "read-only");
+    assert_eq!(threads[1]["config"]["features.hooks"], false);
+    assert_eq!(threads[2]["sandbox"], "danger-full-access");
+    assert!(threads[2]["config"].get("features.hooks").is_none());
+    h.engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_new_codex_version_replaces_the_host_after_its_other_turn_finishes() {
     let h = Harness::new("multiplexed-approval");
     h.start().await;

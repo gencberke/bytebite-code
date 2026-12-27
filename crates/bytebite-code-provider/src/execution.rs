@@ -100,6 +100,8 @@ pub struct RuntimeReuseKey {
     pub executable: Option<PathBuf>,
     pub workspace: Option<PathBuf>,
     pub config_home: Option<PathBuf>,
+    /// For shared runtimes these are fixed per attachment. The shared
+    /// process is launched without Session work modes.
     pub tool_restrictions: Option<&'static str>,
 }
 

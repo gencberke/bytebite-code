@@ -332,6 +332,9 @@ instance. An owned process has one job and one durable record, even when
 several Sessions use it. Each attachment has its own generation and native
 thread route. Workspace and Turn settings belong to that route. The server
 can run several native Turns concurrently, including in the same folder.
+Entering or leaving Read only replaces that Session's attachment so Codex
+applies the right tool restrictions. Other Sessions keep using the same
+process without waiting for active Turns to finish.
 Inspection, title and usage probes still have separate bounded ownership.
 
 The shared host can stop accepting work before a Session observes the process

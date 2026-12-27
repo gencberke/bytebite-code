@@ -52,6 +52,16 @@ pub(super) struct LaunchIdentity {
     pub(super) version: Option<String>,
 }
 
+impl LaunchIdentity {
+    /// Shared providers apply tool restrictions when opening each attachment.
+    /// Keep them in the full identity used for follow-ups on that Session.
+    pub(super) fn shared_process(&self) -> Self {
+        let mut process = self.clone();
+        process.key.tool_restrictions = None;
+        process
+    }
+}
+
 pub(super) enum DeliveryWindow {
     Open,
     Settings,
