@@ -522,6 +522,14 @@ async fn startup_checks_without_workspace_and_failure_can_be_retried() {
     assert_eq!(setup.selection.unwrap().model, "scripted-model");
     assert_eq!(setup.workspace, "");
     engine.start_provider_checks();
+    // A successful check starts a separate usage reader. Wait until its
+    // request identifies that process before shutdown can interrupt it.
+    wait(|| {
+        methods(&control)
+            .iter()
+            .any(|m| m == "account/rateLimits/read")
+    })
+    .await;
     engine.shutdown().await;
     assert_passive(&control);
     let spawns = check_spawns(&control);
@@ -614,6 +622,9 @@ async fn workspace_change_and_instance_recheck_fence_old_and_other_results() {
             })
             .accepted
     );
+    for dir in [&alpha_dir, &beta_dir] {
+        wait(|| methods(dir).iter().any(|m| m == "account/rateLimits/read")).await;
+    }
     engine.shutdown().await;
     assert_passive(&alpha_dir);
     assert_passive(&beta_dir);

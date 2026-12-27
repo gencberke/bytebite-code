@@ -294,7 +294,7 @@ impl RemoteHost {
     pub async fn action(&self, action: Action) -> Result<Outcome, String> {
         match action {
             Action::Status => Ok(Outcome::Status {
-                status: self.state()?.status(),
+                status: Box::new(self.state()?.status()),
             }),
             // Needs this computer's sign-in: see `allow`.
             Action::Allow => Err(CHANGED.into()),

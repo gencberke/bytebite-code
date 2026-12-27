@@ -118,6 +118,7 @@ export const DOMAINS = [
     tags: ['core', 'daily-driver', 'sessions'],
     appTests: [
       'tests/app/session-control-state.test.mjs',
+      'tests/app/side-chats.test.mjs',
       'tests/app/session-list-publication.test.mjs',
       'tests/app/session-archive-source.test.mjs',
       'tests/app/navigation-history.test.mjs',
@@ -128,6 +129,7 @@ export const DOMAINS = [
       'apps/desktop/tests/session-search.test.tsx',
       'apps/desktop/tests/palette-commands.test.tsx',
       'apps/desktop/tests/shortcut-macos.test.tsx',
+      'apps/desktop/tests/linux-desktop.test.tsx',
       'apps/desktop/tests/dashboard.test.tsx',
       'apps/desktop/tests/session-row-state.test.tsx',
       'apps/desktop/tests/model-labels.test.tsx',
@@ -797,6 +799,46 @@ export const DOMAINS = [
   },
 
   {
+    id: 'remote-access',
+    title: 'Remote access and connected Sessions',
+    spec: 'docs/remote-access.md',
+    description: 'Pair computers, navigate remote Sessions and enforce remote permissions.',
+    tags: ['remote', 'sessions'],
+    appTests: [],
+    componentTests: [
+      'apps/desktop/tests/remote-access.test.tsx',
+      'apps/desktop/tests/remote-archive.test.tsx',
+      'apps/desktop/tests/remote-client.test.tsx',
+      'apps/desktop/tests/remote-import.test.tsx',
+      'apps/desktop/tests/remote-navigation.test.tsx',
+      'apps/desktop/tests/remote-permissions.test.tsx',
+      'apps/desktop/tests/remote-session.test.tsx',
+      'apps/desktop/tests/remote-tools.test.tsx',
+      'apps/desktop/tests/session-computer.test.tsx'
+    ],
+    toolingTests: ['tests/tooling/remote-exchange.test.mjs', 'tests/tooling/remote-notification.test.mjs'],
+    engineSuites: [],
+    nativeCases: [],
+    measureCases: [],
+    enabled: true
+  },
+
+  {
+    id: 'extensions',
+    title: 'Extensions and marketplaces',
+    spec: 'docs/specs/extensions.md',
+    description: 'Review extensions and marketplace changes for the selected provider and Project.',
+    tags: ['providers', 'extensions'],
+    appTests: ['tests/app/plugin-marketplace.test.mjs'],
+    componentTests: ['apps/desktop/tests/extensions.test.tsx'],
+    toolingTests: [],
+    engineSuites: [],
+    nativeCases: [],
+    measureCases: [],
+    enabled: true
+  },
+
+  {
     id: 'settings-and-appearance',
     title: 'Settings, Appearance, Motion & Accessibility',
     spec: 'docs/specs/settings-storage.md',
@@ -946,6 +988,7 @@ export const DOMAINS = [
       'tests/tooling/rust-boundaries.test.mjs',
       'tests/tooling/test-suite.test.mjs',
       'tests/tooling/verify-release.test.mjs',
+      'tests/tooling/linux-package.test.mjs',
       'tests/tooling/windows-package.test.mjs'
     ],
     engineSuites: [

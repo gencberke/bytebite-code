@@ -176,7 +176,7 @@ pub enum RemoteHostAction {
     deny_unknown_fields
 )]
 pub enum RemoteHostResult {
-    Status { status: RemoteHostStatus },
+    Status { status: Box<RemoteHostStatus> },
     Ok,
 }
 

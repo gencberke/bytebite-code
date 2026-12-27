@@ -2909,6 +2909,19 @@ async fn a_childs_requests_by_task_are_its_own_and_stop_declines_them() {
     fs::write(fixture.control.join("scenario"), "child-requests").unwrap();
     let engine = fixture.open("claude");
     ready(&engine, &fixture.workspace).await;
+    // Manual denies child permission requests immediately. Exercise Stop
+    // with a mode where the child can leave an elicitation pending.
+    let mode = engine.dispatch(Command::ConfigureWorkModes {
+        command_id: "allow-child-requests".into(),
+        expected_provider_instance: "claude".into(),
+        expected_draft_revision: Some(engine.snapshot().draft.unwrap().work_mode_revision),
+        session_id: None,
+        modes: WorkModes {
+            runtime_mode: "auto".into(),
+            interaction_mode: InteractionMode::Default,
+        },
+    });
+    assert!(mode.accepted, "{mode:?}");
     let session_id = start(&engine);
     let control = || engine.read_session_control(&session_id).unwrap();
     wait(|| control().pending_requests.len() == 1).await;

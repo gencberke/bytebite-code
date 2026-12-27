@@ -1895,9 +1895,24 @@ async fn resume_reads_no_old_turns_and_ignores_an_earlier_turns_late_notificatio
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn codex_reuses_the_process_for_a_queued_turn_and_finalizes_its_own_usage() {
+    use bytebite_code_contracts::{InteractionMode, WorkModes};
     let root = TempDir::new().unwrap();
     let (engine, control, _) = fixture_for(root.path(), "turn-progress");
     ready(&engine).await;
+    // Approval-required now starts read-only. Select Auto explicitly so
+    // the queued Turn must narrow the reused process's sandbox.
+    let setup = engine.snapshot().draft.unwrap();
+    let initial = engine.dispatch(Command::ConfigureWorkModes {
+        command_id: "auto-first".into(),
+        session_id: None,
+        expected_provider_instance: setup.provider_instance,
+        expected_draft_revision: Some(setup.work_mode_revision),
+        modes: WorkModes {
+            runtime_mode: "auto".into(),
+            interaction_mode: InteractionMode::Default,
+        },
+    });
+    assert!(initial.accepted, "{initial:?}");
     std::fs::write(control.join("hold-progress"), "").unwrap();
     let first = engine.dispatch(Command::StartSession {
         command_id: "new-session".into(),
@@ -1915,12 +1930,12 @@ async fn codex_reuses_the_process_for_a_queued_turn_and_finalizes_its_own_usage(
     })
     .await;
     let modes = engine.dispatch(Command::ConfigureWorkModes {
-        command_id: "read-only-next".into(),
+        command_id: "ask-next".into(),
         expected_provider_instance: "default".into(),
         expected_draft_revision: None,
         session_id: Some(session.clone()),
         modes: bytebite_code_contracts::WorkModes {
-            runtime_mode: "read-only".into(),
+            runtime_mode: "manual".into(),
             interaction_mode: bytebite_code_contracts::InteractionMode::Default,
         },
     });
