@@ -43,6 +43,14 @@ alongside `GEN-394.html` and `comparison.csv`.
 
 ## Capability by platform
 
+On December 27, Windows 11 Pro x64 (build 26300, WebView2 159.0.4402.78)
+passed the locked offline desktop Cargo check, the platform boundary check
+and 15 targeted tests on `329b5787`. The tests covered Remote, Activity,
+Extensions and path handling. Focus and drops used simulated events.
+Interaction in WebView2 and dragging from Explorer remain unverified.
+Windows Skill links use junctions and require a local drive path. A UNC
+share cannot serve as the junction target.
+
 On December 23 a macOS arm64 acceptance build of `14e36278` with the usage
 reader fixes passed `history-selection`, `multi-session`, `usage-providers`
 and `dashboard` in WebKit with scripted providers. The engine, app, component
@@ -274,6 +282,12 @@ identifies the tested builds and which checks used isolated user spaces.
   The X11 automation is separate from ordinary use.
 
 ### Linux verification
+
+On 2026-12-27 the `d1084b52` Debian 13 x86_64 desktop ran in Xvfb with
+WebKitGTK 2.52.6. A macOS arm64 client and a phone-sized Chromium client
+shared the Linux host. Session controls, file transfer, shell reattachment
+and revocation passed. The WebKitGTK browser also retained sign-in across
+a reload. See [the paired run](plans/remote-access.md#evidence-so-far).
 
 On 2026-12-26 the x86_64 Linux acceptance build based on `d9469ef1`
 with the port changes passed scripted Codex streaming, approval, Stop,
