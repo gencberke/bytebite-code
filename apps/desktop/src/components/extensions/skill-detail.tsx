@@ -1,5 +1,14 @@
 import { useState } from 'react'
 import { ProviderMark } from '@/components/session-list/provider-mark'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from '@/components/ui/dialog'
 import { Switch } from '@/components/ui/switch'
 import { ResourceIcon } from './extension-artwork'
 import type { NativeTarget } from './extension-view'
@@ -10,16 +19,19 @@ export function SkillDetail({
   targets,
   busy,
   miss,
-  refresh
+  refresh,
+  removed
 }: {
   product: SkillProduct
   targets: NativeTarget[]
   busy: boolean
   miss?: string
   refresh: () => void
+  removed: () => void
 }) {
   const [pending, wait] = useState(false)
   const [error, fail] = useState<{ harness: string; message: string }>()
+  const [removing, ask] = useState(false)
   const run = async (harness: string, change: () => Promise<void>) => {
     if (pending) return
     wait(true)
@@ -32,14 +44,34 @@ export function SkillDetail({
     wait(false)
     refresh()
   }
+  const stored = product.entries.find((item) => item.remove)
+  const used = product.entries.some((item) => item.target.harnesses.length)
+  const remove = async () => {
+    if (!stored || pending) return
+    wait(true)
+    fail(undefined)
+    try {
+      await stored.remove!()
+      removed()
+    } catch (e) {
+      fail({ harness: '', message: e instanceof Error ? e.message : String(e) })
+      refresh()
+    }
+    wait(false)
+  }
   return (
     <div className="space-y-8">
-      <header className="flex items-center gap-4">
+      <header className="flex flex-wrap items-center gap-4">
         <ResourceIcon item={product} size="large" />
         <div className="min-w-0 space-y-1">
           <h1 className="text-title break-all">{product.name}</h1>
           <p className="text-muted-foreground">Skill</p>
         </div>
+        {stored && (!used || stored.skill?.unlink) && (
+          <Button variant="outline" size="sm" className="ml-auto" disabled={pending || busy} onClick={() => ask(true)}>
+            Remove from library…
+          </Button>
+        )}
       </header>
       {miss && <p className="text-secondary-foreground">{miss}</p>}
       <section className="space-y-2">
@@ -70,6 +102,33 @@ export function SkillDetail({
           ))}
         </div>
       </section>
+      {removing && (
+        <Dialog open onOpenChange={(value) => !value && !pending && ask(false)}>
+          <DialogContent showCloseButton={!pending}>
+            <DialogHeader>
+              <DialogTitle>Remove {product.name} from the library?</DialogTitle>
+              <DialogDescription>
+                {stored?.skill?.unlink
+                  ? 'Your folder stays where it is, and harnesses that use it keep it.'
+                  : 'Deletes the downloaded copy, including any edits you made to it.'}
+              </DialogDescription>
+            </DialogHeader>
+            {error?.harness === '' && (
+              <p role="alert" className="text-row text-destructive">
+                {error.message}
+              </p>
+            )}
+            <DialogFooter>
+              <Button variant="outline" disabled={pending} onClick={() => ask(false)}>
+                Cancel
+              </Button>
+              <Button variant="destructive" disabled={pending || busy} onClick={() => void remove()}>
+                Remove
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   )
 }

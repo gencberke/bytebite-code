@@ -373,6 +373,7 @@ export async function extensions(app, { shot, openMenu, viewport }) {
   )
   assert.equal(await readFile(join(app.environment.CODEX_HOME, 'config.toml'), 'utf8'), profile)
   await sharedSkill(app, { shot })
+  await librarySkill(app, { shot })
   await agentProposal(app, { shot })
 }
 
@@ -407,6 +408,52 @@ async function sharedSkill(app, { shot }) {
   await until(async () => (await checked('OpenCode')) === 'true', 'Skill shown in OpenCode')
   assert.doesNotMatch(await opencode(), /deny/)
   await named('Back').click()
+  await browser.$('button[aria-label="Back"]').click()
+  await browser.$('textarea[aria-label="Message"]').waitForDisplayed()
+}
+
+/** An added folder waits in the library, reaches a harness on request and survives its removal. */
+async function librarySkill(app, { shot }) {
+  const { browser } = app
+  const named = (label) => browser.$('button[aria-label="' + label + '"]')
+  const folder = join(app.environment.HOME, 'my-skills', 'house-style')
+  const link = join(app.environment.HOME, '.claude/skills/house-style')
+  await mkdir(folder, { recursive: true })
+  await writeFile(join(folder, 'SKILL.md'), '---\nname: house-style\ndescription: Write in our voice\n---\n')
+  await browser.$('button=Extensions').click()
+  await browser.$('button=Add').waitForEnabled()
+  await browser.$('button=Add').click()
+  await browser.$('[role="dialog"] input').setValue('hyperframes')
+  await named('Browse HyperFrames Skills').waitForDisplayed()
+  await shot(app, 'add-skills')
+  await browser.keys('Escape')
+  // The system folder dialog is the one step WebDriver cannot reach.
+  await browser.execute(async (path) => {
+    await window.__TAURI_INTERNALS__.invoke('add_skill_folder', { folder: path })
+  }, folder)
+  await named('Refresh local extensions').click()
+  const configure = browser.$('button[aria-label^="Configure house-style · "]')
+  if (!(await configure.isExisting())) await browser.$('[data-slot="extensions"]').$('button*=Installed').click()
+  await configure.waitForDisplayed()
+  await configure.click()
+  const claude = named('Use house-style in Claude Code')
+  await claude.waitForEnabled()
+  assert.equal(await claude.getAttribute('aria-checked'), 'false')
+  await claude.click()
+  await until(async () => (await claude.getAttribute('aria-checked')) === 'true', 'library Skill in use')
+  assert.equal(await realpath(link), await realpath(folder))
+  await shot(app, 'library-skill')
+  await browser.$('button=Remove from library…').waitForEnabled()
+  await browser.$('button=Remove from library…').click()
+  await browser.$('[role="dialog"]').$('button=Remove').click()
+  await browser.$('[role="dialog"]').waitForDisplayed({ reverse: true })
+  await access(join(folder, 'SKILL.md'))
+  await access(join(link, 'SKILL.md'))
+  // Claude Code still uses the folder, so it stays listed after the refresh.
+  await until(
+    () => browser.$('button[aria-label^="Configure house-style · "]').isDisplayed(),
+    'Skill kept by its harness'
+  )
   await browser.$('button[aria-label="Back"]').click()
   await browser.$('textarea[aria-label="Message"]').waitForDisplayed()
 }

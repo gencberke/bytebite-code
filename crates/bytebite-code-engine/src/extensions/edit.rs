@@ -32,6 +32,7 @@ impl Source {
             | ExtensionEdit::ProjectPlugin { name, .. }
             | ExtensionEdit::LinkSkill { name, .. }
             | ExtensionEdit::UnlinkSkill { name, .. }
+            | ExtensionEdit::RemoveSkill { name, .. }
             | ExtensionEdit::SkillRule { name, .. } => name,
         };
         if name.eq_ignore_ascii_case(AGENT_SERVER)
@@ -57,7 +58,8 @@ impl Source {
             // Resolved to an addition before it is checked against its target.
             ExtensionEdit::CopyServer { .. }
             | ExtensionEdit::LinkSkill { .. }
-            | ExtensionEdit::UnlinkSkill { .. } => false,
+            | ExtensionEdit::UnlinkSkill { .. }
+            | ExtensionEdit::RemoveSkill { .. } => false,
             ExtensionEdit::AddServer { .. } | ExtensionEdit::RemoveServer { .. } => matches!(
                 writer.kind,
                 WriterKind::Servers

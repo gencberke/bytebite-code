@@ -274,7 +274,8 @@ const target = (harness: typeof provider | typeof claude, add: NativeTarget['add
 async function renderExtensions(
   window: JSDOM['window'],
   library: () => LocalLibrary,
-  run: (React: typeof import('react'), dialog: () => HTMLElement) => Promise<void>
+  run: (React: typeof import('react'), dialog: () => HTMLElement) => Promise<void>,
+  sources?: import('../src/components/extensions/extension-view').ExtensionSources
 ) {
   const React = await import('react')
   const { createRoot } = await import('react-dom/client')
@@ -295,6 +296,7 @@ async function renderExtensions(
           onBack={back}
           onClose={() => {}}
           onAsk={() => {}}
+          sources={sources}
         />
       </TooltipProvider>
     )
@@ -351,7 +353,7 @@ test('one add reaches every chosen harness, retries only a failed one and then s
         await React.act(async () => found.click())
         await flush()
       }
-      await click(window.document, 'Add MCP server')
+      await click(window.document, 'Add')
       await writeInput(window, React, dialog().querySelector('input')!, 'eleven')
       await click(dialog(), 'Set up ElevenLabs')
       await click(dialog(), 'Add to 2 harnesses')
@@ -388,7 +390,7 @@ test('a pasted link is refused where the native validator refuses it', async () 
       partial: false
     })
     await renderExtensions(window, library, async (React, dialog) => {
-      await React.act(async () => button(window.document, 'Add MCP server')!.click())
+      await React.act(async () => button(window.document, 'Add')!.click())
       const input = () => dialog().querySelector<HTMLInputElement>('input')!
       for (const url of [
         'http://example.org/mcp',
@@ -798,4 +800,89 @@ test('a Skill switches by the least change each harness offers', async () => {
     ['rule', 'opencode', null],
     ['unlink', 'codex-skills']
   ])
+})
+
+test('public sources are asked only on request, and an added Skill opens turned off', async () => {
+  await withDom(async (window, flush) => {
+    const asked: string[] = []
+    const items: InstalledExtension[] = []
+    const library = (): LocalLibrary => ({
+      markets: [],
+      items: [...items],
+      versions: [],
+      targets: [
+        target(provider, async () => {}),
+        {
+          ...target(claude, async () => {}),
+          add: undefined,
+          id: 'claude-skills',
+          owners: [claude.id],
+          link: async () => {}
+        }
+      ],
+      partial: false
+    })
+    const sources = {
+      searchRegistry: async (query: string) => {
+        asked.push('registry:' + query)
+        return {
+          servers: [
+            { name: 'Ledger', publisher: 'ledger.example', description: 'Books', url: 'https://ledger.example/mcp' }
+          ],
+          unsupported: 2
+        }
+      },
+      findSkills: async (repository: string) => {
+        asked.push('github:' + repository)
+        return { repository, commit: 'a'.repeat(40), skills: [{ name: 'render', path: 'skills/render' }] }
+      },
+      addSkill: async (repository: string, commit: string, path: string) => {
+        asked.push(['add', repository, commit.length, path].join(':'))
+        items.push({
+          id: 'library-render',
+          name: 'render',
+          nativeName: 'render',
+          kind: 'Skill',
+          target: { id: 'library', source: 'skills', harnesses: [] },
+          skill: { folder: 'render-folder', from: { directory: 'library', name: 'render', revision: '1' } },
+          remove: async () => {}
+        })
+        return 'render-folder'
+      },
+      addSkillFolder: async () => undefined
+    }
+    await renderExtensions(
+      window,
+      library,
+      async (React, dialog) => {
+        const click = async (root: ParentNode, label: string) => {
+          const found = button(root, label)
+          assert.ok(found, label)
+          await React.act(async () => found.click())
+          await flush()
+        }
+        await click(window.document, 'Add')
+        const input = () => dialog().querySelector<HTMLInputElement>('input')!
+        await writeInput(window, React, input(), 'ledger')
+        assert.deepEqual(asked, [])
+        await click(dialog(), 'Search the MCP Registry')
+        assert.match(dialog().textContent ?? '', /ledger\.example.*/)
+        assert.match(dialog().textContent ?? '', /2 more need a key/)
+        await writeInput(window, React, input(), 'hyperframes')
+        assert.doesNotMatch(dialog().textContent ?? '', /ledger\.example/)
+        await click(dialog(), 'Browse HyperFrames Skills')
+        await click(dialog(), 'Find Skills on GitHub')
+        await click(dialog(), 'Add render')
+        assert.deepEqual(asked, [
+          'registry:ledger',
+          'github:heygen-com/hyperframes',
+          'add:heygen-com/hyperframes:40:skills/render'
+        ])
+        assert.equal([...window.document.querySelectorAll('h1')].at(-1)?.textContent, 'render')
+        assert.equal(button(window.document, 'Use render in Claude Code')?.getAttribute('aria-checked'), 'false')
+        assert.ok(button(window.document, 'Remove from library…'))
+      },
+      sources
+    )
+  })
 })

@@ -73,6 +73,8 @@ pub struct ExtensionFile {
     pub skill_rules: Option<std::collections::BTreeMap<String, bool>>,
     /// Harnesses that keep their own Skills in this folder.
     pub owners: Vec<String>,
+    /// Skills the app added. No harness reads this folder itself.
+    pub library: bool,
     pub entries: Vec<LocalExtension>,
 }
 
@@ -132,6 +134,11 @@ pub enum ExtensionEdit {
         revision: String,
     },
     UnlinkSkill {
+        name: String,
+        revision: String,
+    },
+    /// Delete the app's own copy of a Skill that no harness uses.
+    RemoveSkill {
         name: String,
         revision: String,
     },
@@ -287,4 +294,39 @@ pub struct ProposedEntry {
 pub struct AddedBy {
     pub provider: String,
     pub session: String,
+}
+
+/// A server the public MCP Registry lists. A listing does not verify it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RegistryServer {
+    pub name: String,
+    /// The domain or GitHub account the registry checked.
+    pub publisher: String,
+    pub description: String,
+    pub url: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RegistrySearch {
+    pub servers: Vec<RegistryServer>,
+    /// Matches that need a key, a command or another transport.
+    pub unsupported: u32,
+}
+
+/// Skills in a GitHub repository at one commit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillRepository {
+    pub repository: String,
+    pub commit: String,
+    pub skills: Vec<RepositorySkill>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositorySkill {
+    pub name: String,
+    pub path: String,
 }

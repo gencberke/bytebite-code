@@ -9,16 +9,17 @@ import {
   DialogTitle
 } from '@/components/ui/dialog'
 import { Field } from '@/components/ui/field'
-import { ShieldCheckIcon } from '@/components/ui/icons'
+import { FolderIcon, ShieldCheckIcon } from '@/components/ui/icons'
 import { Input } from '@/components/ui/input'
 import { RowButton } from '@/components/ui/row-button'
 import { ResourceIcon } from './extension-artwork'
 import { matches } from './extension-directory'
 import type { ExtensionIdentity, LibraryOption } from './extension-library'
-import type { InstalledExtension, NativeTarget, ServerInput } from './extension-view'
+import type { ExtensionSources, InstalledExtension, NativeTarget, ServerInput } from './extension-view'
 import { findExtension } from './extension-requests'
 import { serverDirectory, type ServerListing } from './server-directory'
 import { harnessNames, validName, validUrl } from './server-products'
+import { RegistrySearch, repositoryName, RepositorySkills } from './source-search'
 import { ServerDestinations, ServerResults, useServerSetup } from './server-setup'
 import type { ServerSignIns } from './server-sign-in'
 
@@ -26,6 +27,8 @@ import type { ServerSignIns } from './server-sign-in'
 export type NewServer = ExtensionIdentity & {
   input: ServerInput
   listing?: ServerListing
+  /** Named by the MCP Registry, which checks the account but not the server. */
+  publisher?: string
   projectOnly?: boolean
   /** Targets that already have this server. */
   installed?: string[]
@@ -37,7 +40,7 @@ export function listed(listing: ServerListing): NewServer {
 
 export function pasted(text: string): NewServer | undefined {
   const url = text.trim()
-  if (!validUrl(url)) return undefined
+  if (!validUrl(url) || repositoryName(url)) return undefined
   const known = serverDirectory.find((entry) => entry.source === url)
   if (known) return listed(known)
   const { hostname } = new URL(url)
@@ -60,6 +63,8 @@ export function ServerAddDialog({
   reloading,
   close,
   ask,
+  sources,
+  skillAdded,
   view
 }: {
   start?: NewServer
@@ -71,12 +76,26 @@ export function ServerAddDialog({
   reloading: boolean
   close: () => void
   ask: (text: string) => void
+  sources?: ExtensionSources
+  /** The library has a new Skill with this folder identity. */
+  skillAdded: (folder: string) => void
   view: (item: InstalledExtension) => void
 }) {
   const [text, type] = useState('')
   const [server, choose] = useState(start)
   const setup = useServerSetup({ server, targets, items, projects, refresh, name: start?.input.name })
   const { name, rename, chosen, results, reviewing, review, working, failures, add } = setup
+  const [folderError, failFolder] = useState('')
+  const repository = repositoryName(text)
+  const chooseFolder = async (from: ExtensionSources) => {
+    failFolder('')
+    try {
+      const folder = await from.addSkillFolder()
+      if (folder) skillAdded(folder)
+    } catch (e) {
+      failFolder(e instanceof Error ? e.message : String(e))
+    }
+  }
   const link = pasted(text)
   const suggestions = link
     ? [link]
@@ -95,14 +114,14 @@ export function ServerAddDialog({
         {!server ? (
           <>
             <DialogHeader>
-              <DialogTitle>Add MCP server</DialogTitle>
-              <DialogDescription>Enter a name, or paste the server’s link.</DialogDescription>
+              <DialogTitle>Add extension</DialogTitle>
+              <DialogDescription>Enter a server’s name or link, or a GitHub repository with Skills.</DialogDescription>
             </DialogHeader>
             <Field label="Name or link">
               <Input
                 value={text}
                 maxLength={2048}
-                placeholder="ElevenLabs or https://…"
+                placeholder="ElevenLabs, https://… or owner/repository"
                 onChange={(event) => type(event.currentTarget.value)}
               />
             </Field>
@@ -123,7 +142,25 @@ export function ServerAddDialog({
                   </span>
                 </RowButton>
               ))}
-              {text.trim() && !suggestions.length && (
+              {sources &&
+                suggestions.map(
+                  ({ name, listing }) =>
+                    listing?.skills && (
+                      <RowButton
+                        key={listing.skills}
+                        aria-label={'Browse ' + name + ' Skills'}
+                        className="min-h-14 gap-3 px-2"
+                        onClick={() => type(listing.skills!)}
+                      >
+                        <ResourceIcon item={{ name: name + ' Skills', kind: 'Skill' }} />
+                        <span className="flex min-w-0 flex-col text-row">
+                          <span className="truncate font-medium">{name} Skills</span>
+                          <span className="truncate text-muted-foreground">github.com/{listing.skills}</span>
+                        </span>
+                      </RowButton>
+                    )
+                )}
+              {text.trim() && !suggestions.length && !(repository && sources) && (
                 <p role="status" className="px-2 py-3 text-row text-muted-foreground">
                   {/^https?:/.test(text.trim())
                     ? 'Use an HTTPS link without credentials, query parameters or fragments.'
@@ -131,10 +168,31 @@ export function ServerAddDialog({
                 </p>
               )}
             </div>
-            <DialogFooter className="sm:justify-start">
+            {sources && repository ? (
+              <RepositorySkills key={repository} repository={repository} sources={sources} added={skillAdded} />
+            ) : (
+              sources &&
+              text.trim() &&
+              !link &&
+              !/^https?:/.test(text.trim()) && (
+                <RegistrySearch key={text.trim()} query={text.trim()} sources={sources} select={select} />
+              )
+            )}
+            {folderError && (
+              <p role="alert" className="text-row text-destructive">
+                {folderError}
+              </p>
+            )}
+            <DialogFooter className="sm:justify-between">
               <Button variant="ghost" onClick={() => ask(findExtension(text))}>
                 Ask an agent
               </Button>
+              {sources && (
+                <Button variant="outline" onClick={() => void chooseFolder(sources)}>
+                  <FolderIcon />
+                  Choose a Skill folder
+                </Button>
+              )}
             </DialogFooter>
           </>
         ) : (
@@ -162,7 +220,11 @@ export function ServerAddDialog({
                   <div className="flex flex-wrap items-center justify-between gap-2 text-row text-muted-foreground">
                     <span className="inline-flex items-center gap-1">
                       {server.listing && <ShieldCheckIcon className="size-3.5" />}
-                      {server.listing ? 'Verified address' : 'Not verified'}
+                      {server.listing
+                        ? 'Verified address'
+                        : server.publisher
+                          ? server.publisher + ' · Not reviewed'
+                          : 'Not verified'}
                     </span>
                     <span className="break-all">{server.input.url}</span>
                   </div>

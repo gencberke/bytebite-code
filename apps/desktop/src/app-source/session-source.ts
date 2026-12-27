@@ -85,6 +85,13 @@ export interface SessionSource {
     ): Promise<import('../generated/contracts').MarketPlugin[]>
     /** The user finished with an agent's proposal. */
     resolveProposal?(sessionId: string, proposalId: string, accepted: boolean): Promise<void>
+    /** Public sources. Each asks the network only when called. */
+    searchRegistry?(query: string): Promise<import('../generated/contracts').RegistrySearch>
+    findSkills?(repository: string): Promise<import('../generated/contracts').SkillRepository>
+    /** Both return the added Skill's folder identity. */
+    addSkill?(repository: string, commit: string, path: string): Promise<string>
+    /** Undefined when the user closes the folder dialog. */
+    addSkillFolder?(): Promise<string | undefined>
     change(change: import('../generated/contracts').ExtensionChange): Promise<void>
     /** The harness opens the browser. Aborting stops it. */
     signIn(request: import('../generated/contracts').ServerSignIn, signal: AbortSignal): Promise<void>

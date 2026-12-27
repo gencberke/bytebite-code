@@ -114,7 +114,7 @@ export function useExtensionLibrary(controller: SessionController, source: Sourc
     for (const file of data.files) {
       const readers = harnesses.filter((p) => file.instances.includes(p.id))
       const project = projects.find((p) => p.id === file.projectId)
-      if (!readers.length || (file.projectId && !project)) continue
+      if ((!readers.length && !file.library) || (file.projectId && !project)) continue
       const change = (edit: Parameters<Source['change']>[0]['edit'], proposal?: string) =>
         source.change({ id: file.id, revision: file.revision, edit, ...(proposal ? { proposal } : {}) })
       const signsIn = file.instances.find((id) => data.signIn.includes(id))
@@ -246,7 +246,9 @@ export function useExtensionLibrary(controller: SessionController, source: Sourc
           remove:
             item.kind === 'mcpServer' && target.add
               ? () => change({ kind: 'removeServer', name: item.name })
-              : undefined,
+              : item.skill && file.library
+                ? () => change({ kind: 'removeSkill', name: item.name, revision: item.skill!.revision })
+                : undefined,
           signIn:
             signsIn && !project && item.kind === 'mcpServer' && item.endpoint
               ? (signal) => source.signIn({ instance: signsIn, id: file.id, name: item.name }, signal)

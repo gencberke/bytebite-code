@@ -294,7 +294,11 @@ skillRules: { [key in string]: boolean } | null,
 /**
  * Harnesses that keep their own Skills in this folder.
  */
-owners: Array<string>, entries: Array<LocalExtension>, };
+owners: Array<string>,
+/**
+ * Skills the app added. No harness reads this folder itself.
+ */
+library: boolean, entries: Array<LocalExtension>, };
 
 export type PluginComparison = { instance: string, projectId: string | null, name: string, cached: string, offered: string, newer: boolean, };
 
@@ -320,7 +324,7 @@ signIn: Array<string>,
  */
 addedBy: { [key in string]: AddedBy }, };
 
-export type ExtensionEdit = { "kind": "setEnabled", extension: ExtensionKind, name: string, enabled: boolean, } | { "kind": "projectPlugin", profile: string, profileRevision: string, name: string, enabled: boolean | null, } | { "kind": "skillRule", directory: string, name: string, revision: string, enabled: boolean | null, } | { "kind": "linkSkill", directory: string, name: string, revision: string, } | { "kind": "unlinkSkill", name: string, revision: string, } | { "kind": "blockServer", declaration: string, sourceRevision: string, name: string, blocked: boolean, } | { "kind": "addServer", name: string, url: string,
+export type ExtensionEdit = { "kind": "setEnabled", extension: ExtensionKind, name: string, enabled: boolean, } | { "kind": "projectPlugin", profile: string, profileRevision: string, name: string, enabled: boolean | null, } | { "kind": "skillRule", directory: string, name: string, revision: string, enabled: boolean | null, } | { "kind": "linkSkill", directory: string, name: string, revision: string, } | { "kind": "unlinkSkill", name: string, revision: string, } | { "kind": "removeSkill", name: string, revision: string, } | { "kind": "blockServer", declaration: string, sourceRevision: string, name: string, blocked: boolean, } | { "kind": "addServer", name: string, url: string,
 /**
  * The user reviewed the address and chose to use it now.
  */
@@ -339,6 +343,22 @@ export type ServerSignIn = { instance: string,
 id: string, name: string, };
 
 export type AddedBy = { provider: string, session: string, };
+
+export type RegistryServer = { name: string,
+/**
+ * The domain or GitHub account the registry checked.
+ */
+publisher: string, description: string, url: string, };
+
+export type RegistrySearch = { servers: Array<RegistryServer>,
+/**
+ * Matches that need a key, a command or another transport.
+ */
+unsupported: number, };
+
+export type RepositorySkill = { name: string, path: string, };
+
+export type SkillRepository = { repository: string, commit: string, skills: Array<RepositorySkill>, };
 
 export type ServerAction = "turnOn" | "turnOff" | "remove";
 

@@ -7,6 +7,8 @@ export type ServerListing = {
   source: string
   kind: 'MCP server'
   signIn: boolean
+  /** The operator's GitHub repository of Skills. */
+  skills?: string
 }
 function server(id: string, name: string, description: string, source: string, signIn = true): ServerListing {
   return { id, name, description, source, kind: 'MCP server', signIn }
@@ -41,12 +43,15 @@ const elevenLabs = server(
   'Create speech, music and sound effects.',
   'https://api.elevenlabs.io/v1/mcp'
 )
-const hyperFrames = server(
-  'hyperframes',
-  'HyperFrames',
-  'Edit footage and render videos from HTML.',
-  'https://mcp.heygen.com/mcp/hyperframes/'
-)
+const hyperFrames: ServerListing = {
+  ...server(
+    'hyperframes',
+    'HyperFrames',
+    'Edit footage and render videos from HTML.',
+    'https://mcp.heygen.com/mcp/hyperframes/'
+  ),
+  skills: 'heygen-com/hyperframes'
+}
 
 export const serverDirectory = [figma, linear, vercel, notion, cloudflare, openai, sentry, elevenLabs, hyperFrames]
 export const serverCollections = [

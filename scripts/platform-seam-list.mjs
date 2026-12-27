@@ -115,7 +115,8 @@ export const SEAMS = [
       'crates/bytebite-code-checkpoint/src/worktrees.rs',
       'crates/bytebite-code-checkpoint/src/worktrees/windows.rs',
       'crates/bytebite-code-engine/src/extensions.rs',
-      'crates/bytebite-code-engine/src/extensions/edit.rs'
+      'crates/bytebite-code-engine/src/extensions/edit.rs',
+      'crates/bytebite-code-engine/src/extensions/skills.rs'
     ]
   },
   {

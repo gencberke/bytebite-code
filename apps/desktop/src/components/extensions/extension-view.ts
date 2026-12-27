@@ -51,6 +51,16 @@ export type InstalledExtension = ExtensionIdentity & {
   signIn?: (signal: AbortSignal) => Promise<void>
 }
 
+export type RegistryListing = { name: string; publisher: string; description: string; url: string }
+export type SkillListing = { name: string; path: string }
+/** Public sources. Nothing is asked until the user searches one. */
+export type ExtensionSources = {
+  searchRegistry: (query: string) => Promise<{ servers: RegistryListing[]; unsupported: number }>
+  findSkills: (repository: string) => Promise<{ repository: string; commit: string; skills: SkillListing[] }>
+  addSkill: (repository: string, commit: string, path: string) => Promise<string>
+  addSkillFolder: () => Promise<string | undefined>
+}
+
 export type PluginListing = {
   selector: string
   origin: string

@@ -20,9 +20,10 @@ import {
   type LibraryOption,
   type LibraryFilter
 } from './extension-library'
-import type { InstalledExtension, LocalLibrary } from './extension-view'
+import type { ExtensionSources, InstalledExtension, LocalLibrary } from './extension-view'
 import { changeExtension, changeSetup, findExtension } from './extension-requests'
 import { listed, ServerAddDialog, type NewServer } from './server-add-dialog'
+import { RegistrySearch } from './source-search'
 import { ServerDetail } from './server-detail'
 import { serverCollections, serverDirectory, type ServerListing } from './server-directory'
 import { sharedSkill, skillProducts, usesSkill } from './skill-products'
@@ -159,6 +160,7 @@ type Props = {
   onBack: RefObject<(() => boolean) | null>
   onClose: () => void
   onAsk: (text: string) => void
+  sources?: ExtensionSources
 }
 
 export function Extensions({
@@ -171,7 +173,8 @@ export function Extensions({
   refresh,
   onBack,
   onClose,
-  onAsk
+  onAsk,
+  sources
 }: Props) {
   const [section, go] = useState<'Installed' | 'Discover' | 'Updates'>(opening ? 'Installed' : 'Discover')
   const [filter, change] = useState(opening ?? allExtensions)
@@ -408,7 +411,7 @@ export function Extensions({
             {targets.length > 0 && (
               <Button className="rounded-full" disabled={loading} onClick={() => add({})}>
                 <PlusIcon />
-                Add MCP server
+                Add
               </Button>
             )}
           </LibraryHeader>
@@ -529,6 +532,14 @@ export function Extensions({
                   collection={collection}
                   selectCollection={browse}
                 />
+                {sources && search.trim() && (
+                  <RegistrySearch
+                    key={search.trim()}
+                    query={search.trim()}
+                    sources={sources}
+                    select={(server) => add({ server })}
+                  />
+                )}
                 {search.trim() ? (
                   <Button variant="ghost" className="self-start" onClick={() => onAsk(findExtension(search))}>
                     {serverDirectory.some((entry) => matches(entry, search, ''))
@@ -599,6 +610,11 @@ export function Extensions({
                 busy={loading}
                 miss={miss}
                 refresh={refresh}
+                removed={() => {
+                  select(undefined)
+                  notify(skill.name + ' was removed from the library.')
+                  refresh()
+                }}
               />
             ) : loading ? (
               <p role="status">Reading local extensions…</p>
@@ -635,6 +651,13 @@ export function Extensions({
           reloading={loading}
           close={() => add(undefined)}
           ask={onAsk}
+          sources={sources}
+          skillAdded={(folder) => {
+            add(undefined)
+            switchTo('Installed')
+            select({ id: 'skill:' + folder })
+            refresh()
+          }}
           view={(item) => {
             const added = products.find((entry) => [...entry.defaults, ...entry.projects].includes(item))
             add(undefined)

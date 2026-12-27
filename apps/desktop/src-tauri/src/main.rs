@@ -55,6 +55,7 @@ mod clipboard;
 mod clipboard;
 mod custom_scenes;
 mod editor;
+mod extension_sources;
 mod external_link;
 mod folder_window;
 mod keep_awake;
@@ -993,6 +994,10 @@ fn main() {
             change_extension,
             sign_in_to_server,
             resolve_extension_proposal,
+            extension_sources::search_server_registry,
+            extension_sources::find_repository_skills,
+            extension_sources::add_repository_skill,
+            extension_sources::add_skill_folder,
             preview_external_sessions,
             import_external_session,
             refresh_external_session,

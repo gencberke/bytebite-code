@@ -112,6 +112,25 @@ switch each harness. The app never moves, copies or deletes that folder.
   documents links. Antigravity needs a sign-in to list Skills, so its reading
   of a link is unverified.
 
+### Public sources and the Skill library
+
+**Add** takes a server's name or link, a GitHub repository or a folder.
+Typing stays local. A request leaves only when the user presses a search
+button, and it carries only the typed name or repository.
+
+- **MCP Registry:** each result shows the domain or GitHub account the
+  registry checked, and that ByteBite did not review it. Only HTTPS servers
+  that need no key are offered. The rest are counted.
+- **GitHub:** lists the Skills of a public repository at one commit. If it has
+  a `skills` folder, only those are listed. A Skill with links, more than 200
+  files or more than 10 MB is refused.
+- An added Skill goes to `skills` in the app data folder, turned off
+  everywhere. The app never runs its files. A chosen folder stays in place
+  and the library links to it.
+- **Remove from library** deletes a downloaded copy only when no harness uses
+  it. For a chosen folder it removes only the library's link.
+- The library has no update check. Remove a Skill and add it again.
+
 ### Agent proposals
 
 A main Session's agent can call `extensions` to list MCP servers or propose
@@ -320,8 +339,9 @@ approved preview in the assembled app.
 
 The owner liked the direction on 2026-12-27 and asked for agent entry points
 in management too, then asked to connect it. MCP servers are connected as
-described above, including agent proposals, and so are existing Skills.
-Plugins, GitHub and folder sources and the MCP Registry are not.
+described above, including agent proposals, and so are Skills, GitHub and
+folder sources and the MCP Registry. Installing a plugin across harnesses,
+and an agent proposing a Skill, are not.
 The [preview](../../apps/desktop/src/components/extensions/shared-extensions.fixture.tsx)
 simulates every result.
 
@@ -330,7 +350,7 @@ simulates every result.
   request, each place that will change. Results and retries are per harness.
 - **Installed** has one row per product. Its details switch each harness,
   hold Project differences and keep file paths folded.
-- A **Skill** has one library copy that each harness links to. OpenCode also
+- A **Skill** has one folder that each harness links to. OpenCode also
   reads Claude's folder, so keeping a Skill off there needs its own rule.
 - An **MCP server** has one definition and a native entry per harness. Each
   harness owns its sign-in. A **plugin** keeps its native package. A product
@@ -338,8 +358,8 @@ simulates every result.
 - **Discover** searches reviewed listings locally. The MCP Registry is asked
   only on request, and its results name an unverified publisher.
 
-Prove before building: hiding a Skill from Antigravity while Codex keeps it,
-links on Windows, and whether an open Session can load a new extension
+Still unproven: Antigravity reading a linked Skill, links on Windows, and
+whether an open Session can load a new extension
 without a reload.
 
 ## Open questions

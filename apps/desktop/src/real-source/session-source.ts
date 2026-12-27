@@ -1,3 +1,4 @@
+import { open } from '@tauri-apps/plugin-dialog'
 import { isLinuxPlatform } from '@/lib/desktop-platform'
 import {
   UnconfirmedCommand,
@@ -218,6 +219,13 @@ export function createRealSessionSource(): RealSessionSource {
         }
       },
       change: (change) => invoke('change_extension', { change }),
+      searchRegistry: (query) => invoke('search_server_registry', { query }),
+      findSkills: (repository) => invoke('find_repository_skills', { repository }),
+      addSkill: (repository, commit, path) => invoke('add_repository_skill', { repository, commit, path }),
+      addSkillFolder: async () => {
+        const folder = await open({ directory: true, multiple: false })
+        return folder ? invoke<string>('add_skill_folder', { folder }) : undefined
+      },
       resolveProposal: (sessionId, proposalId, accepted) =>
         invoke('resolve_extension_proposal', { sessionId, proposalId, accepted }),
       signIn: async (request, signal) => {

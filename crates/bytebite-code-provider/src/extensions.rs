@@ -23,11 +23,12 @@ pub type CompareOffer = fn(&str, &str, &str) -> Option<(String, String, bool)>;
 pub type ReadConfig = fn(&str) -> Option<Vec<LocalExtension>>;
 pub type EditConfig =
     fn(&str, &ExtensionEdit, Option<&std::path::Path>) -> Result<String, &'static str>;
+type Rules<K> = Option<Vec<(K, bool)>>;
 /// How a harness's settings name the Skill they turn on or off.
 #[derive(Clone, Copy)]
 pub enum SkillRules {
-    Paths(fn(&str) -> Option<Vec<(std::path::PathBuf, bool)>>),
-    Names(fn(&str) -> Option<Vec<(String, bool)>>),
+    Paths(fn(&str) -> Rules<std::path::PathBuf>),
+    Names(fn(&str) -> Rules<String>),
 }
 #[derive(Clone, Copy)]
 pub struct ConfigWriter {

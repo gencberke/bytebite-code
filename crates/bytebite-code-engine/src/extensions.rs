@@ -8,6 +8,13 @@ pub(crate) mod servers;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod skills;
 
+/// One downloaded file, relative to its Skill folder.
+pub struct NewSkillFile {
+    pub path: String,
+    pub bytes: Vec<u8>,
+    pub executable: bool,
+}
+
 static WRITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 use super::{Engine, provider_registry::ProviderRegistry};
@@ -47,6 +54,7 @@ struct Source {
     readers: Vec<String>,
     /// Readers that keep their own Skills here.
     owners: Vec<String>,
+    library: bool,
     format: Format,
     ambiguous: bool,
     alternatives: Vec<&'static str>,
@@ -68,6 +76,8 @@ enum Scope<'a> {
 struct Inventory {
     providers: ProviderRegistry,
     projects: Vec<Project>,
+    /// Holds the Skills the app added.
+    data: Option<PathBuf>,
 }
 
 /// A finished edit, or the one its harness still has to make.
@@ -85,6 +95,11 @@ impl Engine {
         Ok(Inventory {
             providers: state.providers.clone(),
             projects: state.ordered_projects(),
+            data: state
+                .store
+                .as_ref()
+                .and_then(|store| store.path.parent())
+                .map(Path::to_owned),
         })
     }
 
@@ -212,6 +227,7 @@ impl Engine {
             bytebite_code_contracts::ExtensionEdit::SkillRule { .. }
                 | bytebite_code_contracts::ExtensionEdit::LinkSkill { .. }
                 | bytebite_code_contracts::ExtensionEdit::UnlinkSkill { .. }
+                | bytebite_code_contracts::ExtensionEdit::RemoveSkill { .. }
         ) {
             // assignment verifies the specific origin and its revision below.
             context.collect(&mut list, deadline, Scope::Discovery);
@@ -477,6 +493,7 @@ impl Inventory {
                         project: project.clone(),
                         readers: Vec::new(),
                         owners: Vec::new(),
+                        library: false,
                         ambiguous: false,
                         alternatives,
                         format,
@@ -532,6 +549,24 @@ impl Inventory {
                     return false;
                 }
             }
+        }
+        if let Some(data) = self
+            .data
+            .as_ref()
+            .filter(|data| matches!(scope, Scope::Discovery) && data.join("skills").is_dir())
+        {
+            let id = skill_id(&data.join("skills"));
+            list.files.entry(id).or_insert_with(|| Source {
+                root: data.clone(),
+                relative: "skills",
+                project: None,
+                readers: Vec::new(),
+                owners: Vec::new(),
+                library: true,
+                format: Format::SkillHome,
+                ambiguous: false,
+                alternatives: Vec::new(),
+            });
         }
         !partial
     }
@@ -657,6 +692,7 @@ impl Source {
             writer,
             skill_rules,
             owners: self.owners.clone(),
+            library: self.library,
             entries,
         }
     }

@@ -1,7 +1,7 @@
 use bytebite_code_claude::ClaudeProvider;
 use bytebite_code_codex::CodexProvider;
 use bytebite_code_contracts::{Command, ExtensionChange, ExtensionEdit, ExtensionKind};
-use bytebite_code_engine::{Engine, ProviderRegistry};
+use bytebite_code_engine::{Engine, NewSkillFile, ProviderRegistry};
 use std::{fs, sync::Arc};
 
 // Native writes use one process-wide try_lock in the engine.
@@ -857,4 +857,115 @@ fn a_skill_is_linked_hidden_and_unlinked_without_touching_its_folder() {
         fs::read_to_string(skill.join("SKILL.md")).unwrap(),
         "secret instructions"
     );
+}
+
+/// Added Skills start off everywhere, and a used one cannot be deleted (GEN-386).
+#[test]
+fn an_added_skill_waits_in_the_library_until_a_harness_uses_it() {
+    let _writes = EXTENSION_WRITES.lock().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let codex = root.join("codex");
+    let chosen = root.join("notes");
+    for folder in [&codex, &chosen, &root.join("ledger")] {
+        fs::create_dir(folder).unwrap();
+    }
+    let registry = ProviderRegistry::new(
+        "codex",
+        Arc::new(CodexProvider::new(root.join("absent")).with_home(codex.clone())),
+    )
+    .unwrap();
+    let engine = Engine::open_with_registry(root.join("ledger"), registry, root.join("store"));
+    let file = |path: &str| NewSkillFile {
+        path: path.into(),
+        bytes: b"text".to_vec(),
+        executable: false,
+    };
+    for refused in [
+        vec![file("SKILL.md"), file("../escaped")],
+        vec![file("SKILL.md"), file(".git/config")],
+        vec![file("README.md")],
+    ] {
+        assert!(engine.add_skill_files("review", &refused).is_err());
+    }
+    let origin = engine
+        .add_skill_files("review", &[file("SKILL.md"), file("scripts/run.sh")])
+        .unwrap();
+    assert!(
+        engine
+            .add_skill_files("review", &[file("SKILL.md")])
+            .is_err()
+    );
+    assert!(engine.add_skill_folder(&chosen).is_err());
+    fs::write(chosen.join("SKILL.md"), "mine").unwrap();
+    engine.add_skill_folder(&chosen).unwrap();
+
+    let library = || {
+        let files = engine.extension_inventory().unwrap().files;
+        files.into_iter().find(|file| file.library).unwrap()
+    };
+    let start = library();
+    assert!(start.instances.is_empty());
+    assert_eq!(start.entries.len(), 2);
+    let skill = |name: &str| {
+        let entry = library().entries.into_iter().find(|e| e.name == name);
+        entry.unwrap().skill.unwrap()
+    };
+    let review = skill("review");
+    assert_eq!(review.origin, origin);
+    let apply = |id: &str, edit: ExtensionEdit| {
+        engine.change_extension(ExtensionChange {
+            id: id.into(),
+            revision: String::new(),
+            edit,
+            proposal: None,
+        })
+    };
+    let home = engine.extension_inventory().unwrap().files;
+    let home = home.iter().find(|file| file.owners == ["codex"]).unwrap();
+    apply(
+        &home.id,
+        ExtensionEdit::LinkSkill {
+            directory: start.id.clone(),
+            name: "review".into(),
+            revision: review.revision.clone(),
+        },
+    )
+    .unwrap();
+    assert!(codex.join("skills/review/scripts/run.sh").is_file());
+    let linked = |name: &str| {
+        let files = engine.extension_inventory().unwrap().files;
+        let home = files.into_iter().find(|file| file.owners == ["codex"]);
+        let entry = home.unwrap().entries.into_iter().find(|e| e.name == name);
+        entry.unwrap().skill.unwrap().revision
+    };
+    let remove = |name: &str| ExtensionEdit::RemoveSkill {
+        name: name.into(),
+        revision: skill(name).revision,
+    };
+    assert!(apply(&start.id, remove("review")).is_err());
+    apply(
+        &home.id,
+        ExtensionEdit::UnlinkSkill {
+            name: "review".into(),
+            revision: linked("review"),
+        },
+    )
+    .unwrap();
+    apply(&start.id, remove("review")).unwrap();
+    let notes = skill("notes");
+    apply(
+        &home.id,
+        ExtensionEdit::LinkSkill {
+            directory: start.id.clone(),
+            name: "notes".into(),
+            revision: notes.revision,
+        },
+    )
+    .unwrap();
+    // The chosen folder belongs to the user. Only the library's link goes, and Codex keeps it.
+    apply(&start.id, remove("notes")).unwrap();
+    assert!(library().entries.is_empty());
+    assert!(codex.join("skills/notes/SKILL.md").is_file());
+    assert_eq!(fs::read_to_string(chosen.join("SKILL.md")).unwrap(), "mine");
 }

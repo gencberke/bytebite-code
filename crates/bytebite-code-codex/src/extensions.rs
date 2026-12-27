@@ -213,7 +213,8 @@ fn edit(
         ExtensionEdit::BlockServer { .. }
         | ExtensionEdit::CopyServer { .. }
         | ExtensionEdit::LinkSkill { .. }
-        | ExtensionEdit::UnlinkSkill { .. } => {
+        | ExtensionEdit::UnlinkSkill { .. }
+        | ExtensionEdit::RemoveSkill { .. } => {
             return Err(INVALID);
         }
         ExtensionEdit::ProjectPlugin { name, enabled, .. } => {

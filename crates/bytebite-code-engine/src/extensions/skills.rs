@@ -1,8 +1,107 @@
-//! One Skill folder, linked into the harnesses that use it. The Skill itself is
-//! never moved, copied or deleted here.
+//! One Skill folder, linked into the harnesses that use it. Linking never moves,
+//! copies or deletes the Skill. Only the app's own library copy can be removed.
 use super::*;
 use bytebite_code_checkpoint::folder_link;
 use bytebite_code_contracts::ExtensionEdit;
+
+const ADD: &str = "Could not add this Skill. Check the app data folder.";
+
+fn plain_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && !name.starts_with('.')
+        && !name.ends_with(['.', ' '])
+        && !name.chars().any(|c| {
+            c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+        })
+}
+
+impl Engine {
+    /// Add downloaded files to the app's Skill library. No harness uses them yet.
+    /// Returns the identity the inventory gives this Skill.
+    pub fn add_skill_files(&self, name: &str, files: &[NewSkillFile]) -> Result<String, String> {
+        if !files.iter().any(|file| file.path == "SKILL.md")
+            || files.iter().any(|file| {
+                file.path.split('/').any(|part| {
+                    // A hidden file is ordinary content. A path out of the folder is not.
+                    !plain_name(part.strip_prefix('.').unwrap_or(part))
+                        || part.eq_ignore_ascii_case(".git")
+                })
+            })
+        {
+            return Err("This Skill has files that cannot be added.".into());
+        }
+        self.add_to_library(name, |library, place| {
+            let staged = library.join(format!(".adding-{}", uuid::Uuid::new_v4()));
+            let write = || -> std::io::Result<()> {
+                for file in files {
+                    let path = staged.join(&file.path);
+                    std::fs::create_dir_all(path.parent().unwrap_or(&staged))?;
+                    std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&path)
+                        .and_then(|mut out| std::io::Write::write_all(&mut out, &file.bytes))?;
+                    #[cfg(unix)]
+                    if file.executable {
+                        use std::os::unix::fs::PermissionsExt;
+                        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+                    }
+                }
+                std::fs::rename(&staged, place)
+            };
+            let written = write();
+            if written.is_err() {
+                let _ = std::fs::remove_dir_all(&staged);
+            }
+            written
+        })
+    }
+
+    /// Add a folder the user chose. It stays where it is and the library links to it.
+    pub fn add_skill_folder(&self, folder: &Path) -> Result<String, String> {
+        let folder = path_spelling::canonical(folder).map_err(|_| "This folder is unavailable.")?;
+        if !folder.join("SKILL.md").is_file() {
+            return Err("Choose a folder that contains a SKILL.md file.".into());
+        }
+        let name = folder
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("Choose a folder with a plain name.")?
+            .to_owned();
+        self.add_to_library(&name, |_, place| folder_link::create(place, &folder))
+    }
+
+    fn add_to_library(
+        &self,
+        name: &str,
+        add: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+    ) -> Result<String, String> {
+        if !plain_name(name) {
+            return Err("This Skill's folder name cannot be used.".into());
+        }
+        let _writer = WRITING.try_lock().map_err(|_| BUSY)?;
+        let data = self.extension_context()?.data.ok_or(ADD)?;
+        let library = data.join("skills");
+        match std::fs::create_dir(&library) {
+            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+                return Err(ADD.into());
+            }
+            _ => (),
+        }
+        OpenWorkspace::open(&data)
+            .and_then(|root| root.entry(Path::new("skills"), true))
+            .map_err(|_| ADD)?;
+        let place = library.join(name);
+        if place.symlink_metadata().is_ok() {
+            return Err(format!("The library already has a Skill named {name}."));
+        }
+        add(&library, &place).map_err(|_| ADD)?;
+        path_spelling::canonical(&place)
+            .map(|folder| skill_id(&folder))
+            .map_err(|_| ADD.into())
+    }
+}
 
 impl Source {
     /// The Skill the user reviewed, still at the same place and unchanged.
@@ -82,6 +181,48 @@ impl Source {
                 }
                 folder_link::remove(&home.join(name))
                     .map_err(|_| "Could not remove the link. Check the folder permissions.")?;
+                Ok(true)
+            }
+            ExtensionEdit::RemoveSkill { name, revision } => {
+                let skill = self.reviewed_skill(name, revision)?;
+                if !self.library {
+                    return Err(STALE.into());
+                }
+                let deadline = Instant::now() + Duration::from_secs(4);
+                for (id, source) in sources {
+                    // Harness links name the Skill's own folder, so only deleting a copy breaks them.
+                    if skill.file.linked
+                        || source.library
+                        || !matches!(source.format, Format::SkillHome | Format::SkillDirectory)
+                    {
+                        continue;
+                    }
+                    let used = match source.inspect(id.clone(), deadline, &mut { LIMIT }) {
+                        Ok(Some(file)) => file.entries.iter().any(|entry| {
+                            entry
+                                .skill
+                                .as_ref()
+                                .is_some_and(|used| used.origin == skill.file.origin)
+                        }),
+                        Ok(None) | Err(Error::Missing) => false,
+                        Err(_) => {
+                            return Err(
+                                "Could not check every Skill folder, so nothing was removed."
+                                    .into(),
+                            );
+                        }
+                    };
+                    if used {
+                        return Err("Turn this Skill off in every harness first.".into());
+                    }
+                }
+                let place = home.join(name);
+                if skill.file.linked {
+                    folder_link::remove(&place)
+                } else {
+                    std::fs::remove_dir_all(&place)
+                }
+                .map_err(|_| "Could not remove this Skill. Check the folder permissions.")?;
                 Ok(true)
             }
             _ => Ok(false),

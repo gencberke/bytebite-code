@@ -3,7 +3,19 @@ import type { SessionController } from '@/app/session-controller'
 import type { SessionSource } from '@/app-source/session-source'
 import type { ProviderState } from '@/app-source/provider-source'
 import { Extensions } from '@/components/extensions/extensions'
+import type { ExtensionSources } from '@/components/extensions/extension-view'
 import { useExtensionLibrary } from './extension-library'
+
+function publicSources({
+  searchRegistry,
+  findSkills,
+  addSkill,
+  addSkillFolder
+}: NonNullable<SessionSource['extensions']>): ExtensionSources | undefined {
+  return searchRegistry && findSkills && addSkill && addSkillFolder
+    ? { searchRegistry, findSkills, addSkill, addSkillFolder }
+    : undefined
+}
 
 export function ExtensionsScreen({
   controller,
@@ -51,6 +63,7 @@ export function ExtensionsScreen({
       onBack={onBack}
       onClose={onClose}
       onAsk={onAsk}
+      sources={publicSources(source)}
     />
   )
 }

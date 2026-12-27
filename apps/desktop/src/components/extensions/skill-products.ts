@@ -51,14 +51,20 @@ export function skillAccess(product: SkillProduct, targets: NativeTarget[]): Ski
       const rule = entries
         .flatMap((item) => item.assignments?.() ?? [])
         .find(({ target }) => !target.project && target.harnesses.some((p) => p.id === harness.id))
-      const places = joined([...new Set(entries.map((item) => item.target.source))])
+      const places = joined([
+        ...new Set(
+          entries.map(({ target }) =>
+            target.owners?.includes(harness.id) ? 'its own Skill folder' : '~/' + target.source
+          )
+        )
+      ])
       if (usesSkill(product, harness.id)) {
         // A link other harnesses also read stays. The harness's own setting hides the Skill then.
         const own = entries.every((item) => item.skill!.unlink && item.target.harnesses.length === 1)
         return {
           harness,
           on: true,
-          note: own || rule ? (own ? 'Linked in ' : 'Read from ') + places : harness.name + ' always reads ' + places,
+          note: own || rule ? (own ? 'Linked in ' : 'Reads ') + places : harness.name + ' always reads ' + places,
           change: own ? entries[0]!.skill!.unlink : rule ? () => rule.apply(false) : undefined
         }
       }

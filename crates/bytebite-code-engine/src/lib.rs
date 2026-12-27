@@ -27,6 +27,7 @@ mod directory_identity;
 mod draft;
 mod editor;
 mod extensions;
+pub use extensions::NewSkillFile;
 pub mod external_sessions;
 mod folder_reads;
 mod history_canonical;
