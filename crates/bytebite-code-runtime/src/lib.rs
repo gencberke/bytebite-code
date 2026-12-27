@@ -140,7 +140,7 @@ pub struct VersionStatus {
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{Input, Job, Output, launcher};
+pub use linux::{Input, Job, Output, app_only_variable, launcher, limit_memory_arenas};
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod unix {

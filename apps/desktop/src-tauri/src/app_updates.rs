@@ -300,6 +300,11 @@ fn after_exit(pid: u32, program: impl AsRef<std::ffi::OsStr>) -> std::process::C
     // Only positional arguments cross the shell boundary. Bound the wait in
     // case shutdown stalls or the PID is reused.
     let mut command = std::process::Command::new("/bin/sh");
+    // The new instance would take an inherited limit for the user's own.
+    #[cfg(target_os = "linux")]
+    if let Some(name) = bytebite_code_runtime::app_only_variable() {
+        command.env_remove(name);
+    }
     command
         .args([
             "-c",

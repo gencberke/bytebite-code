@@ -29,6 +29,9 @@ async fn open_web_address(url: &Url) -> Result<(), String> {
     let mut launcher = {
         let mut command = Command::new("/usr/bin/gio");
         command.arg("open");
+        if let Some(name) = bytebite_code_runtime::app_only_variable() {
+            command.env_remove(name);
+        }
         command
     };
     let status = timeout(

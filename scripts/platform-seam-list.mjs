@@ -57,6 +57,7 @@ export const SEAMS = [
     files: [
       'crates/bytebite-code-runtime/src/lib.rs',
       'crates/bytebite-code-runtime/src/linux.rs',
+      'crates/bytebite-code-runtime/src/linux/memory_arenas.rs',
       'crates/bytebite-code-runtime/src/linux/process.rs',
       'crates/bytebite-code-runtime/src/linux/supervisor.rs',
       'crates/bytebite-code-runtime/src/probe.rs',
@@ -228,6 +229,10 @@ export const TESTS_OF_ONE_PLATFORM = [
   {
     reason: 'Linux launch gates, reparenting, socket ownership and crash cleanup through the subreaper',
     files: ['crates/bytebite-code-runtime/tests/linux_owned_processes.rs']
+  },
+  {
+    reason: 'the glibc memory arena limit the Linux host sets for itself and WebKit',
+    files: ['crates/bytebite-code-runtime/tests/linux_memory_arenas.rs']
   },
   {
     reason:

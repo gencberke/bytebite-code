@@ -40,3 +40,8 @@ tempfile = "3"
 # Only the connection owner's dual-stack test opens a socket by hand.
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock"] }
+
+# Sets a process-wide limit before any other thread, so it has no harness.
+[[test]]
+name = "linux_memory_arenas"
+harness = false
