@@ -91,6 +91,10 @@ impl Engine {
                 .agent_task_wait(credential, wait)
                 .await
                 .map(|reply| Some(AgentReply::TaskWait(reply))),
+            Some(AgentCall::Extensions(call)) => self
+                .agent_extensions(credential, call)
+                .await
+                .map(|reply| Some(AgentReply::Extensions(reply))),
             // A start holds a blocking thread through its version check, as a
             // first message does; never the lock while the check runs.
             Some(AgentCall::StartSession(start)) => {
@@ -301,7 +305,8 @@ impl Engine {
                 | AgentCall::TaskWait(_)
                 | AgentCall::StartSession(_)
                 | AgentCall::SendMessage(_)
-                | AgentCall::Delegate(_),
+                | AgentCall::Delegate(_)
+                | AgentCall::Extensions(_),
             ) => Err(endpoint_error()),
         }
     }

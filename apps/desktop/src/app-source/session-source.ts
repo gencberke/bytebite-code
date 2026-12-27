@@ -83,6 +83,8 @@ export interface SessionSource {
       request: import('../generated/contracts').MarketplaceRequest,
       signal?: AbortSignal
     ): Promise<import('../generated/contracts').MarketPlugin[]>
+    /** The user finished with an agent's proposal. */
+    resolveProposal?(sessionId: string, proposalId: string, accepted: boolean): Promise<void>
     change(change: import('../generated/contracts').ExtensionChange): Promise<void>
     /** The harness opens the browser. Aborting stops it. */
     signIn(request: import('../generated/contracts').ServerSignIn, signal: AbortSignal): Promise<void>

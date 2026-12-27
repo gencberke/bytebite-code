@@ -207,6 +207,21 @@ export function SessionScreen({
       )
     }
   }
+  // The message waits in a new Session's draft. Text already there stays.
+  const askAgent = async (text: string) => {
+    workspace.hideSettings()
+    await openDraft()
+    const composer = workspace.active().composer
+    const draft = composer.readDraft() ?? ''
+    if (!draft.endsWith(text)) composer.setDraft(draft.trim() ? draft.trimEnd() + '\n\n' + text : text)
+    requestAnimationFrame(() => {
+      const input = document.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Message"]:not([data-pane-active="false"] *)'
+      )
+      input?.focus({ preventScroll: true })
+      input?.setSelectionRange(input.value.length, input.value.length)
+    })
+  }
   const showFind =
     search && selected && !covered
       ? () => {
@@ -469,6 +484,7 @@ export function SessionScreen({
             onBack={extensionBack}
             opening={settings.extensions}
             onClose={closeExtensions}
+            onAsk={(text) => void askAgent(text)}
           />
         )
       }

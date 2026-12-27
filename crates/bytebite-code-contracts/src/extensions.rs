@@ -88,6 +88,8 @@ pub struct ExtensionInventory {
     pub partial: bool,
     /// Profiles whose harness can sign in to a server from the app.
     pub sign_in: Vec<String>,
+    /// Servers an agent proposed, by their ID in the harness's file.
+    pub added_by: std::collections::BTreeMap<String, AddedBy>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
@@ -156,6 +158,10 @@ pub struct ExtensionChange {
     pub id: String,
     pub revision: String,
     pub edit: ExtensionEdit,
+    /// The approved proposal this addition comes from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub proposal: Option<String>,
 }
 
 /// Browsing this catalog is explicit. A local inventory never starts a CLI.
@@ -206,4 +212,60 @@ pub struct MarketplaceRequest {
     pub instance: String,
     pub binding: String,
     pub change: Option<PluginChange>,
+}
+
+/// What an agent asks the user to change. It waits for the user in every work mode.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionProposal {
+    pub id: String,
+    pub session_id: String,
+    pub provider_instance: String,
+    pub reason: Option<String>,
+    pub change: ProposedChange,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ProposedChange {
+    /// The address the agent named, so the user can review it.
+    AddServer {
+        name: String,
+        url: String,
+        /// Chosen when the card opens. The user can change them.
+        instances: Vec<String>,
+    },
+    ChangeServer {
+        name: String,
+        action: ServerAction,
+        entries: Vec<ProposedEntry>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ServerAction {
+    TurnOn,
+    TurnOff,
+    Remove,
+}
+
+/// One declaration: the opaque file and the server's ID in it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposedEntry {
+    pub file: String,
+    pub name: String,
+}
+
+/// The agent whose approved proposal added a server.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AddedBy {
+    pub provider: String,
+    pub session: String,
 }

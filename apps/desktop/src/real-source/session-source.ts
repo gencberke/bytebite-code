@@ -218,6 +218,8 @@ export function createRealSessionSource(): RealSessionSource {
         }
       },
       change: (change) => invoke('change_extension', { change }),
+      resolveProposal: (sessionId, proposalId, accepted) =>
+        invoke('resolve_extension_proposal', { sessionId, proposalId, accepted }),
       signIn: async (request, signal) => {
         signal.throwIfAborted()
         const readId = crypto.randomUUID()

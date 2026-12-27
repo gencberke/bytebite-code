@@ -260,6 +260,7 @@ pub(super) fn control(
     }
     Ok(SessionControl {
         restart_continuation: None,
+        extension_proposal: None,
         checkout: None,
         epoch: state.epoch.clone(),
         sequence: state.sequence,

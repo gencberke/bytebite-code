@@ -9,7 +9,7 @@ import { PluginMarketplace } from './plugin-marketplace'
 import { ExtensionUpdates } from './extension-updates'
 import { ExtensionAssignments } from './extension-assignments'
 import { ResourceIcon } from './extension-artwork'
-import { Directory, type Collection } from './extension-directory'
+import { Directory, matches, type Collection } from './extension-directory'
 import { ExtensionEdit, targetName, type Edit } from './extension-edit'
 import {
   allExtensions,
@@ -21,6 +21,7 @@ import {
   type LibraryFilter
 } from './extension-library'
 import type { InstalledExtension, LocalLibrary } from './extension-view'
+import { changeExtension, changeSetup, findExtension } from './extension-requests'
 import { listed, ServerAddDialog, type NewServer } from './server-add-dialog'
 import { ServerDetail } from './server-detail'
 import { serverCollections, serverDirectory, type ServerListing } from './server-directory'
@@ -117,6 +118,21 @@ function Selection({
   )
 }
 
+/** A quiet way to hand the setup to an agent. It only prepares a message. */
+function AgentPrompt({ title, text, ask }: { title: string; text: string; ask: () => void }) {
+  return (
+    <div className="surface-inset flex flex-wrap items-center gap-x-4 gap-y-3 p-4">
+      <div className="min-w-0 flex-1 basis-60">
+        <p className="font-medium">{title}</p>
+        <p className="text-muted-foreground">{text}</p>
+      </div>
+      <Button variant="outline" onClick={ask}>
+        Ask an agent
+      </Button>
+    </div>
+  )
+}
+
 function inScope(item: InstalledExtension, filter: LibraryFilter) {
   const { target } = item
   return (
@@ -140,9 +156,21 @@ type Props = {
   refresh: () => void
   onBack: RefObject<(() => boolean) | null>
   onClose: () => void
+  onAsk: (text: string) => void
 }
 
-export function Extensions({ opening, library, projects, harnesses, loading, error, refresh, onBack, onClose }: Props) {
+export function Extensions({
+  opening,
+  library,
+  projects,
+  harnesses,
+  loading,
+  error,
+  refresh,
+  onBack,
+  onClose,
+  onAsk
+}: Props) {
   const [section, go] = useState<'Installed' | 'Discover' | 'Updates'>(opening ? 'Installed' : 'Discover')
   const [filter, change] = useState(opening ?? allExtensions)
   const [search, type] = useState('')
@@ -271,6 +299,7 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
       : blocked
         ? 'Blocked'
         : 'Off'
+    const agent = declared.find((item) => item.addedBy)?.addedBy?.agent
     const names = [...new Set(entry.projects.map((item) => item.target.project!.name))]
     rows.push({
       id: entry.id,
@@ -281,7 +310,13 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
       providers: [...providers.values()].map((p) => p.provider),
       scope,
       summary: scope,
-      hint: names.length ? (entry.defaults.length ? 'Also set in ' : 'Only in ') + joined(names) : undefined,
+      hint:
+        [
+          names.length && (entry.defaults.length ? 'Also set in ' : 'Only in ') + joined(names),
+          agent && 'Added by ' + agent
+        ]
+          .filter(Boolean)
+          .join(' · ') || undefined,
       open: () => open(entry)
     })
   }
@@ -441,6 +476,13 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
                 ) : (
                   <InstalledList rows={rows} />
                 )}
+                {targets.length > 0 && (
+                  <AgentPrompt
+                    title="Want to change your setup?"
+                    text="Tell an agent, such as “Turn off Linear in Codex”. You approve each change."
+                    ask={() => onAsk(changeSetup)}
+                  />
+                )}
               </div>
             ) : (
               <>
@@ -465,6 +507,19 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
                   collection={collection}
                   selectCollection={browse}
                 />
+                {search.trim() ? (
+                  <Button variant="ghost" className="self-start" onClick={() => onAsk(findExtension(search))}>
+                    {serverDirectory.some((entry) => matches(entry, search, ''))
+                      ? 'Ask an agent to set it up'
+                      : 'Ask an agent to find it'}
+                  </Button>
+                ) : (
+                  <AgentPrompt
+                    title="Not sure what you need?"
+                    text="Describe the task. An agent can find an extension and ask before adding it."
+                    ask={() => onAsk(findExtension(''))}
+                  />
+                )}
               </>
             ))}
         </div>
@@ -490,6 +545,7 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
                 signIns={signIns}
                 refresh={refresh}
                 open={open}
+                onAsk={() => onAsk(changeExtension(product.name))}
                 addToProject={
                   input && projectTargets.some((target) => !installedIn.includes(target.id))
                     ? () =>
@@ -547,6 +603,7 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
           refresh={refresh}
           reloading={loading}
           close={() => add(undefined)}
+          ask={onAsk}
           view={(item) => {
             const added = products.find((entry) => [...entry.defaults, ...entry.projects].includes(item))
             add(undefined)

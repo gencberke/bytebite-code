@@ -3,6 +3,7 @@
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod edit;
 mod marketplace;
+pub(crate) mod proposals;
 pub(crate) mod servers;
 
 static WRITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -63,6 +64,12 @@ struct Inventory {
     projects: Vec<Project>,
 }
 
+/// A finished edit, or the one its harness still has to make.
+struct Written {
+    command: Option<(String, ServerChange)>,
+    added: Option<String>,
+}
+
 impl Engine {
     fn extension_context(&self) -> Result<Inventory, String> {
         let state = self.0.lock_state()?;
@@ -107,6 +114,7 @@ impl Engine {
                     .collect()
             },
             partial,
+            added_by: self.added_by(),
             sign_in: context
                 .providers
                 .instance_ids()
@@ -178,7 +186,7 @@ impl Engine {
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     pub fn change_extension(&self, change: ExtensionChange) -> Result<(), String> {
         let _writer = WRITING.try_lock().map_err(|_| BUSY)?;
-        match self.write_extension(change)? {
+        match self.write_extension(change)?.command {
             Some(_) => Err("This change needs the harness.".into()),
             None => Ok(()),
         }
@@ -186,10 +194,7 @@ impl Engine {
 
     /// Write a change, or return the one its harness must make with its own command.
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-    fn write_extension(
-        &self,
-        change: ExtensionChange,
-    ) -> Result<Option<(String, ServerChange)>, String> {
+    fn write_extension(&self, change: ExtensionChange) -> Result<Written, String> {
         let context = self.extension_context()?;
         let mut list = Sources::default();
         let deadline = Instant::now() + Duration::from_secs(4);
@@ -244,9 +249,16 @@ impl Engine {
                 &uuid::Uuid::new_v4().simple().to_string()[..16]
             ));
         }
+        let added = match &change.edit {
+            bytebite_code_contracts::ExtensionEdit::AddServer { name, .. } => Some(name.clone()),
+            _ => None,
+        };
         let skill_path = source.assignment(&change.edit, &sources)?;
         if source.harness_owned() {
-            return source.command(&change).map(Some);
+            return Ok(Written {
+                command: Some(source.command(&change)?),
+                added,
+            });
         }
         let storage = self
             .0
@@ -289,7 +301,10 @@ impl Engine {
         for instance in source.readers {
             self.forget_command_catalogs(&mut state, &instance);
         }
-        Ok(None)
+        Ok(Written {
+            command: None,
+            added,
+        })
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]

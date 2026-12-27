@@ -260,6 +260,9 @@ impl Engine {
             };
             Ok(SessionControl {
                 restart_continuation: state.restart_view(session_id),
+                extension_proposal: state
+                    .live(session_id)
+                    .and_then(|live| live.extension_proposal.clone()),
                 checkout: None,
                 epoch: state.epoch.clone(),
                 sequence: state.sequence,

@@ -116,6 +116,8 @@ impl Changes {
             | UsageLimitsRemoved { .. }
             | CommandCatalogChanged { .. }
             | CommandCatalogRemoved { .. }
+            // The phone cannot review a change to this computer's files.
+            | ExtensionProposalChanged { .. }
             | SettingChanged { .. }
             | SettingRemoved { .. }
             | DraftChanged { .. }

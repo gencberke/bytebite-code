@@ -88,6 +88,30 @@ Updates compares [local marketplace](https://developers.openai.com/plugins/build
 entries under `plugins/` with matching Codex cache manifests for each
 profile. This comparison is local and only checks semantic versions.
 
+### Agent proposals
+
+A main Session's agent can call `extensions` to list MCP servers or propose
+adding, switching or removing one. The list has names, harnesses and states,
+without addresses or another Project's entries.
+
+- A proposal changes nothing. A card in that Session waits for the user in
+  every work mode, Full access included, because the server also loads in
+  later Sessions. The call returns at once and the answer is not sent back.
+- An addition preselects only the asking harness. The user picks the harnesses
+  and the Project. Changes cover profile entries only.
+- One proposal waits per Session and a newer one replaces it. It is kept in
+  memory, so Quit drops it. A declined change is refused for the rest of
+  that Turn.
+- The engine accepts the same HTTPS addresses as the Add dialog. A server that
+  needs a key or a command stays with the user.
+- Side chats and delegated children cannot propose. The phone does not show
+  the card.
+- Installed names the agent and Session behind an approved addition. Settings
+  keep that note by the server's native ID, without its address.
+- **Ask an agent** in Discover, Installed, the Add dialog and a server's
+  details prepares a new Session's draft. It keeps text already there and
+  never sends it.
+
 ### Plugin marketplaces
 
 Opening Extensions, typing a search and checking local versions start no CLI
@@ -272,8 +296,8 @@ approved preview in the assembled app.
 
 The owner liked the direction on 2026-12-27 and asked for agent entry points
 in management too, then asked to connect it. MCP servers are connected as
-described above. Skills, plugins, GitHub and folder sources, the MCP Registry
-and agent proposals are not.
+described above, including agent proposals. Skills, plugins, GitHub and folder
+sources and the MCP Registry are not.
 The [preview](../../apps/desktop/src/components/extensions/shared-extensions.fixture.tsx)
 simulates every result.
 
@@ -289,12 +313,6 @@ simulates every result.
   can use a plugin in one harness and Skill files in another.
 - **Discover** searches reviewed listings locally. The MCP Registry is asked
   only on request, and its results name an unverified publisher.
-- **An agent** can propose an extension through the app's endpoint. The
-  proposal always waits for the user, in every work mode, and preselects only
-  the asking harness. Installed names the agent and Session. "Ask an agent"
-  prepares a draft and never sends it. It also appears below Installed and
-  in a product's details, where the agent proposes a change to approve.
-  These buttons carry text without an AI icon.
 
 Prove before building: hiding a Skill from Antigravity while Codex keeps it,
 links on Windows, and whether an open Session can load a new extension

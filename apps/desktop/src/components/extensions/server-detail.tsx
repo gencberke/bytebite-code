@@ -126,6 +126,7 @@ export function ServerDetail({
   refresh,
   open,
   addToProject,
+  onAsk,
   removed
 }: {
   product: ServerProduct
@@ -136,6 +137,7 @@ export function ServerDetail({
   refresh: () => void
   open: (item: InstalledExtension) => void
   addToProject?: () => void
+  onAsk: () => void
   removed: () => void
 }) {
   const [removing, ask] = useState<InstalledExtension['target']['id'][]>()
@@ -143,6 +145,7 @@ export function ServerDetail({
   const [pending, wait] = useState(false)
   const [error, fail] = useState('')
   const declared = [...product.defaults, ...product.projects]
+  const agent = declared.find((item) => item.addedBy)?.addedBy
   const removable = declared.filter((item) => item.remove)
   const listed = removable.filter((item) => removing?.includes(item.target.id))
   const rows = [
@@ -200,6 +203,11 @@ export function ServerDetail({
           </Button>
         )}
       </header>
+      {agent && (
+        <p className="text-muted-foreground">
+          Added by {agent.agent} in “{agent.session}”
+        </p>
+      )}
       <section className="space-y-2">
         <h2 className="text-reading font-medium">Harnesses</h2>
         <p className="text-muted-foreground">
@@ -220,6 +228,9 @@ export function ServerDetail({
             />
           ))}
         </div>
+        <Button variant="ghost" size="sm" className="-ml-3" onClick={onAsk}>
+          Ask an agent to change this
+        </Button>
       </section>
       {(product.projects.length > 0 || addToProject) && (
         <section className="space-y-2">

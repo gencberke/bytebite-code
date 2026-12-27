@@ -293,6 +293,8 @@ struct State {
     // Installations and sign-ins started from the app, by instance.
     setup_jobs: HashMap<String, provider_setup::SetupRun>,
     server_sign_ins: HashMap<uuid::Uuid, extensions::servers::ServerSignInRun>,
+    /// The last change declined in each Session, and the Turn that proposed it.
+    declined_extensions: HashMap<String, (String, bytebite_code_contracts::ProposedChange)>,
     provider_observed_versions: HashMap<String, (u64, String)>,
     /// The models each instance's last check listed, before what Sessions
     /// reported is merged in (GEN-302 slice 5).
@@ -431,6 +433,7 @@ impl State {
             }
             EntityUpdate::SessionRemoved { session_id } => {
                 self.reported_requests.forget_parent(session_id);
+                self.declined_extensions.remove(session_id);
                 self.turn_changes.cancel_session(session_id);
                 if let Some(session) = self.sessions.remove(session_id) {
                     self.forget_turn_workspace(&session.summary.workspace);
@@ -1069,6 +1072,7 @@ impl Engine {
             provider_check_generations: HashMap::new(),
             setup_jobs: HashMap::new(),
             server_sign_ins: HashMap::new(),
+            declined_extensions: HashMap::new(),
             provider_observed_versions: HashMap::new(),
             listed_models: HashMap::new(),
             provider_check_attempted: HashSet::new(),

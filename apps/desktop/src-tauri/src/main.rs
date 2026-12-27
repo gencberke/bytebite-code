@@ -589,6 +589,16 @@ async fn sign_in_to_server(
 }
 
 #[tauri::command]
+fn resolve_extension_proposal(
+    engine: State<'_, Engine>,
+    session_id: String,
+    proposal_id: String,
+    accepted: bool,
+) -> Result<(), String> {
+    engine.resolve_extension_proposal(&session_id, &proposal_id, accepted)
+}
+
+#[tauri::command]
 async fn change_extension(
     engine: State<'_, Engine>,
     change: bytebite_code_contracts::ExtensionChange,
@@ -982,6 +992,7 @@ fn main() {
             cancel_plugin_read,
             change_extension,
             sign_in_to_server,
+            resolve_extension_proposal,
             preview_external_sessions,
             import_external_session,
             refresh_external_session,

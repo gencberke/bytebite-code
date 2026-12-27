@@ -119,6 +119,7 @@ fn local_inventory_keeps_targets_separate_and_rejects_stale_edits() {
                 && file.entries.iter().any(|e| e.name == "check"))
     );
     let change = ExtensionChange {
+        proposal: None,
         id: codex.id.clone(),
         revision: codex.revision.clone(),
         edit: ExtensionEdit::SetEnabled {
@@ -189,6 +190,7 @@ fn local_inventory_keeps_targets_separate_and_rejects_stale_edits() {
             })
             .unwrap();
         let request = ExtensionChange {
+            proposal: None,
             id: target.id.clone(),
             revision: target.revision.clone(),
             edit: ExtensionEdit::AddServer {
@@ -240,6 +242,7 @@ fn local_inventory_keeps_targets_separate_and_rejects_stale_edits() {
         assert!(
             engine
                 .change_extension(ExtensionChange {
+                    proposal: None,
                     id: other_target.id.clone(),
                     revision: other_target.revision.clone(),
                     edit: ExtensionEdit::AddServer {
@@ -319,6 +322,7 @@ fn claude_project_plugins_and_servers_write_only_to_the_selected_project() {
     };
     let change = |file: &bytebite_code_contracts::ExtensionFile, edit| {
         engine.change_extension(ExtensionChange {
+            proposal: None,
             id: file.id.clone(),
             revision: file.revision.clone(),
             edit,
@@ -503,6 +507,7 @@ async fn a_large_skill_inventory_does_not_disable_profile_plugins() {
     assert!(target.writer.is_some());
     engine
         .change_extension(ExtensionChange {
+            proposal: None,
             id: target.id.clone(),
             revision: target.revision.clone(),
             edit: ExtensionEdit::SetEnabled {
@@ -594,6 +599,7 @@ fn project_case_rename_cannot_expose_staged_profile_settings() {
         .find(|f| f.source == "config.toml")
         .unwrap();
     let result = engine.change_extension(ExtensionChange {
+        proposal: None,
         id: file.id.clone(),
         revision: file.revision.clone(),
         edit: ExtensionEdit::SetEnabled {
@@ -692,6 +698,7 @@ fn a_custom_server_reaches_another_harness_without_its_address_leaving_the_engin
     let copy = |server: &str| {
         let (from, to) = files();
         engine.change_extension(ExtensionChange {
+            proposal: None,
             id: to.id,
             revision: to.revision,
             edit: ExtensionEdit::CopyServer {
@@ -715,6 +722,7 @@ fn a_custom_server_reaches_another_harness_without_its_address_leaving_the_engin
 
     engine
         .change_extension(ExtensionChange {
+            proposal: None,
             id: from.id,
             revision: from.revision,
             edit: ExtensionEdit::RemoveServer {

@@ -39,6 +39,7 @@ pub enum AgentCall {
     TaskCancel(TaskCall),
     TaskAnswer(TaskAnswerCall),
     TaskWait(TaskWaitCall),
+    Extensions(ExtensionsCall),
 }
 
 /// Without a provider this is the compact overview. A provider selects
@@ -286,6 +287,7 @@ pub enum AgentReply {
     TaskCancel(AgentTaskCancel),
     TaskAnswer(AgentTaskAnswer),
     TaskWait(AgentTaskWait),
+    Extensions(AgentExtensions),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -793,4 +795,60 @@ impl From<AgentCallError> for AgentCallFailure {
     fn from(error: AgentCallError) -> Self {
         Self::Refused(error)
     }
+}
+
+/// Lists MCP servers, or asks the user to change them (`extensions`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExtensionsCall {
+    pub action: ExtensionsAction,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    /// Provider instances. An addition starts with the caller's own.
+    #[serde(default)]
+    pub harnesses: Option<Vec<String>>,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtensionsAction {
+    List,
+    AddServer,
+    TurnOn,
+    TurnOff,
+    Remove,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum AgentExtensions {
+    List {
+        servers: Vec<AgentServer>,
+        harnesses: Vec<String>,
+        /// Some servers or sources are missing from the list.
+        partial: bool,
+    },
+    Proposed {
+        status: String,
+        next: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentServer {
+    pub name: String,
+    pub used_in: Vec<AgentServerUse>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentServerUse {
+    pub harness: String,
+    /// Declared by the caller's project instead of the user's profile.
+    pub project: bool,
+    /// Null when the harness decides.
+    pub enabled: Option<bool>,
 }

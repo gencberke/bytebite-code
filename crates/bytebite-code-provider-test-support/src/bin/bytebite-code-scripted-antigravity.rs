@@ -525,6 +525,7 @@ impl Peer {
             "task_answer",
             "task_wait",
             "update_progress",
+            "extensions",
         ] {
             let call = json!({"toolCallId":tool,"title":name,"kind":"other",
                               "status":"pending","name":format!("mcp_bytebite-code_{name}"),"rawInput":{}});

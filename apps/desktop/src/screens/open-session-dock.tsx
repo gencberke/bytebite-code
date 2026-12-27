@@ -1,4 +1,5 @@
 import { ComposerTray } from '@/components/composer/composer-tray'
+import { deferredScreen } from './deferred-screen'
 import { useSyncExternalStore, type ReactNode } from 'react'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { SelectedSessionView, SessionController } from '@/app/session-controller'
@@ -15,6 +16,10 @@ import { SenderLine } from './message-sender'
 import { SessionEditorNotice } from './session-editor-notice'
 import { useFollowUpBehavior } from './session-composer'
 import { workControlView } from './work-control-mapping'
+
+const { Deferred: ExtensionProposal } = deferredScreen(() =>
+  import('./extension-proposal').then((module) => module.SessionExtensionProposal)
+)
 
 /** The open Session's dock: history reads, work control, approvals and questions. */
 export function OpenSessionDock({
@@ -37,6 +42,8 @@ export function OpenSessionDock({
   const { selected, work: control } = view
   const backgroundTasks = controller.source.backgroundTasks
   const { answer } = controller
+  const proposal = view.control?.extensionProposal
+  const extensions = controller.source.extensions
   const turn = view.control?.latestTurn ?? undefined
   const stopRequested = useSyncExternalStore(controller.composerView.subscribe, () => {
     const composer = controller.composerView.read()
@@ -115,6 +122,16 @@ export function OpenSessionDock({
                 </div>
               ))
           : null}
+        {!storageError && proposal && proposal.sessionId === selected && extensions?.resolveProposal ? (
+          <div key={proposal.id} data-extension-proposal={proposal.id}>
+            <ExtensionProposal
+              controller={controller}
+              source={extensions}
+              proposal={proposal}
+              workspace={view.control!.summary.workspace}
+            />
+          </div>
+        ) : null}
         {workView && selected ? (
           <QueueTray
             key={selected}

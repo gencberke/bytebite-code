@@ -240,6 +240,9 @@ pub struct SessionControl {
     pub restart_continuation: Option<super::RestartContinuation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub extension_proposal: Option<super::ExtensionProposal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub checkout: Option<super::WorkspaceCheckout>,
     pub epoch: String,
     pub sequence: u32,

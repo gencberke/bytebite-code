@@ -12,7 +12,8 @@ export type NativeTarget = {
   harnesses: (LibraryOption & { provider: ProviderView })[]
   source: string
   approval?: boolean
-  add?: (server: ServerInput) => Promise<void>
+  /** Name the agent's proposal when the server comes from one. */
+  add?: (server: ServerInput, proposal?: string) => Promise<void>
 }
 
 export type Assignment = {
@@ -34,6 +35,8 @@ export type InstalledExtension = ExtensionIdentity & {
   setEnabled?: (enabled: boolean) => Promise<void>
   /** Equal values name the same server address. */
   endpoint?: string
+  /** The agent whose approved proposal added it. */
+  addedBy?: { agent: string; session: string }
   /** Set when another harness can receive this server without losing settings. */
   origin?: Extract<ServerInput, { from: unknown }>['from']
   remove?: () => Promise<void>
@@ -62,3 +65,14 @@ export type LocalLibrary = {
   versions: { id: string; scope: string; name: string; cached: string; offered: string; newer: boolean }[]
   partial: boolean
 }
+
+/** What an agent asks to change. The user decides on its card. */
+export type ProposedExtension =
+  | { kind: 'addServer'; name: string; url: string; instances: string[] }
+  | {
+      kind: 'changeServer'
+      name: string
+      action: 'turnOn' | 'turnOff' | 'remove'
+      /** One declaration each: its file and the server's ID there. */
+      entries: { file: string; name: string }[]
+    }

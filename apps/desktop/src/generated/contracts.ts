@@ -301,7 +301,11 @@ export type ExtensionInventory = { files: Array<ExtensionFile>, comparisons: Arr
 /**
  * Profiles whose harness can sign in to a server from the app.
  */
-signIn: Array<string>, };
+signIn: Array<string>,
+/**
+ * Servers an agent proposed, by their ID in the harness's file.
+ */
+addedBy: { [key in string]: AddedBy }, };
 
 export type ExtensionEdit = { "kind": "setEnabled", extension: ExtensionKind, name: string, enabled: boolean, } | { "kind": "projectPlugin", profile: string, profileRevision: string, name: string, enabled: boolean | null, } | { "kind": "skillRule", directory: string, name: string, revision: string, enabled: boolean | null, } | { "kind": "blockServer", declaration: string, sourceRevision: string, name: string, blocked: boolean, } | { "kind": "addServer", name: string, url: string,
 /**
@@ -309,13 +313,31 @@ export type ExtensionEdit = { "kind": "setEnabled", extension: ExtensionKind, na
  */
 enabled: boolean, } | { "kind": "copyServer", declaration: string, sourceRevision: string, server: string, name: string, enabled: boolean, } | { "kind": "removeServer", name: string, };
 
-export type ExtensionChange = { id: string, revision: string, edit: ExtensionEdit, };
+export type ExtensionChange = { id: string, revision: string, edit: ExtensionEdit,
+/**
+ * The approved proposal this addition comes from.
+ */
+proposal?: string, };
 
 export type ServerSignIn = { instance: string,
 /**
  * The file that declares it.
  */
 id: string, name: string, };
+
+export type AddedBy = { provider: string, session: string, };
+
+export type ServerAction = "turnOn" | "turnOff" | "remove";
+
+export type ProposedEntry = { file: string, name: string, };
+
+export type ProposedChange = { "kind": "addServer", name: string, url: string,
+/**
+ * Chosen when the card opens. The user can change them.
+ */
+instances: Array<string>, } | { "kind": "changeServer", name: string, action: ServerAction, entries: Array<ProposedEntry>, };
+
+export type ExtensionProposal = { id: string, sessionId: string, providerInstance: string, reason: string | null, change: ProposedChange, };
 
 export type ProviderCommandKind = "command" | "skill";
 
@@ -954,7 +976,7 @@ archiveWait?: ArchiveWait,
  */
 runningDelegatedTasks?: number, };
 
-export type EngineUpdate = { "kind": "providerUpdatesChanged", updates: ProviderUpdates, } | { "kind": "usageLimitsChanged", limits: ProviderUsageLimits, } | { "kind": "usageLimitsRemoved", providerInstance: string, } | { "kind": "commandCatalogChanged", catalog: CommandCatalog, } | { "kind": "commandCatalogRemoved", providerInstance: string, workspace: string, } | { "kind": "providerProfilesChanged", profiles: Array<ProviderProfile>, } | { "kind": "removedProvidersChanged", removed: Array<RemovedProvider>, } | { "kind": "providerCheckRemoved", providerInstance: string, } | { "kind": "providerCheckChanged", check: ProviderCheck, } | { "kind": "settingChanged", setting: Setting, } | { "kind": "settingRemoved", key: string, } | { "kind": "projectChanged", project: Project, } | { "kind": "projectRemoved", projectId: string, } | { "kind": "sessionRemoved", sessionId: string, } | { "kind": "sessionChanged", session: SessionSummary, } | { "kind": "sessionArchived", sessionId: string, } | { "kind": "turnChanged", sessionId: string, turn: TurnOverview, } | { "kind": "itemChanged", sessionId: string, item: HistoryItem, } | { "kind": "requestChanged", sessionId: string, request: ApprovalRequest | null, history: HistoryRequest, } | { "kind": "backgroundTaskChanged", sessionId: string, task: BackgroundTask, } | { "kind": "contentAppended", sessionId: string, itemId: string, field: ContentField, previousRevision: string, value: HistoryTextValue, fragment: string, trimStartBytes: number, outputDroppedBytes: number | null, } | { "kind": "restartContinuationChanged", sessionId: string, continuation: RestartContinuation | null, } | { "kind": "sessionControlChanged", sessionId: string, runtimePresent: boolean, hasBackgroundTasks?: boolean, waitingForBackgroundTasks?: boolean, } | { "kind": "draftChanged", draft: DraftState | null, } | { "kind": "storageChanged", storage: StorageState, } | { "kind": "runtimeRecoveryChanged", error: string | null, } | { "kind": "checkoutSwitched", sessionIds: Array<string>, } | { "kind": "worktreeRemoval", outcome: WorktreeRemovalOutcome, } | { "kind": "resourceUsageChanged", sample: ResourceUsageSample, };
+export type EngineUpdate = { "kind": "providerUpdatesChanged", updates: ProviderUpdates, } | { "kind": "usageLimitsChanged", limits: ProviderUsageLimits, } | { "kind": "usageLimitsRemoved", providerInstance: string, } | { "kind": "commandCatalogChanged", catalog: CommandCatalog, } | { "kind": "commandCatalogRemoved", providerInstance: string, workspace: string, } | { "kind": "providerProfilesChanged", profiles: Array<ProviderProfile>, } | { "kind": "removedProvidersChanged", removed: Array<RemovedProvider>, } | { "kind": "providerCheckRemoved", providerInstance: string, } | { "kind": "providerCheckChanged", check: ProviderCheck, } | { "kind": "settingChanged", setting: Setting, } | { "kind": "settingRemoved", key: string, } | { "kind": "projectChanged", project: Project, } | { "kind": "projectRemoved", projectId: string, } | { "kind": "sessionRemoved", sessionId: string, } | { "kind": "sessionChanged", session: SessionSummary, } | { "kind": "sessionArchived", sessionId: string, } | { "kind": "turnChanged", sessionId: string, turn: TurnOverview, } | { "kind": "itemChanged", sessionId: string, item: HistoryItem, } | { "kind": "requestChanged", sessionId: string, request: ApprovalRequest | null, history: HistoryRequest, } | { "kind": "backgroundTaskChanged", sessionId: string, task: BackgroundTask, } | { "kind": "contentAppended", sessionId: string, itemId: string, field: ContentField, previousRevision: string, value: HistoryTextValue, fragment: string, trimStartBytes: number, outputDroppedBytes: number | null, } | { "kind": "restartContinuationChanged", sessionId: string, continuation: RestartContinuation | null, } | { "kind": "extensionProposalChanged", sessionId: string, proposal: ExtensionProposal | null, } | { "kind": "sessionControlChanged", sessionId: string, runtimePresent: boolean, hasBackgroundTasks?: boolean, waitingForBackgroundTasks?: boolean, } | { "kind": "draftChanged", draft: DraftState | null, } | { "kind": "storageChanged", storage: StorageState, } | { "kind": "runtimeRecoveryChanged", error: string | null, } | { "kind": "checkoutSwitched", sessionIds: Array<string>, } | { "kind": "worktreeRemoval", outcome: WorktreeRemovalOutcome, } | { "kind": "resourceUsageChanged", sample: ResourceUsageSample, };
 
 export type ContentField = "text" | "output";
 
@@ -1021,7 +1043,7 @@ limit?: TurnLimit,
  */
 limitContinuation?: LimitContinuation, userMessage: HistoryItem | null, openingNotice?: HistoryItem, finalAssistantMessage: HistoryItem | null, itemCount: number, requestCount: number, noticeCount: number, planCount: number, hasUnfinishedContent: boolean, hasUnfinishedMessageContent: boolean, };
 
-export type SessionControl = { restartContinuation?: RestartContinuation, checkout?: WorkspaceCheckout, epoch: string, sequence: number, sessionId: string, summary: SessionSummary, latestTurn: TurnOverview | null, runtimePresent: boolean, hasBackgroundTasks?: boolean, waitingForBackgroundTasks?: boolean, pendingRequests: Array<ApprovalRequest>, };
+export type SessionControl = { restartContinuation?: RestartContinuation, extensionProposal?: ExtensionProposal, checkout?: WorkspaceCheckout, epoch: string, sequence: number, sessionId: string, summary: SessionSummary, latestTurn: TurnOverview | null, runtimePresent: boolean, hasBackgroundTasks?: boolean, waitingForBackgroundTasks?: boolean, pendingRequests: Array<ApprovalRequest>, };
 
 export type HistoryRequest = { id: string, turnId: string, itemId: string | null, position: number, status: RequestStatus, isQuestion: boolean, hasSelectedOption: boolean, responseSubmitted: boolean, uncertain: boolean, title: HistoryTextValue, subject: HistoryTextValue, selectedOptionLabel: HistoryTextValue | null, questionCount: number, hasAnswers: boolean,
 /**

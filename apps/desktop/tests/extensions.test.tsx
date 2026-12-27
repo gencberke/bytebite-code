@@ -294,6 +294,7 @@ async function renderExtensions(
           refresh={() => update(library())}
           onBack={back}
           onClose={() => {}}
+          onAsk={() => {}}
         />
       </TooltipProvider>
     )
@@ -563,6 +564,7 @@ test('a failed native item edit keeps the dialog and retries with the fresh revi
             refresh={() => setLibrary(makeLibrary('r2'))}
             onBack={back}
             onClose={() => {}}
+            onAsk={() => {}}
           />
         </TooltipProvider>
       )
@@ -640,5 +642,83 @@ test('leaving the marketplace stops the pending catalog read', async () => {
     } finally {
       await React.act(async () => root.unmount())
     }
+  })
+})
+
+test('an agent’s proposal is added only where the user chooses, and declining changes nothing', async () => {
+  await withDom(async (window, flush) => {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const { ExtensionProposalCard } = await import('../src/components/extensions/proposal-card')
+    const calls: unknown[] = []
+    const items: InstalledExtension[] = []
+    const harness = (id: 'codex' | 'claude', name: string): NativeTarget => {
+      const target: NativeTarget = {
+        id,
+        source: id + '.json',
+        harnesses: [{ id, name, provider: { name, mark: id } }],
+        add: async (server, proposal) => {
+          calls.push([id, server.name, proposal])
+          items.push({
+            id: id + ':server',
+            name: 'ElevenLabs',
+            nativeName: server.name + '--bb-0123456789abcdef',
+            kind: 'MCP server',
+            service: 'ElevenLabs',
+            endpoint: 'same',
+            enabled: true,
+            target,
+            signIn: async () => {}
+          })
+        }
+      }
+      return target
+    }
+    const targets = [harness('codex', 'Codex'), harness('claude', 'Claude Code')]
+    const answers: boolean[] = []
+    const root = createRoot(window.document.getElementById('root')!)
+    const card = (id: string) =>
+      root.render(
+        <TooltipProvider key={id}>
+          <ExtensionProposalCard
+            id={id}
+            change={{
+              kind: 'addServer',
+              name: 'elevenlabs',
+              url: 'https://api.elevenlabs.io/v1/mcp',
+              instances: ['codex']
+            }}
+            agent="Codex"
+            reason="Record the voiceover."
+            library={{ items: [...items], targets, markets: [], versions: [], partial: false }}
+            projects={[]}
+            loading={false}
+            error={false}
+            refresh={() => card(id)}
+            resolve={(accepted) => answers.push(accepted)}
+            view={() => {}}
+          />
+        </TooltipProvider>
+      )
+    const { body } = window.document
+    await React.act(async () => card('first'))
+    await flush()
+    assert.match(body.textContent!, /Codex wants to add ElevenLabs/)
+    const box = (label: string) => body.querySelector(`[role="checkbox"][aria-label="${label}"]`)!
+    assert.equal(box('Codex').getAttribute('aria-checked'), 'true')
+    assert.equal(box('Claude Code').getAttribute('aria-checked'), 'false')
+    await React.act(async () => button(body, 'Not now')!.click())
+    assert.deepEqual([answers, calls], [[false], []])
+
+    await React.act(async () => card('second'))
+    await React.act(async () => button(body, 'Add')!.click())
+    await flush()
+    assert.deepEqual(calls, [['codex', 'elevenlabs', 'second']])
+    assert.ok(button(body, 'Sign in to ElevenLabs for Codex'))
+    assert.deepEqual(answers, [false])
+    await React.act(async () => button(body, 'Done')!.click())
+    assert.deepEqual(answers, [false, true])
+    await React.act(async () => root.unmount())
   })
 })

@@ -100,6 +100,8 @@ struct Script {
     /// The seconds the peer holds one agent endpoint call open; 0 for the
     /// default.
     call_seconds: std::sync::atomic::AtomicU32,
+    /// Where the instances keep `first.json` and `second.json` (GEN-386).
+    extensions: Mutex<Option<std::path::PathBuf>>,
 }
 
 impl Script {
@@ -149,6 +151,14 @@ struct Peer(Arc<Script>, bool);
 impl Provider for Peer {
     fn for_turn(&self) -> Arc<dyn Provider> {
         Arc::new(self.clone())
+    }
+
+    fn extension_home(&self) -> Option<std::path::PathBuf> {
+        self.0.extensions.lock().unwrap().clone()
+    }
+
+    fn extension_sources(&self) -> &'static [bytebite_code_provider::extensions::ExtensionSource] {
+        extension_proposals_tests::sources(self.1)
     }
 
     fn is_compaction(&self, text: &str, only_text: bool) -> bool {
@@ -2425,6 +2435,8 @@ mod delegated_tasks_tests;
 
 #[path = "agent_tasks_tests.rs"]
 mod agent_tasks_tests;
+#[path = "extension_proposals_tests.rs"]
+mod extension_proposals_tests;
 
 #[path = "delegated_children_tests.rs"]
 mod delegated_children_tests;
