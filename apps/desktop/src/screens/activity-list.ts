@@ -18,18 +18,12 @@ export function projectKey(computer: string | undefined, project: string | null)
   return project ? activityKey(computer, project) : 'none'
 }
 
-// The first and last dates are inclusive in the viewer's local time, even across DST.
-function dateBounds(period: string | undefined, today: number) {
-  if (!period) return
-  if (period === 'today' || period === 'week' || period === 'month') {
-    const start = new Date(today)
-    start.setDate(start.getDate() - (period === 'week' ? 6 : period === 'month' ? 29 : 0))
-    return [start.getTime(), Infinity] as const
-  }
-  const [first, last] = period.split('/')
-  const end = new Date(last + 'T00:00')
-  end.setDate(end.getDate() + 1)
-  return [new Date(first + 'T00:00').getTime(), end.getTime()] as const
+/** The first local midnight a period covers; calendar days, even across DST. */
+function periodStart(period: string | undefined, today: number) {
+  if (!period) return -Infinity
+  const start = new Date(today)
+  start.setDate(start.getDate() - (period === 'week' ? 6 : period === 'month' ? 29 : 0))
+  return start.getTime()
 }
 
 /** The sidebar and its keyboard shortcuts use the same projection. IDs are local to each computer. */
@@ -46,7 +40,7 @@ export function activityList<T extends ActivityPart>(
   const owners = new Map<SessionSummary, T>()
   for (const part of others ?? []) for (const session of part.sessions) owners.set(session, part)
   const owner = (session: SessionSummary) => owners.get(session) ?? own
-  const bounds = dateBounds(filters.date?.[0], today)
+  const since = periodStart(filters.date?.[0], today)
   let hidden = 0
   let filterExpiry: number | undefined
   const sections = activitySections(
@@ -78,7 +72,7 @@ export function activityList<T extends ActivityPart>(
               filters.worktree.includes(
                 (part.checkouts?.get(session.workspace)?.isWorktree ?? !!session.worktree) ? 'linked' : 'plain'
               )) &&
-            (!bounds || (session.lastActivityAtMs >= bounds[0] && session.lastActivityAtMs < bounds[1]))
+            session.lastActivityAtMs >= since
           const visible = matches || (kept !== undefined && activityKey(part.id, session.id) === kept)
           if (!visible && attention) hidden++
           return visible

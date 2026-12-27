@@ -1,41 +1,37 @@
-import { defaultFilters, filterKeys, type FilterPreferences } from '../lib/activity-filters.ts'
+import { datePeriods, filterKeys, type ActivityFilters } from '../lib/activity-filters.ts'
 import { ViewStore } from './view-store.ts'
 
 // Filters contain computer and project identifiers. Keep them on the viewing device,
 // including when another computer owns the sidebar view and grouping.
 const key = 'bytebite.activityFilters'
-type ActivityView = FilterPreferences & {
+type ActivityView = {
+  filters: ActivityFilters
   folded: string[]
   /** The Session opened from the filtered list. Opening reads it, which must not take its card away. */
   opened?: string
 }
 const windows = new WeakMap<Window, ViewStore<ActivityView>>()
 
-function restore(): FilterPreferences {
+function restore(): ActivityFilters {
+  const filters: ActivityFilters = {}
   try {
-    const data = JSON.parse(window.localStorage.getItem(key) ?? 'null')
-    if (!Array.isArray(data?.pinned) || !data.filters) return defaultFilters
-    const pinned: FilterPreferences['pinned'] = []
-    for (const item of data.pinned) {
-      if (filterKeys.includes(item) && !pinned.includes(item)) pinned.push(item)
-      if (pinned.length === 2) break
-    }
-    const filters: FilterPreferences['filters'] = {}
+    const saved = JSON.parse(window.localStorage.getItem(key) ?? 'null')?.filters
     for (const field of filterKeys) {
-      const values = data.filters[field]
-      if (Array.isArray(values) && values.length && values.every((value) => typeof value === 'string' && value))
-        filters[field] = values
+      const values = saved?.[field]
+      if (!Array.isArray(values) || !values.length || !values.every((value) => typeof value === 'string' && value))
+        continue
+      if (field !== 'date' || datePeriods.includes(values[0])) filters[field] = values
     }
-    return { pinned, filters }
   } catch {
-    return defaultFilters
+    // Unreadable choices start over.
   }
+  return filters
 }
 
 export function activityPreferences() {
   let store = windows.get(window)
   if (!store) {
-    store = new ViewStore<ActivityView>({ ...restore(), folded: [] })
+    store = new ViewStore<ActivityView>({ filters: restore(), folded: [] })
     windows.set(window, store)
   }
   return store
@@ -64,14 +60,11 @@ export function keptSession(view: ActivityView, computer: string | undefined, se
   return selected !== undefined && view.opened === activityKey(computer, selected) ? view.opened : undefined
 }
 
-export function rememberActivity({ pinned, filters }: FilterPreferences) {
-  const store = activityPreferences()
-  const current = store.read()
+export function rememberFilters(filters: ActivityFilters) {
   // A new query or Show must reveal its matches, even in a previously folded section.
-  const same = current.filters === filters
-  store.publish({ pinned, filters, folded: same ? current.folded : [], opened: same ? current.opened : undefined })
+  activityPreferences().publish({ filters, folded: [] })
   try {
-    window.localStorage.setItem(key, JSON.stringify({ pinned, filters }))
+    window.localStorage.setItem(key, JSON.stringify({ filters }))
   } catch {
     // Like folded groups, remain usable in a window without local storage.
   }

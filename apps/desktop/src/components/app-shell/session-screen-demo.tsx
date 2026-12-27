@@ -36,8 +36,8 @@ import { SidebarNavButton } from './sidebar-nav-button'
 import { SidebarSearchButton } from './sidebar-search-button'
 import { defaultActivityGrouping } from '@/lib/activity-grouping'
 import { SidebarViewToggle, type SidebarView } from './sidebar-view-toggle'
-import { ActivityFilterBar } from './activity-filter-bar'
-import { defaultFilters } from '@/lib/activity-filters'
+import { ActivityDeviceFilter } from './activity-device-filter'
+import type { ActivityFilters } from '@/lib/activity-filters'
 import { SessionTabsDemo } from '@/components/session-tabs/session-tabs-demo'
 import { StatusBarDemo } from '@/components/status-bar/status-bar-demo'
 
@@ -68,10 +68,14 @@ type ScreenProps = {
   | { center: ReactNode; timeline?: never; dock?: never; composer?: never }
 )
 
-const filterEnvironments = [
-  { id: 'local', label: 'MacBook', laptop: true },
-  { id: 'office', label: 'Windows' }
-]
+const filterOptions = {
+  environment: [
+    { id: 'local', label: 'MacBook', laptop: true },
+    { id: 'office', label: 'Windows' }
+  ],
+  project: ['bytebite-code', 'ledger-api', 'thesis-notes'].map((id) => ({ id, label: id })),
+  provider: ['Claude Code', 'Codex'].map((id) => ({ id, label: id }))
+}
 
 export function SessionScreen({
   sidebar,
@@ -97,7 +101,7 @@ export function SessionScreen({
   const [sidebarCollapsed, setSidebarCollapsed] = useState(collapsed || (compact && !statusPreview))
   const [view, setView] = useState(initialView)
   const [activityGrouping, setActivityGrouping] = useState(defaultActivityGrouping)
-  const [filterPreferences, setFilterPreferences] = useState(defaultFilters)
+  const [filters, setFilters] = useState<ActivityFilters>({})
   const panel = useSidePanel('fixture', {
     initial:
       initialPanel === 'changes'
@@ -146,21 +150,17 @@ export function SessionScreen({
               <SidebarViewToggle
                 view={view}
                 onViewChange={setView}
-                activityGrouping={activityGrouping}
-                onActivityGroupingChange={(grouping) => {
-                  setActivityGrouping(grouping)
-                  setView('activity')
+                settings={{
+                  grouping: activityGrouping,
+                  onGroupingChange: setActivityGrouping,
+                  filters,
+                  options: filterOptions,
+                  onFiltersChange: setFilters
                 }}
-                preferences={filterPreferences}
-                onPreferences={setFilterPreferences}
                 onAddProject={() => undefined}
               >
                 {view === 'activity' && (
-                  <ActivityFilterBar
-                    preferences={filterPreferences}
-                    options={{ environment: filterEnvironments }}
-                    onChange={setFilterPreferences}
-                  />
+                  <ActivityDeviceFilter filters={filters} devices={filterOptions.environment} onChange={setFilters} />
                 )}
               </SidebarViewToggle>
             }

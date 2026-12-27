@@ -8,6 +8,7 @@ import type { SessionIdActions, SessionMenuActions } from '@/components/session-
 import { archiveFailed, copyIdFailed } from '@/components/session-list/session-list-wording'
 import { rememberMenuOpener, rememberSessionNeighbors } from '@/components/session-list/session-focus-keeper'
 import type { SessionSummary } from '@/generated/contracts'
+import { defaultActivityGrouping } from '@/lib/activity-grouping'
 import { useShortcuts } from '@/lib/use-shortcuts'
 import { activitySections, localDayStart } from './activity-sections'
 import { listedSessions, orderedProjects, orderedSessions } from './session-list-mapping'
@@ -69,6 +70,7 @@ export function useSessionShortcuts(
   controller: SessionController,
   {
     listOwner = controller,
+    mobile,
     selected,
     enabled,
     onOpenSettings,
@@ -81,6 +83,8 @@ export function useSessionShortcuts(
   }: {
     /** Holds the list's view when it shows several computers. */
     listOwner?: SessionController
+    /** A phone's Activity has no filters and one arrangement. */
+    mobile?: boolean
     selected: string | undefined
     enabled: boolean
     onOpenSettings?: () => void
@@ -99,7 +103,7 @@ export function useSessionShortcuts(
     const preferences = listOwner.source.sidebarPreferences?.read()
     const now = Date.now()
     const view = activityPreferences().read()
-    const { filters, folded } = view
+    const { folded } = view
     const activity =
       preferences?.view === 'activity'
         ? activityList(
@@ -108,8 +112,8 @@ export function useSessionShortcuts(
               ?.read()
               .filter((list) => list.id !== menu?.id)
               .map((list) => navigationPart(list.controller, list.id, list)),
-            preferences.activityGrouping,
-            filters,
+            mobile ? defaultActivityGrouping : preferences.activityGrouping,
+            mobile ? {} : view.filters,
             localDayStart(now),
             now,
             keptSession(view, menu?.id, selected)

@@ -253,16 +253,21 @@ test('the sidebar view and Activity groups are saved, restored, and a refused sa
     pending.release()
     await flush()
     assert.deepEqual(stored, { view: 'activity', activityGrouping: { attention: false, lastActivity: false } })
-    const reset = window.document.querySelector<HTMLElement>('[role="menuitem"]')!
-    assert.equal(reset.textContent, 'Reset to defaults')
-    await React.act(async () => reset.click())
+    await React.act(async () => checks()[0]!.click())
+    await React.act(async () => checks()[1]!.click())
     await flush()
-    assert.equal(checks().length, 0)
     assert.deepEqual(sectionLabels(), ['Needs you', 'Working', 'Done', 'Today'])
     assert.deepEqual(stored, { view: 'activity', activityGrouping: combined })
+    const key = (target: EventTarget, name: string) =>
+      React.act(async () => {
+        target.dispatchEvent(new window.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }))
+      })
+    await key(window.document.activeElement!, 'Escape')
+    await flush()
+    assert.equal(checks().length, 0)
     await press('2')
     await flush()
-    assert.equal(sidebarSaves().length, 6, 'one save per change, none for the view already shown')
+    assert.equal(sidebarSaves().length, 7, 'one save per change, none for the view already shown')
 
     // A refused save shows the choice while it is pending, then returns to the saved one and says so.
     const savedMessage = () => window.document.body.textContent?.includes('All changes saved')
@@ -306,15 +311,14 @@ test('the sidebar view and Activity groups are saved, restored, and a refused sa
     await press('ArrowDown')
     await flush()
     assert.equal(controller.read().selected, 'waiting', 'next follows the combined sidebar, even for an old request')
-    const status = container.querySelector<HTMLButtonElement>('button[aria-label="Status"]')!
-    await React.act(async () => status.click())
-    const working = [...window.document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
-      (button) => button.textContent === 'Working'
-    )!
-    await React.act(async () => working.click())
-    await React.act(async () => {
-      window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    })
+    await key(container.querySelector('button[aria-label="Activity settings"]')!, 'Enter')
+    for (const text of ['Status', 'Working']) {
+      const item = [...window.document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find(
+        (entry) => entry.textContent === text
+      )!
+      await React.act(async () => item.click())
+    }
+    await key(window.document.activeElement!, 'Escape')
     await flush()
     assert.deepEqual(sectionLabels(), ['Working'])
     const heading = container.querySelector<HTMLButtonElement>('[data-slot="session-section"] header button')!

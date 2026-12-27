@@ -15,7 +15,7 @@ export function DeviceFilter({
       role="group"
       aria-label="Show sessions from"
       data-slot="device-filter"
-      className="flex shrink-0 gap-2 overflow-x-auto scrollbar-none px-4 pt-1 pb-3"
+      className="flex shrink-0 gap-2 overflow-x-auto scrollbar-none px-2 pt-1 pb-1"
     >
       {[{ id: undefined, name: 'All' }, ...devices].map(({ id, name }) => (
         <Button

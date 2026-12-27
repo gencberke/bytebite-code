@@ -41,10 +41,12 @@ import {
   activityPreferences,
   keepOpened,
   keptSession,
-  rememberActivity,
+  rememberFilters,
   toggleActivitySection
 } from '@/app/activity-preferences'
-import { ActivityFilterBar, ActivityNotice } from '@/components/app-shell/activity-filter-bar'
+import { ActivityDeviceFilter } from '@/components/app-shell/activity-device-filter'
+import { ActivityNotice } from '@/components/app-shell/activity-notice'
+import type { ActivityFilters } from '@/lib/activity-filters'
 import { providerDisplayName } from './provider-mapping'
 import { activityLabels } from '@/components/session-list/session-list-wording'
 import { PresentationClock } from '@/lib/presentation-clock'
@@ -233,6 +235,8 @@ const SidebarSessionItem = memo(
     previous.renaming === next.renaming
 )
 
+const unfiltered: ActivityFilters = {}
+
 /** Recents' key among the groups' shown counts and folds; Project ids key the rest. */
 const recentsShelf = null
 
@@ -264,7 +268,7 @@ export function SessionSidebar({
   onExtensions,
   onSearch,
   view = 'projects',
-  activityGrouping = defaultActivityGrouping,
+  activityGrouping: savedGrouping = defaultActivityGrouping,
   onViewChange,
   onActivityGroupingChange,
   ...own
@@ -331,10 +335,12 @@ export function SessionSidebar({
   const [expiryTick, refresh] = useReducer((value: number) => value + 1, 0)
   const store = activityPreferences()
   const preferences = useSyncExternalStore(store.subscribe, store.read)
-  const { filters } = preferences
+  // A phone narrows its list by computer alone and always shows both groupings.
+  const filters = mobile ? unfiltered : preferences.filters
+  const activityGrouping = mobile ? defaultActivityGrouping : savedGrouping
   const kept = keptSession(preferences, own.id, selected)
   const options = useMemo(() => {
-    if (!activity) return {}
+    if (!activity || mobile) return {}
     const inputs = [...(others ?? [])]
     inputs.splice(before, 0, own)
     const providers = new Set<string>()
@@ -356,7 +362,7 @@ export function SessionSidebar({
       project,
       provider: [...providers].sort().map((id) => ({ id, label: providerDisplayName(id) }))
     }
-  }, [activity, own.id, own.device, own.projects, sessions, others, before])
+  }, [activity, mobile, own.id, own.device, own.projects, sessions, others, before])
   const {
     sections,
     owners: cardOwners,
@@ -587,16 +593,22 @@ export function SessionSidebar({
         <SidebarViewToggle
           view={view}
           onViewChange={onViewChange}
-          activityGrouping={activityGrouping}
-          onActivityGroupingChange={onActivityGroupingChange}
-          preferences={preferences}
-          onPreferences={rememberActivity}
+          settings={
+            mobile || !onActivityGroupingChange
+              ? undefined
+              : {
+                  grouping: activityGrouping,
+                  onGroupingChange: onActivityGroupingChange,
+                  filters,
+                  options,
+                  onFiltersChange: rememberFilters
+                }
+          }
           onAddProject={own.onAddProject}
         >
-          {activity ? (
-            <ActivityFilterBar preferences={preferences} options={options} onChange={rememberActivity} />
-          ) : (
-            mobileAccount
+          {mobileAccount}
+          {activity && !mobile && (
+            <ActivityDeviceFilter filters={filters} devices={options.environment ?? []} onChange={rememberFilters} />
           )}
         </SidebarViewToggle>
       }
@@ -659,7 +671,7 @@ export function SessionSidebar({
           <ActivityNotice
             hidden={hidden}
             empty={!sections.length && Object.keys(filters).length > 0}
-            onClear={() => rememberActivity({ ...preferences, filters: {} })}
+            onClear={() => rememberFilters({})}
           />
         </SessionFocusKeeper>
       ) : parts.length === 1 ? (

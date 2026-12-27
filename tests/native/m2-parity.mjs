@@ -476,9 +476,12 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     combined.sections
   )
   await capture('m2-activity-combined')
-  await browser().$('button[aria-label="Status"]').click()
-  await browser().$('[role="dialog"]').$('button=Working').click()
+  await openGroupingMenu()
+  await browser().$('[role="menuitem"]*=Status').click()
+  await browser().$('[role="menuitemcheckbox"]=Working').waitForDisplayed()
+  await browser().$('[role="menuitemcheckbox"]=Working').click()
   await browser().keys('Escape')
+  await browser().$('[role="menu"]').waitForExist({ reverse: true })
   await observe('Working filters the list down to the running Session', async () =>
     isDeepStrictEqual((await sidebar()).rows, [ids.working])
   )

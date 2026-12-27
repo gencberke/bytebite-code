@@ -30,6 +30,8 @@ the Done group from `931fd73c` (280 × 758 dark and 220 × 758 light, neutral,
 2×). Use the borderless filter bar, two-line cards, age before state and
 harness at bottom right. The previous three-line card is on the left for
 comparison. This approval covers the design. See the issue for app evidence.
+Later that day the owner replaced the filter bar with the device menu alone and
+moved the other filters into Activity settings. The cards are unchanged.
 
 **Files and continuous previews ([GEN-397](https://linear.app/gencberke/issue/GEN-397)).**
 The owner accepted the compact tab strip with tool icons, Files search

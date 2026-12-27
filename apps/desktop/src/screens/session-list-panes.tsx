@@ -76,7 +76,7 @@ export function SidebarPane({
     environments?.view.subscribe ?? subscribeToNothing,
     () => environments?.view.read() ?? noView
   )
-  const narrow = props.mobile && preferences?.view !== 'activity' && lists.length > 1
+  const narrow = props.mobile && lists.length > 1
   const chosen = narrow && lists.some((list) => list.id === only) ? only : undefined
   const arrive = (id: string, act: () => void) => {
     if (!menu || !environments) return

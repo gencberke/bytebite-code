@@ -66,6 +66,7 @@ const attentionOnly = { attention: true, lastActivity: false }
 const datesOnly = { attention: false, lastActivity: true }
 
 type ShownProps = {
+  mobile?: boolean
   otherRows?: SessionSummary[]
   readPreview?: (id: string) => Promise<{ prompt: string; reply: string }>
   view?: 'projects' | 'activity'
@@ -193,6 +194,7 @@ async function withSidebar(
                 selected={'selected' in current ? current.selected : 'loose'}
                 renaming={current.renaming}
                 view={current.view}
+                mobile={current.mobile}
                 activityGrouping={current.grouping}
                 onViewChange={(view) => viewChanges.push(view)}
                 onActivityGroupingChange={(grouping) => groupingChanges.push(grouping)}
@@ -632,22 +634,51 @@ test('Projects and Activity preview only the focused Session without opening it 
   })
 })
 
+/** Opens Activity's menus as a keyboard does, and picks their items. */
+function menus(act: (run: () => void) => Promise<void>) {
+  const press = (target: EventTarget, key: string) =>
+    act(() => {
+      target.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+    })
+  // A closing menu returns focus to its trigger on the next task, which would close one opened before it.
+  const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+  const item = (text: string) =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"], [role="menuitem"]')].find((entry) =>
+      entry.textContent!.startsWith(text)
+    )
+  const pick = async (text: string) => {
+    assert.ok(item(text), text)
+    await act(() => item(text)!.click())
+  }
+  const close = async () => {
+    await press(document.activeElement ?? document, 'Escape')
+    await settle()
+  }
+  const open = async (label: string) => {
+    const trigger = document.querySelector<HTMLElement>(`[aria-label^="${label}"]`)
+    assert.ok(trigger, label)
+    await settle()
+    await press(trigger, 'Enter')
+  }
+  return {
+    pick,
+    close,
+    open,
+    async filter(field: string, value: string) {
+      await open('Activity settings')
+      await pick(field)
+      await pick(value)
+      await close()
+    }
+  }
+}
+const button = (text: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent === text)
+const settingsButton = () => document.querySelector('[aria-label^="Activity settings"]')
+
 test('filtering across computers keeps identical Session and Project IDs separate and never changes selection', async () => {
   await withSidebar(async ({ show, sections, card, act, commands, selected }) => {
-    const click = async (selector: string, label?: string) => {
-      const target = [...document.querySelectorAll<HTMLElement>(selector)].find(
-        (e) => !label || e.textContent === label
-      )
-      assert.ok(target, label ?? selector)
-      await act(() => target.click())
-    }
-    const close = async () => {
-      await act(() => {
-        document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-      })
-      // Radix returns focus to the trigger on the next task.
-      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
-    }
+    const { open, pick, close, filter } = menus(act)
     await show({
       view: 'activity',
       rows: [session('same', { pendingRequests: 1 })],
@@ -656,62 +687,57 @@ test('filtering across computers keeps identical Session and Project IDs separat
         session('second', { provider: 'Claude', projectId: 'docs' })
       ]
     })
-    await click('[aria-label="Environment, All devices"]')
-    await click('[role="dialog"] button', 'Windows')
+    await open('Devices, All devices')
+    await pick('Windows')
     await close()
     assert.deepEqual(listed(sections()), ['office/same', 'office/second'])
     assert.doesNotMatch(card('office/same').textContent!, /Private reply/)
     assert.match(document.body.textContent!, /1 hidden session needs you/)
-    await click('[aria-label="Add filter"]')
-    await click('[role="dialog"] button', 'Project')
-    await click('[role="dialog"] button', 'app · Windows')
+    assert.equal(settingsButton()!.getAttribute('aria-label'), 'Activity settings', 'the device is not counted there')
+    await filter('Project', 'app · Windows')
+    assert.deepEqual(listed(sections()), ['office/same'])
+    assert.equal(settingsButton()!.getAttribute('aria-label'), 'Activity settings, 1 filter')
+    await open('Devices, Windows')
+    await pick('MacBook')
     await close()
     assert.deepEqual(listed(sections()), ['office/same'])
-    await click('[aria-label="Environment, Windows"]')
-    await click('[role="dialog"] button', 'MacBook')
-    await close()
-    assert.deepEqual(listed(sections()), ['office/same'])
-    await click('[aria-label="Remove Project: app · Windows"]')
+    await open('Activity settings')
+    await pick('Clear filters')
     assert.equal(listed(sections()).length, 3)
-    await click('[aria-label="Status"]')
-    await click('[role="dialog"] button', 'Working')
-    await close()
+    assert.ok(document.querySelector('[aria-label="Devices, 2 devices"]'), 'clearing the menu keeps the device choice')
+    await filter('Status', 'Working')
     await show({ view: 'projects' })
     assert.equal(listed(sections()).length, 3)
     await show({ view: 'activity' })
     assert.deepEqual(listed(sections()), ['office/same'])
+
+    // A phone chooses a computer outside this list; saved desktop filters and groups do not reach it.
+    await show({ mobile: true, grouping: { attention: false, lastActivity: false } })
+    assert.equal(listed(sections()).length, 3)
+    assert.equal(sections()[0]![0], 'Needs you')
+    assert.equal(settingsButton(), null)
+    assert.equal(document.querySelector('[aria-label^="Devices"]'), null)
+    await show({ mobile: false, grouping: undefined })
+
     assert.deepEqual(selected, [])
     assert.deepEqual(commands, [])
     await act(() => card('office/same').click())
     assert.deepEqual(selected, ['office/same'])
-    await click('[role="status"] button', 'Show')
+    await act(() => button('Show')!.click())
     assert.equal(listed(sections()).length, 3)
   })
 })
 
 test('the open Session stays in a filtered list after opening reads it, until another opens or the filter changes', async () => {
   await withSidebar(async ({ show, sections, card, act }) => {
+    const { open, pick, close, filter } = menus(act)
     const rows = [session('first', { unread: true }), session('second', { unread: true })]
     const readFirst = [{ ...rows[0]!, unread: false }, rows[1]!]
-    const click = async (selector: string, label?: string) => {
-      const target = [...document.querySelectorAll<HTMLElement>(selector)].find(
-        (e) => !label || e.textContent === label
-      )
-      assert.ok(target, label ?? selector)
-      await act(() => target.click())
-    }
-    const escape = () =>
-      act(() => {
-        document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-      })
     const listedIds = () => [...listed(sections())].sort()
 
     await show({ view: 'activity', rows, selected: undefined })
-    assert.equal(document.querySelector('[aria-label^="Environment"]'), null, 'one computer leaves nothing to choose')
-    await click('[aria-label="Add filter"]')
-    await click('[role="dialog"] button', 'Read status')
-    await click('[role="dialog"] button', 'Unread')
-    await escape()
+    assert.equal(document.querySelector('[aria-label^="Devices"]'), null, 'one computer leaves nothing to choose')
+    await filter('Read status', 'Unread')
     assert.deepEqual(listedIds(), ['first', 'second'])
 
     await act(() => card('first').click())
@@ -725,12 +751,12 @@ test('the open Session stays in a filtered list after opening reads it, until an
     await show({ rows: readFirst })
     assert.deepEqual(listedIds(), ['first', 'second'])
 
-    await click('[aria-label="Remove Read status: Unread"]')
-    await click('[aria-label="Status"]')
-    await click('[role="dialog"] button', 'Working')
-    await escape()
+    await open('Activity settings')
+    await pick('Clear filters')
+    await close()
+    await filter('Status', 'Working')
     assert.deepEqual(listedIds(), [], 'a new filter applies to the open Session too')
-    await click('button', 'Clear')
-    assert.deepEqual(listedIds(), ['first', 'second'], 'Clear is offered for a quick filter alone')
+    await act(() => button('Clear filters')!.click())
+    assert.deepEqual(listedIds(), ['first', 'second'])
   })
 })

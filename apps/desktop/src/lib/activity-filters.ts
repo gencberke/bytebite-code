@@ -1,8 +1,7 @@
 export const filterKeys = ['environment', 'status', 'project', 'provider', 'read', 'worktree', 'date'] as const
 export type FilterKey = (typeof filterKeys)[number]
 export type ActivityFilters = Partial<Record<FilterKey, string[]>>
-export type FilterPreferences = { pinned: FilterKey[]; filters: ActivityFilters }
-export const defaultFilters: FilterPreferences = { pinned: ['environment', 'status'], filters: {} }
+export const datePeriods = ['today', 'week', 'month'] as const
 
 export type FilterOption = { id: string; label: string; laptop?: boolean }
 export type FilterOptions = Partial<Record<FilterKey, FilterOption[]>>

@@ -361,6 +361,7 @@ export function SessionScreen({
     selected && workspaceChanges && !covered ? () => activeTools.current?.toggleTool('changes') : undefined
   useSessionShortcuts(controller, {
     listOwner: listOwner(environments, environment, controller),
+    mobile,
     selected,
     enabled: shortcutsEnabled,
     onOpenSettings: controller.source.providers ? () => openSettings(true) : undefined,

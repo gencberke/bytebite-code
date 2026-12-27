@@ -9,7 +9,7 @@ Remote is optional. A **host** is an open ByteBite desktop app with incoming acc
 3. On a phone scan the code under **Add device**, or open the same address, and sign in. The code holds only the address. Every signed-in device appears in **Your devices**, where any device can rename it.
 4. Choose **Connect** beside a computer. The request opens on that computer over any screen. Check that both show the same eight digits and choose **Numbers match, allow** there. Deny anything you did not just ask for. Closing the request without deciding keeps it under **Your devices** until it expires after two minutes. **Choose access…** asks for file or terminal permissions.
 5. Every computer that approved the device connects by itself while it is online. Their Sessions form one list, and each card names its computer after the Project. Choose a Session to work on its computer. A new Session starts on the computer named below the composer.
-6. On a phone the web app has three tabs: **Sessions**, **Devices** and **Settings**. In Projects the chips above the list narrow it to one computer. In Activity the Environment filter selects one or more computers. Search and Archived cover the computer on screen. The host remains responsible for already accepted work when the client leaves.
+6. On a phone the web app has three tabs: **Sessions**, **Devices** and **Settings**. The chips above the list narrow Projects and Activity to one computer. Search and Archived cover the computer on screen. The host remains responsible for already accepted work when the client leaves.
 
 Signing in never grants access by itself. An account password shows a person your devices and lets them ask, rename or remove. It cannot approve a request.
 
