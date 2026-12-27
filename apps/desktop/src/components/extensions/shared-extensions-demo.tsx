@@ -28,6 +28,7 @@ import {
   elevenLabs,
   hyperFrames,
   initialInstalls,
+  linear,
   list,
   localSkill,
   marks,
@@ -35,7 +36,8 @@ import {
   profileName,
   registryResults,
   type Install,
-  type Product
+  type Product,
+  type ProposedChange
 } from './shared-samples'
 
 type Section = 'Discover' | 'Installed' | 'Updates'
@@ -66,17 +68,26 @@ function ProductRow({ product, installed, open }: { product: Product; installed:
 }
 
 export function SharedExtensionsDemo({ start = 'discover', narrow = false }: { start?: Start; narrow?: boolean }) {
-  const agentStart = start === 'draft' || start === 'proposal' || start === 'added' || start === 'declined'
+  const agentStart =
+    start === 'draft' ||
+    start === 'proposal' ||
+    start === 'added' ||
+    start === 'declined' ||
+    start === 'change' ||
+    start === 'changed'
   const [collapsed, collapse] = useState(narrow)
   const [page, visit] = useState<'extensions' | 'chat'>(agentStart ? 'chat' : 'extensions')
   const [step, go] = useState<AgentStep>(agentStart ? start : 'draft')
   const [request, prepare] = useState(start === 'draft' ? 'Find and set up an extension that can ' : '')
   const [asks, count] = useState(0)
+  const [change, propose] = useState<ProposedChange | undefined>(
+    start === 'change' || start === 'changed' ? { product: linear, kind: 'project' } : undefined
+  )
   const [section, show] = useState<Section>(start === 'installed' || start === 'detail' ? 'Installed' : 'Discover')
   const [query, search] = useState(start === 'search' ? 'elevenlabs' : '')
   const [registry, searchRegistry] = useState('')
   const [collection, browse] = useState<Collection<Product>>()
-  const [filter, change] = useState(allExtensions)
+  const [filter, setFilter] = useState(allExtensions)
   const [adding, add] = useState<{ product?: Product; text?: string } | undefined>(
     start === 'add'
       ? { product: hyperFrames }
@@ -106,7 +117,8 @@ export function SharedExtensionsDemo({ start = 'discover', narrow = false }: { s
     visit('extensions')
   }
   const choose = (product: Product) => (state.installs[product.id] ? open(product) : add({ product }))
-  const ask = (text: string) => {
+  const ask = (text: string, next?: ProposedChange) => {
+    propose(next)
     add(undefined)
     prepare(text)
     count(asks + 1)
@@ -199,7 +211,7 @@ export function SharedExtensionsDemo({ start = 'discover', narrow = false }: { s
         }
       >
         {page === 'chat' ? (
-          <SharedAgentDemo key={asks} step={step} go={go} request={request} state={state} view={open} />
+          <SharedAgentDemo key={asks} step={step} go={go} request={request} change={change} state={state} view={open} />
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto text-row">
             {selected && install ? (
@@ -212,7 +224,7 @@ export function SharedExtensionsDemo({ start = 'discover', narrow = false }: { s
                   product={selected}
                   install={install}
                   state={state}
-                  ask={ask}
+                  ask={(text, kind) => ask(text, { product: selected, kind })}
                   removed={() => select(undefined)}
                 />
               </div>
@@ -225,7 +237,7 @@ export function SharedExtensionsDemo({ start = 'discover', narrow = false }: { s
                     section === 'Updates'
                       ? undefined
                       : section === 'Installed'
-                        ? (text) => change({ ...filter, query: text })
+                        ? (text) => setFilter({ ...filter, query: text })
                         : search
                   }
                 >
@@ -261,7 +273,7 @@ export function SharedExtensionsDemo({ start = 'discover', narrow = false }: { s
                   <div className="space-y-4">
                     <LibraryFilters
                       value={filter}
-                      change={change}
+                      change={setFilter}
                       projects={folders.map((name) => ({ id: name, name }))}
                       harnesses={profiles.map((p) => ({ id: p.mark, name: p.name, provider: p }))}
                     />
@@ -272,6 +284,22 @@ export function SharedExtensionsDemo({ start = 'discover', narrow = false }: { s
                         No matching installed extensions
                       </p>
                     )}
+                    <div className="surface-inset flex flex-wrap items-center gap-x-4 gap-y-3 p-4">
+                      <div className="min-w-0 flex-1 basis-60">
+                        <p className="font-medium">Want to change your setup?</p>
+                        <p className="text-muted-foreground">
+                          Tell an agent, such as “Turn off Linear in ledger-api”. You approve each change.
+                        </p>
+                      </div>
+                      <Button
+                        variant="outline"
+                        onClick={() =>
+                          ask('Change my extensions: ', { product: installed[0] ?? linear, kind: 'project' })
+                        }
+                      >
+                        Ask an agent
+                      </Button>
+                    </div>
                   </div>
                 ) : query.trim() ? (
                   <div className="space-y-6">

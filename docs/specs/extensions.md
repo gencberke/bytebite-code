@@ -247,10 +247,11 @@ approved preview in the assembled app.
 
 ## Proposed: one product across harnesses
 
-Pending owner review (requested 2026-12-27). Nothing here is connected.
+The owner liked the direction on 2026-12-27 and asked for agent entry points
+in management too. Nothing here is connected.
 The [preview](../../apps/desktop/src/components/extensions/shared-extensions.fixture.tsx)
 simulates every result. The connected page and its approved gallery stay
-as they are until the owner accepts a replacement.
+as they are until the replacement is connected.
 
 - **Add** takes a name, an HTTPS server, a GitHub repository or a folder.
   One review shows the publisher, the harnesses, the Projects and, on
@@ -267,7 +268,9 @@ as they are until the owner accepts a replacement.
 - **An agent** can propose an extension through the app's endpoint. The
   proposal always waits for the user, in every work mode, and preselects only
   the asking harness. Installed names the agent and Session. "Ask an agent"
-  prepares a draft and never sends it. These buttons carry text without an AI icon.
+  prepares a draft and never sends it. It also appears below Installed and
+  in a product's details, where the agent proposes a change to approve.
+  These buttons carry text without an AI icon.
 
 Prove before building: hiding a Skill from Antigravity while Codex keeps it,
 links on Windows, reading Claude's user servers, starting each harness's

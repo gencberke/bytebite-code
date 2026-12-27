@@ -18,7 +18,7 @@ import { ResourceIcon } from './extension-artwork'
 import { folders, profiles, type Profile } from './extension-samples'
 import { HarnessStatus, Publisher, WrittenPlaces } from './shared-harnesses'
 import type { SharedInstalls } from './shared-install-state'
-import { list, marks, profileName, type Install, type Product } from './shared-samples'
+import { list, marks, profileName, type Install, type Product, type ProposedChange } from './shared-samples'
 
 export function SharedProductDetail({
   product,
@@ -30,7 +30,7 @@ export function SharedProductDetail({
   product: Product
   install: Install
   state: SharedInstalls
-  ask: (request: string) => void
+  ask: (request: string, change: ProposedChange['kind']) => void
   removed: () => void
 }) {
   const [removing, remove] = useState(false)
@@ -100,15 +100,18 @@ export function SharedProductDetail({
             )
           })}
         </div>
-        {failed && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => ask('Find out why ' + product.name + ' could not be set up and suggest a fix.')}
-          >
-            Ask an agent to look into it
-          </Button>
-        )}
+        <Button
+          variant="ghost"
+          size="sm"
+          className="-ml-3"
+          onClick={() =>
+            failed
+              ? ask('Find out why ' + product.name + ' could not be set up and suggest a fix.', 'retry')
+              : ask('Change how ' + product.name + ' is set up: ', 'project')
+          }
+        >
+          {failed ? 'Ask an agent to look into it' : 'Ask an agent to change this'}
+        </Button>
       </section>
       {!install.project && (
         <section className="space-y-2">

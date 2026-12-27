@@ -25,6 +25,9 @@ export type Install = {
   addedBy?: { agent: string; session: string }
 }
 
+/** What the sample agent proposes when asked about something already installed. */
+export type ProposedChange = { product: Product; kind: 'retry' | 'project' }
+
 export const marks = profiles.map((p) => p.mark)
 const everywhere = (route: Route) => Object.fromEntries(marks.map((mark) => [mark, route])) as Record<Profile, Route>
 function server(id: string, name: string, source: string, description: string, publisher = name): Product {
@@ -47,7 +50,7 @@ export const elevenLabs = server(
   'api.elevenlabs.io',
   'Create speech, music and sound effects.'
 )
-const linear = server('linear', 'Linear', 'mcp.linear.app', 'Find and manage issues and projects.')
+export const linear = server('linear', 'Linear', 'mcp.linear.app', 'Find and manage issues and projects.')
 const sentry = server('sentry', 'Sentry', 'mcp.sentry.dev', 'Trace errors back to the code that caused them.')
 const notion = server('notion', 'Notion', 'mcp.notion.com', 'Search pages and update workspace docs.')
 const figma = server('figma', 'Figma', 'mcp.figma.com', 'Bring design context into a session.')

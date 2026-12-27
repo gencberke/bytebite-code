@@ -11,5 +11,6 @@ export const detail = defineFixture({ width: 1320, render: () => <SharedExtensio
 export const askAgent = defineFixture({ width: 1320, render: () => <SharedExtensionsDemo start="draft" /> })
 export const agentProposal = defineFixture({ width: 1320, render: () => <SharedExtensionsDemo start="proposal" /> })
 export const agentAdded = defineFixture({ width: 1320, render: () => <SharedExtensionsDemo start="added" /> })
+export const agentChange = defineFixture({ width: 1320, render: () => <SharedExtensionsDemo start="change" /> })
 export const narrow = defineFixture({ width: 556, render: () => <SharedExtensionsDemo narrow /> })
 export const detailNarrow = defineFixture({ width: 465, render: () => <SharedExtensionsDemo start="detail" narrow /> })
