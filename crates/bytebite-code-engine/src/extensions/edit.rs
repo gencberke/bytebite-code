@@ -30,6 +30,8 @@ impl Source {
             | ExtensionEdit::SetEnabled { name, .. }
             | ExtensionEdit::BlockServer { name, .. }
             | ExtensionEdit::ProjectPlugin { name, .. }
+            | ExtensionEdit::LinkSkill { name, .. }
+            | ExtensionEdit::UnlinkSkill { name, .. }
             | ExtensionEdit::SkillRule { name, .. } => name,
         };
         if name.eq_ignore_ascii_case(AGENT_SERVER)
@@ -53,7 +55,9 @@ impl Source {
             } => matches!(writer.kind, WriterKind::Servers | WriterKind::Codex),
             ExtensionEdit::SetEnabled { .. } => false,
             // Resolved to an addition before it is checked against its target.
-            ExtensionEdit::CopyServer { .. } => false,
+            ExtensionEdit::CopyServer { .. }
+            | ExtensionEdit::LinkSkill { .. }
+            | ExtensionEdit::UnlinkSkill { .. } => false,
             ExtensionEdit::AddServer { .. } | ExtensionEdit::RemoveServer { .. } => matches!(
                 writer.kind,
                 WriterKind::Servers
@@ -153,24 +157,14 @@ impl Source {
                 ..
             } => {
                 let origin = related(directory)?;
-                let mut parts = Path::new(name).components();
-                if self.project.is_some()
-                    || !matches!(origin.format, Format::SkillDirectory)
-                    || !matches!(parts.next(),Some(std::path::Component::Normal(s)) if s==name.as_str())
-                    || parts.next().is_some()
-                    || name.len() > 256
-                    || name.chars().any(char::is_control)
-                {
+                if self.project.is_some() {
                     return Err(STALE.into());
                 }
-                let root = OpenWorkspace::open(&origin.root).map_err(|_| STALE)?;
-                let file = Path::new(origin.relative).join(name).join("SKILL.md");
-                let entry = root.entry(&file, false).map_err(|_| STALE)?;
-                root.verify_entry(&file, false, &entry).map_err(|_| STALE)?;
-                if skill_revision(&root, &entry.revision).map_err(|_| STALE)? != *revision {
-                    return Err(STALE.into());
-                }
-                Ok(Some(origin.root.join(file)))
+                let skill = origin.reviewed_skill(name, revision)?;
+                Ok(match writer.skill_rules {
+                    Some(SkillRules::Paths(_)) => Some(skill.path),
+                    _ => None,
+                })
             }
             _ => Ok(None),
         }

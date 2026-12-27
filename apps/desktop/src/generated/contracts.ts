@@ -243,9 +243,17 @@ error?: string, };
 
 export type ExtensionKind = "plugin" | "mcpServer" | "skill";
 
-export type ExtensionWriter = "codex" | "servers" | "plugins" | "profilePlugins" | "projectPlugins" | "projectServers" | "userServers";
+export type ExtensionWriter = "codex" | "servers" | "plugins" | "profilePlugins" | "projectPlugins" | "projectServers" | "userServers" | "skills";
 
-export type SkillFile = { id: string, revision: string, };
+export type SkillFile = { id: string, revision: string,
+/**
+ * Opaque identity of the folder itself. Links to one Skill share it.
+ */
+origin: string,
+/**
+ * The entry is a link, so removing it keeps the Skill.
+ */
+linked: boolean, };
 
 export type LocalExtension = { kind: ExtensionKind, name: string, version: string | null,
 /**
@@ -279,9 +287,14 @@ id: string, instances: Array<string>, projectId: string | null,
  */
 source: string, revision: string, writer: ExtensionWriter | null,
 /**
- * Exact-file rules from this profile, indexed by opaque Skill identity.
+ * Skills this profile turns on or off, by their identity or `name:` and
+ * their folder's name. None when the harness has no such setting.
  */
-skillRules: { [key in string]: boolean }, entries: Array<LocalExtension>, };
+skillRules: { [key in string]: boolean } | null,
+/**
+ * Harnesses that keep their own Skills in this folder.
+ */
+owners: Array<string>, entries: Array<LocalExtension>, };
 
 export type PluginComparison = { instance: string, projectId: string | null, name: string, cached: string, offered: string, newer: boolean, };
 
@@ -307,7 +320,7 @@ signIn: Array<string>,
  */
 addedBy: { [key in string]: AddedBy }, };
 
-export type ExtensionEdit = { "kind": "setEnabled", extension: ExtensionKind, name: string, enabled: boolean, } | { "kind": "projectPlugin", profile: string, profileRevision: string, name: string, enabled: boolean | null, } | { "kind": "skillRule", directory: string, name: string, revision: string, enabled: boolean | null, } | { "kind": "blockServer", declaration: string, sourceRevision: string, name: string, blocked: boolean, } | { "kind": "addServer", name: string, url: string,
+export type ExtensionEdit = { "kind": "setEnabled", extension: ExtensionKind, name: string, enabled: boolean, } | { "kind": "projectPlugin", profile: string, profileRevision: string, name: string, enabled: boolean | null, } | { "kind": "skillRule", directory: string, name: string, revision: string, enabled: boolean | null, } | { "kind": "linkSkill", directory: string, name: string, revision: string, } | { "kind": "unlinkSkill", name: string, revision: string, } | { "kind": "blockServer", declaration: string, sourceRevision: string, name: string, blocked: boolean, } | { "kind": "addServer", name: string, url: string,
 /**
  * The user reviewed the address and chose to use it now.
  */

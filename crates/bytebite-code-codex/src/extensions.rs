@@ -3,7 +3,7 @@ mod marketplace;
 use bytebite_code_contracts::{ExtensionEdit, ExtensionKind, LocalExtension};
 use bytebite_code_provider::agent_endpoint::AGENT_SERVER;
 use bytebite_code_provider::extensions::{
-    ConfigWriter, WriterKind, address, endpoint, plain, service, valid_server,
+    ConfigWriter, SkillRules, WriterKind, address, endpoint, plain, service, valid_server,
 };
 use bytebite_code_provider::extensions::{ExtensionSource, Format::*, Location::*};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
@@ -11,13 +11,13 @@ use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
 const WRITER: ConfigWriter = ConfigWriter {
     edit,
     kind: WriterKind::Codex,
-    skill_rules: Some(skill_rules),
+    skill_rules: Some(SkillRules::Paths(skill_rules)),
     identity: None,
 };
 
 pub(super) const SOURCES: &[ExtensionSource] = &[
     ExtensionSource(Profile, "config.toml", Config(read, Some(WRITER))),
-    ExtensionSource(Profile, "skills", SkillDirectory),
+    ExtensionSource(Profile, "skills", SkillHome),
     ExtensionSource(User, ".agents/skills", SkillDirectory),
     ExtensionSource(
         Project,
@@ -210,7 +210,10 @@ fn edit(
 ) -> Result<String, &'static str> {
     let mut doc = text.parse::<DocumentMut>().map_err(|_| INVALID)?;
     match change {
-        ExtensionEdit::BlockServer { .. } | ExtensionEdit::CopyServer { .. } => {
+        ExtensionEdit::BlockServer { .. }
+        | ExtensionEdit::CopyServer { .. }
+        | ExtensionEdit::LinkSkill { .. }
+        | ExtensionEdit::UnlinkSkill { .. } => {
             return Err(INVALID);
         }
         ExtensionEdit::ProjectPlugin { name, enabled, .. } => {

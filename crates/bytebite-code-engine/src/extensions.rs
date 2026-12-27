@@ -5,6 +5,8 @@ mod edit;
 mod marketplace;
 pub(crate) mod proposals;
 pub(crate) mod servers;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+mod skills;
 
 static WRITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -16,7 +18,9 @@ use bytebite_code_contracts::{
 };
 use bytebite_code_provider::{
     agent_endpoint::AGENT_SERVER,
-    extensions::{ConfigWriter, ExtensionSource, Format, Location, ServerChange, WriterKind},
+    extensions::{
+        ConfigWriter, ExtensionSource, Format, Location, ServerChange, SkillRules, WriterKind,
+    },
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -41,6 +45,8 @@ struct Source {
     relative: &'static str,
     project: Option<String>,
     readers: Vec<String>,
+    /// Readers that keep their own Skills here.
+    owners: Vec<String>,
     format: Format,
     ambiguous: bool,
     alternatives: Vec<&'static str>,
@@ -204,6 +210,8 @@ impl Engine {
         if matches!(
             change.edit,
             bytebite_code_contracts::ExtensionEdit::SkillRule { .. }
+                | bytebite_code_contracts::ExtensionEdit::LinkSkill { .. }
+                | bytebite_code_contracts::ExtensionEdit::UnlinkSkill { .. }
         ) {
             // assignment verifies the specific origin and its revision below.
             context.collect(&mut list, deadline, Scope::Discovery);
@@ -213,6 +221,16 @@ impl Engine {
             .remove(&change.id)
             .filter(|source| !source.ambiguous)
             .ok_or(STALE)?;
+        if source.change_links(&change.edit, &sources)? {
+            let mut state = self.0.lock_state()?;
+            for instance in source.readers {
+                self.forget_command_catalogs(&mut state, &instance);
+            }
+            return Ok(Written {
+                command: None,
+                added: None,
+            });
+        }
         // A fresh native key prevents an undiscovered config layer from
         // contributing credentials or a command to a new endpoint.
         let mut change = change;
@@ -458,13 +476,17 @@ impl Inventory {
                         relative,
                         project: project.clone(),
                         readers: Vec::new(),
+                        owners: Vec::new(),
                         ambiguous: false,
                         alternatives,
                         format,
                     });
                     let shared_skill = matches!(
                         (source.format, format),
-                        (Format::SkillDirectory, Format::SkillDirectory)
+                        (
+                            Format::SkillDirectory | Format::SkillHome,
+                            Format::SkillDirectory | Format::SkillHome
+                        )
                     );
                     if source.project != project || (source.relative != relative && !shared_skill) {
                         source.ambiguous = true;
@@ -472,6 +494,10 @@ impl Inventory {
                         partial = true;
                     } else if !source.readers.contains(&instance) {
                         source.readers.push(instance.clone())
+                    }
+                    if matches!(format, Format::SkillHome) && !source.owners.contains(&instance) {
+                        source.format = format;
+                        source.owners.push(instance.clone());
                     }
                 };
                 match location {
@@ -526,7 +552,7 @@ impl Source {
         }
         let root = OpenWorkspace::open(&self.root)?;
         let path = Path::new(self.relative);
-        let mut skill_rules = BTreeMap::new();
+        let mut skill_rules = None;
         let (entries, revision, writer) = match self.format {
             Format::Config(read, edit) => {
                 let text = match self.read_text(&root, budget) {
@@ -536,23 +562,41 @@ impl Source {
                 };
                 let rows = read(text.as_deref().unwrap_or_default()).ok_or(Error::Io)?;
                 if let Some(writer) = edit.filter(|_| self.project.is_none())
-                    && let Some(rules) = writer
-                        .skill_rules
-                        .and_then(|read| read(text.as_deref().unwrap_or_default()))
+                    && let Some(rules) = writer.skill_rules
                 {
-                    if rules.len() > MAX_ROWS {
+                    let text = text.as_deref().unwrap_or_default();
+                    let rules: Option<BTreeMap<_, _>> = match rules {
+                        SkillRules::Paths(read) => read(text).map(|rules| {
+                            rules
+                                .iter()
+                                .map(|(path, on)| (skill_id(path), *on))
+                                .collect()
+                        }),
+                        SkillRules::Names(read) => read(text).map(|rules| {
+                            rules
+                                .into_iter()
+                                .map(|(name, on)| (format!("name:{name}"), on))
+                                .collect()
+                        }),
+                    };
+                    if rules.as_ref().is_some_and(|rules| rules.len() > MAX_ROWS) {
                         return Err(Error::Limit);
                     }
-                    for (path, enabled) in rules {
-                        skill_rules.insert(skill_id(&path), enabled);
-                    }
+                    skill_rules = rules;
                 }
                 let revision = self.revision(&root, text.as_deref())?;
                 (rows, revision, edit.filter(|_| CAN_EDIT).map(|w| w.kind))
             }
             Format::Marketplace(_) => return Ok(None),
-            Format::SkillDirectory => {
-                let directory = root.entry(path, true)?;
+            Format::SkillDirectory | Format::SkillHome => {
+                let own = matches!(self.format, Format::SkillHome) && CAN_EDIT;
+                let writer = own.then_some(WriterKind::Skills);
+                let directory = match root.entry(path, true) {
+                    Err(Error::Missing) if own && self.skill_home_can_be_created(&root) => {
+                        return Ok(Some(self.file(id, String::new(), writer, None, Vec::new())));
+                    }
+                    other => other?,
+                };
                 let mut entries = Vec::new();
                 let mut seen = 0;
                 directory.walk_directory_entries(deadline, |item| {
@@ -560,39 +604,51 @@ impl Source {
                     if seen > 1000 {
                         return Err(Error::Limit);
                     }
-                    let Some((name, WorkspaceDirectoryEntryKind::Directory)) = item else {
+                    let Some((
+                        name,
+                        kind @ (WorkspaceDirectoryEntryKind::Directory
+                        | WorkspaceDirectoryEntryKind::Symlink),
+                    )) = item
+                    else {
                         return Ok(());
                     };
-                    let file = path.join(name).join("SKILL.md");
-                    match root.entry(&file, false) {
-                        Ok(entry) => {
-                            root.verify_entry(&file, false, &entry)?;
-                            entries.push(LocalExtension {
-                                kind: ExtensionKind::Skill,
-                                service: None,
-                                endpoint: None,
-                                address: None,
-                                plain: false,
-                                skill: Some(SkillFile {
-                                    id: skill_id(&self.root.join(&file)),
-                                    revision: skill_revision(&root, &entry.revision)?,
-                                }),
-                                name: name.to_owned(),
-                                version: None,
-                                enabled: None,
-                            });
-                        }
+                    let linked = kind == WorkspaceDirectoryEntryKind::Symlink;
+                    match self.skill(&root, name, linked) {
+                        Ok(found) => entries.push(LocalExtension {
+                            kind: ExtensionKind::Skill,
+                            service: None,
+                            endpoint: None,
+                            address: None,
+                            plain: false,
+                            skill: Some(found.file),
+                            name: name.to_owned(),
+                            version: None,
+                            enabled: None,
+                        }),
                         Err(Error::Missing | Error::Symlink) => (),
+                        // A link can name anything. A broken one is not a Skill.
+                        Err(_) if linked => (),
                         Err(err) => return Err(err),
                     }
                     Ok(())
                 })?;
                 root.verify_entry(path, true, &directory)?;
-                (entries, String::new(), None)
+                (entries, String::new(), writer)
             }
         };
         root.verify()?;
-        Ok(Some(ExtensionFile {
+        Ok(Some(self.file(id, revision, writer, skill_rules, entries)))
+    }
+
+    fn file(
+        &self,
+        id: String,
+        revision: String,
+        writer: Option<WriterKind>,
+        skill_rules: Option<BTreeMap<String, bool>>,
+        entries: Vec<LocalExtension>,
+    ) -> ExtensionFile {
+        ExtensionFile {
             id,
             instances: self.readers.clone(),
             project_id: self.project.clone(),
@@ -600,8 +656,45 @@ impl Source {
             revision,
             writer,
             skill_rules,
+            owners: self.owners.clone(),
             entries,
-        }))
+        }
+    }
+
+    /// A harness that is set up may not have its Skill folder yet.
+    fn skill_home_can_be_created(&self, root: &OpenWorkspace) -> bool {
+        Path::new(self.relative)
+            .parent()
+            .is_some_and(|parent| root.entry(parent, true).is_ok())
+    }
+
+    /// A Skill folder, or the one a link names. Only its SKILL.md is looked at.
+    fn skill(&self, root: &OpenWorkspace, name: &str, linked: bool) -> Result<Skill, Error> {
+        let place = Path::new(self.relative).join(name);
+        let folder =
+            path_spelling::canonical(&self.root.join(&place)).map_err(|_| Error::Missing)?;
+        let (path, revision) = if linked {
+            let target = OpenWorkspace::open(&folder)?;
+            let file = Path::new("SKILL.md");
+            let entry = target.entry(file, false)?;
+            target.verify_entry(file, false, &entry)?;
+            (folder.join(file), skill_revision(&target, &entry.revision)?)
+        } else {
+            let file = place.join("SKILL.md");
+            let entry = root.entry(&file, false)?;
+            root.verify_entry(&file, false, &entry)?;
+            (self.root.join(file), skill_revision(root, &entry.revision)?)
+        };
+        Ok(Skill {
+            file: SkillFile {
+                id: skill_id(&path),
+                revision,
+                origin: skill_id(&folder),
+                linked,
+            },
+            path,
+            folder,
+        })
     }
 
     fn read_text(&self, root: &OpenWorkspace, budget: &mut u64) -> Result<String, Error> {
@@ -752,6 +845,13 @@ impl Source {
         digest.update(text.unwrap_or_default());
         Ok(format!("{:x}", digest.finalize()))
     }
+}
+
+struct Skill {
+    file: SkillFile,
+    /// Its SKILL.md, spelled as the harness reads it.
+    path: PathBuf,
+    folder: PathBuf,
 }
 
 fn skill_id(path: &Path) -> String {

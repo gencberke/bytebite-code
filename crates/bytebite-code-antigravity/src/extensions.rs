@@ -35,7 +35,7 @@ pub(super) const SOURCES: &[ExtensionSource] = &[
         Config(read_servers, Some(SERVERS)),
     ),
     ExtensionSource(Project, ".agents/skills", SkillDirectory),
-    ExtensionSource(User, ".gemini/config/skills", SkillDirectory),
+    ExtensionSource(User, ".gemini/config/skills", SkillHome),
     ExtensionSource(User, ".agents/skills", SkillDirectory),
     ExtensionSource(User, ".gemini/antigravity-cli/skills", SkillDirectory),
 ];

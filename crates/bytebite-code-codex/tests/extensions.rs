@@ -737,3 +737,124 @@ fn a_custom_server_reaches_another_harness_without_its_address_leaving_the_engin
         "{text}"
     );
 }
+
+/// One Skill folder serves both harnesses through a link, and each turns it off
+/// in its own way. The folder itself never changes (GEN-386).
+#[test]
+fn a_skill_is_linked_hidden_and_unlinked_without_touching_its_folder() {
+    let _writes = EXTENSION_WRITES.lock().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (codex, claude) = (root.join("codex"), root.join("claude"));
+    let skill = claude.join("skills/review");
+    fs::create_dir_all(&codex).unwrap();
+    fs::create_dir_all(&skill).unwrap();
+    fs::create_dir_all(root.join("ledger")).unwrap();
+    fs::write(skill.join("SKILL.md"), "secret instructions").unwrap();
+    let mut registry = ProviderRegistry::new(
+        "codex",
+        Arc::new(CodexProvider::new(root.join("absent")).with_home(codex.clone())),
+    )
+    .unwrap();
+    registry
+        .register(
+            "claude",
+            Arc::new(ClaudeProvider::new(root.join("absent")).with_home(claude.clone())),
+        )
+        .unwrap();
+    let engine = Engine::open_with_registry(root.join("ledger"), registry, root.join("store"));
+    let owned = |owner: &str| {
+        let files = engine.extension_inventory().unwrap().files;
+        files
+            .into_iter()
+            .find(|file| file.owners == [owner])
+            .unwrap()
+    };
+    let config = |instance: &str, source: &str| {
+        let files = engine.extension_inventory().unwrap().files;
+        files
+            .into_iter()
+            .find(|file| file.instances == [instance] && file.source == source)
+            .unwrap()
+    };
+    let apply = |id: &str, revision: &str, edit: ExtensionEdit| {
+        engine.change_extension(ExtensionChange {
+            id: id.into(),
+            revision: revision.into(),
+            edit,
+            proposal: None,
+        })
+    };
+    let origin = owned("claude");
+    let found = origin.entries[0].skill.clone().unwrap();
+    assert!(!found.linked);
+    let target = owned("codex");
+    assert!(target.entries.is_empty());
+    let link = || ExtensionEdit::LinkSkill {
+        directory: origin.id.clone(),
+        name: "review".into(),
+        revision: found.revision.clone(),
+    };
+    apply(&target.id, "", link()).unwrap();
+    assert!(apply(&target.id, "", link()).is_err());
+    let linked = owned("codex").entries[0].skill.clone().unwrap();
+    assert!(linked.linked);
+    assert_eq!(linked.origin, found.origin);
+
+    // Codex names the file, Claude Code names the Skill.
+    for (instance, source, directory, skill, key) in [
+        (
+            "codex",
+            "config.toml",
+            &target.id,
+            &linked,
+            linked.id.clone(),
+        ),
+        (
+            "claude",
+            "settings.json",
+            &origin.id,
+            &found,
+            "name:review".into(),
+        ),
+    ] {
+        let rule = |enabled| {
+            let file = config(instance, source);
+            apply(
+                &file.id,
+                &file.revision,
+                ExtensionEdit::SkillRule {
+                    directory: directory.clone(),
+                    name: "review".into(),
+                    revision: skill.revision.clone(),
+                    enabled,
+                },
+            )
+        };
+        rule(Some(false)).unwrap();
+        assert_eq!(
+            config(instance, source).skill_rules.unwrap().get(&key),
+            Some(&false)
+        );
+        rule(None).unwrap();
+        assert!(config(instance, source).skill_rules.unwrap().is_empty());
+    }
+
+    let unlink = |file: &str, revision: &str| {
+        apply(
+            file,
+            "",
+            ExtensionEdit::UnlinkSkill {
+                name: "review".into(),
+                revision: revision.into(),
+            },
+        )
+    };
+    assert!(unlink(&origin.id, &found.revision).is_err());
+    unlink(&target.id, &linked.revision).unwrap();
+    assert!(owned("codex").entries.is_empty());
+    assert_eq!(
+        fs::read_to_string(skill.join("SKILL.md")).unwrap(),
+        "secret instructions"
+    );
+}

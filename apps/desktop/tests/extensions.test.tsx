@@ -722,3 +722,80 @@ test('an agent’s proposal is added only where the user chooses, and declining 
     await React.act(async () => root.unmount())
   })
 })
+
+test('a Skill switches by the least change each harness offers', async () => {
+  const { skillAccess, skillProducts } = await import('../src/components/extensions/skill-products')
+  const harness = (id: 'codex' | 'claude' | 'opencode' | 'antigravity') => ({
+    id,
+    name: id,
+    provider: { name: id, mark: id }
+  })
+  const [codex, claude, opencode, antigravity] = [
+    harness('codex'),
+    harness('claude'),
+    harness('opencode'),
+    harness('antigravity')
+  ]
+  const calls: unknown[] = []
+  const home = (owner: typeof codex, ...others: (typeof codex)[]): NativeTarget => ({
+    id: owner.id + '-skills',
+    source: owner.id + '/skills',
+    harnesses: [owner, ...others],
+    owners: [owner.id],
+    link: async (from) => void calls.push(['link', owner.id, from.directory])
+  })
+  const homes = [home(codex), home(claude, opencode), home(opencode), home(antigravity)]
+  const entry = (target: NativeTarget, linked: boolean, excluded: string[] = []): InstalledExtension => ({
+    id: target.id,
+    name: 'review',
+    nativeName: 'review',
+    kind: 'Skill',
+    target,
+    excluded,
+    skill: {
+      folder: 'one',
+      from: { directory: target.id, name: 'review', revision: '1' },
+      unlink: linked ? async () => void calls.push(['unlink', target.id]) : undefined
+    },
+    assignments: () =>
+      target.harnesses
+        .filter((p) => p.id !== 'antigravity')
+        .map((p) => ({
+          target: { id: p.id + '-config', source: p.id + '.json', harnesses: [p] },
+          apply: async (enabled) => void calls.push(['rule', p.id, enabled])
+        }))
+  })
+  const shared: NativeTarget = { id: 'shared', source: '.agents/skills', harnesses: [codex, opencode, antigravity] }
+  const product = (entries: InstalledExtension[]) => {
+    const products = skillProducts(entries)
+    assert.equal(products.length, 1)
+    return Object.fromEntries(skillAccess(products[0]!, homes).map((row) => [row.harness.id, row]))
+  }
+
+  const first = product([entry(shared, false)])
+  assert.deepEqual(
+    Object.values(first).map((row) => [row.harness.id, row.on, !!row.change]),
+    [
+      ['antigravity', true, false],
+      ['claude', false, true],
+      ['codex', true, true],
+      ['opencode', true, true]
+    ]
+  )
+  await first.claude!.change!()
+  await first.codex!.change!()
+
+  // OpenCode also reads Claude's folder, so hiding the Skill there must leave the link alone.
+  const linked = product([entry(homes[1]!, true, ['opencode']), entry(homes[0]!, true)])
+  assert.deepEqual([linked.claude!.on, linked.opencode!.on], [true, false])
+  await linked.claude!.change!()
+  await linked.opencode!.change!()
+  await linked.codex!.change!()
+  assert.deepEqual(calls, [
+    ['link', 'claude', 'shared'],
+    ['rule', 'codex', false],
+    ['rule', 'claude', false],
+    ['rule', 'opencode', null],
+    ['unlink', 'codex-skills']
+  ])
+})

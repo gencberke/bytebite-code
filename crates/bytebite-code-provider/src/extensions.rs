@@ -23,7 +23,12 @@ pub type CompareOffer = fn(&str, &str, &str) -> Option<(String, String, bool)>;
 pub type ReadConfig = fn(&str) -> Option<Vec<LocalExtension>>;
 pub type EditConfig =
     fn(&str, &ExtensionEdit, Option<&std::path::Path>) -> Result<String, &'static str>;
-pub type SkillRules = fn(&str) -> Option<Vec<(std::path::PathBuf, bool)>>;
+/// How a harness's settings name the Skill they turn on or off.
+#[derive(Clone, Copy)]
+pub enum SkillRules {
+    Paths(fn(&str) -> Option<Vec<(std::path::PathBuf, bool)>>),
+    Names(fn(&str) -> Option<Vec<(String, bool)>>),
+}
 #[derive(Clone, Copy)]
 pub struct ConfigWriter {
     pub edit: EditConfig,
@@ -36,6 +41,8 @@ pub struct ConfigWriter {
 #[derive(Clone, Copy)]
 pub enum Format {
     SkillDirectory,
+    /// The folder where this harness keeps its own Skills.
+    SkillHome,
     Marketplace(fn(&str) -> Option<Vec<LocalOffer>>),
     Config(ReadConfig, Option<ConfigWriter>),
 }

@@ -14,6 +14,11 @@ const names = { plugin: 'Plugin', mcpServer: 'MCP server', skill: 'Skill' } as c
 >
 type Source = NonNullable<SessionSource['extensions']>
 
+/** Codex names a Skill's file in its settings. Claude Code and OpenCode use the Skill's name. */
+function skillRule(rules: Record<string, boolean | undefined>, id: string, name: string) {
+  return rules[id] ?? rules['name:' + name]
+}
+
 /** Reads the local sources once for the surface that shows them. */
 export function useExtensionLibrary(controller: SessionController, source: Source, providers?: ProviderState) {
   const { projects } = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
@@ -103,8 +108,8 @@ export function useExtensionLibrary(controller: SessionController, source: Sourc
     )
     const skillRules = new Map(
       data.files
-        .filter((f) => !f.projectId && Object.keys(f.skillRules).length)
-        .flatMap((f) => f.instances.map((id) => [id, f.skillRules] as const))
+        .filter((f) => !f.projectId && f.skillRules)
+        .flatMap((f) => f.instances.map((id) => [id, f.skillRules!] as const))
     )
     for (const file of data.files) {
       const readers = harnesses.filter((p) => file.instances.includes(p.id))
@@ -119,6 +124,9 @@ export function useExtensionLibrary(controller: SessionController, source: Sourc
         project,
         harnesses: readers,
         approval: file.writer === 'projectServers',
+        owners: file.owners,
+        link:
+          file.writer === 'skills' && !file.projectId ? (from) => change({ kind: 'linkSkill', ...from }) : undefined,
         add:
           file.writer === 'codex' ||
           file.writer === 'servers' ||
@@ -167,11 +175,11 @@ export function useExtensionLibrary(controller: SessionController, source: Sourc
                     blocked: enabled === false
                   })
               })
-            } else if (item.skill && !dest.project && config.writer === 'codex') {
+            } else if (item.skill && !dest.project && config.skillRules) {
               const skill = item.skill
               links.push({
                 target: dest,
-                setting: config.skillRules[skill.id],
+                setting: skillRule(config.skillRules, skill.id, item.name),
                 apply: (enabled) =>
                   apply({ kind: 'skillRule', directory: file.id, name: item.name, revision: skill.revision, enabled })
               })
@@ -204,7 +212,7 @@ export function useExtensionLibrary(controller: SessionController, source: Sourc
           excluded: blocked
             ? file.instances
             : item.skill
-              ? file.instances.filter((id) => skillRules.get(id)?.[item.skill!.id] === false)
+              ? file.instances.filter((id) => skillRule(skillRules.get(id) ?? {}, item.skill!.id, item.name) === false)
               : undefined,
           artwork: item.kind === 'mcpServer' ? (service?.name ?? null) : undefined,
           assignments: item.skill || projectPlugin || approval ? assignments : undefined,
@@ -213,6 +221,16 @@ export function useExtensionLibrary(controller: SessionController, source: Sourc
           target,
           enabled: item.enabled ?? undefined,
           version: item.version ?? undefined,
+          skill: item.skill
+            ? {
+                folder: item.skill.origin,
+                from: { directory: file.id, name: item.name, revision: item.skill.revision },
+                unlink:
+                  item.skill.linked && file.writer === 'skills'
+                    ? () => change({ kind: 'unlinkSkill', name: item.name, revision: item.skill!.revision })
+                    : undefined
+              }
+            : undefined,
           endpoint: item.endpoint ?? undefined,
           addedBy:
             item.kind === 'mcpServer' && data.addedBy[item.name]

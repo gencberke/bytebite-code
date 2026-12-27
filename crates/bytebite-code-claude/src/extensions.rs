@@ -4,7 +4,7 @@ use bytebite_code_provider::extensions::{
     ConfigWriter, ExtensionSource,
     Format::{self, *},
     Location::*,
-    WriterKind, address, endpoint, json, plain, service, valid_server,
+    SkillRules, WriterKind, address, endpoint, json, plain, service, valid_server,
 };
 use serde_json::{Value, json};
 
@@ -14,10 +14,14 @@ const fn writer(kind: WriterKind) -> Option<ConfigWriter> {
     Some(ConfigWriter {
         edit,
         kind,
-        skill_rules: None,
+        skill_rules: match kind {
+            WriterKind::ProfilePlugins => Some(SkillRules::Names(skill_rules)),
+            _ => None,
+        },
         identity: None,
     })
 }
+const SKILLS: &str = "skillOverrides";
 /// Claude Code rewrites this file while it runs. Read it, and change it only with its CLI.
 const USER_SERVERS: Format = Config(
     servers,
@@ -36,7 +40,7 @@ pub(super) const DIRECTORY_SOURCES: &[ExtensionSource] =
 const fn sources(user_servers: ExtensionSource) -> [ExtensionSource; 7] {
     [
         user_servers,
-        ExtensionSource(Profile, "skills", SkillDirectory),
+        ExtensionSource(Profile, "skills", SkillHome),
         ExtensionSource(
             Profile,
             "settings.json",
@@ -84,6 +88,21 @@ fn settings(text: &str) -> Option<Vec<LocalExtension>> {
         }
     }
     Some(rows)
+}
+
+/// Only `off` hides a Skill. The other settings change how it is offered.
+fn skill_rules(text: &str) -> Option<Vec<(String, bool)>> {
+    let document = json::read(text, false)?;
+    let Some(rules) = document.as_object()?.get(SKILLS) else {
+        return Some(Vec::new());
+    };
+    Some(
+        rules
+            .as_object()?
+            .iter()
+            .map(|(name, rule)| (name.clone(), rule != "off"))
+            .collect(),
+    )
 }
 
 fn rejected(document: &Value) -> Option<Vec<&str>> {
@@ -150,6 +169,14 @@ fn edit(
                 enabled.map(Value::Bool),
             )
         }
+        ExtensionEdit::SkillRule { name, enabled, .. } => {
+            let old = document.get(SKILLS).and_then(|rules| rules.get(name));
+            if old.is_some_and(|rule| rule != "off" && rule != "on") {
+                return Err("This Skill has its own setting in Claude Code. Change it there.");
+            }
+            let rule = enabled.map(|on| json!(if on { "on" } else { "off" }));
+            json::set(text, false, &[SKILLS, name], rule)
+        }
         ExtensionEdit::RemoveServer { name } => {
             document["mcpServers"].get(name).ok_or(INVALID)?;
             json::set(text, false, &["mcpServers", name], None)
@@ -194,6 +221,25 @@ fn edit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_skill_is_hidden_and_shown_without_losing_other_visibility() {
+        let initial = r#"{"skillOverrides":{"legacy":"name-only"},"model":"kept"}"#;
+        let rule = |name: &str, enabled| ExtensionEdit::SkillRule {
+            directory: "d".into(),
+            name: name.into(),
+            revision: "1".into(),
+            enabled,
+        };
+        let off = edit(initial, &rule("review", Some(false)), None).unwrap();
+        assert!(
+            skill_rules(&off)
+                .unwrap()
+                .contains(&("review".into(), false))
+        );
+        assert_eq!(edit(&off, &rule("review", None), None).unwrap(), initial);
+        assert!(edit(initial, &rule("legacy", Some(false)), None).is_err());
+    }
 
     #[test]
     fn project_decisions_do_not_transfer_approval_or_rewrite_other_settings() {

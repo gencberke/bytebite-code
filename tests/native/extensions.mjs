@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, readFile, writeFile, access, unlink } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, access, realpath, unlink } from 'node:fs/promises'
 import { executableName } from '../../scripts/toolchain.mjs'
 import { dirname, join } from 'node:path'
 import { alive, until } from './codex-app.mjs'
@@ -38,6 +38,9 @@ export async function prepareExtensions(app) {
     join(app.output, 'ledger-api', '.mcp.json'),
     JSON.stringify({ mcpServers: { teamDocs: { type: 'http', url: 'https://example.org/docs' } } })
   )
+  const shared = join(home, '.agents', 'skills', 'meeting-notes')
+  await mkdir(shared, { recursive: true })
+  await writeFile(join(shared, 'SKILL.md'), '---\nname: meeting-notes\ndescription: Write up a meeting\n---\n')
   const cached = join(codex, 'plugins/cache/local/review/local')
   const source = join(app.output, 'ledger-api', 'plugins/review')
   const catalog = join(app.output, 'ledger-api', '.agents/plugins')
@@ -369,7 +372,43 @@ export async function extensions(app, { shot, openMenu, viewport }) {
     'catalog reopened'
   )
   assert.equal(await readFile(join(app.environment.CODEX_HOME, 'config.toml'), 'utf8'), profile)
+  await sharedSkill(app, { shot })
   await agentProposal(app, { shot })
+}
+
+/** One Skill folder reaches another harness through a link, and OpenCode hides it with its own rule. */
+async function sharedSkill(app, { shot }) {
+  const { browser } = app
+  const named = (label) => browser.$('button[aria-label="' + label + '"]')
+  const home = app.environment.HOME
+  const link = join(home, '.claude/skills/meeting-notes')
+  const opencode = () => readFile(join(home, '.config/opencode/opencode.jsonc'), 'utf8')
+  const checked = (harness) => named('Use meeting-notes in ' + harness).getAttribute('aria-checked')
+  await browser.$('textarea[aria-label="Message"]').setValue('')
+  await browser.$('button=Extensions').click()
+  const configure = browser.$('button[aria-label^="Configure meeting-notes · "]')
+  if (!(await configure.isExisting())) await browser.$('[data-slot="extensions"]').$('button*=Installed').click()
+  await configure.waitForDisplayed()
+  await configure.click()
+  await named('Use meeting-notes in Claude Code').waitForEnabled()
+  assert.equal(await checked('Codex'), 'true')
+  assert.equal(await named('Use meeting-notes in Antigravity').isEnabled(), false)
+  await named('Use meeting-notes in Claude Code').click()
+  await until(async () => (await checked('Claude Code')) === 'true', 'linked Skill')
+  assert.equal(await realpath(link), await realpath(join(home, '.agents/skills/meeting-notes')))
+  await named('Use meeting-notes in OpenCode').waitForEnabled()
+  await named('Use meeting-notes in OpenCode').click()
+  await until(async () => (await checked('OpenCode')) === 'false', 'Skill hidden in OpenCode')
+  assert.match(await opencode(), /\/\/ preserve[\s\S]*"effect":"deny"/)
+  assert.equal(await checked('Claude Code'), 'true')
+  await shot(app, 'skill')
+  await named('Use meeting-notes in OpenCode').waitForEnabled()
+  await named('Use meeting-notes in OpenCode').click()
+  await until(async () => (await checked('OpenCode')) === 'true', 'Skill shown in OpenCode')
+  assert.doesNotMatch(await opencode(), /deny/)
+  await named('Back').click()
+  await browser.$('button[aria-label="Back"]').click()
+  await browser.$('textarea[aria-label="Message"]').waitForDisplayed()
 }
 
 /** An agent proposes through the app's endpoint; only the user's choice reaches a file. */

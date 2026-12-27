@@ -88,6 +88,30 @@ Updates compares [local marketplace](https://developers.openai.com/plugins/build
 entries under `plugins/` with matching Codex cache manifests for each
 profile. This comparison is local and only checks semantic versions.
 
+### Skills across harnesses
+
+Installed shows one row per Skill folder outside a Project. Its details
+switch each harness. The app never moves, copies or deletes that folder.
+
+| Harness     | On                                  | Off                                          |
+| ----------- | ----------------------------------- | -------------------------------------------- |
+| Codex       | Link in its `skills` folder         | Remove the link, or `skills.config`          |
+| Claude Code | Link in `~/.claude/skills`          | `skillOverrides` in the profile's settings   |
+| OpenCode    | Link in `~/.config/opencode/skills` | Remove the link, or a `skill` permission     |
+| Antigravity | Link in `~/.gemini/config/skills`   | Remove the link. It has no other off setting |
+
+- OpenCode also reads Claude's folder, and Codex, OpenCode and Antigravity all
+  read `~/.agents/skills`. A link that another harness also reads stays, and
+  the harness's own setting hides the Skill instead.
+- Claude Code and OpenCode settings name the Skill, so one covers every Skill
+  of that name. Codex names the file.
+- A setting the user made by hand, such as `name-only` or `ask`, is left for
+  the harness.
+- Windows uses a folder junction, which needs no special permission.
+- Codex 0.180.0 and OpenCode 2.6.7 listed a linked Skill on 2026-12-27. Claude Code
+  documents links. Antigravity needs a sign-in to list Skills, so its reading
+  of a link is unverified.
+
 ### Agent proposals
 
 A main Session's agent can call `extensions` to list MCP servers or propose
@@ -296,8 +320,8 @@ approved preview in the assembled app.
 
 The owner liked the direction on 2026-12-27 and asked for agent entry points
 in management too, then asked to connect it. MCP servers are connected as
-described above, including agent proposals. Skills, plugins, GitHub and folder
-sources and the MCP Registry are not.
+described above, including agent proposals, and so are existing Skills.
+Plugins, GitHub and folder sources and the MCP Registry are not.
 The [preview](../../apps/desktop/src/components/extensions/shared-extensions.fixture.tsx)
 simulates every result.
 

@@ -6,12 +6,18 @@ export type ServerInput =
   | { name: string; url: string }
   | { name: string; from: { declaration: string; sourceRevision: string; server: string } }
 
+/** A reviewed Skill folder another harness can link to. */
+export type SkillOrigin = { directory: string; name: string; revision: string }
+
 export type NativeTarget = {
   id: string
   project?: LibraryOption
   harnesses: (LibraryOption & { provider: ProviderView })[]
   source: string
   approval?: boolean
+  /** Harnesses that keep their own Skills in this folder. */
+  owners?: string[]
+  link?: (from: SkillOrigin) => Promise<void>
   /** Name the agent's proposal when the server comes from one. */
   add?: (server: ServerInput, proposal?: string) => Promise<void>
 }
@@ -32,6 +38,8 @@ export type InstalledExtension = ExtensionIdentity & {
   target: NativeTarget
   enabled?: boolean
   version?: string
+  /** Entries with one `folder` are the same Skill. Removing a link keeps it. */
+  skill?: { folder: string; from: SkillOrigin; unlink?: () => Promise<void> }
   setEnabled?: (enabled: boolean) => Promise<void>
   /** Equal values name the same server address. */
   endpoint?: string

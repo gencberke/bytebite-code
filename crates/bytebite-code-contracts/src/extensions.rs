@@ -13,6 +13,8 @@ pub enum ExtensionWriter {
     ProjectServers,
     /// Changed by the harness's own command, never by editing its file.
     UserServers,
+    /// A harness's own Skill folder. Links to Skills can be added to it.
+    Skills,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -49,6 +51,10 @@ pub struct LocalExtension {
 pub struct SkillFile {
     pub id: String,
     pub revision: String,
+    /// Opaque identity of the folder itself. Links to one Skill share it.
+    pub origin: String,
+    /// The entry is a link, so removing it keeps the Skill.
+    pub linked: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -62,8 +68,11 @@ pub struct ExtensionFile {
     pub source: String,
     pub revision: String,
     pub writer: Option<ExtensionWriter>,
-    /// Exact-file rules from this profile, indexed by opaque Skill identity.
-    pub skill_rules: std::collections::BTreeMap<String, bool>,
+    /// Skills this profile turns on or off, by their identity or `name:` and
+    /// their folder's name. None when the harness has no such setting.
+    pub skill_rules: Option<std::collections::BTreeMap<String, bool>>,
+    /// Harnesses that keep their own Skills in this folder.
+    pub owners: Vec<String>,
     pub entries: Vec<LocalExtension>,
 }
 
@@ -115,6 +124,16 @@ pub enum ExtensionEdit {
         name: String,
         revision: String,
         enabled: Option<bool>,
+    },
+    /// Link a Skill from another folder into this harness's own folder.
+    LinkSkill {
+        directory: String,
+        name: String,
+        revision: String,
+    },
+    UnlinkSkill {
+        name: String,
+        revision: String,
     },
     BlockServer {
         declaration: String,

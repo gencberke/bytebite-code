@@ -25,6 +25,8 @@ import { changeExtension, changeSetup, findExtension } from './extension-request
 import { listed, ServerAddDialog, type NewServer } from './server-add-dialog'
 import { ServerDetail } from './server-detail'
 import { serverCollections, serverDirectory, type ServerListing } from './server-directory'
+import { sharedSkill, skillProducts, usesSkill } from './skill-products'
+import { SkillDetail } from './skill-detail'
 import { inUse, joined, serverInput, serverProducts } from './server-products'
 import { useServerSignIns } from './server-sign-in'
 
@@ -186,12 +188,14 @@ export function Extensions({
   const heading = useRef<HTMLButtonElement>(null)
   const items = library?.items ?? []
   const products = serverProducts(items)
+  const skills = skillProducts(items)
   const targets = library?.targets.filter((t) => t.add) ?? []
   const updates = section === 'Updates'
   const count = library?.versions.filter((v) => v.newer).length ?? 0
   const showing = section === 'Installed' || (!updates && !targets.length)
   const selected = items.find((i) => i.id === detail?.id)
   const product = products.find((p) => p.id === detail?.id)
+  const skill = skills.find((p) => p.id === detail?.id)
   const activeEdit: Edit | undefined = (() => {
     if (!edit) return undefined
     const item = items.find((candidate) => candidate.id === edit.item.id)
@@ -244,7 +248,7 @@ export function Extensions({
     select({ id: item.id, parent: product?.id })
   }
   const rows: ExtensionRow[] = items
-    .filter((i) => i.kind !== 'MCP server' && inScope(i, filter))
+    .filter((i) => i.kind !== 'MCP server' && !sharedSkill(i) && inScope(i, filter))
     .map((item) => {
       const { target } = item
       const profile = target.harnesses.find((p) => p.id === filter.harness)
@@ -320,8 +324,26 @@ export function Extensions({
       open: () => open(entry)
     })
   }
+  for (const entry of skills) {
+    if (!entry.entries.some((item) => inScope(item, filter))) continue
+    const readers = new Map(entry.entries.flatMap((item) => item.target.harnesses.map((p) => [p.id, p] as const)))
+    const using = [...readers.values()].filter(
+      (p) => (!filter.harness || p.id === filter.harness) && usesSkill(entry, p.id)
+    )
+    const scope = using.length ? 'On in ' + joined(using.map((p) => p.name)) : 'Off'
+    rows.push({
+      id: entry.id,
+      name: entry.name,
+      kind: entry.kind,
+      description: scope,
+      providers: using.map((p) => p.provider),
+      scope,
+      summary: scope,
+      open: () => open(entry)
+    })
+  }
   rows.sort((a, b) => a.name.localeCompare(b.name))
-  const total = products.length + items.filter((i) => i.kind !== 'MCP server').length
+  const total = products.length + skills.length + items.filter((i) => i.kind !== 'MCP server' && !sharedSkill(i)).length
   const switchTo = (next: typeof section) => {
     go(next)
     browse(undefined)
@@ -568,6 +590,15 @@ export function Extensions({
                   notify(product.name + ' was removed. Restart open sessions to unload it.')
                   refresh()
                 }}
+              />
+            ) : skill ? (
+              <SkillDetail
+                key={skill.id}
+                product={skill}
+                targets={library?.targets ?? []}
+                busy={loading}
+                miss={miss}
+                refresh={refresh}
               />
             ) : loading ? (
               <p role="status">Reading local extensions…</p>
