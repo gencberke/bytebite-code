@@ -65,6 +65,7 @@ test('a mixed change retains the affected static checks and runs each dedicated 
     'apps/desktop/src/app/history-diff-parser.ts',
     'tests/app/history-diff-parser.test.mjs',
     'apps/desktop/src/components/usage/usage-chart.tsx',
+    'apps/desktop/tests/linux-desktop.test.tsx',
     '.codex/config.toml',
     '.claude/settings.json'
   ]
@@ -76,11 +77,12 @@ test('a mixed change retains the affected static checks and runs each dedicated 
     ui[2].slice(1),
     paths.filter((path) => path.startsWith('apps/desktop/src/'))
   )
-  const files = checks.flatMap(([, , args]) =>
-    args.includes('--test') || args.includes('test:file') ? [args.at(-1)] : []
-  )
+  const runners = checks.filter(([, , args]) => args.includes('--test') || args.includes('test:file'))
+  assert.equal(runners.length, 2)
+  const files = runners.flatMap(([, , args]) => args.filter((arg) => arg.includes('.test.')))
   assert.deepEqual(files.sort(), [
     'tests/app/history-diff-parser.test.mjs',
+    'tests/linux-desktop.test.tsx',
     'tests/tooling/agent-guard.test.mjs',
     'tests/usage-chart.test.tsx'
   ])

@@ -46,11 +46,13 @@ foreach($rule in $rules) {
 }
 
 export function createPrivateRoot() {
-  const prefix = join(realpathSync(tmpdir()), 'bb-remote-')
+  // Resolve Windows short names and drive casing with the same native API
+  // used by fs.promises.realpath when validating the new entries.
+  const prefix = join(realpathSync.native(tmpdir()), 'bb-remote-')
   if (!windows) return mkdtempSync(prefix)
   const root = prefix + randomUUID()
   windowsAccess(root, true)
-  return root
+  return realpathSync.native(root)
 }
 
 export async function privateDirectory(dir) {

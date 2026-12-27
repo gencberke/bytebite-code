@@ -31,6 +31,7 @@ const toolingTests = new Map([
   ['.claude/settings.json', ['agent-guard']],
   ['scripts/check.mjs', ['check-selection', 'check-outcome', 'fixture-impact']],
   ['scripts/release-checks.mjs', ['check-selection']],
+  ['tests/remote/private-exchange.mjs', ['remote-exchange']],
   ['scripts/ui-capture.mjs', ['fixture-impact']],
   ['scripts/source-identity.mjs', ['check-selection', 'fixture-impact']],
   ['scripts/toolchain.mjs', ['check-outcome']],
@@ -76,13 +77,19 @@ export function fileChecks(paths, staged) {
   if (lint.length) steps.push(['changed-lint', 'pnpm', ['exec', 'eslint', '--', ...lint]])
   if (ui.length && !paths.includes('scripts/ui-system-check.mjs'))
     steps.push(['changed-ui-system', 'pnpm', ['check:ui', ...ui]])
-  for (const file of testFiles(paths)) {
-    const name = file.replaceAll('/', '-')
-    steps.push(
-      file.startsWith('apps/desktop/')
-        ? [name, 'pnpm', ['--dir', 'apps/desktop', 'test:file', file.slice('apps/desktop/'.length)]]
-        : [name, 'node', ['--import', './tests/runaway-guard.mjs', '--test', '--test-concurrency=1', file]]
-    )
-  }
+  // One coordinator per runner. Node still starts a fresh, guarded process
+  // per file, one at a time. Do not repeatedly start pnpm and tsx per file.
+  const tests = testFiles(paths)
+  const node = tests.filter((file) => !file.startsWith('apps/desktop/'))
+  const uiTests = tests
+    .filter((file) => file.startsWith('apps/desktop/'))
+    .map((file) => file.slice('apps/desktop/'.length))
+  if (node.length)
+    steps.push([
+      'changed-node-tests',
+      'node',
+      ['--import', './tests/runaway-guard.mjs', '--test', '--test-concurrency=1', ...node]
+    ])
+  if (uiTests.length) steps.push(['changed-ui-tests', 'pnpm', ['--dir', 'apps/desktop', 'test:file', ...uiTests]])
   return steps
 }

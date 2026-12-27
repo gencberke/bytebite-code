@@ -444,7 +444,7 @@ async function cleanup() {
     for (const pid of ids) signalGroup(pid, signal)
     if (signal === 'SIGTERM' && ids.size) await wait(1500)
   }
-  if (root && realpathSync(root) !== root) throw new Error('private run directory changed')
+  if (root && realpathSync.native(root) !== root) throw new Error('private run directory changed')
   if (macStage) await cleanupStage(macStage)
   else if (root) {
     await rm(root, { force: true, recursive: true, maxRetries: 10 })
