@@ -542,30 +542,56 @@
   --translucent-composer: 40%;
 }
 /*
- * Windows shows the desktop without blur, so text behind the window stays sharp and competes with
- * the page. There each level lets through a quarter of the amount it names: 5%, 10%, 15% and 20%
+ * Windows and most Linux desktops show the desktop without blur, so text behind the window stays
+ * sharp and competes with the page. There each level lets through a quarter of the amount it names: 5%, 10%, 15% and 20%
  * through the chrome, 3%, 6%, 9% and 12% through the conversation. Settings offers no 10% or 30%
- * on Windows; a saved one looks like the next level up.
+ * there; a saved one looks like the next level up.
  */
-:root[data-windows-frame]:is([data-window-material='min'], [data-window-material='low']) {
+:root[data-backdrop='sharp']:is([data-window-material='min'], [data-window-material='low']) {
   --translucent-sidebar: 95%;
   --translucent-conversation: 40%;
   --translucent-composer: 96%;
 }
-:root[data-windows-frame]:is([data-window-material='mediumLow'], [data-window-material='medium']) {
+:root[data-backdrop='sharp']:is([data-window-material='mediumLow'], [data-window-material='medium']) {
   --translucent-sidebar: 90%;
   --translucent-conversation: 40%;
   --translucent-composer: 92%;
 }
-:root[data-windows-frame][data-window-material='high'] {
+:root[data-backdrop='sharp'][data-window-material='high'] {
   --translucent-sidebar: 85%;
   --translucent-conversation: 40%;
   --translucent-composer: 88%;
 }
-:root[data-windows-frame][data-window-material='max'] {
+:root[data-backdrop='sharp'][data-window-material='max'] {
   --translucent-sidebar: 80%;
   --translucent-conversation: 40%;
   --translucent-composer: 84%;
+}
+/*
+ * Where a Linux compositor blurs the desktop, each level lets through about five eighths of the
+ * amount it names: 12%, 25%, 37% and 50% through the chrome, 7%, 15%, 22% and 30% through the
+ * conversation. The blur does not tint the desktop as the macOS material does, so a bright window
+ * behind a dark one costs contrast at the upper levels.
+ */
+:root[data-backdrop='blurred']:is([data-window-material='min'], [data-window-material='low']) {
+  --translucent-sidebar: 88%;
+  --translucent-conversation: 40%;
+  --translucent-composer: 90%;
+}
+:root[data-backdrop='blurred']:is([data-window-material='mediumLow'], [data-window-material='medium']) {
+  --translucent-sidebar: 75%;
+  --translucent-conversation: 40%;
+  --translucent-composer: 80%;
+}
+:root[data-backdrop='blurred'][data-window-material='high'] {
+  --translucent-sidebar: 63%;
+  --translucent-conversation: 40%;
+  --translucent-composer: 70%;
+}
+:root[data-backdrop='blurred'][data-window-material='max'] {
+  --translucent-sidebar: 50%;
+  --translucent-conversation: 40%;
+  --translucent-composer: 58%;
 }
 /*
  * Over the window material a translucent surface reads lighter or darker than its token, so its
@@ -581,6 +607,15 @@
 .dark [data-translucent-sidebar] [data-slot='status-bar'] {
   --muted-foreground: color-mix(in oklab, var(--foreground) 76%, var(--background));
   --chat-foreground-faint: color-mix(in srgb, var(--muted-foreground) var(--chat-faint-mix), var(--chat-canvas));
+}
+
+/* At the upper blurred levels secondary text moves almost all the way to the foreground. */
+:root[data-backdrop='blurred']:is([data-window-material='high'], [data-window-material='max']) {
+  --sidebar-secondary-foreground: color-mix(in srgb, var(--sidebar-foreground) 95%, var(--sidebar));
+}
+:root[data-backdrop='blurred']:is([data-window-material='high'], [data-window-material='max'])
+  :is([data-translucent], [data-translucent-sidebar] [data-slot='status-bar']) {
+  --muted-foreground: color-mix(in oklab, var(--foreground) 92%, var(--background));
 }
 
 /* The window material shows only where a surface lets it through, so the page stays unpainted. */

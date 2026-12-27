@@ -1,4 +1,4 @@
-import { isWindowsPlatform, usesAppFrame } from '@/lib/desktop-platform'
+import { isLinuxPlatform, isWindowsPlatform, usesAppFrame } from '@/lib/desktop-platform'
 import { ClipboardWriter } from '@/components/session-timeline/copy-button'
 import { WindowControls, WindowControlsArea, type WindowControlsView } from '@/components/app-shell/window-controls'
 import { WindowControlsPortal } from '@/components/app-shell/window-controls-portal'
@@ -57,6 +57,7 @@ function AppFrame() {
 
 const container = document.getElementById('root')!
 if (isWindowsPlatform) document.documentElement.dataset.windowsFrame = ''
+if (usesAppFrame) document.documentElement.dataset.backdrop = 'sharp'
 // Tauri listens on document for presses on drag regions. Leave native scrollbars
 // on scrollable drag headers (tab strips, Dashboard header) to the WebView.
 container.addEventListener('mousedown', (event) => {
@@ -99,4 +100,13 @@ if (usesAppFrame) render(false)
 const appearanceReady = source.settingsStore
   .load()
   .then(() => prepareInitialScene(source.customScenes, source.appearance.read().draft.newSessionScene))
-void Promise.all([appearanceReady, source.pagePreviewReady]).then(() => render(true))
+// Some Linux desktops blur what is behind the window, so its levels can let more through (main.css).
+const backdropReady =
+  isLinuxPlatform &&
+  invoke<boolean>('window_blurs_backdrop').then(
+    (blurred) => {
+      if (blurred) document.documentElement.dataset.backdrop = 'blurred'
+    },
+    () => {}
+  )
+void Promise.all([appearanceReady, backdropReady, source.pagePreviewReady]).then(() => render(true))

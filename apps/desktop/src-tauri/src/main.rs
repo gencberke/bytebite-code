@@ -983,6 +983,8 @@ fn main() {
             open_editor,
             #[cfg(any(windows, target_os = "linux"))]
             clipboard::copy_text,
+            #[cfg(target_os = "linux")]
+            window_appearance::wayland_blur::window_blurs_backdrop,
             #[cfg(windows)]
             window_snap::set_maximize_target,
             external_link::open_external_link,

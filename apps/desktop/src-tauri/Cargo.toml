@@ -51,6 +51,10 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
+# Blur behind the window on Wayland; GTK 3 has no call for it.
+gdkwayland-sys = "0.18"
+wayland-client = { version = "0.31", features = ["system"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
 tempfile = "3"
 tauri-plugin-single-instance = "2"
 

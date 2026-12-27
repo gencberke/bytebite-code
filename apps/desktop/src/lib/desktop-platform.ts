@@ -4,4 +4,3 @@ export const isWindowsPlatform = typeof navigator !== 'undefined' && /^Win/i.tes
 // since Node also exposes the platform of the machine running the tools.
 export const isLinuxPlatform = typeof window !== 'undefined' && /^Linux/i.test(window.navigator?.platform)
 export const usesAppFrame = isWindowsPlatform || isLinuxPlatform
-export const supportsWindowTransparency = !isLinuxPlatform
