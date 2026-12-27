@@ -274,7 +274,8 @@ const target = (harness: typeof provider | typeof claude, add: NativeTarget['add
 async function renderExtensions(
   window: JSDOM['window'],
   library: () => LocalLibrary,
-  run: (React: typeof import('react'), dialog: () => HTMLElement) => Promise<void>
+  run: (React: typeof import('react'), dialog: () => HTMLElement) => Promise<void>,
+  sources?: import('../src/components/extensions/extension-view').ExtensionSources
 ) {
   const React = await import('react')
   const { createRoot } = await import('react-dom/client')
@@ -294,6 +295,8 @@ async function renderExtensions(
           refresh={() => update(library())}
           onBack={back}
           onClose={() => {}}
+          onAsk={() => {}}
+          sources={sources}
         />
       </TooltipProvider>
     )
@@ -350,7 +353,7 @@ test('one add reaches every chosen harness, retries only a failed one and then s
         await React.act(async () => found.click())
         await flush()
       }
-      await click(window.document, 'Add MCP server')
+      await click(window.document, 'Add')
       await writeInput(window, React, dialog().querySelector('input')!, 'eleven')
       await click(dialog(), 'Set up ElevenLabs')
       await click(dialog(), 'Add to 2 harnesses')
@@ -387,7 +390,7 @@ test('a pasted link is refused where the native validator refuses it', async () 
       partial: false
     })
     await renderExtensions(window, library, async (React, dialog) => {
-      await React.act(async () => button(window.document, 'Add MCP server')!.click())
+      await React.act(async () => button(window.document, 'Add')!.click())
       const input = () => dialog().querySelector<HTMLInputElement>('input')!
       for (const url of [
         'http://example.org/mcp',
@@ -563,6 +566,7 @@ test('a failed native item edit keeps the dialog and retries with the fresh revi
             refresh={() => setLibrary(makeLibrary('r2'))}
             onBack={back}
             onClose={() => {}}
+            onAsk={() => {}}
           />
         </TooltipProvider>
       )
@@ -640,5 +644,288 @@ test('leaving the marketplace stops the pending catalog read', async () => {
     } finally {
       await React.act(async () => root.unmount())
     }
+  })
+})
+
+test('an agent’s proposal is added only where the user chooses, and declining changes nothing', async () => {
+  await withDom(async (window, flush) => {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const { ExtensionProposalCard } = await import('../src/components/extensions/proposal-card')
+    const calls: unknown[] = []
+    const items: InstalledExtension[] = []
+    const harness = (id: 'codex' | 'claude', name: string): NativeTarget => {
+      const target: NativeTarget = {
+        id,
+        source: id + '.json',
+        harnesses: [{ id, name, provider: { name, mark: id } }],
+        add: async (server, proposal) => {
+          calls.push([id, server.name, proposal])
+          items.push({
+            id: id + ':server',
+            name: 'ElevenLabs',
+            nativeName: server.name + '--bb-0123456789abcdef',
+            kind: 'MCP server',
+            service: 'ElevenLabs',
+            endpoint: 'same',
+            enabled: true,
+            target,
+            signIn: async () => {}
+          })
+        }
+      }
+      return target
+    }
+    const targets = [harness('codex', 'Codex'), harness('claude', 'Claude Code')]
+    const answers: boolean[] = []
+    const root = createRoot(window.document.getElementById('root')!)
+    const card = (id: string) =>
+      root.render(
+        <TooltipProvider key={id}>
+          <ExtensionProposalCard
+            id={id}
+            change={{
+              kind: 'addServer',
+              name: 'elevenlabs',
+              url: 'https://api.elevenlabs.io/v1/mcp',
+              instances: ['codex']
+            }}
+            agent="Codex"
+            reason="Record the voiceover."
+            library={{ items: [...items], targets, markets: [], versions: [], partial: false }}
+            projects={[]}
+            loading={false}
+            error={false}
+            refresh={() => card(id)}
+            resolve={(accepted) => answers.push(accepted)}
+            view={() => {}}
+          />
+        </TooltipProvider>
+      )
+    const { body } = window.document
+    await React.act(async () => card('first'))
+    await flush()
+    assert.match(body.textContent!, /Codex wants to add ElevenLabs/)
+    const box = (label: string) => body.querySelector(`[role="checkbox"][aria-label="${label}"]`)!
+    assert.equal(box('Codex').getAttribute('aria-checked'), 'true')
+    assert.equal(box('Claude Code').getAttribute('aria-checked'), 'false')
+    await React.act(async () => button(body, 'Not now')!.click())
+    assert.deepEqual([answers, calls], [[false], []])
+
+    await React.act(async () => card('second'))
+    await React.act(async () => button(body, 'Add')!.click())
+    await flush()
+    assert.deepEqual(calls, [['codex', 'elevenlabs', 'second']])
+    assert.ok(button(body, 'Sign in to ElevenLabs for Codex'))
+    assert.deepEqual(answers, [false])
+    await React.act(async () => button(body, 'Done')!.click())
+    assert.deepEqual(answers, [false, true])
+    await React.act(async () => root.unmount())
+  })
+})
+
+test('a Skill switches by the least change each harness offers', async () => {
+  const { skillAccess, skillProducts } = await import('../src/components/extensions/skill-products')
+  const harness = (id: 'codex' | 'claude' | 'opencode' | 'antigravity') => ({
+    id,
+    name: id,
+    provider: { name: id, mark: id }
+  })
+  const [codex, claude, opencode, antigravity] = [
+    harness('codex'),
+    harness('claude'),
+    harness('opencode'),
+    harness('antigravity')
+  ]
+  const calls: unknown[] = []
+  const home = (owner: typeof codex, ...others: (typeof codex)[]): NativeTarget => ({
+    id: owner.id + '-skills',
+    source: owner.id + '/skills',
+    harnesses: [owner, ...others],
+    owners: [owner.id],
+    link: async (from) => void calls.push(['link', owner.id, from.directory])
+  })
+  const off = new Set<string>()
+  const config = (owner: typeof codex): NativeTarget => ({
+    id: owner.id + '-config',
+    source: owner.id + '.json',
+    harnesses: [owner],
+    skillRule: {
+      byName: owner !== codex,
+      setting: ({ name }) => (name === 'review' && off.has(owner.id) ? false : undefined),
+      apply: async (_, enabled) => void calls.push(['rule', owner.id, enabled])
+    }
+  })
+  const homes = [
+    home(codex),
+    home(claude, opencode),
+    home(opencode),
+    home(antigravity),
+    config(codex),
+    config(claude),
+    config(opencode)
+  ]
+  const entry = (target: NativeTarget, linked: boolean, excluded: string[] = []): InstalledExtension => ({
+    id: target.id,
+    name: 'review',
+    nativeName: 'review',
+    kind: 'Skill',
+    target,
+    excluded,
+    skill: {
+      folder: 'one',
+      file: 'one-file',
+      from: { directory: target.id, name: 'review', revision: '1' },
+      unlink: linked ? async () => void calls.push(['unlink', target.id]) : undefined
+    },
+    assignments: () =>
+      target.harnesses
+        .filter((p) => p.id !== 'antigravity')
+        .map((p) => ({
+          target: { id: p.id + '-config', source: p.id + '.json', harnesses: [p] },
+          apply: async (enabled) => void calls.push(['rule', p.id, enabled])
+        }))
+  })
+  const shared: NativeTarget = { id: 'shared', source: '.agents/skills', harnesses: [codex, opencode, antigravity] }
+  const product = (entries: InstalledExtension[]) => {
+    const products = skillProducts(entries)
+    assert.equal(products.length, 1)
+    return Object.fromEntries(skillAccess(products[0]!, homes).map((row) => [row.harness.id, row]))
+  }
+
+  const first = product([entry(shared, false)])
+  assert.deepEqual(
+    Object.values(first).map((row) => [row.harness.id, row.on, !!row.change]),
+    [
+      ['antigravity', true, false],
+      ['claude', false, true],
+      ['codex', true, true],
+      ['opencode', true, true]
+    ]
+  )
+  await first.claude!.change!()
+  await first.codex!.change!()
+
+  // OpenCode also reads Claude's folder, so showing the Skill there again must leave the link alone.
+  const linked = product([entry(homes[1]!, true, ['opencode']), entry(homes[0]!, true)])
+  assert.deepEqual([linked.claude!.on, linked.opencode!.on], [true, false])
+  await linked.claude!.change!()
+  await linked.opencode!.change!()
+  await linked.codex!.change!()
+  assert.deepEqual(calls, [
+    ['link', 'claude', 'shared'],
+    ['rule', 'codex', false],
+    ['unlink', 'claude-skills'],
+    ['rule', 'opencode', null],
+    ['rule', 'opencode', null],
+    ['unlink', 'codex-skills']
+  ])
+
+  // From the library, OpenCode is kept off before the link into Claude's folder exists.
+  const library = { id: 'library', source: 'skills', harnesses: [] }
+  calls.length = 0
+  await product([entry(library, false)]).claude!.change!()
+  // Turning Claude Code off again drops the link and the setting it needed.
+  await product([entry(library, false), entry(homes[1]!, true, ['opencode'])]).claude!.change!()
+  // A setting left over from elsewhere does not block a later choice.
+  off.add('opencode')
+  await product([entry(library, false)]).opencode!.change!()
+  assert.deepEqual(calls, [
+    ['rule', 'opencode', false],
+    ['link', 'claude', 'library'],
+    ['unlink', 'claude-skills'],
+    ['rule', 'opencode', null],
+    ['rule', 'opencode', null],
+    ['link', 'opencode', 'library']
+  ])
+})
+
+test('public sources are asked only on request, and an added Skill opens turned off', async () => {
+  await withDom(async (window, flush) => {
+    const asked: string[] = []
+    const items: InstalledExtension[] = []
+    const library = (): LocalLibrary => ({
+      markets: [],
+      items: [...items],
+      versions: [],
+      targets: [
+        target(provider, async () => {}),
+        {
+          ...target(claude, async () => {}),
+          add: undefined,
+          id: 'claude-skills',
+          owners: [claude.id],
+          link: async () => {}
+        }
+      ],
+      partial: false
+    })
+    const sources = {
+      searchRegistry: async (query: string) => {
+        asked.push('registry:' + query)
+        return {
+          servers: [
+            { name: 'Ledger', publisher: 'ledger.example', description: 'Books', url: 'https://ledger.example/mcp' }
+          ],
+          unsupported: 2
+        }
+      },
+      findSkills: async (repository: string) => {
+        asked.push('github:' + repository)
+        return { repository, commit: 'a'.repeat(40), skills: [{ name: 'render', path: 'skills/render' }] }
+      },
+      addSkill: async (repository: string, commit: string, path: string) => {
+        asked.push(['add', repository, commit.length, path].join(':'))
+        items.push({
+          id: 'library-render',
+          name: 'render',
+          nativeName: 'render',
+          kind: 'Skill',
+          target: { id: 'library', source: 'skills', harnesses: [] },
+          skill: {
+            folder: 'render-folder',
+            file: 'render-file',
+            from: { directory: 'library', name: 'render', revision: '1' }
+          },
+          remove: async () => {}
+        })
+        return 'render-folder'
+      },
+      addSkillFolder: async () => undefined
+    }
+    await renderExtensions(
+      window,
+      library,
+      async (React, dialog) => {
+        const click = async (root: ParentNode, label: string) => {
+          const found = button(root, label)
+          assert.ok(found, label)
+          await React.act(async () => found.click())
+          await flush()
+        }
+        await click(window.document, 'Add')
+        const input = () => dialog().querySelector<HTMLInputElement>('input')!
+        await writeInput(window, React, input(), 'ledger')
+        assert.deepEqual(asked, [])
+        await click(dialog(), 'Search the MCP Registry')
+        assert.match(dialog().textContent ?? '', /ledger\.example.*/)
+        assert.match(dialog().textContent ?? '', /2 results need a key/)
+        await writeInput(window, React, input(), 'hyperframes')
+        assert.doesNotMatch(dialog().textContent ?? '', /ledger\.example/)
+        await click(dialog(), 'Browse HyperFrames Skills')
+        await click(dialog(), 'Find Skills on GitHub')
+        await click(dialog(), 'Add render')
+        assert.deepEqual(asked, [
+          'registry:ledger',
+          'github:heygen-com/hyperframes',
+          'add:heygen-com/hyperframes:40:skills/render'
+        ])
+        assert.equal([...window.document.querySelectorAll('h1')].at(-1)?.textContent, 'render')
+        assert.equal(button(window.document, 'Use render in Claude Code')?.getAttribute('aria-checked'), 'false')
+        assert.ok(button(window.document, 'Remove from library…'))
+      },
+      sources
+    )
   })
 })

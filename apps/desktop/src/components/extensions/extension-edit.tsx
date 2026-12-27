@@ -89,13 +89,17 @@ export function ExtensionEdit({
         </DialogHeader>
         <div className="surface-inset space-y-2 p-3 text-row">
           <p className="break-words font-medium">{target.source}</p>
-          {rule && existing.kind === 'Skill' && (
-            <p>
-              Matches only {existing.target.source}/{existing.name}/SKILL.md
-              {existing.target.project ? ' in ' + existing.target.project.name : ''}. The full path stays in this
-              profile.
-            </p>
-          )}
+          {rule &&
+            existing.kind === 'Skill' &&
+            (rule.target.skillRule?.byName ? (
+              <p>Applies to every Skill named {existing.nativeName} in this profile, in all projects.</p>
+            ) : (
+              <p>
+                Matches only {existing.target.source}/{existing.name}/SKILL.md
+                {existing.target.project ? ' in ' + existing.target.project.name : ''}. The full path stays in this
+                profile.
+              </p>
+            ))}
           <p>
             {target.project
               ? target.source.endsWith('settings.local.json')

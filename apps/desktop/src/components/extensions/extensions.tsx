@@ -9,7 +9,7 @@ import { PluginMarketplace } from './plugin-marketplace'
 import { ExtensionUpdates } from './extension-updates'
 import { ExtensionAssignments } from './extension-assignments'
 import { ResourceIcon } from './extension-artwork'
-import { Directory, type Collection } from './extension-directory'
+import { Directory, matches, type Collection } from './extension-directory'
 import { ExtensionEdit, targetName, type Edit } from './extension-edit'
 import {
   allExtensions,
@@ -20,10 +20,15 @@ import {
   type LibraryOption,
   type LibraryFilter
 } from './extension-library'
-import type { InstalledExtension, LocalLibrary } from './extension-view'
-import { listed, ServerAddDialog, type NewServer } from './server-add-dialog'
+import type { ExtensionSources, InstalledExtension, LocalLibrary } from './extension-view'
+import { changeExtension, changeSetup, findExtension } from './extension-requests'
+import { listed, type NewServer } from './server-listing'
+import { ServerAddDialog } from './server-add-dialog'
+import { RegistrySearch, useRegistry } from './source-search'
 import { ServerDetail } from './server-detail'
 import { serverCollections, serverDirectory, type ServerListing } from './server-directory'
+import { sharedSkill, skillProducts, usesSkill } from './skill-products'
+import { SkillDetail } from './skill-detail'
 import { inUse, joined, serverInput, serverProducts } from './server-products'
 import { useServerSignIns } from './server-sign-in'
 
@@ -117,6 +122,21 @@ function Selection({
   )
 }
 
+/** A quiet way to hand the setup to an agent. It only prepares a message. */
+function AgentPrompt({ title, text, ask }: { title: string; text: string; ask: () => void }) {
+  return (
+    <div className="surface-inset flex flex-wrap items-center gap-x-4 gap-y-3 p-4">
+      <div className="min-w-0 flex-1 basis-60">
+        <p className="font-medium">{title}</p>
+        <p className="text-muted-foreground">{text}</p>
+      </div>
+      <Button variant="outline" onClick={ask}>
+        Ask an agent
+      </Button>
+    </div>
+  )
+}
+
 function inScope(item: InstalledExtension, filter: LibraryFilter) {
   const { target } = item
   return (
@@ -140,9 +160,23 @@ type Props = {
   refresh: () => void
   onBack: RefObject<(() => boolean) | null>
   onClose: () => void
+  onAsk: (text: string) => void
+  sources?: ExtensionSources
 }
 
-export function Extensions({ opening, library, projects, harnesses, loading, error, refresh, onBack, onClose }: Props) {
+export function Extensions({
+  opening,
+  library,
+  projects,
+  harnesses,
+  loading,
+  error,
+  refresh,
+  onBack,
+  onClose,
+  onAsk,
+  sources
+}: Props) {
   const [section, go] = useState<'Installed' | 'Discover' | 'Updates'>(opening ? 'Installed' : 'Discover')
   const [filter, change] = useState(opening ?? allExtensions)
   const [search, type] = useState('')
@@ -153,17 +187,20 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
   const [market, openMarket] = useState(false)
   const [adding, add] = useState<{ server?: NewServer }>()
   const signIns = useServerSignIns()
+  const registry = useRegistry()
   const list = useRef<HTMLDivElement>(null)
   const last = useRef<HTMLElement | null>(null)
   const heading = useRef<HTMLButtonElement>(null)
   const items = library?.items ?? []
   const products = serverProducts(items)
+  const skills = skillProducts(items)
   const targets = library?.targets.filter((t) => t.add) ?? []
   const updates = section === 'Updates'
   const count = library?.versions.filter((v) => v.newer).length ?? 0
   const showing = section === 'Installed' || (!updates && !targets.length)
   const selected = items.find((i) => i.id === detail?.id)
   const product = products.find((p) => p.id === detail?.id)
+  const skill = skills.find((p) => p.id === detail?.id)
   const activeEdit: Edit | undefined = (() => {
     if (!edit) return undefined
     const item = items.find((candidate) => candidate.id === edit.item.id)
@@ -216,7 +253,7 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
     select({ id: item.id, parent: product?.id })
   }
   const rows: ExtensionRow[] = items
-    .filter((i) => i.kind !== 'MCP server' && inScope(i, filter))
+    .filter((i) => i.kind !== 'MCP server' && !sharedSkill(i) && inScope(i, filter))
     .map((item) => {
       const { target } = item
       const profile = target.harnesses.find((p) => p.id === filter.harness)
@@ -271,6 +308,7 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
       : blocked
         ? 'Blocked'
         : 'Off'
+    const agent = declared.find((item) => item.addedBy)?.addedBy?.agent
     const names = [...new Set(entry.projects.map((item) => item.target.project!.name))]
     rows.push({
       id: entry.id,
@@ -281,12 +319,36 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
       providers: [...providers.values()].map((p) => p.provider),
       scope,
       summary: scope,
-      hint: names.length ? (entry.defaults.length ? 'Also set in ' : 'Only in ') + joined(names) : undefined,
+      hint:
+        [
+          names.length && (entry.defaults.length ? 'Also set in ' : 'Only in ') + joined(names),
+          agent && 'Added by ' + agent
+        ]
+          .filter(Boolean)
+          .join(' · ') || undefined,
+      open: () => open(entry)
+    })
+  }
+  for (const entry of skills) {
+    if (!entry.entries.some((item) => inScope(item, filter))) continue
+    const readers = new Map(entry.entries.flatMap((item) => item.target.harnesses.map((p) => [p.id, p] as const)))
+    const using = [...readers.values()].filter(
+      (p) => (!filter.harness || p.id === filter.harness) && usesSkill(entry, p.id)
+    )
+    const scope = using.length ? 'On in ' + joined(using.map((p) => p.name)) : 'Off'
+    rows.push({
+      id: entry.id,
+      name: entry.name,
+      kind: entry.kind,
+      description: scope,
+      providers: using.map((p) => p.provider),
+      scope,
+      summary: scope,
       open: () => open(entry)
     })
   }
   rows.sort((a, b) => a.name.localeCompare(b.name))
-  const total = products.length + items.filter((i) => i.kind !== 'MCP server').length
+  const total = products.length + skills.length + items.filter((i) => i.kind !== 'MCP server' && !sharedSkill(i)).length
   const switchTo = (next: typeof section) => {
     go(next)
     browse(undefined)
@@ -351,7 +413,7 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
             {targets.length > 0 && (
               <Button className="rounded-full" disabled={loading} onClick={() => add({})}>
                 <PlusIcon />
-                Add MCP server
+                Add
               </Button>
             )}
           </LibraryHeader>
@@ -441,6 +503,13 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
                 ) : (
                   <InstalledList rows={rows} />
                 )}
+                {targets.length > 0 && (
+                  <AgentPrompt
+                    title="Want to change your setup?"
+                    text="Tell an agent, such as “Turn off Linear in Codex”. You approve each change."
+                    ask={() => onAsk(changeSetup)}
+                  />
+                )}
               </div>
             ) : (
               <>
@@ -465,6 +534,27 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
                   collection={collection}
                   selectCollection={browse}
                 />
+                {sources && search.trim() && (
+                  <RegistrySearch
+                    registry={registry}
+                    query={search.trim()}
+                    sources={sources}
+                    select={(server) => add({ server })}
+                  />
+                )}
+                {search.trim() ? (
+                  <Button variant="ghost" className="self-start" onClick={() => onAsk(findExtension(search))}>
+                    {serverDirectory.some((entry) => matches(entry, search, ''))
+                      ? 'Ask an agent to set it up'
+                      : 'Ask an agent to find it'}
+                  </Button>
+                ) : (
+                  <AgentPrompt
+                    title="Not sure what you need?"
+                    text="Describe the task. An agent can find an extension and ask before adding it."
+                    ask={() => onAsk(findExtension(''))}
+                  />
+                )}
               </>
             ))}
         </div>
@@ -490,6 +580,7 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
                 signIns={signIns}
                 refresh={refresh}
                 open={open}
+                onAsk={() => onAsk(changeExtension(product.name))}
                 addToProject={
                   input && projectTargets.some((target) => !installedIn.includes(target.id))
                     ? () =>
@@ -510,6 +601,26 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
                   switchTo('Installed')
                   select(undefined)
                   notify(product.name + ' was removed. Restart open sessions to unload it.')
+                  refresh()
+                }}
+              />
+            ) : skill ? (
+              <SkillDetail
+                key={skill.id}
+                product={skill}
+                namesake={items.some(
+                  (item) =>
+                    item.nativeName === skill.name &&
+                    item.skill &&
+                    item.skill.folder !== skill.entries[0]!.skill!.folder
+                )}
+                targets={library?.targets ?? []}
+                busy={loading}
+                miss={miss}
+                refresh={refresh}
+                removed={() => {
+                  select(undefined)
+                  notify(skill.name + ' was removed from the library.')
                   refresh()
                 }}
               />
@@ -547,6 +658,14 @@ export function Extensions({ opening, library, projects, harnesses, loading, err
           refresh={refresh}
           reloading={loading}
           close={() => add(undefined)}
+          ask={onAsk}
+          sources={sources}
+          skillAdded={(folder) => {
+            add(undefined)
+            switchTo('Installed')
+            select({ id: 'skill:' + folder })
+            refresh()
+          }}
           view={(item) => {
             const added = products.find((entry) => [...entry.defaults, ...entry.projects].includes(item))
             add(undefined)

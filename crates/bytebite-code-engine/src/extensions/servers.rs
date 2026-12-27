@@ -65,26 +65,31 @@ impl Engine {
     /// Apply one reviewed change, with the harness's command where it owns the file.
     pub async fn apply_extension(&self, change: ExtensionChange) -> Result<(), String> {
         let _writer = WRITING.try_lock().map_err(|_| BUSY)?;
+        let proposal = change.proposal.clone();
+        let removed = match &change.edit {
+            ExtensionEdit::RemoveServer { name } => Some(name.clone()),
+            _ => None,
+        };
         let engine = self.clone();
-        let command = tokio::task::spawn_blocking(move || engine.write_extension(change))
+        let written = tokio::task::spawn_blocking(move || engine.write_extension(change))
             .await
             .map_err(|_| STALE)??;
-        let Some((instance, change)) = command else {
-            return Ok(());
-        };
-        let provider = self
-            .extension_context()?
-            .providers
-            .get(&instance)
-            .ok_or(STALE)?;
-        let registry = self.cli_registry(&instance, &provider)?;
-        let directory = self.cli_directory(&instance, &provider).await?;
-        let result = provider
-            .change_server(directory.path(), &change, registry)
-            .await;
-        let mut state = self.0.lock_state()?;
-        self.forget_command_catalogs(&mut state, &instance);
-        result
+        if let Some((instance, change)) = written.command {
+            let provider = self
+                .extension_context()?
+                .providers
+                .get(&instance)
+                .ok_or(STALE)?;
+            let registry = self.cli_registry(&instance, &provider)?;
+            let directory = self.cli_directory(&instance, &provider).await?;
+            let result = provider
+                .change_server(directory.path(), &change, registry)
+                .await;
+            let mut state = self.0.lock_state()?;
+            self.forget_command_catalogs(&mut state, &instance);
+            result?;
+        }
+        self.remember_agent(proposal, written.added, removed)
     }
 
     /// Wait for the user to finish in the browser. Dropping this stops the harness.

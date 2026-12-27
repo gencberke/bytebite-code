@@ -1151,6 +1151,13 @@ async fn serve() {
                             thread_state.active=false;
                             continue;
                         }
+                        // GEN-386: propose what `propose.json` says once, then reply as usual.
+                        if let Ok(arguments) = std::fs::read_to_string(dir.join("propose.json")) {
+                            std::fs::remove_file(dir.join("propose.json")).unwrap();
+                            let server = agent_servers.iter().find(|(owner, _)| owner == thread).map(|(_, server)| server.clone()).unwrap_or_default();
+                            let reply = agent_endpoint::call(&server, "extensions", serde_json::from_str(&arguments).unwrap());
+                            journal(&dir,"proposal-call",json!({"thread":thread,"reply":reply}));
+                        }
                         // GEN-69: a thread's first Turn delegates through the app's
                         // endpoint with the arguments in `delegate.json`, as Codex
                         // calls an approved server's tool; every later prompt, such

@@ -1,21 +1,22 @@
 //! Local OpenCode declarations. Only package and server identities reach the UI.
+use crate::launch_rules::wildcard_matches;
 use bytebite_code_contracts::{ExtensionEdit, ExtensionKind, LocalExtension};
 use bytebite_code_provider::{
     AGENT_SERVER,
     extensions::{
-        ConfigWriter, ExtensionSource, Format, Format::*, Location::*, WriterKind, address,
-        endpoint, json, plain, service, valid_server,
+        ConfigWriter, ExtensionSource, Format, Format::*, Location::*, SkillRules, WriterKind,
+        address, endpoint, json, plain, service, valid_server,
     },
 };
 use serde_json::{Map, Value, json};
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 const JSON: Format = Config(
     read::<false>,
     Some(ConfigWriter {
         edit: edit::<false>,
         kind: WriterKind::Servers,
-        skill_rules: None,
+        skill_rules: Some(SkillRules::Names(skill_rules::<false>)),
         identity: None,
     }),
 );
@@ -24,7 +25,7 @@ const JSONC: Format = Config(
     Some(ConfigWriter {
         edit: edit::<true>,
         kind: WriterKind::Servers,
-        skill_rules: None,
+        skill_rules: Some(SkillRules::Names(skill_rules::<true>)),
         identity: None,
     }),
 );
@@ -32,7 +33,7 @@ const JSONC: Format = Config(
 pub(super) const SOURCES: &[ExtensionSource] = &[
     ExtensionSource(Profile, "opencode.json", JSON),
     ExtensionSource(Profile, "opencode.jsonc", JSONC),
-    ExtensionSource(Profile, "skills", SkillDirectory),
+    ExtensionSource(Profile, "skills", SkillHome),
     ExtensionSource(Profile, "skill", SkillDirectory),
     ExtensionSource(User, ".claude/skills", SkillDirectory),
     ExtensionSource(User, ".agents/skills", SkillDirectory),
@@ -95,6 +96,86 @@ impl<'a> McpLayout<'a> {
             .flatten()
             .filter(|(name, _)| self.native.is_none() || name.as_str() != "servers")
     }
+}
+
+/// The effect of a permission rule that names exactly one Skill.
+fn skill_effect<'a>(rule: &'a Value, name: Option<&str>) -> Option<(&'a str, &'a str)> {
+    let resource = rule.get("resource")?.as_str()?;
+    (rule.get("action")? == "skill"
+        && !resource.contains(['*', '?'])
+        && name.is_none_or(|name| name == resource))
+    .then_some((resource, rule.get("effect")?.as_str()?))
+}
+
+/// The outcome for each named Skill, and `*` for the others when one rule covers
+/// them all. Later rules win, as in OpenCode. Asking first still offers the Skill.
+fn skill_rules<const COMMENTS: bool>(text: &str) -> Option<Vec<(String, bool)>> {
+    let config = json::read(text, COMMENTS)?;
+    let Some(rules) = config.as_object()?.get("permissions") else {
+        return Some(Vec::new());
+    };
+    let rules: Vec<_> = rules
+        .as_array()?
+        .iter()
+        .filter(|rule| rule.get("action").is_some_and(|action| action == "skill"))
+        .filter_map(|rule| {
+            Some((
+                rule.get("resource")?.as_str()?,
+                rule.get("effect")?.as_str()?,
+            ))
+        })
+        .collect();
+    let names: BTreeSet<_> = rules
+        .iter()
+        .map(|(name, _)| *name)
+        .filter(|name| *name == "*" || !name.contains(['*', '?']))
+        .collect();
+    Some(
+        names
+            .into_iter()
+            .filter_map(|name| {
+                let (_, effect) = rules
+                    .iter()
+                    .rfind(|(pattern, _)| wildcard_matches(pattern, name))?;
+                Some((name.to_owned(), *effect != "deny"))
+            })
+            .collect(),
+    )
+}
+
+fn edit_skill<const COMMENTS: bool>(
+    text: &str,
+    config: &Map<String, Value>,
+    name: &str,
+    enabled: Option<bool>,
+) -> Result<String, &'static str> {
+    if name.contains(['*', '?'])
+        || (config.contains_key("permission") && !config.contains_key("permissions"))
+    {
+        return Err("Manage Skill permissions in OpenCode.");
+    }
+    let mut next = text.to_owned();
+    let rules = match config.get("permissions") {
+        Some(rules) => rules.as_array().ok_or(INVALID)?.as_slice(),
+        None => &[],
+    };
+    for (index, rule) in rules.iter().enumerate().rev() {
+        match skill_effect(rule, Some(name)) {
+            Some((_, "allow" | "deny")) => {
+                next = json::remove_item(&next, COMMENTS, "permissions", index)?;
+            }
+            Some(_) => {
+                return Err("This Skill has its own permission in OpenCode. Change it there.");
+            }
+            None => (),
+        }
+    }
+    if let Some(enabled) = enabled {
+        let effect = if enabled { "allow" } else { "deny" };
+        let rule = json!({ "action": "skill", "resource": name, "effect": effect });
+        next = json::push(&next, COMMENTS, "permissions", &rule)?;
+    }
+    Ok(next)
 }
 
 fn read<const COMMENTS: bool>(text: &str) -> Option<Vec<LocalExtension>> {
@@ -284,6 +365,9 @@ fn edit<const COMMENTS: bool>(
     let mcp = McpLayout::read(config)?;
 
     match edit {
+        ExtensionEdit::SkillRule { name, enabled, .. } => {
+            edit_skill::<COMMENTS>(text, config, name, *enabled)
+        }
         ExtensionEdit::RemoveServer { name } if server_name(name) => {
             if mcp.native.is_some_and(|servers| servers.contains_key(name)) {
                 json::set(text, COMMENTS, &["mcp", "servers", name], None)
@@ -359,6 +443,31 @@ fn edit<const COMMENTS: bool>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_skill_rule_wins_over_earlier_patterns_and_leaves_no_trace() {
+        let initial = "{\"permissions\":[{\"action\":\"skill\",\"resource\":\"*\",\"effect\":\"allow\"} // all\n]}";
+        let rule = |enabled| ExtensionEdit::SkillRule {
+            directory: "d".into(),
+            name: "review".into(),
+            revision: "1".into(),
+            enabled,
+        };
+        let off = edit::<true>(initial, &rule(Some(false)), None).unwrap();
+        assert_eq!(
+            skill_rules::<true>(&off).unwrap(),
+            [("*".to_owned(), true), ("review".to_owned(), false)]
+        );
+        let rules = json::read(&off, true).unwrap()["permissions"].clone();
+        assert_eq!(rules[1]["effect"], "deny");
+        assert_eq!(edit::<true>(&off, &rule(None), None).unwrap(), initial);
+        let later = r#"{"permissions":[{"action":"skill","resource":"review","effect":"deny"},{"action":"skill","resource":"re*","effect":"allow"}]}"#;
+        assert_eq!(
+            skill_rules::<true>(later).unwrap(),
+            [("review".to_owned(), true)]
+        );
+        assert!(edit::<true>(r#"{"permission":"ask"}"#, &rule(Some(false)), None).is_err());
+    }
 
     #[test]
     fn reads_jsonc_declarations_without_exposing_private_values() {

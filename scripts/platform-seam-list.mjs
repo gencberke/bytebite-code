@@ -102,6 +102,7 @@ export const SEAMS = [
       'crates/bytebite-code-checkpoint/src/turn_budget.rs',
       'crates/bytebite-code-checkpoint/src/turn_capture.rs',
       'crates/bytebite-code-checkpoint/src/turn_checkpoint.rs',
+      'crates/bytebite-code-checkpoint/src/folder_link.rs',
       'crates/bytebite-code-checkpoint/src/working_changes.rs',
       'crates/bytebite-code-checkpoint/src/working_changes/current/unix.rs',
       'crates/bytebite-code-checkpoint/src/working_file.rs',
@@ -114,7 +115,8 @@ export const SEAMS = [
       'crates/bytebite-code-checkpoint/src/worktrees.rs',
       'crates/bytebite-code-checkpoint/src/worktrees/windows.rs',
       'crates/bytebite-code-engine/src/extensions.rs',
-      'crates/bytebite-code-engine/src/extensions/edit.rs'
+      'crates/bytebite-code-engine/src/extensions/edit.rs',
+      'crates/bytebite-code-engine/src/extensions/skills.rs'
     ]
   },
   {

@@ -14,6 +14,8 @@ pub(super) struct SessionLive {
     pub(super) response_permits: HashMap<String, ResponsePermit>,
     pub(super) title_job: Option<JoinHandle<()>>,
     pub(super) restart_offer: Option<Offer>,
+    /// An agent's extension change that waits for the user.
+    pub(super) extension_proposal: Option<bytebite_code_contracts::ExtensionProposal>,
     /// The automatic claim of this Session's limit arm (GEN-72).
     pub(super) limit_wake: Option<super::session_wake::Wake>,
     /// The compaction due before this Session's prompt cache expires (GEN-73).
@@ -50,6 +52,7 @@ impl SessionLive {
             && self.response_permits.is_empty()
             && self.title_job.is_none()
             && self.restart_offer.is_none()
+            && self.extension_proposal.is_none()
             && self.limit_wake.is_none()
             && self.compaction_wake.is_none()
             && self.subagents.is_empty()
@@ -69,6 +72,7 @@ impl SessionLive {
             runtime.request_close();
         }
         self.restart_offer = None;
+        self.extension_proposal = None;
         self.limit_wake = None;
         self.compaction_wake = None;
         title_job

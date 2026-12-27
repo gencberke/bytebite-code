@@ -63,6 +63,7 @@ impl Case {
     async fn apply(&self, file: &ExtensionFile, edit: ExtensionEdit) -> Result<(), String> {
         self.engine
             .apply_extension(ExtensionChange {
+                proposal: None,
                 id: file.id.clone(),
                 revision: file.revision.clone(),
                 edit,

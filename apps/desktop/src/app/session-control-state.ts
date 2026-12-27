@@ -1,6 +1,7 @@
 import type {
   ApprovalRequest,
   EngineUpdate,
+  ExtensionProposal,
   RestartContinuation,
   SessionControl,
   SessionSummary,
@@ -19,6 +20,7 @@ export class SessionControlState {
   private hasBackgroundTasks?: Version<boolean | undefined>
   private waitingForBackgroundTasks?: Version<boolean | undefined>
   private restart?: Version<RestartContinuation | undefined>
+  private proposal?: Version<ExtensionProposal | undefined>
   private requests = new Map<string, Version<ApprovalRequest>>()
   private closedRequests = new Map<string, number>()
   private fence = -1
@@ -46,6 +48,7 @@ export class SessionControlState {
     if (!this.ready || !this.summary || !this.latestTurn || !this.runtime) return undefined
     return {
       ...(this.restart?.value ? { restartContinuation: this.restart.value } : {}),
+      ...(this.proposal?.value ? { extensionProposal: this.proposal.value } : {}),
       ...(this.checkout === undefined ? {} : { checkout: this.checkout }),
       ...(this.hasBackgroundTasks?.value === undefined ? {} : { hasBackgroundTasks: this.hasBackgroundTasks.value }),
       ...(this.waitingForBackgroundTasks?.value === undefined
@@ -155,6 +158,8 @@ export class SessionControlState {
       this.runtime = { value: control.runtimePresent, sequence: control.sequence }
     if (!this.restart || this.restart.sequence <= control.sequence)
       this.restart = { value: control.restartContinuation, sequence: control.sequence }
+    if (!this.proposal || this.proposal.sequence <= control.sequence)
+      this.proposal = { value: control.extensionProposal, sequence: control.sequence }
     this.checkout = control.checkout
     if (!this.hasBackgroundTasks || this.hasBackgroundTasks.sequence <= control.sequence)
       this.hasBackgroundTasks = { value: control.hasBackgroundTasks, sequence: control.sequence }
@@ -203,6 +208,10 @@ export class SessionControlState {
           if (update.continuation && update.continuation.sessionId !== this.sessionId)
             throw new Error('Restart continuation has a different Session')
           this.restart = { value: update.continuation ?? undefined, sequence }
+          break
+        case 'extensionProposalChanged':
+          if (sequence <= (this.proposal?.sequence ?? -1)) return
+          this.proposal = { value: update.proposal ?? undefined, sequence }
           break
         case 'requestChanged': {
           const id = update.history.id

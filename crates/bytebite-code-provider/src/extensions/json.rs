@@ -95,6 +95,51 @@ pub fn set(
     unreachable!("nonempty path reaches a member or a missing ancestor")
 }
 
+/// Append to the array under a root key, creating it when absent.
+pub fn push(text: &str, comments: bool, key: &str, value: &Value) -> Result<String, &'static str> {
+    check_depth(value, 2)?;
+    let root = Parser::new(text, comments, false).document()?;
+    let Some(member) = root.as_ref().and_then(|root| root.member(key)) else {
+        return set(
+            text,
+            comments,
+            &[key],
+            Some(Value::Array(vec![value.clone()])),
+        );
+    };
+    let items = member.items.as_ref().ok_or(MALFORMED)?;
+    let mut updated = text.to_owned();
+    updated.insert_str(member.span.end - 1, &value.to_string());
+    if let Some((last, None)) = items.last() {
+        updated.insert(last.end, ',');
+    }
+    Ok(updated)
+}
+
+/// Remove one item of the array under a root key.
+pub fn remove_item(
+    text: &str,
+    comments: bool,
+    key: &str,
+    index: usize,
+) -> Result<String, &'static str> {
+    let root = Parser::new(text, comments, false).document()?;
+    let items = root
+        .as_ref()
+        .and_then(|root| root.member(key)?.items.as_ref())
+        .ok_or(MALFORMED)?;
+    let (span, comma) = items.get(index).ok_or(MALFORMED)?;
+    let mut updated = text.to_owned();
+    if let Some(comma) = comma {
+        updated.remove(*comma);
+    }
+    updated.replace_range(span.clone(), "");
+    if comma.is_none() && index > 0 {
+        updated.remove(items[index - 1].1.expect("item separator"));
+    }
+    Ok(updated)
+}
+
 fn check_depth(value: &Value, depth: usize) -> Result<(), &'static str> {
     if depth > MAX_DEPTH {
         return Err(TOO_DEEP);
@@ -134,6 +179,15 @@ fn new_member(path: &[&str], value: &Value) -> String {
 struct Node {
     span: Range<usize>,
     members: Option<Vec<Member>>,
+    /// Each array item and the comma after it.
+    items: Option<Vec<(Range<usize>, Option<usize>)>>,
+}
+
+impl Node {
+    fn member(&self, key: &str) -> Option<&Node> {
+        let member = self.members.as_ref()?.iter().find(|m| m.key == key)?;
+        Some(&member.value)
+    }
 }
 
 struct Member {
@@ -178,10 +232,11 @@ impl<'a> Parser<'a> {
         }
         self.trivia()?;
         let start = self.pos;
+        let mut items = None;
         let members = match self.peek() {
-            Some(b'{') => Some(self.container(depth, b'}')?),
+            Some(b'{') => Some(self.container(depth, b'}')?.0),
             Some(b'[') => {
-                self.container(depth, b']')?;
+                items = Some(self.container(depth, b']')?.1);
                 None
             }
             Some(b'"') => {
@@ -208,13 +263,20 @@ impl<'a> Parser<'a> {
         Ok(Node {
             span: start..self.pos,
             members,
+            items,
         })
     }
 
-    fn container(&mut self, depth: usize, close: u8) -> Result<Vec<Member>, &'static str> {
+    #[allow(clippy::type_complexity)]
+    fn container(
+        &mut self,
+        depth: usize,
+        close: u8,
+    ) -> Result<(Vec<Member>, Vec<(Range<usize>, Option<usize>)>), &'static str> {
         self.pos += 1;
         self.trivia()?;
         let mut members = Vec::new();
+        let mut items = Vec::new();
         while self.peek() != Some(close) {
             let key_start = self.pos;
             let key = if close == b'}' {
@@ -251,6 +313,8 @@ impl<'a> Parser<'a> {
                     value,
                     comma,
                 });
+            } else {
+                items.push((value.span, comma));
             }
         }
         self.expect(close)?;
@@ -261,7 +325,7 @@ impl<'a> Parser<'a> {
         {
             return Err("JSON settings contain duplicate object keys");
         }
-        Ok(members)
+        Ok((members, items))
     }
 
     fn string(&mut self) -> Result<String, &'static str> {
@@ -355,6 +419,26 @@ mod tests {
         assert_eq!(read(&edited, true).unwrap()["settings"]["enabled"], true);
         assert!(read(source, false).is_none());
         assert!(set(source, false, &["settings"], None).is_err());
+    }
+
+    #[test]
+    fn edits_array_items_and_keeps_comments() {
+        let source = "{\"rules\": [\n  1, // first\n  2 // last\n]}";
+        let added = push(source, true, "rules", &json!(3)).unwrap();
+        assert_eq!(added, "{\"rules\": [\n  1, // first\n  2, // last\n3]}");
+        assert_eq!(remove_item(&added, true, "rules", 2).unwrap(), source);
+        let first = remove_item(source, true, "rules", 0).unwrap();
+        assert_eq!(read(&first, true), Some(json!({"rules": [2]})));
+        assert!(first.contains("// first"));
+        assert_eq!(
+            push("", false, "rules", &json!(1)).unwrap(),
+            r#"{"rules":[1]}"#
+        );
+        assert_eq!(
+            push(r#"{"rules":[]}"#, false, "rules", &json!(1)).unwrap(),
+            r#"{"rules":[1]}"#
+        );
+        assert!(push(r#"{"rules":{}}"#, false, "rules", &json!(1)).is_err());
     }
 
     #[test]

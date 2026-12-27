@@ -1594,9 +1594,11 @@ the app's own data.
 
 ### Tools
 
-The endpoint offers twelve tools. The five below handle Session operations.
+The endpoint offers thirteen tools. The five below handle Session operations.
 [`update_progress`](turn-progress.md#asking-for-progress) replaces the calling
 Turn's checklist and returns `updated` indicating whether it changed.
+[`extensions`](extensions.md#agent-proposals) lists MCP servers and proposes
+changes the user approves.
 [Delegation and messages](#tools-for-delegation-and-messages) use `send_message`,
 `delegate`, `task_status`, `task_cancel`, `task_answer` and `task_wait`.
 The [original cost measurement](../reference/m2-agent-interface-findings.md#context-cost-measured)

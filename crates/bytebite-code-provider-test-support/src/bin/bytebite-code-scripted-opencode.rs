@@ -1671,7 +1671,7 @@ fn commands(added: &[&str]) -> Value {
 }
 
 /// The endpoint's tools, as OpenCode would name them `bytebite-code_<tool>`.
-const AGENT_TOOLS: [&str; 12] = [
+const AGENT_TOOLS: [&str; 13] = [
     "capabilities",
     "read_session",
     "wait",
@@ -1684,6 +1684,7 @@ const AGENT_TOOLS: [&str; 12] = [
     "task_answer",
     "task_wait",
     "update_progress",
+    "extensions",
 ];
 
 /// The `bytebite-code` entry of a conversation request's `mcpServers`.

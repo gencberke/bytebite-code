@@ -88,6 +88,80 @@ Updates compares [local marketplace](https://developers.openai.com/plugins/build
 entries under `plugins/` with matching Codex cache manifests for each
 profile. This comparison is local and only checks semantic versions.
 
+### Skills across harnesses
+
+Installed shows one row per Skill folder outside a Project. Its details
+switch each harness. The app never moves, copies or deletes that folder.
+
+| Harness     | On                                  | Off                                          |
+| ----------- | ----------------------------------- | -------------------------------------------- |
+| Codex       | Link in its `skills` folder         | Remove the link, or `skills.config`          |
+| Claude Code | Link in `~/.claude/skills`          | `skillOverrides` in the profile's settings   |
+| OpenCode    | Link in `~/.config/opencode/skills` | Remove the link, or a `skill` permission     |
+| Antigravity | Link in `~/.gemini/config/skills`   | Remove the link. It has no other off setting |
+
+- OpenCode also reads Claude's folder. Turning a Skill on in Claude Code first
+  turns it off in OpenCode if it was not on there. Turning it off again removes
+  that setting unless another Skill has the same name.
+- Codex, OpenCode and Antigravity all
+  read `~/.agents/skills`. A link that another harness still uses stays, and
+  the harness's own setting hides the Skill instead.
+- Claude Code and OpenCode settings name the Skill, so one covers every Skill
+  of that name. Codex names the file.
+- The only link to a Skill is never removed, since the app could then no longer
+  show it. The harness's setting hides it, and Antigravity's switch explains
+  that it has none.
+- A setting the user made by hand, such as `name-only` or `ask`, is left for
+  the harness.
+- Windows uses a folder junction, which needs no special permission.
+- Codex 0.180.0 and OpenCode 2.6.7 listed a linked Skill on 2026-12-27. Claude Code
+  documents links. Antigravity needs a sign-in to list Skills, so its reading
+  of a link is unverified.
+
+### Public sources and the Skill library
+
+**Add** takes a server's name or link, a GitHub repository or a folder.
+Typing stays local. A request leaves only when the user presses a search
+button, and it carries only the typed name or repository.
+
+- **MCP Registry:** each result shows the domain or GitHub account the
+  registry checked, and that ByteBite did not review it. Only HTTPS servers
+  that need no key are offered. The rest are counted.
+- **GitHub:** lists the Skills of a public repository at one commit. If it has
+  a `skills` folder, only those are listed. A Skill with links, more than 200
+  files or more than 10 MB is refused.
+- An added Skill goes to `skills` in the app data folder, turned off
+  everywhere. The app never runs its files. A chosen folder stays in place
+  and the library links to it.
+- **Remove from library** deletes a downloaded copy only when no harness links
+  to it, including one removed from the app. An incomplete check removes nothing. For a chosen folder it removes only the library's link.
+- The library has no update check. Remove a Skill and add it again.
+
+### Agent proposals
+
+A main Session's agent can call `extensions` to list MCP servers or propose
+adding, switching or removing one. The list has names, harnesses and states,
+without addresses or another Project's entries.
+
+- A proposal changes nothing. A card in that Session waits for the user in
+  every work mode, Full access included, because the server also loads in
+  later Sessions. The call returns at once and the answer is not sent back.
+- An addition preselects only the asking harness. The user picks the harnesses
+  and the Project. Changes cover profile entries only.
+- One proposal waits per Session and a newer one replaces it. It is kept in
+  memory, so Quit drops it. A declined change is refused for the rest of
+  that Turn.
+- The engine accepts the same HTTPS addresses as the Add dialog, in plain ASCII
+  so that a look-alike letter cannot pass for a known host. A server that
+  needs a key or a command stays with the user.
+- Side chats and delegated children cannot propose. The phone does not show
+  the card.
+- Installed names the agent and Session behind an approved addition. Settings
+  keep that note by the server's native ID, without its address.
+- **Ask an agent** in Discover, Installed, the Add dialog and a server's
+  details prepares a new Session's draft. It keeps text already there and
+  never sends it.
+
 ### Plugin marketplaces
 
 Opening Extensions, typing a search and checking local versions start no CLI
@@ -116,7 +190,7 @@ the result immediately. A check and update is a single confirmed CLI operation.
 Failure or interruption can leave partial changes. Refresh the catalog before
 retrying.
 
-Standalone Skill installation, automatic update checks, permission comparisons,
+Automatic update checks, permission comparisons,
 policy and live Session reconciliation, worktree-specific edits and the wider
 assignment matrix below remain open. The [native case](../../tests/native/extensions.mjs)
 uses disposable homes, scripted providers and real file writes.
@@ -272,8 +346,9 @@ approved preview in the assembled app.
 
 The owner liked the direction on 2026-12-27 and asked for agent entry points
 in management too, then asked to connect it. MCP servers are connected as
-described above. Skills, plugins, GitHub and folder sources, the MCP Registry
-and agent proposals are not.
+described above, including agent proposals, and so are Skills, GitHub and
+folder sources and the MCP Registry. Installing a plugin across harnesses,
+and an agent proposing a Skill, are not.
 The [preview](../../apps/desktop/src/components/extensions/shared-extensions.fixture.tsx)
 simulates every result.
 
@@ -282,22 +357,16 @@ simulates every result.
   request, each place that will change. Results and retries are per harness.
 - **Installed** has one row per product. Its details switch each harness,
   hold Project differences and keep file paths folded.
-- A **Skill** has one library copy that each harness links to. OpenCode also
+- A **Skill** has one folder that each harness links to. OpenCode also
   reads Claude's folder, so keeping a Skill off there needs its own rule.
 - An **MCP server** has one definition and a native entry per harness. Each
   harness owns its sign-in. A **plugin** keeps its native package. A product
   can use a plugin in one harness and Skill files in another.
 - **Discover** searches reviewed listings locally. The MCP Registry is asked
   only on request, and its results name an unverified publisher.
-- **An agent** can propose an extension through the app's endpoint. The
-  proposal always waits for the user, in every work mode, and preselects only
-  the asking harness. Installed names the agent and Session. "Ask an agent"
-  prepares a draft and never sends it. It also appears below Installed and
-  in a product's details, where the agent proposes a change to approve.
-  These buttons carry text without an AI icon.
 
-Prove before building: hiding a Skill from Antigravity while Codex keeps it,
-links on Windows, and whether an open Session can load a new extension
+Still unproven: Antigravity reading a linked Skill, links on Windows, and
+whether an open Session can load a new extension
 without a reload.
 
 ## Open questions

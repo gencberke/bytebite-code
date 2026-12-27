@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, readFile, writeFile, access, unlink } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, access, realpath, unlink } from 'node:fs/promises'
 import { executableName } from '../../scripts/toolchain.mjs'
 import { dirname, join } from 'node:path'
 import { alive, until } from './codex-app.mjs'
@@ -38,6 +38,9 @@ export async function prepareExtensions(app) {
     join(app.output, 'ledger-api', '.mcp.json'),
     JSON.stringify({ mcpServers: { teamDocs: { type: 'http', url: 'https://example.org/docs' } } })
   )
+  const shared = join(home, '.agents', 'skills', 'meeting-notes')
+  await mkdir(shared, { recursive: true })
+  await writeFile(join(shared, 'SKILL.md'), '---\nname: meeting-notes\ndescription: Write up a meeting\n---\n')
   const cached = join(codex, 'plugins/cache/local/review/local')
   const source = join(app.output, 'ledger-api', 'plugins/review')
   const catalog = join(app.output, 'ledger-api', '.agents/plugins')
@@ -369,4 +372,143 @@ export async function extensions(app, { shot, openMenu, viewport }) {
     'catalog reopened'
   )
   assert.equal(await readFile(join(app.environment.CODEX_HOME, 'config.toml'), 'utf8'), profile)
+  await sharedSkill(app, { shot })
+  await librarySkill(app, { shot })
+  await agentProposal(app, { shot })
+}
+
+/** One Skill folder reaches another harness through a link, and OpenCode hides it with its own rule. */
+async function sharedSkill(app, { shot }) {
+  const { browser } = app
+  const named = (label) => browser.$('button[aria-label="' + label + '"]')
+  const home = app.environment.HOME
+  const link = join(home, '.claude/skills/meeting-notes')
+  const opencode = () => readFile(join(home, '.config/opencode/opencode.jsonc'), 'utf8')
+  const checked = (harness) => named('Use meeting-notes in ' + harness).getAttribute('aria-checked')
+  await browser.$('textarea[aria-label="Message"]').setValue('')
+  await browser.$('button=Extensions').click()
+  const configure = browser.$('button[aria-label^="Configure meeting-notes · "]')
+  if (!(await configure.isExisting())) await browser.$('[data-slot="extensions"]').$('button*=Installed').click()
+  await configure.waitForDisplayed()
+  await configure.click()
+  await named('Use meeting-notes in Claude Code').waitForEnabled()
+  assert.equal(await checked('Codex'), 'true')
+  assert.equal(await named('Use meeting-notes in Antigravity').isEnabled(), false)
+  await named('Use meeting-notes in Claude Code').click()
+  await until(async () => (await checked('Claude Code')) === 'true', 'linked Skill')
+  assert.equal(await realpath(link), await realpath(join(home, '.agents/skills/meeting-notes')))
+  await named('Use meeting-notes in OpenCode').waitForEnabled()
+  await named('Use meeting-notes in OpenCode').click()
+  await until(async () => (await checked('OpenCode')) === 'false', 'Skill hidden in OpenCode')
+  assert.match(await opencode(), /\/\/ preserve[\s\S]*"effect":"deny"/)
+  assert.equal(await checked('Claude Code'), 'true')
+  await shot(app, 'skill')
+  await named('Use meeting-notes in OpenCode').waitForEnabled()
+  await named('Use meeting-notes in OpenCode').click()
+  await until(async () => (await checked('OpenCode')) === 'true', 'Skill shown in OpenCode')
+  assert.doesNotMatch(await opencode(), /deny/)
+  await named('Back').click()
+  await browser.$('button[aria-label="Back"]').click()
+  await browser.$('textarea[aria-label="Message"]').waitForDisplayed()
+}
+
+/** An added folder waits in the library, reaches a harness on request and survives its removal. */
+async function librarySkill(app, { shot }) {
+  const { browser } = app
+  const named = (label) => browser.$('button[aria-label="' + label + '"]')
+  const folder = join(app.environment.HOME, 'my-skills', 'house-style')
+  const link = join(app.environment.HOME, '.claude/skills/house-style')
+  await mkdir(folder, { recursive: true })
+  await writeFile(join(folder, 'SKILL.md'), '---\nname: house-style\ndescription: Write in our voice\n---\n')
+  await browser.$('button=Extensions').click()
+  await browser.$('button=Add').waitForEnabled()
+  await browser.$('button=Add').click()
+  await browser.$('[role="dialog"] input').setValue('hyperframes')
+  await named('Browse HyperFrames Skills').waitForDisplayed()
+  await shot(app, 'add-skills')
+  await browser.keys('Escape')
+  // The system folder dialog is the one step WebDriver cannot reach.
+  await browser.execute(async (path) => {
+    await window.__TAURI_INTERNALS__.invoke('add_skill_folder', { folder: path })
+  }, folder)
+  await named('Refresh local extensions').click()
+  const configure = browser.$('button[aria-label^="Configure house-style · "]')
+  if (!(await configure.isExisting())) await browser.$('[data-slot="extensions"]').$('button*=Installed').click()
+  await configure.waitForDisplayed()
+  await configure.click()
+  const claude = named('Use house-style in Claude Code')
+  await claude.waitForEnabled()
+  assert.equal(await claude.getAttribute('aria-checked'), 'false')
+  await claude.click()
+  await until(async () => (await claude.getAttribute('aria-checked')) === 'true', 'library Skill in use')
+  assert.equal(await realpath(link), await realpath(folder))
+  // OpenCode reads Claude's folder too, but the user did not choose it.
+  assert.equal(await named('Use house-style in OpenCode').getAttribute('aria-checked'), 'false')
+  await shot(app, 'library-skill')
+  await browser.$('button=Remove from library…').waitForEnabled()
+  await browser.$('button=Remove from library…').click()
+  await browser.$('[role="dialog"]').$('button=Remove').click()
+  await browser.$('[role="dialog"]').waitForDisplayed({ reverse: true })
+  await access(join(folder, 'SKILL.md'))
+  await access(join(link, 'SKILL.md'))
+  // Claude Code still uses the folder, so it stays listed after the refresh.
+  await until(
+    () => browser.$('button[aria-label^="Configure house-style · "]').isDisplayed(),
+    'Skill kept by its harness'
+  )
+  await browser.$('button[aria-label="Back"]').click()
+  await browser.$('textarea[aria-label="Message"]').waitForDisplayed()
+}
+
+/** An agent proposes through the app's endpoint; only the user's choice reaches a file. */
+async function agentProposal(app, { shot }) {
+  const { browser } = app
+  const button = (label) => browser.$('button=' + label)
+  const message = () => browser.$('textarea[aria-label="Message"]')
+  const card = () => browser.$('[data-extension-proposal]')
+  const codex = join(app.environment.CODEX_HOME, 'config.toml')
+  const claude = join(app.environment.HOME, '.claude/.claude.json')
+  const propose = async (request, text) => {
+    await writeFile(join(app.control, 'propose.json'), JSON.stringify(request))
+    await app.send(text)
+    await card().waitForDisplayed({ timeout: 30000 })
+  }
+  const add = {
+    action: 'add_server',
+    name: 'elevenlabs',
+    url: 'https://api.elevenlabs.io/v1/mcp',
+    reason: 'I need it to record the voiceover.'
+  }
+  await message().setValue('')
+  await propose(add, 'Add ElevenLabs.')
+  await card().$('button=Add').waitForEnabled()
+  assert.match(await card().getText(), /Codex wants to add ElevenLabs/)
+  await shot(app, 'proposal')
+  assert.equal(await readFile(codex, 'utf8'), profile)
+  await card().$('[role="checkbox"][aria-label="Claude Code"]').click()
+  await card().$('button=Add to 2 harnesses').click()
+  await card().$('button=Done').waitForEnabled()
+  assert.match(await readFile(codex, 'utf8'), /elevenlabs--bb-/)
+  assert.match(await readFile(claude, 'utf8'), /elevenlabs--bb-/)
+  await shot(app, 'proposal-added')
+  await card().$('button=View in Extensions').click()
+  const configure = () => browser.$('button[aria-label^="Configure ElevenLabs · "]')
+  await configure().waitForDisplayed()
+  await configure().click()
+  await until(
+    async () => /Added by Codex in “/.test(await browser.$('[data-slot="extensions"]').getText()),
+    'the agent that added it'
+  )
+  await shot(app, 'added-by-agent')
+  await button('Ask an agent to change this').click()
+  await until(async () => (await message().getValue()) === 'Change how ElevenLabs is set up: ', 'prepared message')
+  await shot(app, 'ask-an-agent', { keepFocus: true })
+  await message().setValue('')
+  await propose({ action: 'remove', name: 'elevenlabs', harnesses: ['codex'] }, 'Remove it from Codex.')
+  await card().$('button=Remove').waitForEnabled()
+  await shot(app, 'proposal-change')
+  const kept = await readFile(codex, 'utf8')
+  await card().$('button=Not now').click()
+  await card().waitForDisplayed({ reverse: true })
+  assert.equal(await readFile(codex, 'utf8'), kept)
 }

@@ -136,6 +136,9 @@ fn tool_call(params: &Value) -> Option<Result<AgentCall, AgentCallError>> {
         "task_wait" => serde_json::from_value(arguments)
             .map(AgentCall::TaskWait)
             .map_err(unfit),
+        "extensions" => serde_json::from_value(arguments)
+            .map(AgentCall::Extensions)
+            .map_err(unfit),
         _ => Err(invalid(
             "There is no such tool. Name a tool from tools/list.",
         )),
@@ -363,6 +366,22 @@ fn tools() -> Value {
                     }
                 },
                 "required": ["steps"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "extensions",
+            "description": "List MCP servers across coding agents, or propose adding, switching or removing one. The user approves each change on a card. Never edit agent configuration files instead.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["list", "add_server", "turn_on", "turn_off", "remove"] },
+                    "name": { "type": "string", "description": "Short ID to add, or a name from list." },
+                    "url": { "type": "string", "description": "add_server: the publisher's documented HTTPS endpoint, without keys." },
+                    "harnesses": { "type": "array", "items": { "type": "string" }, "description": "Provider instances. Default: yours to add, all to change." },
+                    "reason": { "type": "string", "description": "One sentence for the user, in their language." }
+                },
+                "required": ["action"],
                 "additionalProperties": false
             }
         },

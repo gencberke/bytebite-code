@@ -1231,6 +1231,11 @@ pub enum EngineUpdate {
         session_id: String,
         continuation: Option<RestartContinuation>,
     },
+    /// An agent's extension proposal appeared, changed or was decided.
+    ExtensionProposalChanged {
+        session_id: String,
+        proposal: Option<Box<ExtensionProposal>>,
+    },
     SessionControlChanged {
         session_id: String,
         runtime_present: bool,
@@ -2324,6 +2329,15 @@ pub fn typescript() -> String {
         ExtensionEdit::decl(&config),
         ExtensionChange::decl(&config),
         ServerSignIn::decl(&config),
+        AddedBy::decl(&config),
+        RegistryServer::decl(&config),
+        RegistrySearch::decl(&config),
+        RepositorySkill::decl(&config),
+        SkillRepository::decl(&config),
+        ServerAction::decl(&config),
+        ProposedEntry::decl(&config),
+        ProposedChange::decl(&config),
+        ExtensionProposal::decl(&config),
         ProviderCommandKind::decl(&config),
         ProviderCommandSource::decl(&config),
         ProviderCommand::decl(&config),

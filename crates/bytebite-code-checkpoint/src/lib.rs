@@ -9,6 +9,7 @@ mod capture;
 mod checkout;
 #[cfg(windows)]
 mod folder_junction;
+pub mod folder_link;
 mod git_process;
 mod git_read;
 #[cfg(unix)]
