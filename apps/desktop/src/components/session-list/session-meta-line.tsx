@@ -54,7 +54,8 @@ export function SessionMetaLine({ session, childrenExpanded, onToggleChildren }:
         {childCount > 0 && (
           <ChildSessionsToggle count={childCount} expanded={childrenExpanded} onToggle={onToggleChildren} />
         )}
-        <ProviderMark provider={provider} />
+        {/* The state icon's box, so the two share an axis on a card. */}
+        <ProviderMark provider={provider} className="w-4 justify-center" />
       </span>
     </div>
   )
