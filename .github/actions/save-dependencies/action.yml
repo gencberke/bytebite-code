@@ -1,0 +1,31 @@
+name: Save desktop dependencies
+description: Remove all local crate outputs before saving compiled dependencies
+inputs:
+  key:
+    description: Exact dependency key from the restore step
+    required: true
+  local:
+    description: Crates that must always be rebuilt
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Exclude workspace and patched crates
+      shell: bash
+      env:
+        LOCAL_CRATES: ${{ inputs.local }}
+      run: |
+        set -euo pipefail
+        read -ra crates <<< "$LOCAL_CRATES"
+        test "${#crates[@]}" -gt 0
+        args=()
+        for crate in "${crates[@]}"; do args+=(-p "$crate"); done
+        cargo clean --locked --offline --profile "$CACHE_PROFILE" "${args[@]}"
+    - name: Save external crates only
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        key: ${{ inputs.key }}
+        path: |
+          ${{ env.CACHE_DIR }}/deps
+          ${{ env.CACHE_DIR }}/build
+          ${{ env.CACHE_DIR }}/.fingerprint

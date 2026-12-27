@@ -18,3 +18,8 @@ tokio = { version = "1", features = ["full"] }
 # GEN-371: keep Tauri startup scripts out of untrusted WebView2 frames.
 [patch.crates-io]
 wry = { path = "vendor/wry" }
+
+# The desktop command bridge dominates the last compiler job on hosted
+# runners. Split its code generation without lowering release optimization.
+[profile.release.package.bytebite-code-desktop]
+codegen-units = 64

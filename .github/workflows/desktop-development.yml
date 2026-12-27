@@ -7,7 +7,7 @@ permissions:
 
 jobs:
   package:
-    if: github.repository == 'gencberke/bytebite-code' && github.ref == 'refs/heads/main'
+    if: github.repository == 'gencberke/bytebite-code' && github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
       matrix:
@@ -28,6 +28,8 @@ jobs:
         shell: bash
     env:
       CARGO_BUILD_JOBS: default
+      CACHE_PROFILE: release
+      CACHE_DIR: target/release
       TARGET: ${{ matrix.target }}
       TRIPLE: ${{ matrix.triple }}
     steps:
@@ -43,12 +45,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libssl-dev libdbus-1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
-      - name: Install pinned tools and dependencies
-        run: |
-          set -euo pipefail
-          npm install --global pnpm@12.18.0
-          pnpm install --frozen-lockfile
-          rustc -vV | grep -F "host: $TRIPLE"
+      - name: Prepare the pinned build environment
+        uses: ./.github/actions/desktop-dependencies
+        id: dependencies
       - name: Build and check a local-only package
         run: |
           set -euo pipefail
@@ -76,3 +75,12 @@ jobs:
           path: development/
           if-no-files-found: error
           retention-days: 14
+
+      - name: Save verified external dependencies
+        if: steps.dependencies.outputs.save-key != ''
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/save-dependencies
+        with:
+          key: ${{ steps.dependencies.outputs.save-key }}
+          local: ${{ steps.dependencies.outputs.local }}

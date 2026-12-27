@@ -54,7 +54,9 @@ export function packageForWindows(channel) {
       'src-tauri/tauri.package.windows.conf.json',
       ...updateBuild(channel, env, source, config.version),
       '--bundles',
-      'nsis'
+      'nsis',
+      '--',
+      '--locked'
     ],
     { stdio: 'inherit', env }
   )

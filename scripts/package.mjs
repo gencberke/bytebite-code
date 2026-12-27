@@ -51,7 +51,9 @@ const startedAt = Date.now()
 const triple = /host: (\S+)/.exec(output('rustc', ['-vV']))?.[1]
 if (!triple) throw new Error('rustc did not report its host triple')
 
-run('cargo', ['build', '--release', '-p', 'bytebite-code-runtime', '--bin', 'bytebite-code-launcher'], { env })
+run('cargo', ['build', '--locked', '--release', '-p', 'bytebite-code-runtime', '--bin', 'bytebite-code-launcher'], {
+  env
+})
 mkdirSync('apps/desktop/src-tauri/binaries', { recursive: true })
 copyFileSync(
   'target/release/bytebite-code-launcher',
@@ -68,7 +70,9 @@ run(
     'src-tauri/tauri.package.conf.json',
     ...updateArgs,
     '--bundles',
-    'app'
+    'app',
+    '--',
+    '--locked'
   ],
   { env }
 )

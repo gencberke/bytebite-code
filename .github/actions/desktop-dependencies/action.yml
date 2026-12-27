@@ -1,0 +1,83 @@
+name: Prepare desktop dependencies
+description: Install pinned tools and restore only external Cargo dependencies
+inputs:
+  cold:
+    description: Skip cache reads and writes
+    default: 'false'
+outputs:
+  save-key:
+    description: Empty on hit, failed restore, cold build or read-only shard
+    value: ${{ steps.plan.outputs.save }}
+  local:
+    description: All workspace and path-patched crates
+    value: ${{ steps.deps.outputs.local }}
+runs:
+  using: composite
+  steps:
+    - name: Install pinned tools and fetch the locked crates in parallel
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "NODE_COMPILE_CACHE=$RUNNER_TEMP/node-compile-cache" >> "$GITHUB_ENV"
+        if [[ "${CACHE_SCOPE:-}" != components ]]; then
+          (
+            host=$(rustc -vV | awk '/^host:/ {print $2}')
+            test -n "$host" && test "$host" = "${TRIPLE:-$host}" || exit 1
+            cargo fetch --locked --target "$host" --quiet
+          ) &
+          rust=$!
+        fi
+        npm install --global --no-audit --no-fund pnpm@12.18.0
+        pnpm install --frozen-lockfile
+        if [[ -n "${rust:-}" ]]; then wait "$rust"; fi
+    - name: Identify the toolchain, platform and locked graph
+      id: deps
+      if: inputs.cold != 'true' && env.CACHE_SCOPE != 'components'
+      continue-on-error: true
+      shell: bash
+      env:
+        TOOLCHAIN: ${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', 'vendor/wry/**') }}
+        MANIFESTS: ${{ hashFiles('crates/*/Cargo.toml', 'services/remote/Cargo.toml', 'apps/desktop/src-tauri/Cargo.toml') }}
+      run: |
+        set -euo pipefail
+        test -n "${ImageVersion:-}" && test -n "$TOOLCHAIN" && test -n "$MANIFESTS" || exit 1
+        echo "prefix=desktop-deps-v3-$RUNNER_OS-$RUNNER_ARCH-$CACHE_PROFILE-${CACHE_SCOPE:-all}-$ImageVersion-$TOOLCHAIN-" >> "$GITHUB_OUTPUT"
+        echo "manifests=$MANIFESTS" >> "$GITHUB_OUTPUT"
+        node scripts/release-cache.mjs >> "$GITHUB_OUTPUT"
+    - name: Restore external crates for this runner
+      id: rust
+      if: steps.deps.outcome == 'success'
+      continue-on-error: true
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        key: ${{ steps.deps.outputs.prefix }}${{ steps.deps.outputs.manifests }}-${{ steps.deps.outputs.digest }}
+        # Cargo revalidates the fingerprints of unchanged dependencies on a
+        # partial hit. A successful build writes the new exact graph separately.
+        restore-keys: ${{ steps.deps.outputs.prefix }}
+        path: |
+          ${{ env.CACHE_DIR }}/deps
+          ${{ env.CACHE_DIR }}/build
+          ${{ env.CACHE_DIR }}/.fingerprint
+    - name: Discard failed restores and report the cache state
+      id: plan
+      shell: bash
+      env:
+        RESTORED: ${{ steps.rust.outcome }}
+        EXACT: ${{ steps.rust.outputs.cache-hit }}
+        MATCHED: ${{ steps.rust.outputs.cache-matched-key }}
+        PRIMARY: ${{ steps.rust.outputs.cache-primary-key }}
+      run: |
+        set -euo pipefail
+        case "$CACHE_DIR" in target/debug|target/release) ;; *) exit 1 ;; esac
+        state=disabled
+        if [[ "$RESTORED" == success ]]; then
+          if [[ "$EXACT" == true ]]; then
+            state=exact
+          else
+            state=miss
+            if [[ -n "$MATCHED" ]]; then state=partial; fi
+            if [[ "${CACHE_READ_ONLY:-}" != true ]]; then echo "save=$PRIMARY" >> "$GITHUB_OUTPUT"; fi
+          fi
+        fi
+        if [[ "$RESTORED" != success || -z "$MATCHED" ]]; then rm -rf -- "$CACHE_DIR"; fi
+        echo "Rust dependencies ($CACHE_PROFILE, ${CACHE_SCOPE:-all}): $state" >> "$GITHUB_STEP_SUMMARY"
