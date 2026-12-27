@@ -1,5 +1,5 @@
 import { useContext } from 'react'
-import { activityPreferences } from '@/app/activity-preferences'
+import { activityKey, activityPreferences, keepOpened, keptSession } from '@/app/activity-preferences'
 import { EnvironmentListsContext, type EnvironmentList } from '@/app/environment-lists'
 import { EnvironmentContext } from '@/components/remote/environment'
 import { activityList } from './activity-list'
@@ -98,7 +98,8 @@ export function useSessionShortcuts(
   const changeSelection = (step: number) => {
     const preferences = listOwner.source.sidebarPreferences?.read()
     const now = Date.now()
-    const { filters, folded } = activityPreferences().read()
+    const view = activityPreferences().read()
+    const { filters, folded } = view
     const activity =
       preferences?.view === 'activity'
         ? activityList(
@@ -110,7 +111,8 @@ export function useSessionShortcuts(
             preferences.activityGrouping,
             filters,
             localDayStart(now),
-            now
+            now,
+            keptSession(view, menu?.id, selected)
           )
         : undefined
     const rows = activity
@@ -122,6 +124,7 @@ export function useSessionShortcuts(
       current < 0 ? (step > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, current + step))
     const row = rows[index]!
     const other = activity?.owners.get(row)?.other
+    if (activity) keepOpened(activityKey(other?.id ?? menu?.id, row.id))
     onOpenSession?.()
     if (other && environments && menu) {
       other.open(row.id)

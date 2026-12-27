@@ -51,9 +51,8 @@ const icons = {
 const fixed: FilterOptions = {
   status: [
     { id: 'attention', label: 'Needs you' },
-    ...(
-      ['working', 'done', 'failed', 'error', 'limited', 'paused', 'needs-approval', 'needs-answer', 'idle'] as const
-    ).map((id) => ({ id, label: sessionStateLabel[id] }))
+    // Needs you covers approvals, questions, errors, limits and held queues.
+    ...(['working', 'done', 'failed', 'idle'] as const).map((id) => ({ id, label: sessionStateLabel[id] }))
   ],
   read: [
     { id: 'unread', label: 'Unread' },
@@ -109,7 +108,13 @@ function focusBack(node: HTMLButtonElement | null) {
   node?.focus()
 }
 
-function FilterPicker({ field, preferences, options, onChange }: Props & { field?: FilterKey }) {
+/** One computer leaves nothing to choose, unless a saved filter still names another. */
+function offered(key: FilterKey, { preferences, options }: Props) {
+  return key !== 'environment' || !!preferences.filters.environment || (options.environment?.length ?? 0) > 1
+}
+
+function FilterPicker({ field, ...props }: Props & { field?: FilterKey }) {
+  const { preferences, options, onChange } = props
   const [page, setPage] = useState<FilterKey>()
   const [open, setOpen] = useState(false)
   const key = field ?? page
@@ -147,7 +152,7 @@ function FilterPicker({ field, preferences, options, onChange }: Props & { field
             <ChevronDownMdIcon />
           </Button>
         ) : (
-          <Button size="icon-xs" variant="ghost" aria-label="Add filter" className="ml-auto mr-1.5">
+          <Button size="icon-xs" variant="ghost" aria-label="Add filter" className="mr-1.5 ml-auto shrink-0">
             <PlusIcon />
           </Button>
         )}
@@ -202,19 +207,8 @@ function FilterPicker({ field, preferences, options, onChange }: Props & { field
         ) : (
           <>
             <div className="menu-label">Add filter</div>
-            {Object.keys(filters).length > 0 && (
-              <RowButton
-                variant="menu"
-                onClick={() => {
-                  onChange({ ...preferences, filters: {} })
-                  setOpen(false)
-                }}
-              >
-                Clear filters
-              </RowButton>
-            )}
             {filterKeys
-              .filter((k) => !pinned.includes(k))
+              .filter((k) => !pinned.includes(k) && offered(k, props))
               .map((k) => {
                 const Icon = icons[k]
                 return (
@@ -239,12 +233,14 @@ export function ActivityFilterBar(props: Props) {
   return (
     <>
       <div className="@container flex items-center gap-1 text-sidebar-secondary-foreground">
-        {pinned.map((key) => (
-          <FilterPicker key={key} field={key} {...props} />
-        ))}
+        {pinned
+          .filter((key) => offered(key, props))
+          .map((key) => (
+            <FilterPicker key={key} field={key} {...props} />
+          ))}
         <FilterPicker {...props} />
       </div>
-      {extras.length > 0 && (
+      {Object.keys(filters).length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 px-1">
           {extras.map((key) => {
             const label = summary(key, filters[key]!, fixed[key] ?? options[key] ?? [])

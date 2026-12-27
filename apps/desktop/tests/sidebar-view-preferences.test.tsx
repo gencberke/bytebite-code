@@ -216,7 +216,11 @@ test('the sidebar view and Activity groups are saved, restored, and a refused sa
     assert.deepEqual(stored, { view: 'projects', activityGrouping: datesOnly })
     assert.equal(sidebarView(), 'Projects', 'Settings agrees')
 
-    // The view button's right-click marks the saved order; choosing another shows Activity in it.
+    assert.equal(container.querySelector('[aria-label="Activity settings"]'), null, 'Projects has no Activity settings')
+    await press('2')
+    await flush()
+
+    // The Activity tab's right-click opens its settings, which mark the saved order.
     await React.act(async () => {
       toggle().dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }))
     })
@@ -258,7 +262,7 @@ test('the sidebar view and Activity groups are saved, restored, and a refused sa
     assert.deepEqual(stored, { view: 'activity', activityGrouping: combined })
     await press('2')
     await flush()
-    assert.equal(sidebarSaves().length, 5, 'one save per change, none for the view already shown')
+    assert.equal(sidebarSaves().length, 6, 'one save per change, none for the view already shown')
 
     // A refused save shows the choice while it is pending, then returns to the saved one and says so.
     const savedMessage = () => window.document.body.textContent?.includes('All changes saved')

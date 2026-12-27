@@ -91,7 +91,7 @@ The chrome is the exception. The sidebar sits on it (`bg-sidebar`), a step darke
 
 The shared shape lives in `components/session-list/session-surface.tsx`.
 
-Sidebar structure is drawn by two composites in `components/session-list/session-list-groups.tsx`: `SessionSection` (a sentence-case heading, an optional action such as Add project at its end, and space above; no rule between sections) and `ProjectGroup` (project header; its rows take `underProject` so titles start where the project name starts). Build sidebar lists from them rather than spacing headers by hand.
+Sidebar structure is drawn by two composites in `components/session-list/session-list-groups.tsx`: `SessionSection` (a sentence-case heading, an optional action such as New session at its end, `headless` where a tab above already names it, and space above; no rule between sections) and `ProjectGroup` (project header; its rows take `underProject` so titles start where the project name starts). Build sidebar lists from them rather than spacing headers by hand.
 
 Sidebar text has three steps:
 

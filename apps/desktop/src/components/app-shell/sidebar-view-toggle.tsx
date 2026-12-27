@@ -2,7 +2,8 @@ import { useState, type ReactNode } from 'react'
 import { defaultActivityGrouping, type ActivityGrouping } from '@/lib/activity-grouping'
 import { defaultFilters, type FilterPreferences } from '@/lib/activity-filters'
 import { Button } from '@/components/ui/button'
-import { SettingsSliderIcon } from '@/components/ui/icons'
+import { IconButton } from '@/components/ui/icon-button'
+import { PlusIcon, SettingsSliderIcon } from '@/components/ui/icons'
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -24,6 +25,8 @@ type SidebarViewToggleProps = {
   onActivityGroupingChange?: (grouping: ActivityGrouping) => void
   preferences?: FilterPreferences
   onPreferences?: (value: FilterPreferences) => void
+  /** Shown beside the tabs in Projects, where Activity has its settings. */
+  onAddProject?: () => void
   children?: ReactNode
 }
 
@@ -34,6 +37,7 @@ export function SidebarViewToggle({
   onActivityGroupingChange,
   preferences = defaultFilters,
   onPreferences,
+  onAddProject,
   children
 }: SidebarViewToggleProps) {
   const [open, setOpen] = useState(false)
@@ -52,7 +56,7 @@ export function SidebarViewToggle({
               aria-pressed={view === key}
               onClick={() => onViewChange(key)}
               onContextMenu={(event) => {
-                if (key === 'activity' && onActivityGroupingChange) {
+                if (key === 'activity' && view === key && onActivityGroupingChange) {
                   event.preventDefault()
                   setOpen(true)
                 }
@@ -67,7 +71,12 @@ export function SidebarViewToggle({
             </Button>
           )
         })}
-        {onActivityGroupingChange && (
+        {view === 'projects' && onAddProject && (
+          <IconButton size="sm" label="Add project" className="ml-auto" onClick={onAddProject}>
+            <PlusIcon />
+          </IconButton>
+        )}
+        {view === 'activity' && onActivityGroupingChange && (
           <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
             <DropdownMenuTrigger asChild>
               <Button className="ml-auto" variant="ghost" size="icon-sm" aria-label="Activity settings">

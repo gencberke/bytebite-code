@@ -36,6 +36,8 @@ import { SidebarNavButton } from './sidebar-nav-button'
 import { SidebarSearchButton } from './sidebar-search-button'
 import { defaultActivityGrouping } from '@/lib/activity-grouping'
 import { SidebarViewToggle, type SidebarView } from './sidebar-view-toggle'
+import { ActivityFilterBar } from './activity-filter-bar'
+import { defaultFilters } from '@/lib/activity-filters'
 import { SessionTabsDemo } from '@/components/session-tabs/session-tabs-demo'
 import { StatusBarDemo } from '@/components/status-bar/status-bar-demo'
 
@@ -66,6 +68,11 @@ type ScreenProps = {
   | { center: ReactNode; timeline?: never; dock?: never; composer?: never }
 )
 
+const filterEnvironments = [
+  { id: 'local', label: 'MacBook', laptop: true },
+  { id: 'office', label: 'Windows' }
+]
+
 export function SessionScreen({
   sidebar,
   shellPanel,
@@ -90,6 +97,7 @@ export function SessionScreen({
   const [sidebarCollapsed, setSidebarCollapsed] = useState(collapsed || (compact && !statusPreview))
   const [view, setView] = useState(initialView)
   const [activityGrouping, setActivityGrouping] = useState(defaultActivityGrouping)
+  const [filterPreferences, setFilterPreferences] = useState(defaultFilters)
   const panel = useSidePanel('fixture', {
     initial:
       initialPanel === 'changes'
@@ -143,7 +151,18 @@ export function SessionScreen({
                   setActivityGrouping(grouping)
                   setView('activity')
                 }}
-              />
+                preferences={filterPreferences}
+                onPreferences={setFilterPreferences}
+                onAddProject={() => undefined}
+              >
+                {view === 'activity' && (
+                  <ActivityFilterBar
+                    preferences={filterPreferences}
+                    options={{ environment: filterEnvironments }}
+                    onChange={setFilterPreferences}
+                  />
+                )}
+              </SidebarViewToggle>
             }
             nav={
               <SidebarNavButton

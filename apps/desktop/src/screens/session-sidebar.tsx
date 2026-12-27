@@ -36,7 +36,14 @@ import type { SessionPreviewView } from '@/components/session-list/session-previ
 import { sidebarLabels } from '@/components/session-list/session-list-wording'
 import { IconButton } from '@/components/ui/icon-button'
 import { activityList, projectKey } from './activity-list'
-import { activityPreferences, rememberActivity, toggleActivitySection } from '@/app/activity-preferences'
+import {
+  activityKey,
+  activityPreferences,
+  keepOpened,
+  keptSession,
+  rememberActivity,
+  toggleActivitySection
+} from '@/app/activity-preferences'
 import { ActivityFilterBar, ActivityNotice } from '@/components/app-shell/activity-filter-bar'
 import { providerDisplayName } from './provider-mapping'
 import { activityLabels } from '@/components/session-list/session-list-wording'
@@ -325,6 +332,7 @@ export function SessionSidebar({
   const store = activityPreferences()
   const preferences = useSyncExternalStore(store.subscribe, store.read)
   const { filters } = preferences
+  const kept = keptSession(preferences, own.id, selected)
   const options = useMemo(() => {
     if (!activity) return {}
     const inputs = [...(others ?? [])]
@@ -357,13 +365,14 @@ export function SessionSidebar({
   } = useMemo(() => {
     if (!activity)
       return { sections: [], owners: new Map<SessionSummary, SidebarPart>(), hidden: 0, nextExpiry: undefined }
-    return activityList(own, others, activityGrouping, filters, todayStart, clock.now())
+    return activityList(own, others, activityGrouping, filters, todayStart, clock.now(), kept)
   }, [
     activity,
     sessions,
     others,
     activityGrouping,
     filters,
+    kept,
     backgroundTaskSessions,
     own.id,
     own.checkouts,
@@ -372,6 +381,13 @@ export function SessionSidebar({
     clock,
     expiryTick
   ])
+  // A Session opened another way, such as from a tab, is kept too once the filtered list shows it.
+  const openListed = sections.some((section) =>
+    section.sessions.some((session) => session.id === selected && !cardOwners.has(session))
+  )
+  useEffect(() => {
+    if (openListed && selected !== undefined) keepOpened(activityKey(own.id, selected))
+  }, [openListed, selected, own.id, filters])
   // Share the icon clock, but regroup only when the next relevant read mark fades.
   useEffect(() => {
     if (nextExpiry === undefined) return
@@ -400,7 +416,10 @@ export function SessionSidebar({
       underProject={underProject}
       card={card}
       renaming={part.renaming === session.id}
-      onSelect={part.onSelect}
+      onSelect={(id) => {
+        if (card) keepOpened(activityKey(part.id, id))
+        part.onSelect(id)
+      }}
       onRenameDone={part.onRenameDone}
       onCommand={part.onCommand}
       commandId={part.commandId}
@@ -455,7 +474,7 @@ export function SessionSidebar({
     )
   }
   const renderProjects = (part: SidebarPart) => {
-    const { remote, onAddProject, onCommand, commandId } = part
+    const { remote, onCommand, commandId } = part
     const groups = sidebarProjects(part.projects)
     const shelved = sidebarSessions(part.sessions)
     const recents = groupKey(part, recentsShelf)
@@ -473,13 +492,8 @@ export function SessionSidebar({
         {groups.length ? (
           <SessionSection
             label={sidebarLabels.projects}
-            action={
-              onAddProject ? (
-                <IconButton size="xs" label={sidebarLabels.addProject} onClick={onAddProject}>
-                  <PlusIcon />
-                </IconButton>
-              ) : undefined
-            }
+            // The Projects tab above already names them and holds Add project.
+            headless={!!onViewChange}
           >
             {groups.map(({ project, view, previous, next }) => {
               const key = groupKey(part, project.id)
@@ -577,6 +591,7 @@ export function SessionSidebar({
           onActivityGroupingChange={onActivityGroupingChange}
           preferences={preferences}
           onPreferences={rememberActivity}
+          onAddProject={own.onAddProject}
         >
           {activity ? (
             <ActivityFilterBar preferences={preferences} options={options} onChange={rememberActivity} />

@@ -245,6 +245,35 @@ Session. Verify a deleted Skill cannot resolve to a namesake on dispatch.
 Check keyboard return, both themes and narrow layouts against the eventual
 approved preview in the assembled app.
 
+## Proposed: one product across harnesses
+
+Pending owner review (requested 2026-12-27). Nothing here is connected.
+The [preview](../../apps/desktop/src/components/extensions/shared-extensions.fixture.tsx)
+simulates every result. The connected page and its approved gallery stay
+as they are until the owner accepts a replacement.
+
+- **Add** takes a name, an HTTPS server, a GitHub repository or a folder.
+  One review shows the publisher, the harnesses, the Projects and, on
+  request, each place that will change. Results and retries are per harness.
+- **Installed** has one row per product. Its details switch each harness,
+  hold Project differences and keep file paths folded.
+- A **Skill** has one library copy that each harness links to. OpenCode also
+  reads Claude's folder, so keeping a Skill off there needs its own rule.
+- An **MCP server** has one definition and a native entry per harness. Each
+  harness owns its sign-in. A **plugin** keeps its native package. A product
+  can use a plugin in one harness and Skill files in another.
+- **Discover** searches reviewed listings locally. The MCP Registry is asked
+  only on request, and its results name an unverified publisher.
+- **An agent** can propose an extension through the app's endpoint. The
+  proposal always waits for the user, in every work mode, and preselects only
+  the asking harness. Installed names the agent and Session. "Ask an agent"
+  prepares a draft and never sends it. These buttons carry text without an AI icon.
+
+Prove before building: hiding a Skill from Antigravity while Codex keeps it,
+links on Windows, reading Claude's user servers, starting each harness's
+sign-in from the app, and whether an open Session can load a new extension
+without a reload.
+
 ## Open questions
 
 The owner replaced the Session tab proposal with a standalone destination

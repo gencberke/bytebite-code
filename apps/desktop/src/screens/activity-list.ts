@@ -2,6 +2,7 @@ import type { BackgroundSessions } from '@/app-source/background-tasks-source'
 import type { SessionSummary, WorkspaceCheckout } from '@/generated/contracts'
 import type { ActivityGrouping } from '@/lib/activity-grouping'
 import type { ActivityFilters } from '@/lib/activity-filters'
+import { activityKey } from '@/app/activity-preferences'
 import { markExpiresAt } from '@/components/session-list/session-activity-time'
 import { activitySections } from './activity-sections'
 
@@ -14,7 +15,7 @@ export type ActivityPart = {
 }
 
 export function projectKey(computer: string | undefined, project: string | null) {
-  return project ? JSON.stringify([computer || 'local', project]) : 'none'
+  return project ? activityKey(computer, project) : 'none'
 }
 
 // The first and last dates are inclusive in the viewer's local time, even across DST.
@@ -38,7 +39,9 @@ export function activityList<T extends ActivityPart>(
   grouping: ActivityGrouping,
   filters: ActivityFilters,
   today: number,
-  now: number
+  now: number,
+  /** Stays listed whatever it now matches (`keptSession`). */
+  kept?: string
 ) {
   const owners = new Map<SessionSummary, T>()
   for (const part of others ?? []) for (const session of part.sessions) owners.set(session, part)
@@ -63,7 +66,7 @@ export function activityList<T extends ActivityPart>(
             if (expiry <= now) state = 'idle'
             else filterExpiry = Math.min(filterExpiry ?? expiry, expiry)
           }
-          const visible =
+          const matches =
             (!filters.environment || filters.environment.includes(part.id || 'local')) &&
             (!filters.project || filters.project.includes(projectKey(part.id, session.projectId))) &&
             (!filters.provider || filters.provider.includes(session.provider)) &&
@@ -76,6 +79,7 @@ export function activityList<T extends ActivityPart>(
                 (part.checkouts?.get(session.workspace)?.isWorktree ?? !!session.worktree) ? 'linked' : 'plain'
               )) &&
             (!bounds || (session.lastActivityAtMs >= bounds[0] && session.lastActivityAtMs < bounds[1]))
+          const visible = matches || (kept !== undefined && activityKey(part.id, session.id) === kept)
           if (!visible && attention) hidden++
           return visible
         }

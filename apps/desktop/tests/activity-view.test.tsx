@@ -573,6 +573,7 @@ test("an activity card shows its worktree beside its Project; the view button's 
     await show({ view: 'projects' })
     assert.equal(card('in-worktree').getAttribute('aria-description'), 'Done')
     assert.doesNotMatch(text('in-worktree'), /feature\/cards/, 'a project-view row shows no branch')
+    await show({ view: 'activity' })
 
     const toggle = container.querySelector<HTMLButtonElement>('button[aria-label="Activity view"]')!
     await act(() => {
@@ -685,5 +686,51 @@ test('filtering across computers keeps identical Session and Project IDs separat
     assert.deepEqual(selected, ['office/same'])
     await click('[role="status"] button', 'Show')
     assert.equal(listed(sections()).length, 3)
+  })
+})
+
+test('the open Session stays in a filtered list after opening reads it, until another opens or the filter changes', async () => {
+  await withSidebar(async ({ show, sections, card, act }) => {
+    const rows = [session('first', { unread: true }), session('second', { unread: true })]
+    const readFirst = [{ ...rows[0]!, unread: false }, rows[1]!]
+    const click = async (selector: string, label?: string) => {
+      const target = [...document.querySelectorAll<HTMLElement>(selector)].find(
+        (e) => !label || e.textContent === label
+      )
+      assert.ok(target, label ?? selector)
+      await act(() => target.click())
+    }
+    const escape = () =>
+      act(() => {
+        document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      })
+    const listedIds = () => [...listed(sections())].sort()
+
+    await show({ view: 'activity', rows, selected: undefined })
+    assert.equal(document.querySelector('[aria-label^="Environment"]'), null, 'one computer leaves nothing to choose')
+    await click('[aria-label="Add filter"]')
+    await click('[role="dialog"] button', 'Read status')
+    await click('[role="dialog"] button', 'Unread')
+    await escape()
+    assert.deepEqual(listedIds(), ['first', 'second'])
+
+    await act(() => card('first').click())
+    await show({ rows: readFirst, selected: 'first' })
+    assert.deepEqual(listedIds(), ['first', 'second'], 'opening it reads it, but its card stays')
+    await show({ selected: 'second' })
+    assert.deepEqual(listedIds(), ['second'], 'a read Session leaves once another is open')
+
+    // A tab or notification can open it without its card being clicked.
+    await show({ rows, selected: 'first' })
+    await show({ rows: readFirst })
+    assert.deepEqual(listedIds(), ['first', 'second'])
+
+    await click('[aria-label="Remove Read status: Unread"]')
+    await click('[aria-label="Status"]')
+    await click('[role="dialog"] button', 'Working')
+    await escape()
+    assert.deepEqual(listedIds(), [], 'a new filter applies to the open Session too')
+    await click('button', 'Clear')
+    assert.deepEqual(listedIds(), ['first', 'second'], 'Clear is offered for a quick filter alone')
   })
 })
