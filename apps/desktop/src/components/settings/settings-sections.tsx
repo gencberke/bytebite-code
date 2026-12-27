@@ -2,7 +2,7 @@ import type { Scene } from '@/components/brand/scene-definition'
 import type { SceneId } from '@/components/brand/scenes'
 import type { SceneBehindText, SceneMovement, SceneStrength } from '@/components/brand/scene-backdrop'
 import type { TimelineDetail } from '@/components/session-timeline/timeline-detail'
-import { isWindowsPlatform, supportsWindowTransparency } from '@/lib/desktop-platform'
+import { usesAppFrame } from '@/lib/desktop-platform'
 import { ChoiceRow, SettingsGroup, SwitchRow } from './settings-rows'
 
 export type SidebarViewSetting = 'projects' | 'activity'
@@ -49,8 +49,8 @@ export type AppearanceSettingsValue = {
   codeFontSize: number
 }
 
-/** Windows offers no 10% or 30% (D-66); main.css paints a saved one as the next level up. */
-function windowsTranslucency(value: TranslucencySetting) {
+/** Windows and Linux offer no 10% or 30% (D-66); main.css paints a saved one as the next level up. */
+function sharpTranslucency(value: TranslucencySetting) {
   if (value === 'min') return 'low'
   return value === 'mediumLow' ? 'medium' : value
 }
@@ -90,20 +90,19 @@ export function AppearanceSettings({
           }}
           onChange={(palette) => onChange({ ...value, palette })}
         />
-        {supportsWindowTransparency &&
-          (isWindowsPlatform ? (
-            <ChoiceRow
-              {...transparency}
-              value={windowsTranslucency(value.translucency)}
-              options={{ off: 'Off', low: '20%', medium: '40%', high: '60%', max: '80%' }}
-            />
-          ) : (
-            <ChoiceRow
-              {...transparency}
-              value={value.translucency}
-              options={{ off: 'Off', min: '10%', low: '20%', mediumLow: '30%', medium: '40%', high: '60%', max: '80%' }}
-            />
-          ))}
+        {usesAppFrame ? (
+          <ChoiceRow
+            {...transparency}
+            value={sharpTranslucency(value.translucency)}
+            options={{ off: 'Off', low: '20%', medium: '40%', high: '60%', max: '80%' }}
+          />
+        ) : (
+          <ChoiceRow
+            {...transparency}
+            value={value.translucency}
+            options={{ off: 'Off', min: '10%', low: '20%', mediumLow: '30%', medium: '40%', high: '60%', max: '80%' }}
+          />
+        )}
         <ChoiceRow
           label="Motion"
           description="Reduced turns off animations and shows replies as they arrive."

@@ -3,7 +3,6 @@ import { draftTab } from '@/components/session-tabs/session-tabs'
 import { WindowPresentation } from './window-presentation'
 import { SideChatClosing } from './side-chat-pane'
 import { ClipboardWriter } from '@/components/session-timeline/copy-button'
-import { supportsWindowTransparency } from '@/lib/desktop-platform'
 import { ImageGalleryContext, useImageGallery } from '@/components/attachments/image-gallery'
 import { ChatAudioContext } from '@/components/session-timeline/chat-audio'
 import { OpenPageContext, PageScopeContext } from '@/components/session-timeline/chat-page'
@@ -599,7 +598,7 @@ export function SessionScreen({
       mobileTabs={mobileTabs}
       onClosePanel={() => activeTools.current?.close()}
       className="h-dvh"
-      translucent={supportsWindowTransparency && appearance ? appearance.translucency !== 'off' : false}
+      translucent={appearance ? appearance.translucency !== 'off' : false}
       covered={modalCovered}
       navigation={
         <NavigationButtons

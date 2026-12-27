@@ -260,7 +260,12 @@ identifies the tested builds and which checks used isolated user spaces.
 
 - The native frame owns move, resize and minimize. Closing the last window
   quits and asks before interrupting work. Use minimize to keep work going.
-  The desktop has no macOS-style background window, translucency or app badge.
+  The desktop has no macOS-style background window or app badge.
+- Transparency offers the Windows levels. A Wayland compositor with
+  `ext-background-effect-v1`, such as KWin, blurs the desktop behind the window
+  and each level lets about five eighths of its named amount through. Elsewhere the desktop
+  stays sharp and a quarter shows. X11 needs a running compositor. The app
+  checks for blur when it starts.
 - A second launch uses the desktop session bus to show the first window.
   Remote access on either the host or the desktop client also needs an
   unlocked Secret Service keyring such as GNOME Keyring or KWallet. Local

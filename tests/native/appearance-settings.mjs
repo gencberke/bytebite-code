@@ -65,7 +65,7 @@ export async function appearanceSettings(app) {
   // Settings covers the main frame in its own tab; the sidebar beside it shows a change at once.
   assert.equal(await browser.$('[data-slot="app-shell"]').isExisting(), true)
   // Only the Cocoa host records its native window backing. The renderer
-  // assertions still run on Windows, including each opacity transition.
+  // assertions run on all three desktops, including each opacity transition.
   const cocoa = process.platform === 'darwin'
   const windowOpaque = (value) =>
     until(
@@ -78,44 +78,39 @@ export async function appearanceSettings(app) {
       shell: document.querySelector('[data-slot="app-shell"]')?.hasAttribute('data-translucent-sidebar') ?? false,
       settings: document.querySelector('[data-slot="frame-cover"]')?.hasAttribute('data-translucent') ?? false
     }))
-  if (process.platform === 'linux') {
-    assert.equal(await browser.$('button[aria-label^="Transparency, "]').isExisting(), false)
-    await chooseMotion('Reduced', 'reduced')
-  } else {
-    await browser.$('button[aria-label="Transparency, Off"]').waitForDisplayed()
-    if (cocoa) await windowOpaque(true)
-    await chooseSetting(browser, 'Transparency', '40%')
-    await saved()
-    await until(async () => (await translucency()).root === 'medium', '40% transparency applied')
-    assert.deepEqual(await translucency(), { root: 'medium', shell: true, settings: true })
-    if (cocoa) await windowOpaque(false)
-    const backingHistory = () => readFile(join(app.control, 'window-backing-history'), 'utf8')
-    const translucentHistory = cocoa ? await backingHistory() : null
-    await chooseSetting(browser, 'Transparency', '60%')
-    await saved()
-    await until(async () => (await translucency()).root === 'high', '60% transparency applied')
-    assert.deepEqual(await translucency(), { root: 'high', shell: true, settings: true })
-    await chooseSetting(browser, 'Transparency', '80%')
-    await saved()
-    await until(async () => (await translucency()).root === 'max', '80% transparency applied')
-    assert.deepEqual(await translucency(), { root: 'max', shell: true, settings: true })
-    await chooseSetting(browser, 'Transparency', '20%')
-    await saved()
-    await until(async () => (await translucency()).root === 'low', '20% transparency applied')
-    assert.deepEqual(await translucency(), { root: 'low', shell: true, settings: true })
-    await chooseMotion('Reduced', 'reduced')
-    await chooseSetting(browser, 'Transparency', 'Off')
-    await saved()
-    await until(async () => (await translucency()).root === null, 'transparency off')
-    assert.deepEqual(await translucency(), { root: null, shell: false, settings: false })
-    if (cocoa) await windowOpaque(true)
-    if (cocoa)
-      assert.equal(
-        await backingHistory(),
-        translucentHistory + 'true\n',
-        'stepping between 20/40/60/80% and changing motion keeps the live translucent window backing'
-      )
-  }
+  await browser.$('button[aria-label="Transparency, Off"]').waitForDisplayed()
+  if (cocoa) await windowOpaque(true)
+  await chooseSetting(browser, 'Transparency', '40%')
+  await saved()
+  await until(async () => (await translucency()).root === 'medium', '40% transparency applied')
+  assert.deepEqual(await translucency(), { root: 'medium', shell: true, settings: true })
+  if (cocoa) await windowOpaque(false)
+  const backingHistory = () => readFile(join(app.control, 'window-backing-history'), 'utf8')
+  const translucentHistory = cocoa ? await backingHistory() : null
+  await chooseSetting(browser, 'Transparency', '60%')
+  await saved()
+  await until(async () => (await translucency()).root === 'high', '60% transparency applied')
+  assert.deepEqual(await translucency(), { root: 'high', shell: true, settings: true })
+  await chooseSetting(browser, 'Transparency', '80%')
+  await saved()
+  await until(async () => (await translucency()).root === 'max', '80% transparency applied')
+  assert.deepEqual(await translucency(), { root: 'max', shell: true, settings: true })
+  await chooseSetting(browser, 'Transparency', '20%')
+  await saved()
+  await until(async () => (await translucency()).root === 'low', '20% transparency applied')
+  assert.deepEqual(await translucency(), { root: 'low', shell: true, settings: true })
+  await chooseMotion('Reduced', 'reduced')
+  await chooseSetting(browser, 'Transparency', 'Off')
+  await saved()
+  await until(async () => (await translucency()).root === null, 'transparency off')
+  assert.deepEqual(await translucency(), { root: null, shell: false, settings: false })
+  if (cocoa) await windowOpaque(true)
+  if (cocoa)
+    assert.equal(
+      await backingHistory(),
+      translucentHistory + 'true\n',
+      'stepping between 20/40/60/80% and changing motion keeps the live translucent window backing'
+    )
   await closeSettings()
 
   await app.setup()

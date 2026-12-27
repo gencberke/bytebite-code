@@ -20,6 +20,8 @@ mod frame;
 #[cfg(target_os = "linux")]
 #[path = "window_appearance/gtk_frame.rs"]
 mod frame;
+#[cfg(target_os = "linux")]
+pub(crate) mod wayland_blur;
 #[cfg(any(windows, target_os = "linux"))]
 pub use frame::{FrameStore, save_frame, show_restored};
 
@@ -197,6 +199,8 @@ pub fn follow(engine: Engine, window: WebviewWindow) {
     apply_theme(&window, current.mode);
     #[cfg(target_os = "macos")]
     apply_material(&window, current.translucency);
+    #[cfg(target_os = "linux")]
+    let blur = wayland_blur::WindowBlur::attach(&window, current.translucent());
     tauri::async_runtime::spawn(async move {
         loop {
             let next = match events.recv().await {
@@ -222,6 +226,10 @@ pub fn follow(engine: Engine, window: WebviewWindow) {
             #[cfg(target_os = "macos")]
             if next.translucent() != current.translucent() {
                 apply_material(&window, next.translucency);
+            }
+            #[cfg(target_os = "linux")]
+            if next.translucent() != current.translucent() {
+                blur.set(&window, next.translucent());
             }
             current = next;
         }

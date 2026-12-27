@@ -80,7 +80,7 @@ test('Linux uses host close and clipboard commands and exposes only supported de
     const { defaultAppearance } = await import('../src/app-source/appearance-source')
     const { applyAppearance } = await import('../src/app/appearance-root')
     applyAppearance(container, { ...defaultAppearance, translucency: 'high' }, false)
-    assert.equal(container.dataset.windowMaterial, undefined)
+    assert.equal(container.dataset.windowMaterial, 'high')
 
     const { renderToStaticMarkup } = await import('react-dom/server')
     const { SettingsPage } = await import('../src/components/settings/settings-page')
@@ -88,11 +88,15 @@ test('Linux uses host close and clipboard commands and exposes only supported de
     const { appearanceSettingsValue } = await import('../src/screens/appearance-mapping')
     const appearance = renderToStaticMarkup(
       <SettingsPage pageId="appearance" onClose={() => {}} onPageChange={() => {}}>
-        <AppearanceSettings value={appearanceSettingsValue(defaultAppearance)} onValueChange={() => {}} />
+        <AppearanceSettings
+          value={appearanceSettingsValue({ ...defaultAppearance, translucency: 'min' })}
+          onValueChange={() => {}}
+        />
       </SettingsPage>
     )
     assert.match(appearance, /Code size/)
-    assert.doesNotMatch(appearance, /Transparency/)
+    // A saved 10% shows as 20%: Linux has the Windows levels.
+    assert.match(appearance, /aria-label="Transparency, 20%"/)
 
     const { notificationLabels } = await import('../src/components/settings/notification-settings-wording')
     assert.match(notificationLabels.unavailable, /desktop notification service/)

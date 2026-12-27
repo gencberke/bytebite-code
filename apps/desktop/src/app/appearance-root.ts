@@ -1,4 +1,3 @@
-import { supportsWindowTransparency } from '../lib/desktop-platform.ts'
 import type { AppearanceSource } from '@/app-source/appearance-source'
 import type { AppearancePreferences } from '@/generated/contracts'
 
@@ -22,7 +21,7 @@ export function applyAppearance(root: HTMLElement, value: AppearancePreferences,
   else root.dataset.contrast = value.contrast
   // Translucent surfaces need an unpainted page behind them (main.css, window material). Every
   // surface reads it from the root, so Settings follows it as the shell does (D-59).
-  if (!supportsWindowTransparency || value.translucency === 'off') delete root.dataset.windowMaterial
+  if (value.translucency === 'off') delete root.dataset.windowMaterial
   else root.dataset.windowMaterial = value.translucency
   if (value.motion === 'system') delete root.dataset.motion
   else root.dataset.motion = value.motion
