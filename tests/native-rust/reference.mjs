@@ -90,6 +90,10 @@ async function overlayState(name) {
     const text = panel.innerText
     const matches = {
       'menu-permissions': text.includes('Ask') && has('[role="menuitemradio"][aria-checked="true"]'),
+      'menu-project':
+        has('input[placeholder="Search projects"]') &&
+        text.includes('Add project') &&
+        text.includes('Without a project'),
       'menu-workspace': text.includes('Current checkout') && text.includes('main'),
       'menu-awake':
         text.includes('Keep computer awake') &&
@@ -198,7 +202,7 @@ try {
   await capture('welcome')
   const openMenu = async (prefix, snapshot) => {
     assert.equal((await overlayState(null)).count, 0, 'unexpected layer before ' + snapshot)
-    const selector = 'button[aria-label^="' + prefix + '"]'
+    const selector = prefix ? 'button[aria-label^="' + prefix + '"]' : '[data-slot="headline-project"]'
     const target = browser.$(selector)
     await target.waitForExist({ timeout: 8000 })
     if (prefix === 'Session actions:') {
@@ -245,6 +249,7 @@ try {
     for (const [prefix, id] of [
       ['Permissions:', 'permissions'],
       ['Model and options', 'model'],
+      [null, 'project'],
       ['Workspace', 'workspace'],
       ['Environment,', 'environment'],
       ['Provider updates', 'updates'],

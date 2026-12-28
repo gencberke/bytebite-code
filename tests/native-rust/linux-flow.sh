@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run the acceptance-only Linux binary on an authenticated, private display.
-# Usage: linux-flow.sh RELEASE_DIRECTORY STEPS_JSON [SCRIPTED_SCENARIO]
+# Usage: linux-flow.sh RELEASE_DIRECTORY STEPS_JSON [JOURNEY_OR_SCRIPTED_SCENARIO]
 set -euo pipefail
 umask 077
 [[ $# -ge 2 && $# -le 3 && $(id -u) != 0 ]] || exit 2
@@ -8,7 +8,7 @@ release=$(realpath "$1")
 steps=$(realpath "$2")
 root=$(mktemp -d /tmp/bytebite-native-XXXXXXXX)
 echo "$root"
-mkdir "$root"/{home,bin,control,trace,runtime}
+mkdir "$root"/{home,bin,control,trace,runtime,template}
 cp "$steps" "$root/steps.json"
 for name in native scripted-codex launcher native-page; do
   cp --reflink=auto "$release/bytebite-code-$name" "$root/bin/"
@@ -21,33 +21,96 @@ grep -aFq 'BYTEBITE_CODE_NATIVE_RELEASE_DRIVER_V1' "$root/bin/bytebite-code-nati
   echo 'This test needs a release driver build.' >&2
   exit 2
 }
+for key in "${!GIT_@}" "${!BYTEBITE_CODE_@}" "${!CODEX_@}" "${!OPENAI_@}" "${!ANTHROPIC_@}"; do
+  unset "$key"
+done
 export HOME="$root/home" XDG_RUNTIME_DIR="$root/runtime" XAUTHORITY="$root/Xauthority"
 export XDG_CACHE_HOME="$HOME/.cache" XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
+export CODEX_HOME="$root/store/codex-home" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 unset WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS XDG_SESSION_TYPE
-git init -qb main "$root/workspace"
+git init -qb main --template="$root/template" "$root/workspace"
 git -C "$root/workspace" -c user.name=QA -c user.email=local@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m initial
 touch "$root/control/more" "$root/control/interrupt-terminal" "$XAUTHORITY"
+# Mirror the inputs in screens.mjs and journeys.mjs without Node in the image.
+journey=${3:-streamed}
+scenario=streamed
+case "$journey" in
+  screens|measure-stream)
+    scenario=measure-stream
+    printf '%s' '{"totalBytes":448,"fragments":64,"perTick":1,"intervalMs":75}' >"$root/control/measure-stream.json"
+    ;;
+  main-stop) touch "$root/control/unavailable-main-history" ;;
+  side-stop) touch "$root/control/unavailable-side-history" ;;
+  live-card|measure-reply)
+    scenario=measure-reply
+    printf '%s' '{"reply":"Local chart\n\n[Report](report.html)","fragments":1,"perTick":1}' >"$root/control/measure-stream.json"
+    touch "$root/control/continue"
+    cat >"$root/workspace/report.html" <<'HTML'
+<!doctype html><html><meta charset="utf-8">
+      <style>body{font:18px system-ui;background:#18354b;color:#eef8fa}main{margin:30px}
+      button{font:inherit;padding:8px 20px;border:0;background:#bfe5fc;color:#123;border-radius:9px}</style>
+      <main><h2>Local preview</h2><p id="status">Opening…</p><button>Add one</button></main>
+      <script>
+        let n = 0
+        function show(){document.querySelector('#status').textContent='Running locally · count '+n}
+        document.querySelector('button').onclick=()=>{n++;show()}
+        show()
+      </script></html>
+HTML
+    ;;
+  import-session|import-read-only) ;;
+  *) scenario=$journey ;;
+esac
 number=$((200 + RANDOM % 25000))
 export DISPLAY=":$number"
 printf 'add %s MIT-MAGIC-COOKIE-1 %s\n' "$DISPLAY" "$(mcookie)" | xauth -q -f "$XAUTHORITY"
 Xvfb "$DISPLAY" -auth "$XAUTHORITY" -screen 0 1560x1040x24 -nolisten tcp -noreset >"$root/display.log" 2>&1 &
 server=$!
-trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT
+watcher=
+cleanup() {
+  if [[ -n $watcher ]]; then
+    kill "$watcher" 2>/dev/null || true
+    wait "$watcher" 2>/dev/null || true
+  fi
+  kill "$server" 2>/dev/null || true
+  wait "$server" 2>/dev/null || true
+}
+trap cleanup EXIT
 for _ in {1..100}; do
   kill -0 "$server" || { cat "$root/display.log" >&2; exit 1; }
   [[ -S /tmp/.X11-unix/X$number ]] && break
   sleep 0.05
 done
+[[ -S /tmp/.X11-unix/X$number ]] || { cat "$root/display.log" >&2; exit 1; }
 echo "Private Xvfb process $server is $(readlink "/proc/$server/exe")"
 export BYTEBITE_CODE_DRIVER_XVFB_PID="$server"
 export BYTEBITE_CODE_DATA_DIR="$root/store" BYTEBITE_CODE_WORKSPACE="$root/workspace"
 export BYTEBITE_CODE_CODEX_EXECUTABLE="$root/bin/bytebite-code-scripted-codex"
 export BYTEBITE_CODE_CODEX_TRACE_DIR="$root/trace" BYTEBITE_CODE_CODEX_CONTROL_DIR="$root/control"
-export BYTEBITE_CODE_CODEX_SCENARIO="${3:-streamed}"
+export BYTEBITE_CODE_CODEX_SCENARIO="$scenario"
 export RUST_BACKTRACE=1
 cd "$root"
+if [[ $journey == main-stop ]]; then
+  # Working may precede dispatch. Release await_signal only after this peer streams.
+  (
+    deadline=$((SECONDS + 245))
+    while (( SECONDS < deadline )); do
+      if [[ -f control/peer.jsonl ]] && grep -Fq '"stage":"streamed-more"' control/peer.jsonl; then
+        touch control/provider-streaming
+        exit 0
+      fi
+      sleep 0.05
+    done
+    echo 'Timed out waiting for the scripted provider to stream.' >&2
+    exit 1
+  ) &
+  watcher=$!
+fi
 rc=0
 timeout --kill-after=10s 265s dbus-run-session -- "$root/bin/bytebite-code-native" --acceptance-steps "$root/steps.json" >"$root/driver.log" 2>&1 || rc=$?
 tail -20 "$root/driver.log"
 [[ $rc == 0 ]] || exit "$rc"
-grep -q '"result":"passed"' "$root/evidence/events.jsonl"
+tail -1 "$root/evidence/events.jsonl" | grep -q '"result":"passed"'
+if [[ $journey == main-stop ]]; then
+  [[ -f control/provider-streaming ]]
+fi
