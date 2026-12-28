@@ -121,11 +121,13 @@ impl History {
                     if row.id != history.id {
                         return;
                     }
+                    self.bytes = self.bytes.saturating_sub(encoded(row));
                     row.clone_from(history);
                 } else {
                     rows.insert(index, (**history).clone());
+                    self.bytes += 1;
                 }
-                self.bytes += encoded(history) + 1;
+                self.bytes += encoded(history);
             }
             EngineUpdate::ItemChanged { session_id, item }
                 if session_id == id && item.session_id == *id && item.child_item_id.is_none() =>
@@ -226,7 +228,10 @@ impl History {
                     text::preserve(&mut header.text, &previous.text);
                 }
             }
-            self.bytes += encoded(&next);
+            self.bytes = self
+                .bytes
+                .saturating_sub(encoded(old))
+                .saturating_add(encoded(&next));
             self.turns[index] = next;
         } else if !self.has_newer {
             self.fences.insert(
@@ -281,7 +286,10 @@ impl History {
                     text::preserve(&mut work.output, &previous.output);
                 }
             }
-            self.bytes += encoded(&next);
+            self.bytes = self
+                .bytes
+                .saturating_sub(encoded(row))
+                .saturating_add(encoded(&next));
             *row = next;
         } else {
             self.bytes += encoded(&next) + 1;

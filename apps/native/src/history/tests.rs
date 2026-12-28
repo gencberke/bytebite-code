@@ -613,8 +613,7 @@ fn reading_keeps_the_first_activity_while_live_control_advances() {
     assert!(h.entries() <= ENTRY_LIMIT);
 }
 
-#[test]
-fn a_near_full_window_reports_expansion_errors_and_leaves_streaming_room() {
+fn near_full_window() -> (History, String) {
     let mut h = view();
     let rows = h.items.get_mut("turn-1").unwrap();
     let body = "a".repeat(128 * 1024);
@@ -631,6 +630,34 @@ fn a_near_full_window_reports_expansion_errors_and_leaves_streaming_room() {
     }
     h.recount();
     assert!(h.bytes < BYTE_LIMIT);
+    (h, body)
+}
+
+#[test]
+fn settling_a_retained_item_does_not_evict_older_work() {
+    let (mut h, _) = near_full_window();
+    let mut item = h.items["turn-1"].last().unwrap().clone();
+    item.completed = !item.completed;
+    let completed = item.completed;
+    h.apply_visible(
+        &EngineEvent {
+            sequence: 20,
+            update: EngineUpdate::ItemChanged {
+                session_id: "s".into(),
+                item: Box::new(item),
+            },
+        },
+        true,
+    );
+    let rows = &h.items["turn-1"];
+    assert_eq!(rows.last().unwrap().completed, completed);
+    assert_eq!(rows.first().unwrap().id, "reply");
+    assert_eq!(rows.len(), 9);
+}
+
+#[test]
+fn a_near_full_window_reports_expansion_errors_and_leaves_streaming_room() {
+    let (mut h, body) = near_full_window();
     let mut full = HistoryTextValue {
         preview: body,
         complete: true,
