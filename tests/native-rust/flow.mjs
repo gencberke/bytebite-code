@@ -34,7 +34,7 @@ if (name === 'activity-idle' || name === 'activity-archive' || name === 'archive
 const reply = journey.reply ?? values.reply
 const questionPair = name === 'question-pair' || name === 'question-receipt'
 const largeOutput = name === 'large-output' || name === 'archive-session'
-const streamReply = name === 'stream-reply' || name === 'delta-reply'
+const streamReply = name === 'stream-reply' || name === 'delta-reply' || name === 'tail-reply'
 
 function peerScenario() {
   if (journey.retry) return 'usage-limit-superseded'
@@ -129,6 +129,7 @@ if (name === 'draft-branch') {
   execFileSync('git', ['-C', workspace, 'update-ref', '--stdin'], { input, env, cwd: root, windowsHide: true })
 }
 if (name === 'activity-idle') await writeFile(join(control, 'idle-filter'), '')
+if (name === 'tail-reply') await writeFile(join(control, 'partial-tail'), '')
 if (name === 'delta-reply') await writeFile(join(control, 'stream-deltas'), '')
 if (journey.stream) await writeFile(join(control, 'measure-stream.json'), JSON.stringify(journey.stream))
 if (journey.html) await writeFile(join(workspace, 'report.html'), journey.html, { flag: 'wx' })

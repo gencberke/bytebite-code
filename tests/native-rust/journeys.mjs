@@ -1109,6 +1109,53 @@ export const journeys = {
       ]
     }
   },
+  'tail-reply': {
+    get steps() {
+      const page = outputText('C')
+      const prefix = page.repeat(32)
+      const liveTail = (length) =>
+        wait({ status: 'working', history: true, reply_bytes: 512, live_reply_bytes: String(prefix.length + length) })
+      return [
+        ...completedSession().slice(0, 5),
+        liveTail(1),
+        hitOutput('message'),
+        outputPage(1, 33, page),
+        ...Array.from({ length: 32 }, (_, i) => [
+          hitOutput('message_next'),
+          outputPage(i + 2, 33, i === 31 ? 'A' : page)
+        ]).flat(),
+        capture,
+        // No replacement read can finish until both live revisions have painted.
+        { op: 'hold_page_reads' },
+        ...[1, 2].flatMap((n) => [
+          { op: 'mark', name: 'append-output-' + n },
+          liveTail(1 + n),
+          capture,
+          outputPage(33, 33, 'A')
+        ]),
+        { op: 'release_page_reads', fail: true },
+        { ...outputPage(33, 33, 'A'), retry: true },
+        capture,
+        { op: 'hold_page_reads' },
+        hitOutput('message_retry'),
+        outputPage(33, 33, 'A'),
+        { op: 'release_page_reads' },
+        outputPage(33, 33, 'AEF'),
+        capture,
+        { op: 'mark', name: 'continue' },
+        wait({
+          status: 'completed',
+          final_reply_bytes: String(prefix.length + 3),
+          turns: 1,
+          fault: false,
+          draft_bytes: 0
+        }),
+        outputPage(33, 33, 'AEF'),
+        ...copyReply([prefix, 'AEF']),
+        capture
+      ]
+    }
+  },
   'delta-reply': {
     get steps() {
       // A late initial history read could otherwise open the 40-page preview
@@ -1356,6 +1403,7 @@ const singleTurnCaptures = new Map([
   ['archive-session', 6],
   ['stream-reply', 5],
   ['delta-reply', 5],
+  ['tail-reply', 6],
   ['large-diff', 4],
   ['long-reply', 4]
 ])
@@ -1559,7 +1607,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       assert.equal(restored.draft_bytes, unsent.length)
       assert.equal(restored.editor, true)
     }
-    if (name === 'stream-reply' || name === 'delta-reply') {
+    if (name === 'stream-reply' || name === 'delta-reply' || name === 'tail-reply') {
       const incoming = (method) =>
         trace.filter((e) => e.direction === 'in' && e.message.method === method).map((e) => e.message.params)
       const started = incoming('item/started').filter((p) => p.item.type === 'agentMessage')
@@ -1569,7 +1617,10 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       assert.equal(replies.length, 1)
       const [{ item, threadId, turnId }] = started
       assert.ok(turnId && threadId === ids[0] && item.id)
-      const prefix = outputText('A') + outputText('B') + outputText('C').repeat(38)
+      const tail = name === 'tail-reply'
+      const prefix = tail
+        ? outputText('C').repeat(32) + 'A'
+        : outputText('A') + outputText('B') + outputText('C').repeat(38)
       assert.ok(item.text === (name === 'delta-reply' ? '' : prefix), 'wrong starting text')
       if (name === 'delta-reply') {
         const gates = events.filter((e) => e.op === 'mark' && e.name === 'delta-prefix-ready')
@@ -1591,11 +1642,14 @@ export function checkDelivery(name, trace, events, beforeRetry) {
         assert.equal(p.turnId, turnId)
         assert.equal(p.itemId ?? p.item.id, item.id)
       }
-      assert.ok(replies[0].item.text === prefix + outputText('E') + outputText('F'), 'wrong settled text')
+      const suffix = tail ? 'EF' : outputText('E') + outputText('F')
+      assert.ok(replies[0].item.text === prefix + suffix, 'wrong settled text')
       assert.equal(turnId, single.providerTurn)
       assert.deepEqual(
-        single.frames.slice(0, 4).map((f) => [f.reply_bytes, f.live_reply_bytes]),
-        [40, 40, 41, 42].map((n) => [512, String(n * 16384)])
+        single.frames.slice(0, tail ? 5 : 4).map((f) => [f.reply_bytes, f.live_reply_bytes]),
+        tail
+          ? [0, 1, 2, 2, 2].map((n) => [512, String(prefix.length + n)])
+          : [40, 40, 41, 42].map((n) => [512, String(n * 16384)])
       )
     }
     if (name === 'long-reply' || name === 'large-diff') {

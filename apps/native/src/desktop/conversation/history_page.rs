@@ -13,6 +13,7 @@ pub(super) enum Revision {
         field: String,
         sequence: u32,
         index: usize,
+        partial: Option<String>,
     },
     Error(HistoryTextRef, String),
 }
@@ -38,6 +39,59 @@ struct Read<T> {
     lease: Arc<()>,
     job: Option<Task<()>>,
     result: Option<Result<Arc<T>, String>>,
+    previous: Option<Arc<T>>,
+    partial: Option<String>,
+}
+
+impl Revision {
+    fn partial(&self) -> Option<&str> {
+        match self {
+            Self::TextPage { partial, .. } => partial.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+impl<T: 'static> Read<T> {
+    fn mounted(id: &str, window: &mut Window, cx: &mut App) -> Entity<Self> {
+        window.use_keyed_state(format!("read-{id}"), cx, |_, _| Self {
+            lease: Arc::new(()),
+            job: None,
+            result: None,
+            previous: None,
+            partial: None,
+        })
+    }
+
+    fn current(&self, revision: &Revision) -> Option<&Result<Arc<T>, String>> {
+        self.result
+            .as_ref()
+            .filter(|_| self.partial.as_deref() == revision.partial())
+    }
+
+    fn finish(&mut self, revision: &Revision, result: Result<T, String>) {
+        self.partial = revision.partial().map(str::to_owned);
+        // Keep exactly one successful page, including across failed retries.
+        self.previous = if result.is_err() {
+            self.snapshot()
+        } else {
+            None
+        };
+        self.result = Some(result.map(Arc::new));
+    }
+
+    fn snapshot(&self) -> Option<Arc<T>> {
+        match &self.result {
+            Some(Ok(value)) => Some(value.clone()),
+            _ => self.previous.clone(),
+        }
+    }
+
+    fn retry(&mut self) {
+        if matches!(self.result, Some(Err(_))) {
+            self.result = None;
+        }
+    }
 }
 
 impl Scope {
@@ -107,6 +161,7 @@ impl Scope {
                     field,
                     sequence,
                     index,
+                    ..
                 } => {
                     history.item_sequence(&self.turn, item) == Some(*sequence)
                         && history.items.get(&self.turn).is_some_and(|rows| {
@@ -117,7 +172,8 @@ impl Scope {
                                     && row.kind == ItemKind::AssistantMessage
                                     && !row.completed
                                     && row.text.text_ref.id == *field
-                                    && History::full_tool_page(&row.text, *index)
+                                    && !row.text.complete
+                                    && History::text_pages(&row.text).is_some_and(|n| *index < n)
                             })
                         })
                 }
@@ -149,28 +205,51 @@ impl Scope {
         cx: &mut Cx,
         load: impl FnOnce(&Engine, &Scope, &dyn Fn() -> bool) -> Result<T, String> + Send + 'static,
         finish: impl FnOnce(&mut Desktop, T) -> U + 'static,
-    ) -> Result<Arc<U>, Div> {
-        let state = window.use_keyed_state(format!("read-{id}"), cx, |_, _| Read::<U> {
-            lease: Arc::new(()),
-            job: None,
-            result: None,
-        });
+    ) -> Result<(Arc<U>, Option<Div>), Div> {
         let p = transcript(desktop.palette);
-        if let Some(result) = &state.read(cx).result {
-            return result.clone().map_err(|message| {
-                column()
-                    .gap(px(4.))
-                    .child(caption(message, p).text_color(p.danger))
-                    .child(
-                        button(format!("reload-{id}"), "Retry", p, cx, move |_, _, cx| {
-                            state.update(cx, |s, _| s.result = None);
-                            cx.notify();
-                        })
-                        .self_start(),
-                    )
-            });
+        // Do not mount a previous generation's page during a session change.
+        let ready = self.ready(desktop);
+        if matches!(self.revision, Revision::TextPage { .. }) && !ready {
+            let message = if desktop
+                .tabs
+                .get(&self.key)
+                .is_some_and(|tab| tab.opening.is_some())
+            {
+                "Loading…"
+            } else {
+                "Session changed. Reload to view details."
+            };
+            return Err(column().child(caption(message, p)));
         }
-        if !self.ready(desktop) {
+        let state = Read::<U>::mounted(id, window, cx);
+        if let Some(result) = state.read(cx).current(&self.revision).cloned() {
+            let message = match result {
+                Ok(value) => return Ok((value, None)),
+                Err(message) => message,
+            };
+            let snapshot = state.read(cx).snapshot();
+            let retry = button(format!("reload-{id}"), "Retry", p, cx, move |_, _, cx| {
+                state.update(cx, |s, _| s.retry());
+                cx.notify();
+            });
+            #[cfg(feature = "driver")]
+            let retry = retry.relative().child(acceptance::control_target(
+                self.key,
+                acceptance::Control::Output(acceptance::OutputControl::MessageRetry),
+            ));
+            let status = column()
+                .gap(px(4.))
+                .when(snapshot.is_some(), |el| {
+                    el.child(caption("Showing the previous version of this page.", p))
+                })
+                .child(caption(message, p).text_color(p.danger))
+                .child(retry.self_start());
+            return match snapshot {
+                Some(value) => Ok((value, Some(status))),
+                None => Err(status),
+            };
+        }
+        if !ready {
             if state.read(cx).job.is_some() {
                 state.update(cx, |s, _| {
                     s.lease = Arc::new(());
@@ -211,8 +290,10 @@ impl Scope {
                         state.update(cx, |s, _| {
                             s.job = None;
                             if current {
-                                s.result =
-                                    Some(result.map(|value| Arc::new(finish(desktop, value))));
+                                s.finish(
+                                    &scope.revision,
+                                    result.map(|value| finish(desktop, value)),
+                                );
                             }
                         });
                         cx.notify();
@@ -221,12 +302,20 @@ impl Scope {
             });
             state.update(cx, |s, _| s.job = Some(job));
         }
+        // A page read can finish behind the stream. Its result stays
+        // visible while a single follow-up catches up to the newest revision.
+        if let Some(snapshot) = state.read(cx).snapshot() {
+            return Ok((
+                snapshot,
+                Some(column().child(caption("Updating message…", p))),
+            ));
+        }
         Err(column().child(caption("Loading…", p)))
     }
 
-    // Text appends preserve all complete pages. Item replacement advances
-    // the sequence. A partial page or a different field needs its exact revision.
-    fn fixed_page(&self, desktop: &Desktop, index: usize) -> Option<Self> {
+    // Only an unfinished assistant field can reuse a validated prefix.
+    // Its sequence changes on replacement or a break in the append chain.
+    fn live_page(&self, desktop: &Desktop, value: &HistoryTextValue, index: usize) -> Option<Self> {
         let Revision::Message(item, field, _) = &self.revision else {
             return None;
         };
@@ -237,10 +326,21 @@ impl Scope {
                 field: field.id.clone(),
                 sequence: history.item_sequence(&self.turn, item)?,
                 index,
+                partial: (!History::full_tool_page(value, index)).then(|| field.revision.clone()),
             },
             ..self.clone()
         };
         page.mounted(desktop).then_some(page)
+    }
+
+    fn page_job(&self, id: &str, index: usize) -> String {
+        match &self.revision {
+            Revision::TextPage { sequence, .. } => {
+                format!("{id}-{index}-live-{}-{sequence}", self.generation)
+            }
+            Revision::Message(..) => format!("{id}-{index}-{:?}", self.revision),
+            _ => format!("{id}-{index}"),
+        }
     }
 
     pub(super) fn message(
@@ -259,7 +359,9 @@ impl Scope {
         // Once a reader is open, settlement may change the revision but
         // must not replace the selected page with a full Markdown layout.
         if *expanded.read(cx) == MessageView::Expand
-            && (History::needs_message_pages(value) || self.fixed_page(desktop, 0).is_some())
+            && (History::needs_message_pages(value)
+                || (History::full_tool_page(value, 0)
+                    && self.live_page(desktop, value, 0).is_some()))
         {
             expanded.update(cx, |view, _| *view = MessageView::Pages);
         }
@@ -411,19 +513,19 @@ impl Scope {
             page.update(cx, |value, _| *value = index);
         }
         let field = value.clone();
-        let fixed = self.fixed_page(desktop, index);
-        let scope = fixed.as_ref().unwrap_or(self);
-        let job = if matches!(self.revision, Revision::Message(..)) {
-            format!("{id}-{index}-{:?}", scope.revision)
-        } else {
-            format!("{id}-{index}")
-        };
+        let live = self.live_page(desktop, value, index);
+        let scope = live.as_ref().unwrap_or(self);
+        let job = scope.page_job(&id, index);
         match scope.read(
             desktop,
             &job,
             window,
             cx,
             move |engine, scope, cancelled| {
+                #[cfg(feature = "driver")]
+                if acceptance::page_fault() {
+                    return Err("Page unavailable.".into());
+                }
                 History::read_tool_text(
                     engine,
                     &scope.epoch,
@@ -435,7 +537,11 @@ impl Scope {
             },
             |_, text| text,
         ) {
-            Ok(text) => body = body.child(content(index, &text, window, cx)),
+            Ok((text, status)) => {
+                body = body
+                    .child(content(index, &text, window, cx))
+                    .children(status);
+            }
             Err(status) => {
                 if index == 0 {
                     body = body.child(content(index, &value.preview, window, cx));
@@ -503,7 +609,7 @@ impl Scope {
             )
         };
         let page = match result {
-            Ok(page) => page,
+            Ok((page, _)) => page,
             Err(status) => {
                 return status.when(state.read(cx) != &HistoryWindow::First, |el| {
                     el.child(navigate("First page", HistoryWindow::First).self_start())

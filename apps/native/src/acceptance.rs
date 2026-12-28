@@ -96,6 +96,11 @@ enum Step {
         #[serde(default)]
         recalled_files: bool,
     },
+    HoldPageReads,
+    ReleasePageReads {
+        #[serde(default)]
+        fail: bool,
+    },
     HoldMessageCopy,
     ReleaseMessageCopy,
     HoldOrdinary,
@@ -122,6 +127,8 @@ enum Step {
         control: OutputControl,
     },
     WaitOutput {
+        #[serde(default)]
+        retry: bool,
         page: usize,
         pages: usize,
         sha256: String,
@@ -314,6 +321,7 @@ impl Plan {
         let mut files = files::Samples::default();
         let mut held = None;
         let mut copy_permit = None;
+        let mut read_permits = None;
         let start = Instant::now();
         for (index, step) in self.steps.iter().enumerate() {
             let timeout = match step {
@@ -376,6 +384,14 @@ impl Plan {
                         desktop.read_with(cx, |d, _| d._connection.lose_events())
                     })??;
                     ensure!(injected, "could not interrupt subscription");
+                }
+                Step::HoldPageReads => {
+                    ensure!(read_permits.is_none(), "page reads already held");
+                    read_permits = Some(Desktop::hold_page_reads().context("page read in flight")?);
+                }
+                Step::ReleasePageReads { fail } => {
+                    FAIL_PAGE.store(*fail, std::sync::atomic::Ordering::Release);
+                    drop(read_permits.take().context("page reads not held")?);
                 }
                 Step::HoldMessageCopy => {
                     ensure!(copy_permit.is_none(), "message copy already held");
@@ -463,6 +479,7 @@ impl Plan {
                     }
                 }
                 Step::WaitOutput {
+                    retry,
                     page,
                     pages,
                     sha256,
@@ -475,6 +492,7 @@ impl Plan {
                         cx.update(|window, cx| {
                             cx.set_global(OutputFrame {
                                 command: *command,
+                                retry: false,
                                 receipt: (!receipt.is_empty()).then(Vec::new),
                                 key,
                                 window: window.window_handle(),
@@ -485,7 +503,10 @@ impl Plan {
                         let observed = cx.update(|_, cx| cx.remove_global::<OutputFrame>())?;
                         let actual = observed.value;
                         let fields = observed.receipt.unwrap_or_default();
-                        if actual.as_ref() == Some(&expected) && fields.ends_with(receipt) {
+                        if actual.as_ref() == Some(&expected)
+                            && fields.ends_with(receipt)
+                            && (!retry || observed.retry)
+                        {
                             painted_output = actual;
                             if let Some(value) = &mut painted_output
                                 && !receipt.is_empty()
@@ -495,7 +516,7 @@ impl Plan {
                             break;
                         }
                         ensure!(
-                            Instant::now() < deadline,
+                            Instant::now() + Duration::from_millis(100) < deadline,
                             "expected output {expected}, painted {actual:?} with fields {fields:?}"
                         );
                         pause(cx).await;
@@ -655,8 +676,9 @@ impl Plan {
                             frame(cx, deadline, true).await?;
                             if !matches!(
                                 control,
-                                Control::Output(OutputControl::Receipt)
-                                    | Control::Archive(ArchiveControl::Open)
+                                Control::Output(
+                                    OutputControl::Receipt | OutputControl::MessageRetry
+                                ) | Control::Archive(ArchiveControl::Open)
                             ) || cx
                                 .update(|_, cx| cx.global::<ControlTarget>().center.is_some())?
                             {
@@ -1346,6 +1368,7 @@ pub(super) enum OutputControl {
     ReceiptNext,
     Message,
     MessageNext,
+    MessageRetry,
     MessageLess,
     ReplyCopy,
     Activity,
@@ -1387,7 +1410,14 @@ fn archive_open_target(cx: &App) -> Option<gpui::AnyElement> {
         .then(|| control_target(target.key, target.control).into_any_element())
 }
 
+static FAIL_PAGE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(super) fn page_fault() -> bool {
+    FAIL_PAGE.load(std::sync::atomic::Ordering::Acquire)
+}
+
 struct OutputFrame {
+    retry: bool,
     command: bool,
     receipt: Option<Vec<String>>,
     key: TabId,
@@ -1655,6 +1685,15 @@ pub(super) fn control_target(key: TabId, control: Control) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, _, window, cx| {
+            if control == Control::Output(OutputControl::MessageRetry)
+                && cx.has_global::<OutputFrame>()
+                && window.content_mask().bounds.contains(&bounds.center())
+            {
+                let frame = cx.global_mut::<OutputFrame>();
+                if key == frame.key && window.window_handle() == frame.window {
+                    frame.retry = true;
+                }
+            }
             if cx.has_global::<ControlTarget>() {
                 let target = cx.global_mut::<ControlTarget>();
                 if target.control == control

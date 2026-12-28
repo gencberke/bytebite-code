@@ -49,6 +49,7 @@ case "$journey" in
     touch "$root/control/continue"
     ;;
   stream-reply) scenario=$journey ;;
+  tail-reply) scenario=stream-reply; touch "$root/control/partial-tail" ;;
   delta-reply) scenario=stream-reply; touch "$root/control/stream-deltas" ;;
   large-diff) scenario=$journey; touch "$root/control/continue" ;;
   long-reply)
@@ -160,7 +161,7 @@ if [[ $journey == main-stop || $journey == side-stop || $journey == offline-hist
         await_marker control/peer.jsonl '"stage":"streamed-more"' "$streams"
         touch control/provider-streaming
         ;;
-      large-output|archive-session|stream-reply|delta-reply)
+      large-output|archive-session|stream-reply|delta-reply|tail-reply)
         if [[ $journey == delta-reply ]]; then
           await_marker evidence/events.jsonl '"name":"delta-prefix-ready"'
           touch control/delta-prefix-ready
@@ -212,6 +213,7 @@ case "$journey" in
   # Hover the only row while editing a different draft.
   activity-archive) captures=2 ;;
   stream-reply|delta-reply) captures=5 ;;
+  tail-reply) captures=6 ;;
   long-reply|large-diff) captures=4 ;;
   *) captures=0 ;;
 esac
@@ -251,6 +253,9 @@ if [[ $scenario == large-output || $scenario == stream-reply ]]; then
   if [[ $journey == delta-reply ]]; then
     [[ $(payload delta-prefix-ready) == "$target" ]]
     [[ $(grep -Fc '"method":"item/agentMessage/delta"' trace/codex.jsonl) == 42 ]]
+  fi
+  if [[ $journey == tail-reply ]]; then
+    [[ $(grep -Fc '"method":"item/agentMessage/delta"' trace/codex.jsonl) == 2 ]]
   fi
   [[ $(payload append-output-2) == "$target" ]]
   if [[ $journey != large-output ]]; then

@@ -1,6 +1,6 @@
 use super::{BYTE_LIMIT, ENTRY_LIMIT, Fences, History, encoded, text};
 use bytebite_code_contracts::{
-    ContentField, EngineEvent, EngineUpdate, HistoryItem, RequestStatus, SessionControl,
+    ContentField, EngineEvent, EngineUpdate, HistoryItem, ItemKind, RequestStatus, SessionControl,
     TurnOverview,
 };
 
@@ -171,7 +171,16 @@ impl History {
                     return;
                 }
                 let old = match field {
-                    ContentField::Text => &mut item.text,
+                    ContentField::Text => {
+                        if fragment.is_empty()
+                            && *trim_start_bytes == 0
+                            && item.text.text_ref.revision == *previous_revision
+                            && item.text == *value
+                        {
+                            return;
+                        }
+                        &mut item.text
+                    }
                     ContentField::Output => {
                         let Some(work) = &mut item.work else { return };
                         if work.output_deleted_at_ms.is_some()
@@ -189,6 +198,28 @@ impl History {
                         &mut work.output
                     }
                 };
+                // A mounted reply page can outlive a delta only while the
+                // engine's append chain is intact. Fence gaps like replacements,
+                // even when the field id and page count have not changed.
+                if *field == ContentField::Text
+                    && item.kind == ItemKind::AssistantMessage
+                    && !item.completed
+                    && !old.complete
+                    && (*trim_start_bytes != 0
+                        || old.text_ref.id != value.text_ref.id
+                        || old.text_ref.revision != *previous_revision
+                        || old.text_ref.revision == value.text_ref.revision
+                        || !value.preview.starts_with(&old.preview)
+                        || fragment.is_empty()
+                        || old
+                            .byte_length
+                            .parse::<usize>()
+                            .ok()
+                            .and_then(|n| n.checked_add(fragment.len()))
+                            .is_none_or(|n| value.byte_length != n.to_string()))
+                {
+                    self.item_reads.insert(item_id.clone(), seq);
+                }
                 let (removed, added) = text::append(
                     old,
                     previous_revision,

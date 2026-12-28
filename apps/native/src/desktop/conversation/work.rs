@@ -352,6 +352,11 @@ const COPY_CHANGED: &str = "Content changed before it could be copied.";
 pub(super) static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 impl Desktop {
+    #[cfg(feature = "driver")]
+    pub(in crate::desktop) fn hold_page_reads() -> Option<tokio::sync::SemaphorePermit<'static>> {
+        READS.try_acquire_many(2).ok()
+    }
+
     fn start_tool_read(
         &self,
         key: TabId,

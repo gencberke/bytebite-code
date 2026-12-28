@@ -160,6 +160,61 @@ fn buffered_fragment_uses_item_fence_and_keeps_a_matching_final_answer() {
 }
 
 #[test]
+fn reply_pages_survive_only_contiguous_appends() {
+    let mut h = view();
+    let base = 512 * 1024;
+    let mut reply = h.items["turn-1"][0].clone();
+    reply.text = value(&"a".repeat(base + 1), "1");
+    h.apply(&EngineEvent {
+        sequence: 15,
+        update: EngineUpdate::ItemChanged {
+            session_id: "s".into(),
+            item: Box::new(reply),
+        },
+    });
+    let initial = h.item_sequence("turn-1", "reply");
+    let unchanged = h.items["turn-1"][0].text.clone();
+    h.apply(&EngineEvent {
+        sequence: 16,
+        update: EngineUpdate::ContentAppended {
+            session_id: "s".into(),
+            item_id: "reply".into(),
+            field: ContentField::Text,
+            previous_revision: unchanged.text_ref.revision.clone(),
+            value: unchanged,
+            fragment: String::new(),
+            trim_start_bytes: 0,
+            output_dropped_bytes: None,
+        },
+    });
+    assert_eq!(h.item_sequence("turn-1", "reply"), initial);
+    let mut append = |sequence, previous: &str, revision: &str, bytes: usize| {
+        let mut next = value(&"a".repeat(513), revision);
+        next.byte_length = bytes.to_string();
+        h.apply(&EngineEvent {
+            sequence,
+            update: EngineUpdate::ContentAppended {
+                session_id: "s".into(),
+                item_id: "reply".into(),
+                field: ContentField::Text,
+                previous_revision: previous.into(),
+                value: next,
+                fragment: "🦈".into(),
+                trim_start_bytes: 0,
+                output_dropped_bytes: None,
+            },
+        });
+        h.item_sequence("turn-1", "reply")
+    };
+    assert_eq!(append(17, "1", "2", base + 5), initial);
+    assert_eq!(append(18, "2", "3", base + 9), initial);
+    assert_eq!(append(19, "3", "4", base + 5), Some(19));
+    assert_eq!(append(20, "2", "5", base + 9), Some(20));
+    assert_eq!(append(21, "5", "5", base + 13), Some(21));
+    assert_eq!(append(22, "5", "6", base + 17), Some(21));
+}
+
+#[test]
 fn an_empty_reply_growing_past_512_kib_stays_paged_after_settlement() {
     let mut h = view();
     let mut sequence = 20;

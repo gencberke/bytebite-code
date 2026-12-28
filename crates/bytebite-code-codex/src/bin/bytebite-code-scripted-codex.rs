@@ -140,8 +140,13 @@ fn item(id: &str, kind: &str, workspace: &std::path::Path, status: &str) -> Valu
     }
 }
 // The whole Item and the incremental delivery converge on the same reply.
-fn stream_reply(done: bool) -> Value {
+fn stream_reply(done: bool, partial_tail: bool) -> Value {
     let page = |letter: &str| format!("{}\n", letter.repeat(63)).repeat(256);
+    if partial_tail {
+        let tail = if done { "AEF" } else { "A" };
+        let text = page("C").repeat(32) + tail;
+        return json!({"id":"assistant","type":"agentMessage","text":text});
+    }
     let mut text = page("A") + &page("B") + &page("C").repeat(38);
     if done {
         text += &page("E");
@@ -756,6 +761,7 @@ async fn serve() {
         .map(PathBuf::from)
         .expect("scripted peer requires control directory");
     std::fs::create_dir_all(&dir).unwrap();
+    let partial_tail = scenario == "stream-reply" && dir.join("partial-tail").exists();
     let update = std::env::var_os("BYTEBITE_CODE_TEST_NPM").map(PathBuf::from);
     if let Some(control) = &update {
         let version =
@@ -1340,7 +1346,7 @@ async fn serve() {
                             thread_state.active=false;continue;
                         }
                         if scenario == "stream-reply" {
-                            let mut reply = stream_reply(false);
+                            let mut reply = stream_reply(false, partial_tail);
                             let deltas = dir.join("stream-deltas").exists().then(|| reply["text"].take());
                             if deltas.is_some() {
                                 reply["text"] = json!("");
@@ -1981,7 +1987,11 @@ async fn serve() {
                         let marker = format!("append-output-{}", thread_state.output_appends + 1);
                         if dir.join(&marker).exists() {
                             let delta = if thread_state.output_appends == 0 { "E" } else { "F" };
-                            let body = format!("{}\n", delta.repeat(63)).repeat(256);
+                            let body = if partial_tail {
+                                delta.to_owned()
+                            } else {
+                                format!("{}\n", delta.repeat(63)).repeat(256)
+                            };
                             if scenario == "stream-reply" {
                                 notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":body})).await;
                             } else {
@@ -1993,7 +2003,7 @@ async fn serve() {
                     }
                     if scenario == "stream-reply" {
                         if thread_state.output_appends == 2 && dir.join("continue").exists() {
-                            notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":stream_reply(true)})).await;
+                            notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":stream_reply(true, partial_tail)})).await;
                             notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;
                             thread_state.active=false;
                             journal(&dir,"terminal",json!("completed"));
