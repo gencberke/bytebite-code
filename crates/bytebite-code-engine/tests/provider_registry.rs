@@ -1587,12 +1587,21 @@ async fn removing_codex_prefers_claude_before_antigravity_on_restart() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn renamed_profile_resumes_an_import_after_restart_with_one_transcript_read() {
+    import_from_named_profile(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn duplicate_transcript_can_be_imported_only_as_reviewed() {
+    import_from_named_profile(true).await;
+}
+
+async fn import_from_named_profile(keep_duplicate: bool) {
     use bytebite_code_provider::external_history::{
         Author, ExternalHistory, HistoryError, HistoryMessage, HistoryReader, TranscriptLayout,
     };
     use std::sync::atomic::{AtomicUsize, Ordering};
     static READS: AtomicUsize = AtomicUsize::new(0);
-    fn reader() -> HistoryReader {
+    fn reader<const COUNT: bool>() -> HistoryReader {
         HistoryReader {
             layout: TranscriptLayout::Codex,
             header: |line, _| {
@@ -1602,7 +1611,9 @@ async fn renamed_profile_resumes_an_import_after_restart_with_one_transcript_rea
                 })
             },
             decode: |source| {
-                READS.fetch_add(1, Ordering::SeqCst);
+                if COUNT {
+                    READS.fetch_add(1, Ordering::SeqCst);
+                }
                 let mut workspace = String::new();
                 source
                     .input
@@ -1638,9 +1649,13 @@ async fn renamed_profile_resumes_an_import_after_restart_with_one_transcript_rea
     .unwrap();
     let open = || {
         let providers = registry("default", &Peer::new("builtin"), None)
-            .with_named_provider_factory(|profile| {
+            .with_named_provider_factory(move |profile| {
                 Arc::new(Peer {
-                    history_reader: Some(reader),
+                    history_reader: Some(if keep_duplicate {
+                        reader::<false>
+                    } else {
+                        reader::<true>
+                    }),
                     requires_setup: true,
                     config_home: Some(profile.config_home.clone().into()),
                     ..Peer::new("Codex")
@@ -1666,6 +1681,39 @@ async fn renamed_profile_resumes_an_import_after_restart_with_one_transcript_rea
     );
     let profile = active_profiles(&engine).pop().unwrap();
     let instance = &profile.provider_instance;
+    // A second transcript with the same conversation id makes the first
+    // read-only. Removing the older copy must require a new review.
+    let duplicate = folder.join("rollout-duplicate.jsonl");
+    std::fs::write(&duplicate, work.to_str().unwrap()).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&duplicate)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
+        .unwrap();
+    let restricted = engine
+        .preview_external_sessions(&project, instance)
+        .unwrap()
+        .entries
+        .remove(0);
+    assert!(!restricted.resumable);
+    if keep_duplicate {
+        let id = engine
+            .import_external_session(&project, instance, &restricted.revision)
+            .unwrap();
+        let row = engine.read_session_control(&id).unwrap().summary;
+        assert!(!row.external_origin.unwrap().resumable);
+        assert!(row.provider_conversation_reference.is_none());
+        engine.shutdown().await;
+        return;
+    }
+    std::fs::remove_file(duplicate).unwrap();
+    assert!(
+        engine
+            .import_external_session(&project, instance, &restricted.revision)
+            .is_err(),
+        "a read-only preview must not authorize a resumable import"
+    );
     let entry = engine
         .preview_external_sessions(&project, instance)
         .unwrap()

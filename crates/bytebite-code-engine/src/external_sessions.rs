@@ -28,6 +28,12 @@ use bytebite_code_provider::external_history::ExternalHistory;
 use sha2::{Digest, Sha256};
 mod admission;
 
+// A duplicate or partial scan can make an otherwise resumable transcript
+// read-only. Retain existing resumable revisions for already imported sessions.
+fn read_only_revision(revision: &str) -> String {
+    format!("{:x}", Sha256::digest(format!("read-only:{revision}")))
+}
+
 #[derive(Default)]
 struct Scan<'a> {
     scope: String,
@@ -266,8 +272,11 @@ impl Budget {
             ) {
                 Ok(None) => {}
                 Ok(Some((entry, history))) if seen.insert(entry.conversation_id.clone()) => {
-                    if scan.wanted == Some(&entry.revision)
-                        || scan.native.as_ref() == Some(&entry.conversation_id)
+                    // Capture at most one candidate during the bounded scan. The
+                    // final access mode is known only after the last file.
+                    if scan.wanted.is_some_and(|wanted| {
+                        wanted == entry.revision || wanted == read_only_revision(&entry.revision)
+                    }) || scan.native.as_ref() == Some(&entry.conversation_id)
                     {
                         scan.selected = Some((history, candidate));
                     }
@@ -407,10 +416,16 @@ impl Engine {
             selected: None,
         };
         let mut result = budget.summarize(&home, project_root, &reader, found, &mut scan);
-        if result.partial {
-            for entry in &mut result.entries {
-                entry.resumable = false;
+        for entry in &mut result.entries {
+            entry.resumable &= !result.partial;
+            if !entry.resumable {
+                entry.revision = read_only_revision(&entry.revision);
             }
+        }
+        if let Some(revision) = revision
+            && !result.entries.iter().any(|e| e.revision == revision)
+        {
+            return Err(STALE.into());
         }
         let updates = if let Some(target) = refresh.as_deref() {
             if result.partial || scan.ambiguous {
