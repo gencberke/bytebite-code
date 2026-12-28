@@ -101,6 +101,21 @@ enum Step {
     ClickQuestion {
         control: QuestionControl,
     },
+    ClickArchive {
+        control: ArchiveControl,
+    },
+    CheckNoComposer,
+    CheckMessageCollapsed,
+    ClickOutput {
+        control: OutputControl,
+    },
+    WaitOutput {
+        page: usize,
+        pages: usize,
+        sha256: String,
+        #[serde(default)]
+        command: bool,
+    },
     ClickRetry,
     ClickExport,
     ClickRefresh,
@@ -247,6 +262,7 @@ impl Plan {
     }
 
     pub(crate) fn start(mut self, desktop: &Entity<Desktop>, window: &mut Window, cx: &mut App) {
+        cx.set_global(crate::preferences::ArchiveOpenProbe(archive_open_target));
         let desktop = desktop.downgrade();
         window.spawn(cx, async move |cx| {
             let result = self.run(&desktop, cx).await;
@@ -323,6 +339,7 @@ impl Plan {
             }
             let mut capture = None;
             let mut retry_offset = None;
+            let mut painted_output = None;
             match step {
                 Step::SubscriptionGaps => {
                     let injected = cx.update(|_, cx| {
@@ -380,6 +397,63 @@ impl Plan {
                         .is_ok_and(|metadata| metadata.is_file())
                     {
                         ensure!(Instant::now() < until, "signal {name} did not arrive");
+                        pause(cx).await;
+                    }
+                }
+                Step::CheckNoComposer | Step::CheckMessageCollapsed => {
+                    let key = cx.update(|_, cx| desktop.read_with(cx, |d, _| d.active))??;
+                    let control = if matches!(step, Step::CheckMessageCollapsed) {
+                        Control::Output(OutputControl::Message)
+                    } else {
+                        Control::Archive(ArchiveControl::Composer)
+                    };
+                    cx.update(|window, cx| {
+                        cx.set_global(ControlTarget {
+                            control,
+                            window: window.window_handle(),
+                            key,
+                            center: None,
+                        })
+                    })?;
+                    frame(cx, deadline, true).await?;
+                    let painted =
+                        cx.update(|_, cx| cx.remove_global::<ControlTarget>().center.is_some())?;
+                    if matches!(step, Step::CheckMessageCollapsed) {
+                        ensure!(painted, "Show full text did not return after Show less");
+                    } else {
+                        ensure!(
+                            !painted,
+                            "the archived conversation painted a message composer"
+                        );
+                    }
+                }
+                Step::WaitOutput {
+                    page,
+                    pages,
+                    sha256,
+                    command,
+                } => {
+                    let expected = json!({"page": page, "pages": pages, "sha256": sha256});
+                    loop {
+                        let key = cx.update(|_, cx| desktop.read_with(cx, |d, _| d.active))??;
+                        cx.update(|window, cx| {
+                            cx.set_global(OutputFrame {
+                                command: *command,
+                                key,
+                                window: window.window_handle(),
+                                value: None,
+                            })
+                        })?;
+                        frame(cx, deadline, true).await?;
+                        let actual = cx.update(|_, cx| cx.remove_global::<OutputFrame>().value)?;
+                        if actual.as_ref() == Some(&expected) {
+                            painted_output = actual;
+                            break;
+                        }
+                        ensure!(
+                            Instant::now() < deadline,
+                            "expected output {expected}, painted {actual:?}"
+                        );
                         pause(cx).await;
                     }
                 }
@@ -472,6 +546,8 @@ impl Plan {
                 | Step::ClickEditQueued
                 | Step::ClickRemoveQueued
                 | Step::ClickQuestion { .. }
+                | Step::ClickArchive { .. }
+                | Step::ClickOutput { .. }
                 | Step::ClickRetry
                 | Step::ClickExport
                 | Step::ClickRefresh
@@ -491,6 +567,8 @@ impl Plan {
                             Step::ClickEditQueued => Control::EditQueued,
                             Step::ClickRemoveQueued => Control::RemoveQueued,
                             Step::ClickQuestion { control } => Control::Question(*control),
+                            Step::ClickArchive { control } => Control::Archive(*control),
+                            Step::ClickOutput { control } => Control::Output(*control),
                             Step::ClickRetry => Control::Retry,
                             Step::ClickExport => Control::ExportCommand,
                             Step::ClickRefresh => Control::HistoryCheck,
@@ -506,7 +584,21 @@ impl Plan {
                                 center: None,
                             })
                         })?;
-                        frame(cx, deadline, true).await?;
+                        // Receipt and archive rows load asynchronously. Wait for
+                        // a painted target without repeating the click.
+                        loop {
+                            frame(cx, deadline, true).await?;
+                            if !matches!(
+                                control,
+                                Control::Output(OutputControl::Receipt)
+                                    | Control::Archive(ArchiveControl::Open)
+                            ) || cx
+                                .update(|_, cx| cx.global::<ControlTarget>().center.is_some())?
+                            {
+                                break;
+                            }
+                            ensure!(Instant::now() < deadline, "{control:?} was not painted");
+                        }
                         cx.update(|_, cx| -> Result<Point<Pixels>> {
                             let point = cx
                                 .remove_global::<ControlTarget>()
@@ -514,7 +606,8 @@ impl Plan {
                                 .with_context(|| format!("{control:?} was not painted"))?;
                             let enabled = desktop.read_with(cx, |d, _| {
                                 d.active == key
-                                    && !d.settings
+                                    && d.settings
+                                        == (control == Control::Archive(ArchiveControl::Open))
                                     && !d.onboarding()
                                     && d.search.is_none()
                                     && control.enabled(d)
@@ -753,6 +846,9 @@ impl Plan {
             }
             let mut state =
                 cx.update(|window, cx| desktop.read_with(cx, |d, cx| snapshot(d, window, cx)))??;
+            if let Some(output) = painted_output {
+                state["painted_output"] = output;
+            }
             if let Some(offset) = retry_offset {
                 state["wire_bytes_before_retry"] = json!(offset);
             }
@@ -871,7 +967,37 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
                 json!(d.suggestions.read(cx).is_open()),
             ),
             ("question".into(), json!(d.driver_question(w, cx))),
+            (
+                "command_bytes".into(),
+                json!(
+                    replies
+                        .into_iter()
+                        .flatten()
+                        .find(|item| item.kind == ItemKind::CommandExecution)
+                        .and_then(|item| item.work.as_ref())
+                        .map(|work| &work.output.byte_length)
+                ),
+            ),
+            (
+                "final_reply_bytes".into(),
+                json!(
+                    history
+                        .zip(turn)
+                        .and_then(|(h, t)| h.turns.iter().find(|row| row.id == t.id))
+                        .and_then(|row| row.final_assistant_message.as_ref())
+                        .filter(|item| item.kind == ItemKind::AssistantMessage && item.completed)
+                        .map(|item| &item.text.byte_length)
+                ),
+            ),
             ("session_id".into(), json!(turn.map(|t| &t.session_id))),
+            (
+                "archive_tab".into(),
+                json!(tab.is_some_and(|t| t.archive.is_some())),
+            ),
+            (
+                "archive_history".into(),
+                json!(history.is_some_and(|h| h.control.summary.archive.is_some())),
+            ),
             (
                 "stop_pending".into(),
                 json!(
@@ -1031,11 +1157,101 @@ pub(super) fn question_target(key: TabId, control: QuestionControl) -> impl Into
     control_target(key, Control::Question(control))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum OutputControl {
+    Run,
+    Call,
+    Next,
+    Receipt,
+    ReceiptNext,
+    Message,
+    MessageNext,
+    MessageLess,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ArchiveControl {
+    Archive,
+    Open,
+    Activity,
+    Command,
+    Restore,
+    Composer,
+}
+
+fn archive_open_target(cx: &App) -> Option<gpui::AnyElement> {
+    let target = cx.try_global::<ControlTarget>()?;
+    (target.control == Control::Archive(ArchiveControl::Open))
+        .then(|| control_target(target.key, target.control).into_any_element())
+}
+
+struct OutputFrame {
+    command: bool,
+    key: TabId,
+    window: gpui::AnyWindowHandle,
+    value: Option<Value>,
+}
+impl Global for OutputFrame {}
+
+// Observe the exact string sent to the visible text view on a requested frame.
+pub(super) fn output_body(
+    key: TabId,
+    index: usize,
+    count: usize,
+    text: &str,
+) -> impl IntoElement + use<> {
+    use sha2::{Digest, Sha256};
+    let sha256 = format!("{:x}", Sha256::digest(text.as_bytes()));
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, cx| {
+            if cx.has_global::<OutputFrame>() {
+                let frame = cx.global_mut::<OutputFrame>();
+                if key == frame.key
+                    && window.window_handle() == frame.window
+                    && window.content_mask().bounds.contains(&bounds.center())
+                {
+                    frame.value = Some(json!({"page":index + 1,"pages":count,"sha256":sha256}));
+                }
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+pub(super) fn measuring_output(cx: &App) -> bool {
+    cx.try_global::<OutputFrame>()
+        .is_some_and(|frame| !frame.command)
+}
+
+pub(super) fn measuring_command(cx: &App) -> bool {
+    cx.try_global::<OutputFrame>()
+        .is_some_and(|frame| frame.command)
+}
+
+pub(super) fn next_output_target(cx: &App, id: &str) -> Option<(TabId, Control)> {
+    let target = cx.try_global::<ControlTarget>()?;
+    match target.control {
+        Control::Output(OutputControl::Next) if id.starts_with("output-") => {}
+        Control::Output(OutputControl::ReceiptNext | OutputControl::MessageNext)
+            if id.starts_with("text-") => {}
+        _ => return None,
+    }
+    Some((target.key, target.control))
+}
+
 // Measure only the requested control in the active tab during this frame.
 // This absolute canvas has no hitbox, layout contribution or visible content.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Control {
     Question(QuestionControl),
+    Output(OutputControl),
+    Archive(ArchiveControl),
     Stop,
     EditQueued,
     RemoveQueued,
@@ -1052,6 +1268,43 @@ impl Control {
         };
         match self {
             Self::Workspace => d.popover.is_none() && tab.session.is_none() && !d.covered(),
+            Self::Archive(ArchiveControl::Archive) => {
+                matches!(&d.popover, Some(super::Popover::Session(id)) if tab.session.as_ref() == Some(id))
+                    && !d.covered()
+                    && tab.archive.is_none()
+            }
+            Self::Archive(ArchiveControl::Open) => d.settings && d.popover.is_none(),
+            Self::Archive(ArchiveControl::Composer) => {
+                tab.archive.is_none() && d.popover.is_none() && !d.covered()
+            }
+            Self::Archive(_) | Self::Output(OutputControl::Next) if tab.archive.is_some() => {
+                d.popover.is_none()
+                    && !d.covered()
+                    && d.visible_tabs().count() == 1
+                    && tab
+                        .history
+                        .as_ref()
+                        .is_some_and(|h| h.control.summary.archive.is_some())
+            }
+            Self::Archive(_) => false,
+            Self::Output(
+                OutputControl::Message | OutputControl::MessageNext | OutputControl::MessageLess,
+            ) => {
+                d.popover.is_none()
+                    && !d.covered()
+                    && d.visible_tabs().count() == 1
+                    && tab.archive.is_none()
+                    && tab
+                        .control()
+                        .and_then(|control| control.latest_turn.as_ref())
+                        .is_some_and(|turn| turn.status == super::TurnStatus::Completed)
+            }
+            Self::Output(_) => {
+                d.popover.is_none()
+                    && !d.covered()
+                    && d.visible_tabs().count() == 1
+                    && tab.active_turn().is_some()
+            }
             Self::Question(_) => {
                 d.popover.is_none() && !d.covered() && d.online && tab.session.is_some()
             }

@@ -47,7 +47,37 @@ case "$journey" in
     printf '{"reply":"%s","fragments":1,"perTick":1}' "$reply" >"$root/control/measure-stream.json"
     touch "$root/control/continue"
     ;;
+  long-reply)
+    scenario=large-content
+    LC_ALL=C awk 'BEGIN {
+      printf "%-62s\n\n", "[Report](report.html)"
+      for (p = 1; p <= 128; p++) {
+        letter = p == 1 ? "A" : (p == 2 ? "B" : "C")
+        line = ""
+        for (i = 0; i < 63; i++) line = line letter
+        for (i = (p == 1); i < 256; i++) print line
+      }
+      printf "%s", "🦈"
+    }' >"$root/workspace/large-reply-source.md"
+    [[ $(wc -c <"$root/workspace/large-reply-source.md") == 2097156 ]]
+    printf '%s' 'Completed' >"$root/workspace/large-command-source.txt"
+    printf '%s' '<!doctype html><title>Local report</title>' >"$root/workspace/report.html"
+    touch "$root/control/continue"
+    ;;
+  large-output|archive-session)
+    scenario=large-output
+    LC_ALL=C awk 'BEGIN {
+      for (p = 1; p <= 4; p++) {
+        line = ""
+        for (i = 0; i < 63; i++) line = line substr("ABCD", p, 1)
+        for (i = 0; i < 255; i++) print line
+        if (p == 1) printf "%sA", line
+        else print line
+      }
+    }' >"$root/workspace/large-command-source.txt"
+    ;;
   question-pair) scenario=$journey; touch "$root/control/long-question" ;;
+  question-receipt) scenario=question-pair; touch "$root/control/long-receipt" ;;
   main-retry|main-retry-text|main-retry-empty) scenario=usage-limit-superseded ;;
   main-stop) touch "$root/control/unavailable-main-history" ;;
   side-stop) touch "$root/control/unavailable-side-history" ;;
@@ -104,7 +134,7 @@ export BYTEBITE_CODE_CODEX_TRACE_DIR="$root/trace" BYTEBITE_CODE_CODEX_CONTROL_D
 export BYTEBITE_CODE_CODEX_SCENARIO="$scenario"
 export RUST_BACKTRACE=1
 cd "$root"
-if [[ $journey == main-stop || $journey == side-stop || $journey == offline-history || $journey == question-pair || $scenario == usage-limit-superseded ]]; then
+if [[ $journey == main-stop || $journey == side-stop || $journey == offline-history || $scenario == large-output || $scenario == question-pair || $scenario == usage-limit-superseded ]]; then
   (
     deadline=$((SECONDS + 245))
     await_marker() {
@@ -126,6 +156,16 @@ if [[ $journey == main-stop || $journey == side-stop || $journey == offline-hist
         await_marker control/peer.jsonl '"stage":"streamed-more"' "$streams"
         touch control/provider-streaming
         ;;
+      large-output|archive-session)
+        for marker in append-output-1 append-output-2; do
+          await_marker evidence/events.jsonl "\"name\":\"$marker\""
+          touch "control/$marker"
+        done
+        if [[ $journey == archive-session ]]; then
+          await_marker evidence/events.jsonl '"name":"continue"'
+          touch control/continue
+        fi
+        ;;
       offline-history)
         await_marker evidence/events.jsonl '"name":"read-failed"'
         rm -- control/unavailable-main-history
@@ -135,7 +175,7 @@ if [[ $journey == main-stop || $journey == side-stop || $journey == offline-hist
         await_marker evidence/events.jsonl '"name":"release-retry"'
         touch control/continue
         ;;
-      question-pair)
+      question-pair|question-receipt)
         await_marker control/peer.jsonl '"stage":"answer"'
         await_marker evidence/events.jsonl '"name":"reviewed-answer"'
         touch control/resolution
@@ -157,6 +197,38 @@ fi
 if [[ $journey == main-stop || $journey == side-stop ]]; then
   [[ -f control/provider-streaming ]]
 fi
-if [[ $journey == question-pair ]]; then
+if [[ $journey == long-reply ]]; then
+  [[ $(grep -Fc '"method":"turn/start"' trace/codex.jsonl) == 1 ]]
+  [[ $(grep -Fc '"method":"turn/completed"' trace/codex.jsonl) == 1 ]]
+  [[ $(grep -Ec '"method":"turn/(steer|interrupt)"' trace/codex.jsonl) == 0 ]]
+  [[ $(grep -Ec '"pages":\{[^}]*"(hosts|children|reading|failed)":[1-9]' evidence/events.jsonl) == 0 ]]
+  for field in session_id turn_id; do
+    ids=$(grep -F '"capture":{' evidence/events.jsonl | grep -oE "\"$field\":\"[^\"]+\"")
+    [[ $(wc -l <<<"$ids") == 4 && $(sort -u <<<"$ids" | wc -l) == 1 ]]
+  done
+fi
+if [[ $scenario == large-output ]]; then
+  # Compare the peer's own thread/turn payloads for both appends and Stop.
+  payload() {
+    grep -F "\"stage\":\"$1\"" control/peer.jsonl | sed 's/^.*"value"://'
+  }
+  target=$(payload append-output-1)
+  [[ -n $target && $target == *'"turnId":'* && $target == *'"threadId":'* ]]
+  [[ $(payload append-output-2) == "$target" ]]
+  if [[ $journey == archive-session ]]; then
+    [[ -f control/continue && $(grep -Fc '"stage":"terminal"' control/peer.jsonl) == 1 ]]
+    [[ $(grep -Fc '"stage":"interrupt"' control/peer.jsonl) == 0 ]]
+  else
+    [[ $(payload interrupt) == "$target" ]]
+  fi
+fi
+if [[ $journey == question-receipt ]]; then
+  mapfile -t answers < <(grep -F '"stage":"answer"' control/peer.jsonl)
+  [[ ${#answers[@]} == 2 ]]
+  [[ ${answers[0]} == *'"id":7,'* && ${answers[0]} == *'"color":{"answers":["Violet"]}'* ]]
+  [[ ${answers[0]} == *'"shape":{"answers":["Square"]}'* ]]
+  [[ ${answers[1]} == *'"id":"7"'* && ${answers[1]} == *'"answers":{"color":{"answers":["Blue"]}}'* ]]
+fi
+if [[ $scenario == question-pair ]]; then
   [[ -f control/resolution && -f control/second-resolution && -f control/continue ]]
 fi

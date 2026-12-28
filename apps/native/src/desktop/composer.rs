@@ -222,6 +222,14 @@ impl Desktop {
                 .pt(px(4. + inset))
                 .pb(px(inset))
                 .min_h(px(40. + line))
+                .map(|body| {
+                    #[cfg(feature = "driver")]
+                    let body = body.relative().child(acceptance::control_target(
+                        key,
+                        acceptance::Control::Archive(acceptance::ArchiveControl::Composer),
+                    ));
+                    body
+                })
                 .text_size(px(reading))
                 // GPUI routes Up as a movement action before raw key listeners.
                 .capture_action(cx.listener(

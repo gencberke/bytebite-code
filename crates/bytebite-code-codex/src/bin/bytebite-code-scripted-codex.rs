@@ -599,6 +599,7 @@ struct ScriptedThread {
     pressure_source_emitted: bool,
     pressure_tail_emitted: bool,
     pressure_more_emitted: bool,
+    output_appends: usize,
     streamed_more: bool,
     measure: Option<MeasureStream>,
     measure_emitted: bool,
@@ -1084,6 +1085,7 @@ async fn serve() {
                         thread_state.approval_sent = false;
                         thread_state.answered = None;
                         thread_state.interrupted = false;
+                        thread_state.output_appends = 0;
                         thread_state.streamed_more = false;
                         thread_state.held_steer = None;
                         let turn = thread_state.turn.as_str();
@@ -1796,6 +1798,12 @@ async fn serve() {
                                 {"id":"color","header":"Color","question":"Which color?","options":[{"label":"Amber","description":"Select amber."},{"label":"Blue","description":"Select blue."}],"isOther":true,"isSecret":false},
                                 {"id":"shape","header":"Shape","question":"Which shape?","options":[{"label":"Circle","description":"Select circle."},{"label":"Square","description":"Select square."}],"isOther":true,"isSecret":false}
                             ]});
+                            if scenario == "question-pair" && dir.join("long-receipt").exists() {
+                                // Split a four-byte scalar across the 16 KiB page boundary.
+                                let line = "Select a shape. Select a shape. Select a shape. Select a shape.\n";
+                                let prompt = format!("{}🦈 Which shape should we use?", line.repeat(256).trim_end());
+                                params["questions"][1]["question"] = json!(prompt);
+                            }
                             match scenario.as_str() {
                                 "question-secret"=>{params["questions"][0]["isSecret"]=json!(true);params["questions"][0]["question"]=json!("SECRET_PROVIDER_PAYLOAD");},
                                 "question-unverifiable-secret"=>{params["questions"][0]["isSecret"]=Value::Null;},
@@ -1932,6 +1940,16 @@ async fn serve() {
                             thread_state.active=false;journal(&dir,"terminal",json!("completed"));
                         }
                         continue;
+                    }
+                    if scenario == "large-output" && thread_state.output_appends < 2 {
+                        let marker = format!("append-output-{}", thread_state.output_appends + 1);
+                        if dir.join(&marker).exists() {
+                            let delta = if thread_state.output_appends == 0 { "E" } else { "F" };
+                            let body = format!("{}\n", delta.repeat(63)).repeat(256);
+                            notify("item/commandExecution/outputDelta",json!({"threadId":thread,"turnId":turn,"itemId":"work","delta":body})).await;
+                            thread_state.output_appends += 1;
+                            journal(&dir, &marker, json!({"threadId":thread,"turnId":turn}));
+                        }
                     }
                     if scenario=="streamed" {
                         if !thread_state.streamed_more && dir.join("more").exists() {

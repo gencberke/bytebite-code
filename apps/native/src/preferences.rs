@@ -32,6 +32,14 @@ use gpui_kit_assets::IconName;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+/// The driver measures the real Open button without introducing a dependency
+/// from Settings on the application's window or dispatch types.
+#[cfg(feature = "driver")]
+pub struct ArchiveOpenProbe(pub fn(&App) -> Option<AnyElement>);
+
+#[cfg(feature = "driver")]
+impl Global for ArchiveOpenProbe {}
+
 pub enum PreferencesEvent {
     SigningOut,
     Close,

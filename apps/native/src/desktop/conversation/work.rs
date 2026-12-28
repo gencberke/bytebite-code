@@ -2,6 +2,8 @@
 //! text and paged output behind it, including failures and interrupted calls.
 mod large;
 use super::*;
+#[cfg(feature = "driver")]
+use crate::desktop::acceptance::{self, Control, OutputControl};
 use crate::history::{
     display,
     tools::{self, Target},
@@ -10,7 +12,7 @@ use bytebite_code_contracts::ToolActionKind::{
     Command, Create, Edit, List, Mcp, Read, Search, Web,
 };
 use bytebite_code_contracts::{HistoryFileChange, HistoryWindow, ToolAction, ToolActionKind};
-use large::{Action, Response};
+use large::{Action, CopySource, Response};
 
 pub(super) fn tool(item: &HistoryItem) -> bool {
     item.child_item_id.is_none()
@@ -245,6 +247,11 @@ impl Desktop {
                 svg.opacity(0.).group_hover("tool-run", |s| s.opacity(1.))
             }),
         );
+        #[cfg(feature = "driver")]
+        let heading = heading.relative().child(acceptance::control_target(
+            key,
+            Control::Output(OutputControl::Run),
+        ));
         let mut body = column().w_full().child(heading);
         if expanded {
             let mut calls = column()
@@ -287,7 +294,8 @@ impl Desktop {
             row = row.child(caption(format!("Exit {code}"), p));
             any = true;
         }
-        if item.work.as_ref().is_some_and(|w| w.change_count <= 1)
+        if self.tabs[&key].archive.is_none()
+            && item.work.as_ref().is_some_and(|w| w.change_count <= 1)
             && matches!(action.kind, Read | Edit | Create)
             && let Some(path) = action.path.as_deref().filter(|path| !path.contains("://"))
             && let Some(summary) = self.summary(key).filter(|s| s.id == item.session_id)
@@ -335,10 +343,13 @@ struct DetailRead {
     lease: Arc<()>,
     job: Option<Task<()>>,
     error: Option<String>,
-    page: Option<String>,
+    page: Option<large::Page>,
+    failed_revision: Option<String>,
 }
 
-static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+const COPY_CHANGED: &str = "Content changed before it could be copied.";
+
+pub(super) static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 impl Desktop {
     fn start_tool_read(
@@ -353,13 +364,27 @@ impl Desktop {
         let Some(tab) = self.tabs.get(&key) else {
             return;
         };
-        let generation = tab.generation;
-        let Some(history) = tab.history.as_ref().filter(|h| h.current_tool(&request)) else {
-            return;
-        };
-        if tab.opening.is_some() || state.read(cx).job.is_some() {
+        if state.read(cx).job.is_some() {
             return;
         }
+        let generation = tab.generation;
+        let copy = matches!(action, Action::Copy(..));
+        let intent = copy.then(|| crate::clipboard::CopyIntent::begin(cx));
+        let snapshot = !matches!(action, Action::Install);
+        let revision = match &action {
+            Action::Page(value, ..) => Some(value.text_ref.revision.clone()),
+            _ => None,
+        };
+        let Some(history) = tab.history.as_ref().filter(|h| {
+            tab.opening.is_none()
+                && (h.current_tool(&request) || (snapshot && h.current_output_prefix(&request)))
+        }) else {
+            if copy {
+                state.update(cx, |s, _| s.error = Some(COPY_CHANGED.into()));
+                cx.notify();
+            }
+            return;
+        };
         let epoch = history.control.epoch.clone();
         let session = history.control.session_id.clone();
         let lease = Arc::downgrade(&state.read(cx).lease);
@@ -370,12 +395,16 @@ impl Desktop {
                 return;
             };
             let read = request.clone();
+            let ticket = intent.clone();
             let result = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
-                let cancelled = || lease.upgrade().is_none();
+                let cancelled = || {
+                    lease.upgrade().is_none()
+                        || ticket.as_ref().is_some_and(|copy| !copy.is_current())
+                };
                 match action {
                     Action::Install => read.read(&engine, cancelled).map(Response::Install),
-                    Action::Page(value, index) => History::read_tool_text(
+                    Action::Page(value, index, dropped) => History::read_tool_text(
                         &engine,
                         &epoch,
                         &session,
@@ -383,16 +412,20 @@ impl Desktop {
                         Some(index),
                         cancelled,
                     )
-                    .map(Response::Page),
-                    Action::Copy(value, dropped) => {
-                        History::read_tool_text(&engine, &epoch, &session, &value, None, cancelled)
-                            .map(|text| {
-                                if dropped == 0 {
-                                    Response::Copy(text)
-                                } else {
-                                    Response::Copy(tools::output_prefix(dropped) + &text)
-                                }
-                            })
+                    .map(|text| Response::Page(large::Page::new(&value, index, dropped, text))),
+                    Action::Copy(value, source) => {
+                        let text = History::read_tool_text(
+                            &engine, &epoch, &session, &value, None, cancelled,
+                        )?;
+                        match source {
+                            CopySource::Output(0) => Ok(Response::Copy(text)),
+                            CopySource::Output(bytes) => {
+                                Ok(Response::Copy(tools::output_prefix(bytes) + &text))
+                            }
+                            CopySource::Diff(kind) => {
+                                display::copy_paged_diff(&kind, &text).map(Response::Copy)
+                            }
+                        }
                     }
                 }
             })
@@ -403,19 +436,29 @@ impl Desktop {
                 let Some(state) = weak.upgrade() else {
                     return;
                 };
-                let Some(tab) = this
+                // Release the slot even when the tab is reopening or the
+                // requested field disappeared while the worker was running.
+                state.update(cx, |s, _| s.job = None);
+                cx.notify();
+                let Some(history) = this
                     .tabs
                     .get_mut(&key)
                     .filter(|t| t.generation == generation && t.opening.is_none())
+                    .and_then(|t| t.history.as_mut())
+                    .filter(|h| {
+                        h.current_tool(&request) || (snapshot && h.current_output_prefix(&request))
+                    })
                 else {
-                    return;
-                };
-                let Some(history) = tab.history.as_mut().filter(|h| h.current_tool(&request))
-                else {
+                    if copy {
+                        state.update(cx, |s, _| s.error = Some(COPY_CHANGED.into()));
+                    }
                     return;
                 };
                 let mut page = None;
                 let error = match result {
+                    _ if intent.as_ref().is_some_and(|copy| !copy.is_current()) => {
+                        Some("Copy cancelled.".into())
+                    }
                     Ok(Response::Install(response)) => {
                         history.install_tool(&request, response).err()
                     }
@@ -424,28 +467,32 @@ impl Desktop {
                         None
                     }
                     Ok(Response::Copy(text)) => {
-                        if window.is_visible()
+                        if let Some(intent) = intent
+                            && window.is_visible()
+                            && window.is_window_active()
                             && !this.covered()
                             && this.visible_tabs().any(|k| k == key)
+                            && intent.write(text, cx)
                         {
-                            cx.write_to_clipboard(ClipboardItem::new_string(text));
+                            None
+                        } else {
+                            Some("Copy cancelled.".into())
                         }
-                        None
                     }
                     Err(error) => Some(error),
                 };
                 state.update(cx, |s, _| {
-                    s.job = None;
                     if page.is_some() {
                         s.page = page;
                     }
+                    s.failed_revision = error.as_ref().and(revision);
                     s.error = error;
                 });
-                cx.notify();
             });
         });
         state.update(cx, |s, _| {
             s.error = None;
+            s.failed_revision = None;
             s.job = Some(job);
         });
     }
@@ -583,7 +630,25 @@ impl Desktop {
             .child(mark(glyph, 14., color))
             .child(div().min_w_0().truncate().child(title.clone()));
         if content {
-            line = line.child(action_button(key, id, title, label, open, p, cx));
+            let call = action_button(key, id, title, label, open, p, cx);
+            #[cfg(feature = "driver")]
+            let call = call.relative().child(acceptance::control_target(
+                key,
+                Control::Output(OutputControl::Call),
+            ));
+            // A completed large-output turn also contains a short failed
+            // attempt. Target only the command that actually has paged output.
+            #[cfg(feature = "driver")]
+            let call = call.when(
+                tools::command(item) && output.and_then(History::tool_pages).is_some(),
+                |call| {
+                    call.child(acceptance::control_target(
+                        key,
+                        Control::Archive(acceptance::ArchiveControl::Command),
+                    ))
+                },
+            );
+            line = line.child(call);
         } else {
             line = line.child(label);
         }
@@ -616,40 +681,61 @@ impl Desktop {
         if let Some(value) = input
             && let Some(count) = History::tool_pages(value)
         {
-            well = well.child(self.large_field(
-                key,
-                item,
-                value,
-                count,
-                None,
-                p.foreground,
-                window,
-                cx,
-            ));
+            well = well.child(
+                self.large_field(key, item, value, count, None, p.foreground, window, cx)
+                    .0,
+            );
         } else if let Some(value) = input {
             let text = if tools::command(item) {
                 value.preview.clone()
             } else {
                 display::readable_json(&value.preview).into_owned()
             };
-            well = well.child(self.tool_text(
+            let input = self.tool_text(
                 format!("input-{key}-{}", item.id),
                 &text,
                 p.foreground,
                 window,
                 cx,
-            ));
+            );
+            #[cfg(feature = "driver")]
+            let input = input.when(
+                tools::command(item) && value.complete && acceptance::measuring_command(cx),
+                |field| {
+                    field
+                        .relative()
+                        .child(acceptance::output_body(key, 0, 1, &text))
+                },
+            );
+            well = well.child(input);
             if !value.complete {
                 well =
                     well.child(self.tool_read(key, item, Target::Field(value.clone()), window, cx));
             }
+        }
+        let tab = &self.tabs[&key];
+        let copy_id = (
+            key,
+            tab.generation,
+            &item.session_id,
+            tab.history.as_ref().map(|h| &h.control.epoch),
+            &item.turn_id,
+            &item.id,
+        );
+        // The copy belongs to this disclosure, even if paging or a replacement
+        // changes the field while the worker is reading the clicked snapshot.
+        let copy = large::mounted_copy(copy_id, window, cx);
+        if copy.read(cx).job.is_some() {
+            well = well.child(caption("Copying…", p));
+        } else if let Some(error) = copy.read(cx).error.clone() {
+            well = well.child(caption(error, p));
         }
         if deleted {
             well = well.child(caption("Output deleted to save space", p));
         } else if let Some(value) = output
             && let Some(count) = History::tool_pages(value)
         {
-            well = well.child(self.large_field(
+            let (output_page, verified) = self.large_field(
                 key,
                 item,
                 value,
@@ -658,28 +744,49 @@ impl Desktop {
                 color,
                 window,
                 cx,
-            ));
+            );
+            if verified
+                && let Some(button) = self.copy_large_tool(
+                    key,
+                    item,
+                    value,
+                    CopySource::Output(work.output_dropped_bytes),
+                    copy,
+                    cx,
+                )
+            {
+                well = well.child(button.self_end());
+            }
+            well = well.child(output_page);
         } else if let Some(value) = output {
-            let clean = display::terminal(&value.preview, tools::command(item));
-            let text = if item.completed && value.complete {
-                display::readable_json(&clean)
-            } else {
-                std::borrow::Cow::Borrowed(clean.as_ref())
-            };
-            let shown = format!("{}{text}", tools::output_prefix(work.output_dropped_bytes));
             if value.complete {
                 well = well.child(self.copy_tool(key, item, None, cx).self_end());
             } else {
                 well =
                     well.child(self.tool_read(key, item, Target::Field(value.clone()), window, cx));
             }
-            well = well.child(self.tool_text(
-                format!("output-{key}-{}", item.id),
-                &shown,
-                color,
-                window,
-                cx,
-            ));
+            if item.completed && value.complete && History::text_pages(value).unwrap_or(1) == 1 {
+                let clean = display::terminal(&value.preview, tools::command(item));
+                let text = display::readable_json(&clean);
+                let shown = format!("{}{text}", tools::output_prefix(work.output_dropped_bytes));
+                well = well.child(self.tool_text(
+                    self.output_id(key, item),
+                    &shown,
+                    color,
+                    window,
+                    cx,
+                ));
+            } else {
+                well = well.child(self.inline_output(
+                    key,
+                    item,
+                    value,
+                    work.output_dropped_bytes,
+                    color,
+                    window,
+                    cx,
+                ));
+            }
         }
         if input.is_some() || output.is_some() || deleted {
             body = body.child(well);
@@ -751,23 +858,27 @@ impl Desktop {
     ) -> Div {
         let p = transcript(self.palette);
         let starts = segments(text);
-        let page = window.use_keyed_state(format!("page-{id}"), cx, |_, _| 0usize);
-        let index = (*page.read(cx)).min(starts.len() - 1);
+        let (page, index) = large::selection(&id, Some(starts.len()), window, cx);
         let slice = &text[starts[index]..starts.get(index + 1).copied().unwrap_or(text.len())];
-        let mut block = self.tool_slice(&id, index, slice, color);
+        let mut block = self.tool_slice(&id, index, slice, color, window, cx);
         if starts.len() > 1 {
             block = block.child(pager(&id, page, index, starts.len(), p, cx));
         }
         block
     }
 
-    fn tool_slice(&self, id: &str, index: usize, slice: &str, color: Hsla) -> Div {
+    fn tool_slice(
+        &self,
+        id: &str,
+        index: usize,
+        slice: &str,
+        color: Hsla,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Div {
         let p = transcript(self.palette);
         column().w_full().child(
-            div()
-                .id(format!("text-{id}-{index}"))
-                .w_full()
-                .overflow_scroll()
+            history_page::reader(format!("text-{id}-{index}"), p, window, cx)
                 .max_h(px(256.))
                 .text_size(px(p.code_size))
                 .text_color(color)
@@ -777,6 +888,58 @@ impl Desktop {
                         .families[0],
                 )
                 .child(slice.to_owned()),
+        )
+    }
+
+    fn copy_large_tool(
+        &self,
+        key: TabId,
+        item: &HistoryItem,
+        value: &HistoryTextValue,
+        source: CopySource,
+        copy: Entity<DetailRead>,
+        cx: &Cx,
+    ) -> Option<Stateful<Div>> {
+        if copy.read(cx).job.is_some() {
+            return None;
+        }
+        let tab = &self.tabs[&key];
+        let generation = tab.generation;
+        let request = tab
+            .history
+            .as_ref()?
+            .tool_request(item, Target::Field(value.clone()))?;
+        let label = match &source {
+            CopySource::Output(_) => "Copy output",
+            CopySource::Diff(_) => "Copy diff",
+        };
+        let id = format!("copy-tool-{key}-{}-{}", item.id, value.text_ref.id);
+        let field = value.clone();
+        Some(
+            icon(
+                id,
+                label,
+                "copy",
+                transcript(self.palette),
+                cx,
+                move |s, w, cx| {
+                    if w.is_visible()
+                        && !s.covered()
+                        && s.visible_tabs().any(|k| k == key)
+                        && s.tabs.get(&key).is_some_and(|t| t.generation == generation)
+                    {
+                        s.start_tool_read(
+                            key,
+                            request.clone(),
+                            Action::Copy(field.clone(), source.clone()),
+                            &copy,
+                            w,
+                            cx,
+                        );
+                    }
+                },
+            )
+            .size(px(22.)),
         )
     }
 
@@ -854,7 +1017,7 @@ impl Desktop {
                 };
                 tools::output_prefix(dropped) + &value.preview
             };
-            cx.write_to_clipboard(ClipboardItem::new_string(literal));
+            crate::clipboard::write(literal, cx);
         })
         .size(px(22.))
     }
@@ -883,7 +1046,8 @@ impl Desktop {
         }
         for file in &page.entries {
             let mut pending = false;
-            for field in [&file.path, &file.change, &file.diff] {
+            let diff = (!History::needs_message_pages(&file.diff)).then_some(&file.diff);
+            for field in [&file.path, &file.change].into_iter().chain(diff) {
                 if !field.complete {
                     pending = true;
                     body = body.child(self.tool_read(
@@ -943,7 +1107,13 @@ impl Desktop {
         const LINES: usize = 160;
         let mut seen = 0;
         let mut lines = Vec::new();
-        let summary = display::scan_diff(kind, &file.diff.preview, |sign, number, line| {
+        // A partial hunk cannot establish counts, line numbers or copy text.
+        let diff = if file.diff.complete {
+            file.diff.preview.as_str()
+        } else {
+            ""
+        };
+        let summary = display::scan_diff(kind, diff, |sign, number, line| {
             if expanded && seen / LINES == index {
                 let tone = match sign {
                     '+' => p.success,
@@ -979,7 +1149,8 @@ impl Desktop {
             .child(mark(glyph, 14., p.muted))
             .child(verb);
         let name = folder(path);
-        if kind != "delete"
+        if self.tabs[&key].archive.is_none()
+            && kind != "delete"
             && !path.contains("://")
             && let Some(summary) = self.summary(key).filter(|s| s.id == item.session_id)
             && let Some(reference) = links::reference(path, &summary.workspace)
@@ -1014,6 +1185,43 @@ impl Desktop {
             p,
             cx,
         ));
+        if !file.diff.complete {
+            if !expanded {
+                return column().w_full().child(header);
+            }
+            let Some(count) = History::text_pages(&file.diff) else {
+                return column()
+                    .child(header)
+                    .child(caption("Line diff unavailable.", p));
+            };
+            let (content, verified) =
+                self.large_field(key, item, &file.diff, count, None, p.foreground, window, cx);
+            let copy = large::mounted_copy(
+                (&id, self.tabs[&key].generation, &file.diff.text_ref),
+                window,
+                cx,
+            );
+            if copy.read(cx).job.is_some() {
+                header = header.child(caption("Copying…", p));
+            } else {
+                if let Some(error) = copy.read(cx).error.clone() {
+                    header = header.child(caption(error, p));
+                }
+                if verified
+                    && let Some(button) = self.copy_large_tool(
+                        key,
+                        item,
+                        &file.diff,
+                        CopySource::Diff(kind.to_owned()),
+                        copy,
+                        cx,
+                    )
+                {
+                    header = header.child(button);
+                }
+            }
+            return column().w_full().child(header).child(content);
+        }
         if summary.rows > 0 {
             header = header.child(self.copy_tool(key, item, Some(file), cx));
         }
@@ -1030,11 +1238,11 @@ impl Desktop {
                 ));
             } else {
                 body = body.child(
-                    column()
-                        .id(format!("lines-{id}-{index}"))
-                        .w_full()
+                    history_page::reader(format!("lines-{id}-{index}"), p, window, cx)
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
                         .max_h(px(256.))
-                        .overflow_scroll()
                         .rounded(px(8.))
                         .bg(p.code)
                         .text_size(px(p.code_size))
@@ -1054,7 +1262,14 @@ impl Desktop {
     }
 }
 
-fn pager(id: &str, page: Entity<usize>, index: usize, count: usize, p: Palette, cx: &Cx) -> Div {
+pub(super) fn pager(
+    id: &str,
+    page: Entity<usize>,
+    index: usize,
+    count: usize,
+    p: Palette,
+    cx: &Cx,
+) -> Div {
     let mut controls = row().gap(px(6.)).justify_center();
     if index > 0 {
         let page = page.clone();
@@ -1073,23 +1288,26 @@ fn pager(id: &str, page: Entity<usize>, index: usize, count: usize, p: Palette, 
     }
     controls = controls.child(caption(format!("{} of {count}", index + 1), p));
     if index + 1 < count {
-        controls = controls.child(button(
-            format!("next-{id}"),
-            "Next",
-            p,
-            cx,
-            move |_, _, cx| {
-                page.update(cx, |n, cx| {
-                    *n = index + 1;
-                    cx.notify();
-                });
+        let next = button(format!("next-{id}"), "Next", p, cx, move |_, _, cx| {
+            page.update(cx, |n, cx| {
+                *n = index + 1;
+                cx.notify();
+            });
+        });
+        #[cfg(feature = "driver")]
+        let next = next.when_some(
+            acceptance::next_output_target(cx, id),
+            |next, (key, control)| {
+                next.relative()
+                    .child(acceptance::control_target(key, control))
             },
-        ));
+        );
+        controls = controls.child(next);
     }
     controls
 }
 
-fn segments(text: &str) -> Vec<usize> {
+pub(super) fn segments(text: &str) -> Vec<usize> {
     let mut starts = vec![0];
     let mut start = 0;
     while text.len() - start > 16 * 1024 {

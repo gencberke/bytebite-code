@@ -1,25 +1,19 @@
 //! Historical requests are read-only. Keep expanded text with the mounted
 //! field revision rather than putting it in the live approval controls.
 use super::*;
-use bytebite_code_contracts::{HistoryRequest, RequestStatus};
+use bytebite_code_contracts::{HistoryQuestionAnswer, HistoryRequest, RequestStatus};
+use history_page::{Revision, Scope};
 
 #[derive(Default)]
 struct Detail {
     expanded: bool,
     clipped: bool,
-    text: Option<String>,
-    loading: Option<Task<()>>,
-    error: Option<String>,
 }
 
 impl Detail {
     fn label(&self, complete: bool) -> Option<&'static str> {
-        if self.loading.is_some() {
-            None
-        } else if self.expanded {
+        if self.expanded {
             Some("Show less")
-        } else if self.error.is_some() {
-            Some("Retry")
         } else if self.clipped || !complete {
             Some("Show full details")
         } else {
@@ -38,11 +32,84 @@ fn outcome(status: RequestStatus, question: bool, submitted: bool) -> &'static s
     }
 }
 
+fn shows_answers(request: &HistoryRequest) -> bool {
+    request.is_question
+        && request.status != RequestStatus::Pending
+        && (request.status == RequestStatus::Resolved || request.has_answers)
+}
+
 impl Desktop {
-    pub(super) fn history_receipt(
+    pub(super) fn history_receipts(
         &self,
         key: TabId,
+        turn: &TurnOverview,
+        requests: &[HistoryRequest],
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Div {
+        let tab = &self.tabs[&key];
+        let Some(history) = &tab.history else {
+            return div();
+        };
+        let Some(sequence) = history.request_sequence(&turn.id) else {
+            return div();
+        };
+        let Some(scope) = Scope::new(self, key, turn, Revision::Requests(sequence)) else {
+            return div();
+        };
+        // Live updates can insert sparse rows beyond the opening page. Only
+        // page an incomplete collection when its Turn's work is mounted.
+        if requests.len() > 100
+            || requests.len() < history.request_count(turn)
+            || requests
+                .iter()
+                .enumerate()
+                .any(|(i, r)| r.position as usize != i)
+        {
+            scope.collection(
+                self,
+                &turn.id,
+                "requests",
+                window,
+                cx,
+                |engine, session, parent, target| {
+                    engine.read_turn_requests(session, parent, target)
+                },
+                |rows, w, cx| self.receipt_rows(&scope, rows, w, cx),
+            )
+        } else {
+            self.receipt_rows(&scope, requests, window, cx)
+        }
+    }
+
+    fn receipt_rows(
+        &self,
+        scope: &Scope,
+        requests: &[HistoryRequest],
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Div {
+        let mut body = column().w_full().gap(px(4.));
+        let questions = requests.iter().filter(|r| shows_answers(r)).count();
+        let selected = (questions > 3).then(|| {
+            window.use_keyed_state(format!("answers-{:?}", scope.location()), cx, |_, _| {
+                None::<String>
+            })
+        });
+        for request in requests
+            .iter()
+            .filter(|r| r.turn_id == scope.turn && r.status != RequestStatus::Pending)
+        {
+            body = body.child(self.history_receipt(scope, request, selected.as_ref(), window, cx));
+        }
+        body
+    }
+
+    fn history_receipt(
+        &self,
+        scope: &Scope,
         request: &HistoryRequest,
+        selected: Option<&Entity<Option<String>>>,
         window: &mut Window,
         cx: &mut Cx,
     ) -> Div {
@@ -60,21 +127,59 @@ impl Desktop {
             .as_ref()
             .map(|title| format!("{title}: "))
             .unwrap_or_default();
-        body =
-            body.child(self.receipt_field(key, request, &request.title, &child, false, window, cx));
+        body = body.child(self.receipt_field(scope, &request.title, &child, false, window, cx));
         if !request.is_question && request.subject.byte_length != "0" {
-            body = body.child(self.receipt_field(
-                key,
-                request,
-                &request.subject,
-                "",
-                true,
-                window,
-                cx,
-            ));
+            body = body.child(self.receipt_field(scope, &request.subject, "", true, window, cx));
         }
         if let Some(answer) = &request.selected_option_label {
-            body = body.child(self.receipt_field(key, request, answer, "→ ", false, window, cx));
+            body = body.child(self.receipt_field(scope, answer, "→ ", false, window, cx));
+        }
+        if shows_answers(request) {
+            body = body.child(self.receipt_children(
+                scope,
+                selected,
+                &request.id,
+                "answers",
+                window,
+                cx,
+                |w, cx| {
+                    scope.collection(
+                        self,
+                        &request.id,
+                        "questions",
+                        w,
+                        cx,
+                        |engine, session, parent, target| {
+                            engine.read_request_questions(session, parent, target)
+                        },
+                        |rows, w, cx| {
+                            let mut answers = column().w_full().gap(px(4.));
+                            let choices = rows
+                                .iter()
+                                .filter(|a| !a.skipped && a.selection_count > 0)
+                                .count();
+                            let selected = (choices > 3).then(|| {
+                                w.use_keyed_state(
+                                    format!("selections-{:?}-{}", scope.location(), request.id),
+                                    cx,
+                                    |_, _| None::<String>,
+                                )
+                            });
+                            for answer in rows {
+                                answers = answers.child(self.receipt_answer(
+                                    scope,
+                                    request,
+                                    answer,
+                                    selected.as_ref(),
+                                    w,
+                                    cx,
+                                ));
+                            }
+                            answers
+                        },
+                    )
+                },
+            ));
         }
         if request.uncertain
             && !(request.is_question
@@ -93,153 +198,183 @@ impl Desktop {
         ))
     }
 
+    fn receipt_answer(
+        &self,
+        scope: &Scope,
+        request: &HistoryRequest,
+        answer: &HistoryQuestionAnswer,
+        selected: Option<&Entity<Option<String>>>,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Div {
+        let mut body = column().w_full();
+        if let Some(header) = &answer.header {
+            body = body.child(self.receipt_field(scope, header, "", false, window, cx));
+        }
+        body = body.child(self.receipt_field(scope, &answer.prompt, "", false, window, cx));
+        if answer.skipped {
+            return body.child(caption("Skipped", transcript(self.palette)));
+        }
+        if answer.selection_count > 0 {
+            let request_id = request.id.clone();
+            body = body.child(self.receipt_children(
+                scope,
+                selected,
+                &answer.id,
+                "selections",
+                window,
+                cx,
+                |w, cx| {
+                    scope.collection(
+                        self,
+                        &answer.id,
+                        "selections",
+                        w,
+                        cx,
+                        move |engine, session, parent, target| {
+                            engine.read_question_selections(session, &request_id, parent, target)
+                        },
+                        |rows, w, cx| {
+                            let mut labels = column().w_full();
+                            for selection in rows {
+                                labels = labels.child(self.receipt_field(
+                                    scope,
+                                    &selection.label,
+                                    "→ ",
+                                    false,
+                                    w,
+                                    cx,
+                                ));
+                            }
+                            labels
+                        },
+                    )
+                },
+            ));
+        }
+        if let Some(text) = answer.free_text.as_ref().filter(|v| v.byte_length != "0") {
+            body = body.child(self.receipt_field(scope, text, "→ ", false, window, cx));
+        }
+        body
+    }
+
+    // Avoid a 100 x 100 fan-out of reads for a single expanded Turn. Large
+    // groups keep just one sibling's nested collection mounted at a time.
+    fn receipt_children(
+        &self,
+        scope: &Scope,
+        selected: Option<&Entity<Option<String>>>,
+        child: &str,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Cx,
+        render: impl FnOnce(&mut Window, &mut Cx) -> Div,
+    ) -> Div {
+        let Some(selected) = selected.cloned() else {
+            return render(window, cx);
+        };
+        if selected.read(cx).as_deref() == Some(child) {
+            return render(window, cx);
+        }
+        let child = child.to_owned();
+        row().child(button(
+            format!("show-{:?}-{name}-{child}", scope.location()),
+            format!("Show {name}"),
+            transcript(self.palette),
+            cx,
+            move |_, _, cx| {
+                selected.update(cx, |s, _| *s = Some(child.clone()));
+                cx.notify();
+            },
+        ))
+    }
+
     fn receipt_field(
         &self,
-        key: TabId,
-        request: &HistoryRequest,
+        scope: &Scope,
         value: &HistoryTextValue,
         prefix: &str,
         code: bool,
         window: &mut Window,
         cx: &mut Cx,
     ) -> Div {
-        let tab = &self.tabs[&key];
         let p = transcript(self.palette);
-        let epoch = self.model.snapshot.epoch.clone();
-        let generation = tab.generation;
-        let session = tab.session.clone().unwrap_or_default();
         let id = format!(
-            "receipt-{key}-{generation}-{:?}",
-            (
-                &epoch,
-                &session,
-                &request.turn_id,
-                &request.id,
-                &value.text_ref
-            )
+            "receipt-{:?}-{:?}-{}",
+            scope.location(),
+            value.text_ref,
+            value.byte_length
         );
         let state = window.use_keyed_state(id.clone(), cx, |_, _| Detail::default());
         let detail = state.read(cx);
         let expanded = detail.expanded;
-        let text = detail.text.as_deref().unwrap_or(&value.preview);
-        let weak = state.downgrade();
-        let owner = cx.weak_entity();
-        let content = div()
-            .relative()
-            .w_full()
-            .flex_none()
-            .when(code, |el| {
-                el.text_color(faint(p)).font_family(
-                    theme::Fonts::from_settings(&self.model.settings)
-                        .code
-                        .families[0],
-                )
-            })
-            .child(format!("{prefix}{text}"))
-            .when(code && value.complete && !expanded, |el| {
-                el.child(
-                    canvas(
-                        |_, _, _| (),
-                        move |bounds, _, window, cx| {
-                            let overflow = bounds.size.height > px(49.);
-                            if weak
-                                .upgrade()
-                                .is_some_and(|state| state.read(cx).clipped != overflow)
-                            {
-                                window.defer(cx, move |_, cx| {
-                                    if let Some(state) = weak.upgrade() {
-                                        state.update(cx, |s, _| s.clipped = overflow);
-                                        let _ = owner.update(cx, |_, cx| cx.notify());
-                                    }
-                                });
-                            }
-                        },
-                    )
-                    .absolute()
-                    .inset_0(),
-                )
-            });
-        let mut body = column().w_full().child(
-            column()
-                .id(id.clone())
+        let label = detail.label(value.complete);
+        let mut body = if expanded {
+            scope.text(self, value, prefix, code, window, cx)
+        } else {
+            let text = &value.preview;
+            let weak = state.downgrade();
+            let owner = cx.weak_entity();
+            let content = div()
+                .relative()
                 .w_full()
-                .when(expanded, |el| {
-                    el.max_h(px(256.)).overflow_scroll().tab_index(0)
+                .flex_none()
+                .when(code, |el| {
+                    el.text_color(faint(p)).font_family(
+                        theme::Fonts::from_settings(&self.model.settings)
+                            .code
+                            .families[0],
+                    )
                 })
-                .when(code && !expanded, |el| el.max_h(px(48.)).overflow_hidden())
-                .child(content),
-        );
-        if detail.loading.is_some() {
-            return body.child(caption("Loading…", p));
-        }
-        if let Some(error) = &detail.error {
-            body = body.child(caption(error.clone(), p).text_color(p.danger));
-        }
-        let Some(label) = detail.label(value.complete) else {
-            return body;
-        };
-        let field = value.clone();
-        body.child(
-            button(
-                format!("toggle-{id}"),
-                label,
-                p,
-                cx,
-                move |this, window, cx| {
-                    if state.read(cx).loading.is_some()
-                        || this.model.snapshot.epoch != epoch
-                        || !this.tabs.get(&key).is_some_and(|t| {
-                            t.generation == generation && t.session.as_ref() == Some(&session)
-                        })
-                    {
-                        return;
-                    }
-                    if expanded || field.complete {
-                        state.update(cx, |s, _| {
-                            s.expanded = !expanded;
-                            s.text = None;
-                        });
-                        cx.notify();
-                        return;
-                    }
-                    let engine = this.host.engine.clone();
-                    let session = session.clone();
-                    let epoch = epoch.clone();
-                    let value = field.clone();
-                    let weak = state.downgrade();
-                    let job = cx.spawn_in(window, async move |this, cx| {
-                        let result = tokio::task::spawn_blocking(move || {
-                            History::expand(&engine, &epoch, &session, &value)
-                        })
-                        .await
-                        .map_err(|e| e.to_string())
-                        .and_then(|value| value);
-                        let _ = this.update_in(cx, |_, _, cx| {
-                            if let Some(state) = weak.upgrade() {
-                                state.update(cx, |s, _| {
-                                    s.loading = None;
-                                    match result {
-                                        Ok(value) => {
-                                            s.expanded = true;
-                                            s.text = Some(value.preview);
+                .child(format!("{prefix}{text}"))
+                .when(code && value.complete, |el| {
+                    el.child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, window, cx| {
+                                let overflow = bounds.size.height > px(49.);
+                                if weak
+                                    .upgrade()
+                                    .is_some_and(|state| state.read(cx).clipped != overflow)
+                                {
+                                    window.defer(cx, move |_, cx| {
+                                        if let Some(state) = weak.upgrade() {
+                                            state.update(cx, |s, _| s.clipped = overflow);
+                                            let _ = owner.update(cx, |_, cx| cx.notify());
                                         }
-                                        Err(message) => s.error = Some(message),
-                                    }
-                                });
-                                cx.notify();
-                            }
-                        });
-                    });
-                    state.update(cx, |s, _| {
-                        s.error = None;
-                        s.loading = Some(job);
-                    });
-                    cx.notify();
-                },
+                                    });
+                                }
+                            },
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                });
+            column().w_full().child(
+                column()
+                    .id(id.clone())
+                    .w_full()
+                    .when(code, |el| el.max_h(px(48.)).overflow_hidden())
+                    .child(content),
             )
+        };
+        if let Some(label) = label {
+            let toggle = button(format!("toggle-{id}"), label, p, cx, move |_, _, cx| {
+                state.update(cx, |s, _| s.expanded = !expanded);
+                cx.notify();
+            })
             .self_start()
-            .aria_expanded(expanded),
-        )
+            .aria_expanded(expanded);
+            #[cfg(feature = "driver")]
+            let toggle = toggle.when(!expanded && !value.complete, |toggle| {
+                toggle.relative().child(acceptance::control_target(
+                    scope.key,
+                    acceptance::Control::Output(acceptance::OutputControl::Receipt),
+                ))
+            });
+            body = body.child(toggle);
+        }
+        body
     }
 }
 
@@ -253,9 +388,6 @@ mod tests {
         assert_eq!(detail.label(false), Some("Show full details"));
         detail.clipped = true;
         assert_eq!(detail.label(true), Some("Show full details"));
-        detail.error = Some("Unavailable".into());
-        assert_eq!(detail.label(false), Some("Retry"));
-        detail.error = None;
         detail.expanded = true;
         assert_eq!(detail.label(false), Some("Show less"));
     }

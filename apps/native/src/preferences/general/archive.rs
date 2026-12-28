@@ -206,7 +206,15 @@ impl Preferences {
                 )
                 .ghost()
                 .disabled(state.loading)
-                .accessibility_label(format!("Open {}", row.title)),
+                .accessibility_label(format!("Open {}", row.title))
+                .map(|open| {
+                    #[cfg(feature = "driver")]
+                    let open = open.relative().children(
+                        cx.try_global::<crate::preferences::ArchiveOpenProbe>()
+                            .and_then(|probe| (probe.0)(cx)),
+                    );
+                    open
+                }),
             );
             let target = row.session_id.clone();
             let pending = self

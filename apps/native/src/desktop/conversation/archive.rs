@@ -1,5 +1,5 @@
 //! Archive reads share the bounded history and cursor machinery, never the
-//! live composer, requests, attachment loaders or rich embedded reply hosts.
+//! live composer, request controls, attachment loaders or rich embedded reply hosts.
 use super::*;
 
 impl Desktop {
@@ -13,8 +13,8 @@ impl Desktop {
                 body = body.child(fill().child(caption("No messages yet.", p)));
             } else {
                 body = body.child(
-                    list(tab.list.clone(), move |index, _, cx| {
-                        weak.update(cx, |this, cx| this.archive_turn(key, index, cx))
+                    list(tab.list.clone(), move |index, window, cx| {
+                        weak.update(cx, |this, cx| this.archive_turn(key, index, window, cx))
                             .ok()
                             .flatten()
                             .unwrap_or_else(|| div().into_any_element())
@@ -47,7 +47,7 @@ impl Desktop {
             bar = bar.child(caption("Restoring…", p));
         } else if self.online && tab.opening.is_none() {
             if tab.history.is_some() {
-                bar = bar.child(button(
+                let restore = button(
                     format!("restore-archive-{key}"),
                     "Restore",
                     p,
@@ -91,7 +91,13 @@ impl Desktop {
                             tab.fault = None;
                         }
                     },
+                );
+                #[cfg(feature = "driver")]
+                let restore = restore.relative().child(acceptance::control_target(
+                    key,
+                    acceptance::Control::Archive(acceptance::ArchiveControl::Restore),
                 ));
+                bar = bar.child(restore);
             } else {
                 bar = bar.child(button(
                     format!("retry-archive-{key}"),
@@ -113,7 +119,13 @@ impl Desktop {
         body.child(bar)
     }
 
-    fn archive_turn(&self, key: TabId, index: usize, cx: &Cx) -> Option<AnyElement> {
+    fn archive_turn(
+        &self,
+        key: TabId,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Option<AnyElement> {
         let tab = self.tabs.get(&key)?;
         let row_id = &tab.archive.as_ref()?.session_id;
         let history = tab.history.as_ref()?;
@@ -155,22 +167,51 @@ impl Desktop {
         let view = SessionViewPreferences::from_setting(self.model.setting("sessionView"));
         let fold = disclosure(key, &turn.id);
         let expanded = tab.expanded.contains(&fold);
-        let text = |item: &HistoryItem, label: String| {
+        let text = |item: &HistoryItem, label: String, window: &mut Window, cx: &mut Cx| {
             let mut block = column().gap_1().child(caption(label, p));
-            if !item.text.preview.is_empty() {
-                let name = SharedString::from(format!("archive-{key}-{}", item.id));
-                block = block.child(
-                    gpui_base::SelectableText::new(name, item.text.preview.clone())
-                        .in_paint_order(),
+            if !item.text.complete {
+                let preview = column().child(
+                    gpui_base::SelectableText::new(
+                        SharedString::from(format!("archive-{key}-{}", item.id)),
+                        item.text.preview.clone(),
+                    )
+                    .in_paint_order(),
                 );
+                block = block.child(self.more_text(key, item, &item.text, preview, window, cx));
+            } else if !item.text.preview.is_empty() {
+                let id = format!("archive-{key}-{}-{}", item.id, item.text.text_ref.revision);
+                let text = &item.text.preview;
+                let starts = work::segments(text);
+                if starts.len() == 1 {
+                    block = block.child(
+                        gpui_base::SelectableText::new(SharedString::from(id), text.clone())
+                            .in_paint_order(),
+                    );
+                } else {
+                    let page = window.use_keyed_state(format!("page-{id}"), cx, |_, _| 0usize);
+                    let index = (*page.read(cx)).min(starts.len() - 1);
+                    let end = starts.get(index + 1).copied().unwrap_or(text.len());
+                    let slice = &text[starts[index]..end];
+                    let name = format!("{id}-{index}");
+                    block = block
+                        .child(
+                            history_page::reader(format!("body-{name}"), p, window, cx)
+                                .max_h(px(256.))
+                                .child(
+                                    gpui_base::SelectableText::new(
+                                        SharedString::from(name),
+                                        slice.to_owned(),
+                                    )
+                                    .in_paint_order(),
+                                ),
+                        )
+                        .child(work::pager(&id, page, index, starts.len(), p, cx));
+                }
             }
             if let Some(attachments) = &item.attachments
                 && !attachments.is_empty()
             {
                 block = block.child(caption(format!("Attachments: {}", attachments.len()), p));
-            }
-            if !item.text.complete {
-                block = block.child(self.more_text(key, &item.text, cx));
             }
             block
         };
@@ -178,6 +219,8 @@ impl Desktop {
             body = body.child(text(
                 user,
                 format!("You · {}", timestamp(user.created_at_ms)),
+                window,
+                cx,
             ))
         }
         let work = items.iter().filter(|item| {
@@ -186,7 +229,13 @@ impl Desktop {
                 && !reply.is_some_and(|r| r.id == item.id)
                 && !(item.kind == ItemKind::Reasoning && view.reasoning == ReasoningDetail::Hidden)
         });
-        if work.clone().next().is_some() || history.item_before.contains_key(&turn.id) {
+        let requests = history
+            .requests
+            .get(&turn.id)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let receipts = history.request_count(turn) > 0;
+        if receipts || work.clone().next().is_some() || history.item_before.contains_key(&turn.id) {
             body = body.child(
                 button(
                     format!("archive-work-{key}-{}", turn.id),
@@ -199,7 +248,15 @@ impl Desktop {
                     cx,
                     move |this, _, cx| this.fold(key, &fold, cx),
                 )
-                .self_start(),
+                .self_start()
+                .map(|button| {
+                    #[cfg(feature = "driver")]
+                    let button = button.relative().child(acceptance::control_target(
+                        key,
+                        acceptance::Control::Archive(acceptance::ArchiveControl::Activity),
+                    ));
+                    button
+                }),
             );
             if expanded {
                 if let Some(cursor) = history.item_before.get(&turn.id).cloned() {
@@ -215,10 +272,21 @@ impl Desktop {
                     ));
                 }
                 for item in work {
+                    if work::tool(item)
+                        || (item.kind == ItemKind::FileChange && item.work.is_some())
+                    {
+                        body = body.child(self.tool_line(key, item, view, false, window, cx));
+                        continue;
+                    }
                     body = body.child(text(
                         item,
                         format!("Activity · {}", timestamp(item.created_at_ms)),
+                        window,
+                        cx,
                     ))
+                }
+                if receipts {
+                    body = body.child(self.history_receipts(key, turn, requests, window, cx));
                 }
             }
         }
@@ -226,11 +294,12 @@ impl Desktop {
             body = body.child(text(
                 reply,
                 format!("Assistant · {}", timestamp(reply.created_at_ms)),
+                window,
+                cx,
             ))
         }
-        if let Some(err) = &turn.error {
-            body = body.child(caption(err.preview.clone(), p).text_color(p.danger))
-        }
+        body = body.children(outcome::unsaved_message(turn, p));
+        body = body.children(self.failure_notice(key, turn, false, window, cx));
         Some(
             row()
                 .w_full()

@@ -587,7 +587,15 @@ impl Desktop {
             .gap_2()
             .h(px(28.))
             .child(mark("archive", 16., p.muted))
-            .child("Archive"),
+            .child("Archive")
+            .map(|button| {
+                #[cfg(feature = "driver")]
+                let button = button.relative().child(acceptance::control_target(
+                    self.active,
+                    acceptance::Control::Archive(acceptance::ArchiveControl::Archive),
+                ));
+                button
+            }),
         )
         .child(
             action("session-delete", "Delete…", p, cx, move |this, w, cx| {

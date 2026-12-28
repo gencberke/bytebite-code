@@ -214,6 +214,18 @@ pub fn copy_diff(kind: &str, diff: &str) -> String {
     text
 }
 
+/// A page can start in the middle of a hunk. Only format a fully read diff.
+pub fn copy_paged_diff(kind: &str, diff: &str) -> Result<String, String> {
+    let text = copy_diff(kind, diff);
+    if text.is_empty() {
+        return Err("Line diff unavailable.".into());
+    }
+    if text.len() > super::BYTE_LIMIT {
+        return Err("Diff exceeds the 16 MiB clipboard limit.".into());
+    }
+    Ok(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,6 +245,17 @@ mod tests {
         );
         assert_eq!(terminal("a\rb", false), "a\rb");
     }
+    #[test]
+    fn a_paged_diff_is_copied_from_the_whole_hunk_or_not_at_all() {
+        let line = "🦈".repeat(524_289);
+        let diff = format!("@@ -1 +1 @@\n-old\n+{line}\n");
+        assert_eq!(
+            copy_paged_diff("update", &diff).unwrap(),
+            format!("-old\n+{line}")
+        );
+        assert!(copy_paged_diff("update", "no hunk").is_err());
+    }
+
     #[test]
     fn file_bodies_and_hunks_have_different_line_semantics() {
         let patch =

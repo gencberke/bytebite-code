@@ -30,7 +30,8 @@ const name = values.case ?? (values.steps || values.reply || values['first-run']
 assert.ok(!values.case || values.case === 'main' || Object.hasOwn(journeys, name), 'unknown journey')
 const journey = Object.hasOwn(journeys, name) ? journeys[name] : {}
 const reply = journey.reply ?? values.reply
-const questionPair = name === 'question-pair'
+const questionPair = name === 'question-pair' || name === 'question-receipt'
+const largeOutput = name === 'large-output' || name === 'archive-session'
 const program =
   journey.steps ?? JSON.parse(await readFile(resolve(values.steps ?? 'apps/native/src/acceptance/steps.json'), 'utf8'))
 const temp = windows ? join(process.env.LOCALAPPDATA, 'Temp') : tmpdir()
@@ -87,8 +88,12 @@ Object.assign(env, {
       : journey.stream
         ? 'measure-stream'
         : questionPair
-          ? name
-          : 'streamed',
+          ? 'question-pair'
+          : largeOutput
+            ? 'large-output'
+            : name === 'long-reply'
+              ? 'large-content'
+              : 'streamed',
   CODEX_HOME: path('store/codex-home'),
   RUST_BACKTRACE: '1'
 })
@@ -131,7 +136,14 @@ await writeFile(
   )
 )
 for (const flag of ['more', 'interrupt-terminal']) await writeFile(join(control, flag), '')
-if (questionPair) await writeFile(join(control, 'long-question'), '')
+if (questionPair) await writeFile(join(control, name === 'question-receipt' ? 'long-receipt' : 'long-question'), '')
+if (largeOutput) await writeFile(join(workspace, 'large-command-source.txt'), journey.source)
+if (name === 'long-reply') {
+  await writeFile(join(workspace, 'large-reply-source.md'), journey.source())
+  await writeFile(join(workspace, 'large-command-source.txt'), 'Completed')
+  await writeFile(join(workspace, 'report.html'), '<!doctype html><title>Local report</title>')
+  await writeFile(join(control, 'continue'), '')
+}
 if (journey.unavailableMainHistory || journey.restoreTranscript)
   await writeFile(join(control, 'unavailable-main-history'), '')
 if (journey.unavailableSideHistory) await writeFile(join(control, 'unavailable-side-history'), '')
@@ -170,6 +182,14 @@ try {
   const eventsFile = path('evidence/events.jsonl')
   if (journey.retry && (await observed(eventsFile, '"name":"release-retry"'))) {
     await writeFile(join(control, 'continue'), '', { flag: 'wx' })
+  }
+  if (largeOutput) {
+    const markers = ['append-output-1', 'append-output-2']
+    if (name === 'archive-session') markers.push('continue')
+    for (const marker of markers) {
+      if (!(await observed(eventsFile, '"name":"' + marker + '"'))) break
+      await writeFile(join(control, marker), '', { flag: 'wx' })
+    }
   }
   if (questionPair) {
     const journal = join(control, 'peer.jsonl')

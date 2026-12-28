@@ -1,6 +1,7 @@
 // Coordinates are client pixels at the beta's 1280 x 850 reference viewport.
 // Wait for the underlying state, then use real painted controls and focus.
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { screens } from './screens.mjs'
 
 const wait = (state) => ({ op: 'wait', state })
@@ -17,6 +18,22 @@ const switchList = (direction, list) => [
 const side = (text, submit = false) => ({ op: 'input', target: 'side', text, submit })
 const close = click(1015, 18)
 const undo = click(1214, 80)
+const outputText = (letter) => (letter.repeat(63) + '\n').repeat(256)
+// Split a line across the first boundary so line wrapping cannot move page 2.
+const outputPages = [outputText('A').slice(0, -1) + 'A', ...[...'BCDEF'].map(outputText)]
+const outputPage = (page, pages, text = outputPages[page - 1]) => ({
+  op: 'wait_output',
+  page,
+  pages,
+  sha256: createHash('sha256').update(text).digest('hex')
+})
+const hitOutput = (control) => ({ op: 'click_output', control })
+// The first page links to an actual local file. A partial message must
+// remain readable without mounting a web preview.
+const replyHead = '[Report](report.html)'.padEnd(62) + '\n\n' + outputText('A').slice(64)
+const replyBytes = 2 * 1024 * 1024 + 4
+const hitArchive = (control) => ({ op: 'click_archive', control })
+const archivedCommand = 'sh scripts/read-fixture.sh --write'
 const question = 'Acceptance flow'
 // A normal send settlement would consume this shared prefix.
 const unsent = question + ' keep this unsent note'
@@ -201,6 +218,42 @@ const hitQuestion = (control) => ({ op: 'click_question', control })
 const promptState = (step, count, choice = 0, bytes = 0, editing = false, locked = false) =>
   wait({ question: { step, count, choices: choice ? [choice] : [], bytes, editing, locked } })
 
+// Page one ends just before a UTF-8 scalar straddling the 16 KiB boundary.
+const receiptPages = [
+  ('Select a shape. '.repeat(3) + 'Select a shape.\n').repeat(256).trimEnd(),
+  '🦈 Which shape should we use?'
+]
+
+function reviewReceipt() {
+  return [
+    ...completedSession().slice(0, 5),
+    promptState(1, 2),
+    hitQuestion('field'),
+    { op: 'input', target: 'answer', text: 'Violet', submit: true },
+    promptState(2, 2),
+    hitQuestion({ choice: 1 }),
+    promptState(2, 2, 2),
+    hitQuestion('advance'),
+    promptState(1, 2, 0, 6, false, true),
+    { op: 'mark', name: 'reviewed-answer' },
+    promptState(1, 1),
+    hitQuestion({ choice: 1 }),
+    promptState(1, 1, 2),
+    // The new choice must survive reading the old prompt, still unsubmitted.
+    hitOutput('receipt'),
+    outputPage(1, 2, receiptPages[0]),
+    promptState(1, 1, 2),
+    capture,
+    hitOutput('receipt_next'),
+    outputPage(2, 2, receiptPages[1]),
+    promptState(1, 1, 2),
+    capture,
+    hitQuestion('advance'),
+    wait({ status: 'completed', sessions: 1, turns: 1, question: null, draft_bytes: 0, fault: false }),
+    capture
+  ]
+}
+
 function answerPair() {
   return [
     ...completedSession().slice(0, 5),
@@ -281,6 +334,7 @@ function answerPair() {
 export const journeys = {
   screens,
   'question-pair': { steps: answerPair() },
+  'question-receipt': { steps: reviewReceipt() },
   'main-retry': retryMessage(true, unsent),
   'main-retry-text': retryMessage(false, unsent),
   'main-retry-empty': retryMessage(false, ''),
@@ -808,6 +862,118 @@ export const journeys = {
       capture
     ]
   },
+  'long-reply': {
+    // Materialize only in the isolated peer's workspace, never inside the steps.
+    source: () => replyHead + outputPages[1] + outputPages[2].repeat(126) + '🦈',
+    steps: [
+      ...completedSession().slice(0, -1),
+      wait({ final_reply_bytes: String(replyBytes), status: 'completed', history: true }),
+      capture,
+      hitOutput('message'),
+      outputPage(1, 129, replyHead),
+      capture,
+      hitOutput('message_next'),
+      outputPage(2, 129, outputPages[1]),
+      capture,
+      hitOutput('message_less'),
+      { op: 'check_message_collapsed' },
+      wait({ status: 'completed', sessions: 1, turns: 1, draft_bytes: 0, fault: false }),
+      capture
+    ]
+  },
+  'archive-session': {
+    source: outputPages.slice(0, 4).join(''),
+    steps: [
+      ...completedSession().slice(0, 5),
+      wait({ sessions: 1, status: 'working', history: true, turns: 1, command_bytes: '65536' }),
+      { op: 'mark', name: 'append-output-1' },
+      wait({ status: 'working', command_bytes: '81920' }),
+      { op: 'mark', name: 'append-output-2' },
+      wait({ status: 'working', command_bytes: '98304' }),
+      { op: 'mark', name: 'continue' },
+      wait({ sessions: 1, status: 'completed', history: true, turns: 1, archive_tab: false, draft_bytes: 0 }),
+      capture,
+      // Same tab menu and Settings navigation as screens.mjs at 1280 × 850.
+      click(475, 18),
+      wait({ menu: 'session' }),
+      hitArchive('archive'),
+      wait({ sessions: 0, session: false, menu: null }),
+      { op: 'action', action: 'settings' },
+      wait({ settings_page: 'General' }),
+      click(384, 414),
+      wait({ settings_page: 'Archive' }),
+      hitArchive('open'),
+      wait({
+        settings: false,
+        sessions: 0,
+        session: true,
+        history: true,
+        status: 'completed',
+        archive_tab: true,
+        archive_history: true,
+        editor: false,
+        question: null,
+        draft_bytes: 0
+      }),
+      { op: 'check_no_composer' },
+      capture,
+      hitArchive('activity'),
+      hitArchive('command'),
+      { ...outputPage(1, 1, archivedCommand), command: true },
+      outputPage(1, 6),
+      capture,
+      hitOutput('next'),
+      outputPage(2, 6),
+      { op: 'check_no_composer' },
+      capture,
+      ...[3, 4, 5, 6].flatMap((page) => [hitOutput('next'), outputPage(page, 6)]),
+      capture,
+      hitArchive('restore'),
+      wait({
+        sessions: 1,
+        session: true,
+        history: true,
+        archive_tab: false,
+        archive_history: false,
+        status: 'completed',
+        turns: 1
+      }),
+      hitArchive('composer'),
+      wait({ editor: true }),
+      { op: 'text', text: unsent },
+      { op: 'check_draft', text: unsent },
+      capture
+    ]
+  },
+  'large-output': {
+    source: outputPages.slice(0, 4).join(''),
+    steps: [
+      wait({ online: true, model_ready: true, onboarding: false, editor: true }),
+      { op: 'resize', width: 1280, height: 850 },
+      wait({ width: 1280, height: 850 }),
+      { op: 'text', text: question },
+      press('enter'),
+      wait({ sessions: 1, status: 'working', history: true, turns: 1, command_bytes: '65536' }),
+      hitOutput('run'),
+      hitOutput('call'),
+      outputPage(1, 4),
+      capture,
+      hitOutput('next'),
+      outputPage(2, 4),
+      capture,
+      { op: 'mark', name: 'append-output-1' },
+      outputPage(2, 5),
+      capture,
+      { op: 'mark', name: 'append-output-2' },
+      outputPage(2, 6),
+      capture,
+      ...[3, 4, 5, 6].flatMap((page) => [hitOutput('next'), outputPage(page, 6)]),
+      capture,
+      { op: 'click_stop' },
+      wait({ status: 'interrupted', turns: 1, stop_pending: false }),
+      capture
+    ]
+  },
   'main-stop': {
     unavailableMainHistory: true,
     steps: [
@@ -946,7 +1112,37 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.equal(starts.length, hasSide ? 2 : 1, 'unexpected number of provider dispatches')
     assert.ok(ids.every(Boolean) && new Set(ids).size === ids.length, 'conversation reused')
     assert.equal(starts[0].input[0].text, question)
-    if (name === 'question-pair') {
+    if (name === 'long-reply') {
+      assert.deepEqual(params('turn/steer'), [])
+      const incoming = (method) =>
+        trace.filter((e) => e.direction === 'in' && e.message.method === method).map((e) => e.message.params)
+      const replies = incoming('item/completed').filter((p) => p.item.type === 'agentMessage')
+      const terminal = incoming('turn/completed')
+      assert.equal(replies.length, 1)
+      assert.equal(terminal.length, 1)
+      const [{ item, turnId, threadId }] = replies
+      assert.ok(turnId && threadId === ids[0])
+      assert.equal(terminal[0].threadId, threadId)
+      assert.equal(terminal[0].turn.id, turnId)
+      assert.equal(terminal[0].turn.status, 'completed')
+      assert.equal(Buffer.byteLength(item.text), replyBytes)
+      assert.ok(item.text.endsWith('🦈'))
+      const frames = events.filter((e) => e.capture).map((e) => e.state)
+      assert.equal(frames.length, 4)
+      assert.ok(frames[0].session_id && frames[0].turn_id)
+      for (const frame of frames) {
+        assert.equal(frame.session_id, frames[0].session_id)
+        assert.equal(frame.turn_id, frames[0].turn_id)
+        assert.equal(frame.final_reply_bytes, String(replyBytes))
+        assert.equal(frame.status, 'completed')
+      }
+      for (const {
+        state: { pages }
+      } of events) {
+        assert.equal(pages.hosts + pages.children + pages.failed + pages.reading, 0)
+      }
+    }
+    if (name === 'question-pair' || name === 'question-receipt') {
       assert.equal(params('turn/steer').length, 0, 'an answer steered the turn')
       const exchange = []
       let turn
@@ -957,7 +1153,10 @@ export function checkDelivery(name, trace, events, beforeRetry) {
         } else if (direction === 'in' && method === 'item/tool/requestUserInput') {
           turn ??= p.turnId
           assert.ok(turn && p.turnId === turn && p.threadId === ids[0], 'question left the original turn')
-          if (id === '7') {
+          if (name === 'question-receipt' && id === 7) {
+            assert.equal(p.questions[1].question, receiptPages.join(''))
+          }
+          if (name === 'question-pair' && id === '7') {
             assert.equal(p.questions[0].options.length, 10)
             assert.ok(p.questions[0].question.length > 800)
           }
@@ -1055,6 +1254,62 @@ export function checkDelivery(name, trace, events, beforeRetry) {
         assert.equal(frame.session_id, before.session_id)
         assert.equal(frame.turn_id, before.turn_id)
       }
+    }
+    if (name === 'large-output' || name === 'archive-session') {
+      const deltas = trace
+        .filter((e) => e.direction === 'in' && e.message.method === 'item/commandExecution/outputDelta')
+        .map((e) => e.message.params)
+      const turn = deltas[0]?.turnId
+      assert.ok(turn && deltas.every((p) => p.threadId === ids[0] && p.turnId === turn && p.itemId === 'work'))
+      assert.equal(deltas.map((p) => p.delta).join(''), outputPages.join(''))
+      if (name === 'archive-session') {
+        assert.deepEqual(interrupts, [])
+        assert.deepEqual(params('turn/steer'), [])
+        const commands = trace.filter(
+          ({ direction, message }) =>
+            direction === 'in' && message.method === 'item/completed' && message.params.item.id === 'work'
+        )
+        assert.equal(commands.length, 1)
+        const command = commands[0].message.params
+        assert.equal(command.item.command, archivedCommand)
+        assert.equal(command.threadId, ids[0])
+        assert.equal(command.turnId, turn)
+        const frames = events.filter((e) => e.capture).map((e) => e.state)
+        assert.ok(frames[0].session_id && frames[0].turn_id)
+        assert.deepEqual(
+          frames.map((s) => s.archive_tab),
+          [false, true, true, true, true, false]
+        )
+        for (const frame of frames) {
+          assert.equal(frame.session_id, frames[0].session_id)
+          assert.equal(frame.turn_id, frames[0].turn_id)
+          assert.equal(frame.status, 'completed')
+          assert.equal(frame.archive_history, frame.archive_tab)
+          if (frame.archive_tab) {
+            assert.equal(frame.editor, false)
+            assert.equal(frame.draft_bytes, 0)
+            assert.equal(frame.sending, false)
+          }
+        }
+        assert.equal(frames.at(-1).draft_bytes, unsent.length)
+        return starts.length
+      }
+      assert.deepEqual(
+        params('turn/interrupt').map((p) => [p.threadId, p.turnId]),
+        [[ids[0], turn]]
+      )
+      assert.equal(params('turn/steer').length, 0)
+      const frames = events.filter((e) => e.capture).map((e) => e.state)
+      assert.ok(frames[0].session_id && frames[0].turn_id)
+      for (const frame of frames) {
+        assert.equal(frame.session_id, frames[0].session_id)
+        assert.equal(frame.turn_id, frames[0].turn_id)
+      }
+      assert.deepEqual(
+        frames.map((f) => f.status),
+        [...Array(5).fill('working'), 'interrupted']
+      )
+      return starts.length
     }
     const offlineStop = name === 'offline-stop' || name === 'offline-first-stop'
     if (offlineStop) {

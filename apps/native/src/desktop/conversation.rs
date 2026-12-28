@@ -7,8 +7,10 @@ use bytebite_code_contracts::{ReasoningDetail, SessionViewPreferences, ToolDetai
 mod archive;
 mod attachments;
 pub(super) use attachments::size_label;
+mod history_page;
 mod line;
 pub(super) mod navigator;
+mod outcome;
 mod queue;
 pub(super) mod quote;
 mod recall;
@@ -505,7 +507,12 @@ impl Desktop {
             body = body.child(self.user_bubble(key, message, window, cx));
         }
         if let Some(notice) = &turn.opening_notice {
-            body = body.child(caption(notice.text.preview.clone(), p));
+            let preview = caption(notice.text.preview.clone(), p);
+            body = body.child(if notice.text.complete {
+                preview
+            } else {
+                self.more_text(key, notice, &notice.text, preview, window, cx)
+            });
         }
         let pref = SessionViewPreferences::from_setting(self.model.setting("sessionView"));
         let live = turn.status.is_active();
@@ -566,15 +573,13 @@ impl Desktop {
                     work = work.child(el);
                 }
             }
-            if let Some(requests) = h.requests.get(&turn.id) {
-                for r in requests
-                    .iter()
-                    .filter(|r| r.status != bytebite_code_contracts::RequestStatus::Pending)
-                {
-                    if r.turn_id == turn.id && turn.session_id == h.control.session_id {
-                        work = work.child(self.history_receipt(key, r, window, cx));
-                    }
-                }
+            let requests = h
+                .requests
+                .get(&turn.id)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            if h.request_count(turn) > 0 {
+                work = work.child(self.history_receipts(key, turn, requests, window, cx));
             }
             if let Some(tasks) = turn.progress.as_ref().and_then(|p| p.tasks.as_ref()) {
                 for step in &tasks.steps {
@@ -630,10 +635,12 @@ impl Desktop {
         let recovery = self.recovery_notice(key, turn, window, cx);
         let shows_limit = turn.limit.is_some() && recovery.is_some();
         body = body.children(recovery);
-        if !shows_limit && let Some(error) = &turn.error {
-            body = body
-                .child(div().text_color(p.danger).child(error.preview.clone()))
-                .children(self.try_again(key, turn, cx));
+        body = body.children(outcome::unsaved_message(turn, p));
+        if let Some(notice) = self.failure_notice(key, turn, shows_limit, window, cx) {
+            body = body.child(notice);
+            if turn.limit.is_none() {
+                body = body.children(self.try_again(key, turn, cx));
+            }
         }
         if let Some(last) = final_message
             && let Some(reply) = self.render_item(key, last, pref, Some(turn), window, cx)
@@ -844,7 +851,10 @@ impl Desktop {
             );
         }
         let text = &item.text.preview;
-        if !text.is_empty() {
+        if !item.text.complete {
+            let preview = column().child(message::assistant(&uid, text, true, p, window, cx));
+            inner = inner.child(self.more_text(key, item, &item.text, preview, window, cx));
+        } else if !text.is_empty() {
             let content = div().when(collapsed, |el| el.max_h(px(176.)).overflow_hidden());
             inner = inner.child(if text.contains(['*', '`', '[', '\n', '_']) {
                 content.child(message::assistant(&uid, text, true, p, window, cx))
@@ -852,7 +862,7 @@ impl Desktop {
                 content.child(text.clone())
             });
         }
-        if long {
+        if long && item.text.complete {
             inner = inner.child(
                 button(
                     uid.clone(),
@@ -868,9 +878,6 @@ impl Desktop {
                 .self_start()
                 .text_color(p.muted),
             );
-        }
-        if !item.text.complete {
-            inner = inner.child(self.more_text(key, &item.text, cx));
         }
         if !skills.is_empty() || !text.is_empty() || !item.text.complete {
             root = root.child(inner);
@@ -940,7 +947,7 @@ impl Desktop {
                 if !rich {
                     body = body.child(message::assistant(&id, text, item.completed, p, window, cx));
                     if !item.text.complete {
-                        body = body.child(self.more_text(key, &item.text, cx));
+                        body = self.more_text(key, item, &item.text, body, window, cx);
                     }
                     return Some(body.into_any_element());
                 }
@@ -1101,13 +1108,13 @@ impl Desktop {
                             .child(output.preview.clone()),
                     );
                     if !output.complete && output.text_ref != item.text.text_ref {
-                        body = body.child(self.more_text(key, output, cx));
+                        body = body.child(self.more_text(key, item, output, column(), window, cx));
                     }
                 }
             }
         }
         if !item.text.complete {
-            body = body.child(self.more_text(key, &item.text, cx));
+            body = body.child(self.more_text(key, item, &item.text, column(), window, cx));
         }
         Some(body.into_any_element())
     }
@@ -1124,56 +1131,37 @@ impl Desktop {
         }
     }
 
-    fn more_text(&self, key: TabId, text: &HistoryTextValue, cx: &Cx) -> Stateful<Div> {
-        let value = text.clone();
-        button(
-            format!(
-                "read-{key}-{}-{:?}",
-                text.text_ref.id, text.text_ref.revision
-            ),
-            "Show full text",
-            self.palette,
-            cx,
-            move |this, w, cx| {
-                this.expand_text(key, value.clone(), w, cx);
-            },
-        )
-    }
-
-    fn expand_text(&mut self, key: TabId, value: HistoryTextValue, window: &Window, cx: &mut Cx) {
-        let Some(tab) = self.tabs.get(&key) else {
-            return;
+    fn more_text(
+        &self,
+        key: TabId,
+        item: &HistoryItem,
+        value: &HistoryTextValue,
+        preview: Div,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Div {
+        let Some(turn) = self
+            .tabs
+            .get(&key)
+            .and_then(|tab| tab.history.as_ref())
+            .and_then(|history| {
+                history
+                    .turns
+                    .iter()
+                    .find(|turn| turn.id == item.turn_id && turn.session_id == item.session_id)
+            })
+        else {
+            return preview;
         };
-        let Some(session) = tab.session.clone() else {
-            return;
+        let revision = history_page::Revision::Message(
+            item.id.clone(),
+            value.text_ref.clone(),
+            value.byte_length.clone(),
+        );
+        let Some(scope) = history_page::Scope::new(self, key, turn, revision) else {
+            return preview;
         };
-        let generation = tab.generation;
-        let epoch = self.model.snapshot.epoch.clone();
-        let engine = self.host.engine.clone();
-        let read =
-            tokio::task::spawn_blocking(move || History::expand(&engine, &epoch, &session, &value));
-        cx.spawn_in(window, async move |this, cx| {
-            let result = read.await.map_err(|e| e.to_string()).and_then(|x| x);
-            let _ = this.update_in(cx, |this, _, cx| {
-                if let Some(tab) = this
-                    .tabs
-                    .get_mut(&key)
-                    .filter(|t| t.generation == generation)
-                    && let Some(h) = tab.history.as_mut()
-                {
-                    match result {
-                        Ok(value) => {
-                            if let Err(error) = h.install_text(&value) {
-                                tab.fault = Some(error);
-                            }
-                        }
-                        Err(error) => tab.fault = Some(error),
-                    }
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+        scope.message(self, value, preview, window, cx)
     }
 }
 
