@@ -165,6 +165,18 @@ impl SessionState {
         state.next_item = next_item;
         state
     }
+    /// A provider may start accepted guidance as a second Turn on the same
+    /// runtime before the preceding view's Stop reaches the engine.
+    pub fn interrupt_target<'a>(&'a self, requested: &'a str) -> &'a str {
+        if self.previous_steer_turn.as_deref() == Some(requested)
+            && let Some(latest) = self.detail.turns.last()
+        {
+            &latest.id
+        } else {
+            requested
+        }
+    }
+
     pub fn turn(&mut self, turn: Turn) {
         if self
             .detail

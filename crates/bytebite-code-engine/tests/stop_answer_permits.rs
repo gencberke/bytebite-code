@@ -8,7 +8,7 @@ use bytebite_code_contracts::{
     ApprovalRequest, Command, CommandReceipt, ProviderCapabilities, Question, QuestionAnswer,
     QuestionOption, RequestStatus, SteerReceipt, SteerStatus, TurnStatus,
 };
-use bytebite_code_engine::Engine;
+use bytebite_code_engine::{Engine, LocalTarget};
 use bytebite_code_provider::{
     Provider, ProviderControl, ProviderDescriptor, RuntimeRegistry,
     protocol::{Outcome, ProviderEvent, SteerResult},
@@ -85,6 +85,10 @@ fn answers() -> Vec<QuestionAnswer> {
 
 #[async_trait]
 impl Provider for Peer {
+    fn is_compaction(&self, text: &str, only_text: bool) -> bool {
+        only_text && text == "/compact"
+    }
+
     fn for_turn(&self) -> Arc<dyn Provider> {
         Arc::new(self.clone())
     }
@@ -584,4 +588,101 @@ async fn quit_preserves_a_revoked_queued_steer_before_cleanup() {
         .collect();
     assert_eq!(texts, ["work", "queued first", "queued steer"]);
     reopened.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn local_target_stop_follows_only_the_same_runtime_and_replays_after_settlement() {
+    let fx = Fixture::working("late").await;
+    let control = fx.engine.read_session_control(&fx.session).unwrap();
+    let target = LocalTarget::stop(&control.epoch);
+    let message = LocalTarget::message(
+        &control.epoch,
+        &control.summary,
+        control.latest_turn.as_ref(),
+    )
+    .unwrap();
+    let mut stale = fx.steer("stale-compact");
+    if let Command::SteerTurn {
+        expected_turn_id,
+        text,
+        ..
+    } = &mut stale
+    {
+        *expected_turn_id = "different-turn".into();
+        *text = "/compact".into();
+    }
+    assert!(!fx.engine.dispatch_current(stale, &message).accepted);
+    assert!(
+        fx.engine
+            .detail(&fx.session)
+            .unwrap()
+            .session
+            .queue
+            .entries
+            .is_empty()
+    );
+    let steer = fx.steer("steer");
+    assert!(
+        !fx.engine
+            .dispatch_current(steer.clone(), &LocalTarget::receipt_only())
+            .accepted
+    );
+    let sent = fx.engine.dispatch_current(steer.clone(), &message);
+    assert!(sent.accepted, "{sent:?}");
+    fx.peer.0.reads.add_permits(1);
+    wait(|| fx.steer_receipt().status == SteerStatus::Applied).await;
+    let next = fx
+        .engine
+        .read_session_control(&fx.session)
+        .unwrap()
+        .latest_turn
+        .unwrap();
+    assert_ne!(next.id, fx.turn);
+    assert_eq!(fx.engine.dispatch_current(steer.clone(), &message), sent);
+    assert_eq!(
+        fx.engine
+            .dispatch_current(steer, &LocalTarget::receipt_only()),
+        sent
+    );
+
+    let stop = |id: &str, turn: &str| Command::Interrupt {
+        command_id: id.into(),
+        session_id: fx.session.clone(),
+        turn_id: turn.into(),
+    };
+    assert!(
+        !fx.engine
+            .dispatch_current(stop("old", "another-turn"), &target)
+            .accepted
+    );
+    let command = stop("current", &fx.turn);
+    assert!(
+        !fx.engine
+            .dispatch_current(command.clone(), &LocalTarget::stop("other"))
+            .accepted
+    );
+    assert_eq!(
+        fx.engine
+            .read_session_control(&fx.session)
+            .unwrap()
+            .latest_turn
+            .unwrap()
+            .status,
+        TurnStatus::Working
+    );
+    let stopped = fx.engine.dispatch_current(command.clone(), &target);
+    assert!(stopped.accepted, "{stopped:?}");
+    assert_eq!(stopped.turn_id.as_ref(), Some(&next.id));
+    fx.peer.0.reads.add_permits(1);
+    wait(|| {
+        fx.engine.detail(&fx.session).unwrap().session.turns[1].status == TurnStatus::Interrupted
+    })
+    .await;
+    assert_eq!(fx.engine.dispatch_current(command, &target), stopped);
+    assert!(
+        !fx.engine
+            .dispatch_current(stop("settled", &next.id), &target)
+            .accepted
+    );
+    fx.engine.shutdown().await;
 }

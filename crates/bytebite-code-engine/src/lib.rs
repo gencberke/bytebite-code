@@ -43,6 +43,7 @@ mod live_fragments;
 mod live_output;
 mod live_work;
 mod local_errors;
+mod local_target;
 mod managed_workspace;
 pub mod measurement;
 #[cfg(feature = "measure")]
@@ -99,6 +100,7 @@ use bytebite_code_provider::{
 };
 use history_store::HistoryStore;
 pub use local_errors::{ErrorLog, ErrorProvider, LocalError};
+pub use local_target::LocalTarget;
 use managed_workspace::ManagedWorkspace;
 pub use provider_registry::ProviderRegistry;
 use rusqlite::{OptionalExtension, params};
@@ -710,6 +712,7 @@ struct CommandReads<'a> {
     /// A paired client owns its navigation independently of the host window.
     keep_selection: bool,
     remote: Option<&'a remote_agent::SendFence<'a>>,
+    local: Option<&'a LocalTarget>,
     folders: folder_reads::FolderReads,
     images: attachments::ImageCopies,
 }
@@ -2168,11 +2171,18 @@ impl Engine {
         }
     }
     pub fn dispatch(&self, command: Command) -> CommandReceipt {
+        self.dispatch_guarded(command, None)
+    }
+    /// Admit a local message or Stop only while its observed target is current.
+    pub fn dispatch_current(&self, command: Command, target: &LocalTarget) -> CommandReceipt {
+        self.dispatch_guarded(command, Some(target))
+    }
+    fn dispatch_guarded(&self, command: Command, local: Option<&LocalTarget>) -> CommandReceipt {
         let command_id = command.id().to_string();
         // An internal error ends this command with a receipt, never the caller.
         // A panic under the lock poisons it, and every later command is refused.
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.dispatch_prepared(command, None, None, None)
+            self.dispatch_prepared(command, local, None, None)
         }))
         .unwrap_or_else(|_| {
             let error = if self.0.failed() {
@@ -2200,23 +2210,64 @@ impl Engine {
     fn dispatch_prepared(
         &self,
         command: Command,
-        prepared: Option<PreparedVersion>,
+        local: Option<&LocalTarget>,
         managed_workspace: Option<ManagedWorkspace>,
         restart_ticket: Option<String>,
     ) -> CommandReceipt {
+        if let Some(target) = local
+            && matches!(&command, Command::SubmitAttachedMessage { attachment_ids, .. } if !attachment_ids.is_empty())
+        {
+            let Ok(mut state) = self.0.lock_state() else {
+                return Self::refused(command.id().into(), ENGINE_FAILED);
+            };
+            if !Self::answers_without_folders(&state, &command)
+                && let Some(refused) = self.refuse_stale_local(
+                    &mut state,
+                    &attachments::message_operation(&command).0,
+                    target,
+                )
+            {
+                return refused;
+            }
+        }
         let images = self.command_images(&command);
         self.dispatch_reading(
             command,
-            prepared,
+            None,
             managed_workspace,
             restart_ticket,
             None,
             CommandReads {
                 images,
+                local,
                 ..Default::default()
             },
         )
     }
+    // A cached receipt still wins. Avoid waiting on a drive or decoding
+    // attachments when an unconfirmed command has already lost its target.
+    fn refuse_stale_local(
+        &self,
+        state: &mut State,
+        operation: &Command,
+        target: &LocalTarget,
+    ) -> Option<CommandReceipt> {
+        if let Some(session) = operation.session_id()
+            && self.load_latest_turn(state, session).is_err()
+        {
+            return Some(Self::refused(
+                operation.id().into(),
+                "History is unavailable; no command was accepted",
+            ));
+        }
+        (!target.current(state, operation)).then(|| {
+            Self::refused(
+                operation.id().into(),
+                "This session changed. Review it and try again.",
+            )
+        })
+    }
+
     /// [`Self::dispatch_prepared`] for the pass after a provider check, given
     /// the worktree choice the first pass resolved (GEN-74).
     fn dispatch_reading(
@@ -2231,11 +2282,23 @@ impl Engine {
         let mut verified: Option<(_, PathBuf)> = None;
         let reads = &mut inputs.folders;
         for attempt in 0..=FOLDER_READ_ATTEMPTS {
-            let Ok(state) = self.0.lock_state() else {
+            let Ok(mut state) = self.0.lock_state() else {
                 return Self::refused(command.id().into(), ENGINE_FAILED);
             };
             let operation = attachments::message_operation(&command).0;
             let request = self.folder_request(&state, &operation);
+            if let Some(target) = inputs.local
+                && (!reads.covers(request.query())
+                    || (prepared.is_some()
+                        && operation
+                            .session_id()
+                            .and_then(|id| state.sessions.get(id))
+                            .is_some_and(|s| s.summary.external_origin.is_some())))
+                && !Self::answers_without_folders(&state, &command)
+                && let Some(refused) = self.refuse_stale_local(&mut state, &operation, target)
+            {
+                return refused;
+            }
             // Verify once, on the final pass after version admission. No prompt
             // can be launched on the speculative pass, and a long version probe
             // must not leave us relying on an earlier transcript snapshot.
@@ -2417,7 +2480,15 @@ impl Engine {
         {
             return Self::refused(command.id().into(), "Remote send is stale");
         }
+        // Repeat the local check after all unlocked reads, under the lock
+        // used for admission. A local check already loads the latest Turn.
+        if let Some(target) = inputs.local
+            && let Some(refused) = self.refuse_stale_local(&mut state, &operation, target)
+        {
+            return refused;
+        }
         let needs_latest = match operation.as_ref() {
+            _ if inputs.local.is_some() => None,
             Command::SendMessage { session_id, .. }
             | Command::ContinueInterruptedTurn { session_id, .. }
             | Command::ResumeLimitedTurn { session_id, .. }
@@ -3583,14 +3654,7 @@ impl Engine {
                     ..
                 } => {
                     if let Some(session) = state.sessions.get(&session_id) {
-                        let turn_id = match session.detail.turns.last() {
-                            Some(latest)
-                                if session.previous_steer_turn.as_deref() == Some(&turn_id) =>
-                            {
-                                latest.id.clone()
-                            }
-                            _ => turn_id,
-                        };
+                        let turn_id = session.interrupt_target(&turn_id).to_owned();
                         if let Some(turn) = session
                             .turns
                             .get(&turn_id)
@@ -3775,6 +3839,7 @@ impl Engine {
                     CommandReads {
                         images: inputs.images,
                         remote: inputs.remote,
+                        local: inputs.local,
                         ..Default::default()
                     },
                 );

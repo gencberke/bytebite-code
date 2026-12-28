@@ -3,7 +3,7 @@ use bytebite_code_contracts::{
     Command, CommandReceipt, ModelInfo, ModelSelection, ProviderAvailability, QuestionAnswer,
     RequestStatus, Session, TurnStatus,
 };
-use bytebite_code_engine::Engine;
+use bytebite_code_engine::{Engine, LocalTarget};
 use bytebite_code_provider::{Provider, ProviderDescriptor, ProviderVersion, RuntimeRegistry};
 use bytebite_code_provider_test_support::ProcessProvider;
 use std::{
@@ -292,6 +292,122 @@ async fn queue_from_stopping_composer_stays_held_if_terminal_arrived_first() {
     let latest = h.session(&session);
     assert!(latest.queue.entries.is_empty());
     assert!(!latest.queue.paused);
+    h.engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn local_pending_stop_holds_a_first_queue_message_after_completion() {
+    let h = Harness::new("queue-complete-on-stop");
+    let first = h.start("first");
+    let session = first.session_id.unwrap();
+    h.wait(|| {
+        h.session(&session)
+            .provider_conversation_reference
+            .is_some()
+    })
+    .await;
+    let control = h.engine.read_session_control(&session).unwrap();
+    let target = LocalTarget::message(
+        &control.epoch,
+        &control.summary,
+        control.latest_turn.as_ref(),
+    )
+    .unwrap();
+    assert!(h.stop("stop", &session).accepted);
+    h.release("continue-first");
+    h.wait(|| h.settled(&session, 1)).await;
+    let receipt = h.engine.dispatch_current(
+        Command::QueueMessage {
+            command_id: "late-queue".into(),
+            stopping_turn_id: first.turn_id,
+            session_id: session.clone(),
+            text: "second".into(),
+            model_selection: control.summary.latest_model_selection,
+        },
+        &target,
+    );
+    assert!(receipt.accepted, "{receipt:?}");
+    assert!(h.session(&session).queue.paused);
+    h.engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn local_stop_after_completion_still_holds_the_same_turn_queue() {
+    let h = Harness::new("queue-cleanup");
+    let first = h.start("first");
+    let session = first.session_id.unwrap();
+    h.wait(|| {
+        h.session(&session)
+            .provider_conversation_reference
+            .is_some()
+    })
+    .await;
+    assert!(h.queue("q1", &session, "second", "model-a").accepted);
+    let stop = LocalTarget::stop(&h.engine.read_session_control(&session).unwrap().epoch);
+    h.release("continue-first");
+    h.wait(|| h.session(&session).turns[0].status == TurnStatus::Completed)
+        .await;
+    let receipt = h.engine.dispatch_current(
+        Command::Interrupt {
+            command_id: "stop-gap".into(),
+            session_id: session.clone(),
+            turn_id: first.turn_id.unwrap(),
+        },
+        &stop,
+    );
+    h.release("exit");
+    assert!(receipt.accepted, "{receipt:?}");
+    assert!(h.session(&session).queue.paused);
+    h.engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn queue_during_local_stop_accepts_the_hold_but_not_an_edit_of_the_same_entry() {
+    let h = Harness::new("queue-complete-on-stop");
+    let first = h.start("first");
+    let session = first.session_id.unwrap();
+    h.wait(|| {
+        h.session(&session)
+            .provider_conversation_reference
+            .is_some()
+    })
+    .await;
+    assert!(h.queue("q1", &session, "second", "model-a").accepted);
+    let control = h.engine.read_session_control(&session).unwrap();
+    let observe = |control: &bytebite_code_contracts::SessionControl| {
+        LocalTarget::message(
+            &control.epoch,
+            &control.summary,
+            control.latest_turn.as_ref(),
+        )
+        .unwrap()
+    };
+    let before_edit = observe(&control);
+    let entry = &control.summary.queue.entries[0];
+    assert!(h.edit("edit", &session, &entry.id, "corrected").accepted);
+    let before_stop = observe(&h.engine.read_session_control(&session).unwrap());
+    let command = Command::QueueMessage {
+        command_id: "pending-stop".into(),
+        stopping_turn_id: first.turn_id,
+        session_id: session.clone(),
+        text: "third".into(),
+        model_selection: entry.model_selection.clone(),
+    };
+    assert!(h.stop("stop", &session).accepted);
+    h.release("continue-first");
+    h.wait(|| h.settled(&session, 1)).await;
+    assert!(
+        !h.engine
+            .dispatch_current(command.clone(), &before_edit)
+            .accepted
+    );
+    let accepted = h.engine.dispatch_current(command, &before_stop);
+    assert!(accepted.accepted, "{accepted:?}");
+    let queue = h.session(&session).queue;
+    assert!(queue.paused);
+    assert_eq!(queue.entries.len(), 2);
+    assert_eq!(queue.entries[0].text, "corrected");
+    assert_eq!(queue.entries[1].text, "third");
     h.engine.shutdown().await;
 }
 

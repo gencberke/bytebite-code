@@ -1,0 +1,163 @@
+//! The local composer observes a Session before the engine admits its command.
+//! Stop names a Turn on a runtime. A message also depends on launch choices
+//! and on the queue that determined how it should be delivered.
+use super::State;
+use bytebite_code_contracts::{Command, SessionSummary, TurnOverview, TurnStatus};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LocalTarget {
+    epoch: String,
+    action: Action,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+enum Action {
+    Stop,
+    ReceiptOnly,
+    Message {
+        status: TurnStatus,
+        paused: bool,
+        revision: [u8; 32],
+    },
+}
+
+impl LocalTarget {
+    /// A saved local delivery predating target tracking may only recover
+    /// a durable receipt. It must never start work on the current Turn.
+    pub fn receipt_only() -> Self {
+        Self {
+            epoch: String::new(),
+            action: Action::ReceiptOnly,
+        }
+    }
+
+    pub fn stop(epoch: &str) -> Self {
+        Self {
+            epoch: epoch.into(),
+            action: Action::Stop,
+        }
+    }
+
+    pub fn message(
+        epoch: &str,
+        row: &SessionSummary,
+        latest: Option<&TurnOverview>,
+    ) -> Option<Self> {
+        if row.archive.is_some() || row.side_chat_expires_at_ms.is_some() {
+            return None;
+        }
+        let turn_id = match latest {
+            Some(turn) if turn.session_id == row.id && turn.status == row.latest_turn_status => {
+                Some(turn.id.as_str())
+            }
+            None if row.fork.is_some()
+                && row.latest_turn_started_at_ms.is_none()
+                && row.latest_turn_status == TurnStatus::Completed =>
+            {
+                None
+            }
+            _ => return None,
+        };
+        Some(Self {
+            epoch: epoch.into(),
+            action: Action::Message {
+                status: row.latest_turn_status,
+                paused: row.queue.paused,
+                revision: revision(row, turn_id, row.queue.paused)?,
+            },
+        })
+    }
+
+    pub(super) fn current(&self, state: &State, command: &Command) -> bool {
+        if state.closing || state.epoch != self.epoch {
+            return false;
+        }
+        let Some(session) = command.session_id().and_then(|id| state.sessions.get(id)) else {
+            return false;
+        };
+        let row = &session.summary;
+        if row.archive.is_some() || row.side_chat_expires_at_ms.is_some() {
+            return false;
+        }
+        let latest = session.detail.turns.last();
+        let turn_id = latest.map(|turn| turn.id.as_str());
+        let status = row.latest_turn_status;
+        if latest.is_some_and(|turn| turn.status != status || turn.session_id != row.id) {
+            return false;
+        }
+        match (&self.action, command) {
+            (
+                Action::Stop,
+                Command::Interrupt {
+                    turn_id: expected, ..
+                },
+            ) => {
+                turn_id == Some(session.interrupt_target(expected))
+                    && (status.is_active() || (!row.queue.paused && !row.queue.entries.is_empty()))
+            }
+            (
+                Action::Message {
+                    status: observed,
+                    paused,
+                    revision: expected,
+                },
+                Command::SendMessage { .. }
+                | Command::QueueMessage { .. }
+                | Command::SteerTurn { .. },
+            ) => {
+                // A slash command can be queued before the normal steering
+                // checks run. Its explicit target is still binding.
+                if let Command::SteerTurn {
+                    expected_turn_id,
+                    expected_provider_instance,
+                    ..
+                } = command
+                    && (Some(expected_turn_id.as_str()) != turn_id
+                        || *expected_provider_instance != row.provider_instance)
+                {
+                    return false;
+                }
+                // Queue may be stamped as soon as Stop is clicked. Even if
+                // completion wins, keep that hold for the same Turn. Only
+                // tolerate the pause caused by Stop, never a changed entry.
+                let stamped = observed.is_active()
+                    && matches!(command,
+                    Command::QueueMessage { stopping_turn_id: Some(stop), .. }
+                        if Some(stop.as_str()) == turn_id);
+                let held_by_stop = stamped
+                    && !paused
+                    && row.queue.paused
+                    && row.queue.pause_reason.as_deref() == Some("Stopped by the user");
+                (*observed == status || stamped)
+                    && (*paused == row.queue.paused || held_by_stop)
+                    && revision(row, turn_id, *paused).as_ref() == Some(expected)
+            }
+            _ => false,
+        }
+    }
+}
+
+fn revision(row: &SessionSummary, turn_id: Option<&str>, paused: bool) -> Option<[u8; 32]> {
+    // Edits preserve entry ids. Stream the contents into a fixed-size digest
+    // without copying queued messages into the target or a temporary buffer.
+    let mut hash = Sha256::new();
+    serde_json::to_writer(
+        &mut hash,
+        &(
+            &row.id,
+            turn_id,
+            &row.provider_instance,
+            (&row.workspace, &row.project_id, &row.worktree),
+            &row.side_chat_parent_id,
+            &row.latest_model_selection,
+            &row.next_model_selection,
+            &row.next_work_modes,
+            &row.queue.entries,
+            paused.then_some(&row.queue.pause_reason),
+        ),
+    )
+    .ok()?;
+    Some(hash.finalize().into())
+}

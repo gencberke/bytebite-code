@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use bytebite_code_contracts::{Command, ModelInfo, ProviderAvailability, TurnStatus};
-use bytebite_code_engine::Engine;
+use bytebite_code_engine::{Engine, LocalTarget};
 use bytebite_code_provider::{
     Provider, ProviderDescriptor, ProviderVersion, RuntimeRegistry,
     protocol::{Outcome, ProviderEvent},
@@ -339,4 +339,55 @@ async fn failed_followup_receipt_write_rolls_back_turn_and_message() {
     assert_eq!(detail.turns.len(), 1);
     assert!(!detail.items.iter().any(|item| item.text == "not committed"));
     restored.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn local_target_rechecks_the_queue_after_the_unlocked_provider_probe() {
+    let (_root, provider, engine, session) = prepared_session().await;
+    let control = engine.read_session_control(&session).unwrap();
+    let target = LocalTarget::message(
+        &control.epoch,
+        &control.summary,
+        control.latest_turn.as_ref(),
+    )
+    .unwrap();
+    provider.mode.store(2, Ordering::SeqCst);
+    let command = Command::SendMessage {
+        command_id: "followup".into(),
+        session_id: session.clone(),
+        text: "retain me".into(),
+    };
+    let pending = tokio::task::spawn_blocking({
+        let engine = engine.clone();
+        let command = command.clone();
+        move || engine.dispatch_current(command, &target)
+    });
+    wait(|| provider.entered.load(Ordering::SeqCst)).await;
+    // An empty paused queue still permits a direct send. Only the target
+    // check can prevent the stale probe from committing a failed Turn.
+    let pause = engine.dispatch(Command::PauseQueue {
+        command_id: "pause".into(),
+        session_id: session.clone(),
+    });
+    provider.release.notify_one();
+    assert!(pause.accepted, "{pause:?}");
+    let refused = pending.await.unwrap();
+    assert!(!refused.accepted, "{refused:?}");
+    let detail = engine.detail(&session).unwrap().session;
+    assert!(detail.queue.paused);
+    assert_eq!(detail.turns.len(), 1);
+    assert_eq!(provider.runs.load(Ordering::SeqCst), 1);
+
+    // A stale observation must not reserve the command id.
+    let control = engine.read_session_control(&session).unwrap();
+    let current = LocalTarget::message(
+        &control.epoch,
+        &control.summary,
+        control.latest_turn.as_ref(),
+    )
+    .unwrap();
+    provider.mode.store(0, Ordering::SeqCst);
+    let retry = engine.dispatch_current(command, &current);
+    assert!(retry.accepted, "{retry:?}");
+    engine.shutdown().await;
 }
