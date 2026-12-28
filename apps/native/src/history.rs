@@ -2,6 +2,7 @@
 //! read fences only the collection it returned, never the whole conversation.
 pub mod display;
 mod live;
+mod retention;
 pub use live::control_event;
 #[cfg(test)]
 mod tests;
@@ -18,17 +19,29 @@ use std::collections::HashMap;
 const ENTRY_LIMIT: usize = 1_000;
 const BYTE_LIMIT: usize = 16 * 1024 * 1024;
 
+/// Opaque engine cursor, or a retained row from which the engine can
+/// issue a new cursor after the original page edge has been evicted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Boundary {
+    Cursor(String),
+    Anchor { id: String, position: u32 },
+    Latest,
+}
+
 pub struct History {
     pub control: SessionControl,
     pub turns: Vec<TurnOverview>,
+    // The origin moves only at the front. Engine positions may have gaps.
+    origin: i64,
     pub items: HashMap<String, Vec<HistoryItem>>,
     pub requests: HashMap<String, Vec<HistoryRequest>>,
-    pub before: Option<String>,
-    pub item_before: HashMap<String, String>,
+    pub before: Option<Boundary>,
+    pub item_before: HashMap<String, Boundary>,
     /// A jump into old work can leave a gap to the live end. Load latest to return.
     pub has_newer: bool,
     /// A bounded window may need a fresh anchored read to continue navigating.
     pub limited: bool,
+    truncated_items: Option<String>,
     files: HashMap<String, HistoryPage<bytebite_code_contracts::HistoryFileChange>>,
     fences: HashMap<String, Fences>,
     item_reads: HashMap<String, u32>,
@@ -47,24 +60,27 @@ struct Fences {
 }
 
 pub struct Older {
-    cursor: Option<String>,
+    cursor: Option<Boundary>,
     turns: HistoryPage<TurnOverview>,
     children: Vec<(HistoryPage<HistoryItem>, HistoryPage<HistoryRequest>)>,
 }
 
 pub struct OlderItems {
-    cursor: String,
+    cursor: Boundary,
     page: HistoryPage<HistoryItem>,
 }
 
-fn previous<T>(page: &HistoryPage<T>) -> Option<String> {
-    page.before_cursor.clone().filter(|_| page.has_older)
+fn previous<T>(page: &HistoryPage<T>) -> Option<Boundary> {
+    page.before_cursor
+        .clone()
+        .filter(|_| page.has_older)
+        .map(Boundary::Cursor)
 }
 
 impl Older {
     fn read(engine: &Engine, session: &str, window: HistoryWindow) -> Result<Self, String> {
         let cursor = match &window {
-            HistoryWindow::Before { cursor } => Some(cursor.clone()),
+            HistoryWindow::Before { cursor } => Some(Boundary::Cursor(cursor.clone())),
             _ => None,
         };
         let mut turns = engine
@@ -151,12 +167,14 @@ impl History {
         let mut history = Self {
             control,
             turns: Vec::new(),
+            origin: 0,
             items: HashMap::new(),
             requests: HashMap::new(),
             before: None,
             item_before: HashMap::new(),
             has_newer: page.turns.has_newer,
             limited: false,
+            truncated_items: None,
             files: HashMap::new(),
             fences: HashMap::new(),
             item_reads: HashMap::new(),
@@ -169,8 +187,40 @@ impl History {
         history
     }
 
-    pub fn older(engine: &Engine, session_id: &str, cursor: String) -> Result<Older, String> {
-        Older::read(engine, session_id, HistoryWindow::Before { cursor })
+    /// Stable logical indices within this load, including while an insertion
+    /// at one edge evicts an equal number of rows at the other edge.
+    pub fn window(&self) -> std::ops::Range<i64> {
+        self.origin..self.origin + self.turns.len() as i64
+    }
+
+    pub fn older(engine: &Engine, session_id: &str, cursor: Boundary) -> Result<Older, String> {
+        let token = match &cursor {
+            Boundary::Cursor(token) => token.clone(),
+            Boundary::Anchor { id, position } => {
+                let edge = engine
+                    .read_session_history(
+                        session_id,
+                        HistoryWindow::AtTurn {
+                            position: *position,
+                        },
+                    )
+                    .map_err(|e| e.message)?;
+                if edge.session_id != session_id
+                    || !edge.entries.first().is_some_and(|turn| {
+                        turn.id == *id
+                            && turn.position == *position
+                            && turn.session_id == session_id
+                    })
+                {
+                    return Err("History boundary changed.".into());
+                }
+                edge.before_cursor.ok_or("Missing history cursor.")?
+            }
+            Boundary::Latest => return Err("Missing turn boundary.".into()),
+        };
+        let mut page = Older::read(engine, session_id, HistoryWindow::Before { cursor: token })?;
+        page.cursor = Some(cursor);
+        Ok(page)
     }
 
     fn accepts<T>(&self, page: &HistoryPage<T>) -> bool {
@@ -204,7 +254,7 @@ impl History {
                 .map(|(i, r)| i.entries.len() + r.entries.len())
                 .sum::<usize>();
         let bytes = encoded(&page.turns.entries) + encoded(&page.children);
-        if !self.admit(added, bytes) {
+        if !self.reserve_page(added, bytes, None) {
             return 0;
         }
         self.before = previous(&page.turns);
@@ -223,6 +273,7 @@ impl History {
             self.items.insert(turn.id.clone(), items.entries);
             self.requests.insert(turn.id.clone(), requests.entries);
         }
+        self.origin -= count as i64;
         self.turns.splice(0..0, page.turns.entries);
         count
     }
@@ -231,17 +282,42 @@ impl History {
         engine: &Engine,
         session_id: &str,
         turn_id: &str,
-        cursor: String,
+        cursor: Boundary,
     ) -> Result<OlderItems, String> {
-        let mut page = engine
-            .read_turn_items(
-                session_id,
-                turn_id,
-                HistoryItemCollection::All,
+        let window = match &cursor {
+            Boundary::Cursor(token) => HistoryWindow::Before {
+                cursor: token.clone(),
+            },
+            Boundary::Latest => HistoryWindow::Latest,
+            Boundary::Anchor { id, position } => {
+                let edge = engine
+                    .read_turn_items(
+                        session_id,
+                        turn_id,
+                        HistoryItemCollection::All,
+                        HistoryWindow::Around {
+                            anchor_id: id.clone(),
+                        },
+                    )
+                    .map_err(|e| e.message)?;
+                if edge.session_id != session_id
+                    || edge.parent_id.as_deref() != Some(turn_id)
+                    || !edge.entries.first().is_some_and(|item| {
+                        item.id == *id
+                            && item.position == *position
+                            && item.turn_id == turn_id
+                            && item.session_id == session_id
+                    })
+                {
+                    return Err("Activity boundary changed.".into());
+                }
                 HistoryWindow::Before {
-                    cursor: cursor.clone(),
-                },
-            )
+                    cursor: edge.before_cursor.ok_or("Missing activity cursor.")?,
+                }
+            }
+        };
+        let mut page = engine
+            .read_turn_items(session_id, turn_id, HistoryItemCollection::All, window)
             .map_err(|e| e.message)?;
         if page.session_id != session_id
             || page.parent_id.as_deref() != Some(turn_id)
@@ -283,7 +359,7 @@ impl History {
             return 0;
         }
         let count = page.entries.len();
-        if !self.admit(count, encoded(&page.entries)) {
+        if count == 0 || !self.reserve_page(count, encoded(&page.entries), Some(turn)) {
             return 0;
         }
         for item in &page.entries {

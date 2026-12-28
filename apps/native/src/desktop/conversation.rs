@@ -1129,11 +1129,15 @@ impl Desktop {
         &mut self,
         key: TabId,
         turn: String,
-        cursor: String,
+        cursor: crate::history::Boundary,
         window: &Window,
         cx: &mut Cx,
     ) {
-        let Some(tab) = self.tabs.get(&key) else {
+        let Some(tab) = self
+            .tabs
+            .get_mut(&key)
+            .filter(|t| !t.paging && t.opening.is_none())
+        else {
             return;
         };
         let Some(session) = tab.session.clone() else {
@@ -1141,6 +1145,7 @@ impl Desktop {
         };
         let generation = tab.generation;
         let engine = self.host.engine.clone();
+        tab.paging = true;
         let read = tokio::task::spawn_blocking(move || {
             History::older_items(&engine, &session, &turn, cursor)
         });
@@ -1151,12 +1156,12 @@ impl Desktop {
                     .tabs
                     .get_mut(&key)
                     .filter(|t| t.generation == generation)
-                    && let Some(h) = tab.history.as_mut()
                 {
+                    tab.paging = false;
                     match result {
-                        Ok(page) => {
+                        Ok(page) => tab.update_history(|h| {
                             h.prepend_items(page);
-                        }
+                        }),
                         Err(error) => tab.fault = Some(error),
                     }
                     cx.notify();

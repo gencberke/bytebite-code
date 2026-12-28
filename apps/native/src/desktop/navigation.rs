@@ -732,16 +732,11 @@ impl Desktop {
                     return;
                 };
                 tab.paging = false;
-                if let Some(history) = &mut tab.history {
-                    match result {
-                        Ok(page) => {
-                            let count = history.prepend(page);
-                            if count > 0 {
-                                tab.list.splice(0..0, count);
-                            }
-                        }
-                        Err(error) => tab.fault = Some(error),
-                    }
+                match result {
+                    Ok(page) => tab.update_history(|h| {
+                        h.prepend(page);
+                    }),
+                    Err(error) => tab.fault = Some(error),
                 }
                 cx.notify();
             });

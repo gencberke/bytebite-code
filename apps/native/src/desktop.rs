@@ -100,6 +100,35 @@ struct Tab {
 }
 
 impl Tab {
+    // Splice only the two changed edges. GPUI tracks the measured rows and
+    // scroll anchor inside the overlap, even when the row count is unchanged.
+    fn update_history(&mut self, update: impl FnOnce(&mut History)) {
+        let Some(history) = self.history.as_mut() else {
+            return;
+        };
+        let old = history.window();
+        update(history);
+        let new = history.window();
+        if old == new {
+            return;
+        }
+        if old.end <= new.start || new.end <= old.start {
+            self.list.reset(history.turns.len());
+            return;
+        }
+        if new.start != old.start {
+            let shift = new.start - old.start;
+            self.list
+                .splice(0..shift.max(0) as usize, (-shift).max(0) as usize);
+        }
+        let len = history.turns.len();
+        let count = self.list.item_count();
+        if len != count {
+            self.list
+                .splice(count.min(len)..count, len.saturating_sub(count));
+        }
+    }
+
     fn key(&self) -> String {
         key_for(self.session.as_deref())
     }
@@ -847,17 +876,7 @@ impl Desktop {
                     if let Some(control) = &mut tab.side_control {
                         crate::history::control_event(control, &event);
                     }
-                    if let Some(history) = &mut tab.history {
-                        history.apply(&event);
-                        let n = history.turns.len();
-                        let old = tab.list.item_count();
-                        if n > old {
-                            tab.list.splice(old..old, n - old);
-                        }
-                        if n < old {
-                            tab.list.reset(n);
-                        }
-                    }
+                    tab.update_history(|history| history.apply(&event));
                 }
             }
             sidebar |= matches!(

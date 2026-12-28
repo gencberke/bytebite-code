@@ -174,7 +174,7 @@ fn older_page_cannot_demote_control_or_restore_a_closed_request() {
     });
     view.apply(&pending);
     let older = || Older {
-        cursor: Some("edge".into()),
+        cursor: Some(Boundary::Cursor("edge".into())),
         turns: page(None, vec![turn(0)], 15),
         children: vec![(
             page(Some("turn-0".into()), vec![], 15),
@@ -228,13 +228,14 @@ fn call() -> HistoryItem {
 
 fn older_call() -> History {
     let mut h = view();
-    h.item_before.insert("turn-1".into(), "older".into());
+    h.item_before
+        .insert("turn-1".into(), Boundary::Cursor("older".into()));
     let mut wrong = call();
     wrong.turn_id = "turn-0".into();
     for (item, expected) in [(wrong, 0), (call(), 1)] {
         assert_eq!(
             h.prepend_items(OlderItems {
-                cursor: "older".into(),
+                cursor: Boundary::Cursor("older".into()),
                 page: page(Some("turn-1".into()), vec![item], 19),
             }),
             expected
@@ -406,4 +407,118 @@ fn streamed_output_supersedes_in_flight_text_without_invalidating_file_pages() {
         h.changes("call").unwrap().entries[0].diff.preview,
         "recorded"
     );
+}
+
+fn stream_item(history: &mut History, position: u32) {
+    let mut item = history.items["turn-1"][0].clone();
+    item.id = format!("item-{position}");
+    item.position = position;
+    history.apply(&EngineEvent {
+        sequence: position + 20,
+        update: EngineUpdate::ItemChanged {
+            session_id: "s".into(),
+            item: Box::new(item),
+        },
+    });
+}
+
+#[test]
+fn long_live_turn_can_page_back_without_rejoining_across_a_gap() {
+    let mut h = view();
+    for position in 2..=1_000 {
+        stream_item(&mut h, position);
+    }
+    let expired = h.item_before["turn-1"].clone();
+    for position in 1_001..=1_115 {
+        stream_item(&mut h, position);
+    }
+    let first = h.items["turn-1"][0].clone();
+    let boundary = h.item_before["turn-1"].clone();
+    assert_eq!(
+        boundary,
+        Boundary::Anchor {
+            id: first.id.clone(),
+            position: first.position
+        }
+    );
+    assert!(!h.has_newer);
+    let older = |cursor, sequence| {
+        let mut page = page(
+            Some("turn-1".into()),
+            (first.position - 100..first.position)
+                .map(|position| {
+                    let mut item = first.clone();
+                    item.id = format!("item-{position}");
+                    item.position = position;
+                    item
+                })
+                .collect(),
+            sequence,
+        );
+        page.has_older = true;
+        page.before_cursor = Some("previous-page".into());
+        OlderItems { cursor, page }
+    };
+    assert_eq!(h.prepend_items(older(expired, 1_135)), 0);
+    assert_eq!(h.prepend_items(older(boundary.clone(), 17)), 0);
+    let mut stale = older(boundary.clone(), 1_135);
+    stale.page.epoch = "expired".into();
+    assert_eq!(h.prepend_items(stale), 0);
+    assert_eq!(h.prepend_items(older(boundary.clone(), 1_135)), 100);
+    assert_eq!(h.prepend_items(older(boundary, 1_135)), 0);
+    assert!(h.has_newer);
+    assert_eq!(h.items["turn-1"][100].id, first.id);
+    stream_item(&mut h, 1_116);
+    assert!(
+        h.items["turn-1"]
+            .windows(2)
+            .all(|rows| rows[0].position + 1 == rows[1].position)
+    );
+    assert!(h.entries() <= ENTRY_LIMIT && h.bytes <= BYTE_LIMIT);
+    h.apply(&EngineEvent {
+        sequence: 1_137,
+        update: EngineUpdate::TurnChanged {
+            session_id: "s".into(),
+            turn: Box::new(turn(2)),
+        },
+    });
+    assert_eq!(h.turns.len(), 1);
+    assert_eq!(h.control.latest_turn.as_ref().unwrap().position, 2);
+    assert!(h.control.runtime_present);
+}
+
+#[test]
+fn evicted_turn_boundary_can_move_back_without_demoting_live_control() {
+    let mut h = view();
+    for position in 2..=999 {
+        stream_item(&mut h, position);
+    }
+    h.apply(&EngineEvent {
+        sequence: 1_020,
+        update: EngineUpdate::TurnChanged {
+            session_id: "s".into(),
+            turn: Box::new(turn(2)),
+        },
+    });
+    let boundary = h.before.clone();
+    assert_eq!(
+        boundary,
+        Some(Boundary::Anchor {
+            id: "turn-2".into(),
+            position: 2
+        })
+    );
+    let older = |cursor| Older {
+        cursor,
+        turns: page(None, vec![turn(1)], 1_020),
+        children: vec![(
+            page(Some("turn-1".into()), vec![], 1_020),
+            page(Some("turn-1".into()), vec![], 1_020),
+        )],
+    };
+    assert_eq!(h.prepend(older(Some(Boundary::Cursor("edge".into())))), 0);
+    assert_eq!(h.prepend(older(boundary)), 1);
+    assert_eq!(h.turns[0].position, 1);
+    assert_eq!(h.control.latest_turn.as_ref().unwrap().position, 2);
+    assert!(!h.has_newer);
 }

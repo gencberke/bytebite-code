@@ -1,5 +1,6 @@
 //! Fold consecutive tool calls into a quiet line. Keep the original call
 //! text and paged output behind it, including failures and interrupted calls.
+mod large;
 use super::*;
 use crate::history::{
     display,
@@ -9,6 +10,7 @@ use bytebite_code_contracts::ToolActionKind::{
     Command, Create, Edit, List, Mcp, Read, Search, Web,
 };
 use bytebite_code_contracts::{HistoryFileChange, HistoryWindow, ToolAction, ToolActionKind};
+use large::{Action, Response};
 
 pub(super) fn tool(item: &HistoryItem) -> bool {
     item.child_item_id.is_none()
@@ -333,6 +335,7 @@ struct DetailRead {
     lease: Arc<()>,
     job: Option<Task<()>>,
     error: Option<String>,
+    page: Option<String>,
 }
 
 static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
@@ -342,6 +345,7 @@ impl Desktop {
         &self,
         key: TabId,
         request: tools::Request,
+        action: Action,
         state: &Entity<DetailRead>,
         window: &mut Window,
         cx: &mut Cx,
@@ -350,15 +354,14 @@ impl Desktop {
             return;
         };
         let generation = tab.generation;
-        if tab.opening.is_some()
-            || !tab
-                .history
-                .as_ref()
-                .is_some_and(|h| h.current_tool(&request))
-            || state.read(cx).job.is_some()
-        {
+        let Some(history) = tab.history.as_ref().filter(|h| h.current_tool(&request)) else {
+            return;
+        };
+        if tab.opening.is_some() || state.read(cx).job.is_some() {
             return;
         }
+        let epoch = history.control.epoch.clone();
+        let session = history.control.session_id.clone();
         let lease = Arc::downgrade(&state.read(cx).lease);
         let weak = state.downgrade();
         let engine = self.host.engine.clone();
@@ -369,12 +372,34 @@ impl Desktop {
             let read = request.clone();
             let result = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
-                read.read(&engine, || lease.upgrade().is_none())
+                let cancelled = || lease.upgrade().is_none();
+                match action {
+                    Action::Install => read.read(&engine, cancelled).map(Response::Install),
+                    Action::Page(value, index) => History::read_tool_text(
+                        &engine,
+                        &epoch,
+                        &session,
+                        &value,
+                        Some(index),
+                        cancelled,
+                    )
+                    .map(Response::Page),
+                    Action::Copy(value, dropped) => {
+                        History::read_tool_text(&engine, &epoch, &session, &value, None, cancelled)
+                            .map(|text| {
+                                if dropped == 0 {
+                                    Response::Copy(text)
+                                } else {
+                                    Response::Copy(tools::output_prefix(dropped) + &text)
+                                }
+                            })
+                    }
+                }
             })
             .await
             .map_err(|e| e.to_string())
             .and_then(|r| r);
-            let _ = this.update_in(cx, |this, _, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 let Some(state) = weak.upgrade() else {
                     return;
                 };
@@ -389,11 +414,31 @@ impl Desktop {
                 else {
                     return;
                 };
-                let error = result
-                    .and_then(|response| history.install_tool(&request, response))
-                    .err();
+                let mut page = None;
+                let error = match result {
+                    Ok(Response::Install(response)) => {
+                        history.install_tool(&request, response).err()
+                    }
+                    Ok(Response::Page(text)) => {
+                        page = Some(text);
+                        None
+                    }
+                    Ok(Response::Copy(text)) => {
+                        if window.is_visible()
+                            && !this.covered()
+                            && this.visible_tabs().any(|k| k == key)
+                        {
+                            cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        }
+                        None
+                    }
+                    Err(error) => Some(error),
+                };
                 state.update(cx, |s, _| {
                     s.job = None;
+                    if page.is_some() {
+                        s.page = page;
+                    }
                     s.error = error;
                 });
                 cx.notify();
@@ -442,7 +487,7 @@ impl Desktop {
         let p = transcript(self.palette);
         let error = state.read(cx).error.clone();
         if label.is_none() && error.is_none() && state.read(cx).job.is_none() {
-            self.start_tool_read(key, request.clone(), &state, window, cx);
+            self.start_tool_read(key, request.clone(), Action::Install, &state, window, cx);
         }
         if state.read(cx).job.is_some() {
             return caption("Loading…", p);
@@ -461,7 +506,7 @@ impl Desktop {
             label,
             p,
             cx,
-            move |s, w, cx| s.start_tool_read(key, request.clone(), &state, w, cx),
+            move |s, w, cx| s.start_tool_read(key, request.clone(), Action::Install, &state, w, cx),
         ))
     }
 
@@ -568,7 +613,20 @@ impl Desktop {
             .bg(p.code)
             .gap(px(4.))
             .p(px(8.));
-        if let Some(value) = input {
+        if let Some(value) = input
+            && let Some(count) = History::tool_pages(value)
+        {
+            well = well.child(self.large_field(
+                key,
+                item,
+                value,
+                count,
+                None,
+                p.foreground,
+                window,
+                cx,
+            ));
+        } else if let Some(value) = input {
             let text = if tools::command(item) {
                 value.preview.clone()
             } else {
@@ -588,6 +646,19 @@ impl Desktop {
         }
         if deleted {
             well = well.child(caption("Output deleted to save space", p));
+        } else if let Some(value) = output
+            && let Some(count) = History::tool_pages(value)
+        {
+            well = well.child(self.large_field(
+                key,
+                item,
+                value,
+                count,
+                Some(work.output_dropped_bytes),
+                color,
+                window,
+                cx,
+            ));
         } else if let Some(value) = output {
             let clean = display::terminal(&value.preview, tools::command(item));
             let text = if item.completed && value.complete {
@@ -683,7 +754,16 @@ impl Desktop {
         let page = window.use_keyed_state(format!("page-{id}"), cx, |_, _| 0usize);
         let index = (*page.read(cx)).min(starts.len() - 1);
         let slice = &text[starts[index]..starts.get(index + 1).copied().unwrap_or(text.len())];
-        let mut block = column().w_full().child(
+        let mut block = self.tool_slice(&id, index, slice, color);
+        if starts.len() > 1 {
+            block = block.child(pager(&id, page, index, starts.len(), p, cx));
+        }
+        block
+    }
+
+    fn tool_slice(&self, id: &str, index: usize, slice: &str, color: Hsla) -> Div {
+        let p = transcript(self.palette);
+        column().w_full().child(
             div()
                 .id(format!("text-{id}-{index}"))
                 .w_full()
@@ -697,11 +777,7 @@ impl Desktop {
                         .families[0],
                 )
                 .child(slice.to_owned()),
-        );
-        if starts.len() > 1 {
-            block = block.child(pager(&id, page, index, starts.len(), p, cx));
-        }
-        block
+        )
     }
 
     fn copy_tool(

@@ -1,7 +1,7 @@
 use super::{History, encoded};
 use bytebite_code_contracts::{
-    HistoryItem, HistoryReadError, HistoryReadErrorCode, HistoryTextValue, HistoryTextWindow,
-    ItemKind, TurnOverview,
+    HistoryItem, HistoryReadError, HistoryReadErrorCode, HistoryTextChunk, HistoryTextValue,
+    HistoryTextWindow, ItemKind, TurnOverview,
 };
 use bytebite_code_engine::Engine;
 
@@ -15,51 +15,134 @@ pub(super) fn read(
     value: &HistoryTextValue,
     cancelled: impl Fn() -> bool,
 ) -> Result<HistoryTextValue, HistoryReadError> {
-    let invalid = || HistoryReadError {
+    let preview = read_span(epoch, session, value, None, MESSAGE_LIMIT, |start| {
+        chunk(engine, session, value, start, &cancelled)
+    })?;
+    Ok(HistoryTextValue {
+        preview,
+        complete: true,
+        ..value.clone()
+    })
+}
+
+const TOOL_PAGE: usize = 16 * 1024;
+
+fn unavailable(session: &str, value: &HistoryTextValue) -> HistoryReadError {
+    HistoryReadError {
         code: HistoryReadErrorCode::ReadUnavailable,
         message: "History text is too large or no longer matches its preview.".into(),
         session_id: session.into(),
         entity_id: Some(value.text_ref.id.clone()),
-    };
+    }
+}
+
+fn chunk(
+    engine: &Engine,
+    session: &str,
+    value: &HistoryTextValue,
+    start: usize,
+    cancelled: &impl Fn() -> bool,
+) -> Result<HistoryTextChunk, HistoryReadError> {
+    if cancelled() {
+        return Err(unavailable(session, value));
+    }
+    engine.read_history_text(
+        session,
+        value.text_ref.clone(),
+        HistoryTextWindow::LivePrefix {
+            byte_offset: start.to_string(),
+        },
+    )
+}
+
+// Page boundaries are absolute byte offsets rounded down to UTF-8 boundaries.
+// The engine rounds a starting offset up. Request three bytes of overlap so
+// the first complete scalar at or before the desired boundary is available.
+fn read_span(
+    epoch: &str,
+    session: &str,
+    value: &HistoryTextValue,
+    page: Option<usize>,
+    full_limit: usize,
+    mut fetch: impl FnMut(usize) -> Result<HistoryTextChunk, HistoryReadError>,
+) -> Result<String, HistoryReadError> {
+    let invalid = || unavailable(session, value);
     let total: usize = value.byte_length.parse().map_err(|_| invalid())?;
-    if total > MESSAGE_LIMIT || total < value.preview.len() {
+    if total < value.preview.len() || (page.is_none() && total > full_limit) {
         return Err(invalid());
     }
-    let mut full = value.clone();
-    full.preview.clear();
-    while full.preview.len() < total {
-        // This window authenticates the requested prefix even while a reply
-        // is growing. No offsets are rounded or inferred from character counts.
-        if cancelled() {
-            return Err(invalid());
-        }
-        let start = full.preview.len();
-        let chunk = engine.read_history_text(
-            session,
-            value.text_ref.clone(),
-            HistoryTextWindow::LivePrefix {
-                byte_offset: start.to_string(),
-            },
-        )?;
-        let end = start + chunk.text.len();
-        if chunk.epoch != epoch
-            || chunk.session_id != session
-            || chunk.text_ref != value.text_ref
-            || chunk.total_bytes != value.byte_length
-            || chunk.start_byte != start.to_string()
-            || chunk.end_byte != end.to_string()
-            || end == start
+    let (from, to) = if let Some(index) = page {
+        let from = index
+            .checked_mul(TOOL_PAGE)
+            .filter(|&n| n < total)
+            .ok_or_else(invalid)?;
+        (from, from.saturating_add(TOOL_PAGE).min(total))
+    } else {
+        (0, total)
+    };
+    let mut text = String::with_capacity(to - from + 3);
+    let mut offset = from.saturating_sub(3);
+    while offset < to {
+        let part = fetch(offset)?;
+        let start = part.start_byte.parse::<usize>().map_err(|_| invalid())?;
+        let end = start.checked_add(part.text.len()).ok_or_else(invalid)?;
+        if part.epoch != epoch
+            || part.session_id != session
+            || part.text_ref != value.text_ref
+            || part.total_bytes != value.byte_length
+            || part.end_byte != end.to_string()
+            || start < offset
+            || start > offset.max(from)
+            || end <= offset.max(from)
             || end > total
         {
             return Err(invalid());
         }
-        full.preview.push_str(&chunk.text);
+        let floor = |at: usize| {
+            let mut n = at.saturating_sub(start);
+            while !part.text.is_char_boundary(n) {
+                n -= 1;
+            }
+            n
+        };
+        text.push_str(&part.text[floor(from)..floor(to.min(end))]);
+        offset = end;
     }
-    if !full.preview.starts_with(&value.preview) {
+    if from == 0 && !text.starts_with(&value.preview) {
         return Err(invalid());
     }
-    full.complete = true;
-    Ok(full)
+    Ok(text)
+}
+
+impl History {
+    pub fn tool_pages(value: &HistoryTextValue) -> Option<usize> {
+        let bytes = value.byte_length.parse::<usize>().ok()?;
+        (!value.complete && bytes > 64 * 1024).then(|| bytes.div_ceil(TOOL_PAGE))
+    }
+
+    /// Only explicit clipboard requests assemble a whole large field. The
+    /// returned text never enters the resident history or the layout cache.
+    pub fn read_tool_text(
+        engine: &Engine,
+        epoch: &str,
+        session: &str,
+        value: &HistoryTextValue,
+        page: Option<usize>,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<String, String> {
+        if page.is_none()
+            && value
+                .byte_length
+                .parse::<usize>()
+                .is_ok_and(|n| n > super::BYTE_LIMIT)
+        {
+            return Err("Output exceeds the 16 MiB clipboard limit.".into());
+        }
+        read_span(epoch, session, value, page, super::BYTE_LIMIT, |start| {
+            chunk(engine, session, value, start, &cancelled)
+        })
+        .map_err(|e| e.message)
+    }
 }
 
 fn open(
@@ -207,5 +290,114 @@ impl History {
         }
         self.recount();
         changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bytebite_code_contracts::HistoryTextRef;
+
+    fn descriptor(text: &str) -> HistoryTextValue {
+        HistoryTextValue {
+            preview: text.chars().take(40).collect(),
+            complete: false,
+            byte_length: text.len().to_string(),
+            text_ref: HistoryTextRef {
+                id: "output".into(),
+                revision: "saved".into(),
+            },
+        }
+    }
+
+    fn part(value: &HistoryTextValue, text: &str, offset: usize) -> HistoryTextChunk {
+        let mut start = offset;
+        let mut end = (offset + 64 * 1024).min(text.len());
+        while !text.is_char_boundary(start) {
+            start += 1;
+        }
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        HistoryTextChunk {
+            epoch: "epoch".into(),
+            sequence: 1,
+            session_id: "session".into(),
+            text_ref: value.text_ref.clone(),
+            start_byte: start.to_string(),
+            end_byte: end.to_string(),
+            total_bytes: text.len().to_string(),
+            text: text[start..end].to_owned(),
+            before_cursor: None,
+            after_cursor: None,
+            has_earlier: start > 0,
+            has_later: end < text.len(),
+        }
+    }
+
+    #[test]
+    fn large_tool_pages_and_copy_preserve_utf8_across_boundaries() {
+        let text = format!("{}🦈{}", "x".repeat(TOOL_PAGE - 1), "é🦈a".repeat(450_000));
+        let value = descriptor(&text);
+        let mut combined = String::new();
+        for index in 0..History::tool_pages(&value).unwrap() {
+            let mut reads = 0;
+            let page = read_span(
+                "epoch",
+                "session",
+                &value,
+                Some(index),
+                MESSAGE_LIMIT,
+                |start| {
+                    reads += 1;
+                    Ok(part(&value, &text, start))
+                },
+            )
+            .unwrap();
+            assert_eq!(reads, 1);
+            assert!(page.len() <= TOOL_PAGE + 3);
+            combined.push_str(&page);
+        }
+        assert_eq!(combined, text);
+        let copy = read_span(
+            "epoch",
+            "session",
+            &value,
+            None,
+            super::super::BYTE_LIMIT,
+            |start| Ok(part(&value, &text, start)),
+        )
+        .unwrap();
+        assert_eq!(copy, text);
+        assert!(
+            read_span("epoch", "session", &value, None, MESSAGE_LIMIT, |_| panic!(
+                "ordinary expansion must stay bounded"
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn copy_aborts_when_another_revision_replaces_the_next_chunk() {
+        let text = "🦈".repeat(800_000);
+        let value = descriptor(&text);
+        let mut reads = 0;
+        let copy = read_span(
+            "epoch",
+            "session",
+            &value,
+            None,
+            super::super::BYTE_LIMIT,
+            |start| {
+                reads += 1;
+                let mut chunk = part(&value, &text, start);
+                if start != 0 {
+                    chunk.text_ref.revision = "replacement".into();
+                }
+                Ok(chunk)
+            },
+        );
+        assert!(copy.is_err());
+        assert_eq!(reads, 2);
     }
 }

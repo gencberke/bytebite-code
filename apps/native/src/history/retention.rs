@@ -1,0 +1,208 @@
+//! Retain a contiguous window. Live updates evict from the front, explicit
+//! backward navigation from the back. Never reinterpret an engine cursor.
+use super::{BYTE_LIMIT, Boundary, ENTRY_LIMIT, History, HistoryItem, encoded};
+
+struct Budget {
+    entries: usize,
+    bytes: usize,
+}
+
+impl Budget {
+    fn full(&self) -> bool {
+        self.entries > ENTRY_LIMIT || self.bytes > BYTE_LIMIT
+    }
+
+    // Subtract only payload bytes. Remaining separators and map keys are a
+    // conservative overestimate until the next reconciliation at the byte cap.
+    fn release(&mut self, entries: usize, value: &impl serde::Serialize) {
+        self.entries -= entries;
+        self.bytes = self.bytes.saturating_sub(encoded(value));
+    }
+}
+
+impl History {
+    fn budget(&mut self, entries: usize, bytes: usize) -> Budget {
+        if self.bytes + bytes > BYTE_LIMIT {
+            self.recount();
+        }
+        Budget {
+            entries: self.entries() + entries,
+            bytes: self.bytes + bytes,
+        }
+    }
+
+    fn release_item(&self, budget: &mut Budget, item: &HistoryItem) {
+        budget.release(1, item);
+        if let Some(page) = self.files.get(&item.id) {
+            budget.release(page.entries.len(), page);
+        }
+    }
+
+    fn forget_item(&mut self, item: HistoryItem) {
+        self.item_reads.remove(&item.id);
+        self.files.remove(&item.id);
+    }
+
+    fn forget_turns(&mut self, range: std::ops::Range<usize>) {
+        for turn in self.turns.drain(range).collect::<Vec<_>>() {
+            self.fences.remove(&turn.id);
+            self.item_before.remove(&turn.id);
+            self.requests.remove(&turn.id);
+            if self.truncated_items.as_ref() == Some(&turn.id) {
+                self.truncated_items = None;
+            }
+            for item in self.items.remove(&turn.id).unwrap_or_default() {
+                self.forget_item(item);
+            }
+        }
+    }
+
+    fn forget_prefix(&mut self, start: usize) {
+        if start > 0 {
+            self.forget_turns(0..start);
+            self.origin += start as i64;
+            let first = &self.turns[0];
+            self.before = Some(Boundary::Anchor {
+                id: first.id.clone(),
+                position: first.position,
+            });
+        }
+    }
+
+    fn release_turn(&self, budget: &mut Budget, index: usize) {
+        let turn = &self.turns[index];
+        budget.release(1, turn);
+        let requests = &self.requests[&turn.id];
+        budget.release(requests.len(), requests);
+        for item in &self.items[&turn.id] {
+            self.release_item(budget, item);
+        }
+    }
+
+    pub(super) fn trim(&mut self) {
+        let mut budget = self.budget(0, 0);
+        if !budget.full() || self.turns.is_empty() {
+            return;
+        }
+        self.limited = true;
+        self.unseen = self.unseen.max(self.through);
+        let mut start = 0;
+        while budget.full() && start + 1 < self.turns.len() {
+            self.release_turn(&mut budget, start);
+            start += 1;
+        }
+        self.forget_prefix(start);
+        if budget.full() {
+            let id = self.turns[0].id.clone();
+            let rows = &self.items[&id];
+            let mut count = 0;
+            while budget.full() && count + 1 < rows.len() {
+                let end = (count + 32).min(rows.len() - 1);
+                for item in &rows[count..end] {
+                    self.release_item(&mut budget, item);
+                }
+                count = end;
+            }
+            let requests = self.requests.get_mut(&id).unwrap();
+            let mut dropped = 0;
+            while budget.full() && dropped < requests.len() {
+                budget.release(1, &requests[dropped]);
+                dropped += 1;
+            }
+            requests.drain(..dropped);
+            if budget.full() && count < rows.len() {
+                self.release_item(&mut budget, &rows[count]);
+                count += 1;
+            }
+            if count > 0 {
+                let edge = rows
+                    .get(count)
+                    .map_or(Boundary::Latest, |item| Boundary::Anchor {
+                        id: item.id.clone(),
+                        position: item.position,
+                    });
+                self.item_before.insert(id.clone(), edge);
+                let removed = self
+                    .items
+                    .get_mut(&id)
+                    .unwrap()
+                    .drain(..count)
+                    .collect::<Vec<_>>();
+                for item in removed {
+                    self.forget_item(item);
+                }
+            }
+        }
+        self.bytes = budget.bytes;
+    }
+
+    // Plan before mutating: a rejected page must not discard visible work.
+    pub(super) fn reserve_page(
+        &mut self,
+        entries: usize,
+        bytes: usize,
+        target: Option<&str>,
+    ) -> bool {
+        let mut budget = self.budget(entries, bytes);
+        if !budget.full() {
+            self.bytes = budget.bytes;
+            return true;
+        }
+        self.limited = true;
+        let mut end = self.turns.len();
+        while budget.full() && end > 0 && Some(self.turns[end - 1].id.as_str()) != target {
+            end -= 1;
+            self.release_turn(&mut budget, end);
+        }
+        let mut start = 0;
+        let mut cut = None;
+        let mut drop_requests = 0;
+        if budget.full()
+            && let Some(id) = target
+        {
+            let items = &self.items[id];
+            let mut keep = items.len();
+            while budget.full() && keep > 1 {
+                keep -= 1;
+                self.release_item(&mut budget, &items[keep]);
+            }
+            // Preserve the first visible activity as a scroll anchor when
+            // space can be reclaimed from other turns instead.
+            while budget.full() && start + 1 < end {
+                self.release_turn(&mut budget, start);
+                start += 1;
+            }
+            let requests = &self.requests[id];
+            while budget.full() && drop_requests < requests.len() {
+                budget.release(1, &requests[drop_requests]);
+                drop_requests += 1;
+            }
+            if budget.full() && keep > 0 {
+                self.release_item(&mut budget, &items[0]);
+                keep = 0;
+            }
+            if keep < items.len() {
+                cut = Some((id, keep));
+            }
+        }
+        if budget.full() {
+            return false;
+        }
+        let removed_newer = end < self.turns.len() || cut.is_some();
+        self.forget_turns(end..self.turns.len());
+        self.forget_prefix(start);
+        if let Some(id) = target {
+            self.requests.get_mut(id).unwrap().drain(..drop_requests);
+        }
+        if let Some((id, keep)) = cut {
+            self.truncated_items = Some(id.to_owned());
+            for item in self.items.get_mut(id).unwrap().split_off(keep) {
+                self.forget_item(item);
+            }
+        }
+        self.has_newer |= removed_newer;
+        self.unseen = self.unseen.max(self.through);
+        self.bytes = budget.bytes;
+        true
+    }
+}

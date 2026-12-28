@@ -250,6 +250,10 @@ impl History {
         }
         let rows = self.items.entry(item.turn_id.clone()).or_default();
         let index = rows.partition_point(|r| r.position < item.position);
+        if self.truncated_items.as_ref() == Some(&item.turn_id) && index == rows.len() {
+            self.unseen = seq;
+            return;
+        }
         if index == 0
             && rows.first().is_some_and(|r| r.position > item.position)
             && self.item_before.contains_key(&item.turn_id)
@@ -275,6 +279,20 @@ impl History {
             *row = next;
         } else {
             self.bytes += encoded(&next) + 1;
+            if rows.is_empty()
+                && matches!(
+                    self.item_before.get(&item.turn_id),
+                    Some(super::Boundary::Latest)
+                )
+            {
+                self.item_before.insert(
+                    item.turn_id.clone(),
+                    super::Boundary::Anchor {
+                        id: item.id.clone(),
+                        position: item.position,
+                    },
+                );
+            }
             rows.insert(index, next);
         }
         // File descriptors have their own collection revision. Even an
@@ -282,51 +300,6 @@ impl History {
         self.item_reads.insert(item.id.clone(), seq);
         if self.files.remove(&item.id).is_some() {
             self.recount();
-        }
-    }
-
-    fn trim(&mut self) {
-        self.recount();
-        if self.bytes <= BYTE_LIMIT && self.entries() <= ENTRY_LIMIT {
-            return;
-        }
-        // Keep live controls and the newest end independent of retention.
-        // Never reuse a cursor after its original boundary has left the view.
-        self.limited = true;
-        while self.turns.len() > 1 && (self.bytes > BYTE_LIMIT || self.entries() > ENTRY_LIMIT) {
-            let id = self.turns.remove(0).id;
-            self.before = None;
-            self.fences.remove(&id);
-            self.item_before.remove(&id);
-            self.requests.remove(&id);
-            if let Some(rows) = self.items.remove(&id) {
-                for item in rows {
-                    self.item_reads.remove(&item.id);
-                    self.files.remove(&item.id);
-                }
-            }
-            self.recount();
-        }
-        if let Some(last) = self.turns.last() {
-            let id = last.id.clone();
-            while self.bytes > BYTE_LIMIT || self.entries() > ENTRY_LIMIT {
-                if let Some(rows) = self.items.get_mut(&id)
-                    && !rows.is_empty()
-                {
-                    self.item_before.remove(&id);
-                    for item in rows.drain(..rows.len().min(32)) {
-                        self.item_reads.remove(&item.id);
-                        self.files.remove(&item.id);
-                    }
-                } else if let Some(rows) = self.requests.get_mut(&id)
-                    && !rows.is_empty()
-                {
-                    rows.drain(..rows.len().min(32));
-                } else {
-                    break;
-                }
-                self.recount();
-            }
         }
     }
 }
