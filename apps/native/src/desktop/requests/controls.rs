@@ -122,13 +122,14 @@ impl Responses {
         self.forms.retain(|_, form| form.target.epoch == epoch);
     }
 
-    pub(in crate::desktop) fn observe(&mut self, event: &EngineEvent) {
+    pub(super) fn observe(&mut self, event: &EngineEvent) -> Option<Form> {
+        let mut retired = None;
         use EngineUpdate::*;
         let session = match &event.update {
             SessionRemoved { session_id } | SessionArchived { session_id } => {
                 self.forms.retain(|k, _| k.session != *session_id);
                 self.children.remove(session_id);
-                return;
+                return None;
             }
             RequestChanged {
                 session_id,
@@ -145,14 +146,14 @@ impl Responses {
                             && (request.as_deref() != Some(&form.target.request)
                                 || history.status != RequestStatus::Pending)
                     }) {
-                        self.forms.remove(&key);
+                        retired = self.forms.remove(&key);
                     }
                 }
                 session_id
             }
             SessionChanged { session } => &session.id,
             TurnChanged { session_id, .. } | SessionControlChanged { session_id, .. } => session_id,
-            _ => return,
+            _ => return None,
         };
         match self.children.get_mut(session) {
             Some(Child::Loading { through, .. }) => *through = (*through).max(event.sequence),
@@ -162,6 +163,7 @@ impl Responses {
             }
             None => {}
         }
+        retired
     }
 
     fn finish(

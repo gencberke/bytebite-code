@@ -100,29 +100,39 @@ export BYTEBITE_CODE_CODEX_TRACE_DIR="$root/trace" BYTEBITE_CODE_CODEX_CONTROL_D
 export BYTEBITE_CODE_CODEX_SCENARIO="$scenario"
 export RUST_BACKTRACE=1
 cd "$root"
-if [[ $journey == main-stop || $journey == offline-history ]]; then
+if [[ $journey == main-stop || $journey == offline-history || $journey == question-pair ]]; then
   (
-    if [[ $journey == main-stop ]]; then
-      # Working can precede provider dispatch. Wait for the peer to stream.
-      journal=control/peer.jsonl
-      marker='"stage":"streamed-more"'
-      signal=provider-streaming
-    else
-      journal=evidence/events.jsonl
-      marker='"name":"read-failed"'
-      signal=read-available
-    fi
     deadline=$((SECONDS + 245))
-    while (( SECONDS < deadline )); do
-      if [[ -f $journal ]] && grep -Fq "$marker" "$journal"; then
-        if [[ $journey == offline-history ]]; then rm -- control/unavailable-main-history; fi
-        touch "control/$signal"
-        exit 0
-      fi
-      sleep 0.05
-    done
-    echo "Timed out waiting for $signal." >&2
-    exit 1
+    await_marker() {
+      local journal=$1 marker=$2 count=${3:-1}
+      while (( SECONDS < deadline )); do
+        if [[ -f $journal && $(grep -Fc -- "$marker" "$journal") -ge $count ]]; then
+          return
+        fi
+        sleep 0.05
+      done
+      echo "Timed out waiting for $count occurrences of $marker in $journal." >&2
+      exit 1
+    }
+    case "$journey" in
+      main-stop)
+        # Working can precede provider dispatch. Wait for the peer to stream.
+        await_marker control/peer.jsonl '"stage":"streamed-more"'
+        touch control/provider-streaming
+        ;;
+      offline-history)
+        await_marker evidence/events.jsonl '"name":"read-failed"'
+        rm -- control/unavailable-main-history
+        touch control/read-available
+        ;;
+      question-pair)
+        await_marker control/peer.jsonl '"stage":"answer"'
+        await_marker evidence/events.jsonl '"name":"reviewed-answer"'
+        touch control/resolution
+        await_marker control/peer.jsonl '"stage":"answer"' 2
+        touch control/second-resolution control/continue
+        ;;
+    esac
   ) &
   watcher=$!
 fi
@@ -136,4 +146,7 @@ if [[ $journey == draft-branch ]]; then
 fi
 if [[ $journey == main-stop ]]; then
   [[ -f control/provider-streaming ]]
+fi
+if [[ $journey == question-pair ]]; then
+  [[ -f control/resolution && -f control/second-resolution && -f control/continue ]]
 fi

@@ -168,8 +168,81 @@ function retryMessage(withFiles, text) {
   }
 }
 
+const hitQuestion = (control) => ({ op: 'click_question', control })
+const promptState = (step, count, choice = 0, bytes = 0, editing = false, locked = false) =>
+  wait({ question: { step, count, choices: choice ? [choice] : [], bytes, editing, locked } })
+
+function answerPair() {
+  return [
+    ...completedSession().slice(0, 5),
+    promptState(1, 2),
+    capture,
+    hitQuestion({ choice: 0 }),
+    promptState(2, 2),
+    hitQuestion({ step: 0 }),
+    promptState(1, 2, 1),
+    hitQuestion('field'),
+    { op: 'input', target: 'answer', text: 'Violet' },
+    promptState(1, 2, 0, 6, true),
+    capture,
+    // Keep the question open while its tab disappears. Enter must act in the replacement tab.
+    { op: 'action', action: 'new_tab' },
+    wait({ session: false, tabs: 2, question: null }),
+    { op: 'action', action: 'previous_tab' },
+    promptState(1, 2, 0, 6),
+    { op: 'action', action: 'close_tab' },
+    wait({ session: false, tabs: 1, question: null }),
+    capture,
+    click(100, 231),
+    promptState(1, 2, 0, 6),
+    wait({ editor: true }),
+    { op: 'text', text: '/' },
+    wait({ draft_bytes: 1, suggestions: true }),
+    hitQuestion('field'),
+    wait({ draft_bytes: 1, suggestions: false }),
+    { op: 'input', target: 'answer', text: '', submit: true },
+    promptState(2, 2),
+    hitQuestion('field'),
+    { op: 'input', target: 'answer', text: 'Replace this' },
+    promptState(2, 2, 0, 12, true),
+    hitQuestion({ choice: 1 }),
+    promptState(2, 2, 2),
+    { op: 'check_draft', text: '/' },
+    click(605, 753),
+    wait({ editor: true }),
+    press('backspace'),
+    wait({ draft_bytes: 0 }),
+    capture,
+    hitQuestion('advance'),
+    // Inspect the engine's accepted answer before the peer resolves it.
+    promptState(1, 2, 0, 6, false, true),
+    hitQuestion({ step: 1 }),
+    promptState(2, 2, 2, 0, false, true),
+    hitQuestion({ choice: 0 }),
+    promptState(2, 2, 2, 0, false, true),
+    capture,
+    { op: 'mark', name: 'reviewed-answer' },
+    promptState(1, 1),
+    press({ digit: 2 }),
+    promptState(1, 1, 2),
+    press('tab'),
+    press('space'),
+    promptState(1, 1, 1),
+    press('tab'),
+    press('space'),
+    promptState(1, 1, 2),
+    hitQuestion({ choice: 1 }),
+    promptState(1, 1, 2),
+    capture,
+    hitQuestion('advance'),
+    wait({ status: 'completed', sessions: 1, turns: 1, question: null, draft_bytes: 0, fault: false, editor: true }),
+    capture
+  ]
+}
+
 export const journeys = {
   screens,
+  'question-pair': { steps: answerPair() },
   'main-retry': retryMessage(true, unsent),
   'main-retry-text': retryMessage(false, unsent),
   'main-retry-empty': retryMessage(false, ''),
@@ -738,6 +811,38 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.equal(starts.length, hasSide ? 2 : 1, 'unexpected number of provider dispatches')
     assert.ok(ids.every(Boolean) && new Set(ids).size === ids.length, 'conversation reused')
     assert.equal(starts[0].input[0].text, question)
+    if (name === 'question-pair') {
+      assert.equal(params('turn/steer').length, 0, 'an answer steered the turn')
+      const exchange = []
+      let turn
+      for (const { direction, message } of trace) {
+        const { method, params: p, id } = message
+        if (direction === 'out' && (Object.hasOwn(message, 'result') || Object.hasOwn(message, 'error'))) {
+          exchange.push(['answer', id, message.result])
+        } else if (direction === 'in' && method === 'item/tool/requestUserInput') {
+          turn ??= p.turnId
+          assert.ok(turn && p.turnId === turn && p.threadId === ids[0], 'question left the original turn')
+          exchange.push(['question', id])
+        } else if (direction === 'in' && method === 'serverRequest/resolved') {
+          assert.equal(p.threadId, ids[0])
+          exchange.push(['resolved', p.requestId])
+        } else if (direction === 'in' && method === 'turn/completed') {
+          assert.equal(p.threadId, ids[0])
+          assert.equal(p.turn.id, turn)
+          exchange.push(['terminal', p.turn.status])
+        }
+      }
+      // The peer deliberately reuses the same digits with two different JSON types.
+      assert.deepEqual(exchange, [
+        ['question', 7],
+        ['answer', 7, { answers: { color: { answers: ['Violet'] }, shape: { answers: ['Square'] } } }],
+        ['resolved', 7],
+        ['question', '7'],
+        ['answer', '7', { answers: { color: { answers: ['Blue'] } } }],
+        ['resolved', '7'],
+        ['terminal', 'completed']
+      ])
+    }
     if (name === 'attachments') {
       const [, note, chart, image, paste] = starts[0].input
       assert.equal(starts[0].input.length, 5, 'unexpected or duplicated attachment')

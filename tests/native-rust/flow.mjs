@@ -30,6 +30,7 @@ const name = values.case ?? (values.steps || values.reply || values['first-run']
 assert.ok(!values.case || values.case === 'main' || Object.hasOwn(journeys, name), 'unknown journey')
 const journey = Object.hasOwn(journeys, name) ? journeys[name] : {}
 const reply = journey.reply ?? values.reply
+const questionPair = name === 'question-pair'
 const program =
   journey.steps ?? JSON.parse(await readFile(resolve(values.steps ?? 'apps/native/src/acceptance/steps.json'), 'utf8'))
 const temp = windows ? join(process.env.LOCALAPPDATA, 'Temp') : tmpdir()
@@ -85,7 +86,9 @@ Object.assign(env, {
       ? 'measure-reply'
       : journey.stream
         ? 'measure-stream'
-        : 'streamed',
+        : questionPair
+          ? name
+          : 'streamed',
   CODEX_HOME: path('store/codex-home'),
   RUST_BACKTRACE: '1'
 })
@@ -149,13 +152,14 @@ const soft = setTimeout(() => child.kill('SIGTERM'), 245000)
 const hard = setTimeout(() => child.kill('SIGKILL'), 250000)
 const parseLines = (bytes) => bytes.toString('utf8').trim().split(/\r?\n/).filter(Boolean).map(JSON.parse)
 const lines = async (file) => parseLines(await readFile(path(file)))
-async function observed(file, marker) {
-  while (child.exitCode === null && child.signalCode === null) {
+const deadline = Date.now() + 245000
+async function observed(file, marker, count = 1) {
+  while (child.exitCode === null && child.signalCode === null && Date.now() < deadline) {
     const log = await readFile(file, 'utf8').catch((err) => {
       if (err.code !== 'ENOENT') throw err
       return ''
     })
-    if (log.includes(marker)) return true
+    if (log.split(marker, count + 1).length > count) return true
     await delay(50)
   }
   return false
@@ -165,6 +169,16 @@ try {
   const eventsFile = path('evidence/events.jsonl')
   if (journey.retry && (await observed(eventsFile, '"name":"release-retry"'))) {
     await writeFile(join(control, 'continue'), '', { flag: 'wx' })
+  }
+  if (questionPair) {
+    const journal = join(control, 'peer.jsonl')
+    // A received answer, not a UI click or the peer's outgoing question, opens each gate.
+    for (const [index, flag] of ['resolution', 'second-resolution'].entries()) {
+      if (!(await observed(journal, '"stage":"answer"', index + 1))) break
+      if (index === 0 && !(await observed(eventsFile, '"name":"reviewed-answer"'))) break
+      await writeFile(join(control, flag), '', { flag: 'wx' })
+      if (index === 1) await writeFile(join(control, 'continue'), '', { flag: 'wx' })
+    }
   }
   // Release only the read fault. No new engine event should be necessary.
   if (journey.restoreTranscript && (await observed(eventsFile, '"name":"read-failed"'))) {

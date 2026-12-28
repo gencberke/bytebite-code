@@ -650,7 +650,7 @@ impl Desktop {
         let mut retry = HashSet::new();
         let mut controls = HashSet::new();
         for event in events {
-            self.responses.observe(&event);
+            self.observe_request_change(&event, window, cx);
             use EngineUpdate::*;
             match &event.update {
                 CheckoutSwitched { .. } => self.before_checkout(cx),

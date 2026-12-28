@@ -25,7 +25,7 @@ impl Indicator {
         // --agent-working and --agent-question are independent of the accent and
         // warning colors. These are the sRGB values of main.css's Tailwind tokens.
         let working = rgb(if p.dark { 0xf0b100 } else { 0xc07700 }).into();
-        let question = rgb(if p.dark { 0xff6900 } else { 0xf54900 }).into();
+        let question = p.agent_question();
         let (glyph, color, label) = match state {
             NeedsApproval => ("lock-circle", question, "Needs approval"),
             NeedsAnswer => ("question-mark-circle", question, "Needs answer"),

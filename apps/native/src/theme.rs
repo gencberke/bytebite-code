@@ -73,6 +73,11 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// The agent-question token is independent of the theme accent.
+    pub fn agent_question(&self) -> Hsla {
+        opaque(rgb(if self.dark { 0xff6900 } else { 0xf54900 }))
+    }
+
     /// The Neutral or Warm theme at the default contrast and text sizes.
     ///
     /// `dark` chooses the theme's dark (or light) colors. `warm` selects the built-in

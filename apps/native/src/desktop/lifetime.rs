@@ -170,6 +170,7 @@ impl Desktop {
         if self.closing() || !self.can_finish_close(hide, cx) {
             return;
         }
+        self.responses.cancel_question_advances();
         self.end_import(window, cx);
         if hide {
             if !self.flush_drafts() {

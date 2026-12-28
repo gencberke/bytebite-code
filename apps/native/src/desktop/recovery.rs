@@ -81,6 +81,7 @@ impl Desktop {
                         Delivery::Events(events) => this.apply(events, window, cx),
                         Delivery::Offline => {
                             this.online = false;
+                            this.responses.cancel_question_advances();
                             this.recovery.backoff.gap(Instant::now());
                             this.disconnect_import();
                             this.sync_usage_watch(cx);

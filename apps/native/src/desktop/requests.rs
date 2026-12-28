@@ -1,6 +1,7 @@
 //! The current session control is the authority for each response. A delegated
 //! request is displayed in the ancestor dock but stays owned by its child.
 mod controls;
+mod questions;
 
 use super::*;
 use bytebite_code_contracts::{ApprovalRequest, RequestStatus, SessionControl};
@@ -27,6 +28,7 @@ struct Form {
     selections: Vec<Vec<String>>,
     editors: Vec<Option<Entity<InputState>>>,
     submitted: Option<Submission>,
+    question: Option<questions::State>,
 }
 
 impl Form {
@@ -38,15 +40,22 @@ impl Form {
             selections: vec![],
             editors: vec![],
             submitted: None,
+            question: None,
         };
         if let Some(question) = &form.target.request.question {
-            for q in question.questions.iter().take(128) {
-                form.selections.push(vec![]);
-                form.editors.push(
-                    q.allow_free_text.then(|| {
-                        cx.new(|cx| InputState::new(window, cx).placeholder("Your answer"))
-                    }),
-                );
+            form.question = Some(questions::State::new(cx));
+            let count = question.questions.len();
+            if count <= 128 {
+                form.selections.resize_with(count, Vec::new);
+                form.editors.resize_with(count, || None);
+                if let Some(answers) = &question.answers {
+                    for (i, q) in question.questions.iter().enumerate() {
+                        if let Some(a) = answers.iter().find(|a| a.question_id == q.id) {
+                            form.selections[i].clone_from(&a.option_ids);
+                        }
+                    }
+                }
+                form.ensure_editor(0, window, cx);
             }
         }
         form
@@ -66,38 +75,10 @@ impl Form {
                     option_ids: self.selections[index].clone(),
                     text: self.editors[index]
                         .as_ref()
-                        .map_or_else(String::new, |e| e.read(cx).value().to_string()),
+                        .map_or_else(String::new, |e| e.read(cx).text().to_string()),
                 })
                 .collect(),
         )
-    }
-
-    fn choose(&mut self, index: usize, option: &str, window: &mut Window, cx: &mut Cx) {
-        let Some(q) = self
-            .target
-            .request
-            .question
-            .as_ref()
-            .and_then(|r| r.questions.get(index))
-        else {
-            return;
-        };
-        if self.submitted.is_some() || !q.options.iter().any(|o| o.id == option) {
-            return;
-        }
-        let choices = &mut self.selections[index];
-        if let Some(pos) = choices.iter().position(|o| o == option) {
-            choices.remove(pos);
-        } else {
-            if !q.multi_select {
-                choices.clear();
-                if let Some(editor) = &self.editors[index] {
-                    editor.update(cx, |e, cx| e.set_value("", window, cx));
-                }
-            }
-            choices.push(option.into());
-        }
-        cx.notify();
     }
 }
 
@@ -132,12 +113,14 @@ impl Desktop {
     }
 
     fn live_target(&self, key: TabId, expected: &Target) -> bool {
-        actionable(&expected.request)
-            && self
-                .responses
-                .forms
-                .get(&expected.key)
-                .is_some_and(|form| form.target.request == expected.request)
+        actionable(&expected.request) && self.displayed_target(key, expected)
+    }
+
+    fn displayed_target(&self, key: TabId, expected: &Target) -> bool {
+        self.responses
+            .forms
+            .get(&expected.key)
+            .is_some_and(|form| form.target.request == expected.request)
             && self.request_control(key).is_some_and(|control| {
                 self.responses
                     .dock(control)
@@ -167,6 +150,7 @@ impl Desktop {
         if self.send(command.clone(), cx)
             && let Some(form) = self.responses.forms.get_mut(&expected.key)
         {
+            form.cancel_advance();
             form.submitted = Some(Submission {
                 command: Box::new(command),
                 unconfirmed: false,
@@ -194,14 +178,23 @@ impl Desktop {
         if dock.targets.is_empty() && !waiting && dock.failed.is_empty() {
             return None;
         }
+        let height = (window.viewport_size().height.as_f32() * 0.46).clamp(210., 560.);
         let mut cards = column()
             .id(format!("request-{key}"))
-            .max_h(px(305.))
+            .max_h(px(height))
             .overflow_y_scroll()
             .w_full()
             .gap(px(8.));
-        for target in &dock.targets {
-            cards = cards.child(self.response_card(key, target, cx));
+        for (index, target) in dock.targets.iter().enumerate() {
+            if self.active_conversation(key) && target.request.question.is_some() {
+                self.mount_question(key, target, index == 0, window, cx);
+            }
+            let card = if target.request.question.is_some() {
+                self.question_card(key, target, height, window, cx)
+            } else {
+                self.response_card(key, target, cx)
+            };
+            cards = cards.child(card);
         }
         if waiting {
             cards = cards.child(caption("Waiting for the latest request status…", p));
@@ -282,26 +275,6 @@ impl Desktop {
             && submission.unconfirmed
         {
             card = card.child(caption("Delivery is unconfirmed.", p));
-            if submission.retry().is_some() && actionable(request) {
-                let expected = target.clone();
-                card = card.child(button(
-                    format!("retry-answer-{key}-{slot}"),
-                    "Retry answer",
-                    p,
-                    cx,
-                    move |this, _, cx| {
-                        if this.live_target(key, &expected)
-                            && let Some(command) = this.responses.forms[&expected.key]
-                                .submitted
-                                .as_ref()
-                                .and_then(Submission::retry)
-                                .cloned()
-                        {
-                            this.submit_response(command, &expected, cx);
-                        }
-                    },
-                ));
-            }
             return card;
         }
         if busy {
@@ -314,109 +287,27 @@ impl Desktop {
                 p,
             ));
         }
-        if let Some(questions) = &request.question {
-            for (index, q) in questions.questions.iter().take(128).enumerate() {
-                if let Some(header) = &q.header {
-                    card = card.child(caption(header.clone(), p));
-                }
-                card = card.child(
-                    div()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(q.prompt.clone()),
-                );
-                if q.optional {
-                    card = card.child(caption("Optional", p));
-                }
-                if q.multi_select {
-                    card = card.child(caption("Select all that apply.", p));
-                }
-                for (n, option) in q.options.iter().enumerate() {
-                    let selected = form.selections[index].contains(&option.id);
-                    let option_id = option.id.clone();
-                    let expected = target.clone();
-                    let select = action(
-                        format!("choice-{key}-{slot}-{index}-{n}"),
-                        option.label.clone(),
-                        p,
-                        cx,
-                        move |this, window, cx| {
-                            if this.current(key, &expected)
-                                && let Some(form) = this.responses.forms.get_mut(&expected.key)
-                            {
-                                form.choose(index, &option_id, window, cx);
-                            }
-                        },
-                    )
-                    .h_auto()
-                    .min_h(px(30.))
-                    .w_full()
-                    .px(px(6.))
-                    .gap(px(7.))
-                    .when(selected, |el| el.bg(p.selected))
-                    .child(mark(
-                        if selected {
-                            "check"
-                        } else if q.multi_select {
-                            "square"
-                        } else {
-                            "circle"
-                        },
-                        14.,
-                        p.muted,
-                    ))
-                    .child(
-                        column()
-                            .flex_1()
-                            .child(option.label.clone())
-                            .when_some(option.description.clone(), |el, note| {
-                                el.child(caption(note, p))
-                            }),
-                    );
-                    card = card.child(select);
-                }
-                if let Some(editor) = &form.editors[index] {
-                    card = card.child(Input::new(editor).aria_label(q.prompt.clone()));
-                }
-            }
+        for (index, option) in request.options.iter().enumerate() {
             let expected = target.clone();
-            card = card.child(
-                row().justify_end().child(
-                    button(
-                        format!("answer-{key}-{slot}"),
-                        "Submit",
-                        p,
-                        cx,
-                        move |this, _, cx| {
-                            this.answer(key, &expected, None, cx);
-                        },
-                    )
-                    .bg(p.accent)
-                    .text_color(p.accent_text),
-                ),
-            );
-        } else {
-            for (index, option) in request.options.iter().enumerate() {
-                let expected = target.clone();
-                let option_id = option.id.clone();
-                let mut entry = action(
-                    format!("approval-{key}-{slot}-{index}"),
-                    option.label.clone(),
-                    p,
-                    cx,
-                    move |this, _, cx| this.answer(key, &expected, Some(option_id.clone()), cx),
-                )
-                .h_auto()
-                .min_h(px(32.))
-                .p(px(7.))
-                .gap(px(8.))
-                .border_1()
-                .border_color(p.border)
-                .child(div().child(option.label.clone()));
-                if !option.detail.is_empty() {
-                    entry = entry.child(caption(option.detail.clone(), p).flex_1());
-                }
-                card = card.child(entry);
+            let option_id = option.id.clone();
+            let mut entry = action(
+                format!("approval-{key}-{slot}-{index}"),
+                option.label.clone(),
+                p,
+                cx,
+                move |this, _, cx| this.answer(key, &expected, Some(option_id.clone()), cx),
+            )
+            .h_auto()
+            .min_h(px(32.))
+            .p(px(7.))
+            .gap(px(8.))
+            .border_1()
+            .border_color(p.border)
+            .child(div().child(option.label.clone()));
+            if !option.detail.is_empty() {
+                entry = entry.child(caption(option.detail.clone(), p).flex_1());
             }
+            card = card.child(entry);
         }
         card
     }

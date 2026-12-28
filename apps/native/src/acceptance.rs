@@ -94,6 +94,9 @@ enum Step {
     ClickStop,
     ClickEditQueued,
     ClickRemoveQueued,
+    ClickQuestion {
+        control: QuestionControl,
+    },
     ClickRetry,
     ClickExport,
     ClickRefresh,
@@ -108,6 +111,7 @@ enum Step {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum InputTarget {
+    Answer,
     Side,
     Queue,
     Search,
@@ -116,6 +120,8 @@ enum InputTarget {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Key {
+    Digit(u8),
+    Backspace,
     Up,
     Down,
     Home,
@@ -434,6 +440,7 @@ impl Plan {
                 Step::ClickStop
                 | Step::ClickEditQueued
                 | Step::ClickRemoveQueued
+                | Step::ClickQuestion { .. }
                 | Step::ClickRetry
                 | Step::ClickExport
                 | Step::ClickRefresh
@@ -452,6 +459,7 @@ impl Plan {
                             Step::ClickStop => Control::Stop,
                             Step::ClickEditQueued => Control::EditQueued,
                             Step::ClickRemoveQueued => Control::RemoveQueued,
+                            Step::ClickQuestion { control } => Control::Question(*control),
                             Step::ClickRetry => Control::Retry,
                             Step::ClickExport => Control::ExportCommand,
                             Step::ClickRefresh => Control::HistoryCheck,
@@ -560,6 +568,9 @@ impl Plan {
                     let valid = |w: &Window, cx: &App| {
                         desktop
                             .read_with(cx, |d, cx| match target {
+                                InputTarget::Answer => {
+                                    d.driver_question(w, cx).is_some_and(|q| q.editing)
+                                }
                                 InputTarget::Side => d.driver_side_editor(w, cx),
                                 InputTarget::Queue => d.queue_edit_focused(d.active, w, cx),
                                 InputTarget::Search => d
@@ -659,6 +670,9 @@ impl Plan {
                 })??,
                 Step::Key { key } => cx.update(|w, cx| -> Result<()> {
                     let name = match key {
+                        Key::Digit(n) => *["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+                            .get(*n as usize)
+                            .context("expected one digit")?,
                         Key::Enter => {
                             require_editor(desktop, w, cx)?;
                             "enter"
@@ -667,6 +681,7 @@ impl Plan {
                             require_branch_search(desktop, w, cx)?;
                             "enter"
                         }
+                        Key::Backspace => "backspace",
                         Key::Up => "up",
                         Key::Down => "down",
                         Key::Home => "home",
@@ -814,6 +829,11 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
     });
     if let Some(values) = state.as_object_mut() {
         values.extend([
+            (
+                "suggestions".into(),
+                json!(d.suggestions.read(cx).is_open()),
+            ),
+            ("question".into(), json!(d.driver_question(w, cx))),
             ("session_id".into(), json!(turn.map(|t| &t.session_id))),
             (
                 "stop_pending".into(),
@@ -943,10 +963,34 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
     state
 }
 
+#[derive(Serialize)]
+pub(super) struct QuestionState {
+    pub step: usize,
+    pub count: usize,
+    pub locked: bool,
+    pub choices: Vec<usize>,
+    pub bytes: usize,
+    pub editing: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum QuestionControl {
+    Step(usize),
+    Choice(usize),
+    Field,
+    Advance,
+}
+
+pub(super) fn question_target(key: TabId, control: QuestionControl) -> impl IntoElement {
+    control_target(key, Control::Question(control))
+}
+
 // Measure only the requested control in the active tab during this frame.
 // This absolute canvas has no hitbox, layout contribution or visible content.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Control {
+    Question(QuestionControl),
     Stop,
     EditQueued,
     RemoveQueued,
@@ -963,6 +1007,9 @@ impl Control {
         };
         match self {
             Self::Workspace => d.popover.is_none() && tab.session.is_none() && !d.covered(),
+            Self::Question(_) => {
+                d.popover.is_none() && !d.covered() && d.online && tab.session.is_some()
+            }
             Self::Stop => {
                 d.popover.is_none()
                     && tab
