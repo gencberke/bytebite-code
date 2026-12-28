@@ -352,7 +352,7 @@ impl Engine {
         instance: &str,
         revision: Option<&str>,
         import: Option<Admission<'_>>,
-        mut refresh: Option<&mut refresh::Refresh>,
+        mut refresh: Option<&mut refresh::Refresh<'_>>,
         review: Option<&RemoteReview<'_>>,
     ) -> Result<(ExternalSessions, Option<std::path::PathBuf>), String> {
         let (epoch, project, adapter, binding, history_revision, saved_home) = {

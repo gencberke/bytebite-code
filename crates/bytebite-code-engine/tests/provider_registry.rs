@@ -1606,7 +1606,13 @@ async fn import_from_named_profile(keep_duplicate: bool) {
             layout: TranscriptLayout::Codex,
             header: |line, _| {
                 Ok(bytebite_code_provider::external_history::HistoryHeader {
-                    workspace: Some(String::from_utf8_lossy(line).into_owned()),
+                    workspace: Some(
+                        String::from_utf8_lossy(line)
+                            .split('\t')
+                            .next()
+                            .unwrap()
+                            .into(),
+                    ),
                     conversation_id: None,
                 })
             },
@@ -1614,22 +1620,31 @@ async fn import_from_named_profile(keep_duplicate: bool) {
                 if COUNT {
                     READS.fetch_add(1, Ordering::SeqCst);
                 }
-                let mut workspace = String::new();
+                let mut transcript = String::new();
                 source
                     .input
-                    .read_to_string(&mut workspace)
+                    .read_to_string(&mut transcript)
                     .map_err(|_| HistoryError::Malformed)?;
+                let mut fields = transcript.split('\t');
+                let workspace = fields.next().unwrap();
                 Ok(ExternalHistory {
                     settled: true,
                     conversation_id: "4f607aed-bc67-4768-86b7-b598d6ed1cd6".into(),
                     workspace: workspace.into(),
                     title: None,
                     model: Some("model".into()),
-                    messages: vec![HistoryMessage {
-                        author: Author::User,
-                        text: "original".into(),
-                        timestamp_ms: source.modified_ms,
-                    }],
+                    messages: fields
+                        .enumerate()
+                        .map(|(index, text)| HistoryMessage {
+                            author: if index % 2 == 0 {
+                                Author::User
+                            } else {
+                                Author::Assistant
+                            },
+                            text: text.into(),
+                            timestamp_ms: source.modified_ms,
+                        })
+                        .collect(),
                     omitted: 0,
                 })
             },
@@ -1642,11 +1657,9 @@ async fn import_from_named_profile(keep_duplicate: bool) {
     std::fs::create_dir_all(&folder).unwrap();
     let work = root.join("work");
     std::fs::create_dir(&work).unwrap();
-    std::fs::write(
-        folder.join("rollout-original.jsonl"),
-        work.to_str().unwrap(),
-    )
-    .unwrap();
+    let transcript = folder.join("rollout-original.jsonl");
+    let original = format!("{}\toriginal\tanswer", work.display());
+    std::fs::write(&transcript, &original).unwrap();
     let open = || {
         let providers = registry("default", &Peer::new("builtin"), None)
             .with_named_provider_factory(move |profile| {
@@ -1684,7 +1697,7 @@ async fn import_from_named_profile(keep_duplicate: bool) {
     // A second transcript with the same conversation id makes the first
     // read-only. Removing the older copy must require a new review.
     let duplicate = folder.join("rollout-duplicate.jsonl");
-    std::fs::write(&duplicate, work.to_str().unwrap()).unwrap();
+    std::fs::write(&duplicate, &original).unwrap();
     std::fs::File::options()
         .write(true)
         .open(&duplicate)
@@ -1742,6 +1755,16 @@ async fn import_from_named_profile(keep_duplicate: bool) {
         session,
         "a committed receipt survives cancellation"
     );
+    // Closing the panel while the reader runs must leave the saved prefix
+    // intact. A fresh request can still append the entire exchange.
+    std::fs::write(&transcript, format!("{original}\tquestion\treply")).unwrap();
+    let before = READS.load(Ordering::SeqCst);
+    let cancelled = engine.refresh_external_session_until_cancelled(&session, &|| {
+        READS.load(Ordering::SeqCst) > before
+    });
+    assert!(cancelled.is_err(), "{cancelled:?}");
+    assert_eq!(engine.detail(&session).unwrap().session.items.len(), 2);
+    assert_eq!(engine.refresh_external_session(&session).unwrap(), 2);
     assert!(
         edit_profile(
             &engine,
@@ -1760,6 +1783,6 @@ async fn import_from_named_profile(keep_duplicate: bool) {
     let sent = send(&engine, "follow-up", &session);
     assert!(sent.accepted, "{sent:?}");
     assert_eq!(READS.load(Ordering::SeqCst) - before, 1);
-    settled(&engine, &session, 2).await;
+    settled(&engine, &session, 3).await;
     engine.shutdown().await;
 }

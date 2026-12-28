@@ -9,7 +9,8 @@ const CONFLICT: &str = "Local history differs from this session. Neither history
 const BUSY: &str = "Finish work and quit both clients, then reopen ByteBite to check for messages.";
 const UNAVAILABLE: &str = "Saved history is unavailable.";
 
-pub(super) struct Refresh {
+pub(super) struct Refresh<'a> {
+    cancelled: &'a dyn Fn() -> bool,
     pub native: String,
     pub added: u32,
     summary: SessionSummary,
@@ -20,6 +21,16 @@ pub(super) struct Refresh {
 
 impl Engine {
     pub fn refresh_external_session(&self, id: &str) -> Result<u32, String> {
+        self.refresh_external_session_until_cancelled(id, &|| false)
+    }
+
+    /// Polled under the admission lock. Only read a cancellation flag or
+    /// deadline here, never call back into the engine.
+    pub fn refresh_external_session_until_cancelled(
+        &self,
+        id: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<u32, String> {
         let state = self.0.lock_state()?;
         let session = state.sessions.get(id).ok_or(STALE)?;
         let summary = &session.summary;
@@ -35,6 +46,7 @@ impl Engine {
             .filter(|id| uuid::Uuid::parse_str(id).is_ok())
             .ok_or(STALE)?;
         let mut target = Refresh {
+            cancelled,
             native: native.clone(),
             added: 0,
             summary: summary.clone(),
@@ -51,7 +63,7 @@ impl Engine {
     }
 }
 
-impl Refresh {
+impl Refresh<'_> {
     pub(super) fn check(&self, state: &State) -> Result<(), String> {
         let id = &self.summary.id;
         let session = state.sessions.get(id).ok_or(STALE)?;
@@ -73,6 +85,7 @@ impl Refresh {
         if session.summary != self.summary
             || session.next_turn != self.next_turn
             || session.next_item != self.next_item
+            || (self.cancelled)()
         {
             return Err(STALE.into());
         }
