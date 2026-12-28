@@ -88,6 +88,7 @@ enum Step {
         new_session: bool,
     },
     ClickStop,
+    ClickRemoveQueued,
     ClickRetry,
     ClickExport,
     ClickRefresh,
@@ -403,6 +404,7 @@ impl Plan {
                     }
                 }
                 Step::ClickStop
+                | Step::ClickRemoveQueued
                 | Step::ClickRetry
                 | Step::ClickExport
                 | Step::ClickRefresh
@@ -419,6 +421,7 @@ impl Plan {
                     } else {
                         let control = match step {
                             Step::ClickStop => Control::Stop,
+                            Step::ClickRemoveQueued => Control::RemoveQueued,
                             Step::ClickRetry => Control::Retry,
                             Step::ClickExport => Control::ExportCommand,
                             Step::ClickRefresh => Control::HistoryCheck,
@@ -782,6 +785,14 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
         values.extend([
             ("session_id".into(), json!(turn.map(|t| &t.session_id))),
             (
+                "queued".into(),
+                json!(d.summary(d.active).map(|s| s.queue.entries.len())),
+            ),
+            (
+                "queue_waiting".into(),
+                json!(Control::RemoveQueued.enabled(d)),
+            ),
+            (
                 "runtime_present".into(),
                 json!(history.map(|h| h.control.runtime_present)),
             ),
@@ -876,6 +887,7 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Control {
     Stop,
+    RemoveQueued,
     Retry,
     ExportCommand,
     HistoryCheck,
@@ -894,6 +906,13 @@ impl Control {
                     && tab
                         .active_turn()
                         .is_some_and(|turn| turn.status == super::TurnStatus::Working)
+            }
+            Self::RemoveQueued => {
+                d.popover.is_none()
+                    && tab.sending.is_none()
+                    && d.summary(d.active).is_some_and(|s| {
+                        s.queue.entries.len() == 1 && s.queue.entries[0].delivery_turn_id.is_none()
+                    })
             }
             Self::Retry => {
                 d.popover.is_none()

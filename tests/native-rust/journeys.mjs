@@ -366,6 +366,27 @@ export const journeys = {
       capture
     ]
   },
+  'queue-remove': {
+    steps: [
+      wait({ online: true, model_ready: true, onboarding: false, editor: true }),
+      { op: 'resize', width: 1280, height: 850 },
+      wait({ width: 1280, height: 850 }),
+      { op: 'text', text: question },
+      press('enter'),
+      wait({ sessions: 1, status: 'working', reply_bytes: 67, draft_bytes: 0, editor: true, queued: 0 }),
+      capture,
+      { op: 'text', text: 'Remove this follow up' },
+      press('enter'),
+      wait({ status: 'working', turns: 1, queued: 1, queue_waiting: true, draft_bytes: 0, fault: false }),
+      capture,
+      { op: 'click_remove_queued' },
+      wait({ status: 'working', turns: 1, queued: 0, fault: false }),
+      capture,
+      { op: 'click_stop' },
+      wait({ status: 'interrupted', turns: 1, queued: 0, fault: false }),
+      capture
+    ]
+  },
   'main-stop': {
     unavailableMainHistory: true,
     steps: [
@@ -488,7 +509,19 @@ export function checkDelivery(name, trace, events, beforeRetry) {
         assert.deepEqual(starts[1][field], starts[0][field], 'side request changed ' + field)
       }
     }
-    if (name === 'main-stop') {
+    if (name === 'queue-remove') {
+      assert.equal(starts[0].input.length, 1, 'unexpected provider input')
+      assert.equal(params('turn/steer').length, 0, 'queued message steered the running turn')
+      const frames = events.filter((e) => e.capture).map((e) => e.state)
+      assert.equal(frames.length, 4)
+      const [running] = frames
+      assert.ok(running.session_id && running.turn_id)
+      for (const frame of frames.slice(1)) {
+        assert.equal(frame.session_id, running.session_id, 'session changed')
+        assert.equal(frame.turn_id, running.turn_id, 'original turn changed')
+      }
+    }
+    if (name === 'main-stop' || name === 'queue-remove') {
       const delta = trace.find((e) => e.direction === 'in' && e.message.method === 'item/agentMessage/delta')
       const target = delta?.message.params
       assert.ok(target?.turnId && target.threadId === ids[0], 'missing provider stream for the submitted turn')
@@ -500,7 +533,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     }
     assert.deepEqual(
       interrupts,
-      ['side-stop', 'main-stop', 'main', 'screens'].includes(name) ? [...ids].reverse() : [],
+      ['side-stop', 'main-stop', 'queue-remove', 'main', 'screens'].includes(name) ? [...ids].reverse() : [],
       'wrong interrupt target or duplicate'
     )
   }

@@ -651,14 +651,20 @@ impl Desktop {
                         session_id: session.id.clone(),
                         message_id: entry.id.clone(),
                     };
-                    line = line.child(icon(
+                    let remove = icon(
                         format!("remove-{uid}"),
                         "Delete queued message",
                         "x",
                         p,
                         cx,
                         move |this, _, cx| this.queue_command(key, command.clone(), &observed, cx),
+                    );
+                    #[cfg(feature = "driver")]
+                    let remove = remove.relative().child(acceptance::control_target(
+                        key,
+                        acceptance::Control::RemoveQueued,
                     ));
+                    line = line.child(remove);
                 }
                 let mut details = Vec::new();
                 if let Some(sender) = entry
