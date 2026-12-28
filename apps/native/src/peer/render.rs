@@ -69,6 +69,9 @@ impl PeerView {
                             .child(self.label.clone()),
                     ),
             );
+        if self.upload_in_progress(cx) {
+            sidebar = sidebar.child(self.note("Finish or cancel the upload first.").px_3());
+        }
         if self.reader_paused {
             return sidebar;
         }
@@ -188,7 +191,20 @@ impl Render for PeerView {
                 .child(
                     main.items_center()
                         .justify_center()
-                        .child(self.note("Connecting…")),
+                        .gap_2()
+                        .child(self.note("Connecting…"))
+                        .when(self.has_paused_transfer(cx), |area| {
+                            area.child(
+                                Button::new("cancel-paused-transfer")
+                                    .small()
+                                    .label("Cancel transfer")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if this.reader_paused && this.has_paused_transfer(cx) {
+                                            this.close_files(cx);
+                                        }
+                                    })),
+                            )
+                        }),
                 );
         }
         let title = self
@@ -213,9 +229,11 @@ impl Render for PeerView {
                     .font_weight(FontWeight::MEDIUM)
                     .child(title),
             );
-        if self.snapshot.is_none() && self.lease.is_some() {
+        if self.snapshot.is_none() && (self.lease.is_some() || self.paused_files.is_some()) {
             header = header
-                .child(self.note(if self.retry_count > 0 {
+                .child(self.note(if self.lease.is_none() {
+                    "Transfer paused"
+                } else if self.retry_count > 0 {
                     "Reconnecting…"
                 } else {
                     "Connecting…"
@@ -224,7 +242,13 @@ impl Render for PeerView {
                     Button::new("cancel-remote-retry")
                         .small()
                         .ghost()
-                        .label("Cancel")
+                        .label(if self.lease.is_none() {
+                            "Cancel transfer"
+                        } else if self.paused_files.is_some() {
+                            "Cancel transfer and retries"
+                        } else {
+                            "Cancel"
+                        })
                         .on_click(cx.listener(|this, _, _, cx| this.stop_reconnecting(cx))),
                 );
         }

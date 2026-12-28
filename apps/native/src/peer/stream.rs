@@ -118,8 +118,10 @@ impl PeerView {
         true
     }
 
-    fn disconnect(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn disconnect(&mut self, cx: &mut Context<Self>) {
+        let paused = self.take_paused_files(cx);
         self.offline(cx);
+        self.paused_files = paused;
         self.schedule_retry(cx);
     }
 

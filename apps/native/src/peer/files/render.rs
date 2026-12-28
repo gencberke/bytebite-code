@@ -260,18 +260,13 @@ impl Render for Files {
                     "Paused · {} · {} / {} bytes",
                     transfer.path, transfer.offset, transfer.size
                 ))
+                .child("The host discards paused transfers after 15 minutes of inactivity.")
                 .child(
                     row().child(self.back(cx, "Cancel")).child(
                         Button::new("resume-transfer")
                             .small()
                             .label("Resume")
-                            .on_click(cx.listener(|files, _, _, cx| {
-                                if let View::Paused(transfer) =
-                                    std::mem::replace(&mut files.view, View::Browse)
-                                {
-                                    files.drive(transfer, true, cx);
-                                }
-                            })),
+                            .on_click(cx.listener(|files, _, _, cx| files.resume(cx))),
                     ),
                 ),
             View::Download { path, bytes } => body

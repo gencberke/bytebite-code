@@ -49,6 +49,7 @@ pub enum PeerEvent {
 pub struct PeerView {
     remote: Remote,
     files: Option<Entity<files::Files>>,
+    paused_files: Option<files::Paused>,
     upload_unconfirmed: bool,
     terminal: Option<Entity<crate::terminal::Terminal>>,
     peer: Peer,
@@ -112,6 +113,7 @@ impl PeerView {
     ) -> Self {
         let mut view = Self {
             files: None,
+            paused_files: None,
             upload_unconfirmed: false,
             terminal: None,
             remote,

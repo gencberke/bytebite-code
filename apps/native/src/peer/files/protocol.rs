@@ -1,6 +1,7 @@
 //! All remote paths stay wire strings. The host owns filesystem confinement
 //! and rechecks directory identity and entry revision at publication.
 use super::{Peer, Remote, Scope};
+use crate::remote::owned_read;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bytebite_code_contracts::{RemoteFileEntry, RemoteIoCall as Call, RemoteIoReply as Reply};
 use sha2::{Digest, Sha256};
@@ -109,12 +110,12 @@ impl Route {
         // Return to the owning GPUI task between requests. A closed panel
         // must not continue to the session read after a slow lease refresh.
         let route = self.clone();
-        tokio::spawn(async move { route.remote.cursor(&route.peer).await })
+        owned_read(async move { route.remote.cursor(&route.peer).await })
             .await
             .map_err(|_| UNAVAILABLE)?
             .map_err(|_| UNAVAILABLE)?;
         let route = self.clone();
-        tokio::spawn(async move {
+        owned_read(async move {
             let view = route
                 .remote
                 .control(&route.peer, &route.session, &route.epoch)
@@ -133,9 +134,16 @@ impl Route {
 
     async fn call(&self, call: Call) -> Result<Reply> {
         let route = self.clone();
-        tokio::spawn(async move { route.remote.file(&route.peer, &route.session, call).await })
-            .await
-            .map_err(|_| UNAVAILABLE)?
+        // A read belongs to its panel. Once a write has been handed to the
+        // host, closing the panel cannot tell us whether the host applied it.
+        let write = matches!(call, Call::UploadChunk { .. } | Call::UploadCommit { .. });
+        let request = async move { route.remote.file(&route.peer, &route.session, call).await };
+        if write {
+            tokio::spawn(request).await
+        } else {
+            owned_read(request).await
+        }
+        .map_err(|_| UNAVAILABLE)?
     }
 
     pub async fn list(&self, path: String, after: Option<String>) -> Result<Page> {
@@ -335,6 +343,36 @@ fn block(reply: Reply, position: usize, remaining: usize, preview: bool) -> Resu
 }
 
 impl Transfer {
+    #[cfg(all(test, feature = "driver"))]
+    pub(super) fn paused(route: Route, writing: bool) -> Self {
+        let bytes = b"partially transferred".to_vec();
+        let offset = 4;
+        Self {
+            lease: Lease {
+                route,
+                id: "transfer".into(),
+                writing,
+                // The test owns no host lease to cancel.
+                committed: true,
+            },
+            path: "file.txt".into(),
+            size: bytes.len() as u64,
+            sha256: digest(&bytes),
+            limit: bytes.len(),
+            bytes: if writing {
+                bytes
+            } else {
+                bytes[..offset].to_vec()
+            },
+            offset,
+            preview: false,
+        }
+    }
+
+    pub(super) fn route(&self) -> &Route {
+        &self.lease.route
+    }
+
     pub fn upload(&self) -> bool {
         self.lease.writing
     }
@@ -361,16 +399,21 @@ impl Transfer {
             _ => Err("The transfer changed. Cancel it and start again.".into()),
         }
     }
-    pub async fn resume(&self) -> Result<()> {
-        let route = &self.lease.route;
-        route.check().await?;
-        let reply = route
-            .call(Call::TransferStatus {
-                session_id: route.session.clone(),
-                transfer_id: self.lease.id.clone(),
-                upload: self.upload(),
-            })
-            .await?;
+    /// The panel owns the paused bytes and lease while this read is pending.
+    pub fn resume_status(&self) -> impl Future<Output = Result<Reply>> + use<> {
+        let route = self.lease.route.clone();
+        let call = Call::TransferStatus {
+            session_id: route.session.clone(),
+            transfer_id: self.lease.id.clone(),
+            upload: self.upload(),
+        };
+        async move {
+            route.check().await?;
+            route.call(call).await
+        }
+    }
+
+    pub fn check_resume(&self, reply: Reply) -> Result<()> {
         self.acknowledged(reply, self.offset)
     }
     pub async fn step(&mut self) -> Result<()> {

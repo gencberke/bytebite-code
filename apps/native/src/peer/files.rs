@@ -21,11 +21,30 @@ enum UploadPhase {
     Committing,
 }
 
+// Keep only the incomplete transfer across a transient disconnect. The old
+// panel and its controls must not be reachable while access is unverified.
+pub(super) struct Paused {
+    folder: String,
+    transfer: Transfer,
+}
+
 impl PeerView {
+    pub(super) fn has_paused_transfer(&self, cx: &App) -> bool {
+        self.paused_files.is_some()
+            || self
+                .files
+                .as_ref()
+                .is_some_and(|panel| matches!(panel.read(cx).view, View::Paused(_)))
+    }
+
     pub(super) fn upload_in_progress(&self, cx: &App) -> bool {
         self.files
             .as_ref()
             .is_some_and(|panel| panel.read(cx).writing())
+            || self
+                .paused_files
+                .as_ref()
+                .is_some_and(|p| p.transfer.upload())
     }
 
     pub(super) fn files_allowed(&self) -> bool {
@@ -63,8 +82,12 @@ impl PeerView {
             workspace: view.control.summary.workspace.clone(),
         };
         let panel = cx.new(|cx| Files::new(route, self.palette, cx));
+        self.show_files(panel, cx);
+    }
+
+    fn show_files(&mut self, panel: Entity<Files>, cx: &mut Context<Self>) {
         // Refresh navigation only at transfer boundaries, not for every chunk.
-        let mut writing = false;
+        let mut writing = panel.read(cx).writing();
         cx.observe(&panel, move |peer, panel, cx| {
             // Only the peer displays uncertain outcomes, even while Files is open.
             if panel.read(cx).unconfirmed {
@@ -84,6 +107,7 @@ impl PeerView {
     }
 
     pub(super) fn close_files(&mut self, cx: &mut Context<Self>) {
+        self.paused_files = None;
         if let Some(files) = self.files.take() {
             // Revocation or disconnect must still release the panel. Its usual
             // notice is replaced on reconnect, so keep the uncertain outcome.
@@ -98,16 +122,52 @@ impl PeerView {
         }
     }
 
-    pub(super) fn sync_files(&mut self, settled: bool, cx: &mut Context<Self>) {
-        let Some(panel) = &self.files else { return };
-        let route = &panel.read(cx).route;
-        if !self.files_allowed()
-            || route.peer != self.peer
-            || Some(&route.session) != self.selected.as_ref()
-            || self.session.as_ref().is_none_or(|s| {
-                s.control.epoch != route.epoch || s.control.summary.workspace != route.workspace
+    pub(super) fn take_paused_files(&mut self, cx: &mut Context<Self>) -> Option<Paused> {
+        self.paused_files.take().or_else(|| {
+            self.files.as_ref()?.update(cx, |files, _| {
+                if !matches!(files.view, View::Paused(_)) {
+                    return None;
+                }
+                let View::Paused(transfer) = std::mem::replace(&mut files.view, View::Browse)
+                else {
+                    unreachable!()
+                };
+                Some(Paused {
+                    folder: std::mem::take(&mut files.folder),
+                    transfer,
+                })
             })
-        {
+        })
+    }
+
+    fn current_file_route(&self, route: &Route) -> bool {
+        self.files_allowed()
+            && route.peer == self.peer
+            && Some(&route.session) == self.selected.as_ref()
+            && self.session.as_ref().is_some_and(|s| {
+                s.control.epoch == route.epoch && s.control.summary.workspace == route.workspace
+            })
+    }
+
+    pub(super) fn sync_files(&mut self, settled: bool, cx: &mut Context<Self>) {
+        if let Some(Paused { folder, transfer }) = self.paused_files.take() {
+            if self.current_file_route(transfer.route()) {
+                let route = transfer.route().clone();
+                let panel = cx.new(|_| {
+                    let mut panel = Files::idle(route, self.palette, View::Paused(transfer));
+                    panel.folder = folder;
+                    // Reload on cancel. Never display the previous listing.
+                    panel.stale = true;
+                    panel
+                });
+                self.show_files(panel, cx);
+            } else {
+                self.notice = Some("The session changed. The paused transfer was stopped.".into());
+            }
+            return;
+        }
+        let Some(panel) = &self.files else { return };
+        if !self.current_file_route(&panel.read(cx).route) {
             self.close_files(cx);
         } else if settled {
             panel.update(cx, |files, cx| files.invalidate(cx));
@@ -158,13 +218,19 @@ pub(super) struct Files {
 
 impl Files {
     fn new(route: Route, palette: Palette, cx: &mut Context<Self>) -> Self {
-        let mut panel = Self {
+        let mut panel = Self::idle(route, palette, View::Browse);
+        panel.refresh(cx);
+        panel
+    }
+
+    fn idle(route: Route, palette: Palette, view: View) -> Self {
+        Self {
             route,
             palette,
             folder: String::new(),
             page: None,
             after: None,
-            view: View::Browse,
+            view,
             task: None,
             progress: String::new(),
             notice: None,
@@ -174,12 +240,10 @@ impl Files {
             unconfirmed: false,
             stale: false,
             closed: false,
-        };
-        panel.refresh(cx);
-        panel
+        }
     }
     pub(super) fn needs_connection(&self) -> bool {
-        self.task.is_some() || matches!(&self.view, View::Paused(_))
+        self.task.is_some()
     }
 
     fn writing(&self) -> bool {
@@ -371,7 +435,7 @@ impl Files {
             "Checking transfer…",
             cx,
             route.begin(path, upload, preview),
-            |files, transfer, cx| files.drive(transfer, false, cx),
+            |files, transfer, cx| files.drive(transfer, cx),
         );
     }
 
@@ -385,7 +449,25 @@ impl Files {
         Ok(())
     }
 
-    fn drive(&mut self, mut transfer: Transfer, resume: bool, cx: &mut Context<Self>) {
+    fn resume(&mut self, cx: &mut Context<Self>) {
+        let View::Paused(transfer) = &self.view else {
+            return;
+        };
+        let status = transfer.resume_status();
+        self.job("Checking transfer…", cx, status, |files, reply, cx| {
+            let View::Paused(transfer) = &files.view else {
+                return;
+            };
+            if let Err(error) = transfer.check_resume(reply) {
+                files.notice = Some(error);
+            } else if let View::Paused(transfer) = std::mem::replace(&mut files.view, View::Browse)
+            {
+                files.drive(transfer, cx);
+            }
+        });
+    }
+
+    fn drive(&mut self, mut transfer: Transfer, cx: &mut Context<Self>) {
         if self.closed || self.task.is_some() {
             return;
         }
@@ -402,9 +484,6 @@ impl Files {
         self.notice = None;
         self.task = Some(cx.spawn(async move |this, cx| {
             let operation = async {
-                if resume {
-                    transfer.resume().await?;
-                }
                 while transfer.more() {
                     transfer.step().await?;
                     let pause = this
