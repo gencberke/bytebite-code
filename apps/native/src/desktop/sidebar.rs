@@ -20,7 +20,7 @@ pub(super) struct State {
     opened: Option<String>,
     hidden: usize,
     pub(super) refresh: i64,
-    pub(super) has_ages: bool,
+    pub(super) row_refresh: std::cell::Cell<i64>,
     empty: bool,
 }
 
@@ -154,8 +154,6 @@ impl Desktop {
             .tabs
             .get(&self.active)
             .and_then(|t| t.session.as_deref());
-        let now = chrono::Utc::now().timestamp_millis();
-        let mut has_ages = false;
         let groups =
             self.sidebar_state
                 .grouped(&self.model, self.activity, selected, &self.host.directory);
@@ -190,18 +188,14 @@ impl Desktop {
                     && (selected == Some(&item.session.id) || kept(item.session, item.background));
                 (item, keep)
             });
-            shelf(&mut rows, key, shown, members, |item| {
-                has_ages = true;
-                Row::Session {
-                    source: item.source,
-                    session: item.session.id.clone(),
-                    index: item.index,
-                    background: item.background,
-                    layout,
-                }
+            shelf(&mut rows, key, shown, members, |item| Row::Session {
+                source: item.source,
+                session: item.session.id.clone(),
+                index: item.index,
+                background: item.background,
+                layout,
             });
         }
-        self.sidebar_state.has_ages = has_ages;
         if self.activity && rows.is_empty() && !self.sidebar_state.empty {
             rows.push(Row::Empty);
         }
@@ -221,41 +215,6 @@ impl Desktop {
                 .remeasure_items(prefix..rows.len() - suffix);
         }
         self.sidebar_rows = rows;
-        if !self.activity {
-            self.advance_project_clock(now);
-        }
-    }
-
-    // Project membership is independent of the read marks. Only the
-    // currently listed rows can need a new icon when this timer expires.
-    pub(super) fn advance_project_clock(&mut self, now: i64) {
-        self.sidebar_state.refresh = self
-            .sidebar_rows
-            .iter()
-            .filter_map(|row| {
-                let Row::Session {
-                    source: 0,
-                    index,
-                    background,
-                    session,
-                    ..
-                } = row
-                else {
-                    return None;
-                };
-                let s = self
-                    .model
-                    .snapshot
-                    .sessions
-                    .get(*index)
-                    .filter(|s| s.id == *session)?;
-                self.model
-                    .reads
-                    .expiry(s, session_state(s, *background))
-                    .filter(|&at| at > now)
-            })
-            .min()
-            .unwrap_or(i64::MAX);
     }
 
     pub(super) fn reveal_sidebar_selection(&mut self) {
@@ -621,7 +580,7 @@ impl Desktop {
             && !self.library
             && self.tabs.get(&self.active).and_then(|t| t.session.as_ref()) == Some(&s.id);
         let now = chrono::Utc::now().timestamp_millis();
-        let age = activity::age(s.last_activity_at_ms, now);
+        let (age, next_age) = activity::age_with_deadline(s.last_activity_at_ms, now);
         let cards = self
             .model
             .setting(SIDEBAR)
@@ -663,6 +622,13 @@ impl Desktop {
         }
         let details_first = !compact && layout != "title";
         let secondary = p.sidebar.blend(p.foreground.opacity(0.8));
+        let refresh = &self.sidebar_state.row_refresh;
+        if let Some(at) = status.and_then(|mark| mark.expires) {
+            refresh.set(refresh.get().min(at));
+        }
+        if !compact || (self.activity && status.is_none()) {
+            refresh.set(refresh.get().min(next_age));
+        }
         let age = caption(age, p).text_color(secondary);
         let mut details = row()
             .w_full()

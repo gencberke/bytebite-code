@@ -5,6 +5,8 @@
 //! never truncate a group; expansion, section folds and controls stay in the UI.
 
 mod activity_view;
+mod clock;
+pub use clock::sync_clock;
 mod filters;
 mod listed;
 pub(crate) use listed::listed_sessions;
@@ -21,7 +23,7 @@ use bytebite_code_contracts::{SettingsSnapshot, Snapshot};
 pub use activity_view::{ActivityRow, merged};
 pub use filters::ActivityFilters;
 pub use settings::{ActivityGrouping, sidebar_grouping};
-pub use time::age;
+pub use time::{age, age_with_deadline};
 
 /// One sidebar group: a section in Activity or a Pinned, Project or Recents
 /// group in Projects. `sessions` holds IDs or borrowed rows in display order.

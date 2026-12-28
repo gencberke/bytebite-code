@@ -2,22 +2,40 @@ use chrono::{DateTime, Datelike, Duration, Local, LocalResult, NaiveDate, TimeZo
 
 /// "now", then minutes, hours and days since the last activity.
 pub fn age(timestamp_ms: f64, now_ms: i64) -> String {
-    let elapsed = now_ms as f64 - timestamp_ms;
-    if elapsed.is_nan() {
-        return "now".into();
+    age_with_deadline(timestamp_ms, now_ms).0
+}
+
+/// First integer millisecond at which the displayed label changes. Ages
+/// advance relative to the Session timestamp, not the wall clock minute.
+pub fn age_with_deadline(timestamp_ms: f64, now_ms: i64) -> (String, i64) {
+    if !timestamp_ms.is_finite() {
+        return ("now".into(), i64::MAX);
     }
-    let minutes = (elapsed / 60_000.0).floor();
-    if minutes < 1.0 {
-        return "now".into();
-    }
-    if minutes < 60.0 {
-        return format!("{}m", minutes as i64);
-    }
-    let hours = (minutes / 60.0).floor();
-    if hours < 24.0 {
-        return format!("{}h", hours as i64);
-    }
-    format!("{}d", (hours / 24.0).floor() as i64)
+    let elapsed = (now_ms as f64 - timestamp_ms).max(0.0);
+    let (unit, suffix) = if elapsed < 3_600_000.0 {
+        (60_000.0, "m")
+    } else if elapsed < 86_400_000.0 {
+        (3_600_000.0, "h")
+    } else {
+        (86_400_000.0, "d")
+    };
+    let count = (elapsed / unit).floor();
+    let label = if count == 0.0 {
+        "now".into()
+    } else {
+        format!("{}{suffix}", count as i64)
+    };
+    let deadline = (timestamp_ms + (count + 1.0) * unit).ceil() as i64;
+    // An out-of-range remote timestamp can lose even a day to rounding.
+    // Never re-arm an already expired deadline for an unchanged label.
+    (
+        label,
+        if deadline > now_ms {
+            deadline
+        } else {
+            i64::MAX
+        },
+    )
 }
 
 /// The local midnight that starts the day of `ms`.

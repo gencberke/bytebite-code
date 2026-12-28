@@ -165,6 +165,22 @@ fn ids(result: &[Group]) -> Vec<String> {
 }
 
 #[test]
+fn ages_wake_at_the_session_boundary_and_change_units() {
+    let start = 12_345.25;
+    for (now, before, at, after) in [
+        (0, "now", 72_346, "1m"),
+        (3_600_000, "59m", 3_612_346, "1h"),
+        (3_612_346, "1h", 7_212_346, "2h"),
+        (86_400_000, "23h", 86_412_346, "1d"),
+        (86_412_346, "1d", 172_812_346, "2d"),
+    ] {
+        assert_eq!(age_with_deadline(start, now), (before.into(), at));
+        assert_eq!(age(start, at - 1), before);
+        assert_eq!(age(start, at), after);
+    }
+}
+
+#[test]
 fn age_rounds_down_to_minutes_hours_and_days() {
     let now = 1_000_000_000_i64;
     let cases = [

@@ -1,8 +1,62 @@
 //! A visible Activity list shares one lease across the connected computers.
 //! Each computer has one cancellable reader and no composer or history view.
 use super::*;
+use crate::activity::state::ReadTimes;
 use bytebite_code_contracts::{RemoteDeviceKind, SessionSummary};
 use std::collections::HashSet;
+
+/// Transient presentation state only. Never seed an overview or a grant
+/// from another view. The receiving reader must confirm the same revision
+/// or a later one on the exact same route before consuming these marks.
+pub struct ReadTransfer {
+    pub peer: Peer,
+    epoch: String,
+    sequence: u32,
+    reads: ReadTimes,
+}
+
+impl ReadTransfer {
+    pub fn retain_live(&mut self, now: i64) -> bool {
+        self.reads.retain_live(now)
+    }
+
+    fn take(peer: &Peer, snapshot: &Snapshot, reads: &mut ReadTimes) -> Option<Self> {
+        let reads = reads.take_live(chrono::Utc::now().timestamp_millis())?;
+        Some(Self {
+            peer: peer.clone(),
+            epoch: snapshot.epoch.clone(),
+            sequence: snapshot.sequence,
+            reads,
+        })
+    }
+
+    /// A reconnect needs its revision floor even when no mark is still live.
+    pub(super) fn reconnect(peer: &Peer, snapshot: &Snapshot, reads: &mut ReadTimes) -> Self {
+        Self {
+            peer: peer.clone(),
+            epoch: snapshot.epoch.clone(),
+            sequence: snapshot.sequence,
+            reads: reads
+                .take_live(chrono::Utc::now().timestamp_millis())
+                .unwrap_or_default(),
+        }
+    }
+
+    pub(super) fn floor(&self, peer: &Peer) -> Option<(String, u32)> {
+        (&self.peer == peer).then(|| (self.epoch.clone(), self.sequence))
+    }
+
+    pub(super) fn restore(mut self, peer: &Peer, next: &Snapshot, now: i64) -> ReadTimes {
+        if self.peer != *peer
+            || self.epoch != next.epoch
+            || next.sequence < self.sequence
+            || !self.retain_live(now)
+        {
+            return ReadTimes::default();
+        }
+        self.reads.restore(next, now)
+    }
+}
 
 pub struct ActivityComputer {
     pub peer: Peer,
@@ -12,17 +66,21 @@ pub struct ActivityComputer {
     pub reads: crate::activity::state::ReadTimes,
 }
 
-fn readable(remote: &Remote, peer: &Peer) -> bool {
-    remote
-        .grant_changes()
-        .borrow()
-        .as_ref()
-        .is_some_and(|d| d.lists(peer))
-}
-
 impl ActivityComputer {
+    pub fn take_reads(&mut self) -> Option<ReadTransfer> {
+        ReadTransfer::take(&self.peer, &self.snapshot, &mut self.reads)
+    }
+
+    pub fn resume_reads(&mut self, transfer: ReadTransfer) {
+        self.reads = transfer.restore(
+            &self.peer,
+            &self.snapshot,
+            chrono::Utc::now().timestamp_millis(),
+        );
+    }
+
     pub fn current(&self, remote: &Remote) -> bool {
-        readable(remote, &self.peer)
+        remote.readable(&self.peer)
     }
 }
 
@@ -99,7 +157,7 @@ impl ActivityLease {
             }
             .ok()?;
             Some(ActivityInventory::from_status(&status, |peer| {
-                readable(&remote, peer)
+                remote.readable(peer)
             }))
         })
         .await
@@ -143,6 +201,8 @@ impl ActivityLease {
 }
 
 impl ActivityInventory {
+    pub const MAX_COMPUTERS: usize = 4;
+
     fn uncertain() -> Self {
         Self {
             incomplete: true,
@@ -152,7 +212,6 @@ impl ActivityInventory {
     }
 
     fn from_status(status: &crate::remote::Status, allowed: impl Fn(&Peer) -> bool) -> Self {
-        const MAX_COMPUTERS: usize = 4;
         let mut result = Self::default();
         let client = &status.client;
         if client.message.is_some() {
@@ -193,7 +252,7 @@ impl ActivityInventory {
                 result.incomplete = true;
                 continue;
             }
-            if result.sources.len() == MAX_COMPUTERS {
+            if result.sources.len() == Self::MAX_COMPUTERS {
                 result.incomplete = true;
                 break;
             }
@@ -223,6 +282,75 @@ impl ActivityInventory {
     }
 }
 
+/// A revision only orders snapshots from one store.
+pub(super) fn stale(next: &Snapshot, floor: Option<&(String, u32)>) -> bool {
+    floor.is_some_and(|(epoch, sequence)| next.epoch == *epoch && next.sequence < *sequence)
+}
+
+pub(super) fn requested_ids(ids: &[String]) -> Option<HashSet<&str>> {
+    if ids.is_empty() || ids.len() > 32 {
+        return None;
+    }
+    let mut requested = HashSet::with_capacity(ids.len());
+    for id in ids {
+        if id.is_empty() || id.len() > 256 || !requested.insert(id.as_str()) {
+            return None;
+        }
+    }
+    Some(requested)
+}
+
+pub(super) fn valid_rows(mut requested: HashSet<&str>, rows: &[SessionSummary]) -> bool {
+    rows.len() <= requested.len()
+        && rows
+            .iter()
+            .all(|row| row.archive.is_none() && requested.remove(row.id.as_str()))
+}
+
+/// Both readers validate their own source before publishing a delta.
+/// Capture read transitions during the existing removal pass.
+pub(super) fn apply_rows(
+    snapshot: &mut Snapshot,
+    reads: &mut ReadTimes,
+    changed: &HashSet<&str>,
+    rows: Vec<SessionSummary>,
+    sequence: u32,
+    limit: usize,
+) -> bool {
+    // Only count replacements when adding every reply could exceed the cap.
+    if snapshot.sessions.len() + rows.len() > limit
+        && snapshot
+            .sessions
+            .iter()
+            .filter(|s| !changed.contains(s.id.as_str()))
+            .count()
+            + rows.len()
+            > limit
+    {
+        return false;
+    }
+    let now = chrono::Utc::now().timestamp_millis();
+    snapshot.sessions.retain(|old| {
+        if !changed.contains(old.id.as_str()) {
+            return true;
+        }
+        if let Some(next) = rows.iter().find(|row| row.id == old.id) {
+            reads.changed(old, next, now);
+        } else {
+            reads.forget(&old.id);
+        }
+        false
+    });
+    snapshot.sessions.extend(rows);
+    snapshot.sessions.sort_by(|a, b| {
+        b.last_activity_at_ms
+            .total_cmp(&a.last_activity_at_ms)
+            .then(a.id.cmp(&b.id))
+    });
+    snapshot.sequence = sequence;
+    true
+}
+
 impl ActivityChange {
     // A missing hint includes legacy hosts and a gap in the host change index.
     // Only echo IDs received from this very Wait, never IDs from a prior store.
@@ -237,13 +365,7 @@ impl ActivityChange {
                 .ok()
                 .map(|snapshot| Self::Full(Box::new(snapshot)));
         };
-        let mut seen = HashSet::new();
-        if ids
-            .iter()
-            .any(|id| id.is_empty() || id.len() > 256 || !seen.insert(id.as_str()))
-        {
-            return None;
-        }
+        let requested = requested_ids(&ids)?;
         let Reply::SessionRows {
             epoch,
             sequence,
@@ -252,9 +374,9 @@ impl ActivityChange {
         else {
             return None;
         };
-        if sessions.iter().any(|s| {
-            !seen.remove(s.id.as_str()) || s.archive.is_some() || s.side_chat_parent_id.is_some()
-        }) {
+        if !valid_rows(requested, &sessions)
+            || sessions.iter().any(|s| s.side_chat_parent_id.is_some())
+        {
             return None;
         }
         Some(Self::Rows {
@@ -310,34 +432,17 @@ impl ActivityChange {
                 if epoch != snapshot.epoch || sequence < snapshot.sequence {
                     return None;
                 }
-                let changed: HashSet<_> = ids.into_iter().collect();
-                let unchanged = snapshot
-                    .sessions
-                    .iter()
-                    .filter(|s| !changed.contains(&s.id))
-                    .count();
-                if unchanged + sessions.len() > Remote::ACTIVITY_LIMIT {
+                let changed: HashSet<_> = ids.iter().map(String::as_str).collect();
+                if !apply_rows(
+                    snapshot,
+                    &mut owner.reads,
+                    &changed,
+                    sessions,
+                    sequence,
+                    Remote::ACTIVITY_LIMIT,
+                ) {
                     return None;
                 }
-                let now = chrono::Utc::now().timestamp_millis();
-                snapshot.sessions.retain(|s| {
-                    if !changed.contains(&s.id) {
-                        return true;
-                    }
-                    if let Some(next) = sessions.iter().find(|next| next.id == s.id) {
-                        owner.reads.changed(s, next, now);
-                    } else {
-                        owner.reads.forget(&s.id);
-                    }
-                    false
-                });
-                snapshot.sessions.extend(sessions);
-                snapshot.sessions.sort_by(|a, b| {
-                    b.last_activity_at_ms
-                        .total_cmp(&a.last_activity_at_ms)
-                        .then(a.id.cmp(&b.id))
-                });
-                snapshot.sequence = sequence;
             }
         }
         Some(true)
@@ -356,7 +461,7 @@ impl ActivitySource {
             } else {
                 loop {
                     tokio::time::sleep(Duration::from_secs(2)).await;
-                    if !readable(&remote, &peer) {
+                    if !remote.readable(&peer) {
                         return None;
                     }
                     let (next, ids) = tokio::time::timeout(
@@ -372,7 +477,7 @@ impl ActivitySource {
                     }
                 }
             };
-            if !readable(&remote, &peer) {
+            if !remote.readable(&peer) {
                 return None;
             }
             let change = tokio::time::timeout(
@@ -390,9 +495,29 @@ impl ActivitySource {
         .flatten();
     }
 
-    pub fn publish(&mut self, remote: &Remote, items: &mut Vec<ActivityComputer>) -> Option<bool> {
+    pub fn publish(
+        &mut self,
+        remote: &Remote,
+        items: &mut Vec<ActivityComputer>,
+        incoming: Option<&ReadTransfer>,
+    ) -> Option<bool> {
+        if !remote.readable(&self.peer) {
+            self.pending = None;
+            return None;
+        }
+        self.install(items, incoming)
+    }
+
+    fn install(
+        &mut self,
+        items: &mut Vec<ActivityComputer>,
+        incoming: Option<&ReadTransfer>,
+    ) -> Option<bool> {
         let (cursor, change) = self.pending.take()?;
-        if !readable(remote, &self.peer) {
+        if let ActivityChange::Full(next) = &change
+            && stale(next, incoming.and_then(|r| r.floor(&self.peer)).as_ref())
+        {
+            // Leave the cursor and transfer untouched for the next lease.
             return None;
         }
         let updated = change.apply(self, items)?;
@@ -402,6 +527,45 @@ impl ActivitySource {
 }
 
 impl PeerView {
+    pub fn clear_read_marks(&mut self, directory: Option<&crate::remote::Directory>) {
+        if directory.is_none_or(|d| !d.lists(&self.peer)) {
+            self.receipt.pause();
+            self.activity_clock = None;
+            if directory.is_none_or(|d| !d.retains_read_grant(&self.peer)) {
+                self.receipt = Default::default();
+                self.reads = Default::default();
+                self.incoming_reads = None;
+            }
+        }
+    }
+
+    pub fn inherit_reads(&mut self, transfer: ReadTransfer) {
+        if self.peer == transfer.peer
+            && self.remote.readable(&self.peer)
+            && self
+                .reconnect_epoch
+                .as_ref()
+                .is_none_or(|epoch| epoch == &transfer.epoch)
+        {
+            self.incoming_reads = Some(transfer);
+        }
+    }
+
+    pub fn take_reads(&mut self) -> Option<ReadTransfer> {
+        self.activity_clock = None;
+        if !self.remote.readable(&self.peer) {
+            return None;
+        }
+        match &self.snapshot {
+            Some(_) if self.disconnected => None,
+            Some(snapshot) => ReadTransfer::take(&self.peer, snapshot, &mut self.reads),
+            // Leaving during a retry must not consume an unaccepted handoff.
+            None => self
+                .incoming_reads
+                .take_if(|r| r.retain_live(chrono::Utc::now().timestamp_millis())),
+        }
+    }
+
     /// Only seed a new reader. Its normal lease and overview must still verify
     /// the exact grant, epoch and session before any detail can be displayed.
     pub fn open_listed(&mut self, epoch: String, session: String) {
@@ -439,6 +603,102 @@ mod tests {
             "latestModelSelection":{"provider":"test","model":"test"},"pendingRequests":1
         })).unwrap()).collect();
         snapshot
+    }
+
+    #[::core::prelude::v1::test]
+    fn read_transfer_preserves_the_deadline_only_on_the_same_grant_and_epoch() {
+        use crate::activity::{ActivityFilters, ActivityGrouping, merged};
+        let mut source = ActivityInventory::from_status(&linked(), |_| true)
+            .sources
+            .pop()
+            .unwrap();
+        let mut original = snapshot(1);
+        let row = &mut original.sessions[0];
+        row.pending_requests = 0;
+        row.latest_turn_status = TurnStatus::Completed;
+        row.unread = true;
+        let mut items = vec![];
+        ActivityChange::Full(Box::new(original))
+            .apply(&source, &mut items)
+            .unwrap();
+        let mut read = items[0].snapshot.sessions[0].clone();
+        read.unread = false;
+        ActivityChange::Rows {
+            ids: vec![read.id.clone()],
+            epoch: "store".into(),
+            sequence: 11,
+            sessions: vec![read],
+        }
+        .apply(&source, &mut items)
+        .unwrap();
+
+        let project = |owner: &ActivityComputer, now| {
+            let (groups, _, deadline) = merged(
+                [(owner.peer.activity_id(), &owner.snapshot, &owner.reads)],
+                ActivityGrouping {
+                    attention: true,
+                    last_activity: false,
+                },
+                now,
+                &ActivityFilters::default(),
+                None,
+            );
+            (groups[0].id.clone(), deadline)
+        };
+        let now = chrono::Utc::now().timestamp_millis();
+        let (label, deadline) = project(&items[0], now);
+        assert_eq!(label, "done");
+        assert!(deadline > now && deadline <= now + 30_000);
+        let transfer = items[0].take_reads().unwrap();
+        let current = items.pop().unwrap().snapshot;
+        let mut stale = current.clone();
+        stale.sequence = 10;
+        stale.sessions[0].unread = true;
+        let previous_cursor = source.cursor.clone();
+        source.pending = Some(("old".into(), ActivityChange::Full(Box::new(stale))));
+        assert_eq!(source.install(&mut items, Some(&transfer)), None);
+        assert!(items.is_empty());
+        assert_eq!(source.cursor, previous_cursor);
+        source.pending = Some(("current".into(), ActivityChange::Full(Box::new(current))));
+        assert_eq!(source.install(&mut items, Some(&transfer)), Some(true));
+        assert_eq!(source.cursor, "current");
+        let mut next = items.pop().unwrap();
+        next.resume_reads(transfer);
+        assert_eq!(project(&next, deadline - 1), ("done".into(), deadline));
+        let idle = (String::from("recent"), i64::MAX);
+        assert_eq!(project(&next, deadline), idle);
+
+        // The same session id must never recover a mark from another source.
+        let mut changed =
+            super::super::retention::tests::status("account", "host", "different", &["read"]);
+        changed.client.origin = Some("server".into());
+        let other = ActivityInventory::from_status(&changed, |_| true)
+            .sources
+            .pop()
+            .unwrap()
+            .peer;
+        for (peer, epoch, sequence) in [
+            (other, "store", 11),
+            (source.peer.clone(), "replacement", 11),
+            (source.peer.clone(), "store", 10),
+        ] {
+            let mut old = next.snapshot.clone();
+            old.sessions[0].unread = true;
+            let mut reads = ReadTimes::default();
+            reads.reconcile(&old, &next.snapshot, now);
+            let transfer = ReadTransfer::take(&source.peer, &next.snapshot, &mut reads).unwrap();
+            let mut destination = ActivityComputer {
+                peer,
+                label: source.label.clone(),
+                laptop: false,
+                snapshot: next.snapshot.clone(),
+                reads: Default::default(),
+            };
+            destination.snapshot.epoch = epoch.into();
+            destination.snapshot.sequence = sequence;
+            destination.resume_reads(transfer);
+            assert_eq!(project(&destination, now), idle);
+        }
     }
 
     #[tokio::test]

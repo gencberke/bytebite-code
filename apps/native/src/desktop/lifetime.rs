@@ -12,35 +12,6 @@ pub(super) enum Phase {
 }
 
 impl Desktop {
-    /// The workbench combines visible tabs, list labels and the cached
-    /// projection into one wakeup. Unrelated renders leave its task alone.
-    pub(super) fn sync_sidebar_clock(&mut self, deadline: i64, cx: &mut Cx) {
-        if !self.usage_watch.visible || deadline == i64::MAX {
-            self.sidebar_clock = None;
-            return;
-        }
-        if self
-            .sidebar_clock
-            .as_ref()
-            .is_some_and(|(at, _)| *at == deadline)
-        {
-            return;
-        }
-        let task = cx.spawn(async move |view, cx| {
-            let delay = deadline
-                .saturating_sub(chrono::Utc::now().timestamp_millis())
-                .max(1);
-            cx.background_executor()
-                .timer(Duration::from_millis(delay as u64))
-                .await;
-            let _ = view.update(cx, |this, cx| {
-                this.sidebar_clock = None;
-                cx.notify();
-            });
-        });
-        self.sidebar_clock = Some((deadline, task));
-    }
-
     pub(super) fn sync_window_reads(&mut self, visible: bool, cx: &mut Cx) {
         if self.usage_watch.visible == visible {
             return;

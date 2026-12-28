@@ -140,6 +140,16 @@ impl Remote {
         self.drafts.directory.subscribe()
     }
 
+    /// A row or receipt needs only the current grant, not a subscription
+    /// for every visibility check during layout.
+    pub(crate) fn readable(&self, peer: &Peer) -> bool {
+        self.drafts
+            .directory
+            .borrow()
+            .as_ref()
+            .is_some_and(|d| d.lists(peer))
+    }
+
     async fn client_status(&self) -> Result<ClientRead, String> {
         self.read_client_status(self.client(ClientAction::Status))
             .await
@@ -265,6 +275,10 @@ mod tests {
 
     #[cfg(feature = "driver")]
     impl Remote {
+        pub(crate) fn test_reader_directory(&self, status: &RemoteClientStatus) {
+            self.drafts.reconcile(status);
+        }
+
         pub(crate) fn with_local_account(run: impl FnOnce(Remote)) {
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()

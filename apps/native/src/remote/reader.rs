@@ -14,6 +14,7 @@ const INVALID: &str = "The remote computer returned an unexpected response.";
 
 pub(crate) struct SessionView {
     pub control: Box<SessionControl>,
+    pub activity: String,
     pub revision: String,
     pub template: Option<Box<RemoteTemplate>>,
     pub editable: Option<Vec<String>>,
@@ -272,6 +273,7 @@ impl Remote {
         match self.agent(peer, call).await? {
             Reply::SessionView {
                 control,
+                activity,
                 revision,
                 template,
                 editable_queue_ids,
@@ -286,6 +288,7 @@ impl Remote {
             {
                 Ok(SessionView {
                     control,
+                    activity,
                     revision,
                     template,
                     editable: editable_queue_ids,

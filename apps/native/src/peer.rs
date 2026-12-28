@@ -2,7 +2,9 @@
 //! cross the desktop boundary. No Engine, local tabs or file handlers here.
 mod actions;
 mod activity;
-pub use activity::{ActivityComputer, ActivityInventory, ActivityLease, ActivitySource};
+pub use activity::{
+    ActivityComputer, ActivityInventory, ActivityLease, ActivitySource, ReadTransfer,
+};
 mod attachments;
 mod delivery;
 mod files;
@@ -14,6 +16,7 @@ mod lifecycle;
 mod locate;
 mod models;
 mod queue;
+mod read_receipt;
 mod render;
 mod requests;
 mod retention;
@@ -58,11 +61,15 @@ pub struct PeerView {
     // Namespace markdown caches, input and scroll state separately per visit.
     visit: String,
     snapshot: Option<Snapshot>,
+    reads: crate::activity::state::ReadTimes,
+    incoming_reads: Option<ReadTransfer>,
+    activity_clock: Option<(i64, Task<()>)>,
     selected: Option<String>,
     reconnect_epoch: Option<String>,
     retry_count: usize,
     archived: bool,
     session: Option<SessionView>,
+    receipt: read_receipt::Receipt,
     page: Option<HistoryPage<TurnOverview>>,
     items: Option<history::Activity>,
     timeline_scroll: Option<ScrollHandle>,
@@ -122,11 +129,15 @@ impl PeerView {
             palette: p,
             visit: Uuid::new_v4().to_string(),
             snapshot: None,
+            reads: Default::default(),
+            incoming_reads: None,
+            activity_clock: None,
             selected: None,
             reconnect_epoch: retained.key().map(|k| k.epoch.clone()),
             retry_count: 0,
             archived: false,
             session: None,
+            receipt: Default::default(),
             page: None,
             items: None,
             timeline_scroll: None,
@@ -236,6 +247,7 @@ impl PeerView {
         self.reading = None;
         self.park_edit();
         self.park_questions(cx);
+        self.receipt = Default::default();
         self.session = None;
         self.page = None;
         self.scroll = ScrollHandle::new();
@@ -280,29 +292,38 @@ impl PeerView {
         self.reload(None, cx);
     }
 
+    /// Older pages and a newly arrived control can briefly describe
+    /// different turns. Only the matching timeline exposes live controls.
+    fn live_history(&self) -> bool {
+        let (Some(view), Some(page)) = (&self.session, &self.page) else {
+            return false;
+        };
+        let control = &view.control;
+        !self.archived
+            && self.chunk.is_none()
+            && self.items.is_none()
+            && !page.has_newer
+            && page.session_id == control.session_id
+            && page.epoch == control.epoch
+            && page.entries.last().map(|turn| (&turn.id, turn.status))
+                == control
+                    .latest_turn
+                    .as_ref()
+                    .map(|turn| (&turn.id, turn.status))
+    }
+
     fn can_act(&self) -> bool {
         self.can_hide()
             && !self.disconnected
-            && !self.archived
+            && self.live_history()
             && self.jump.is_none()
             && self.peer.permits(Scope::Read)
             && self.files.is_none()
             && self.terminal.is_none()
             && self.loading.is_none()
             && self.reading.is_none()
-            && self.items.is_none()
-            && self.chunk.is_none()
             && self.session.as_ref().is_some_and(|s| {
-                self.page.as_ref().is_some_and(|p| {
-                    !p.has_newer
-                        && p.session_id == s.control.session_id
-                        && p.epoch == s.control.epoch
-                        && p.entries.last().map(|turn| (&turn.id, turn.status))
-                            == s.control
-                                .latest_turn
-                                .as_ref()
-                                .map(|turn| (&turn.id, turn.status))
-                }) && !s.revision.is_empty()
+                !s.revision.is_empty()
                     && s.control.summary.archive.is_none()
                     && Some(&s.control.session_id) == self.selected.as_ref()
             })

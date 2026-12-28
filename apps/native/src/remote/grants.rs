@@ -171,6 +171,15 @@ impl Directory {
         changed
     }
 
+    /// Retention only. A live route must still pass lists() before any read.
+    pub(crate) fn retains_read_grant(&self, peer: &Peer) -> bool {
+        peer.origin.as_ref() == Some(&self.origin)
+            && peer.account_id == self.account
+            && peer.client_id == self.client
+            && peer.permits(RemoteScope::Read)
+            && !self.revoked(peer)
+    }
+
     /// Losing a live route hides Activity rows without deleting parked work.
     pub fn lists(&self, peer: &Peer) -> bool {
         peer.origin.as_ref() == Some(&self.origin)

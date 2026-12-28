@@ -13,7 +13,9 @@ impl Desktop {
             if !peer.read(cx).can_close(cx) {
                 return false;
             }
-            self.remote_drafts = peer.update(cx, |view, cx| view.leave(cx));
+            let (drafts, reads) = peer.update(cx, |view, cx| (view.leave(cx), view.take_reads()));
+            self.remote_drafts = drafts;
+            self.sidebar_state.return_reads(reads);
             self.peer = None;
         }
         true
@@ -183,12 +185,20 @@ impl Desktop {
         self.settings = false;
         self.library = false;
         self.search = None;
+        self.sync_activity_computers(false, cx);
         let view = cx.new(|cx| {
-            let mut view =
-                PeerView::new(self.remote.clone(), peer, label, self.palette, retained, cx);
+            let mut view = PeerView::new(
+                self.remote.clone(),
+                peer.clone(),
+                label,
+                self.palette,
+                retained,
+                cx,
+            );
             if let Some((epoch, session)) = target {
                 view.open_listed(epoch, session);
             }
+            self.sidebar_state.transfer_to_reader(&peer, &mut view);
             view.set_window_visible(self.usage_watch.visible, cx);
             view
         });
@@ -209,7 +219,6 @@ impl Desktop {
             },
         )
         .detach();
-        self.sync_activity_computers(false, cx);
         self.peer = Some(view);
         self.focus.focus(window, cx);
         self.sync_surface(window, cx);

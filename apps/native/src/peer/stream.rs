@@ -1,6 +1,9 @@
 use super::*;
 use bytebite_code_contracts::SessionSummary;
 
+// The reader pages at most 256 batches of 32 sessions (remote/reader.rs).
+const OVERVIEW_LIMIT: usize = 256 * 32;
+
 enum Overview {
     Full(Box<Snapshot>, Option<Vec<String>>),
     Rows {
@@ -15,12 +18,12 @@ impl Overview {
         remote: &Remote,
         peer: &Peer,
         baseline: Option<(String, u32)>,
+        incoming: Option<(String, u32)>,
         ids: Option<Vec<String>>,
         protected: Option<(String, Vec<String>)>,
     ) -> Result<Self, String> {
-        if let (Some((epoch, sequence)), Some(ids)) = (baseline, ids)
-            && !ids.is_empty()
-            && ids.len() <= 32
+        if let (Some((epoch, sequence)), Some(ids)) = (baseline.as_ref(), ids)
+            && let Some(requested) = activity::requested_ids(&ids)
             && let Reply::SessionRows {
                 epoch: current,
                 sequence: next,
@@ -33,11 +36,9 @@ impl Overview {
                     },
                 )
                 .await?
-            && current == epoch
-            && next >= sequence
-            && sessions
-                .iter()
-                .all(|row| ids.contains(&row.id) && row.archive.is_none())
+            && &current == epoch
+            && next >= *sequence
+            && activity::valid_rows(requested, &sessions)
         {
             return Ok(Self::Rows {
                 ids,
@@ -46,31 +47,51 @@ impl Overview {
             });
         }
         let (snapshot, verified) = remote.reader_snapshot(peer, protected).await?;
+        Self::full(snapshot, verified, baseline.as_ref(), incoming.as_ref())
+    }
+
+    fn full(
+        snapshot: Snapshot,
+        verified: Option<Vec<String>>,
+        baseline: Option<&(String, u32)>,
+        incoming: Option<&(String, u32)>,
+    ) -> Result<Self, String> {
+        if activity::stale(&snapshot, baseline.or(incoming)) {
+            return Err("The remote session list is out of date.".into());
+        }
         Ok(Self::Full(Box::new(snapshot), verified))
     }
 
-    fn apply(self, snapshot: &mut Option<Snapshot>) -> Option<Vec<String>> {
+    fn apply(self, view: &mut PeerView) -> Result<Option<Vec<String>>, ()> {
         match self {
             Self::Full(next, verified) => {
-                *snapshot = Some(*next);
-                verified
+                let now = chrono::Utc::now().timestamp_millis();
+                if let Some(previous) = &view.snapshot {
+                    view.reads.reconcile(previous, &next, now);
+                } else if let Some(transfer) = view.incoming_reads.take() {
+                    view.reads = transfer.restore(&view.peer, &next, now);
+                }
+                view.snapshot = Some(*next);
+                Ok(verified)
             }
             Self::Rows {
                 ids,
                 rows,
                 sequence,
             } => {
-                if let Some(snapshot) = snapshot {
-                    snapshot.sessions.retain(|s| !ids.contains(&s.id));
-                    snapshot.sessions.extend(rows);
-                    snapshot.sequence = sequence;
-                    snapshot.sessions.sort_by(|a, b| {
-                        b.last_activity_at_ms
-                            .total_cmp(&a.last_activity_at_ms)
-                            .then(a.id.cmp(&b.id))
-                    });
+                let snapshot = view.snapshot.as_mut().ok_or(())?;
+                let changed = ids.iter().map(String::as_str).collect();
+                if !activity::apply_rows(
+                    snapshot,
+                    &mut view.reads,
+                    &changed,
+                    rows,
+                    sequence,
+                    OVERVIEW_LIMIT,
+                ) {
+                    return Err(());
                 }
-                Some(ids)
+                Ok(Some(ids))
             }
         }
     }
@@ -83,6 +104,8 @@ impl PeerView {
         }
         self.window_visible = visible;
         if !visible {
+            self.receipt.hide();
+            self.activity_clock = None;
             self.pause_idle_reader(cx);
         } else if self.reader_paused && self.lease.is_none() {
             // Check the exact grant and fetch a full overview before showing
@@ -120,7 +143,29 @@ impl PeerView {
 
     pub(super) fn disconnect(&mut self, cx: &mut Context<Self>) {
         let paused = self.take_paused_files(cx);
+        // Wait, the lease and the overview can all fail first. Carry only
+        // presentation state across a retry, never the old control or page.
+        self.receipt.pause();
+        let receipt = std::mem::take(&mut self.receipt);
+        let incoming = match &self.snapshot {
+            Some(snapshot) => Some(ReadTransfer::reconnect(
+                &self.peer,
+                snapshot,
+                &mut self.reads,
+            )),
+            None => self.incoming_reads.take(),
+        };
         self.offline(cx);
+        if self
+            .remote
+            .grant_changes()
+            .borrow()
+            .as_ref()
+            .is_some_and(|d| d.retains_read_grant(&self.peer))
+        {
+            self.receipt = receipt;
+            self.incoming_reads = incoming;
+        }
         self.paused_files = paused;
         self.schedule_retry(cx);
     }
@@ -160,6 +205,9 @@ impl PeerView {
     }
 
     fn offline(&mut self, cx: &mut Context<Self>) {
+        self.activity_clock = None;
+        self.incoming_reads = None;
+        self.reads = Default::default();
         self.reader_paused = false;
         self.lease = None;
         self.watch = None;
@@ -333,6 +381,9 @@ impl PeerView {
                 }
                 (epoch.clone(), ids)
             });
+        // A handoff supplies a revision floor, never a row baseline or a
+        // source of IDs to request from the host. Always fetch a full list first.
+        let incoming = self.incoming_reads.as_ref().and_then(|r| r.floor(&peer));
         let latest = self.reading.is_none()
             && self.items.is_none()
             && self.chunk.is_none()
@@ -343,7 +394,7 @@ impl PeerView {
                     remote.cursor(&peer).await?;
                 }
                 let prior = baseline.as_ref().map(|(epoch, _)| epoch.clone());
-                let overview = Overview::fetch(&remote, &peer, baseline, ids, protected).await?;
+                let overview = Overview::fetch(&remote, &peer, baseline, incoming, ids, protected).await?;
                 let epoch = match &overview {
                     Overview::Full(s, _) => s.epoch.as_str(),
                     Overview::Rows { .. } => prior.as_deref().unwrap_or_default(),
@@ -459,7 +510,10 @@ impl PeerView {
                     .as_ref()
                     .map(|s| s.epoch.clone())
                     .or_else(|| this.reconnect_epoch.take());
-                let refreshed_ids = overview.apply(&mut this.snapshot);
+                let Ok(refreshed_ids) = overview.apply(this) else {
+                    this.disconnect(cx);
+                    return;
+                };
                 let Some(snapshot) = this.snapshot.as_ref() else {
                     this.disconnect(cx);
                     return;
@@ -511,6 +565,7 @@ impl PeerView {
                         this.disconnect(cx);
                         return;
                     }
+                    this.receipt.adopt();
                     this.session = Some(view);
                     this.reconcile_questions();
                     this.restore_edit();
@@ -548,5 +603,114 @@ impl PeerView {
             });
         }));
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn finished() -> Snapshot {
+        serde_json::from_value(serde_json::json!({
+            "epoch":"store","sequence":11,"providerUpdates":{"checksEnabled":false,"entries":[]},
+            "projects":[],"sessions":[{
+                "id":"same","title":"Session","workspace":"test","provider":"test","providerInstance":"test",
+                "createdAtMs":0,"lastActivityAtMs":0,"latestTurnStatus":"completed",
+                "latestModelSelection":{"provider":"test","model":"test"},"pendingRequests":0
+            }]
+        })).unwrap()
+    }
+
+    #[::core::prelude::v1::test]
+    fn first_reader_overview_cannot_replay_unread_and_restart_the_grace_period() {
+        use crate::activity::state::SessionState;
+        use crate::peer::retention::tests::connected_peer;
+
+        let peer = connected_peer("account", "host", "grant", &["read"]);
+        let mut old = finished();
+        old.sessions[0].unread = true;
+        old.sequence = 10;
+        let mut owner = ActivityComputer {
+            peer: peer.clone(),
+            label: "Host".into(),
+            laptop: false,
+            snapshot: finished(),
+            reads: Default::default(),
+        };
+        let at = chrono::Utc::now().timestamp_millis() - 5_000;
+        owner.reads.reconcile(&old, &owner.snapshot, at);
+        let transfer = owner.take_reads().unwrap();
+        let floor = transfer.floor(&peer);
+        assert!(Overview::full(old.clone(), None, None, floor.as_ref()).is_err());
+        let other = connected_peer("account", "host", "other-grant", &["read"]);
+        assert!(Overview::full(old.clone(), None, None, transfer.floor(&other).as_ref()).is_ok());
+        old.epoch = "other-store".into();
+        assert!(Overview::full(old, None, None, floor.as_ref()).is_ok());
+        let Overview::Full(accepted, _) =
+            Overview::full(finished(), None, None, floor.as_ref()).unwrap()
+        else {
+            panic!("expected a full overview");
+        };
+        let reads = transfer.restore(&peer, &accepted, at + 5_000);
+        assert_eq!(
+            reads.expiry(&accepted.sessions[0], SessionState::Done),
+            Some(at + 30_000)
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn reader_delta_rejects_duplicates_and_overflow_but_allows_replacement_at_capacity() {
+        let mut snapshot = finished();
+        let mut reads = crate::activity::state::ReadTimes::default();
+        let row = snapshot.sessions[0].clone();
+        let ids = [row.id.clone(), "new".into()];
+        assert!(activity::requested_ids(&[row.id.clone(), row.id.clone()]).is_none());
+        assert!(!activity::valid_rows(
+            activity::requested_ids(&ids).unwrap(),
+            &[row.clone(), row.clone()]
+        ));
+        snapshot.sessions.extend((1..OVERVIEW_LIMIT).map(|index| {
+            let mut entry = row.clone();
+            entry.id = index.to_string();
+            entry
+        }));
+        let mut added = row.clone();
+        added.id = "new".into();
+        let insert = activity::requested_ids(&ids[1..]).unwrap();
+        assert!(!activity::apply_rows(
+            &mut snapshot,
+            &mut reads,
+            &insert,
+            vec![added.clone()],
+            12,
+            OVERVIEW_LIMIT
+        ));
+        assert_eq!(snapshot.sequence, 11);
+        assert_eq!(snapshot.sessions.len(), OVERVIEW_LIMIT);
+        let replace = activity::requested_ids(&ids).unwrap();
+        assert!(activity::apply_rows(
+            &mut snapshot,
+            &mut reads,
+            &replace,
+            vec![added],
+            12,
+            OVERVIEW_LIMIT
+        ));
+        assert_eq!(snapshot.sequence, 12);
+        assert_eq!(snapshot.sessions.len(), OVERVIEW_LIMIT);
+        assert!(!snapshot.sessions.iter().any(|s| s.id == "same"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_full_overview_may_restart_its_sequence_only_for_a_new_store() {
+        let mut next: Snapshot = serde_json::from_value(serde_json::json!({
+            "epoch":"store","sequence":10,"providerUpdates":{"checksEnabled":false,"entries":[]},
+            "projects":[],"sessions":[]
+        }))
+        .unwrap();
+        let baseline = ("store".to_owned(), 11);
+        assert!(Overview::full(next.clone(), None, Some(&baseline), None).is_err());
+        next.epoch = "new-store".into();
+        assert!(Overview::full(next, None, Some(&baseline), None).is_ok());
     }
 }

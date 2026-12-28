@@ -116,6 +116,7 @@ fn hidden_paused_transfers_wait_for_the_original_session_and_user(cx: &mut gpui:
                             "projects":[],"sessions":[]
                         })).unwrap());
                         view.session = Some(SessionView {
+                            activity: "test-activity".into(),
                             control: from_value(json!({
                                 "epoch":"epoch","sequence":10,"sessionId":"session","runtimePresent":true,
                                 "summary":{

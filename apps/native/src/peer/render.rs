@@ -1,6 +1,8 @@
 use super::*;
-use bytebite_code_contracts::SettingsSnapshot;
-use std::collections::HashMap;
+use crate::activity::{
+    self as sidebar,
+    state::{SessionState, session_state},
+};
 
 impl PeerView {
     pub(super) fn note(&self, text: impl Into<SharedString>) -> Div {
@@ -10,7 +12,10 @@ impl PeerView {
             .child(text.into())
     }
 
-    fn sidebar(&self, cx: &Context<Self>) -> Div {
+    fn sidebar(&mut self, visible: bool, cx: &mut Context<Self>) -> Div {
+        if self.reader_paused || self.snapshot.is_none() || self.search.is_some() {
+            self.activity_clock = None;
+        }
         let p = self.palette;
         let mut sidebar = div()
             .flex()
@@ -119,23 +124,24 @@ impl PeerView {
             .min_h_0()
             .overflow_y_scroll()
             .px_2();
-        let index: HashMap<_, _> = snapshot.sessions.iter().map(|s| (&s.id, s)).collect();
-        let settings = SettingsSnapshot {
-            sequence: 0,
-            settings: Vec::new(),
+        let now = chrono::Utc::now().timestamp_millis();
+        let (groups, _, mut deadline) = if self.activity {
+            sidebar::merged(
+                [(self.peer.activity_id(), snapshot, &self.reads)],
+                sidebar::ActivityGrouping::default(),
+                now,
+                &sidebar::ActivityFilters::default(),
+                None,
+            )
+        } else {
+            (sidebar::project_rows(snapshot), 0, i64::MAX)
         };
-        for group in crate::activity::groups(
-            snapshot,
-            &settings,
-            self.activity,
-            chrono::Utc::now().timestamp_millis(),
-        ) {
+        for group in groups {
             list = list.child(self.note(group.title).px_2().py_2().truncate());
-            for id in group.sessions {
-                let Some(row) = index.get(&id) else {
-                    continue;
-                };
-                let active = self.selected.as_ref() == Some(&id);
+            for item in group.sessions {
+                let row = item.session;
+                let id = &row.id;
+                let active = self.selected.as_ref() == Some(id);
                 let mut entry = div()
                     .id(format!("remote-row-{}-{id}", group.id))
                     .flex()
@@ -157,7 +163,27 @@ impl PeerView {
                 } else if row.unread {
                     entry = entry.child(self.note("New").text_color(p.accent));
                 }
+                let state = session_state(row, item.background);
+                let mark = match state {
+                    SessionState::Done => Some(("Done", "icons/check-circle.svg", p.success)),
+                    SessionState::Failed => Some(("Failed", "icons/record.svg", p.danger)),
+                    _ => None,
+                };
+                if let Some((label, path, color)) = mark {
+                    let until = self.reads.expiry(row, state).unwrap_or(i64::MAX);
+                    if until > now {
+                        deadline = deadline.min(until);
+                        entry = entry.aria_description(label).child(
+                            svg()
+                                .path(path)
+                                .size(px(16.))
+                                .flex_shrink_0()
+                                .text_color(color),
+                        );
+                    }
+                }
                 if self.can_close(cx) {
+                    let id = id.clone();
                     entry = entry
                         .cursor_pointer()
                         .hover(move |d| d.bg(p.hover))
@@ -166,12 +192,18 @@ impl PeerView {
                 list = list.child(entry);
             }
         }
+        let visible = visible
+            && self.window_visible
+            && !self.disconnected
+            && self.remote.readable(&self.peer);
+        sidebar::sync_clock(self, |view| &mut view.activity_clock, visible, deadline, cx);
         sidebar.child(list)
     }
 }
 
 impl Render for PeerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_read_receipt(window.is_visible(), cx);
         let p = self.palette;
         let mut main = div()
             .flex()
@@ -187,7 +219,7 @@ impl Render for PeerView {
                 .flex()
                 .bg(p.background)
                 .text_color(p.foreground)
-                .child(self.sidebar(cx))
+                .child(self.sidebar(window.is_visible(), cx))
                 .child(
                     main.items_center()
                         .justify_center()
@@ -274,6 +306,7 @@ impl Render for PeerView {
                         this.jump = None;
                         this.chunk = None;
                         this.highlight = None;
+                        this.receipt.pause();
                         this.page = None;
                         this.notice = None;
                         this.stop_notice = None;
@@ -405,10 +438,7 @@ impl Render for PeerView {
             main = main.child(terminal.clone());
         } else if !self.disconnected {
             if self.session.is_some() {
-                let live = !self.archived
-                    && self.chunk.is_none()
-                    && self.items.is_none()
-                    && self.page.as_ref().is_some_and(|page| !page.has_newer);
+                let live = self.live_history();
                 let mut feed = div()
                     .id("remote-history")
                     .track_scroll(&self.scroll)
@@ -459,7 +489,7 @@ impl Render for PeerView {
             .text_color(p.foreground)
             .relative()
             .capture_key_down(cx.listener(Self::import_key))
-            .child(self.sidebar(cx))
+            .child(self.sidebar(window.is_visible(), cx))
             .child(main)
             .children(self.import_overlay(window, cx))
     }

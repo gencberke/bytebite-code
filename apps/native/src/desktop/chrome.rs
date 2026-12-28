@@ -804,20 +804,12 @@ impl Desktop {
             cx,
         );
         let refresh = std::cell::Cell::new(i64::MAX);
-        if sidebar > 0. {
-            let now = chrono::Utc::now().timestamp_millis();
-            if self.sidebar_state.refresh <= now {
-                if self.activity {
-                    self.rebuild_sidebar();
-                } else {
-                    self.advance_project_clock(now);
-                }
+        self.sidebar_state.row_refresh.set(i64::MAX);
+        if sidebar > 0. && self.activity {
+            if self.sidebar_state.refresh <= chrono::Utc::now().timestamp_millis() {
+                self.rebuild_sidebar();
             }
             refresh.set(self.sidebar_state.refresh);
-            // Relative ages need a repaint, not a new sort of the Activity list.
-            if self.sidebar_state.has_ages {
-                refresh.set(refresh.get().min(now + 60_000 - now.rem_euclid(60_000)));
-            }
         }
         let surface = p.background.opacity(self.style.surface_opacity);
         let mut main = row()
@@ -958,7 +950,13 @@ impl Desktop {
                     .child(groups),
             );
         }
-        self.sync_sidebar_clock(refresh.get(), cx);
+        // The virtual list builds its rows during layout. Collect their
+        // deadlines before arming one wakeup for rows, tabs and grouping.
+        cx.defer_in(window, move |this, window, cx| {
+            let deadline = refresh.get().min(this.sidebar_state.row_refresh.get());
+            let visible = this.usage_watch.visible && window.is_visible();
+            activity::sync_clock(this, |view| &mut view.sidebar_clock, visible, deadline, cx);
+        });
         let mut area = column()
             .size_full()
             .relative()

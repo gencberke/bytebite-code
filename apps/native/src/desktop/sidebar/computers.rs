@@ -1,7 +1,9 @@
 //! One visible Activity list owns one lease and one reader per live peer.
 //! Hiding the sidebar drops all tasks, including any pending transport reads.
 use super::*;
-use crate::peer::{ActivityComputer, ActivityInventory, ActivityLease, ActivitySource};
+use crate::peer::{
+    ActivityComputer, ActivityInventory, ActivityLease, ActivitySource, ReadTransfer,
+};
 use crate::remote::Peer;
 use bytebite_code_contracts::Snapshot;
 
@@ -16,6 +18,7 @@ enum Access {
 #[derive(Default)]
 pub(super) struct Computers {
     active: bool,
+    returning: Vec<ReadTransfer>,
     access: Access,
     lease: Option<Task<()>>,
     watchers: HashMap<Peer, Task<()>>,
@@ -24,9 +27,36 @@ pub(super) struct Computers {
 }
 
 impl Computers {
+    fn park(&mut self, mut transfer: ReadTransfer) {
+        let now = chrono::Utc::now().timestamp_millis();
+        self.returning
+            .retain_mut(|r| r.peer != transfer.peer && r.retain_live(now));
+        if transfer.retain_live(now) {
+            if self.returning.len() == ActivityInventory::MAX_COMPUTERS {
+                self.returning.remove(0);
+            }
+            self.returning.push(transfer);
+        }
+    }
+
+    fn take_reads(&mut self, peer: &Peer) -> Option<ReadTransfer> {
+        let now = chrono::Utc::now().timestamp_millis();
+        self.returning.retain_mut(|r| r.retain_live(now));
+        let index = self.returning.iter().position(|r| &r.peer == peer)?;
+        Some(self.returning.remove(index))
+    }
+
     fn reset(&mut self, active: bool) -> bool {
         let had_rows = !self.items.is_empty();
+        if self.active && !active {
+            for mut owner in std::mem::take(&mut self.items) {
+                if let Some(reads) = owner.take_reads() {
+                    self.park(reads);
+                }
+            }
+        }
         *self = Self {
+            returning: std::mem::take(&mut self.returning),
             active,
             ..Default::default()
         };
@@ -57,6 +87,20 @@ impl Computers {
     }
 }
 
+impl State {
+    pub(in crate::desktop) fn transfer_to_reader(&mut self, peer: &Peer, view: &mut PeerView) {
+        if let Some(reads) = self.computers.take_reads(peer) {
+            view.inherit_reads(reads);
+        }
+    }
+
+    pub(in crate::desktop) fn return_reads(&mut self, reads: Option<ReadTransfer>) {
+        if let Some(reads) = reads {
+            self.computers.park(reads);
+        }
+    }
+}
+
 impl Desktop {
     pub(in crate::desktop) fn sync_activity_computers(&mut self, visible: bool, cx: &mut Cx) {
         let computers = &mut self.sidebar_state.computers;
@@ -73,7 +117,11 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn suspend_activity_for_sign_out(&mut self, cx: &mut Cx) {
+        if let Some(view) = &self.peer {
+            view.update(cx, |v, _| v.clear_read_marks(None));
+        }
         let computers = &mut self.sidebar_state.computers;
+        computers.returning.clear();
         // Keep the visit open without starting another read on the next paint.
         if computers.reset(computers.active) {
             self.rebuild_sidebar();
@@ -104,6 +152,10 @@ impl Desktop {
 
     fn reconcile_activity(&mut self, inventory: ActivityInventory, cx: &mut Cx) {
         let computers = &mut self.sidebar_state.computers;
+        let now = chrono::Utc::now().timestamp_millis();
+        computers.returning.retain_mut(|r| {
+            r.retain_live(now) && inventory.sources.iter().any(|s| s.peer == r.peer)
+        });
         let mut changed = computers.incomplete != inventory.incomplete;
         computers.incomplete = inventory.incomplete;
         computers
@@ -152,10 +204,20 @@ impl Desktop {
         if !computers.watchers.contains_key(&source.peer) {
             return false;
         }
-        let keep = match source.publish(&self.remote, &mut computers.items) {
+        let incoming = computers.returning.iter().find(|r| r.peer == source.peer);
+        let keep = match source.publish(&self.remote, &mut computers.items, incoming) {
             Some(false) => return true,
-            Some(true) => true,
+            Some(true) => {
+                if let Some(reads) = computers.take_reads(&source.peer)
+                    && let Some(owner) = computers.items.iter_mut().find(|s| s.peer == source.peer)
+                {
+                    owner.resume_reads(reads);
+                }
+                true
+            }
             None => {
+                // Grant changes prune parked reads independently. A stale first
+                // response must not consume them before the next lease.
                 computers.watchers.remove(&source.peer);
                 computers.items.retain(|c| c.peer != source.peer);
                 computers.incomplete = true;
@@ -172,7 +234,14 @@ impl Desktop {
         directory: &crate::remote::Directory,
         cx: &mut Cx,
     ) {
+        if let Some(view) = &self.peer {
+            view.update(cx, |v, _| v.clear_read_marks(Some(directory)));
+        }
         let computers = &mut self.sidebar_state.computers;
+        let now = chrono::Utc::now().timestamp_millis();
+        computers
+            .returning
+            .retain_mut(|r| directory.lists(&r.peer) && r.retain_live(now));
         if !computers.active {
             return;
         }
@@ -264,6 +333,79 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::{Access::*, Computers};
+
+    #[test]
+    fn hiding_and_visiting_a_peer_preserves_both_computers_read_deadlines() {
+        use super::ActivityComputer;
+        use crate::activity::state::{ReadTimes, SessionState};
+        use serde_json::{from_value, json};
+
+        let owner = |host: &str, at: i64| {
+            let status = crate::remote::Status {
+                host: from_value(json!({
+                    "mode":"off","grants":[],"connected":[],"devices":[],"pending":[],
+                    "activity":[],"pendingRevocations":0
+                })).unwrap(),
+                client: from_value(json!({
+                    "available":true,"clientId":"client",
+                    "connections":[{"hostId":host,"grantId":host,"connected":true,"ended":false,"cursor":""}],
+                    "snapshot":{
+                        "accountId":"account","username":"user","language":"en","theme":"system",
+                        "version":1,"leaseUntilMs":1,"pending":[],
+                        "devices":[{"endpointId":host,"role":"host","label":"Remote","online":true,
+                            "suspended":false,"lastSeenMs":0}],
+                        "bindings":[{"hostId":host,"clientId":"client","requestId":host,
+                            "active":true,"scopes":["read"]}]
+                    }
+                })).unwrap(),
+            };
+            let peer = status.devices().pop().unwrap().peer.unwrap();
+            let snapshot: super::Snapshot = from_value(json!({
+                "epoch":"store","sequence":10,"providerUpdates":{"checksEnabled":false,"entries":[]},
+                "projects":[],"sessions":[{
+                    "id":"same", "title":"Session","workspace":"test","provider":"test","providerInstance":"test",
+                    "createdAtMs":0,"lastActivityAtMs":0,"latestTurnStatus":"completed",
+                    "latestModelSelection":{"provider":"test","model":"test"},"pendingRequests":0
+                }]
+            })).unwrap();
+            let mut old = snapshot.clone();
+            old.sessions[0].unread = true;
+            let mut reads = ReadTimes::default();
+            reads.reconcile(&old, &snapshot, at);
+            ActivityComputer {
+                peer,
+                label: host.into(),
+                laptop: false,
+                snapshot,
+                reads,
+            }
+        };
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut visit = Computers {
+            active: true,
+            items: vec![owner("A", now), owner("B", now - 5_000)],
+            ..Default::default()
+        };
+        let mut a = owner("A", 0);
+        let mut b = owner("B", 0);
+        assert!(visit.reset(false));
+        assert!(visit.items.is_empty());
+        let incoming = visit.take_reads(&a.peer).unwrap();
+        // Repeated hidden paints and an immediate exit before the first overview.
+        visit.reset(false);
+        visit.park(incoming);
+        visit.reset(true);
+        b.resume_reads(visit.take_reads(&b.peer).unwrap());
+        a.resume_reads(visit.take_reads(&a.peer).unwrap());
+        assert_eq!(
+            a.reads.expiry(&a.snapshot.sessions[0], SessionState::Done),
+            Some(now + 30_000)
+        );
+        assert_eq!(
+            b.reads.expiry(&b.snapshot.sessions[0], SessionState::Done),
+            Some(now + 25_000)
+        );
+    }
 
     #[test]
     fn visible_activity_ignores_queued_grants_then_wakes_once_after_sign_in() {

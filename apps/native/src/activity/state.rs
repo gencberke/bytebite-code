@@ -53,6 +53,31 @@ impl ReadTimes {
         self.0.remove(id);
     }
 
+    pub(crate) fn retain_live(&mut self, now: i64) -> bool {
+        self.0
+            .retain(|_, at| at.saturating_add(READ_MARK_MS as i64) > now);
+        !self.0.is_empty()
+    }
+
+    pub(crate) fn take_live(&mut self, now: i64) -> Option<Self> {
+        self.retain_live(now).then(|| std::mem::take(self))
+    }
+
+    /// A handoff can outlive the incoming snapshot request. Restore only
+    /// still-read rows, without carrying a copy of the old overview.
+    pub(crate) fn restore(self, next: &Snapshot, now: i64) -> Self {
+        let mut restored = Self::default();
+        for row in &next.sessions {
+            if !row.unread
+                && let Some(&at) = self.0.get(&row.id)
+                && at.saturating_add(READ_MARK_MS as i64) > now
+            {
+                restored.0.insert(row.id.clone(), at);
+            }
+        }
+        restored
+    }
+
     pub fn reconcile(&mut self, old: &Snapshot, next: &Snapshot, now: i64) {
         let previous = std::mem::take(&mut self.0);
         if old.epoch != next.epoch {
