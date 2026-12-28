@@ -94,6 +94,49 @@ pub(super) fn collect_rows<P: Params>(
     Ok(collected)
 }
 
+pub(super) fn reclaim_drafts(
+    db: &rusqlite::Connection,
+    directory: &Path,
+    retained: &std::collections::HashSet<(Option<String>, String)>,
+) -> Result<(), String> {
+    const UNCLAIMED: &str = "item_id IS NULL AND queued_message_id IS NULL";
+    let mut abandoned = Vec::new();
+    {
+        let mut query = db
+            .prepare(&format!(
+                "SELECT session_id, id, metadata FROM message_attachments WHERE {UNCLAIMED}"
+            ))
+            .map_err(|e| e.to_string())?;
+        let mut rows = query.query([]).map_err(|e| e.to_string())?;
+        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            let key = (
+                row.get(0).map_err(|e| e.to_string())?,
+                row.get(1).map_err(|e| e.to_string())?,
+            );
+            if !retained.contains(&key) {
+                abandoned.push((key.1, row.get(2).map_err(|e| e.to_string())?));
+            }
+        }
+    }
+    if abandoned.is_empty() {
+        return Ok(());
+    }
+    let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
+    {
+        let mut delete = tx
+            .prepare(&format!(
+                "DELETE FROM message_attachments WHERE id=?1 AND {UNCLAIMED}"
+            ))
+            .map_err(|e| e.to_string())?;
+        for (id, _) in &abandoned {
+            delete.execute([id]).map_err(|e| e.to_string())?;
+        }
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    remove_disk_files(directory, &abandoned);
+    Ok(())
+}
+
 pub(super) fn remove_disk_files(attachments_dir: &Path, rows: &[(String, String)]) {
     for (id, raw_metadata) in rows {
         if let Ok(attachment) = serde_json::from_str::<MessageAttachment>(raw_metadata) {
@@ -410,6 +453,26 @@ impl Engine {
             .map_err(|error| error.to_string())?;
             remove_disk_files(attachments_dir, &rows);
             Ok(())
+        })
+    }
+
+    /// Restore composer chips without reading or encoding the file body.
+    pub fn draft_attachment_metadata(
+        &self,
+        session: Option<&str>,
+        id: &str,
+    ) -> Result<MessageAttachment, String> {
+        self.attachment_store(true, |_, db, directory| {
+            let raw: String = db
+                .query_row(
+                    "SELECT metadata FROM message_attachments
+                 WHERE id=?1 AND session_id IS ?2 AND item_id IS NULL
+                 AND queued_message_id IS NULL AND length(CAST(metadata AS BLOB)) <= 2048",
+                    params![id, session],
+                    |row| row.get(0),
+                )
+                .map_err(|_| "Attachment not found for this draft.".to_string())?;
+            open_saved(directory, id, &raw, &[]).map(|(metadata, _, _)| metadata)
         })
     }
 

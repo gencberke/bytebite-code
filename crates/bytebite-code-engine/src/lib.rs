@@ -944,7 +944,7 @@ impl Engine {
         providers: ProviderRegistry,
         directory: PathBuf,
     ) -> Self {
-        Self::open_store(workspace, providers, directory, None, None)
+        Self::open_store(workspace, providers, directory, None, None, &HashSet::new())
     }
 
     /// Open the desktop store with per-Session folders for the projectless target.
@@ -964,6 +964,19 @@ impl Engine {
         directory: PathBuf,
         error_log: Option<ErrorLog>,
     ) -> Self {
+        Self::open_with_managed_drafts(workspace, providers, directory, error_log, &HashSet::new())
+    }
+
+    /// The owning client can retain unsent attachment handles recorded in
+    /// its local durable drafts. Each handle must still belong to that exact
+    /// draft Session. This does not queue any work or restore a provider.
+    pub fn open_with_managed_drafts(
+        workspace: PathBuf,
+        providers: ProviderRegistry,
+        directory: PathBuf,
+        error_log: Option<ErrorLog>,
+        drafts: &HashSet<(Option<String>, String)>,
+    ) -> Self {
         let managed_workspace_root = directory.join("scratch");
         Self::open_store(
             workspace,
@@ -971,6 +984,7 @@ impl Engine {
             directory,
             Some(managed_workspace_root),
             error_log,
+            drafts,
         )
     }
 
@@ -980,6 +994,7 @@ impl Engine {
         directory: PathBuf,
         managed_workspace_root: Option<PathBuf>,
         error_log: Option<ErrorLog>,
+        drafts: &HashSet<(Option<String>, String)>,
     ) -> Self {
         let path = directory
             .join("history.sqlite3")
@@ -988,7 +1003,11 @@ impl Engine {
         Self::initialize(
             workspace,
             providers,
-            HistoryStore::open(&directory),
+            if drafts.is_empty() {
+                HistoryStore::open(&directory)
+            } else {
+                HistoryStore::open_retaining(&directory, drafts)
+            },
             Some(path),
             managed_workspace_root,
             error_log,
@@ -1363,6 +1382,11 @@ impl Engine {
                 .find(|session| session.id == session_id)
                 .ok_or("Session not found")?,
         })
+    }
+    /// A client that receives commands and events on independent queues can
+    /// wait for this revision without cloning the session list or settings.
+    pub fn event_sequence(&self) -> Result<u32, String> {
+        Ok(self.0.lock_state()?.sequence)
     }
     pub fn read_settings(&self) -> Result<SettingsSnapshot, String> {
         let state = self.0.lock_state()?;

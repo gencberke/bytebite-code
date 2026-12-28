@@ -294,9 +294,16 @@ impl HistoryStore {
             PathBuf::from(":memory:"),
             attachments_dir,
             true,
+            &HashSet::new(),
         )
     }
     pub fn open(directory: &Path) -> Result<Self, String> {
+        Self::open_retaining(directory, &HashSet::new())
+    }
+    pub(super) fn open_retaining(
+        directory: &Path,
+        drafts: &HashSet<(Option<String>, String)>,
+    ) -> Result<Self, String> {
         #[cfg(feature = "measure")]
         let started = std::time::Instant::now();
         std::fs::create_dir_all(directory).map_err(|e| e.to_string())?;
@@ -325,7 +332,7 @@ impl HistoryStore {
         let from_schema: Option<u32> = connection
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .ok();
-        let store = Self::initialize(connection, Some(file), path, attachments_dir, false);
+        let store = Self::initialize(connection, Some(file), path, attachments_dir, false, drafts);
         #[cfg(feature = "measure")]
         if let Ok(store) = &store {
             let to_schema: Option<u32> = store
@@ -354,6 +361,7 @@ impl HistoryStore {
         path: PathBuf,
         attachments_dir: PathBuf,
         temporary_attachments_dir: bool,
+        drafts: &HashSet<(Option<String>, String)>,
     ) -> Result<Self, String> {
         // Initialization owns the connection through migration and startup cleanup.
         connection
@@ -610,19 +618,10 @@ impl HistoryStore {
                    ON paging_items(session_id,position) WHERE {MESSAGE_ITEMS};"
             ))
             .map_err(|error| error.to_string())?;
-        // Unsent drafts are scoped to an application run. Queued and
-        // message-owned files remain durable.
+        // Only the owning client's explicitly retained local drafts survive.
+        // Queued and message-owned files are durable regardless of the client.
         super::attachments::reclaim_pending(&attachments_dir);
-        let abandoned = super::attachments::collect_rows(
-            &connection,
-            "SELECT id, metadata FROM message_attachments WHERE item_id IS NULL AND queued_message_id IS NULL",
-            [],
-        )?;
-        connection.execute(
-            "DELETE FROM message_attachments WHERE item_id IS NULL AND queued_message_id IS NULL",
-            [],
-        ).map_err(|error| error.to_string())?;
-        super::attachments::remove_disk_files(&attachments_dir, &abandoned);
+        super::attachments::reclaim_drafts(&connection, &attachments_dir, drafts)?;
         // Switching journal modes changes the file header. Only do this after
         // migration succeeds so a rejected legacy store remains byte-for-byte intact.
         if ownership.is_some() {
