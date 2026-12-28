@@ -1,0 +1,131 @@
+//! Native acceptance never performs environment discovery, resolves an
+//! installed profile, or inherits the user's Codex configuration.
+use super::store;
+use bytebite_code_codex::CodexProvider;
+use bytebite_code_contracts::path_spelling::canonical;
+use bytebite_code_engine::ProviderRegistry;
+use std::{
+    env,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+pub(super) struct Launch {
+    pub(super) store: PathBuf,
+    peer: PathBuf,
+    workspace: PathBuf,
+    trace: Option<PathBuf>,
+}
+
+impl Launch {
+    pub(super) fn read() -> Result<Self, String> {
+        let host = env::current_exe().map_err(|error| error.to_string())?;
+        Self::configured(&host, |key| env::var_os(key).map(PathBuf::from))
+    }
+
+    fn configured(host: &Path, value: impl Fn(&str) -> Option<PathBuf>) -> Result<Self, String> {
+        let store = value("BYTEBITE_CODE_DATA_DIR")
+            .ok_or("Set BYTEBITE_CODE_DATA_DIR to an isolated acceptance store.")?;
+        let requested = value("BYTEBITE_CODE_CODEX_EXECUTABLE")
+            .ok_or("Set BYTEBITE_CODE_CODEX_EXECUTABLE to the scripted Codex peer.")?;
+        // Only the peer staged beside this executable is trusted. A symlink
+        // from that name to an installed CLI must not pass the check.
+        let peer = canonical(host)
+            .map_err(|error| error.to_string())?
+            .with_file_name(format!(
+                "bytebite-code-scripted-codex{}",
+                env::consts::EXE_SUFFIX
+            ));
+        if !requested.is_absolute()
+            || canonical(&requested).ok().as_ref() != Some(&peer)
+            || !peer.is_file()
+        {
+            return Err(
+                "Acceptance requires the scripted Codex peer beside the native host.".into(),
+            );
+        }
+        let workspace = match value("BYTEBITE_CODE_WORKSPACE") {
+            Some(path) if path.is_absolute() && path.is_dir() => {
+                canonical(path).map_err(|error| error.to_string())?
+            }
+            Some(_) => return Err("Expected an absolute acceptance workspace directory.".into()),
+            None => PathBuf::new(),
+        };
+        Ok(Self {
+            store,
+            peer,
+            workspace,
+            trace: value("BYTEBITE_CODE_CODEX_TRACE_DIR"),
+        })
+    }
+
+    pub(super) fn providers(self, directory: &Path) -> Result<(ProviderRegistry, PathBuf), String> {
+        let home = directory.join("codex-home");
+        store::private_directory(&home)?;
+        let mut codex = CodexProvider::new(self.peer).with_home(home);
+        if let Some(path) = self.trace {
+            let trace = canonical(path).map_err(|error| error.to_string())?;
+            if trace != directory.with_file_name("trace") || !trace.is_dir() {
+                return Err(
+                    "Expected a dedicated trace directory beside the acceptance store.".into(),
+                );
+            }
+            codex.trace_dir = Some(trace);
+        }
+        // No named factory: saved profiles cannot substitute another binary.
+        Ok((
+            ProviderRegistry::new("default", Arc::new(codex))?,
+            self.workspace,
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn missing_configuration_or_an_installed_executable_never_selects_a_provider() {
+        let root = env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&root).unwrap();
+        let host = root.join("host");
+        let installed = root.join("codex");
+        let peer = root.join(format!(
+            "bytebite-code-scripted-codex{}",
+            env::consts::EXE_SUFFIX
+        ));
+        fs::write(&host, []).unwrap();
+        fs::write(&installed, []).unwrap();
+        let configure = |store: Option<PathBuf>, executable: Option<PathBuf>| {
+            Launch::configured(&host, |key| match key {
+                "BYTEBITE_CODE_DATA_DIR" => store.clone(),
+                "BYTEBITE_CODE_CODEX_EXECUTABLE" => executable.clone(),
+                _ => None,
+            })
+        };
+        let store = root.join("store");
+        assert!(configure(Some(store.clone()), None).is_err());
+        assert!(configure(Some(store.clone()), Some(installed.clone())).is_err());
+        assert!(configure(Some(store.clone()), Some(peer.clone())).is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&installed, &peer).unwrap();
+            assert!(configure(Some(store.clone()), Some(peer.clone())).is_err());
+            fs::remove_file(&peer).unwrap();
+        }
+        fs::write(&peer, []).unwrap();
+        assert!(configure(None, Some(peer.clone())).is_err());
+        let launch = configure(Some(store.clone()), Some(peer.clone())).unwrap();
+        assert_eq!(launch.peer, canonical(peer).unwrap());
+        assert!(!store.exists());
+        let (directory, owner) = store::acquire(&store).unwrap();
+        let (registry, _) = launch.providers(&directory).unwrap();
+        assert_eq!(registry.descriptor("default").unwrap().name, "Codex");
+        for installed in ["claude", "antigravity", "opencode"] {
+            assert!(registry.descriptor(installed).is_none());
+        }
+        drop(owner);
+        fs::remove_dir_all(root).unwrap();
+    }
+}

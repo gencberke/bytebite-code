@@ -1,0 +1,1090 @@
+mod filters;
+mod indicator;
+pub(super) use indicator::Indicator;
+mod projects;
+mod sessions;
+use super::*;
+
+#[derive(Default)]
+pub(super) struct State {
+    edit: Option<projects::Edit>,
+    session_edit: Option<sessions::Edit>,
+    filter: Option<filters::Field>,
+    filters: activity::ActivityFilters,
+    loaded: bool,
+    provider_colors: bool,
+    opened: Option<String>,
+    hidden: usize,
+    empty: bool,
+}
+
+impl State {
+    pub(super) fn dismiss(&mut self) {
+        self.edit = None;
+        self.session_edit = None;
+        self.filter = None;
+    }
+}
+
+use activity::state::{SessionState, mark_expires_at, session_state};
+use bytebite_code_contracts::{KeepAwakeState, ProviderUpdateState};
+use serde_json::{Value, json};
+
+const SIDEBAR: &str = "general.sidebar";
+const INITIAL: usize = 5;
+const PAGE: usize = 25;
+
+#[derive(PartialEq, Eq)]
+pub(super) enum Row {
+    Heading {
+        key: String,
+        title: String,
+        count: usize,
+        project: Option<String>,
+    },
+    Session {
+        session: String,
+        index: usize,
+        background: bool,
+        layout: &'static str,
+    },
+    Page {
+        key: String,
+        more: usize,
+        next: usize,
+        less: bool,
+    },
+    Empty,
+}
+
+pub(super) fn activity_view(model: &Model) -> bool {
+    model
+        .setting(SIDEBAR)
+        .is_some_and(|s| s["view"] == "activity")
+}
+
+// Use the same vector artwork and Claude color as the beta session list.
+// Provider names stay part of the accessible row label.
+pub(super) fn provider_mark(provider: &str, colors: bool, p: Palette) -> Div {
+    let frame = div().size(px(14.)).flex_shrink_0();
+    let provider = provider.to_ascii_lowercase();
+    let provider = provider.as_str();
+    let bytes: &[u8] = match provider {
+        "codex" => include_bytes!("../../../desktop/src/assets/provider-marks/openai.svg"),
+        "claude" | "claude-code" => {
+            include_bytes!("../../../desktop/src/assets/provider-marks/claude.svg")
+        }
+        "opencode" => include_bytes!("../../../desktop/src/assets/provider-marks/opencode.svg"),
+        "antigravity" if colors => {
+            static ART: std::sync::OnceLock<Arc<Image>> = std::sync::OnceLock::new();
+            let source = ART.get_or_init(|| {
+                Arc::new(Image::from_bytes(
+                    ImageFormat::Svg,
+                    include_bytes!(
+                        "../../../desktop/src/assets/provider-marks/antigravity-color.svg"
+                    )
+                    .to_vec(),
+                ))
+            });
+            return frame.child(img(source.clone()).size_full());
+        }
+        "antigravity" => {
+            include_bytes!("../../../desktop/src/assets/provider-marks/antigravity.svg")
+        }
+        _ => return div(),
+    };
+    let tint = if colors && matches!(provider, "claude" | "claude-code") {
+        Hsla::from(rgb(0xd97757))
+    } else {
+        p.foreground
+    };
+    frame.child(svg().data(bytes).size_full().text_color(tint))
+}
+
+fn kept(session: &SessionSummary, background: bool) -> bool {
+    use SessionState::*;
+    background
+        || match session_state(session, background) {
+            Idle | Done => false,
+            Failed => session.unread,
+            _ => true,
+        }
+}
+
+// Keep the selected session and waiting work visible even below the fold.
+// Paging counts only hidden rows. A page can therefore span more than 25 IDs.
+fn shelf(
+    rows: &mut Vec<Row>,
+    key: String,
+    shown: usize,
+    members: impl Iterator<Item = (Row, bool)>,
+) {
+    let mut more = 0;
+    let mut next = shown;
+    let mut less = false;
+    for (i, (row, keep)) in members.enumerate() {
+        if i >= shown && more < PAGE {
+            next = i + 1;
+            more += usize::from(!keep);
+        }
+        if i < shown || keep {
+            less |= i >= INITIAL && !keep;
+            rows.push(row);
+        }
+    }
+    if shown != usize::MAX && (more > 0 || less) {
+        rows.push(Row::Page {
+            key,
+            more,
+            next,
+            less,
+        });
+    }
+}
+
+fn sidebar_palette(mut p: Palette) -> Palette {
+    p.hover = p.foreground.opacity(if p.dark { 0.05 } else { 0.04 });
+    p
+}
+
+fn adjacent(ids: &[String], selected: Option<&str>, direction: i8) -> Option<String> {
+    let last = ids.len().checked_sub(1)?;
+    let current = selected.and_then(|id| ids.iter().position(|s| s == id));
+    let index = match direction {
+        0 => current.map_or(0, |i| (i + 1) % ids.len()),
+        -1 => current.map_or(last, |i| i.saturating_sub(1)),
+        1 => current.map_or(0, |i| (i + 1).min(last)),
+        _ => return None,
+    };
+    (current != Some(index)).then(|| ids[index].clone())
+}
+
+impl Desktop {
+    pub(super) fn rebuild_sidebar(&mut self) {
+        self.activity = activity_view(&self.model);
+        self.sidebar_state.provider_colors =
+            theme::appearance_from_settings(&self.model.settings).provider_colors;
+        let layout = if self.activity {
+            match self
+                .model
+                .setting(SIDEBAR)
+                .and_then(|s| s["cards"]["layout"].as_str())
+            {
+                Some("compact") => "compact",
+                Some("title") => "title",
+                Some("details") => "details",
+                _ => "reply",
+            }
+        } else {
+            "compact"
+        };
+        let snapshot = &self.model.snapshot;
+        let selected = self
+            .tabs
+            .get(&self.active)
+            .and_then(|t| t.session.as_deref());
+        let groups =
+            self.sidebar_state
+                .grouped(&self.model, self.activity, selected, &self.host.directory);
+        let index: HashMap<_, _> = snapshot
+            .sessions
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.id.as_str(), i))
+            .collect();
+        let background: HashSet<_> = snapshot
+            .background_task_sessions
+            .iter()
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        let mut rows = Vec::new();
+        for group in groups {
+            let limited = !self.activity && group.id != "pinned";
+            let key = format!(
+                "{}:{}",
+                if self.activity {
+                    "activity"
+                } else {
+                    "projects"
+                },
+                group.id
+            );
+            rows.push(Row::Heading {
+                key: key.clone(),
+                title: group.title,
+                count: group.sessions.len(),
+                project: group.project_id,
+            });
+            if self.collapsed.contains(&key) {
+                continue;
+            }
+            let shown = if limited {
+                self.show_counts.get(&key).copied().unwrap_or(INITIAL)
+            } else {
+                usize::MAX
+            };
+            let members = group.sessions.into_iter().filter_map(|session| {
+                let &at = index.get(session.as_str())?;
+                let busy = background.contains(session.as_str());
+                let keep = limited
+                    && (selected == Some(session.as_str()) || kept(&snapshot.sessions[at], busy));
+                Some((
+                    Row::Session {
+                        session,
+                        index: at,
+                        background: busy,
+                        layout,
+                    },
+                    keep,
+                ))
+            });
+            shelf(&mut rows, key, shown, members);
+        }
+        if self.activity && rows.is_empty() && !self.sidebar_state.empty {
+            rows.push(Row::Empty);
+        }
+        let old = &self.sidebar_rows;
+        let prefix = old.iter().zip(&rows).take_while(|(a, b)| a == b).count();
+        let suffix = old[prefix..]
+            .iter()
+            .rev()
+            .zip(rows[prefix..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        if old.len() != rows.len() {
+            self.sidebar_list
+                .splice(prefix..old.len() - suffix, rows.len() - prefix - suffix);
+        } else if prefix < rows.len() - suffix {
+            self.sidebar_list
+                .remeasure_items(prefix..rows.len() - suffix);
+        }
+        self.sidebar_rows = rows;
+    }
+
+    pub(super) fn reveal_sidebar_selection(&mut self) {
+        let selected = self.tabs.get(&self.active).and_then(|t| t.session.clone());
+        if let Some(session) = selected.as_deref().and_then(|s| self.model.session(s))
+            && !self.activity
+        {
+            let group = if session.pinned {
+                "pinned"
+            } else {
+                session.project_id.as_deref().unwrap_or("recents")
+            };
+            self.collapsed.remove(&format!("projects:{group}"));
+        }
+        if self.activity && !self.sidebar_state.filters.is_empty() {
+            self.sidebar_state.opened = selected.clone().filter(|id| {
+                self.sidebar_rows
+                    .iter()
+                    .any(|row| matches!(row,Row::Session{session,..} if session==id))
+            });
+        }
+        self.rebuild_sidebar();
+        if let Some(id) = selected
+            && let Some(i) = self
+                .sidebar_rows
+                .iter()
+                .position(|row| matches!(row,Row::Session{session,..} if *session==id))
+        {
+            self.sidebar_list.scroll_to_reveal_item(i);
+        }
+    }
+
+    pub(super) fn adjacent_session(&self, direction: i8) -> Option<String> {
+        let selected = self.selection_target(
+            self.tabs
+                .get(&self.active)
+                .and_then(|tab| tab.session.clone()),
+        );
+        let now = chrono::Utc::now().timestamp_millis();
+        let snapshot = &self.model.snapshot;
+        // Projects shortcut navigation includes folded and paged-out rows.
+        // Activity follows the filtered, expanded list, including a read row
+        // the user just opened. Waiting always uses the attention ranking.
+        let ids: Vec<String> = if !self.activity && direction != 0 {
+            activity::groups(snapshot, &self.model.settings, false, now)
+                .into_iter()
+                .flat_map(|g| g.sessions)
+                .collect()
+        } else if direction == 0 {
+            let defaults = bytebite_code_contracts::SettingsSnapshot {
+                sequence: 0,
+                settings: vec![],
+            };
+            let groups = activity::groups(snapshot, &defaults, true, now);
+            let mut waiting = groups
+                .into_iter()
+                .find(|g| g.id == "needs-you")
+                .map(|g| g.sessions)
+                .unwrap_or_default();
+            if self.activity && !self.sidebar_state.filters.is_empty() {
+                let mut matching: HashSet<_> = activity::groups_with_filters(
+                    snapshot,
+                    &defaults,
+                    now,
+                    &self.sidebar_state.filters,
+                )
+                .into_iter()
+                .flat_map(|g| g.sessions)
+                .collect();
+                if let Some(id) = selected
+                    .as_ref()
+                    .filter(|id| self.sidebar_state.opened.as_ref() == Some(id))
+                {
+                    matching.insert(id.clone());
+                }
+                waiting.retain(|id| matching.contains(id));
+            }
+            waiting
+        } else {
+            self.sidebar_rows
+                .iter()
+                .filter_map(|r| match r {
+                    Row::Session { session, .. } => Some(session.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        adjacent(&ids, selected.as_deref(), direction)
+    }
+
+    pub(super) fn sidebar_setting(
+        &mut self,
+        activity: bool,
+        grouping: Option<activity::ActivityGrouping>,
+        cx: &mut Cx,
+    ) {
+        let mut setting = self
+            .model
+            .setting(SIDEBAR)
+            .filter(|s| s.is_object())
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        setting["view"] = json!(if activity { "activity" } else { "projects" });
+        if let Some(g) = grouping {
+            setting["activityGrouping"] =
+                json!({"attention":g.attention,"lastActivity":g.last_activity});
+        }
+        self.save_setting(SIDEBAR, setting, cx);
+    }
+
+    fn sidebar_row(&self, index: usize, cx: &Cx) -> AnyElement {
+        let p = sidebar_palette(self.palette);
+        match self.sidebar_rows.get(index) {
+            Some(Row::Heading {
+                key,
+                title,
+                count,
+                project,
+            }) => {
+                let collapsed = self.collapsed.contains(key);
+                let glyph = match (project.is_some(), collapsed) {
+                    (true, true) => "folder",
+                    (true, false) => "folder-open",
+                    (false, true) => "chevron-right",
+                    (false, false) => "chevron-down",
+                };
+                let group = key.clone();
+                let mut header = row()
+                    .group("project-row")
+                    .w_full()
+                    .h(px(24.))
+                    .pr(px(8.))
+                    .rounded(px(8.))
+                    .hover(move |d| d.bg(p.hover))
+                    .child(
+                        action(
+                            format!("fold-{key}"),
+                            format!("{} {title}", if collapsed { "Expand" } else { "Collapse" }),
+                            p,
+                            cx,
+                            move |this, _, cx| {
+                                if !this.collapsed.remove(&group) {
+                                    this.collapsed.insert(group.clone());
+                                }
+                                this.rebuild_sidebar();
+                                cx.notify();
+                            },
+                        )
+                        .flex_1()
+                        .h(px(24.))
+                        .pl(px(8.))
+                        .gap(px(4.))
+                        .min_w_0()
+                        .when(project.is_some(), |d| d.child(mark(glyph, 14., p.muted)))
+                        .child(
+                            caption(title.clone(), p)
+                                .font_weight(FontWeight::MEDIUM)
+                                .truncate(),
+                        )
+                        .when(project.is_none(), |d| {
+                            d.child(
+                                div()
+                                    .when(!collapsed, |d| {
+                                        d.opacity(0.).group_hover("project-row", |s| s.opacity(1.))
+                                    })
+                                    .child(mark(glyph, 14., p.muted)),
+                            )
+                        })
+                        .when(self.activity && *count > 0, |d| {
+                            d.child(fill()).child(caption(count.to_string(), p))
+                        }),
+                    );
+                if let Some(project) = project {
+                    let menu_id = project.clone();
+                    let target = project.clone();
+                    header = header
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, _, w, cx| {
+                                cx.stop_propagation();
+                                this.toggle(Popover::Project(target.clone()), w, cx);
+                            }),
+                        )
+                        .child(
+                            icon(
+                                format!("project-menu-{key}"),
+                                format!("Actions for {title}"),
+                                "ellipsis",
+                                p,
+                                cx,
+                                move |this, w, cx| {
+                                    this.toggle(Popover::Project(menu_id.clone()), w, cx)
+                                },
+                            )
+                            .size(px(24.))
+                            .opacity(0.)
+                            .group_hover("project-row", |s| s.opacity(1.))
+                            .focus_visible(|s| s.opacity(1.).border_1().border_color(p.accent)),
+                        );
+                    let project = project.clone();
+                    header = header.child(
+                        icon(
+                            format!("new-in-{key}"),
+                            format!("New session in {title}"),
+                            "plus",
+                            p,
+                            cx,
+                            move |this, w, cx| {
+                                if !this.dismiss(cx) {
+                                    return;
+                                }
+                                let Some(root) = this
+                                    .model
+                                    .snapshot
+                                    .projects
+                                    .iter()
+                                    .find(|v| v.id == project)
+                                    .map(|v| v.root.clone())
+                                else {
+                                    return;
+                                };
+                                this.open(None, false, w, cx);
+                                if this.tabs.get(&this.active).is_some_and(|t| {
+                                    t.session.is_none() && t.sending.is_none() && !t.intake.busy()
+                                }) {
+                                    this.configure_workspace(root, Some(project.clone()), cx);
+                                }
+                            },
+                        )
+                        .size(px(24.)),
+                    );
+                } else if key == "projects:recents" {
+                    header = header.child(
+                        icon(
+                            "new-projectless",
+                            "New session without a project",
+                            "plus",
+                            p,
+                            cx,
+                            |this, w, cx| {
+                                if !this.dismiss(cx) {
+                                    return;
+                                }
+                                this.open(None, false, w, cx);
+                                if this.tabs.get(&this.active).is_some_and(|t| {
+                                    t.session.is_none() && t.sending.is_none() && !t.intake.busy()
+                                }) {
+                                    this.configure_workspace(String::new(), None, cx);
+                                }
+                            },
+                        )
+                        .size(px(24.)),
+                    );
+                }
+                column()
+                    .w_full()
+                    .pt(px(if index == 0 { 0. } else { 16. }))
+                    .pb(px(2.))
+                    .child(header)
+                    .into_any_element()
+            }
+            Some(Row::Session {
+                session,
+                index,
+                background,
+                layout,
+            }) => {
+                let Some(s) = self
+                    .model
+                    .snapshot
+                    .sessions
+                    .get(*index)
+                    .filter(|s| s.id == *session)
+                else {
+                    return div().into_any_element();
+                };
+                column()
+                    .w_full()
+                    .pb(px(2.))
+                    .child(self.sidebar_session(s, *background, layout, p, cx))
+                    .into_any_element()
+            }
+            Some(Row::Page {
+                key,
+                more,
+                next,
+                less,
+            }) => {
+                let mut paging = row().pl_3();
+                if *more > 0 {
+                    let group = key.clone();
+                    let next = *next;
+                    paging = paging.child(
+                        button(
+                            format!("more-{group}"),
+                            format!("Show {more} more"),
+                            p,
+                            cx,
+                            move |this, _, cx| {
+                                this.show_counts.insert(group.clone(), next);
+                                this.rebuild_sidebar();
+                                cx.notify();
+                            },
+                        )
+                        .text_color(p.muted),
+                    );
+                }
+                if *less {
+                    let group = key.clone();
+                    paging = paging.child(
+                        button(
+                            format!("less-{group}"),
+                            "Show less",
+                            p,
+                            cx,
+                            move |this, _, cx| {
+                                this.show_counts.remove(&group);
+                                this.rebuild_sidebar();
+                                cx.notify();
+                            },
+                        )
+                        .text_color(p.muted),
+                    );
+                }
+                paging.into_any_element()
+            }
+            Some(Row::Empty) => caption("No sessions yet", p)
+                .px_3()
+                .py_2()
+                .into_any_element(),
+            None => div().into_any_element(),
+        }
+    }
+
+    fn sidebar_session(
+        &self,
+        s: &SessionSummary,
+        background: bool,
+        layout: &str,
+        p: Palette,
+        cx: &Cx,
+    ) -> Div {
+        let selected = !self.library
+            && self.tabs.get(&self.active).and_then(|t| t.session.as_ref()) == Some(&s.id);
+        let now = chrono::Utc::now().timestamp_millis();
+        let age = activity::age(s.last_activity_at_ms, now);
+        let cards = self
+            .model
+            .setting(SIDEBAR)
+            .map(|setting| &setting["cards"])
+            .unwrap_or(&Value::Null);
+        let compact = layout == "compact";
+        use SessionState::*;
+        let status = Indicator::for_session(s, background, now, p);
+        let project = s
+            .project_id
+            .as_ref()
+            .and_then(|id| self.model.snapshot.projects.iter().find(|pr| &pr.id == id));
+        let name = project
+            .map(|pr| pr.name.as_str())
+            .unwrap_or("Without a project");
+        let provider = provider_label(&s.provider);
+        let label = format!(
+            "{}, {name}, {provider}, {}, {age}",
+            s.title,
+            status.map_or(if s.unread { "Unread" } else { "Idle" }, |mark| mark.label)
+        );
+        let menu_open = self.menu_trigger.is_none()
+            && matches!(&self.popover,Some(Popover::Session(id)) if id==&s.id);
+        let mut title = row().w_full().gap_1().child(
+            div()
+                .flex_1()
+                .truncate()
+                .when(s.unread, |v| v.font_weight(FontWeight::MEDIUM))
+                .child(s.title.clone()),
+        );
+        if self.activity && compact && status.is_none() {
+            title = title.child(caption(age.clone(), p));
+        }
+        let mut details = row()
+            .w_full()
+            .gap_1()
+            .child(caption(name.to_owned(), p).flex_1().truncate())
+            .child(caption(age, p));
+        if let Some(indicator) = status {
+            if compact || layout == "title" {
+                title = title.child(
+                    div()
+                        .size(px(16.))
+                        .flex_shrink_0()
+                        .when(!self.activity, |d| {
+                            d.opacity(if menu_open { 0. } else { 1. })
+                                .group_hover("session-row", |s| s.opacity(0.))
+                        })
+                        .child(indicator.render()),
+                );
+            } else {
+                details = details.child(indicator.render());
+            }
+        }
+        let mut lines = column()
+            .flex_1()
+            .gap(px(2.))
+            .when(!self.activity && status.is_none(), |d| d.pr(px(22.)));
+        lines = match layout {
+            "compact" => lines.child(title),
+            "title" => lines.child(title).child(details),
+            _ => lines.child(details).child(title),
+        };
+        if layout == "reply" {
+            let preview = match session_state(s, background) {
+                NeedsApproval | NeedsAnswer | Paused | Limited | Error => {
+                    status.map(|mark| mark.label)
+                }
+                _ => s.latest_turn_preview.as_deref(),
+            };
+            if let Some(preview) = preview.filter(|s| !s.trim().is_empty()) {
+                lines = lines.child(caption(preview.to_owned(), p).truncate().w_full());
+            }
+        }
+        let height = if compact {
+            32.
+        } else if layout == "reply" {
+            68.
+        } else {
+            49.
+        };
+        let target = s.id.clone();
+        let mut control = action(
+            format!("session-{target}"),
+            label,
+            p,
+            cx,
+            move |this, w, cx| {
+                if this.dismiss(cx) {
+                    this.open(Some(target.clone()), false, w, cx);
+                }
+            },
+        )
+        .on_drag(navigation::TabDrag::Sidebar(s.id.clone()), chrome::tab_drag)
+        .h(px(height))
+        .px(px(8.))
+        .gap(px(8.))
+        .min_w_0()
+        .flex_1();
+        if !self.activity && !s.pinned && s.project_id.is_some() {
+            control = control.pl(px(32.));
+        }
+        let harness = provider_mark(&s.provider, self.sidebar_state.provider_colors, p);
+        control = if self.activity && cards["harness"] == "end" && !compact {
+            control.child(lines).child(harness.self_end().mb_1())
+        } else {
+            control.child(harness).child(lines)
+        };
+        let target = s.id.clone();
+        let menu = icon(
+            format!("session-menu-{target}"),
+            format!("Actions for {}", s.title),
+            "ellipsis",
+            p,
+            cx,
+            move |this, w, cx| this.toggle(Popover::Session(target.clone()), w, cx),
+        )
+        .size(px(24.))
+        .when(self.activity, |d| d.mr(px(8.)))
+        .when(!self.activity, |d| d.absolute().right(px(8.)).top(px(4.)))
+        .opacity(if menu_open { 1. } else { 0. })
+        .group_hover("session-row", |style| style.opacity(1.))
+        .focus_visible(|style| {
+            style
+                .opacity(1.)
+                .bg(p.sidebar)
+                .border_1()
+                .border_color(p.accent)
+        });
+        let target = s.id.clone();
+        row()
+            .group("session-row")
+            .w_full()
+            .rounded(px(8.))
+            .relative()
+            .when(selected, |d| d.bg(p.selected))
+            .hover(move |d| d.bg(p.hover))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, w, cx| {
+                    cx.stop_propagation();
+                    this.toggle(Popover::Session(target.clone()), w, cx);
+                }),
+            )
+            .child(control)
+            .child(menu)
+    }
+
+    pub(super) fn sidebar_view(&self, _window: &mut Window, cx: &mut Cx) -> Div {
+        let p = sidebar_palette(self.palette);
+        let new_session = !self.library
+            && self
+                .tabs
+                .get(&self.active)
+                .is_some_and(|t| t.session.is_none());
+        let title = row()
+            .h(px(36.))
+            .pl(px(16.))
+            .pr(px(8.))
+            .gap(px(2.))
+            .flex_shrink_0()
+            .child(
+                fill()
+                    .text_size(px(p.ui_size + 6.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .truncate()
+                    .child("ByteBite Code"),
+            )
+            .child(icon(
+                "search-sessions",
+                "Search sessions",
+                "search",
+                p,
+                cx,
+                |this, w, cx| {
+                    if this.dismiss(cx) {
+                        this.show_search(false, w, cx);
+                    }
+                },
+            ));
+        let top = column()
+            .px(px(8.))
+            .pt(px(4.))
+            .pb(px(12.))
+            .gap(px(2.))
+            .flex_shrink_0()
+            .child(
+                action("new-session", "New session", p, cx, |this, w, cx| {
+                    if this.dismiss(cx) {
+                        this.open(None, false, w, cx);
+                    }
+                })
+                .w_full()
+                .px(px(8.))
+                .gap(px(8.))
+                .h(px(32.))
+                .rounded(px(8.))
+                .when(new_session, |d| d.bg(p.selected))
+                .child(mark("square-pen", 16., p.muted))
+                .child(fill().child("New session"))
+                .child(caption(shortcut("N"), p)),
+            )
+            .child(
+                action("extensions", "Extensions", p, cx, |this, w, cx| {
+                    if this.dismiss(cx) {
+                        this.show_extensions(None, w, cx);
+                    }
+                })
+                .w_full()
+                .px(px(8.))
+                .gap(px(8.))
+                .h(px(32.))
+                .rounded(px(8.))
+                .when(self.library, |d| d.bg(p.selected))
+                .child(mark("blocks", 16., p.muted))
+                .child("Extensions"),
+            );
+        let mut switch = row()
+            .pl(px(16.))
+            .pr(px(8.))
+            .gap(px(12.))
+            .h(px(28.))
+            .mb(px(8.))
+            .flex_shrink_0();
+        for (activity, label) in [(false, "Projects"), (true, "Activity")] {
+            switch = switch.child(
+                action(
+                    format!("sidebar-{label}"),
+                    format!("{label} view"),
+                    p,
+                    cx,
+                    move |this, _, cx| {
+                        if this.activity != activity && this.dismiss(cx) {
+                            this.sidebar_setting(activity, None, cx);
+                        }
+                    },
+                )
+                .h(px(24.))
+                .text_size(px((p.ui_size - 2.).max(10.)))
+                .text_color(p.muted)
+                .when(self.activity == activity, |d| {
+                    d.text_color(p.foreground).font_weight(FontWeight::MEDIUM)
+                })
+                .child(label),
+            );
+        }
+        switch = switch.child(fill());
+        switch = if self.activity {
+            let active = self.sidebar_state.filter_count();
+            switch
+                .when(active > 0, |d| {
+                    d.child(caption(active.to_string(), p).text_color(p.accent))
+                })
+                .child(
+                    menu_icon(
+                        "activity-options",
+                        if active > 0 {
+                            format!("Activity settings, {active} filters")
+                        } else {
+                            "Activity settings".into()
+                        },
+                        "sliders-horizontal",
+                        p,
+                        cx,
+                        |this, w, cx| this.toggle(Popover::Activity, w, cx),
+                    )
+                    .size(px(24.)),
+                )
+        } else {
+            switch.child(
+                icon(
+                    "add-project",
+                    "Add project",
+                    "plus",
+                    p,
+                    cx,
+                    |this, w, cx| {
+                        if this.dismiss(cx) {
+                            this.choose_folder(true, w, cx);
+                        }
+                    },
+                )
+                .size(px(24.)),
+            )
+        };
+        let weak = cx.weak_entity();
+        let sessions = list(self.sidebar_list.clone(), move |index, _, cx| {
+            weak.update(cx, |this, cx| this.sidebar_row(index, cx))
+                .unwrap_or_else(|_| div().into_any_element())
+        })
+        .min_h_0()
+        .flex_1()
+        .w_full();
+        let mut footer = row()
+            .flex_shrink_0()
+            .h(px(36.))
+            .gap(px(2.))
+            .px(px(8.))
+            .child(
+                icon("settings", "Settings", "settings", p, cx, |this, w, cx| {
+                    if this.dismiss(cx) {
+                        this.show_settings(false, w, cx);
+                    }
+                })
+                .size(px(24.)),
+            );
+        for (which, popover, glyph) in [
+            (usage::Panel::Updates, Popover::Updates, "circle-arrow-up"),
+            (usage::Panel::Usage, Popover::Usage, "chart-column"),
+            (usage::Panel::Resources, Popover::Resources, "gauge"),
+        ] {
+            if which == usage::Panel::Usage {
+                footer = footer.child(fill());
+            }
+            let highlight = which == usage::Panel::Updates
+                && self
+                    .model
+                    .snapshot
+                    .provider_updates
+                    .entries
+                    .iter()
+                    .any(|e| {
+                        matches!(
+                            e.state,
+                            ProviderUpdateState::Available | ProviderUpdateState::Failed
+                        )
+                    });
+            let popup = popover.clone();
+            footer = footer.child(
+                menu_icon(
+                    format!("sidebar-{which:?}"),
+                    usage::label(which, &self.model),
+                    glyph,
+                    p,
+                    cx,
+                    move |this, w, cx| this.toggle(popover.clone(), w, cx),
+                )
+                .size(px(24.))
+                .when(highlight || self.popover.as_ref() == Some(&popup), |d| {
+                    d.bg(p.selected)
+                }),
+            );
+        }
+        let awake = self.awake.status();
+        let label = match awake.state {
+            KeepAwakeState::Held => "Keep awake · Active",
+            KeepAwakeState::Inactive => "Keep awake",
+            KeepAwakeState::Failed => "Keep awake · Failed",
+        };
+        footer = footer.child(
+            menu_icon("keep-awake", label, "coffee", p, cx, |this, w, cx| {
+                this.toggle(Popover::Awake, w, cx)
+            })
+            .size(px(24.))
+            .when(
+                awake.state == KeepAwakeState::Held || self.popover == Some(Popover::Awake),
+                |d| d.bg(p.selected),
+            ),
+        );
+        let archive = column()
+            .mx(px(8.))
+            .my(px(12.))
+            .h(px(36.))
+            .rounded(px(8.))
+            .bg(p.foreground.opacity(if p.dark { 0.065 } else { 0.08 }))
+            .flex_shrink_0()
+            .child(
+                menu_action("archive", "Archived", p, cx, |this, w, cx| {
+                    if this.popover == Some(Popover::Archive) {
+                        this.dismiss(cx);
+                    } else if this.dismiss(cx) {
+                        this.open_archive(None, w, cx);
+                    }
+                })
+                .w_full()
+                .h(px(32.))
+                .px(px(8.))
+                .gap(px(8.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.foreground.opacity(0.8))
+                .child(mark("archive", 16., p.muted))
+                .child(fill().child("Archived"))
+                .child(mark(
+                    if self.popover == Some(Popover::Archive) {
+                        "chevron-down"
+                    } else {
+                        "chevron-right"
+                    },
+                    16.,
+                    p.muted,
+                )),
+            );
+        column()
+            .w(px(self.sidebar_width))
+            .h_full()
+            .min_h_0()
+            .flex_shrink_0()
+            .bg(p.sidebar.opacity(self.style.sidebar_opacity))
+            .text_color(p.foreground)
+            .text_size(px(p.ui_size))
+            .child(title)
+            .child(top)
+            .child(switch)
+            .child(column().flex_1().min_h_0().px(px(8.)).child(sessions))
+            .when(
+                self.activity && (self.sidebar_state.empty || self.sidebar_state.hidden > 0),
+                |d| d.child(self.activity_notice(p, cx)),
+            )
+            .child(archive)
+            .child(footer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{INITIAL, Row, adjacent, shelf};
+
+    #[test]
+    fn adjacent_navigation_clamps_but_waiting_wraps() {
+        let ids = ["failed", "approval", "question"].map(String::from);
+        assert_eq!(adjacent(&ids, None, -1).as_deref(), Some("question"));
+        assert_eq!(adjacent(&ids, None, 1).as_deref(), Some("failed"));
+        assert_eq!(adjacent(&ids, Some("question"), 1), None);
+        assert_eq!(adjacent(&ids, Some("failed"), -1), None);
+        assert_eq!(
+            adjacent(&ids, Some("question"), 0).as_deref(),
+            Some("failed")
+        );
+        assert_eq!(
+            adjacent(&ids, Some("filtered-out"), 0).as_deref(),
+            Some("failed")
+        );
+        assert_eq!(adjacent(&ids[..1], Some("failed"), 0), None);
+        assert_eq!(adjacent(&[], None, 0), None);
+    }
+
+    #[test]
+    fn a_page_reveals_twenty_five_hidden_sessions_without_losing_waiting_work() {
+        let page = |shown| {
+            let mut rows = vec![];
+            let members = (0..40).map(|index| {
+                (
+                    Row::Session {
+                        session: index.to_string(),
+                        index,
+                        background: false,
+                        layout: "compact",
+                    },
+                    matches!(index, 6 | 20 | 38),
+                )
+            });
+            shelf(&mut rows, "project".into(), shown, members);
+            rows
+        };
+        let first = page(INITIAL);
+        assert_eq!(first.len(), 9);
+        assert!(matches!(
+            first.last(),
+            Some(Row::Page {
+                more: 25,
+                next: 32,
+                less: false,
+                ..
+            })
+        ));
+        let second = page(32);
+        assert_eq!(second.len(), 34);
+        assert!(matches!(
+            second.get(32),
+            Some(Row::Session { index: 38, .. })
+        ));
+        assert!(matches!(
+            second.last(),
+            Some(Row::Page {
+                more: 7,
+                next: 40,
+                less: true,
+                ..
+            })
+        ));
+    }
+}

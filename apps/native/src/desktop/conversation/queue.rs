@@ -1,0 +1,824 @@
+//! The engine owns the queue. The tray holds only unsaved changes and a
+//! command awaiting its own receipt, separate from the ordinary composer.
+use super::*;
+use bytebite_code_contracts::{
+    ChildRequestKind, InteractionMode, MessageAttachmentKind, QueuedMessage, SkillSelection,
+    SteerStatus,
+};
+
+#[derive(Default)]
+pub(super) struct Tray {
+    collapsed: bool,
+    edit: Option<Edit>,
+    pending: Option<Command>,
+}
+
+impl Tray {
+    pub(super) fn busy(&self) -> bool {
+        self.pending.is_some() || self.edit.is_some()
+    }
+}
+
+struct Edit {
+    session: String,
+    original: QueuedMessage,
+    input: Entity<TextareaState>,
+    attachments: Vec<String>,
+    skills: Vec<SkillSelection>,
+    uncertain: bool,
+}
+
+impl Edit {
+    fn changed(&self, cx: &App) -> bool {
+        self.input.read(cx).value().as_ref() != self.original.text.as_str()
+            || self.attachments.len() != self.original.attachments.as_ref().map_or(0, Vec::len)
+            || self.skills.len() != self.original.skills.as_ref().map_or(0, Vec::len)
+    }
+}
+
+fn waiting(message: &QueuedMessage) -> bool {
+    message.delivery_turn_id.is_none()
+        && message.background_task_id.is_none()
+        && message.delegated_task_ids.is_none()
+        && message.child_request_id.is_none()
+}
+
+fn steering(session: &SessionSummary, message: &QueuedMessage) -> bool {
+    session.latest_steer.as_deref().is_some_and(|s| {
+        s.status == SteerStatus::Submitting
+            && s.queue_message_id.as_deref() == Some(message.id.as_str())
+    })
+}
+
+fn held(tab: &Tab, session: &SessionSummary) -> bool {
+    !session.queue.paused
+        && !session.queue.entries.is_empty()
+        && tab.history.as_ref().is_some_and(|history| {
+            history.control.session_id == session.id
+                && history.control.waiting_for_background_tasks == Some(true)
+        })
+}
+
+fn queued_label(message: &QueuedMessage) -> String {
+    if let Some(notice) = &message.child_request {
+        return match notice.kind {
+            ChildRequestKind::Approval => format!("{} needs approval", notice.task_title),
+            ChildRequestKind::Question => format!("{} has a question", notice.task_title),
+        };
+    }
+    let (text, refs) = crate::commands::split_session_references(&message.text);
+    if !text.is_empty() {
+        return text.chars().take(512).collect();
+    }
+    if !refs.is_empty() {
+        return "Session reference".into();
+    }
+    if let Some(skills) = message.skills.as_ref().filter(|s| !s.is_empty()) {
+        return skills
+            .iter()
+            .map(|s| format!("/{}", s.name))
+            .collect::<Vec<_>>()
+            .join(" ");
+    }
+    "Attachments".into()
+}
+
+impl Desktop {
+    pub(in crate::desktop) fn editing_queue(&self, key: TabId) -> bool {
+        self.tabs
+            .get(&key)
+            .is_some_and(|tab| tab.conversation.queue.edit.is_some())
+    }
+
+    pub(in crate::desktop) fn allow_queue_close(&mut self, key: TabId, cx: &mut Cx) -> bool {
+        if !self.allow_passage_close(key, cx) {
+            return false;
+        }
+        let Some(tab) = self.tabs.get(&key) else {
+            return true;
+        };
+        let tray = &tab.conversation.queue;
+        let Some(edit) = tray.edit.as_ref() else {
+            return true;
+        };
+        if tray.pending.is_none() && !edit.changed(cx) {
+            return true;
+        }
+        let title = self
+            .summary(key)
+            .map_or("this session", |s| s.title.as_str());
+        self.notice = Some(format!(
+            "Finish the queued edit in {title} before closing. Save, keep it in the draft or cancel."
+        ));
+        cx.notify();
+        false
+    }
+
+    fn queue_command(&mut self, key: TabId, command: Command, cx: &mut Cx) {
+        let Some(tab) = self.tabs.get(&key) else {
+            return;
+        };
+        let Some(session) = self.summary(key) else {
+            return;
+        };
+        if tab.conversation.queue.pending.is_some()
+            || session.archive.is_some()
+            || tab.opening.is_some()
+            || tab.history.is_none()
+        {
+            return;
+        }
+        if tab.conversation.queue.edit.is_some()
+            && !matches!(&command, Command::EditQueuedMessage { .. })
+        {
+            return;
+        }
+        let current = match &command {
+            Command::StopAllBackgroundTasks { session_id, .. } => {
+                session_id == &session.id && held(tab, session)
+            }
+            Command::ResumeQueue { session_id, .. } => {
+                session_id == &session.id
+                    && session.queue.paused
+                    && !session.latest_turn_status.is_active()
+                    && tab.active_turn().is_none()
+            }
+            Command::PauseQueue { session_id, .. } => {
+                session_id == &session.id && !session.queue.paused
+            }
+            Command::EditQueuedMessage {
+                session_id,
+                message_id,
+                ..
+            } => {
+                session_id == &session.id
+                    && tab.conversation.queue.edit.as_ref().is_some_and(|edit| {
+                        !edit.uncertain
+                            && edit.original.id == *message_id
+                            && session.queue.entries.contains(&edit.original)
+                            && !steering(session, &edit.original)
+                    })
+            }
+            Command::RemoveQueuedMessage {
+                session_id,
+                message_id,
+                ..
+            } => {
+                session_id == &session.id
+                    && session.queue.entries.iter().any(|m| {
+                        m.id == *message_id && m.delivery_turn_id.is_none() && !steering(session, m)
+                    })
+            }
+            Command::SteerQueuedMessage {
+                session_id,
+                message_id,
+                expected_provider_instance,
+                expected_turn_id,
+                ..
+            } => {
+                session_id == &session.id
+                    && expected_provider_instance == &session.provider_instance
+                    && session.queue.entries.iter().any(|m| {
+                        m.id == *message_id
+                            && self.queue_steer_target(key, session, m)
+                                == Some(expected_turn_id.as_str())
+                    })
+            }
+            _ => false,
+        };
+        if !current {
+            self.notice =
+                Some("The queue changed. Review the current message before trying again.".into());
+            cx.notify();
+            return;
+        }
+        if self.send(command.clone(), cx) {
+            self.tabs.get_mut(&key).unwrap().conversation.queue.pending = Some(command);
+            cx.notify();
+        }
+    }
+
+    pub(in crate::desktop) fn queue_receipt(
+        &mut self,
+        token: &str,
+        result: &Result<CommandReceipt, String>,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> bool {
+        let Some((&key, tab)) = self.tabs.iter_mut().find(|(_, tab)| {
+            tab.conversation
+                .queue
+                .pending
+                .as_ref()
+                .is_some_and(|cmd| cmd.id() == token)
+        }) else {
+            return false;
+        };
+        let tray = &mut tab.conversation.queue;
+        let command = tray.pending.take();
+        let editing = matches!(&command, Some(Command::EditQueuedMessage { .. }));
+        match result {
+            Ok(receipt)
+                if receipt.command_id == token
+                    && receipt
+                        .session_id
+                        .as_ref()
+                        .is_none_or(|id| tab.session.as_ref() == Some(id)) =>
+            {
+                if receipt.accepted {
+                    if let Some(Command::EditQueuedMessage { text, .. }) = &command {
+                        // A final input event may have arrived before the editor
+                        // became read-only. Only consume what the engine accepted.
+                        if tray
+                            .edit
+                            .as_ref()
+                            .is_some_and(|e| e.input.read(cx).value().as_ref() != text.as_str())
+                        {
+                            self.keep_queue_edit(key, false, window, cx);
+                        } else {
+                            tray.edit = None;
+                        }
+                    }
+                } else if editing
+                    && receipt.error.as_deref() == Some("Queued message is no longer queued")
+                {
+                    self.keep_queue_edit(key, true, window, cx);
+                } else {
+                    self.notice = Some(
+                        receipt
+                            .error
+                            .clone()
+                            .unwrap_or_else(|| "The queue action was declined.".into()),
+                    );
+                }
+            }
+            _ => {
+                if editing && let Some(edit) = tray.edit.as_mut() {
+                    edit.uncertain = true;
+                }
+                self.notice = Some(
+                    "Queue change unconfirmed. Check the current queue before trying again.".into(),
+                );
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    fn start_queue_edit(&mut self, key: TabId, message: &str, window: &mut Window, cx: &mut Cx) {
+        let Some(session) = self.summary(key).filter(|s| s.archive.is_none()) else {
+            return;
+        };
+        let Some(entry) = session
+            .queue
+            .entries
+            .iter()
+            .find(|m| m.id == message && waiting(m) && !steering(session, m))
+        else {
+            return;
+        };
+        let original = entry.clone();
+        let session = session.id.clone();
+        let tray = &mut self.tabs.get_mut(&key).unwrap().conversation.queue;
+        if tray.pending.is_some() || tray.edit.is_some() {
+            return;
+        }
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(2, 5)
+                .submit_on_enter(false)
+                .default_value(original.text.clone())
+        });
+        tray.edit = Some(Edit {
+            session,
+            attachments: original
+                .attachments
+                .iter()
+                .flatten()
+                .map(|f| f.id.clone())
+                .collect(),
+            skills: original.skills.clone().unwrap_or_default(),
+            original,
+            input: input.clone(),
+            uncertain: false,
+        });
+        cx.subscribe_in(
+            &input,
+            window,
+            move |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Focus) {
+                    if this.other_tab() == Some(key) {
+                        this.activate(key, window, cx);
+                    }
+                    this.suggestions.update(cx, |list, cx| list.hide(cx));
+                    this.escape = None;
+                }
+            },
+        )
+        .detach();
+        input.update(cx, |editor, cx| editor.focus(window, cx));
+        cx.notify();
+    }
+
+    fn save_queue_edit(&mut self, key: TabId, cx: &mut Cx) {
+        let Some(edit) = self
+            .tabs
+            .get(&key)
+            .and_then(|t| t.conversation.queue.edit.as_ref())
+        else {
+            return;
+        };
+        let text = edit.input.read(cx).value().to_string();
+        if text.trim().is_empty() && edit.attachments.is_empty() && edit.skills.is_empty() {
+            self.notice =
+                Some("Keep some text, a Skill or an attachment in the queued message.".into());
+            cx.notify();
+            return;
+        }
+        let changed = edit.original.skills.as_deref().unwrap_or_default() != edit.skills.as_slice();
+        self.queue_command(
+            key,
+            Command::EditQueuedMessage {
+                command_id: id(),
+                session_id: edit.session.clone(),
+                message_id: edit.original.id.clone(),
+                text,
+                attachment_ids: edit.attachments.clone(),
+                skills: changed.then(|| edit.skills.clone()),
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn reconcile_queue(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
+        let tray = &self.tabs[&key].conversation.queue;
+        if let Some(edit) = &tray.edit
+            && tray.pending.is_none()
+            && !edit.uncertain
+            && let Some(session) = self.summary(key).filter(|s| s.id == edit.session)
+            && !session
+                .queue
+                .entries
+                .iter()
+                .any(|m| m.id == edit.original.id && m.delivery_turn_id.is_none())
+        {
+            self.keep_queue_edit(key, true, window, cx);
+        }
+    }
+
+    // Never transfer an attachment handle from a sent message to a new draft.
+    // A failed disk write leaves the merged text visible and blocks normal close.
+    fn keep_queue_edit(&mut self, key: TabId, automatic: bool, window: &mut Window, cx: &mut Cx) {
+        let Some(tab) = self.tabs.get_mut(&key) else {
+            return;
+        };
+        let tray = &mut tab.conversation.queue;
+        if tray.pending.is_some() {
+            return;
+        }
+        let Some(edit) = tray.edit.take() else { return };
+        if automatic && !edit.changed(cx) {
+            cx.notify();
+            return;
+        }
+        let text = edit.input.read(cx).value().to_string();
+        if text.trim().is_empty() && edit.skills.is_empty() {
+            self.notice = Some("The queued edit had no text or Skills to keep.".into());
+            cx.notify();
+            return;
+        }
+        let mut next = tab.draft.clone();
+        next.text = navigation::edited_text(&next.text, tab.input.read(cx).value().to_string());
+        next.append_text(&text);
+        for skill in edit.skills {
+            if !next.skills.contains(&skill) {
+                next.skills.push(skill);
+            }
+        }
+        tab.draft = next;
+        tab.input.update(cx, |input, cx| {
+            input.set_value(navigation::editor_text(&tab.draft.text), window, cx)
+        });
+        if self.persist(key) {
+            self.notice = Some(
+                if automatic {
+                    "The message left the queue. Your edit is in the draft."
+                } else {
+                    "Kept the text and Skills in the draft. Attachments stay with the queued message."
+                }
+                .into(),
+            );
+        }
+        cx.notify();
+    }
+
+    fn queue_steer_target<'a>(
+        &self,
+        key: TabId,
+        session: &'a SessionSummary,
+        message: &QueuedMessage,
+    ) -> Option<&'a str> {
+        let turn = self.tabs.get(&key)?.active_turn()?;
+        let target = session.steerable_turn_id.as_deref()?;
+        let caps = &self.model.check(&session.provider_instance)?.capabilities;
+        if !waiting(message)
+            || steering(session, message)
+            || !caps.steering
+            || session.steering_unavailable == Some(true)
+            || session.latest_turn_status != TurnStatus::Working
+            || turn.status != TurnStatus::Working
+            || turn.id != target
+            || turn.compaction.is_some()
+            || turn
+                .work_modes
+                .as_ref()
+                .is_some_and(|m| m.interaction_mode == InteractionMode::Plan)
+            || session
+                .latest_steer
+                .as_ref()
+                .is_some_and(|s| s.turn_id == target && s.status == SteerStatus::Submitting)
+            || message.attachments.iter().flatten().any(|f| {
+                !caps.attachments
+                    || caps.image_steering != Some(true)
+                    || f.kind != MessageAttachmentKind::Image
+                    || !matches!(
+                        f.mime_type.as_str(),
+                        "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+                    )
+            })
+        {
+            return None;
+        }
+        Some(target)
+    }
+}
+
+impl Desktop {
+    pub(super) fn queue_view(&self, key: TabId, cx: &Cx) -> Option<AnyElement> {
+        let tab = self.tabs.get(&key)?;
+        let tray = &tab.conversation.queue;
+        let p = self.palette;
+        let frame = column()
+            .id(format!("queue-{key}"))
+            .w_full()
+            .max_h(px(218.))
+            .overflow_y_scroll()
+            .bg(p.code)
+            .rounded(px(11.))
+            .px(px(8.))
+            .py(px(4.))
+            .gap(px(3.));
+        if let Some(edit) = &tray.edit {
+            return Some(
+                frame
+                    .child(self.queue_editor(key, edit, cx))
+                    .into_any_element(),
+            );
+        }
+        let session = self.summary(key)?;
+        let paused = session.queue.paused;
+        let entries: Vec<_> = session
+            .queue
+            .entries
+            .iter()
+            .filter(|m| paused || m.background_task_id.is_none())
+            .collect();
+        if entries.is_empty() && !paused {
+            return None;
+        }
+        let busy = tray.pending.is_some();
+        let managed = !busy
+            && session.archive.is_none()
+            && tab.opening.is_none()
+            && tab.history.is_some()
+            && self.online;
+        let mut header = row()
+            .gap(px(4.))
+            .child(icon(
+                format!("fold-queue-{key}"),
+                if tray.collapsed {
+                    "Show queued messages"
+                } else {
+                    "Hide queued messages"
+                },
+                if tray.collapsed {
+                    "chevron-right"
+                } else {
+                    "chevron-down"
+                },
+                p,
+                cx,
+                move |this, _, cx| {
+                    if let Some(tab) = this.tabs.get_mut(&key) {
+                        let tray = &mut tab.conversation.queue;
+                        tray.collapsed = !tray.collapsed;
+                        cx.notify();
+                    }
+                },
+            ))
+            .child(caption(format!("{} queued", entries.len()), p));
+        let summary = if tray.collapsed
+            && let Some(next) = entries.first()
+        {
+            format!("Next: {}", queued_label(next))
+        } else {
+            String::new()
+        };
+        header = header.child(caption(summary, p).flex_1().min_w_0().truncate());
+        let resume_blocked =
+            paused && (session.latest_turn_status.is_active() || tab.active_turn().is_some());
+        if busy {
+            header = header.child(caption("Updating…", p));
+        } else if managed && !resume_blocked {
+            let session_id = session.id.clone();
+            header = header.child(button(
+                format!("pause-{key}"),
+                if paused { "Resume" } else { "Pause" },
+                p,
+                cx,
+                move |this, _, cx| {
+                    let session_id = session_id.clone();
+                    this.queue_command(
+                        key,
+                        if paused {
+                            Command::ResumeQueue {
+                                command_id: id(),
+                                session_id,
+                            }
+                        } else {
+                            Command::PauseQueue {
+                                command_id: id(),
+                                session_id,
+                            }
+                        },
+                        cx,
+                    );
+                },
+            ));
+        }
+        let mut frame = frame.child(header);
+        if paused {
+            let reason = if resume_blocked {
+                "Resume after current work ends."
+            } else {
+                session
+                    .queue
+                    .pause_reason
+                    .as_deref()
+                    .unwrap_or("Resume when ready.")
+            };
+            frame =
+                frame.child(caption(format!("Queue paused · {reason}"), p).text_color(p.warning));
+        } else if held(tab, session) {
+            let mut line = row().child(
+                caption("Waiting for background tasks", p)
+                    .flex_1()
+                    .truncate(),
+            );
+            if managed {
+                let command = Command::StopAllBackgroundTasks {
+                    command_id: id(),
+                    session_id: session.id.clone(),
+                };
+                line = line.child(button(
+                    format!("stop-held-{key}"),
+                    "Stop tasks and send",
+                    p,
+                    cx,
+                    move |this, _, cx| this.queue_command(key, command.clone(), cx),
+                ));
+            }
+            frame = frame.child(line);
+        }
+        if !tray.collapsed {
+            for entry in entries {
+                let uid = format!("{key}-{}", entry.id);
+                let mut line = row().gap(px(4.)).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(queued_label(entry)),
+                );
+                if steering(session, entry) {
+                    line = line.child(caption("Steering…", p));
+                } else if entry.delivery_turn_id.is_some() {
+                    line = line.child(caption("Sending…", p));
+                } else if managed {
+                    if let Some(target) = self.queue_steer_target(key, session, entry) {
+                        let cmd = Command::SteerQueuedMessage {
+                            command_id: id(),
+                            session_id: session.id.clone(),
+                            message_id: entry.id.clone(),
+                            expected_turn_id: target.into(),
+                            expected_provider_instance: session.provider_instance.clone(),
+                        };
+                        line = line.child(button(
+                            format!("steer-{uid}"),
+                            "Steer",
+                            p,
+                            cx,
+                            move |this, _, cx| this.queue_command(key, cmd.clone(), cx),
+                        ));
+                    }
+                    if waiting(entry) {
+                        let message = entry.id.clone();
+                        line = line.child(icon(
+                            format!("edit-queue-{uid}"),
+                            "Edit queued message",
+                            "file-pen",
+                            p,
+                            cx,
+                            move |this, w, cx| this.start_queue_edit(key, &message, w, cx),
+                        ));
+                    }
+                    let command = Command::RemoveQueuedMessage {
+                        command_id: id(),
+                        session_id: session.id.clone(),
+                        message_id: entry.id.clone(),
+                    };
+                    line = line.child(icon(
+                        format!("remove-{uid}"),
+                        "Delete queued message",
+                        "x",
+                        p,
+                        cx,
+                        move |this, _, cx| this.queue_command(key, command.clone(), cx),
+                    ));
+                }
+                let mut details = Vec::new();
+                if let Some(sender) = entry
+                    .sender_session_id
+                    .as_deref()
+                    .and_then(|id| self.model.session(id))
+                {
+                    details.push(format!("From {}", sender.title));
+                }
+                let (_, refs) = crate::commands::split_session_references(&entry.text);
+                details.extend(
+                    refs.into_iter()
+                        .filter_map(|id| self.model.session(id))
+                        .map(|s| format!("@{}", s.title)),
+                );
+                details.extend(entry.attachments.iter().flatten().map(|f| f.name.clone()));
+                if !entry.text.is_empty() {
+                    details.extend(
+                        entry
+                            .skills
+                            .iter()
+                            .flatten()
+                            .map(|s| format!("/{}", s.name)),
+                    );
+                }
+                details.push(entry.model_selection.model.clone());
+                details.extend(entry.model_selection.effort.clone());
+                details.push(entry.runtime_mode.clone());
+                frame = frame.child(
+                    column()
+                        .w_full()
+                        .flex_shrink_0()
+                        .bg(p.panel)
+                        .rounded(px(8.))
+                        .px(px(7.))
+                        .py(px(3.))
+                        .child(line)
+                        .child(caption(details.join(" · "), p).truncate()),
+                );
+            }
+        }
+        Some(frame.into_any_element())
+    }
+
+    fn queue_editor(&self, key: TabId, edit: &Edit, cx: &Cx) -> Div {
+        let p = self.palette;
+        let busy = self.tabs[&key].conversation.queue.pending.is_some();
+        let current = self.summary(key).is_some_and(|s| {
+            s.id == edit.session
+                && s.archive.is_none()
+                && s.queue.entries.contains(&edit.original)
+                && !steering(s, &edit.original)
+        });
+        let mut editor = column()
+            .gap(px(4.))
+            .w_full()
+            .child(caption("Editing queued message", p))
+            .child(
+                Textarea::new(&edit.input)
+                    .aria_label("Edit queued message")
+                    .disabled(busy),
+            );
+        for f in edit
+            .original
+            .attachments
+            .iter()
+            .flatten()
+            .filter(|f| edit.attachments.contains(&f.id))
+        {
+            let mut line = row().child(caption(f.name.clone(), p).flex_1().truncate());
+            if !busy {
+                let attachment = f.id.clone();
+                line = line.child(icon(
+                    format!("remove-file-{key}-{attachment}"),
+                    "Remove attachment",
+                    "x",
+                    p,
+                    cx,
+                    move |this, _, cx| {
+                        if let Some(tray) =
+                            this.tabs.get_mut(&key).map(|t| &mut t.conversation.queue)
+                            && tray.pending.is_none()
+                            && let Some(edit) = tray.edit.as_mut()
+                        {
+                            edit.attachments.retain(|a| a != &attachment);
+                            cx.notify();
+                        }
+                    },
+                ));
+            }
+            editor = editor.child(line);
+        }
+        for (i, skill) in edit.skills.iter().enumerate() {
+            let mut line = row().child(caption(format!("/{}", skill.name), p).flex_1().truncate());
+            if !busy {
+                let skill = skill.clone();
+                line = line.child(icon(
+                    format!("remove-skill-{key}-{i}"),
+                    "Remove Skill",
+                    "x",
+                    p,
+                    cx,
+                    move |this, _, cx| {
+                        if let Some(tray) =
+                            this.tabs.get_mut(&key).map(|t| &mut t.conversation.queue)
+                            && tray.pending.is_none()
+                            && let Some(edit) = tray.edit.as_mut()
+                            && edit.skills.get(i) == Some(&skill)
+                        {
+                            edit.skills.remove(i);
+                            cx.notify();
+                        }
+                    },
+                ));
+            }
+            editor = editor.child(line);
+        }
+        if busy {
+            return editor.child(caption("Saving changes…", p));
+        }
+        if edit.uncertain {
+            editor = editor.child(
+                caption(
+                    "Save unconfirmed. Check the queue before using this text again.",
+                    p,
+                )
+                .text_color(p.warning),
+            );
+        } else if !current {
+            editor = editor.child(
+                caption(
+                    "This queued message changed. Keep the edit in your draft or cancel.",
+                    p,
+                )
+                .text_color(p.warning),
+            );
+        }
+        let mut actions = row()
+            .justify_end()
+            .flex_wrap()
+            .gap(px(4.))
+            .child(button(
+                format!("cancel-edit-{key}"),
+                "Cancel",
+                p,
+                cx,
+                move |this, _, cx| {
+                    if let Some(tab) = this.tabs.get_mut(&key)
+                        && tab.conversation.queue.pending.is_none()
+                    {
+                        tab.conversation.queue.edit = None;
+                        cx.notify();
+                    }
+                },
+            ))
+            .child(button(
+                format!("keep-edit-{key}"),
+                "Keep in draft",
+                p,
+                cx,
+                move |this, w, cx| this.keep_queue_edit(key, false, w, cx),
+            ));
+        if current && !edit.uncertain {
+            actions = actions.child(
+                button(
+                    format!("save-edit-{key}"),
+                    "Save",
+                    p,
+                    cx,
+                    move |this, _, cx| this.save_queue_edit(key, cx),
+                )
+                .text_color(p.accent),
+            );
+        }
+        editor.child(actions)
+    }
+}

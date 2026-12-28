@@ -1,0 +1,857 @@
+use super::operations::accepts_servers;
+use super::*;
+use bytebite_code_provider::extensions::endpoint;
+use gpui::{
+    Div, ElementId, FontWeight, Hsla, KeyDownEvent, Role, SharedString, Stateful, Svg, div, px, svg,
+};
+use gpui_component::{
+    IconName, Sizable,
+    button::{Button, ButtonVariants},
+    input::Input,
+};
+
+pub(super) const PAGE: usize = 24;
+
+pub(super) fn button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    cx: &Context<Extensions>,
+    action: impl Fn(&mut Extensions, &mut Window, &mut Context<Extensions>) + 'static,
+) -> Button {
+    Button::new(id)
+        .small()
+        .ghost()
+        .label(label)
+        .on_click(cx.listener(move |view, _, window, cx| {
+            if view.visible {
+                action(view, window, cx);
+            }
+        }))
+}
+
+pub(super) fn row() -> Div {
+    div().flex().flex_wrap().items_center().gap_2().min_w_0()
+}
+pub(super) fn column() -> Div {
+    div().flex().flex_col().gap_2().min_w_0().flex_none()
+}
+pub(super) fn title(text: impl Into<String>) -> Div {
+    div().font_weight(FontWeight::MEDIUM).child(text.into())
+}
+
+pub(super) fn mark(name: &'static str, size: f32, color: Hsla) -> Svg {
+    svg()
+        .path(format!("icons/{name}.svg"))
+        .size(px(size))
+        .flex_none()
+        .text_color(color)
+}
+
+fn kind_name(kind: ExtensionKind) -> &'static str {
+    match kind {
+        ExtensionKind::McpServer => "MCP server",
+        ExtensionKind::Plugin => "Plugin",
+        ExtensionKind::Skill => "Skill",
+    }
+}
+
+impl Extensions {
+    pub(super) fn card(&self) -> Div {
+        column()
+            .rounded_lg()
+            .p_3()
+            .border_1()
+            .border_color(self.palette.border)
+            .bg(self.palette.panel)
+    }
+    pub(super) fn note(&self, text: impl Into<String>) -> Div {
+        div()
+            .text_size(px((self.palette.ui_size - 1.).max(11.)))
+            .text_color(self.palette.muted)
+            .child(text.into())
+    }
+    pub(super) fn query(&self, cx: &Context<Self>) -> String {
+        self.search.read(cx).value().trim().to_lowercase()
+    }
+
+    pub(super) fn pager(&self, count: usize, cx: &Context<Self>) -> Div {
+        let mut bar = row();
+        if count > PAGE || self.page > 0 {
+            if self.page > 0 {
+                bar = bar.child(button("previous", "Previous", cx, |v, _, cx| {
+                    v.page = v.page.saturating_sub(1);
+                    cx.notify();
+                }));
+            }
+            bar = bar.child(self.note(format!(
+                "{}–{} of {count}",
+                self.page * PAGE + 1,
+                ((self.page + 1) * PAGE).min(count)
+            )));
+            if (self.page + 1) * PAGE < count {
+                bar = bar.child(button("next", "Next", cx, |v, _, cx| {
+                    v.page += 1;
+                    cx.notify();
+                }));
+            }
+        }
+        bar
+    }
+
+    pub(super) fn ask(&self, cx: &Context<Self>) -> Div {
+        let prompt = if let Some(product) = self.detail.and_then(|i| self.products.get(i)) {
+            format!("Change how {} is set up: ", product.name)
+        } else if self.tab == Tab::Installed {
+            "Change my extensions: ".into()
+        } else {
+            let query = self.search.read(cx).value();
+            if query.trim().is_empty() || self.tab == Tab::Add {
+                "Find and set up an extension that can ".into()
+            } else {
+                format!("Find and set up {}.", query.trim())
+            }
+        };
+        let p = self.palette;
+        if self.tab != Tab::Discover {
+            return row()
+                .child(
+                    button("ask", "Ask an agent", cx, move |_, _, cx| {
+                        cx.emit(ExtensionsEvent::Ask(prompt.clone()))
+                    })
+                    .icon(IconName::Bot),
+                )
+                .child(self.note("Prepare a draft for you to finish and send."));
+        }
+        let mut bar = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(12.))
+            .p(px(16.))
+            .rounded(px(12.))
+            .bg(p.code);
+        if self.content_width() >= 350. {
+            bar = bar.child(div().flex().flex_col().min_w_0().flex_1().line_height(px(20.))
+                .child(title("Not sure what you need?"))
+                .when(self.content_width() >= 560., |text| text.child(div().text_color(p.muted)
+                    .child("Describe the task. An agent can find an extension and ask before adding it."))));
+        }
+        bar.child(
+            self.control("ask", "Ask an agent", cx, move |_, _, cx| {
+                cx.emit(ExtensionsEvent::Ask(prompt.clone()))
+            })
+            .h(px(32.))
+            .px(px(12.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(p.input)
+            .bg(p.code)
+            .hover(move |style| style.bg(p.hover))
+            .child(title("Ask an agent")),
+        )
+    }
+
+    pub(super) fn content_width(&self) -> f32 {
+        let inset = if self.panel_width < 576. {
+            16.
+        } else if self.panel_width < 896. {
+            32.
+        } else {
+            64.
+        };
+        (self.panel_width.min(992.) - 2. * inset).max(0.)
+    }
+
+    pub(super) fn control(
+        &self,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        cx: &Context<Self>,
+        action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Stateful<Div> {
+        let p = self.palette;
+        let action = std::rc::Rc::new(action);
+        let pressed = action.clone();
+        div()
+            .id(id.into())
+            .role(Role::Button)
+            .aria_label(label.into())
+            .tab_index(0)
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .cursor_pointer()
+            .focus_visible(move |style| style.border_1().border_color(p.accent))
+            .on_click(cx.listener(move |view, _, window, cx| {
+                if view.visible {
+                    cx.stop_propagation();
+                    action(view, window, cx);
+                }
+            }))
+            .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+                if view.visible
+                    && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                    && !event.is_held
+                {
+                    cx.stop_propagation();
+                    pressed(view, window, cx);
+                }
+            }))
+    }
+
+    fn switch_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_page();
+        self.notice = None;
+        self.tab = tab;
+        self.search
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        cx.notify();
+    }
+
+    fn header(&self, browsing: bool, cx: &Context<Self>) -> Div {
+        let p = self.palette;
+        let narrow = self.content_width() < 500.;
+        let mut head = row()
+            .gap(px(12.))
+            .flex_none()
+            .child(
+                title("Extensions")
+                    .text_size(px(p.ui_size + 6.))
+                    .line_height(px(28.)),
+            )
+            .child(div().flex_1());
+        let search =
+            browsing && self.detail.is_none() && self.tab != Tab::Add && self.waiting.is_none();
+        let field = || {
+            div()
+                .flex()
+                .items_center()
+                .h(px(32.))
+                .pl(px(8.))
+                .rounded_full()
+                .border_1()
+                .border_color(p.input)
+                .bg(p.code)
+                .overflow_hidden()
+                .child(mark("search", 16., p.muted))
+                .child(
+                    div().min_w_0().flex_1().child(
+                        Input::new(&self.search)
+                            .aria_label("Search extensions")
+                            .appearance(false)
+                            .bordered(false)
+                            .focus_bordered(false)
+                            .w_full()
+                            .text_color(p.foreground)
+                            .text_size(px(p.ui_size)),
+                    ),
+                )
+        };
+        if search && !narrow {
+            head = head.child(field().w(px(240.)));
+        }
+        if !self.writing && !self.loading {
+            head = head.child(
+                self.control(
+                    "refresh",
+                    "Refresh local extensions",
+                    cx,
+                    |view, window, cx| {
+                        view.notice = None;
+                        view.reload(window, cx);
+                    },
+                )
+                .size(px(28.))
+                .hover(move |style| style.bg(p.hover))
+                .rounded_full()
+                .justify_center()
+                .child(mark("arrow-rotate-cw", 16., p.foreground)),
+            );
+        }
+        if browsing && self.tab != Tab::Add {
+            head = head.child(
+                self.control("add", "Add", cx, |v, w, cx| v.switch_tab(Tab::Add, w, cx))
+                    .h(px(32.))
+                    .px(px(12.))
+                    .gap(px(8.))
+                    .rounded_full()
+                    .bg(p.accent)
+                    .text_color(p.accent_text)
+                    .hover(move |style| style.bg(p.accent.opacity(0.9)))
+                    .child(mark("plus", 16., p.accent_text))
+                    .child(title("Add")),
+            );
+        }
+        if search && narrow {
+            return column().child(head).child(field().w_full());
+        }
+        head
+    }
+
+    fn tabs(&self, cx: &Context<Self>) -> Div {
+        let p = self.palette;
+        let mut tabs = row().gap(px(4.)).mx(px(-4.));
+        for (tab, name, count) in [
+            (Tab::Discover, "Discover", None),
+            (Tab::Installed, "Installed", Some(self.products.len())),
+            (
+                Tab::Updates,
+                "Updates",
+                Some(
+                    self.inventory
+                        .comparisons
+                        .iter()
+                        .filter(|r| r.newer)
+                        .count(),
+                )
+                .filter(|n| *n > 0),
+            ),
+            (Tab::Market, "Plugin marketplaces", None),
+        ] {
+            let selected = self.tab == tab;
+            let market = tab == Tab::Market;
+            let mut item = self
+                .control(name, name, cx, move |view, window, cx| {
+                    view.switch_tab(tab, window, cx)
+                })
+                .rounded_full()
+                .hover(move |style| style.bg(p.hover))
+                .h(px(if market { 28. } else { 32. }))
+                .px(px(12.))
+                .gap(px(6.))
+                .text_color(if selected || market {
+                    p.foreground
+                } else {
+                    p.muted
+                })
+                .font_weight(if selected || market {
+                    FontWeight::MEDIUM
+                } else {
+                    FontWeight::NORMAL
+                })
+                .child(name);
+            if market {
+                item = item.ml_auto().bg(p.code).border_1().border_color(p.input);
+            }
+            if selected {
+                item = item.bg(p.hover);
+            }
+            if let Some(n) = count {
+                item = item.child(
+                    div()
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(p.muted)
+                        .child(n.to_string()),
+                );
+            }
+            tabs = tabs.child(item);
+        }
+        tabs
+    }
+
+    fn filters(&self, cx: &Context<Self>) -> Div {
+        let mut bar = row();
+        for (kind, name) in [
+            (None, "All types"),
+            (Some(ExtensionKind::McpServer), "MCP servers"),
+            (Some(ExtensionKind::Skill), "Skills"),
+            (Some(ExtensionKind::Plugin), "Plugins"),
+        ] {
+            let button = button(name, name, cx, move |v, _, cx| {
+                v.kind = kind;
+                v.page = 0;
+                cx.notify();
+            });
+            bar = bar.child(if kind == self.kind {
+                button.primary()
+            } else {
+                button
+            });
+        }
+        let profiles = self
+            .inventory
+            .files
+            .iter()
+            .flat_map(|file| file.instances.iter().cloned())
+            .collect::<BTreeSet<_>>();
+        let mut scopes = row();
+        let all = button("all-scope", "All scopes", cx, |v, _, cx| {
+            v.project = None;
+            v.page = 0;
+            cx.notify();
+        });
+        scopes = scopes.child(if self.project.is_none() {
+            all.primary()
+        } else {
+            all
+        });
+        let mut targets = vec![(String::new(), "Profile defaults".to_owned())];
+        targets.extend(
+            self.scope
+                .projects
+                .iter()
+                .map(|p| (p.id.clone(), p.name.clone())),
+        );
+        for (index, (id, name)) in targets.into_iter().enumerate() {
+            let selected = self.project.as_ref() == Some(&id);
+            let entry = button(("scope", index), name, cx, move |v, _, cx| {
+                v.project = Some(id.clone());
+                v.page = 0;
+                cx.notify();
+            });
+            scopes = scopes.child(if selected { entry.primary() } else { entry });
+        }
+        let all = button("all-harnesses", "All harnesses", cx, |v, _, cx| {
+            v.harness = None;
+            v.page = 0;
+            cx.notify();
+        });
+        let mut harnesses = row().child(if self.harness.is_none() {
+            all.primary()
+        } else {
+            all
+        });
+        for (i, id) in profiles.into_iter().enumerate() {
+            let selected = self.harness.as_ref() == Some(&id);
+            let entry = button(("profile", i), self.profile(&id), cx, move |v, _, cx| {
+                v.harness = Some(id.clone());
+                v.page = 0;
+                cx.notify();
+            });
+            harnesses = harnesses.child(if selected { entry.primary() } else { entry });
+        }
+        column().child(bar).child(scopes).child(harnesses)
+    }
+
+    fn installed(&self, cx: &Context<Self>) -> Div {
+        let query = self.query(cx);
+        let mut body = column().child(self.filters(cx)).child(self.note("Local declarations show what a harness can read. They do not establish a live connection."));
+        let mut products = self
+            .products
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| {
+                self.kind.is_none_or(|kind| p.kind == kind)
+                    && self.items(p).any(|(f, e)| {
+                        self.project
+                            .as_deref()
+                            .is_none_or(|id| f.project_id.as_deref().unwrap_or("") == id)
+                            && self
+                                .harness
+                                .as_ref()
+                                .is_none_or(|id| f.instances.contains(id))
+                            && (query.is_empty()
+                                || p.name.to_lowercase().contains(&query)
+                                || e.name.to_lowercase().contains(&query)
+                                || f.source.to_lowercase().contains(&query))
+                    })
+            })
+            .collect::<Vec<_>>();
+        products.sort_by_key(|(_, p)| kind_name(p.kind));
+        let count = products.len();
+        let mut last = None;
+        for (i, p) in products.into_iter().skip(self.page * PAGE).take(PAGE) {
+            if last != Some(p.kind) {
+                body = body.child(title(format!("{}s", kind_name(p.kind))).mt_3());
+                last = Some(p.kind);
+            }
+            let readers = self
+                .items(p)
+                .flat_map(|(file, _)| &file.instances)
+                .map(|id| self.profile(id))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>();
+            let sources = if readers.is_empty() {
+                "ByteBite library".into()
+            } else {
+                readers.join(", ")
+            };
+            let mut summary = column()
+                .flex_1()
+                .child(title(p.name.clone()))
+                .child(self.note(sources));
+            if p.entries.len() == 1 {
+                let (f, e) = p.entries[0];
+                let file = &self.inventory.files[f];
+                let entry = &file.entries[e];
+                let scope = file
+                    .project_id
+                    .as_ref()
+                    .and_then(|id| self.scope.projects.iter().find(|p| &p.id == id))
+                    .map_or("Profile defaults", |p| p.name.as_str());
+                if !file.library {
+                    summary = summary.child(self.note(format!(
+                        "{scope} · {}{}",
+                        file.source,
+                        match entry.enabled {
+                            Some(true) => " · On",
+                            Some(false) => " · Off",
+                            None => "",
+                        }
+                    )));
+                }
+            }
+            body = body.child(
+                self.card().child(
+                    row().child(summary).child(
+                        button(("inspect", i), "Manage", cx, move |v, _, cx| {
+                            v.detail = Some(i);
+                            v.page = 0;
+                            cx.notify();
+                        })
+                        .icon(IconName::ChevronRight),
+                    ),
+                ),
+            );
+        }
+        if count == 0 {
+            body = body.child(self.note("No matching extensions in this scope."));
+        }
+        body.child(self.pager(count, cx)).child(self.ask(cx))
+    }
+
+    fn details(&self, product: &Product, cx: &Context<Self>) -> Div {
+        let mut body = column()
+            .child(
+                row()
+                    .child(
+                        button("back", "Installed", cx, |view, _, cx| {
+                            view.detail = None;
+                            view.page = 0;
+                            cx.notify();
+                        })
+                        .icon(IconName::ArrowLeft),
+                    )
+                    .child(title(product.name.clone()).text_lg())
+                    .child(self.note(kind_name(product.kind))),
+            )
+            .child(self.note("Review each change before it affects native settings. Project rules apply to all profiles reading the Project file."));
+        let rows = self.access(product);
+        let count = rows.len();
+        for (index, entry) in rows
+            .into_iter()
+            .enumerate()
+            .skip(self.page * PAGE)
+            .take(PAGE)
+        {
+            let mut actions = row();
+            for (n, (action, review)) in entry.choices.into_iter().enumerate() {
+                actions = actions.child(button(
+                    format!("access-{index}-{n}"),
+                    action,
+                    cx,
+                    move |v, _, cx| v.prepare(review.clone(), cx),
+                ));
+            }
+            body = body.child(
+                self.card()
+                    .child(title(entry.target))
+                    .child(self.note(entry.status))
+                    .child(actions),
+            );
+        }
+        body.child(self.pager(count, cx)).child(self.ask(cx))
+    }
+
+    fn updates(&self, cx: &Context<Self>) -> Div {
+        let mut list = column().child(title("Local plugin versions")).child(self.note("Compared from the cache and local marketplace manifests. Running Sessions may have loaded a different version."));
+        let query = self.query(cx);
+        let mut records = self
+            .inventory
+            .comparisons
+            .iter()
+            .filter(|r| r.name.to_lowercase().contains(&query))
+            .collect::<Vec<_>>();
+        records.sort_by_key(|r| (!r.newer, &r.name));
+        let count = records.len();
+        for record in records.into_iter().skip(self.page * PAGE).take(PAGE) {
+            let scope = record
+                .project_id
+                .as_ref()
+                .and_then(|id| self.scope.projects.iter().find(|p| &p.id == id))
+                .map_or("Personal marketplace", |p| p.name.as_str());
+            list = list.child(
+                self.card()
+                    .child(title(record.name.clone()))
+                    .child(self.note(format!("{scope} · {}", self.profile(&record.instance))))
+                    .child(
+                        row()
+                            .child(format!(
+                                "Cached {} · Offered {}",
+                                record.cached, record.offered
+                            ))
+                            .when(record.newer, |line| {
+                                line.child(
+                                    div()
+                                        .text_color(self.palette.success)
+                                        .child("Update available"),
+                                )
+                            }),
+                    ),
+            );
+        }
+        if count == 0 {
+            list = list.child(self.note("No matching local versions to compare."));
+        }
+        list.child(self.pager(count, cx))
+    }
+
+    fn setup_form(&self, setup: &Setup, cx: &Context<Self>) -> Div {
+        let mut body = column()
+            .child(title(format!("Set up {}", setup.name)).text_lg())
+            .child(self.note(setup.url.clone()))
+            .child(self.note(if discovery::DIRECTORY.iter().any(|v| v.3 == setup.url) {
+                "Operator-documented address"
+            } else {
+                "Not reviewed by ByteBite. Only add this server if you trust its publisher."
+            }))
+            .child(self.note("Select the exact profiles or Project files that should use this server. Project access affects every harness reading the file."));
+        let key = endpoint(&setup.url);
+        let targets = self
+            .inventory
+            .files
+            .iter()
+            .filter(|f| accepts_servers(f))
+            .collect::<Vec<_>>();
+        let count = targets.len();
+        for (index, file) in targets
+            .into_iter()
+            .enumerate()
+            .skip(self.page * PAGE)
+            .take(PAGE)
+        {
+            let id = file.id.clone();
+            let mut item = row().child(div().flex_1().child(self.target(file)));
+            if file.entries.iter().any(|entry| entry.endpoint == key) {
+                item = item.child(self.note("Already added"));
+            } else {
+                let chosen = setup.selected.contains(&id);
+                let toggle = button(
+                    ("dest", index),
+                    if chosen { "Selected" } else { "Select" },
+                    cx,
+                    move |v, _, cx| {
+                        if let Some(setup) = &mut v.setup
+                            && !setup.selected.remove(&id)
+                        {
+                            setup.selected.insert(id.clone());
+                        }
+                        cx.notify();
+                    },
+                );
+                item = item.child(if chosen { toggle.primary() } else { toggle });
+            }
+            body = body.child(self.card().child(item));
+        }
+        if count == 0 {
+            body = body.child(self.note("No writable server destinations are available."));
+        }
+        let mut buttons = row().child(button("cancel-setup", "Cancel", cx, |v, _, cx| {
+            v.setup = None;
+            v.page = 0;
+            cx.notify();
+        }));
+        if !setup.selected.is_empty() {
+            buttons = buttons.child(
+                button(
+                    "review-server",
+                    format!("Review {} selected", setup.selected.len()),
+                    cx,
+                    |v, _, cx| v.review_setup(cx),
+                )
+                .primary(),
+            );
+        }
+        body.child(self.pager(count, cx)).child(buttons)
+    }
+
+    fn request_card(&self, proposal: &ExtensionProposal, cx: &Context<Self>) -> Div {
+        let agent = self.profile(&proposal.provider_instance);
+        let request = match &proposal.change {
+            ProposedChange::AddServer { name, url, .. } => {
+                format!("{agent} wants to add {name}\n{url}")
+            }
+            ProposedChange::ChangeServer { name, action, .. } => format!(
+                "{agent} wants to {} {name}",
+                match action {
+                    ServerAction::TurnOn => "turn on",
+                    ServerAction::TurnOff => "turn off",
+                    ServerAction::Remove => "remove",
+                }
+            ),
+        };
+        let mut card = self
+            .card()
+            .border_color(self.palette.accent)
+            .child(title(request));
+        if let Some(reason) = &proposal.reason {
+            card = card.child(self.note(reason.clone()));
+        }
+        let session = proposal.session_id.clone();
+        let proposal = proposal.clone();
+        card.child(
+            row()
+                .child(
+                    button("review-proposal", "Review request", cx, |v, _, cx| {
+                        v.review_proposal(cx)
+                    })
+                    .primary(),
+                )
+                .child(button("decline", "Not now", cx, move |v, window, cx| {
+                    if v.proposal.as_ref() != Some(&proposal) {
+                        return;
+                    }
+                    v.review = Some(Review {
+                        title: String::new(),
+                        note: String::new(),
+                        operation: Operation::Decline(proposal.clone()),
+                    });
+                    v.confirm(window, cx);
+                }))
+                .child(button(
+                    "open-session",
+                    "Open Session",
+                    cx,
+                    move |_, _, cx| cx.emit(ExtensionsEvent::OpenSession(session.clone())),
+                )),
+        )
+    }
+
+    fn confirmation(&self, review: &Review, cx: &Context<Self>) -> Div {
+        let mut body = self
+            .card()
+            .child(title(review.title.clone()).text_lg())
+            .child(review.note.clone());
+        let mut action = "Confirm";
+        if let Operation::Edit(changes, _) = &review.operation {
+            for change in changes {
+                if let Some(file) = self.inventory.files.iter().find(|f| f.id == change.id) {
+                    body = body.child(self.note(self.target(file)));
+                }
+            }
+            if !changes.is_empty() {
+                body = body.child(self.note("Native settings can also affect the CLI and other clients. Running Sessions may keep their current access."));
+            }
+        } else if matches!(review.operation, Operation::SignIn(_)) {
+            action = "Sign in";
+        }
+        body.child(
+            row()
+                .child(button("cancel", "Cancel", cx, |v, _, cx| {
+                    v.review = None;
+                    cx.notify();
+                }))
+                .child(button("confirm", action, cx, Self::confirm).primary()),
+        )
+    }
+}
+
+impl Render for Extensions {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette;
+        let browsing =
+            !self.writing && !self.loading && self.review.is_none() && self.setup.is_none();
+        let footer = browsing
+            && self.tab == Tab::Discover
+            && self.detail.is_none()
+            && self.waiting.is_none();
+        let width = px(self.content_width());
+        let mut body = column()
+            .gap(px(24.))
+            .w(width)
+            .pt(px(12.))
+            .pb(px(if footer { 0. } else { 32. }))
+            .child(self.header(browsing, cx));
+        if let Some(error) = &self.error {
+            body = body.child(div().text_color(p.danger).child(error.clone()));
+        }
+        if let Some(notice) = &self.notice {
+            body = body.child(div().text_color(p.success).child(notice.clone()));
+        }
+        if self.inventory.partial {
+            body = body.child(div().text_color(p.warning).child(
+                "Some local sources could not be read. Refresh before relying on this list.",
+            ));
+        }
+        if self.writing {
+            body = body.child(self.note("Applying your decision…"));
+        } else if self.loading {
+            body = body.child(self.note("Reading local extensions…"));
+        } else if let Some(review) = &self.review {
+            body = body.child(self.confirmation(review, cx));
+        } else if let Some(setup) = &self.setup {
+            body = body.child(self.setup_form(setup, cx));
+        } else {
+            body = body.child(self.tabs(cx));
+            if let Some(waiting) = self.waiting {
+                body = body.child(row().child(waiting).child(button(
+                    "cancel-read",
+                    "Cancel",
+                    cx,
+                    |view, _, cx| {
+                        view.lookup = None;
+                        view.waiting = None;
+                        cx.notify();
+                    },
+                )));
+            } else {
+                if let Some(proposal) = &self.proposal {
+                    body = body.child(self.request_card(proposal, cx));
+                }
+                if let Some(product) = self.detail.and_then(|i| self.products.get(i)) {
+                    body = body.child(self.details(product, cx));
+                } else {
+                    body = body.child(match self.tab {
+                        Tab::Discover => self.discover(cx),
+                        Tab::Installed => self.installed(cx),
+                        Tab::Updates => self.updates(cx),
+                        Tab::Market => self.market(cx),
+                        Tab::Add => self.add(cx),
+                    });
+                }
+            }
+        }
+        let scroll_id = format!(
+            "extensions-{}-{}-{}-{}-{}",
+            self.tab as u8,
+            self.page,
+            self.detail.is_some(),
+            self.setup.is_some(),
+            self.review.is_some()
+        );
+        div()
+            .size_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .bg(p.background)
+            .text_color(p.foreground)
+            .text_size(px(p.ui_size))
+            .font_weight(FontWeight::NORMAL)
+            .child(
+                div()
+                    .id(scroll_id)
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(div().flex().justify_center().w_full().child(body)),
+            )
+            .when(footer, |root| {
+                root.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .justify_center()
+                        .w_full()
+                        .pt(px(12.))
+                        .pb(px(if window.viewport_size().height >= px(840.) {
+                            46.
+                        } else {
+                            12.
+                        }))
+                        .child(div().w(width).child(self.ask(cx))),
+                )
+            })
+    }
+}

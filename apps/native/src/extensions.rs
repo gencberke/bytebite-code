@@ -1,0 +1,396 @@
+//! Local inventory is separate from public discovery and harness commands.
+//! The engine is the only writer. Each confirmation binds the exact revisions
+//! the user reviewed, even when the page closes while a change is running.
+mod access;
+mod catalog;
+mod discovery;
+mod operations;
+mod render;
+mod sources;
+
+use crate::{connection::Model, theme::Palette};
+use bytebite_code_contracts::{
+    Command, ExtensionChange, ExtensionEdit, ExtensionFile, ExtensionInventory, ExtensionKind,
+    ExtensionProposal, ExtensionWriter, LocalExtension, MarketPlugin, MarketProfile,
+    MarketplaceRequest, PluginAction, PluginChange, PluginMarket, Project, ProposedChange,
+    ProviderProfile, RegistrySearch, ServerAction, ServerSignIn, SessionSummary, SkillRepository,
+};
+use bytebite_code_engine::Engine;
+use gpui::{Context, Entity, EventEmitter, Task, Window, prelude::*};
+use gpui_component::input::{InputEvent, InputState};
+use std::collections::BTreeSet;
+
+use access::Product;
+use operations::{Operation, Review};
+
+pub enum ExtensionsEvent {
+    OpenSession(String),
+    Ask(String),
+}
+
+impl EventEmitter<ExtensionsEvent> for Extensions {}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Discover,
+    Installed,
+    Updates,
+    Market,
+    Add,
+}
+
+#[derive(Default, PartialEq)]
+struct Scope {
+    epoch: String,
+    session: Option<String>,
+    projects: Vec<Project>,
+    profiles: Vec<ProviderProfile>,
+    removed: Vec<String>,
+}
+
+enum Results {
+    Registry(RegistrySearch),
+    Skills(SkillRepository),
+    Plugins(MarketProfile, Vec<MarketPlugin>),
+}
+
+#[derive(Clone)]
+struct Setup {
+    name: String,
+    url: String,
+    proposal: Option<ExtensionProposal>,
+    selected: BTreeSet<String>,
+}
+
+pub struct Extensions {
+    engine: Engine,
+    palette: Palette,
+    scope: Scope,
+    visible: bool,
+    tab: Tab,
+    panel_width: f32,
+    collection: Option<catalog::Collection>,
+    inventory: ExtensionInventory,
+    products: Vec<Product>,
+    detail: Option<usize>,
+    kind: Option<ExtensionKind>,
+    project: Option<String>,
+    harness: Option<String>,
+    page: usize,
+    search: Entity<InputState>,
+    source: Entity<InputState>,
+    name: Entity<InputState>,
+    selector: Entity<InputState>,
+    _subscription: gpui::Subscription,
+    proposal: Option<ExtensionProposal>,
+    proposal_generation: u64,
+    setup: Option<Setup>,
+    review: Option<Review>,
+    notice: Option<String>,
+    error: Option<String>,
+    results: Option<Results>,
+    generation: u64,
+    loading: bool,
+    reading: Option<Task<()>>,
+    lookup: Option<Task<()>>,
+    waiting: Option<&'static str>,
+    writing: bool,
+}
+
+impl Extensions {
+    pub fn new(
+        engine: Engine,
+        _dispatch: async_channel::Sender<Command>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut input =
+            |label: &'static str| cx.new(|cx| InputState::new(window, cx).placeholder(label));
+        let search = input("Search extensions");
+        let source = input("Server name, HTTPS address or owner/repository");
+        let name = input("Server ID");
+        let selector = input("Exact plugin or package ID");
+        let subscription = cx.subscribe(&search, |view, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                view.page = 0;
+                cx.notify();
+            }
+        });
+        Self {
+            engine,
+            palette: Palette::new(false, false),
+            scope: Scope::default(),
+            visible: false,
+            tab: Tab::Discover,
+            panel_width: 0.,
+            collection: None,
+            inventory: ExtensionInventory::default(),
+            products: Vec::new(),
+            detail: None,
+            kind: None,
+            project: None,
+            harness: None,
+            page: 0,
+            search,
+            source,
+            name,
+            selector,
+            _subscription: subscription,
+            proposal: None,
+            proposal_generation: 0,
+            setup: None,
+            review: None,
+            notice: None,
+            error: None,
+            results: None,
+            generation: 0,
+            loading: false,
+            reading: None,
+            lookup: None,
+            waiting: None,
+            writing: false,
+        }
+    }
+
+    pub fn set_panel_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        if self.panel_width != width {
+            self.panel_width = width;
+            cx.notify();
+        }
+    }
+
+    pub fn sync(
+        &mut self,
+        model: &Model,
+        session: Option<&SessionSummary>,
+        palette: Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let appearance = self.palette.background != palette.background
+            || self.palette.foreground != palette.foreground
+            || self.palette.accent != palette.accent
+            || self.palette.muted != palette.muted
+            || self.palette.ui_size != palette.ui_size;
+        self.palette = palette;
+        let s = &model.snapshot;
+        let session = session.map(|s| s.id.as_str());
+        if self.visible
+            && self.scope.session.as_deref() == session
+            && self.scope.epoch == s.epoch
+            && self.scope.projects == s.projects
+            && self.scope.profiles == s.provider_profiles
+            && self
+                .scope
+                .removed
+                .iter()
+                .eq(s.removed_providers.iter().map(|p| &p.provider_instance))
+        {
+            if appearance {
+                cx.notify();
+            }
+            return;
+        }
+        self.visible = true;
+        self.scope = Scope {
+            epoch: s.epoch.clone(),
+            session: session.map(str::to_owned),
+            projects: s.projects.clone(),
+            profiles: s.provider_profiles.clone(),
+            removed: s
+                .removed_providers
+                .iter()
+                .map(|p| p.provider_instance.clone())
+                .collect(),
+        };
+        self.tab = Tab::Discover;
+        self.project = None;
+        self.harness = None;
+        self.kind = None;
+        self.proposal = None;
+        self.notice = None;
+        for field in [&self.source, &self.name, &self.search, &self.selector] {
+            field.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        self.reload(window, cx);
+    }
+
+    pub fn show_commands(
+        &mut self,
+        instance: &str,
+        workspace: &str,
+        query: &str,
+        no_match: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.collection = None;
+        self.kind = Some(ExtensionKind::Skill);
+        self.tab = if no_match {
+            Tab::Discover
+        } else {
+            Tab::Installed
+        };
+        self.harness = Some(instance.to_string());
+        self.project = self
+            .scope
+            .projects
+            .iter()
+            .find(|p| p.root == workspace)
+            .map(|p| p.id.clone());
+        self.detail = None;
+        self.page = 0;
+        self.search.update(cx, |input, cx| {
+            input.set_value(query.to_string(), window, cx)
+        });
+        cx.notify();
+    }
+
+    pub fn proposal_changed(
+        &mut self,
+        session_id: &str,
+        proposal: Option<&ExtensionProposal>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.visible || self.scope.session.as_deref() != Some(session_id) {
+            return;
+        }
+        self.proposal_generation += 1;
+        if self.proposal.as_ref() != proposal {
+            if self.setup.as_ref().is_some_and(|s| s.proposal.is_some()) {
+                self.setup = None;
+            }
+            if self
+                .review
+                .as_ref()
+                .is_some_and(|r| r.operation.proposal().is_some())
+            {
+                self.review = None;
+            }
+            self.proposal = proposal.cloned();
+            cx.notify();
+        }
+    }
+
+    pub fn hide(&mut self, cx: &mut Context<Self>) {
+        if !self.visible {
+            return;
+        }
+        self.visible = false;
+        self.reading = None;
+        self.loading = false;
+        self.clear_page();
+        self.inventory = ExtensionInventory::default();
+        self.products.clear();
+        self.proposal = None;
+        cx.notify();
+    }
+
+    fn clear_page(&mut self) {
+        self.collection = None;
+        self.generation += 1;
+        self.lookup = None;
+        self.waiting = None;
+        self.review = None;
+        self.setup = None;
+        self.results = None;
+        self.detail = None;
+        self.page = 0;
+        self.error = None;
+    }
+
+    fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_page();
+        self.loading = true;
+        self.inventory = ExtensionInventory::default();
+        self.products.clear();
+        let engine = self.engine.clone();
+        let session = self.scope.session.clone();
+        let proposal_generation = self.proposal_generation;
+        let work = tokio::task::spawn_blocking(move || {
+            let proposal =
+                session.and_then(|id| engine.read_session_control(&id).ok()?.extension_proposal);
+            let inventory = engine.extension_inventory().map(|mut inventory| {
+                // Native calls bypass serde. Preserve the wire privacy boundary.
+                for file in &mut inventory.files {
+                    for entry in &mut file.entries {
+                        entry.address = None;
+                    }
+                }
+                let products = access::group(&inventory);
+                (inventory, products)
+            });
+            (proposal, inventory)
+        });
+        self.reading = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = work.await;
+            let _ = this.update_in(cx, |view, _, cx| {
+                if !view.visible {
+                    return;
+                }
+                view.loading = false;
+                match result {
+                    Ok((proposal, inventory)) => {
+                        if proposal_generation == view.proposal_generation {
+                            view.proposal = proposal;
+                        }
+                        match inventory {
+                            Ok((inventory, products)) => {
+                                view.inventory = inventory;
+                                view.products = products;
+                            }
+                            Err(error) => view.error = Some(error),
+                        }
+                    }
+                    Err(_) => view.error = Some("Could not read local extensions.".into()),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn profile(&self, id: &str) -> String {
+        if let Some(profile) = self
+            .scope
+            .profiles
+            .iter()
+            .find(|p| p.provider_instance == id)
+        {
+            return format!("{:?} · {}", profile.driver, profile.display_name);
+        }
+        match id {
+            "claude" | "claude-code" => "Claude Code",
+            "default" | "codex" => "Codex",
+            "opencode" => "OpenCode",
+            "antigravity" => "Antigravity",
+            id => id,
+        }
+        .to_owned()
+    }
+
+    fn target(&self, file: &ExtensionFile) -> String {
+        let scope = match &file.project_id {
+            Some(id) => self
+                .scope
+                .projects
+                .iter()
+                .find(|p| &p.id == id)
+                .map(|p| format!("{} ({})", p.name, p.root))
+                .unwrap_or_else(|| id.clone()),
+            None if file.library => "ByteBite library".into(),
+            None => "Profile defaults".into(),
+        };
+        let readers = file
+            .instances
+            .iter()
+            .map(|id| self.profile(id))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if readers.is_empty() {
+            format!("{scope} · {}", file.source)
+        } else {
+            format!("{scope} · {readers} · {}", file.source)
+        }
+    }
+}

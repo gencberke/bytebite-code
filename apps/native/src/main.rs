@@ -1,0 +1,206 @@
+//! The candidate owns a separate profile. The web client and the installed
+//! beta never share a writable store with this process.
+#![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
+
+mod desktop;
+mod icons;
+// Reuse the platform editor launcher, which has no dependency on Tauri.
+#[path = "../../desktop/src-tauri/src/editor.rs"]
+mod editor;
+mod preview;
+use bytebite_code_native::{
+    activity, awake, checkout, commands, connection, drafts, extensions, history, host, inspector,
+    links, media, message, peer, preferences, remote, scene, search, theme, usage,
+};
+
+use connection::Connection;
+use desktop::Desktop;
+use gpui::{
+    App, AppContext, Bounds, KeyBinding, Menu, MenuItem, TitlebarOptions, WindowBounds,
+    WindowOptions, actions, point, px, size,
+};
+use gpui_component::Root;
+use host::Host;
+use std::{sync::Arc, time::Duration};
+
+actions!(
+    bytebite,
+    [
+        Quit,
+        NewSession,
+        ToggleSidebar,
+        Search,
+        CloseTab,
+        Settings,
+        Find,
+        TogglePanel,
+        Split,
+        NextTab,
+        PreviousTab,
+        NewTab,
+        PreviousSession,
+        NextSession,
+        Waiting,
+        Back,
+        Forward,
+        ProjectsView,
+        ActivityView,
+        KeyboardShortcuts
+    ]
+);
+
+fn keybindings(cx: &mut App) {
+    macro_rules! shortcut {
+        ($key:literal) => {
+            if cfg!(target_os = "macos") {
+                concat!("cmd-", $key)
+            } else {
+                concat!("ctrl-", $key)
+            }
+        };
+    }
+    cx.bind_keys([
+        KeyBinding::new(shortcut!("q"), Quit, None),
+        KeyBinding::new(shortcut!("shift-v"), gpui_base::input::Paste, Some("Input")),
+        KeyBinding::new(shortcut!("n"), NewSession, None),
+        KeyBinding::new(shortcut!("t"), NewTab, None),
+        KeyBinding::new(shortcut!("j"), Waiting, None),
+        KeyBinding::new(shortcut!("/"), KeyboardShortcuts, None),
+        KeyBinding::new(shortcut!("["), Back, None),
+        KeyBinding::new(shortcut!("]"), Forward, None),
+        KeyBinding::new(shortcut!("1"), ProjectsView, None),
+        KeyBinding::new(shortcut!("2"), ActivityView, None),
+        KeyBinding::new(shortcut!("up"), PreviousSession, None),
+        KeyBinding::new(shortcut!("down"), NextSession, None),
+        KeyBinding::new(shortcut!("b"), ToggleSidebar, None),
+        KeyBinding::new(shortcut!("k"), Search, None),
+        KeyBinding::new(shortcut!("f"), Find, None),
+        KeyBinding::new(shortcut!("w"), CloseTab, None),
+        KeyBinding::new(shortcut!(","), Settings, None),
+        KeyBinding::new(shortcut!("shift-d"), TogglePanel, None),
+        KeyBinding::new(shortcut!("\\"), Split, None),
+        KeyBinding::new("ctrl-tab", NextTab, None),
+        KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
+    ]);
+    cx.set_menus([
+        Menu::new("ByteBite Code Native").items([
+            MenuItem::action("Settings…", Settings),
+            MenuItem::separator(),
+            MenuItem::action("Quit ByteBite Code Native", Quit),
+        ]),
+        Menu::new("File").items([
+            MenuItem::action("New session", NewSession),
+            MenuItem::action("New tab", NewTab),
+            MenuItem::action("Close tab", CloseTab),
+        ]),
+        Menu::new("Edit").items([
+            MenuItem::action("Search sessions", Search),
+            MenuItem::action("Find in session", Find),
+        ]),
+        Menu::new("View").items([
+            MenuItem::action("Toggle sidebar", ToggleSidebar),
+            MenuItem::action("Toggle side panel", TogglePanel),
+            MenuItem::action("Split view", Split),
+            MenuItem::action("Keyboard shortcuts", KeyboardShortcuts),
+            MenuItem::action("Next session that needs you", Waiting),
+            MenuItem::action("Next tab", NextTab),
+            MenuItem::action("Previous tab", PreviousTab),
+        ]),
+    ]);
+}
+
+fn main() -> anyhow::Result<()> {
+    bytebite_code_native::render_process::run_if_requested();
+    #[cfg(feature = "driver")]
+    let plan = desktop::acceptance::Plan::from_args()?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("bytebite-engine")
+        .enable_all()
+        .build()?;
+    let _guard = runtime.enter();
+    let (host, store, remote, stream) = runtime
+        .block_on(tokio::task::spawn_blocking(|| {
+            let host = Arc::new(Host::open()?);
+            let store = drafts::DraftStore::open(&host.directory)?;
+            let remote = remote::Remote::new(&host);
+            let stream = Connection::start(host.engine.clone())?;
+            Ok::<_, String>((host, store, remote, stream))
+        }))?
+        .map_err(anyhow::Error::msg)?;
+    let app = gpui_platform::application().with_assets(icons::DesktopIcons);
+    bytebite_code_native::notifications::prepare_activation();
+    let app_host = host.clone();
+    app.on_reopen(|cx| {
+        cx.activate(true);
+        if let Some(window) = cx.windows().first() {
+            let _ = window.update(cx, |_, window, _| window.activate_window());
+        }
+    });
+    app.run(move |cx: &mut App| {
+        #[cfg(feature = "driver")]
+        if plan.is_some() && cx.graphical_environment().is_none() {
+            eprintln!("native_driver: headless");
+            std::process::exit(2);
+        }
+        gpui_component::init(cx);
+        keybindings(cx);
+        // An OS-initiated quit can bypass the menu. GPUI gives async observers
+        // only 200 ms; wait here for the host's own bounded provider cleanup.
+        let quit_host = app_host.clone();
+        cx.on_app_quit(move |_| {
+            tokio::runtime::Handle::current().block_on(quit_host.shutdown());
+            std::future::ready(())
+        })
+        .detach();
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        let bounds = Bounds::centered(None, size(px(1280.), px(850.)), cx);
+        let window_options = WindowOptions {
+            app_id: Some("dev.bytebite.code.native".into()),
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(800.), px(600.))),
+            titlebar: Some(TitlebarOptions {
+                title: Some("ByteBite Code Native".into()),
+                appears_transparent: cfg!(target_os = "macos"),
+                traffic_light_position: Some(point(px(13.), px(11.))),
+            }),
+            ..Default::default()
+        };
+        let opening = cx.open_window(window_options, move |window, cx| {
+            let desktop = cx.new(|cx| Desktop::new(app_host, store, remote, stream, window, cx));
+            #[cfg(feature = "driver")]
+            if let Some(plan) = plan {
+                plan.start(&desktop, window, cx);
+            }
+            let close = desktop.downgrade();
+            window.on_window_should_close(cx, move |window, cx| {
+                let _ = close.update(cx, |this, cx| this.request_close(false, window, cx));
+                false
+            });
+            cx.new(|cx| Root::new(desktop, window, cx))
+        });
+        cx.spawn(async move |cx| match opening.await {
+            Ok(window) => {
+                let _ = window.update(cx, |_, window, cx| {
+                    cx.activate(true);
+                    window.activate_window();
+                    window.refresh();
+                });
+            }
+            Err(error) => {
+                eprintln!("Could not open ByteBite Code Native. {error}");
+                let _ = cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
+    });
+    runtime.block_on(host.shutdown());
+    drop(_guard);
+    runtime.shutdown_timeout(Duration::from_secs(1));
+    Ok(())
+}

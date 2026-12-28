@@ -1,0 +1,305 @@
+//! The native event stream carries typed projections. No local IPC serialization,
+//! polling, or second source of provider/Turn state.
+use async_channel::{Receiver, Sender};
+use bytebite_code_contracts::*;
+use bytebite_code_engine::{Engine, Subscription};
+use std::time::Duration;
+use tokio::{sync::broadcast::error::RecvError, task::JoinHandle};
+
+pub struct Model {
+    pub snapshot: Snapshot,
+    pub settings: SettingsSnapshot,
+    pub resources: Option<Box<ResourceUsageSample>>,
+}
+
+pub enum Delivery {
+    Reconnected(Box<Model>),
+    Events(Vec<EngineEvent>),
+    Offline(String),
+}
+
+pub struct Connection {
+    task: JoinHandle<()>,
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Connection {
+    pub fn start(engine: Engine) -> Result<(Self, Model, Receiver<Delivery>), String> {
+        let (model, live) = subscribe(&engine)?;
+        let (tx, rx) = async_channel::bounded(8);
+        let task = tokio::spawn(forward(engine, live, model.snapshot.sequence, tx));
+        Ok((Self { task }, model, rx))
+    }
+}
+
+type Live = tokio::sync::broadcast::Receiver<EngineEvent>;
+
+fn subscribe(engine: &Engine) -> Result<(Model, Live), String> {
+    let Subscription { snapshot, events } = engine.subscribe();
+    let settings = engine.read_settings().or_else(|error| {
+        // Storage failure must still reach the window with its recovery message.
+        if snapshot.storage.as_ref().is_some_and(|s| s.error.is_some()) {
+            Ok(SettingsSnapshot {
+                sequence: snapshot.sequence,
+                settings: vec![],
+            })
+        } else {
+            Err(error)
+        }
+    })?;
+    Ok((
+        Model {
+            snapshot,
+            settings,
+            resources: None,
+        },
+        events,
+    ))
+}
+
+async fn forward(engine: Engine, mut live: Live, mut sequence: u32, tx: Sender<Delivery>) {
+    let mut recoveries = 0;
+    loop {
+        let first = live.recv().await;
+        match first {
+            Err(RecvError::Closed) => break,
+            Ok(event) if sequence.checked_add(1) == Some(event.sequence) => {
+                sequence = event.sequence;
+                let append = matches!(event.update, EngineUpdate::ContentAppended { .. });
+                let mut batch = vec![event];
+                // Coalesce a burst, but pass the first control change straight through.
+                if append {
+                    let deadline = tokio::time::Instant::now() + Duration::from_millis(8);
+                    while batch.len() < 24 {
+                        match tokio::time::timeout_at(deadline, live.recv()).await {
+                            Ok(Ok(event)) if sequence.checked_add(1) == Some(event.sequence) => {
+                                sequence = event.sequence;
+                                let control =
+                                    !matches!(event.update, EngineUpdate::ContentAppended { .. });
+                                batch.push(event);
+                                if control {
+                                    break;
+                                }
+                            }
+                            Err(_) => break,
+                            Ok(_) => {
+                                batch.clear();
+                                break;
+                            }
+                        }
+                    }
+                }
+                if !batch.is_empty() {
+                    if tx.send(Delivery::Events(batch)).await.is_err() {
+                        return;
+                    }
+                    recoveries = 0;
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        // A replacement subscription is atomic with its snapshot. Never append a
+        // fragment to the pre-gap revision or resubmit an uncertain command.
+        recoveries += 1;
+        if recoveries > 2 {
+            break;
+        }
+        let source = engine.clone();
+        match tokio::task::spawn_blocking(move || subscribe(&source)).await {
+            Ok(Ok((model, next))) => {
+                sequence = model.snapshot.sequence;
+                live = next;
+                if tx
+                    .send(Delivery::Reconnected(Box::new(model)))
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            _ => break,
+        }
+    }
+    let _ = tx
+        .send(Delivery::Offline(
+            "The connection could not synchronize. Reconnect to continue.".into(),
+        ))
+        .await;
+}
+
+fn replace<T>(items: &mut Vec<T>, value: T, same: impl Fn(&T, &T) -> bool) {
+    if let Some(existing) = items.iter_mut().find(|old| same(old, &value)) {
+        *existing = value;
+    } else {
+        items.push(value);
+    }
+}
+
+impl Model {
+    pub fn session(&self, id: &str) -> Option<&SessionSummary> {
+        self.snapshot
+            .sessions
+            .iter()
+            .find(|session| session.id == id)
+    }
+
+    pub fn check(&self, instance: &str) -> Option<&ProviderCheck> {
+        self.snapshot
+            .provider_checks
+            .iter()
+            .find(|p| p.provider_instance == instance)
+    }
+
+    pub fn setting(&self, key: &str) -> Option<&serde_json::Value> {
+        self.settings
+            .settings
+            .iter()
+            .find(|s| s.key == key)
+            .map(|s| &s.value)
+    }
+
+    /// The receiver has already checked that the sequence is contiguous.
+    pub fn apply(&mut self, event: EngineEvent) {
+        let EngineEvent { sequence, update } = event;
+        let s = &mut self.snapshot;
+        s.sequence = sequence;
+        use EngineUpdate::*;
+        match update {
+            SessionChanged { session } => replace(&mut s.sessions, session, |a, b| a.id == b.id),
+            SessionRemoved { session_id } | SessionArchived { session_id } => {
+                s.sessions.retain(|item| item.id != session_id);
+                s.restart_continuations
+                    .retain(|item| item.session_id != session_id);
+                if let Some(ids) = &mut s.background_task_sessions {
+                    ids.retain(|id| id != &session_id);
+                }
+            }
+            ProjectChanged { project } => replace(&mut s.projects, project, |a, b| a.id == b.id),
+            ProjectRemoved { project_id } => s.projects.retain(|item| item.id != project_id),
+            ProviderCheckChanged { check } => replace(&mut s.provider_checks, check, |a, b| {
+                a.provider_instance == b.provider_instance
+            }),
+            ProviderCheckRemoved { provider_instance } => s
+                .provider_checks
+                .retain(|p| p.provider_instance != provider_instance),
+            ProviderUpdatesChanged { updates } => s.provider_updates = updates,
+            ProviderProfilesChanged { profiles } => {
+                s.provider_checks.retain(|p| {
+                    !s.provider_profiles
+                        .iter()
+                        .any(|old| old.provider_instance == p.provider_instance)
+                        || profiles
+                            .iter()
+                            .any(|active| active.provider_instance == p.provider_instance)
+                });
+                s.command_catalogs.retain(|catalog| {
+                    let instance = &catalog.provider_instance;
+                    s.provider_profiles
+                        .iter()
+                        .find(|p| &p.provider_instance == instance)
+                        .is_none_or(|old| {
+                            profiles.iter().any(|p| {
+                                &p.provider_instance == instance && p.revision == old.revision
+                            })
+                        })
+                });
+                s.provider_profiles = profiles;
+            }
+            RemovedProvidersChanged { removed } => s.removed_providers = removed,
+            UsageLimitsChanged { limits } => replace(&mut s.usage_limits, limits, |a, b| {
+                a.provider_instance == b.provider_instance
+            }),
+            UsageLimitsRemoved { provider_instance } => s
+                .usage_limits
+                .retain(|p| p.provider_instance != provider_instance),
+            CommandCatalogChanged { catalog } => {
+                replace(&mut s.command_catalogs, catalog, |a, b| {
+                    a.provider_instance == b.provider_instance && a.workspace == b.workspace
+                })
+            }
+            CommandCatalogRemoved {
+                provider_instance,
+                workspace,
+            } => s
+                .command_catalogs
+                .retain(|p| p.provider_instance != provider_instance || p.workspace != workspace),
+            SettingChanged { setting } if sequence > self.settings.sequence => {
+                replace(&mut self.settings.settings, setting, |a, b| a.key == b.key);
+                self.settings.sequence = sequence;
+            }
+            SettingRemoved { key } if sequence > self.settings.sequence => {
+                self.settings.settings.retain(|v| v.key != key);
+                self.settings.sequence = sequence;
+            }
+            SessionControlChanged {
+                session_id,
+                has_background_tasks: Some(present),
+                ..
+            } => {
+                let ids = s.background_task_sessions.get_or_insert_default();
+                ids.retain(|id| id != &session_id);
+                if present {
+                    ids.push(session_id);
+                }
+            }
+            RestartContinuationChanged {
+                session_id,
+                continuation,
+            } => {
+                s.restart_continuations
+                    .retain(|item| item.session_id != session_id);
+                s.restart_continuations.extend(continuation);
+            }
+            DraftChanged { draft } => s.draft = draft,
+            StorageChanged { storage } => s.storage = Some(storage),
+            RuntimeRecoveryChanged { error } => s.runtime_recovery_error = error,
+            ResourceUsageChanged { sample } => self.resources = Some(sample),
+            _ => {}
+        }
+    }
+}
+
+/// Admission and completion are different. A join failure cannot establish
+/// rejection; the sender must keep its pending identity for reconciliation.
+pub async fn dispatch(engine: Engine, command: Command) -> Result<(CommandReceipt, u32), String> {
+    match command {
+        Command::DeleteSession {
+            command_id,
+            session_id,
+            remove_worktree,
+        } => Ok((
+            engine
+                .dispatch_delete(command_id, session_id, remove_worktree)
+                .await,
+            0,
+        )),
+        other => tokio::task::spawn_blocking(move || {
+            let synchronize = matches!(
+                &other,
+                Command::Configure { .. }
+                    | Command::AddProject { .. }
+                    | Command::SelectProvider { .. }
+                    | Command::ConfigureSessionModel { .. }
+                    | Command::ConfigureWorkModes { .. }
+                    | Command::ChooseDraftWorkspace { .. }
+            );
+            let receipt = engine.dispatch(other);
+            let through = if synchronize && receipt.accepted {
+                engine.event_sequence()?
+            } else {
+                0
+            };
+            Ok((receipt, through))
+        })
+        .await
+        .map_err(|_| {
+            "Delivery could not be confirmed. Check the session before retrying.".to_owned()
+        })?,
+    }
+}

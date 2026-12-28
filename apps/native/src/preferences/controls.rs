@@ -1,0 +1,271 @@
+use super::*;
+use gpui_component::{
+    Icon,
+    menu::{DropdownMenu, PopupMenuItem},
+};
+
+pub(super) fn column() -> Div {
+    div().flex().flex_col().flex_shrink_0().min_w_0().gap_6()
+}
+
+pub(super) fn actions() -> Div {
+    div().flex().flex_wrap().items_center().gap_2()
+}
+
+pub(super) fn button(
+    key: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    cx: &Context<Preferences>,
+    handler: impl Fn(&mut Preferences, &mut Window, &mut Context<Preferences>) + 'static,
+) -> Button {
+    let label = label.into();
+    Button::new(key)
+        .small()
+        .h(px(28.))
+        .px_3()
+        .rounded(px(8.))
+        .accessibility_label(label.clone())
+        .child(
+            div()
+                .line_height(px(20.))
+                .font_weight(FontWeight::MEDIUM)
+                .child(label),
+        )
+        .on_click(cx.listener(move |this, _, window, cx| handler(this, window, cx)))
+}
+
+impl Preferences {
+    pub(super) fn note(&self, text: impl Into<SharedString>) -> Div {
+        div()
+            .text_size(px((self.palette.ui_size - 2.).max(10.)))
+            .line_height(px(self.palette.ui_size + 2.))
+            .font_weight(FontWeight::NORMAL)
+            .text_color(self.palette.muted)
+            .child(text.into())
+    }
+
+    pub(super) fn heading(&self, text: &'static str) -> Div {
+        div()
+            .text_size(px(self.palette.ui_size + 6.))
+            .line_height(px(self.palette.ui_size + 14.))
+            .font_weight(FontWeight::MEDIUM)
+            .child(text)
+    }
+
+    pub(super) fn error(&self, text: impl Into<SharedString>) -> Div {
+        self.note(text).text_color(self.palette.danger)
+    }
+
+    pub(super) fn card(&self) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .min_w_0()
+            .py_1()
+            .rounded(px(12.))
+            .bg(self.palette.code)
+    }
+
+    pub(super) fn section(&self, title: &'static str, contents: impl IntoElement) -> Div {
+        self.described_section(title, "", contents)
+    }
+
+    pub(super) fn described_section(
+        &self,
+        title: &'static str,
+        detail: &str,
+        contents: impl IntoElement,
+    ) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .flex_shrink_0()
+            .min_w_0()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .px_4()
+                    .child(div().font_weight(FontWeight::MEDIUM).child(title))
+                    .when(!detail.is_empty(), |el| {
+                        el.child(self.note(detail.to_string()))
+                    }),
+            )
+            .child(contents)
+    }
+
+    pub(super) fn row(
+        &self,
+        title: impl Into<SharedString>,
+        detail: &str,
+        control: impl IntoElement,
+    ) -> Div {
+        let title: SharedString = title.into();
+        div()
+            .flex()
+            .flex_wrap()
+            .flex_shrink_0()
+            .items_center()
+            .min_h(px(52.))
+            .gap_x_4()
+            .gap_y_2()
+            .px_4()
+            .py_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_basis(px(176.))
+                    .flex_grow(1.)
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(title)
+                    .when(!detail.is_empty(), |el| {
+                        el.child(self.note(detail.to_owned()))
+                    }),
+            )
+            .child(
+                div()
+                    .ml_auto()
+                    .max_w_full()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(control),
+            )
+    }
+
+    pub(super) fn toggle(
+        &self,
+        title: &'static str,
+        detail: &str,
+        checked: bool,
+        cx: &Context<Self>,
+        change: impl Fn(&mut Self, bool, &mut Context<Self>) + 'static,
+    ) -> Div {
+        self.row(
+            title,
+            detail,
+            Switch::new(title)
+                .accessibility_label(title)
+                .checked(checked)
+                .color(self.palette.accent)
+                .on_change(
+                    cx.listener(move |this, checked: &bool, _, cx| change(this, *checked, cx)),
+                ),
+        )
+    }
+
+    /// Lists are built on open, so long model catalogs don't instantiate an
+    /// element per option on every settings render.
+    pub(super) fn select_control<T: PartialEq + Clone + 'static>(
+        &self,
+        title: &'static str,
+        width: f32,
+        selected: T,
+        choices: Vec<(T, String, bool)>,
+        cx: &Context<Self>,
+        change: impl Fn(&mut Self, T, &mut Context<Self>) + Clone + 'static,
+    ) -> AnyElement {
+        let p = self.palette;
+        let current = choices
+            .iter()
+            .find(|(item, _, _)| *item == selected)
+            .map(|(_, name, _)| name.clone())
+            .unwrap_or_else(|| {
+                if title == "Preferred editor" {
+                    "Choose editor".into()
+                } else {
+                    "Choose".into()
+                }
+            });
+        let weak = cx.weak_entity();
+        let page = self.page;
+        let onboarding = self.onboarding;
+        Button::new(title)
+            .small()
+            .w(px(width))
+            .max_w_full()
+            .h(px(28.))
+            .px_2()
+            .rounded(px(8.))
+            .bg(if p.dark {
+                p.foreground.opacity(0.045)
+            } else {
+                p.panel
+            })
+            .border_color(p.input)
+            .text_color(p.foreground)
+            .accessibility_label(format!("{title}, {current}"))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_size(px(p.ui_size))
+                    .line_height(px(p.ui_size + 6.))
+                    .font_weight(FontWeight::NORMAL)
+                    .child(div().flex_1().truncate().child(current))
+                    .child(
+                        Icon::new(IconName::ChevronDown)
+                            .size(px(16.))
+                            .text_color(p.muted),
+                    ),
+            )
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
+                menu = menu.min_w(px(width)).max_h(px(320.)).scrollable(true);
+                for (value, label, enabled) in &choices {
+                    let active = value == &selected;
+                    let weak = weak.clone();
+                    let value = value.clone();
+                    let change = change.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(label.clone())
+                            .checked(active)
+                            .disabled(!enabled)
+                            .on_click(move |_, _, cx| {
+                                if active {
+                                    return;
+                                }
+                                let _ = weak.update(cx, |this, cx| {
+                                    if this.visible
+                                        && this.page == page
+                                        && this.onboarding == onboarding
+                                    {
+                                        change(this, value.clone(), cx);
+                                    }
+                                });
+                            }),
+                    );
+                }
+                menu
+            })
+            .into_any_element()
+    }
+
+    pub(super) fn choices<T: PartialEq + Clone + 'static>(
+        &self,
+        title: &'static str,
+        detail: &str,
+        selected: T,
+        choices: &[(T, &'static str)],
+        cx: &Context<Self>,
+        change: impl Fn(&mut Self, T, &mut Context<Self>) + Clone + 'static,
+    ) -> Div {
+        let items = choices
+            .iter()
+            .map(|(value, label)| (value.clone(), label.to_string(), true))
+            .collect();
+        self.row(
+            title,
+            detail,
+            self.select_control(title, 224., selected, items, cx, change),
+        )
+    }
+}

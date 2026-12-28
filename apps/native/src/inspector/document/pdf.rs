@@ -1,0 +1,239 @@
+//! Single-page CPU rasterization in the preview worker. The worker's process
+//! limits also cover parser state, decompression and intermediate surfaces.
+use hayro::{
+    PixmapSettings, RenderCache, RenderSettings,
+    hayro_interpret::InterpreterSettings,
+    hayro_syntax::{
+        Pdf,
+        object::{Dict, Name, Rect},
+    },
+    vello_cpu::{color::palette::css::WHITE, peniko::ImageAlphaType},
+};
+
+const MAX_DOCUMENT: usize = 256 * 1024 * 1024;
+const MAX_SIDE: u32 = 4096;
+const MAX_PIXELS: u32 = 4_000_000;
+const MAX_PAGE_POINTS: f64 = 14_400.0;
+
+pub(super) struct Page {
+    pub count: usize,
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
+
+// Pdf::new tries an empty password and doesn't expose the trailer's encryption
+// flag. Reject the reserved name before parsing, including #xx name escapes.
+// Conservatively also refuse a literal occurrence in an uncompressed stream.
+fn encrypted(bytes: &[u8]) -> bool {
+    bytes.split(|&b| b == b'/').skip(1).any(|part| {
+        if !matches!(part.first(), Some(b'E' | b'#')) {
+            return false;
+        }
+        let length = part
+            .iter()
+            .take(22)
+            .take_while(|&&b| !b"\0\t\n\x0c\r ()<>[]{}/%".contains(&b))
+            .count();
+        (7..=21).contains(&length)
+            && Name::new(&part[..length]).is_some_and(|name| name.as_ref() == b"Encrypt")
+    })
+}
+
+// Match hayro::render's f32 multiplication and integer truncation *before*
+// allocation. One scale preserves the aspect ratio after cropping/rotation.
+fn raster_size(width: f32, height: f32) -> Option<(f32, u32, u32)> {
+    let (w, h) = (f64::from(width), f64::from(height));
+    if !(1.0..=MAX_PAGE_POINTS).contains(&w) || !(1.0..=MAX_PAGE_POINTS).contains(&h) {
+        return None;
+    }
+    let scale = 2.0_f64
+        .min(f64::from(MAX_SIDE) / w.max(h))
+        .min((f64::from(MAX_PIXELS) / (w * h)).sqrt()) as f32;
+    let width = (width * scale) as u32;
+    let height = (height * scale) as u32;
+    ((1..=MAX_SIDE).contains(&width)
+        && (1..=MAX_SIDE).contains(&height)
+        && width.checked_mul(height)? <= MAX_PIXELS)
+        .then_some((scale, width, height))
+}
+
+/// Keep the document and its owned source bytes for the lifetime of one tab.
+/// Each draw uses a fresh render cache so glyphs and images from previously
+/// viewed pages do not accumulate in the rasterizer.
+pub(super) struct Document {
+    pdf: Pdf,
+}
+
+impl Document {
+    pub(super) fn open(bytes: Vec<u8>) -> Option<Self> {
+        if bytes.len() > MAX_DOCUMENT
+            || !bytes.starts_with(b"%PDF-")
+            || !bytes.trim_ascii_end().ends_with(b"%%EOF")
+            || encrypted(&bytes)
+        {
+            return None;
+        }
+        let pdf = Pdf::new(bytes).ok()?;
+        let count = pdf.pages().len();
+        // A repaired or partial page tree must not silently shift page numbers.
+        let root = pdf.xref().get::<Dict<'_>>(pdf.xref().root_id())?;
+        if count == 0 || root.get::<Dict<'_>>(b"Pages")?.get::<u32>(b"Count")? as usize != count {
+            return None;
+        }
+
+        Some(Self { pdf })
+    }
+
+    pub(super) fn count(&self) -> usize {
+        self.pdf.pages().len()
+    }
+
+    pub(super) fn draw(&self, index: usize) -> Option<Page> {
+        let page = self.pdf.pages().get(index)?;
+        let count = self.count();
+        // Hayro substitutes A4 for degenerate boxes. Reject these before calling
+        // render_dimensions(), while respecting inherited page boxes.
+        for name in [b"MediaBox".as_slice(), b"CropBox".as_slice()] {
+            if page.raw().contains_key(name) {
+                page.raw().get::<Rect>(name)?;
+            }
+        }
+        let crop = page.intersected_crop_box();
+        if !(1.0..=MAX_PAGE_POINTS).contains(&crop.width())
+            || !(1.0..=MAX_PAGE_POINTS).contains(&crop.height())
+        {
+            return None;
+        }
+        let (w, h) = page.render_dimensions();
+        let (scale, width, height) = raster_size(w, h)?;
+        if page.raw().contains_key(b"Contents") {
+            page.page_stream()?;
+        }
+
+        // The default resolvers use only bundled fonts and CMaps. Annotations
+        // contribute their static appearance streams, never actions or links.
+        let pixmap = hayro::render(
+            page,
+            &RenderCache::new(),
+            &InterpreterSettings::default(),
+            &RenderSettings::default(),
+            &PixmapSettings {
+                x_scale: scale,
+                y_scale: scale,
+                bg_color: WHITE,
+            },
+        );
+        if u32::from(pixmap.width()) != width || u32::from(pixmap.height()) != height {
+            return None;
+        }
+        let mut bgra = pixmap.take_rgba8(ImageAlphaType::AlphaPremultiplied);
+        if bgra.len() != (width * height * 4) as usize {
+            return None;
+        }
+        for pixel in bgra.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+        }
+        Some(Page {
+            count,
+            width,
+            height,
+            bgra,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Document, MAX_PIXELS, MAX_SIDE, raster_size};
+    use std::fmt::Write;
+
+    // Generate the cross-reference offsets from the actual bytes. Page one
+    // has a red left half; page two uses a rotated, inset crop box.
+    fn document(media: &str, trailer: &str) -> Vec<u8> {
+        let paint = "1 0 0 rg 0 0 10 12 re f";
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            format!(
+                "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [{media}] /Resources << >> >>"
+            ),
+            "<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>".into(),
+            "<< /Type /Page /Parent 2 0 R /CropBox [2 2 16 10] /Rotate 90 /Contents 5 0 R >>"
+                .into(),
+            format!("<< /Length {} >>\nstream\n{paint}\nendstream", paint.len()),
+        ];
+        let mut pdf = String::from("%PDF-1.7\n");
+        let mut xref = String::from("xref\n0 6\n0000000000 65535 f \n");
+        for (i, object) in objects.iter().enumerate() {
+            writeln!(xref, "{:010} 00000 n ", pdf.len()).unwrap();
+            writeln!(pdf, "{} 0 obj\n{object}\nendobj", i + 1).unwrap();
+        }
+        let offset = pdf.len();
+        writeln!(
+            pdf,
+            "{xref}trailer\n<< /Size 6 /Root 1 0 R {trailer} >>\nstartxref\n{offset}\n%%EOF"
+        )
+        .unwrap();
+        pdf.into_bytes()
+    }
+
+    #[test]
+    fn draws_opaque_bgra_and_honors_rotated_crop() {
+        let bytes = document("0 0 20 12", "");
+        let doc = Document::open(bytes).unwrap();
+        assert_eq!(doc.count(), 2);
+        let first = doc.draw(0).unwrap();
+        assert_eq!((first.count, first.width, first.height), (2, 40, 24));
+        assert_eq!(first.bgra.len(), 40 * 24 * 4);
+        let sample = |x: usize| {
+            let i = (12 * 40 + x) * 4;
+            &first.bgra[i..i + 4]
+        };
+        assert_eq!(sample(5), [0, 0, 255, 255]);
+        assert_eq!(sample(32), [255; 4]);
+        let second = doc.draw(1).unwrap();
+        assert_eq!((second.width, second.height), (16, 28));
+        assert!(doc.draw(2).is_none());
+        assert_eq!(doc.draw(0).unwrap().bgra, first.bgra);
+    }
+
+    #[test]
+    fn refuses_broken_encrypted_and_degenerate_input() {
+        assert!(Document::open(b"%PDF-1.7\ninvalid\n%%EOF".to_vec()).is_none());
+        for marker in ["/Encrypt 8 0 R", "/#45ncr#79pt 8 0 R"] {
+            assert!(Document::open(document("0 0 20 12", marker)).is_none());
+        }
+        assert!(
+            Document::open(document("0 0 0 12", ""))
+                .and_then(|doc| doc.draw(0))
+                .is_none()
+        );
+        assert!(
+            Document::open(document("0 0 9999999 12", ""))
+                .and_then(|doc| doc.draw(0))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn scale_limits_apply_before_rasterization() {
+        assert_eq!(raster_size(612., 792.), Some((2., 1224, 1584)));
+        for (w, h) in [
+            (14400., 14400.),
+            (3000., 300.),
+            (300., 3000.),
+            (2000.25, 1999.75),
+        ] {
+            let (scale, width, height) = raster_size(w, h).unwrap();
+            assert!(
+                scale <= 2.
+                    && width <= MAX_SIDE
+                    && height <= MAX_SIDE
+                    && width * height <= MAX_PIXELS
+            );
+        }
+        for w in [0., f32::INFINITY, f32::NAN, -1.] {
+            assert!(raster_size(w, 792.).is_none());
+        }
+    }
+}

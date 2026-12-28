@@ -1,0 +1,814 @@
+//! Workspace and Session inspector. Only the host may navigate to a
+//! Session or add an explicitly submitted review snapshot to the composer.
+mod changes;
+mod document;
+pub(crate) fn render_document() -> bool {
+    document::serve()
+}
+mod files;
+mod html;
+pub use html::{HtmlFile, HtmlFrame};
+mod render;
+mod session;
+mod tabs;
+pub use tabs::saved::{PanelStore, SETTING as PANEL_SETTING, SavedPanel};
+
+use crate::{drafts::ReviewComment, theme::Palette};
+use bytebite_code_contracts::{SessionSummary, TurnStatus, WorkspaceFileChange};
+use bytebite_code_engine::Engine;
+use gpui::{
+    Context, Entity, EventEmitter, Image, Task, UniformListScrollHandle, Window, prelude::*,
+};
+use gpui_component::input::TextareaState;
+use std::{sync::Arc, time::Instant};
+
+pub enum InspectorEvent {
+    Close,
+    PanelChanged {
+        id: String,
+        workspace: String,
+        panel: SavedPanel,
+    },
+    SideChat(String),
+    CloseSideChat(String),
+    PreviewHtml(HtmlFile),
+    ExpandHtml(String),
+    StopTask(bytebite_code_contracts::Command),
+    Comment(ReviewComment),
+    OpenSession(String),
+    OpenEditor {
+        session_id: String,
+        path: String,
+        line: Option<u32>,
+        column: Option<u32>,
+    },
+}
+
+impl EventEmitter<InspectorEvent> for Inspector {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Tab {
+    New,
+    Changes,
+    Files,
+    Session,
+}
+
+impl Tab {
+    fn label(self) -> &'static str {
+        match self {
+            Self::New => "New tab",
+            Self::Changes => "Changes",
+            Self::Files => "Files",
+            Self::Session => "Subagents",
+        }
+    }
+}
+
+#[derive(Clone)]
+enum Location {
+    Root(Tab),
+    Diff(Arc<WorkspaceFileChange>),
+    File {
+        path: String,
+        line: Option<u32>,
+        column: Option<u32>,
+    },
+    Detail(session::Detail),
+}
+
+#[derive(Clone)]
+enum Action {
+    Open(Location),
+    Folder { path: String, expanded: bool },
+    More(files::More),
+    Session(String),
+    Comment(changes::Selection),
+    Copy,
+    Task(session::TaskAction),
+}
+
+#[derive(Clone, Copy, Default)]
+enum Style {
+    #[default]
+    Normal,
+    Heading,
+    Muted,
+    File,
+    Folder,
+    Agent,
+    Tool,
+    Change {
+        additions: u32,
+        deletions: u32,
+    },
+    Code,
+    Addition,
+    Deletion,
+    Hunk,
+}
+
+#[derive(Default)]
+struct Row {
+    text: String,
+    note: String,
+    style: Style,
+    action: Option<Action>,
+    depth: usize,
+    cells: Option<Vec<String>>,
+}
+
+impl Row {
+    fn new(text: impl Into<String>, style: Style) -> Self {
+        Self {
+            text: text.into(),
+            style,
+            ..Default::default()
+        }
+    }
+
+    fn note(mut self, text: impl Into<String>) -> Self {
+        self.note = text.into();
+        self
+    }
+
+    fn action(mut self, action: Action) -> Self {
+        self.action = Some(action);
+        self
+    }
+}
+
+#[derive(Default)]
+struct Page {
+    task_header: Option<session::Header>,
+    title: String,
+    subtitle: String,
+    rows: Vec<Row>,
+    code: bool,
+    widest: Option<usize>,
+    image: Option<Arc<Image>>,
+    raster: Option<document::Frame>,
+    image_size: (u32, u32),
+    zoom: u8,
+    document: Option<document::Position>,
+    office: document::office::Content,
+    binding: Option<String>,
+    revision: Option<String>,
+    html_digest: Option<[u8; 32]>,
+    markdown: Option<gpui::SharedString>,
+    preview_markdown: bool,
+    tree_focus: Option<usize>,
+    notice: String,
+    checked: bool,
+    audio: bool,
+    highlight: Option<usize>,
+    file: Option<String>,
+    previous: Option<u32>,
+    next: Option<u32>,
+}
+
+impl Page {
+    fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            ..Default::default()
+        }
+    }
+
+    // Never ask the text shaper to lay out a megabyte-long source line.
+    fn source_line(&mut self, mut line: &str, mut number: String) {
+        loop {
+            let mut end = line.len().min(4096);
+            while !line.is_char_boundary(end) {
+                end -= 1
+            }
+            self.rows.push(
+                Row::new(&line[..end], Style::Code)
+                    .note(number)
+                    .action(Action::Copy),
+            );
+            line = &line[end..];
+            if line.is_empty() {
+                break;
+            }
+            number = "↪".into();
+        }
+    }
+
+    fn message(&mut self, text: impl Into<String>) {
+        self.rows.push(Row::new(text, Style::Muted));
+    }
+}
+
+struct Screen {
+    location: Location,
+    document_view: Option<(Entity<document::view::View>, gpui::ListState)>,
+    document_anchor: Option<document::view::Anchor>,
+    office: Option<document::office::Anchor>,
+    page: Page,
+    scroll: UniformListScrollHandle,
+    table_source: bool,
+    reveal: bool,
+}
+
+impl Screen {
+    fn new(location: Location) -> Self {
+        Self {
+            location,
+            document_view: None,
+            document_anchor: None,
+            office: None,
+            page: Page::default(),
+            scroll: UniformListScrollHandle::new(),
+            table_source: false,
+            reveal: false,
+        }
+    }
+}
+
+struct Selection {
+    id: String,
+    workspace: String,
+    archived: bool,
+    status: TurnStatus,
+}
+
+struct CommentEditor {
+    selection: changes::Selection,
+    input: Entity<TextareaState>,
+    error: Option<&'static str>,
+}
+
+pub struct Inspector {
+    engine: Engine,
+    media: Entity<crate::media::Media>,
+    palette: Palette,
+    session: Option<Selection>,
+    tabs: tabs::Tabs,
+    screen: Screen,
+    back: Vec<Screen>,
+    editor: Option<CommentEditor>,
+    suspended: std::collections::HashMap<(String, String), CommentEditor>,
+    generation: u64,
+    task: Option<Task<()>>,
+    slide_task: Option<Task<()>>,
+    document_number: Option<document::navigation::Number>,
+    document_expanded: bool,
+    tasks: session::Watch,
+    loading: bool,
+    error: Option<String>,
+    visible: bool,
+    html: Option<html::Preview>,
+}
+
+impl Inspector {
+    #[cfg(feature = "driver")]
+    pub fn driver_state(&self) -> serde_json::Value {
+        use serde_json::json;
+        if !self.visible {
+            return serde_json::Value::Null;
+        }
+        if self.side_selected() {
+            return json!({"kind":"side-chat"});
+        }
+        let kind = match &self.screen.location {
+            Location::Root(Tab::New) => "new",
+            Location::Root(Tab::Changes) => "changes",
+            Location::Root(Tab::Files) => "files",
+            Location::Root(Tab::Session) => "session",
+            Location::File { .. } => "file",
+            Location::Diff(_) => "diff",
+            Location::Detail(_) => "detail",
+        };
+        let page = &self.screen.page;
+        json!({"kind":kind,"loaded":!self.loading && self.error.is_none(),
+            "checked":page.checked,
+            "error":self.error.is_some(),"document":page.document.as_ref().map(|d|d.count),
+            "page":self.document_index().map(|index|index+1),
+            "zoom":page.zoom})
+    }
+
+    pub fn new(engine: Engine, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.observe_window_visibility(window, |view, visibility, window, cx| {
+            view.task_visibility(visibility, window, cx);
+        })
+        .detach();
+        cx.observe_window_activation(window, |view, window, cx| {
+            if window.is_window_active()
+                && view.visible
+                && !view.side_selected()
+                && matches!(
+                    view.screen.location,
+                    Location::File { .. } | Location::Root(Tab::New)
+                )
+            {
+                view.refresh_visible(window, cx);
+            }
+        })
+        .detach();
+        let media = cx.new(|cx| crate::media::Media::new(engine.clone(), cx));
+        cx.observe(&media, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&media, |this, _, event: &crate::media::MediaEvent, cx| {
+            let crate::media::MediaEvent::OpenFile { session_id, path } = event;
+            if this.session.as_ref().is_some_and(|s| s.id == *session_id)
+                && this.screen.page.audio
+                && this.screen.page.title == *path
+            {
+                this.open_editor(cx);
+            }
+        })
+        .detach();
+        Self {
+            engine,
+            media,
+            palette: Palette::new(false, false),
+            session: None,
+            tabs: Default::default(),
+            screen: Screen::new(Location::Root(Tab::New)),
+            back: Vec::new(),
+            editor: None,
+            suspended: Default::default(),
+            generation: 0,
+            task: None,
+            slide_task: None,
+            document_number: None,
+            document_expanded: false,
+            tasks: Default::default(),
+            loading: false,
+            error: None,
+            visible: false,
+            html: None,
+        }
+    }
+
+    pub fn sync(
+        &mut self,
+        session: Option<&SessionSummary>,
+        saved: Option<&SavedPanel>,
+        palette: Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let changed = self.palette.background != palette.background
+            || self.palette.foreground != palette.foreground
+            || self.palette.accent != palette.accent
+            || self.palette.muted != palette.muted
+            || self.palette.ui_size != palette.ui_size
+            || self.palette.code_size != palette.code_size;
+        self.palette = palette;
+        let Some(session) = session else {
+            self.save_panel(cx);
+            self.visible = false;
+            self.suspend_editor();
+            cx.notify();
+            self.session = None;
+            return;
+        };
+        let switching = self
+            .session
+            .as_ref()
+            .is_none_or(|old| old.id != session.id || old.workspace != session.workspace);
+        let settled = self
+            .session
+            .as_ref()
+            .is_some_and(|old| old.status.is_active() && !session.latest_turn_status.is_active());
+        let archived = session.archive.is_some();
+        let read_only_changed = self
+            .session
+            .as_ref()
+            .is_some_and(|old| old.archived != archived);
+        if switching {
+            self.save_panel(cx);
+            self.restore_panel(session);
+            self.suspend_editor();
+            self.editor = self
+                .suspended
+                .remove(&(session.id.clone(), session.workspace.clone()));
+        }
+        self.session = Some(Selection {
+            id: session.id.clone(),
+            workspace: session.workspace.clone(),
+            archived,
+            status: session.latest_turn_status,
+        });
+        if switching || !self.visible {
+            self.restore_saved(saved, session);
+            self.visible = true;
+            self.resume_panel(window, cx);
+        } else if self.sync_side(saved, window, cx) {
+            return;
+        } else if read_only_changed && self.task_id().is_some() {
+            self.tasks.leave();
+            self.reload(window, cx);
+        } else if settled
+            && !self.side_selected()
+            && matches!(
+                self.screen.location,
+                Location::Root(Tab::New | Tab::Changes | Tab::Session | Tab::Files)
+                    | Location::File { .. }
+                    | Location::Diff(_)
+            )
+        {
+            self.refresh_visible(window, cx);
+        } else if changed || read_only_changed {
+            cx.notify();
+        }
+    }
+
+    fn suspend_editor(&mut self) {
+        if let (Some(session), Some(editor)) = (&self.session, self.editor.take()) {
+            self.suspended
+                .insert((session.id.clone(), session.workspace.clone()), editor);
+        }
+    }
+
+    pub fn open_file(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_file_at(path, None, None, window, cx);
+    }
+
+    pub fn open_file_at(
+        &mut self,
+        path: String,
+        line: Option<u32>,
+        column: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.visible || self.session.is_none() {
+            return;
+        }
+        let line = line.filter(|n| *n > 0);
+        let column = column.filter(|n| *n > 0 && line.is_some());
+        self.open(Location::File { path, line, column }, window, cx);
+    }
+
+    fn open_editor(&self, cx: &mut Context<Self>) {
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let Location::File { line, column, .. } = &self.screen.location else {
+            return;
+        };
+        if !self.visible || self.loading || self.error.is_some() || !self.screen.page.checked {
+            return;
+        }
+        cx.emit(InspectorEvent::OpenEditor {
+            session_id: session.id.clone(),
+            path: self.screen.page.title.clone(),
+            line: *line,
+            column: *column,
+        });
+    }
+
+    pub fn hide(&mut self, cx: &mut Context<Self>) {
+        if !self.visible {
+            return;
+        }
+        self.hide_panel(cx);
+    }
+
+    fn invalidate(&mut self, cx: &mut Context<Self>) {
+        self.media.update(cx, |m, cx| m.hide(cx));
+        self.tabs.refresh = false;
+        self.html = None;
+        self.generation += 1;
+        self.task = None;
+        self.slide_task = None;
+        self.document_number = None;
+        self.document_expanded = false;
+        self.tasks.cancel_read();
+        self.loading = false;
+        self.error = None;
+    }
+
+    pub fn show_subagents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.select(Tab::Session, window, cx);
+        if self.visible && matches!(self.screen.location, Location::Detail(_)) {
+            self.tasks.leave();
+            self.back.clear();
+            self.screen = Screen::new(Location::Root(Tab::Session));
+            self.reload(window, cx);
+        }
+    }
+
+    pub fn browse_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.select(Tab::Files, window, cx);
+    }
+
+    fn select(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_tab(Location::Root(tab), window, cx);
+    }
+
+    fn open(&mut self, location: Location, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(location, Location::File { .. } | Location::Root(_)) {
+            self.show_tab(location, window, cx);
+            return;
+        }
+        self.tasks.leave();
+        let old = std::mem::replace(&mut self.screen, Screen::new(location));
+        if !matches!(old.location, Location::File { .. }) {
+            self.back.push(old);
+        }
+        self.read(false, window, cx);
+    }
+
+    fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.visible || self.back.is_empty() {
+            return;
+        }
+        self.tasks.leave();
+        self.invalidate(cx);
+        if let Some(screen) = self.back.pop() {
+            self.screen = screen;
+            if self.screen.page.title.is_empty()
+                || matches!(
+                    self.screen.location,
+                    Location::Root(Tab::Session) | Location::Detail(session::Detail::Task(_))
+                )
+            {
+                self.reload(window, cx)
+            } else {
+                cx.notify()
+            }
+        }
+    }
+
+    fn refresh_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.loading {
+            self.tabs.refresh = true;
+        } else {
+            self.reload(window, cx);
+        }
+    }
+
+    fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.read(true, window, cx);
+    }
+
+    fn read(&mut self, refresh: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.visible || self.side_selected() {
+            return;
+        }
+        if matches!(self.screen.location, Location::Root(Tab::New)) {
+            self.read_overview(window, cx);
+            return;
+        }
+        let Some(session) = &self.session else { return };
+        let id = session.id.clone();
+        let workspace = session.workspace.clone();
+        let location = self.screen.location.clone();
+        let binding = self.binding();
+        let sheet = self.screen.office.as_ref().and_then(|a| a.bookmark());
+        let anchor = matches!(location, Location::Root(Tab::Files)).then(|| self.tree_anchor());
+        if matches!(
+            location,
+            Location::File { .. } | Location::Root(Tab::Files) | Location::Diff(_)
+        ) {
+            tabs::clear_body(&mut self.screen);
+        }
+        let engine = self.engine.clone();
+        let deadline = Instant::now() + Engine::WORKSPACE_CHANGES_LIMIT;
+        self.run(
+            window,
+            cx,
+            async move {
+                match location {
+                    Location::Root(Tab::New) => unreachable!(),
+                    Location::Root(Tab::Changes) => {
+                        changes::load(engine, id, workspace, deadline, changes::Read::List).await
+                    }
+                    Location::Diff(file) if refresh => {
+                        changes::load(engine, id, workspace, deadline, changes::Read::Diff(file))
+                            .await
+                    }
+                    Location::Diff(file) => worker(move || changes::diff(&file)).await,
+                    Location::Root(Tab::Files) => files::root(engine, id, anchor.unwrap()).await,
+                    Location::File { path, line, .. } => {
+                        let page =
+                            files::read(engine.clone(), id, path, line, binding, None).await?;
+                        if let Some((revision, binding, index)) = sheet
+                            && page.revision.as_ref() == Some(&revision)
+                            && page.binding.as_ref() == Some(&binding)
+                            && let Some(doc) = page.document.clone()
+                            && index < doc.count
+                        {
+                            drop(page);
+                            return doc.read(engine, index).await;
+                        }
+                        Ok(page)
+                    }
+                    Location::Root(Tab::Session) => {
+                        worker(move || session::load(&engine, &id)).await
+                    }
+                    Location::Detail(target) => {
+                        worker(move || session::detail(&engine, &id, target)).await
+                    }
+                }
+            },
+            |view, page| view.install_page(page),
+        );
+    }
+
+    fn install_page(&mut self, mut page: Page) {
+        self.remember_page(&page);
+        if page.image.is_some() || page.document.is_some() {
+            page.zoom = self.screen.page.zoom;
+        }
+        if page.markdown.is_some() {
+            page.preview_markdown = self.screen.page.preview_markdown;
+        }
+        if page.code {
+            page.widest = page
+                .rows
+                .iter()
+                .enumerate()
+                .max_by_key(|(_, row)| {
+                    row.cells
+                        .as_ref()
+                        .map_or(row.text.len() + row.note.len(), Vec::len)
+                })
+                .map(|(i, _)| i);
+        }
+        if let Location::File {
+            line: Some(target), ..
+        } = self.screen.location
+            && page.document.is_none()
+        {
+            page.highlight = page
+                .rows
+                .iter()
+                .position(|row| row.note.parse::<u32>().ok() == Some(target));
+            if page.highlight.is_none()
+                && let Some((index, last)) = page
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .find_map(|(i, row)| row.note.parse::<u32>().ok().map(|n| (i, n)))
+                && target > last
+            {
+                page.highlight = Some(index);
+                page.notice =
+                    format!("Line {target} is beyond the end of the file. Showing line {last}.");
+            }
+            if let Some(index) = page.highlight
+                && self.screen.reveal
+            {
+                self.screen
+                    .scroll
+                    .scroll_to_item(index, gpui::ScrollStrategy::Center);
+            }
+        }
+        self.screen.reveal = false;
+        self.screen.release_document();
+        self.screen.page = page;
+    }
+
+    fn document_part(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
+        let Some(doc) = self.screen.page.document.clone() else {
+            return;
+        };
+        if let Some((view, _)) = &self.screen.document_view {
+            view.update(cx, |v, cx| v.jump(index, cx));
+            return;
+        }
+        if index < doc.count && self.office_jump(index) {
+            cx.notify();
+            return;
+        }
+        if index == doc.index || index >= doc.count {
+            return;
+        }
+        self.run(
+            window,
+            cx,
+            doc.read(self.engine.clone(), index),
+            |view, page| {
+                view.screen.scroll = UniformListScrollHandle::new();
+                view.install_page(page);
+            },
+        );
+    }
+
+    /// One active read per panel. Dropping the GPUI task retires the receiver,
+    /// even if an already admitted engine read still owns its worker permit.
+    fn run<T: 'static>(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        work: impl Future<Output = Result<T, String>> + 'static,
+        install: impl FnOnce(&mut Self, T) + 'static,
+    ) {
+        self.invalidate(cx);
+        let generation = self.generation;
+        self.loading = true;
+        let seconds = if matches!(&self.screen.location, Location::File { path, .. } if path.to_ascii_lowercase().ends_with(".pdf"))
+        {
+            60
+        } else {
+            5
+        };
+        self.task = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = tokio::time::timeout(std::time::Duration::from_secs(seconds), work)
+                .await
+                .unwrap_or_else(|_| Err("This read timed out. Refresh to try again.".into()));
+            let _ = this.update_in(cx, |view, window, cx| {
+                if !view.visible || generation != view.generation {
+                    return;
+                }
+                view.loading = false;
+                match result {
+                    Ok(value) => {
+                        install(view, value);
+                        if view.screen.page.audio
+                            && let Some(s) = view.session.as_ref()
+                        {
+                            view.media
+                                .update(cx, |media, cx| media.begin(Some(&s.id), &s.workspace, cx));
+                        }
+                    }
+                    Err(error) => view.error = Some(error),
+                }
+                if std::mem::take(&mut view.tabs.refresh) {
+                    view.reload(window, cx);
+                    return;
+                }
+                view.after_task_read(window, cx);
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(row) = self.screen.page.rows.get(index) else {
+            return;
+        };
+        let Some(action) = row.action.clone() else {
+            return;
+        };
+        if matches!(self.screen.location, Location::Root(Tab::Files)) {
+            self.screen.page.tree_focus = Some(index);
+        }
+        match action {
+            Action::Task(action) => self.task_action(action, window, cx),
+            Action::Open(location) => self.open(location, window, cx),
+            Action::Session(id) => cx.emit(InspectorEvent::OpenSession(id)),
+            Action::Copy => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(row.text.clone()))
+            }
+            Action::Folder { path, expanded } => {
+                self.folder(index, path, expanded, None, window, cx)
+            }
+            Action::More(more) => {
+                self.folder(index, more.path.clone(), false, Some(more), window, cx)
+            }
+            Action::Comment(selection) => {
+                if self.editor.is_some() || self.session.as_ref().is_none_or(|s| s.archived) {
+                    return;
+                }
+                let input = cx.new(|cx| {
+                    TextareaState::new(window, cx)
+                        .rows(3)
+                        .placeholder("Add a comment…")
+                });
+                input.update(cx, |input, cx| input.focus(window, cx));
+                self.editor = Some(CommentEditor {
+                    selection,
+                    input,
+                    error: None,
+                });
+                cx.notify();
+            }
+        }
+    }
+
+    fn submit_comment(&mut self, cx: &mut Context<Self>) {
+        if self.session.as_ref().is_none_or(|s| s.archived) {
+            return;
+        }
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        let body = editor.input.read(cx).value();
+        if body.trim().is_empty() || body.encode_utf16().count() > 16_000 {
+            editor.error = Some("Enter a comment of up to 16,000 characters.");
+        } else {
+            let snapshot = editor.selection.comment(body.trim().into());
+            self.editor = None;
+            cx.emit(InspectorEvent::Comment(snapshot));
+        }
+        cx.notify();
+    }
+}
+
+async fn worker<T: Send + 'static>(
+    read: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(read)
+        .await
+        .map_err(|_| "Could not finish reading this view.".to_owned())?
+}

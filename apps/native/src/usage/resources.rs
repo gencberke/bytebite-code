@@ -1,0 +1,153 @@
+//! Resource usage view from the engine's latest sample (`screens/resource-usage-mapping.ts`
+//! and `components/status-bar/resource-usage-indicator.tsx`).
+
+use bytebite_code_contracts::{ResourceCoverage, ResourceFigures, ResourceUsageSample};
+
+use crate::usage::instances::display_name;
+
+const MB: f64 = 1024.0 * 1024.0;
+const GB: f64 = 1024.0 * MB;
+
+#[derive(Clone, Debug)]
+pub(crate) struct ResourceView {
+    pub cpu_label: Option<String>,
+    pub memory_label: String,
+    pub sessions: Vec<ResourceSessionRow>,
+    pub runtimes: Vec<ResourceRuntimeRow>,
+    pub unread_processes: Option<u32>,
+    pub read_error: Option<String>,
+    pub window_excluded: bool,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ResourceSessionRow {
+    pub id: String,
+    pub title: String,
+    pub provider: String,
+    pub cpu_label: Option<String>,
+    pub memory_label: String,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ResourceRuntimeRow {
+    pub provider: String,
+    pub sessions: Vec<String>,
+    pub cpu_label: Option<String>,
+    pub memory_label: String,
+}
+
+/// One sample as the status bar readout shows it. A runtime with one Session
+/// is that Session's row; one several Sessions share is a single runtime row.
+pub(crate) fn view(sample: &ResourceUsageSample) -> ResourceView {
+    let mut sessions = Vec::new();
+    let mut runtimes = Vec::new();
+    for row in &sample.rows {
+        let provider = display_name(&row.provider);
+        let (cpu_label, memory_label) = figures(&row.figures);
+        if row.sessions.len() == 1 {
+            if let Some(only) = row.sessions.first() {
+                sessions.push(ResourceSessionRow {
+                    id: only.session_id.clone(),
+                    title: only.title.clone(),
+                    provider,
+                    cpu_label,
+                    memory_label,
+                });
+                continue;
+            }
+        }
+        runtimes.push(ResourceRuntimeRow {
+            provider,
+            sessions: row
+                .sessions
+                .iter()
+                .map(|session| session.title.clone())
+                .collect(),
+            cpu_label,
+            memory_label,
+        });
+    }
+    let (cpu_label, memory_label) = match &sample.total {
+        Some(total) => {
+            let (cpu, memory) = figures(total);
+            (cpu, memory)
+        }
+        None => (None, String::new()),
+    };
+    ResourceView {
+        cpu_label,
+        memory_label,
+        sessions,
+        runtimes,
+        unread_processes: match sample.coverage {
+            ResourceCoverage::Partial { unread } => Some(unread),
+            ResourceCoverage::Complete => None,
+        },
+        read_error: sample.error.clone(),
+        window_excluded: !sample.window_counted,
+    }
+}
+
+fn figures(value: &ResourceFigures) -> (Option<String>, String) {
+    (
+        cpu_label(value.cpu_percent),
+        memory_label(value.memory_bytes),
+    )
+}
+
+/// Memory as Activity Monitor writes it: whole megabytes, gigabytes with one decimal.
+pub(crate) fn memory_label(bytes: f64) -> String {
+    if bytes >= GB {
+        format!("{:.1} GB", bytes / GB)
+    } else {
+        format!("{} MB", (bytes / MB).round() as i64)
+    }
+}
+
+/// CPU as a percent of one core; absent until measured, never 0% for lack of a reading.
+pub(crate) fn cpu_label(percent: Option<f64>) -> Option<String> {
+    percent.map(|value| format!("{}%", value.round() as i64))
+}
+
+/// The accessible label of the Resources status bar icon.
+pub(crate) fn label(view: Option<&ResourceView>) -> String {
+    let Some(view) = view else {
+        return "Resource usage".into();
+    };
+    if view.read_error.is_some() {
+        return "Resource usage could not be read".into();
+    }
+    match &view.cpu_label {
+        None => format!(
+            "Resource usage: memory {}, CPU not measured yet",
+            view.memory_label
+        ),
+        Some(cpu) => format!("Resource usage: CPU {cpu}, memory {}", view.memory_label),
+    }
+}
+
+/// The quiet lines under the rows: the first sample, a partial read and the
+/// window's own processes left out of the total.
+pub(crate) fn notes(view: &ResourceView) -> Vec<String> {
+    if view.read_error.is_some() {
+        return Vec::new();
+    }
+    let mut notes = Vec::new();
+    if view.cpu_label.is_none() {
+        notes.push("CPU shows after the next reading.".to_owned());
+    }
+    if let Some(unread) = view.unread_processes.filter(|unread| *unread > 0) {
+        let processes = if unread == 1 {
+            "1 process".to_owned()
+        } else {
+            format!("{unread} processes")
+        };
+        notes.push(format!(
+            "{processes} could not be read, so these figures may be low."
+        ));
+    }
+    if view.window_excluded {
+        notes.push("This window's own processes are not counted.".to_owned());
+    }
+    notes
+}

@@ -1,0 +1,531 @@
+//! A completed reply or explicit Files action can request one confined page.
+//! A hidden conversation keeps no child, and a native fallback remains usable
+//! when the browser cannot prove isolation on this device.
+use super::*;
+
+mod file;
+mod recovery;
+mod runner;
+use gpui_component::WindowExt;
+use recovery::{Pending, Recovery};
+
+pub(super) struct Cards {
+    recovery: Recovery,
+    entries: HashMap<String, Card>,
+    expanded: Option<String>,
+    #[cfg(feature = "driver")]
+    observations: std::cell::RefCell<Vec<Box<dyn Fn() -> Option<bool>>>>,
+}
+
+#[derive(Clone)]
+pub(super) struct Page {
+    pub tab: TabId,
+    pub generation: u64,
+    pub session: String,
+    pub workspace: String,
+    pub origin: Origin,
+    pub id: String,
+    pub label: String,
+    pub path: String,
+}
+
+#[derive(Clone)]
+pub(super) enum Origin {
+    Reply {
+        item: String,
+        reference: bytebite_code_contracts::HistoryTextRef,
+        index: usize,
+        turn: String,
+    },
+    File(file::Selection),
+}
+
+struct Card {
+    page: Page,
+    stamp: String,
+    host: Option<preview::PageHost>,
+    error: Option<String>,
+    ready: bool,
+    isolated: bool,
+    reading: Option<tokio::task::AbortHandle>,
+    pending: Option<Pending>,
+}
+
+impl Page {
+    fn target(&self) -> String {
+        recovery::target(&self.session, &self.workspace, &self.path)
+    }
+
+    fn current(&self, tab: &Tab, verify_path: bool) -> bool {
+        let Origin::Reply { index, .. } = &self.origin else {
+            return self.current_file(tab);
+        };
+        let Some(item) = tab.conversation.current_reply(tab, self) else {
+            return false;
+        };
+        !verify_path
+            || matches!(crate::links::blocks(&item.text.preview,&self.workspace).get(*index),
+            Some(crate::links::Block::Page{path,..}) if path==&self.path)
+    }
+}
+
+impl Card {
+    fn stop(&mut self) {
+        if let Some(task) = self.reading.take() {
+            task.abort();
+        }
+        if let Some(host) = self.host.take() {
+            host.hide();
+        }
+        self.pending = None;
+        self.ready = false;
+    }
+}
+impl Drop for Card {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl Cards {
+    pub(super) fn open(directory: &std::path::Path) -> Self {
+        Self {
+            recovery: Recovery::open(directory),
+            entries: HashMap::new(),
+            expanded: None,
+            #[cfg(feature = "driver")]
+            observations: Default::default(),
+        }
+    }
+
+    pub(super) fn is_expanded(&self) -> bool {
+        self.expanded.is_some()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn receives_keys(&self, window: &Window) -> bool {
+        self.entries.values().any(|c| {
+            c.host
+                .as_ref()
+                .is_some_and(|host| host.receives_keys(window))
+        })
+    }
+
+    pub(super) fn active(&self) -> bool {
+        !self.entries.is_empty()
+    }
+
+    pub(super) fn retain_current(&mut self, tabs: &HashMap<TabId, Tab>, model: &Model) {
+        self.entries.retain(|_, card| {
+            model
+                .session(&card.page.session)
+                .is_some_and(|s| s.archive.is_none() && s.workspace == card.page.workspace)
+                && tabs
+                    .get(&card.page.tab)
+                    .is_some_and(|t| card.page.current(t, false))
+        });
+        self.validate();
+    }
+
+    fn fail(&mut self, key: &str, stamp: &str, error: String) {
+        let Some(card) = self.get_mut(key, stamp) else {
+            return;
+        };
+        if card.error.is_some() {
+            return;
+        }
+        card.stop();
+        card.error = Some(error);
+        if self.expanded.as_deref() == Some(key) {
+            self.expanded = None;
+        }
+    }
+
+    #[cfg(feature = "driver")]
+    pub(super) fn evidence(&self) -> serde_json::Value {
+        let mut attached = 0;
+        let mut observers = self.observations.borrow_mut();
+        observers.retain(|inspect| match inspect() {
+            Some(visible) => {
+                if visible {
+                    attached += 1;
+                }
+                true
+            }
+            None => false,
+        });
+        serde_json::json!({
+            "hosts":self.entries.values().filter(|card|card.host.is_some()).count(), "children":observers.len(), "shown":attached,
+            "ready":self.entries.values().filter(|card|card.ready).count(),
+            "failed":self.entries.values().filter(|card|card.error.is_some()).count(),
+            "reading":self.entries.values().filter(|card|card.reading.is_some()).count(),
+            "recovery_notes":self.entries.values().filter(|card|card.pending.is_some()).count(),
+            "expanded":self.expanded.is_some()
+        })
+    }
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+        self.expanded = None;
+    }
+    pub(super) fn remove_tab(&mut self, key: TabId) {
+        self.entries.retain(|_, card| card.page.tab != key);
+        self.validate();
+    }
+    pub(super) fn retain_tabs(&mut self, tabs: &[TabId]) {
+        self.entries.retain(|_, card| tabs.contains(&card.page.tab));
+        self.validate();
+    }
+    fn validate(&mut self) {
+        if self
+            .expanded
+            .as_ref()
+            .is_some_and(|id| !self.entries.contains_key(id))
+        {
+            self.expanded = None;
+        }
+    }
+    pub(super) fn collapse(&mut self) -> bool {
+        self.expanded.take().is_some()
+    }
+    fn live(&self) -> usize {
+        // Reserve a slot before launching a child, including while its native
+        // constructor is processing platform events.
+        self.entries
+            .values()
+            .filter(|card| card.error.is_none())
+            .count()
+    }
+
+    fn get_mut(&mut self, key: &str, stamp: &str) -> Option<&mut Card> {
+        self.entries.get_mut(key).filter(|card| card.stamp == stamp)
+    }
+
+    pub(super) fn cover(&mut self) {
+        self.entries
+            .retain(|_, card| card.error.is_some() && !card.page.is_file());
+        self.expanded = None;
+    }
+}
+
+impl Desktop {
+    pub(super) fn pages_covered(&self, window: &mut Window, cx: &mut Cx) -> bool {
+        !window.is_visible()
+            || self.closing
+            || self.covered()
+            || self.attachment_open()
+            || self.popover.is_some()
+            || window.has_active_dialog(cx)
+            || self.visible_tabs().any(|key| {
+                self.tabs
+                    .get(&key)
+                    .is_some_and(|tab| tab.media.read(cx).gallery_open())
+            })
+    }
+
+    fn page_wanted(&self, page: &Page, window: &mut Window, cx: &mut Cx, verify: bool) -> bool {
+        !self.pages_covered(window, cx)
+            && (!page.is_file() || (window.is_window_active() && self.file_selected(page, cx)))
+            && self.visible_tabs().any(|key| key == page.tab)
+            && self.pages.expanded.as_ref().is_none_or(|id| id == &page.id)
+            && self.summary(page.tab).is_some_and(|s| {
+                s.id == page.session && s.archive.is_none() && s.workspace == page.workspace
+            })
+            && self
+                .tabs
+                .get(&page.tab)
+                .is_some_and(|tab| page.current(tab, verify))
+    }
+
+    pub(super) fn prune_pages(&mut self, key: TabId, cx: &mut Cx) {
+        let before = self.pages.entries.len();
+        let Some(tab) = self.tabs.get(&key) else {
+            self.pages.remove_tab(key);
+            return;
+        };
+        let expanded = self.pages.expanded.as_ref();
+        self.pages.entries.retain(|id, card| {
+            if card.page.tab != key {
+                return true;
+            }
+            if !card.page.current(tab, false) {
+                return false;
+            }
+            if expanded == Some(id) || card.error.is_some() {
+                return true;
+            }
+            let Origin::Reply { turn, .. } = &card.page.origin else {
+                return true;
+            };
+            let Some(index) = tab
+                .history
+                .as_ref()
+                .and_then(|h| h.turns.iter().position(|t| &t.id == turn))
+            else {
+                return false;
+            };
+            tab.list
+                .bounds_for_item(index)
+                .is_some_and(|b| !b.intersect(&tab.list.viewport_bounds()).is_empty())
+        });
+        self.pages.validate();
+        if self.pages.entries.len() != before {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn inspect(&mut self, key: TabId, path: String, window: &mut Window, cx: &mut Cx) {
+        if self.tabs.get(&key).is_none_or(|t| t.session.is_none())
+            || !self.visible_tabs().any(|t| t == key)
+        {
+            return;
+        }
+        self.activate(key, window, cx);
+        self.show_inspector = true;
+        self.sync_surface(window, cx);
+        self.inspector
+            .update(cx, |panel, cx| panel.open_file(path, window, cx));
+    }
+
+    fn watch_card(&self, page: Page, mounted: bool, cx: &Cx) -> impl IntoElement {
+        let weak = cx.weak_entity();
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, cx| {
+                let visible = window.is_visible()
+                    && !bounds.intersect(&window.content_mask().bounds).is_empty();
+                if visible == mounted {
+                    return;
+                }
+                window.defer(cx, move |window, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        if visible {
+                            this.start_page(page, false, window, cx);
+                        } else if this.pages.expanded.as_ref() != Some(&page.id)
+                            && this.pages.entries.remove(&page.id).is_some()
+                        {
+                            cx.notify();
+                        }
+                    });
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
+        .size_full()
+    }
+
+    fn activate_card(&mut self, page: &Page, window: &mut Window, cx: &mut Cx) {
+        if !self.page_wanted(page, window, cx, true) {
+            return;
+        }
+        if self
+            .pages
+            .entries
+            .get(&page.id)
+            .is_some_and(|card| card.ready)
+        {
+            self.pages
+                .entries
+                .retain(|id, card| id == &page.id || card.error.is_some());
+            self.escape = None;
+            self.focus.focus(window, cx);
+            self.pages.expanded = Some(page.id.clone());
+        } else if !self
+            .pages
+            .entries
+            .get(&page.id)
+            .is_some_and(|card| card.error.is_none())
+        {
+            if self.pages.live() >= 2 {
+                self.notice = Some(
+                    "Two pages are already open. Scroll one out of view or open the source.".into(),
+                );
+                cx.notify();
+                return;
+            }
+            self.pages.entries.remove(&page.id);
+            self.start_page(page.clone(), true, window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn page_link(&self, page: Page, window: &Window, cx: &Cx) -> AnyElement {
+        let p = self.palette;
+        let card = self.pages.entries.get(&page.id);
+        let key = page.tab;
+        let path = page.path.clone();
+        let session = page.session.clone();
+        let id = page.id.clone();
+        let held = card.is_none() && self.pages.recovery.held(&page.target());
+        let ready = card.is_some_and(|card| card.ready);
+        let error = card.and_then(|c| c.error.as_ref());
+        let available = preview::SUPPORTED && (card.is_some() || self.pages.live() < 2);
+        let fallback = card.is_some_and(|c| c.error.is_some() && !c.isolated);
+        let selected = page.clone();
+        let source = page.clone();
+        let link = button(
+            format!("page-{id}"),
+            page.label.clone(),
+            p,
+            cx,
+            move |this, w, cx| {
+                if available && !fallback {
+                    this.activate_card(&selected, w, cx)
+                } else if this.page_wanted(&selected, w, cx, true) {
+                    this.file_link(
+                        key,
+                        &selected.session,
+                        crate::links::FileReference::at_path(selected.path.clone()),
+                        w,
+                        cx,
+                    )
+                }
+            },
+        )
+        .text_color(p.accent)
+        .min_w_0()
+        .flex_shrink(1.)
+        .truncate();
+        let mut top = row()
+            .w_full()
+            .h(px(36.))
+            .gap(px(6.))
+            .px(px(6.))
+            .child(mark("globe", 14., p.muted))
+            .child(link)
+            .child(fill())
+            .child(icon(
+                format!("source-{id}"),
+                format!("Open source of {}", page.label),
+                "file-code",
+                p,
+                cx,
+                move |this, w, cx| {
+                    if this.page_wanted(&source, w, cx, true) {
+                        this.file_link(
+                            key,
+                            &session,
+                            crate::links::FileReference::at_path(path.clone()),
+                            w,
+                            cx,
+                        )
+                    }
+                },
+            ));
+        let action = page.clone();
+        if ready {
+            top = top.child(icon(
+                format!("expand-{id}"),
+                "Expand page",
+                "expand",
+                p,
+                cx,
+                move |this, w, cx| this.activate_card(&action, w, cx),
+            ));
+        } else if held || error.is_some() {
+            top = top.child(button(
+                format!("run-{id}"),
+                if held { "Run" } else { "Retry" },
+                p,
+                cx,
+                move |this, w, cx| this.activate_card(&action, w, cx),
+            ));
+        }
+        let mut body = column()
+            .w_full()
+            .rounded(px(12.))
+            .border_1()
+            .border_color(p.border)
+            .overflow_hidden()
+            .relative()
+            .child(top);
+        if let Some(error) = error {
+            body = body.child(caption(error.clone(), p).p(px(8.)));
+        } else if held {
+            body = body.child(
+                caption(
+                    "The app closed while starting this page. Run it when you’re ready.",
+                    p,
+                )
+                .p(px(8.)),
+            );
+        } else if preview::SUPPORTED {
+            let height = (window.viewport_size().height.as_f32() - 224.).clamp(148., 480.) - 36.;
+            let mut view = div()
+                .w_full()
+                .h(px(height))
+                .bg(p.background)
+                .relative()
+                .overflow_hidden();
+            if !available {
+                view = view.child(
+                    caption(
+                        "Two pages are open. Scroll one out of view or open the source.",
+                        p,
+                    )
+                    .p(px(12.)),
+                );
+            } else if !ready {
+                view = view.child(caption("Opening page…", p).p(px(12.)));
+            }
+            if self.pages.expanded.is_none()
+                && self.popover.is_none()
+                && let Some(host) = card.and_then(|c| c.host.as_ref())
+            {
+                view = view.child(div().absolute().inset_0().size_full().child(host.element()));
+            }
+            body = body.child(view);
+        }
+        if !held
+            && error.is_none()
+            && self.pages.expanded.is_none()
+            && self.popover.is_none()
+            && available
+        {
+            body = body.child(self.watch_card(page, card.is_some(), cx));
+        }
+        body.into_any_element()
+    }
+
+    pub(super) fn expanded_page(&self, cx: &Cx) -> Option<Div> {
+        let card = self.pages.entries.get(self.pages.expanded.as_ref()?)?;
+        let p = self.palette;
+        let host = card.host.as_ref()?;
+        let content = column()
+            .size_full()
+            .bg(p.popover)
+            .rounded(px(12.))
+            .overflow_hidden()
+            .shadow_lg()
+            .child(
+                row()
+                    .h(px(36.))
+                    .px(px(12.))
+                    .gap(px(8.))
+                    .child(mark("globe", 14., p.muted))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .child(card.page.label.clone()),
+                    )
+                    .child(icon("restore-card", "Close", "x", p, cx, |this, w, cx| {
+                        this.pages.collapse();
+                        this.focus_editor(w, cx);
+                        cx.notify();
+                    })),
+            )
+            .child(div().w_full().flex_1().min_h_0().child(host.element()));
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .size_full()
+                .p(px(16.))
+                .bg(black().opacity(if p.dark { 0.56 } else { 0.36 }))
+                .occlude()
+                .child(content),
+        )
+    }
+}

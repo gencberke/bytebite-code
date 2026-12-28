@@ -1,0 +1,759 @@
+use super::{Action, Inspector, Location, Row, Style, Tab};
+use gpui::{
+    AnyElement, Context, Div, FontWeight, Hsla, ListHorizontalSizingBehavior, ObjectFit,
+    StyledImage, Window, div, img, prelude::*, px, uniform_list,
+};
+use gpui_component::{
+    Icon, IconName, Sizable,
+    button::{Button, ButtonVariants},
+    input::{Input, Textarea},
+    tooltip::Tooltip,
+};
+use std::ops::Range;
+
+fn strip(border: Hsla) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .flex_none()
+        .w_full()
+        .gap_1()
+        .px_2()
+        .h(px(38.))
+        .border_b_1()
+        .border_color(border)
+}
+
+fn icon(name: IconName, color: Hsla) -> Icon {
+    Icon::new(name).size(px(14.)).text_color(color)
+}
+
+fn icon_button(id: &'static str, name: IconName, label: &'static str) -> Button {
+    Button::new(id).ghost().small().icon(name).tooltip(label)
+}
+
+impl Inspector {
+    fn navigation(&self, cx: &mut Context<Self>) -> Div {
+        let page = &self.screen.page;
+        let p = self.palette;
+        let mut header = strip(p.border).text_size(px((p.ui_size - 1.).max(11.)));
+        if !self.back.is_empty() {
+            let generation = self.generation;
+            header = header.child(icon_button("back", IconName::ArrowLeft, "Back").on_click(
+                cx.listener(move |this, _, window, cx| {
+                    if this.generation == generation {
+                        this.go_back(window, cx);
+                    }
+                }),
+            ));
+        }
+        let title = page.title.clone();
+        header = header.child(
+            div()
+                .id("inspector-title")
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::MEDIUM)
+                .child(if self.loading && title.is_empty() {
+                    "Loading…".into()
+                } else {
+                    title.clone()
+                })
+                .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx)),
+        );
+        let current = self.document_index();
+        if let (Some(field), Some(doc)) = (&self.document_number, &page.document) {
+            header = header
+                .child(
+                    Input::new(&field.input)
+                        .small()
+                        .w(px(64.))
+                        .aria_label(doc.unit),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(p.muted)
+                        .child(format!("/ {}", doc.count)),
+                );
+        } else if !page.subtitle.is_empty() {
+            header = header.child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(p.muted)
+                    .child(page.subtitle.clone()),
+            );
+        }
+        if let Some(doc) = &page.document
+            && !self.loading
+        {
+            for (key, name, tip, index) in [
+                (
+                    "doc-prev",
+                    IconName::ChevronUp,
+                    "Previous page, sheet or slide",
+                    current.unwrap_or(doc.index).checked_sub(1),
+                ),
+                (
+                    "doc-next",
+                    IconName::ChevronDown,
+                    "Next page, sheet or slide",
+                    (current.unwrap_or(doc.index) + 1 < doc.count)
+                        .then_some(current.unwrap_or(doc.index) + 1),
+                ),
+            ] {
+                let Some(index) = index else { continue };
+                let generation = self.generation;
+                header = header.child(icon_button(key, name, tip).on_click(cx.listener(
+                    move |this, _, w, cx| {
+                        if this.generation == generation {
+                            this.document_part(index, w, cx);
+                        }
+                    },
+                )));
+            }
+        }
+        if let Some(path) = &page.file {
+            let generation = self.generation;
+            let path = path.clone();
+            header = header.child(
+                icon_button("show-source", IconName::FileText, "Open file").on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        if this.generation != generation {
+                            return;
+                        }
+                        this.open(
+                            Location::File {
+                                path: path.clone(),
+                                line: None,
+                                column: None,
+                            },
+                            window,
+                            cx,
+                        )
+                    },
+                )),
+            );
+        }
+        if matches!(self.screen.location, Location::File { .. }) && !self.loading {
+            let generation = self.generation;
+            for (key, name, tip, target) in [
+                (
+                    "previous-lines",
+                    IconName::ChevronUp,
+                    "Previous lines",
+                    page.previous,
+                ),
+                ("next-lines", IconName::ChevronDown, "Next lines", page.next),
+            ] {
+                let Some(line) = target else { continue };
+                header = header.child(icon_button(key, name, tip).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        if this.generation == generation {
+                            this.file_window(Some(line), this.screen.table_source, window, cx);
+                        }
+                    },
+                )));
+            }
+        }
+        header
+    }
+
+    fn editor(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let editor = self.editor.as_ref()?;
+        let p = self.palette;
+        let selection = &editor.selection;
+        let mut panel = div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .border_t_1()
+            .border_color(p.border)
+            .p_3()
+            .child(
+                div()
+                    .truncate()
+                    .text_color(p.muted)
+                    .child(format!("{} · {}", selection.path, selection.label)),
+            )
+            .child(
+                div()
+                    .font_family("monospace")
+                    .text_size(px(p.code_size))
+                    .bg(p.code)
+                    .px_2()
+                    .py_1()
+                    .truncate()
+                    .child(
+                        selection
+                            .diff
+                            .split_once('\n')
+                            .map(|(_, line)| line)
+                            .unwrap_or_default()
+                            .to_owned(),
+                    ),
+            )
+            .child(
+                Textarea::new(&editor.input)
+                    .h(px(78.))
+                    .aria_label("Comment on diff"),
+            );
+        if let Some(message) = editor.error {
+            panel = panel.child(div().text_color(p.danger).child(message))
+        }
+        let read_only = self.session.as_ref().is_none_or(|s| s.archived);
+        Some(
+            panel.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("cancel-review")
+                            .small()
+                            .ghost()
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.editor = None;
+                                cx.notify();
+                            })),
+                    )
+                    .when(!read_only, |this| {
+                        this.child(
+                            Button::new("add-review")
+                                .small()
+                                .primary()
+                                .label("Add to draft")
+                                .on_click(cx.listener(|this, _, _, cx| this.submit_comment(cx))),
+                        )
+                    }),
+            ),
+        )
+    }
+
+    fn row(&self, index: usize, row: &Row, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let is_code = self.screen.page.code;
+        let height = if is_code {
+            (p.code_size + 9.).max(21.)
+        } else {
+            (p.ui_size + 16.).max(28.)
+        };
+        let mut line = div()
+            .id(("inspector-row", index))
+            .h(px(height))
+            .flex()
+            .items_center()
+            .gap_2()
+            .pl(px(12. + row.depth.min(20) as f32 * 14.))
+            .pr_3()
+            .whitespace_nowrap();
+        if self.screen.page.tree_focus == Some(index) {
+            line = line.bg(p.selected);
+        }
+        let comment = matches!(row.action, Some(Action::Comment(_)));
+        let selectable = is_code
+            && matches!(self.screen.location, Location::File { .. })
+            && matches!(row.action, Some(Action::Copy));
+        let enabled = !selectable
+            && row.action.is_some()
+            && (!comment
+                || (self.editor.is_none() && self.session.as_ref().is_some_and(|s| !s.archived)));
+        if enabled {
+            let generation = self.generation;
+            line = line
+                .cursor_pointer()
+                .hover(move |this| this.bg(p.hover))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if this.generation == generation {
+                        this.activate(index, window, cx)
+                    }
+                }));
+            if comment {
+                line = line
+                    .tooltip(|window, cx| Tooltip::new("Comment on this line").build(window, cx));
+            } else if matches!(row.action, Some(Action::Copy)) {
+                line = line.tooltip(|window, cx| Tooltip::new("Copy text").build(window, cx));
+            } else if !is_code {
+                let label = row.text.clone();
+                line =
+                    line.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx));
+            }
+        }
+        if is_code {
+            line = line.font_family("monospace").text_size(px(p.code_size));
+            if !row.note.is_empty() {
+                let gutter = div()
+                    .text_color(p.muted)
+                    .min_w(px(38.))
+                    .text_right()
+                    .child(row.note.clone());
+                if selectable {
+                    let generation = self.generation;
+                    line = line.child(
+                        gutter
+                            .id("copy-source-row")
+                            .cursor_pointer()
+                            .tooltip(|w, cx| Tooltip::new("Copy text").build(w, cx))
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                if this.generation == generation {
+                                    this.activate(index, w, cx);
+                                }
+                            })),
+                    );
+                } else {
+                    line = line.child(gutter);
+                }
+            }
+            if comment && enabled {
+                line = line.child(icon(IconName::Plus, p.muted))
+            }
+            if self.screen.page.highlight == Some(index) {
+                line = line.bg(p.selected);
+            }
+            if let Some(cells) = &row.cells {
+                line = line.gap_0().border_b_1().border_color(p.border);
+                if index == 0 && self.screen.page.document.is_some() {
+                    line = line
+                        .bg(p.code)
+                        .text_color(p.muted)
+                        .font_weight(FontWeight::MEDIUM);
+                }
+                for (column, value) in cells.iter().enumerate() {
+                    let text = value.clone();
+                    line = line.child(
+                        div()
+                            .id(("grid-cell", column))
+                            .w(px(148.))
+                            .flex_none()
+                            .truncate()
+                            .px_2()
+                            .border_l_1()
+                            .border_color(p.border)
+                            .cursor_pointer()
+                            .hover(move |el| el.bg(p.hover))
+                            .tooltip({
+                                let label = text.chars().take(512).collect::<String>();
+                                move |window, cx| Tooltip::new(label.clone()).build(window, cx)
+                            })
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()))
+                            })
+                            .child(
+                                value[..value.floor_char_boundary(4096)].replace(['\n', '\r'], " "),
+                            ),
+                    );
+                }
+                return line.into_any_element();
+            }
+        } else {
+            line = line.w_full().overflow_hidden();
+        }
+        match row.style {
+            Style::Heading => {
+                line = line
+                    .text_color(p.muted)
+                    .text_size(px((p.ui_size - 2.).max(11.)))
+                    .font_weight(FontWeight::MEDIUM)
+            }
+            Style::Muted => line = line.text_color(p.muted),
+            Style::Folder => {
+                let expanded = matches!(row.action, Some(Action::Folder { expanded: true, .. }));
+                line = line
+                    .child(icon(
+                        if expanded {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        },
+                        p.muted,
+                    ))
+                    .child(icon(
+                        if expanded {
+                            IconName::FolderOpen
+                        } else {
+                            IconName::Folder
+                        },
+                        p.muted,
+                    ));
+            }
+            Style::File | Style::Change { .. } => line = line.child(icon(IconName::File, p.muted)),
+            Style::Agent => line = line.child(icon(IconName::Bot, p.muted)),
+            Style::Tool => line = line.child(icon(IconName::SquareTerminal, p.muted)),
+            Style::Addition => line = line.bg(p.success.opacity(0.10)).text_color(p.success),
+            Style::Deletion => line = line.bg(p.danger.opacity(0.10)).text_color(p.danger),
+            Style::Hunk => line = line.bg(p.code).text_color(p.muted),
+            Style::Code | Style::Normal => (),
+        }
+        if selectable {
+            let id = gpui::SharedString::from(format!("source-{}-{index}", self.generation));
+            return line
+                .child(gpui_base::SelectableText::new(id, row.text.clone()).in_paint_order())
+                .into_any_element();
+        }
+        line = line.child(
+            div()
+                .when(!is_code, |this| this.flex_1().min_w_0().truncate())
+                .child(row.text.clone()),
+        );
+        if !is_code {
+            if let Style::Change {
+                additions,
+                deletions,
+            } = row.style
+            {
+                line = line
+                    .child(div().text_color(p.success).child(format!("+{additions}")))
+                    .child(div().text_color(p.danger).child(format!("−{deletions}")));
+            }
+            if !row.note.is_empty() {
+                line = line.child(
+                    div()
+                        .text_color(p.muted)
+                        .text_size(px((p.ui_size - 2.).max(11.)))
+                        .child(row.note.clone()),
+                );
+            }
+            if matches!(row.action, Some(Action::Session(_))) {
+                line = line.child(icon(IconName::ArrowRight, p.muted))
+            }
+            if matches!(row.action, Some(Action::Copy)) {
+                line = line.child(icon(IconName::Copy, p.muted))
+            }
+        }
+        line.into_any_element()
+    }
+}
+
+impl Render for Inspector {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette;
+        let mut root = div()
+            .id("inspector")
+            .flex()
+            .flex_col()
+            .size_full()
+            .overflow_hidden()
+            .bg(p.panel)
+            .text_size(px((p.ui_size - 1.).max(11.)))
+            .text_color(p.foreground)
+            .border_l_1()
+            .border_color(p.border)
+            .child(self.tabs(cx));
+        if !self.visible || self.session.is_none() {
+            return root.child(
+                div()
+                    .p_3()
+                    .text_color(p.muted)
+                    .child("Open a session to inspect its workspace."),
+            );
+        }
+        if self.file_limit_reached() {
+            root = root.child(
+                div()
+                    .p_2()
+                    .text_color(p.muted)
+                    .child("Close a file tab before opening another file."),
+            );
+        }
+        if matches!(self.screen.location, Location::Root(Tab::New)) {
+            return root.child(self.open_page(cx));
+        }
+        self.mount_document(cx);
+        self.mount_office(cx);
+        self.sync_document_number(window, cx);
+        root = root.child(self.navigation(cx));
+        if let Some(error) = &self.error {
+            root = root.child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .text_color(p.danger)
+                    .child(error.clone()),
+            );
+        }
+        let page = &self.screen.page;
+        if self.loading && !page.title.is_empty() {
+            root = root.child(div().px_3().py_1().text_color(p.muted).child("Loading…"));
+        }
+        if page.checked
+            && !self.loading
+            && self.error.is_none()
+            && matches!(&self.screen.location, Location::File { .. })
+        {
+            let generation = self.generation;
+            let mut tools = strip(p.border).h_auto().min_h(px(38.)).flex_wrap();
+            let frame = self.html_frame(cx);
+            if let Some(target) = self.html_target() {
+                tools = self.html_tools(tools, target, frame.as_ref(), cx);
+            }
+            if !page.audio {
+                tools = tools.child(
+                    icon_button("copy-file-path", IconName::Copy, "Copy path").on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            if this.generation == generation {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                    this.screen.page.title.clone(),
+                                ));
+                            }
+                        }),
+                    ),
+                );
+            }
+            if page.image.is_some() || self.screen.document_view.is_some() {
+                for (id, label, zoom) in [
+                    ("fit-picture", "Fit", 0),
+                    ("actual-picture", "100%", 1),
+                    ("zoom-picture", "200%", 2),
+                ] {
+                    tools = tools.child(Button::new(id).ghost().small().label(label).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            if this.generation == generation {
+                                this.screen.page.zoom = zoom;
+                                if let Some((reader, _)) = &this.screen.document_view {
+                                    reader.update(cx, |v, cx| v.zoom(zoom, cx));
+                                }
+                                cx.notify();
+                            }
+                        }),
+                    ));
+                }
+            }
+            if page.document.is_none()
+                && page.rows.is_empty()
+                && !page.notice.is_empty()
+                && page.title.rsplit_once('.').is_some_and(|(_, ext)| {
+                    matches!(ext.to_ascii_lowercase().as_str(), "docx" | "pptx" | "pdf")
+                })
+            {
+                tools = tools.child(
+                    Button::new("retry-document")
+                        .small()
+                        .ghost()
+                        .label("Retry")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if this.generation == generation {
+                                this.reload(window, cx);
+                            }
+                        })),
+                );
+            }
+            if self.document_number.is_some() {
+                tools = tools.child(
+                    Button::new("expand-document")
+                        .small()
+                        .ghost()
+                        .label(if self.document_expanded {
+                            "Return to panel"
+                        } else {
+                            "Expand file"
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.generation == generation {
+                                this.toggle_document_size(cx);
+                            }
+                        })),
+                );
+            }
+            if self.office_index().is_some() {
+                let zoom = if page.zoom == 2 { 1 } else { 2 };
+                tools = tools.child(
+                    Button::new("office-zoom")
+                        .small()
+                        .ghost()
+                        .label(if zoom == 1 { "100%" } else { "200%" })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.generation == generation {
+                                this.zoom_office(zoom, cx);
+                            }
+                        })),
+                );
+            }
+            if page.markdown.is_some() {
+                tools = tools.child(
+                    Button::new("markdown-mode")
+                        .ghost()
+                        .small()
+                        .label(if page.preview_markdown {
+                            "Source"
+                        } else {
+                            "Preview"
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.generation == generation {
+                                let page = &mut this.screen.page;
+                                page.preview_markdown = !page.preview_markdown;
+                                cx.notify();
+                            }
+                        })),
+                );
+            }
+            if page.document.is_none()
+                && page.code
+                && (page.rows.first().is_some_and(|r| r.cells.is_some())
+                    || self.screen.table_source)
+                && page.title.rsplit_once('.').is_some_and(|(_, ext)| {
+                    ext.eq_ignore_ascii_case("csv") || ext.eq_ignore_ascii_case("tsv")
+                })
+            {
+                let table = page.rows.first().is_some_and(|r| r.cells.is_some());
+                tools = tools.child(
+                    Button::new("table-source")
+                        .small()
+                        .ghost()
+                        .label(if table { "Source" } else { "Table" })
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            if this.generation == generation {
+                                this.file_window(table.then_some(1), table, w, cx);
+                            }
+                        })),
+                );
+            }
+            if !page.audio {
+                tools = tools.child(div().flex_1()).child(
+                    Button::new("preferred-editor")
+                        .small()
+                        .ghost()
+                        .label("Open in preferred editor")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.generation == generation {
+                                this.open_editor(cx);
+                            }
+                        })),
+                );
+                root = root.child(tools);
+                if let Some(frame) = frame {
+                    return root.child(self.html_body(frame, cx));
+                }
+            }
+        }
+        if let Some(tabs) = self.sheet_tabs(cx) {
+            root = root.child(tabs);
+        }
+        if !page.notice.is_empty() {
+            root = root.child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .text_color(p.muted)
+                    .text_size(px(12.))
+                    .child(page.notice.clone()),
+            );
+        }
+        if page.audio
+            && !self.loading
+            && let Some(s) = &self.session
+        {
+            let card = self.media.update(cx, |media, cx| {
+                media.render_item(
+                    &s.id,
+                    &page.title,
+                    "Open in preferred editor",
+                    true,
+                    p,
+                    window,
+                    cx,
+                )
+            });
+            root = root.child(div().p_3().child(card));
+        } else if let Some(markdown) = self.markdown_view() {
+            root = root.child(markdown);
+        } else if let Some((reader, _)) = &self.screen.document_view {
+            root = root.child(reader.clone());
+        } else if let Some(body) = self.office_body(window, cx) {
+            root = root.child(body);
+        } else if let Some(image) = &page.image {
+            let content = img(image.clone()).object_fit(ObjectFit::Contain);
+            let image = if page.zoom == 0 {
+                content.size_full()
+            } else {
+                let (w, h) = page.image_size;
+                content
+                    .w(px(w as f32 * f32::from(page.zoom)))
+                    .h(px(h as f32 * f32::from(page.zoom)))
+                    .flex_none()
+            };
+            root = root.child(
+                div()
+                    .id("inspector-image")
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .overflow_scroll()
+                    .p_3()
+                    .child(image),
+            );
+        } else if !page.rows.is_empty() {
+            let mut list = uniform_list(
+                "inspector-lines",
+                page.rows.len(),
+                cx.processor(|this, range: Range<usize>, _, cx| {
+                    range
+                        .filter_map(|index| {
+                            this.screen
+                                .page
+                                .rows
+                                .get(index)
+                                .map(|row| this.row(index, row, cx))
+                        })
+                        .collect::<Vec<_>>()
+                }),
+            )
+            .track_scroll(&self.screen.scroll)
+            .size_full();
+            if page.code {
+                list = list
+                    .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+                    .with_width_from_item(page.widest);
+            }
+            let body = div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_hidden()
+                .child(list);
+            if matches!(self.screen.location, Location::Root(Tab::Files)) {
+                root = root.child(
+                    body.id("files-tree")
+                        .tab_index(0)
+                        .aria_label("Workspace files")
+                        .on_key_down(cx.listener(Self::tree_key_down)),
+                );
+            } else {
+                root = root.child(body);
+            }
+        } else {
+            root = root.child(div().flex_1());
+        }
+        if self.changes_selected()
+            && let Some(editor) = self.editor(cx)
+        {
+            root = root.child(editor)
+        }
+        if self.document_expanded && self.document_number.is_some() {
+            let size = window.viewport_size();
+            let overlay = root
+                .w(size.width)
+                .h(size.height)
+                .occlude()
+                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                    if event.keystroke.key == "escape" {
+                        this.toggle_document_size(cx);
+                        cx.stop_propagation();
+                    }
+                }));
+            return div()
+                .id("expanded-document")
+                .size_full()
+                .child(gpui::deferred(
+                    gpui::anchored()
+                        .position(gpui::point(px(0.), px(0.)))
+                        .child(overlay),
+                ));
+        }
+        root
+    }
+}

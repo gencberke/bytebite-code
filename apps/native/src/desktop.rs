@@ -1,0 +1,1096 @@
+//! Window composition and lifetime. Each open pane owns its input, scroll anchor,
+//! pending action and history reads. The whole window shares one engine stream.
+#[cfg(feature = "driver")]
+#[path = "acceptance.rs"]
+pub(crate) mod acceptance;
+mod appearance;
+mod branches;
+mod choices;
+mod chrome;
+mod composer;
+mod conversation;
+mod delivery;
+mod details;
+mod editor;
+mod intake;
+mod lifetime;
+mod menus;
+mod navigation;
+mod pages;
+mod primitives;
+mod requests;
+mod sidebar;
+mod surfaces;
+mod usage_watch;
+
+use crate::{
+    activity,
+    awake::Awake,
+    checkout::{Checkout, CheckoutEvent},
+    commands::{Commands, CommandsEvent},
+    connection::{Connection, Delivery, Model},
+    drafts::{self, Draft, DraftStore, LOCAL},
+    extensions::{Extensions, ExtensionsEvent},
+    history::History,
+    host::Host,
+    inspector::{Inspector, InspectorEvent},
+    message,
+    peer::{PeerEvent, PeerView, Retained},
+    preferences::{Preferences, PreferencesEvent},
+    preview,
+    remote::Remote,
+    scene::Scene,
+    search::{SearchEvent, SearchView},
+    theme::{self, Palette},
+    usage,
+};
+use async_channel::{Receiver, Sender};
+use bytebite_code_contracts::{
+    AttachedMessageTarget, BranchTarget, Command, CommandReceipt, EngineEvent, EngineUpdate,
+    HistoryItem, HistoryTextValue, ItemKind, ModelSelection, QuestionAnswer, SessionSummary,
+    Setting, SwitchBranchRequest, TurnOverview, TurnStatus, WorkModes,
+};
+use gpui::{prelude::*, *};
+use gpui_component::{
+    Theme, ThemeMode,
+    input::{InputEvent, Textarea, TextareaState},
+};
+use primitives::{fill, *};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use uuid::Uuid;
+
+type TabId = u64;
+type Cx<'a> = Context<'a, Desktop>;
+type Stream = (Connection, Model, Receiver<Delivery>);
+
+fn id() -> String {
+    Uuid::new_v4().to_string()
+}
+
+struct Tab {
+    // Archive membership never enters the active session snapshot.
+    archive: Option<bytebite_code_contracts::ArchivedSession>,
+    archive_restore: Option<String>,
+    session: Option<String>,
+    input: Entity<TextareaState>,
+    _listen: gpui::Subscription,
+    draft: Draft,
+    media: Entity<crate::media::Media>,
+    conversation: conversation::ConversationState,
+    sending: Option<String>,
+    saving: Option<Task<()>>,
+    intake: intake::Intake,
+    file_names: HashMap<String, String>,
+    uncertain: bool,
+    fault: Option<String>,
+    history: Option<History>,
+    // A failed transcript read cannot take Stop or approvals away from a side turn.
+    side_control: Option<Box<bytebite_code_contracts::SessionControl>>,
+    generation: u64,
+    // Only retain events between starting a bounded read and installing it.
+    opening: Option<Vec<EngineEvent>>,
+    paging: bool,
+    list: ListState,
+    expanded: HashSet<String>,
+    pending_branch: Option<SwitchBranchRequest>,
+}
+
+impl Tab {
+    fn key(&self) -> String {
+        key_for(self.session.as_deref())
+    }
+
+    fn control(&self) -> Option<&bytebite_code_contracts::SessionControl> {
+        self.history
+            .as_ref()
+            .map(|history| &history.control)
+            .or(self.side_control.as_deref())
+    }
+
+    fn active_turn(&self) -> Option<&TurnOverview> {
+        self.control()?
+            .latest_turn
+            .as_ref()
+            .filter(|turn| turn.status.is_active())
+    }
+}
+
+fn key_for(session: Option<&str>) -> String {
+    session
+        .map(drafts::session_key)
+        .unwrap_or_else(|| drafts::draft_key("new"))
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum Popover {
+    Model(TabId),
+    Permissions(TabId),
+    Workspace(TabId),
+    Session(String),
+    Project(String),
+    Detail,
+    Usage,
+    Resources,
+    Updates,
+    Activity,
+    Archive,
+    Shortcuts,
+    Awake,
+    Checkout,
+    Environment,
+}
+
+pub struct Desktop {
+    responses: requests::Responses,
+    configuration: choices::configuration::Configuration,
+    model_picker: Option<choices::model::Picker>,
+    projects: choices::workspace::Preferences,
+    style: appearance::Style,
+    auxiliary: Vec<chrome::Section>,
+    environment: choices::Environment,
+    host: Arc<Host>,
+    store: DraftStore,
+    branches: branches::State,
+    stops: delivery::stop::Stops,
+    restarts: conversation::restart::Restarts,
+    notifications: bytebite_code_native::notifications::Notifications,
+    model: Model,
+    _connection: Connection,
+    _receive: Task<()>,
+    commands: Sender<Command>,
+    dispatch: bytebite_code_native::dispatch::Dispatch,
+    awake: Awake,
+    remote: Remote,
+    peer: Option<Entity<PeerView>>,
+    remote_drafts: Retained,
+    switching_peer: bool,
+    extensions: Entity<Extensions>,
+    library: bool,
+    suggestions: Entity<Commands>,
+    checkout: Option<Entity<Checkout>>,
+    preparing: Option<(TabId, Draft, String)>,
+    online: bool,
+    usage_watch: usage_watch::State,
+    closing: bool,
+    start_pending: bool,
+    notice: Option<String>,
+    palette: Palette,
+    tabs: HashMap<TabId, Tab>,
+    layout: navigation::Layout,
+    active: TabId,
+    other_panel: Option<navigation::OtherPanel>,
+    next_tab: TabId,
+    back: Vec<Option<String>>,
+    forward: Vec<Option<String>>,
+    sidebar: bool,
+    sidebar_width: f32,
+    panel_width: f32,
+    drag: Option<chrome::Resize>,
+    file_drag: Option<intake::Drag>,
+    activity: bool,
+    collapsed: HashSet<String>,
+    show_counts: HashMap<String, usize>,
+    sidebar_state: sidebar::State,
+    sidebar_rows: Vec<sidebar::Row>,
+    sidebar_list: ListState,
+    #[cfg(feature = "driver")]
+    render_count: u64,
+    details: Option<details::State>,
+    popover: Option<Popover>,
+    menu_anchor: Bounds<Pixels>,
+    menu_trigger: Option<SharedString>,
+    escape: Option<(TabId, String, Instant)>,
+    scene: Entity<Scene>,
+    preferences: Entity<Preferences>,
+    settings: bool,
+    inspector: Entity<Inspector>,
+    show_inspector: bool,
+    panel_store: crate::inspector::PanelStore,
+    panel_owner: Option<(String, String)>,
+    panel_side: bool,
+    panel_drained: Option<Sender<()>>,
+    search: Option<Entity<SearchView>>,
+    search_picks: crate::search::Picks,
+    pages: pages::Cards,
+    archive_generation: u64,
+    archives: Option<bytebite_code_contracts::ArchivedSessionPage>,
+    focus: FocusHandle,
+}
+
+impl Desktop {
+    pub fn new(
+        host: Arc<Host>,
+        store: DraftStore,
+        remote: Remote,
+        (connection, model, events): Stream,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Self {
+        let style = appearance::Style::new(cx);
+        let palette = Palette::from_settings(&model.settings, dark(window));
+        Theme::change(
+            if palette.dark {
+                ThemeMode::Dark
+            } else {
+                ThemeMode::Light
+            },
+            Some(window),
+            cx,
+        );
+        let (notifications, clicks) = bytebite_code_native::notifications::Notifications::new(
+            window.is_window_active() && window.is_visible(),
+        );
+        notifications.connected(&model);
+        #[cfg(target_os = "windows")]
+        notifications.bind_taskbar(window, cx);
+        cx.set_global(notifications.clone());
+        // A parked composer has no reader of its own. Observe the existing
+        // status reads from the environment picker and Settings without polling.
+        let mut grants = remote.grant_changes();
+        cx.spawn(async move |this, cx| {
+            while grants.changed().await.is_ok() {
+                if this
+                    .update(cx, |this, _| {
+                        if let Some(directory) = grants.borrow_and_update().as_ref() {
+                            this.remote_drafts.reconcile(directory);
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let cleanup = notifications.clone();
+        gpui::App::on_app_quit(cx, move |_| {
+            let cleanup = cleanup.clone();
+            async move {
+                cleanup.shutdown().await;
+            }
+        })
+        .detach();
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok(session) = clicks.recv().await {
+                if this
+                    .update_in(cx, |this, window, cx| {
+                        this.notifications.clear();
+                        cx.activate(true);
+                        window.activate_window();
+                        if this.closing || this.onboarding() {
+                            return;
+                        }
+                        if this.settings && !this.preferences.read(cx).can_close() {
+                            return;
+                        }
+                        if !this.leave_peer(cx) {
+                            return;
+                        }
+                        if this.model.session(&session).is_some() {
+                            this.open(Some(session), false, window, cx);
+                        } else {
+                            this.open(None, false, window, cx);
+                            this.notice = Some("This session no longer exists.".into());
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let scene = cx.new(|cx| Scene::new(&host.directory, cx));
+        let (dispatch, results) =
+            bytebite_code_native::dispatch::Dispatch::start(host.engine.clone());
+        let commands = dispatch.ordinary.clone();
+        let awake = Awake::new(&model.settings, &model.snapshot);
+        cx.on_app_quit(|this, _| {
+            this.flush_drafts();
+            this.pages.clear();
+            this.awake.end();
+            std::future::ready(())
+        })
+        .detach();
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok((token, result)) = results.recv().await {
+                if this
+                    .update_in(cx, |this, window, cx| {
+                        let through = result.as_ref().map_or(0, |(_, seq)| *seq);
+                        let receipt = result.map(|(receipt, _)| receipt);
+                        this.configuration.receipt(&token, &receipt, through);
+                        this.sync_configuration(cx);
+                        this.received(&token, receipt, window, cx)
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let receive = Self::listen(events, window, cx);
+        let extensions =
+            cx.new(|cx| Extensions::new(host.engine.clone(), commands.clone(), window, cx));
+        cx.subscribe_in(
+            &extensions,
+            window,
+            |this, _, event: &ExtensionsEvent, window, cx| this.extension_event(event, window, cx),
+        )
+        .detach();
+        let suggestions =
+            cx.new(|cx| Commands::new(host.engine.clone(), commands.clone(), window, cx));
+        cx.subscribe_in(
+            &suggestions,
+            window,
+            |this, _, event: &CommandsEvent, window, cx| this.command_event(event, window, cx),
+        )
+        .detach();
+        cx.observe(&suggestions, |_, _, cx| cx.notify()).detach();
+        let preferences = cx.new(|cx| {
+            Preferences::new(
+                &host,
+                remote.clone(),
+                commands.clone(),
+                scene.clone(),
+                window,
+                cx,
+            )
+        });
+        cx.observe(&preferences, |this, _, cx| this.sync_usage_watch(cx))
+            .detach();
+        cx.subscribe_in(
+            &preferences,
+            window,
+            |this, _, event: &PreferencesEvent, window, cx| {
+                if matches!(event, PreferencesEvent::SigningOut) {
+                    this.remote_drafts = Retained::default();
+                    return;
+                }
+                if let PreferencesEvent::OpenPeer(peer, label) = event {
+                    this.open_peer(peer.clone(), label.clone(), window, cx);
+                    return;
+                }
+                this.settings = false;
+                if matches!(event, PreferencesEvent::Close) {
+                    this.auxiliary
+                        .retain(|section| *section != chrome::Section::Settings);
+                }
+                this.preferences.update(cx, |prefs, cx| prefs.hide(cx));
+                if let PreferencesEvent::OpenArchive(entry) = event {
+                    this.open_archived(entry.clone(), window, cx);
+                    return;
+                }
+                this.sync_surface(window, cx);
+                this.focus_editor(window, cx);
+            },
+        )
+        .detach();
+        let inspector = Self::make_inspector(&host, window, cx);
+        let activity = sidebar::activity_view(&model);
+        let focus = cx.focus_handle();
+        let branches = branches::State::open(&host.directory);
+        let pages = pages::Cards::open(&host.directory);
+        let mut this = Self {
+            responses: Default::default(),
+            configuration: Default::default(),
+            model_picker: None,
+            projects: choices::workspace::Preferences::open(&host.directory),
+            style,
+            auxiliary: Vec::new(),
+            environment: Default::default(),
+            branches,
+            stops: Default::default(),
+            restarts: Default::default(),
+            notifications,
+            usage_watch: usage_watch::State::new(
+                host.engine.clone(),
+                window.visibility() == WindowVisibility::Visible,
+            ),
+            host,
+            store,
+            model,
+            _connection: connection,
+            _receive: receive,
+            commands,
+            dispatch,
+            awake,
+            remote,
+            peer: None,
+            remote_drafts: Default::default(),
+            switching_peer: false,
+            extensions,
+            library: false,
+            suggestions,
+            checkout: None,
+            preparing: None,
+            online: true,
+            closing: false,
+            start_pending: true,
+            notice: None,
+            palette,
+            tabs: HashMap::new(),
+            layout: Default::default(),
+            active: 0,
+            other_panel: None,
+            next_tab: 1,
+            back: vec![],
+            forward: vec![],
+            sidebar: true,
+            sidebar_width: 280.,
+            panel_width: 480.,
+            drag: None,
+            file_drag: None,
+            activity,
+            collapsed: HashSet::new(),
+            show_counts: HashMap::new(),
+            sidebar_rows: vec![],
+            sidebar_state: Default::default(),
+            sidebar_list: ListState::new(0, ListAlignment::Top, px(240.)),
+            #[cfg(feature = "driver")]
+            render_count: 0,
+            details: None,
+            popover: None,
+            menu_anchor: Bounds::default(),
+            menu_trigger: None,
+            escape: None,
+            scene,
+            preferences,
+            settings: false,
+            inspector,
+            show_inspector: false,
+            panel_store: Default::default(),
+            panel_owner: None,
+            panel_side: false,
+            panel_drained: None,
+            search: None,
+            search_picks: Default::default(),
+            pages,
+            archives: None,
+            archive_generation: 0,
+            focus,
+        };
+        this.rebuild_sidebar();
+        cx.spawn_in(window, async move |view, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(30))
+                    .await;
+                if view
+                    .update_in(cx, |this, _, cx| {
+                        if this.sidebar && !this.covered() && !this.sidebar_rows.is_empty() {
+                            this.rebuild_sidebar();
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        this.connect_panels(cx);
+        this.open(None, true, window, cx);
+        this.restore_project(true, cx);
+        this.sync_branches(window, cx);
+        cx.observe_window_appearance(window, |this, window, cx| this.sync_surface(window, cx))
+            .detach();
+        cx.observe_window_visibility(window, |this, visibility, window, cx| {
+            this.sync_attachments(window, cx);
+            let visible = visibility == WindowVisibility::Visible;
+            this.usage_watch.visible = visible;
+            this.sync_usage_watch(cx);
+            this.notifications
+                .foreground(visible && window.is_window_active());
+            if !visible {
+                this.pages.clear();
+            }
+            // The next visible paint reconsiders only cards in the viewport.
+            cx.notify();
+        })
+        .detach();
+        cx.observe_window_activation(window, |this, window, cx| {
+            this.notifications
+                .foreground(window.is_window_active() && window.is_visible());
+            if !window.is_window_active() && this.pages.close_files() {
+                cx.notify();
+            }
+            if window.is_window_active() && !cfg!(feature = "acceptance") {
+                this.preferences
+                    .update(cx, |prefs, cx| prefs.refresh_notifications(cx));
+                let engine = this.host.engine.clone();
+                tokio::spawn(async move {
+                    engine.check_provider_updates_on_focus().await;
+                });
+            }
+            this.sync_surface(window, cx);
+        })
+        .detach();
+        this
+    }
+
+    fn make_inspector(host: &Host, window: &mut Window, cx: &mut Cx) -> Entity<Inspector> {
+        let inspector = cx.new(|cx| Inspector::new(host.engine.clone(), window, cx));
+        cx.observe(&inspector, |this, source, cx| {
+            this.prune_file_pages(cx);
+            if (this.inspector == source && this.panel_side) || this.other_has_side(&source) {
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.subscribe_in(
+            &inspector,
+            window,
+            |this, source, event: &InspectorEvent, window, cx| {
+                if let InspectorEvent::PanelChanged {
+                    id,
+                    workspace,
+                    panel,
+                } = event
+                {
+                    this.panel_changed(source, id, workspace, panel, window, cx);
+                    return;
+                }
+                if !this.focus_inspector_source(&source, window, cx) {
+                    return;
+                }
+                match event {
+                    InspectorEvent::PanelChanged { .. } => return,
+                    InspectorEvent::StopTask(command) => {
+                        let allowed = this.show_inspector
+                            && this.peer.is_none()
+                            && !this.settings
+                            && !this.library
+                            && command.session_id().is_some_and(|id| {
+                                this.tabs
+                                    .get(&this.active)
+                                    .and_then(|tab| tab.session.as_deref())
+                                    == Some(id)
+                                    && this.model.session(id).is_some_and(|s| s.archive.is_none())
+                            });
+                        if !allowed || !this.send(command.clone(), cx) {
+                            this.inspector.update(cx, |view, cx| {
+                                view.task_receipt(
+                                    command.id(),
+                                    &Err("Task stop was not sent.".into()),
+                                    window,
+                                    cx,
+                                )
+                            });
+                        }
+                    }
+                    InspectorEvent::PreviewHtml(file) => this.preview_file(file, window, cx),
+                    InspectorEvent::ExpandHtml(id) => this.expand_file(id, window, cx),
+                    InspectorEvent::SideChat(id) => {
+                        let key = this.active;
+                        if this.summary(key).is_some_and(|s| &s.id == id)
+                            && this.side_tool_available(key)
+                        {
+                            this.open_side(key, window, cx);
+                        }
+                    }
+                    InspectorEvent::CloseSideChat(id) => this.close_side_tab(id, window, cx),
+                    InspectorEvent::Close => this.toggle_panel(window, cx),
+                    InspectorEvent::Comment(comment) => {
+                        if let Some(tab) = this.tabs.get_mut(&this.active) {
+                            tab.draft.comments.push(comment.clone());
+                        }
+                        this.persist(this.active);
+                        this.focus_editor(window, cx);
+                    }
+                    InspectorEvent::OpenEditor {
+                        session_id,
+                        path,
+                        line,
+                        column,
+                    } => this.open_editor(session_id, path.clone(), *line, *column, cx),
+                    InspectorEvent::OpenSession(session) => {
+                        this.open(Some(session.clone()), false, window, cx)
+                    }
+                }
+                cx.notify();
+            },
+        )
+        .detach();
+        inspector
+    }
+
+    fn listen(events: Receiver<Delivery>, window: &Window, cx: &mut Cx) -> Task<()> {
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok(delivery) = events.recv().await {
+                let offline = matches!(&delivery, Delivery::Offline(_));
+                if this
+                    .update_in(cx, |this, window, cx| match delivery {
+                        Delivery::Reconnected(model) => this.replace_snapshot(*model, window, cx),
+                        Delivery::Events(events) => this.apply(events, window, cx),
+                        Delivery::Offline(error) => {
+                            this.online = false;
+                            this.sync_usage_watch(cx);
+                            this.retain_inherited();
+                            this.inspector.update(cx, |view, cx| view.hide(cx));
+                            this.sync_other_panel(true, window, cx);
+                            this.stops.clear();
+                            this.notifications.disconnected();
+                            this.notice = Some(error);
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                    || offline
+                {
+                    break;
+                }
+            }
+        })
+    }
+
+    fn reconnect(&mut self, window: &mut Window, cx: &mut Cx) {
+        let engine = self.host.engine.clone();
+        let task = tokio::task::spawn_blocking(move || Connection::start(engine));
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match result {
+                    Ok(Ok((connection, model, events))) => {
+                        this._connection = connection;
+                        this._receive = Self::listen(events, window, cx);
+                        this.replace_snapshot(model, window, cx);
+                    }
+                    _ => this.notice = Some("Could not reconnect. Try again.".into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn replace_snapshot(&mut self, model: Model, window: &mut Window, cx: &mut Cx) {
+        self.responses.reconnect(&model.snapshot.epoch);
+
+        self.notifications.connected(&model);
+        self.model = model;
+        self.connect_panels(cx);
+        self.notice = None;
+        self.online = true;
+        self.sync_configuration(cx);
+        self.pages.clear();
+        self.rebuild_sidebar();
+        for key in self.tabs.keys().copied().collect::<Vec<_>>() {
+            if let Some(tab) = self.tabs.get_mut(&key)
+                && tab.session.is_some()
+            {
+                if tab.archive.is_some()
+                    && tab
+                        .session
+                        .as_deref()
+                        .and_then(|id| self.model.session(id))
+                        .is_some_and(|s| s.archive.is_none())
+                {
+                    tab.archive = None;
+                }
+                tab.archive_restore = None;
+                tab.history = None;
+                tab.side_control = None;
+                tab.list.reset(0);
+                self.load(key, None, window, cx);
+            }
+        }
+        self.sync_branches(window, cx);
+        self.sync_surface(window, cx);
+    }
+
+    fn apply(&mut self, events: Vec<EngineEvent>, window: &mut Window, cx: &mut Cx) {
+        let mut sidebar = false;
+        let mut refresh = false;
+        let mut retry = HashSet::new();
+        for event in events {
+            self.responses.observe(&event);
+            use EngineUpdate::*;
+            match &event.update {
+                BackgroundTaskChanged { session_id, task } => {
+                    if let Some(details) = &mut self.details {
+                        details.task_changed(session_id, task, event.sequence);
+                    }
+                    self.inspector.update(cx, |view, cx| {
+                        view.task_changed(session_id, task, window, cx)
+                    });
+                    if let Some(other) = &self.other_panel {
+                        other.view.update(cx, |view, cx| {
+                            view.task_changed(session_id, task, window, cx)
+                        });
+                    }
+                }
+                WorktreeRemoval { outcome } if !outcome.removed => {
+                    self.notice = Some(format!(
+                        "Worktree “{}” kept. {}",
+                        outcome.name,
+                        outcome.message.as_deref().unwrap_or("Removal failed.")
+                    ));
+                }
+                TurnChanged { session_id, turn } => self.stops.observe(session_id, turn),
+                SessionRemoved { session_id } | SessionArchived { session_id } => {
+                    self.stops.remove(session_id)
+                }
+                _ => {}
+            }
+            if let ExtensionProposalChanged {
+                session_id,
+                proposal,
+            } = &event.update
+                && self.library
+            {
+                self.extensions.update(cx, |view, cx| {
+                    view.proposal_changed(session_id, proposal.as_deref(), cx)
+                });
+            }
+            refresh |= matches!(
+                event.update,
+                DraftChanged { .. } | CommandCatalogChanged { .. } | CommandCatalogRemoved { .. }
+            );
+            if matches!(
+                &event.update,
+                SessionArchived { .. } | SessionRemoved { .. }
+            ) {
+                self.preferences
+                    .update(cx, |prefs, cx| prefs.refresh_archive(cx));
+            }
+            if let SessionChanged { session } = &event.update
+                && session.archive.is_none()
+            {
+                if let Some((&key, tab)) = self.tabs.iter_mut().find(|(_, t)| {
+                    t.archive
+                        .as_ref()
+                        .is_some_and(|a| a.session_id == session.id)
+                }) {
+                    tab.archive = None;
+                    tab.archive_restore = None;
+                    tab.history = None;
+                    tab.list.reset(0);
+                    retry.insert(key);
+                    refresh = true;
+                }
+                if self.model.session(&session.id).is_none() {
+                    self.preferences
+                        .update(cx, |prefs, cx| prefs.refresh_archive(cx));
+                }
+            }
+            if let SessionChanged { session } = &event.update
+                && self
+                    .model
+                    .session(&session.id)
+                    .is_some_and(|old| old.workspace != session.workspace)
+            {
+                self.panel_store.bind(&session.id, &session.workspace);
+                self.save_panels(cx);
+                refresh = true;
+            }
+            if let SessionArchived { session_id } = &event.update {
+                self.panel_store.archived.insert(session_id.clone());
+            }
+            if let SessionRemoved { session_id } = &event.update {
+                self.panel_store.remove(session_id);
+                self.save_panels(cx);
+                self.inspector
+                    .update(cx, |v, cx| v.forget_session(session_id, cx));
+                if let Some(other) = &self.other_panel {
+                    other
+                        .view
+                        .update(cx, |v, cx| v.forget_session(session_id, cx));
+                }
+                self.configuration.remove(session_id);
+                self.forget_inherited_source(session_id);
+                self.forget_side(session_id);
+                if let Some(key) = self
+                    .tabs
+                    .iter()
+                    .find_map(|(k, t)| (t.session.as_ref() == Some(session_id)).then_some(*k))
+                {
+                    self.forget_tab(key, None, window, cx);
+                }
+                if let Err(error) = self.store.discard_session(LOCAL, session_id) {
+                    self.notice = Some(error);
+                }
+            }
+            let relevant = match &event.update {
+                SessionChanged { session } => Some(&session.id),
+                TurnChanged { session_id, .. }
+                | ItemChanged { session_id, .. }
+                | RequestChanged { session_id, .. }
+                | ContentAppended { session_id, .. }
+                | SessionControlChanged { session_id, .. }
+                | RestartContinuationChanged { session_id, .. }
+                | ExtensionProposalChanged { session_id, .. }
+                | SessionRemoved { session_id }
+                | SessionArchived { session_id } => Some(session_id),
+                _ => None,
+            };
+            if let Some(session) = relevant {
+                for (&key, tab) in &mut self.tabs {
+                    if tab.session.as_ref() != Some(session) {
+                        continue;
+                    }
+                    if let Some(events) = &mut tab.opening {
+                        if events.len() < 256 {
+                            events.push(event.clone());
+                        } else {
+                            retry.insert(key);
+                        }
+                    }
+                    if let Some(control) = &mut tab.side_control {
+                        crate::history::control_event(control, &event);
+                    }
+                    if let Some(history) = &mut tab.history {
+                        history.apply(&event);
+                        let n = history.turns.len();
+                        let old = tab.list.item_count();
+                        if n > old {
+                            tab.list.splice(old..old, n - old);
+                        }
+                        if n < old {
+                            tab.list.reset(n);
+                        }
+                    }
+                }
+            }
+            sidebar |= matches!(
+                &event.update,
+                SessionChanged { .. }
+                    | SessionArchived { .. }
+                    | SessionRemoved { .. }
+                    | ProjectChanged { .. }
+                    | ProjectRemoved { .. }
+                    | SessionControlChanged { .. }
+                    | SettingChanged { .. }
+                    | SettingRemoved { .. }
+            );
+            refresh |= matches!(
+                &event.update,
+                SettingChanged { .. }
+                    | SettingRemoved { .. }
+                    | ProviderCheckChanged { .. }
+                    | ProviderCheckRemoved { .. }
+                    | ProviderProfilesChanged { .. }
+                    | ProviderUpdatesChanged { .. }
+                    | RemovedProvidersChanged { .. }
+                    | UsageLimitsChanged { .. }
+                    | UsageLimitsRemoved { .. }
+                    | CheckoutSwitched { .. }
+            );
+            self.notifications.event(&event, &self.model.settings);
+            let panels = match &event.update {
+                SettingChanged { setting } => setting.key == crate::inspector::PANEL_SETTING,
+                SettingRemoved { key } => key == crate::inspector::PANEL_SETTING,
+                _ => false,
+            };
+            self.model.apply(event);
+            if panels && self.panel_store.setting(&self.model) {
+                self.reset_panels(cx);
+            }
+        }
+        self.sync_configuration(cx);
+        self.pages.retain_current(&self.tabs, &self.model);
+        for key in retry {
+            self.load(key, None, window, cx);
+        }
+        if sidebar {
+            self.awake.sync(&self.model.settings, &self.model.snapshot);
+            self.activity = sidebar::activity_view(&self.model);
+            self.rebuild_sidebar();
+            let gone: Vec<_> = self
+                .tabs
+                .iter()
+                .filter_map(|(&k, t)| {
+                    t.session
+                        .as_ref()
+                        .filter(|s| {
+                            t.archive.is_none()
+                                && self.model.session(s).is_none()
+                                && t.history.is_some()
+                        })
+                        .map(|_| k)
+                })
+                .collect();
+            for k in gone {
+                self.close_tab(k, window, cx);
+            }
+        }
+        if sidebar {
+            self.sync_branches(window, cx);
+        }
+        if refresh {
+            self.sync_surface(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn onboarding(&self) -> bool {
+        let skip = cfg!(feature = "acceptance")
+            && std::env::var_os("BYTEBITE_CODE_NATIVE_FIRST_RUN").is_none();
+        !skip
+            && !self.storage_unavailable()
+            && self
+                .model
+                .setting("firstRun.completed")
+                .and_then(|v| v.as_bool())
+                != Some(true)
+    }
+
+    fn sync_surface(&mut self, window: &mut Window, cx: &mut Cx) {
+        let palette = Palette::from_settings(&self.model.settings, dark(window));
+        if self.palette.dark != palette.dark {
+            Theme::change(
+                if palette.dark {
+                    ThemeMode::Dark
+                } else {
+                    ThemeMode::Light
+                },
+                Some(window),
+                cx,
+            );
+        }
+        self.style.sync(&self.model, palette, window, cx);
+        self.palette = palette;
+        let onboarding = self.onboarding();
+        let covered = self.covered();
+        if !covered {
+            self.sync_panel_owner(window, cx);
+        }
+        self.retain_inherited();
+        let revision = self
+            .model
+            .snapshot
+            .draft
+            .as_ref()
+            .map(|d| d.work_mode_revision.as_str());
+        for tab in self.tabs.values_mut() {
+            if tab
+                .pending_branch
+                .as_ref()
+                .is_some_and(|r| r.expected_draft_revision.as_deref() != revision)
+            {
+                tab.pending_branch = None;
+            }
+        }
+        let new_session = self.style.preferences.scene_in_sessions
+            || self
+                .visible_tabs()
+                .any(|k| self.tabs.get(&k).is_some_and(|t| t.session.is_none()));
+        if covered {
+            self.pages.clear();
+        }
+        for (&key, tab) in &self.tabs {
+            let session = if !covered && self.visible_tabs().any(|k| k == key) {
+                self.summary(key)
+            } else {
+                None
+            };
+            tab.media.update(cx, |media, cx| match session {
+                Some(s) => media.begin(Some(&s.id), &s.workspace, cx),
+                None => media.hide(cx),
+            });
+        }
+        if self.settings || onboarding {
+            self.preferences.update(cx, |prefs, cx| {
+                prefs.sync(&self.model, palette, onboarding, window, cx)
+            });
+        } else {
+            self.preferences.update(cx, |prefs, cx| prefs.hide(cx));
+            self.scene.update(cx, |scene, cx| {
+                scene.configure(
+                    &self.model.settings,
+                    palette.dark,
+                    new_session && !covered,
+                    cx,
+                )
+            });
+        }
+        let summary = self
+            .tabs
+            .get(&self.active)
+            .and_then(|t| t.session.as_deref())
+            .and_then(|s| self.model.session(s));
+        if self.library {
+            self.extensions.update(cx, |view, cx| {
+                view.sync(&self.model, summary, palette, window, cx)
+            });
+        } else {
+            self.extensions.update(cx, |view, cx| view.hide(cx));
+        }
+        if (self.show_inspector || self.side_shown(self.active)) && !covered {
+            let side = self.side_shown(self.active) || self.side_tool_available(self.active);
+            let side_status = self.side_status(self.active);
+            self.inspector.update(cx, |view, cx| {
+                view.set_tools(side, side_status, cx);
+                view.sync(
+                    summary,
+                    summary.and_then(|s| self.panel_store.get(&s.id)),
+                    palette,
+                    window,
+                    cx,
+                )
+            });
+        } else {
+            self.inspector.update(cx, |view, cx| view.hide(cx));
+        }
+        self.sync_usage_watch(cx);
+        self.sync_other_panel(covered, window, cx);
+        self.suggest(window, cx);
+        cx.notify();
+    }
+
+    fn send(&mut self, command: Command, cx: &mut Cx) -> bool {
+        if !matches!(
+            &command,
+            Command::SelectSession { .. } | Command::RestoreSession { .. }
+        ) && command.session_id().is_some_and(|id| {
+            self.tabs
+                .values()
+                .any(|t| t.archive.as_ref().is_some_and(|row| row.session_id == id))
+        }) {
+            self.notice = Some("This session is archived. Restore it first.".into());
+            cx.notify();
+            return false;
+        }
+        if let Err(message) = self.configuration.begin(&command) {
+            self.notice = Some(message.into());
+            cx.notify();
+            return false;
+        }
+        let token = command.id().to_owned();
+        if !self.online || self.closing || !self.dispatch.send(command) {
+            self.configuration.rejected(&token);
+            self.notice = Some("The engine is busy or disconnected. Nothing was sent.".into());
+            cx.notify();
+            false
+        } else {
+            cx.notify();
+            true
+        }
+    }
+
+    fn save_setting(&mut self, key: &str, value: serde_json::Value, cx: &mut Cx) {
+        self.send(
+            Command::SaveSetting {
+                command_id: id(),
+                setting: Setting {
+                    key: key.into(),
+                    value,
+                },
+            },
+            cx,
+        );
+    }
+}
+
+fn dark(window: &Window) -> bool {
+    matches!(
+        window.appearance(),
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    )
+}

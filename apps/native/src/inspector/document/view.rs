@@ -1,0 +1,337 @@
+//! Virtual pages belong to the currently visible tab. Keep only nearby
+//! rasters. A parked tab keeps a revision-bound page and offset, not a worker.
+use super::{Engine, Frame, Position, navigation};
+use crate::inspector::{Inspector, Screen};
+use gpui::{
+    AnyElement, Context, ListAlignment, ListOffset, ListState, ObjectFit, RenderImage, StyledImage,
+    Subscription, Task, WeakEntity, Window, div, img, list, prelude::*, px,
+};
+use gpui_component::{
+    Sizable,
+    button::{Button, ButtonVariants},
+};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+    sync::Arc,
+};
+
+#[derive(Clone)]
+pub(in crate::inspector) struct Anchor {
+    revision: String,
+    binding: String,
+    index: usize,
+    fraction: f32,
+}
+pub(in crate::inspector) struct View {
+    doc: Position,
+    engine: Engine,
+    owner: WeakEntity<Inspector>,
+    list: ListState,
+    keep: Range<usize>,
+    frames: HashMap<usize, Frame>,
+    loading: Option<(usize, Task<()>)>,
+    failed: HashSet<usize>,
+    zoom: u8,
+    restore: Option<(usize, f32)>,
+    viewport_width: f32,
+    viewport_height: f32,
+    _cleanup: Subscription,
+}
+
+impl Screen {
+    pub(in crate::inspector) fn release_document(&mut self) {
+        if self.page.document.is_some()
+            && let Some(office) = &self.office
+        {
+            office.list.remeasure();
+        }
+        // A large PDF can have 100,000 pages. Park only the reading
+        // position, never the list's measurement tree or a renderer.
+        if let Some((_, list)) = self.document_view.take()
+            && let Some(anchor) = &mut self.document_anchor
+        {
+            let top = list.logical_scroll_top();
+            if let Some(bounds) = list.bounds_for_item(top.item_ix) {
+                anchor.fraction =
+                    (top.offset_in_item / bounds.size.height.max(px(1.))).clamp(0., 1.);
+            } else if top.item_ix != anchor.index {
+                anchor.fraction = 0.;
+            }
+            anchor.index = top.item_ix;
+        }
+    }
+}
+
+impl Inspector {
+    pub(in crate::inspector) fn mount_document(&mut self, cx: &mut Context<Self>) {
+        if self.screen.document_view.is_some() {
+            return;
+        }
+        let page = &self.screen.page;
+        let Some(doc) = page.document.clone().filter(|doc| doc.pdf.is_some()) else {
+            return;
+        };
+        let (index, fraction) = self
+            .screen
+            .document_anchor
+            .as_ref()
+            .filter(|a| {
+                a.revision == doc.source.revision
+                    && a.binding == doc.source.binding
+                    && a.index < doc.count
+            })
+            .map(|a| (a.index, a.fraction))
+            .unwrap_or_default();
+        let state = ListState::new(doc.count, ListAlignment::Top, px(80.));
+        state.scroll_to(ListOffset {
+            item_ix: index,
+            offset_in_item: px(0.),
+        });
+        self.screen.document_anchor = Some(Anchor {
+            revision: doc.source.revision.clone(),
+            binding: doc.source.binding.clone(),
+            index,
+            fraction,
+        });
+        let engine = self.engine.clone();
+        let owner = cx.weak_entity();
+        let zoom = page.zoom;
+        let reader = cx.new(|cx: &mut Context<View>| {
+            let weak = cx.weak_entity();
+            state.set_scroll_handler(move |_, _, cx| {
+                _ = weak.update(cx, |this, cx| {
+                    this.restore = None;
+                    this.refresh_header(cx);
+                    cx.notify();
+                });
+            });
+            let reader = cx.weak_entity();
+            state.set_item_measurement_readiness(move |index, cx| {
+                reader.upgrade().is_some_and(|reader| {
+                    let view = reader.read(cx);
+                    view.frames.contains_key(&index) || view.failed.contains(&index)
+                })
+            });
+            let cleanup = cx.on_release(|view, cx| {
+                for (_, frame) in view.frames.drain() {
+                    cx.drop_image(frame.image, None);
+                }
+            });
+            let bounds = state.viewport_bounds();
+            View {
+                doc,
+                engine,
+                owner,
+                list: state.clone(),
+                frames: HashMap::new(),
+                keep: navigation::nearby(&state),
+                loading: None,
+                failed: Default::default(),
+                zoom,
+                restore: (fraction > 0.).then_some((index, fraction)),
+                viewport_width: f32::from(bounds.size.width).max(1.),
+                viewport_height: bounds.size.height.into(),
+                _cleanup: cleanup,
+            }
+        });
+        self.screen.document_view = Some((reader, state));
+    }
+}
+
+impl View {
+    fn keep(&mut self, nearby: Range<usize>, cx: &mut Context<Self>) {
+        self.keep = nearby;
+        self.frames.retain(|index, picture| {
+            let keep = self.keep.contains(index);
+            if !keep {
+                cx.drop_image(picture.image.clone(), None);
+            }
+            keep
+        });
+        self.failed.retain(|i| self.keep.contains(i));
+        self.refresh_header(cx);
+        cx.notify();
+    }
+
+    fn refresh_header(&self, cx: &mut Context<Self>) {
+        let owner = self.owner.clone();
+        cx.defer(move |cx| {
+            _ = owner.update(cx, |_, cx| cx.notify());
+        });
+    }
+
+    pub(in crate::inspector) fn jump(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index >= self.doc.count {
+            return;
+        }
+        self.restore = None;
+        self.list.scroll_to(ListOffset {
+            item_ix: index,
+            offset_in_item: px(0.),
+        });
+        self.keep(navigation::nearby(&self.list), cx);
+    }
+
+    pub(in crate::inspector) fn zoom(&mut self, next: u8, cx: &mut Context<Self>) {
+        self.zoom = next;
+        self.list.remeasure();
+        cx.notify();
+    }
+
+    fn request(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.loading.is_some() || self.frames.contains_key(&index) || !self.keep.contains(&index)
+        {
+            return;
+        }
+        let retry = self.failed.remove(&index);
+        let doc = self.doc.clone();
+        let engine = self.engine.clone();
+        self.loading = Some((
+            index,
+            cx.spawn_in(window, async move |weak, cx| {
+                let frame = async {
+                    if retry {
+                        doc.pdf
+                            .as_ref()?
+                            .reconnect(&engine, &doc.source)
+                            .await
+                            .ok()?;
+                    }
+                    doc.read(engine, index).await.ok()?.raster
+                }
+                .await;
+                _ = weak.update_in(cx, |this, _, cx| {
+                    this.loading = None;
+                    if this.keep.contains(&index) {
+                        if let Some(frame) = frame {
+                            this.frames.insert(index, frame);
+                        } else {
+                            this.failed.insert(index);
+                        }
+                        this.refresh_header(cx);
+                    }
+                    cx.notify();
+                });
+            }),
+        ));
+    }
+
+    fn row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let width = self.viewport_width;
+        let mut area = div()
+            .id(("pdf-page", index))
+            .w_full()
+            .py_1()
+            .flex()
+            .justify_center();
+        if let Some(frame) = self.frames.get(&index) {
+            let (w, h) = dimensions(frame, self.zoom, width, self.viewport_height);
+            let pixels: Arc<RenderImage> = frame.image.clone();
+            area = area.child(
+                div()
+                    .id("page-width")
+                    .flex()
+                    .when(self.zoom == 0, |el| el.justify_center())
+                    .w_full()
+                    .overflow_x_scroll()
+                    .child(
+                        img(pixels)
+                            .w(px(w))
+                            .h(px(h))
+                            .flex_none()
+                            .object_fit(ObjectFit::Contain),
+                    ),
+            );
+        } else if self.failed.contains(&index) {
+            area = area
+                .h(px(224.))
+                .items_center()
+                .child(format!("Page {} unavailable.", index + 1))
+                .child(
+                    Button::new("retry")
+                        .small()
+                        .ghost()
+                        .label("Retry")
+                        .on_click(cx.listener(move |s, _, w, cx| {
+                            s.request(index, w, cx);
+                            cx.notify();
+                        })),
+                );
+        } else {
+            self.request(index, window, cx);
+            area = area
+                .h(px((width * 1.3).clamp(160., 1024.)))
+                .items_center()
+                .child(format!("Loading page {}…", index + 1));
+        }
+        div()
+            .w_full()
+            .min_h(px(if index + 1 == self.doc.count {
+                self.viewport_height
+            } else {
+                self.viewport_height / 4.
+            }))
+            .child(area)
+            .into_any_element()
+    }
+}
+
+fn dimensions(frame: &Frame, zoom: u8, available: f32, height: f32) -> (f32, f32) {
+    let w = if zoom == 0 {
+        (available - 16.)
+            .min((height - 8.) * frame.width as f32 / frame.height as f32)
+            .max(1.)
+    } else {
+        frame.width as f32 * 0.5 * f32::from(zoom)
+    };
+    (w, (w * frame.height as f32 / frame.width as f32).max(96.))
+}
+
+impl Render for View {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let reader = cx.weak_entity();
+        window.on_next_frame(move |_, cx| {
+            _ = reader.update(cx, |this, cx| {
+                let size = this.list.viewport_bounds().size;
+                let width = f32::from(size.width);
+                let height = f32::from(size.height);
+                if width <= 1. || height <= 1. {
+                    return;
+                }
+                let nearby = navigation::nearby(&this.list);
+                if (width - this.viewport_width).abs() > 0.5
+                    || (height - this.viewport_height).abs() > 0.5
+                {
+                    this.viewport_width = width;
+                    this.viewport_height = height;
+                    this.list.remeasure();
+                    this.refresh_header(cx);
+                    cx.notify();
+                } else if let Some((index, fraction)) = this.restore
+                    && this.frames.contains_key(&index)
+                    && let Some(bounds) = this.list.bounds_for_item(index)
+                {
+                    this.restore = None;
+                    this.list.scroll_to(ListOffset {
+                        item_ix: index,
+                        offset_in_item: bounds.size.height * fraction,
+                    });
+                    this.refresh_header(cx);
+                    cx.notify();
+                }
+                if nearby != this.keep {
+                    this.keep(nearby, cx);
+                }
+            });
+        });
+        let weak = cx.weak_entity();
+        list(self.list.clone(), move |index, window, cx| {
+            weak.update(cx, |this, cx| this.row(index, window, cx))
+                .unwrap_or_else(|_| div().into_any_element())
+        })
+        .flex_1()
+        .min_h_0()
+        .w_full()
+    }
+}

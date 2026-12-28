@@ -1,0 +1,706 @@
+//! Native rendering of an assistant reply in the session timeline.
+//!
+//! Assistant Markdown is treated as untrusted input. The text is parsed by
+//! `gpui-base`'s TextView (the rich-text engine used by `gpui-component`) with
+//! raw HTML disabled. Only a click can follow a validated web or workspace
+//! link. Every image source is blocked so that neither the network, the
+//! filesystem nor `data:` URLs are read.
+//!
+//! `TextView` keeps its parsed document in window-scoped state keyed by the
+//! message id. Appending text during streaming is parsed incrementally and an
+//! unchanged message is not parsed again.
+
+mod fences;
+mod illustration;
+pub mod selection;
+mod table;
+mod visual;
+
+pub(crate) fn render_illustration() -> bool {
+    illustration::serve()
+}
+
+use std::{
+    collections::hash_map::DefaultHasher,
+    hash::{Hash, Hasher},
+    sync::OnceLock,
+    time::Duration,
+};
+
+use gpui::{
+    AnyElement, App, ClickEvent, ClipboardItem, ElementId, Entity, FontWeight, HighlightStyle,
+    Hsla, ImageSource, InteractiveElement, IntoElement, MouseButton, Overflow, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, WhiteSpace, Window, div,
+    prelude::FluentBuilder as _, px, relative, rems,
+};
+use gpui_base::{
+    Easing,
+    text::{CodeBlock, MarkdownExtensions, TableData, TextView, TextViewMotion, TextViewStyle},
+};
+
+/// Reading line height of chat prose: 24px on 15px text.
+const READING_LINE_HEIGHT: f32 = 24.0 / 15.0;
+/// Code line height: 16px on 12px code.
+const CODE_LINE_HEIGHT: f32 = 16.0 / 12.0;
+const STREAM_FADE: Duration = Duration::from_millis(280);
+const STREAM_FADE_STAGGER: Duration = Duration::from_millis(10);
+const COPY_FEEDBACK: Duration = Duration::from_millis(1200);
+
+/// Parse configuration shared by every reply. Building it once keeps the
+/// parser revision stable, so TextView keeps its parsed document across frames.
+fn markdown_extensions() -> MarkdownExtensions {
+    static EXTENSIONS: OnceLock<MarkdownExtensions> = OnceLock::new();
+    EXTENSIONS
+        .get_or_init(|| MarkdownExtensions::default().raw_html(false))
+        .clone()
+}
+
+/// Render an assistant reply.
+///
+/// `id` must be stable and unique per message while that message is on screen:
+/// it keys the parsed document, selection and copy feedback. `completed`
+/// switches off the streaming fade and enables table actions.
+pub fn assistant(
+    id: &str,
+    text: &str,
+    completed: bool,
+    palette: crate::theme::Palette,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    markdown(id, text, completed, palette, None, None, window, cx)
+}
+
+/// Only a local, completed assistant message can attach a file handler.
+pub struct FileLinks {
+    pub workspace: String,
+    pub open: Box<dyn Fn(crate::links::FileReference, &mut Window, &mut App) + Send + Sync>,
+}
+
+/// Rich fences apply only to complete, settled assistant messages.
+pub fn reply(
+    id: &str,
+    text: &str,
+    palette: crate::theme::Palette,
+    files: Option<FileLinks>,
+    selection: Option<selection::Handler>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let files = files.map(std::sync::Arc::new);
+    let mut offset = 0;
+    let mut children = Vec::new();
+    for fence in fences::visuals(text) {
+        let key = format!("{id}-visual-{}", fence.span.start);
+        let rendered = match fence.kind {
+            fences::Kind::Visual => visual::render(&key, &fence.source, palette, window, cx),
+            fences::Kind::Diagram | fences::Kind::Formula => {
+                illustration::render(&key, fence.kind, &fence.source, palette, window, cx)
+            }
+        };
+        if let Some(element) = rendered {
+            let prefix = &text[offset..fence.span.start];
+            if !prefix.trim().is_empty() {
+                children.push(markdown(
+                    &format!("{id}-prose-{offset}"),
+                    prefix,
+                    true,
+                    palette,
+                    files.clone(),
+                    selection.clone(),
+                    window,
+                    cx,
+                ));
+            }
+            children.push(element);
+            offset = fence.span.end;
+        }
+    }
+    if children.is_empty() {
+        return markdown(id, text, true, palette, files, selection, window, cx);
+    }
+    if !text[offset..].trim().is_empty() {
+        children.push(markdown(
+            &format!("{id}-prose-{offset}"),
+            &text[offset..],
+            true,
+            palette,
+            files,
+            selection,
+            window,
+            cx,
+        ));
+    }
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .min_w_0()
+        .gap(px(8.))
+        .children(children)
+        .into_any_element()
+}
+
+fn markdown(
+    id: &str,
+    text: &str,
+    completed: bool,
+    palette: crate::theme::Palette,
+    files: Option<std::sync::Arc<FileLinks>>,
+    selection: Option<selection::Handler>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let shared_text = cached_text(id, text, window, cx);
+    let mono = gpui_base::Theme::global(cx).tokens.typography.mono;
+    let style = message_style(palette, mono);
+    let element_id = ElementId::Name(SharedString::from(format!("sphyrna.assistant/{id}")));
+    let motion = if completed || cx.reduce_motion() {
+        TextViewMotion::default()
+    } else {
+        TextViewMotion::default()
+            .with_stream_fade(STREAM_FADE)
+            .with_stream_fade_stagger(STREAM_FADE_STAGGER)
+            .with_stream_fade_easing(Easing::EaseOut)
+    };
+
+    let code_id = id.to_string();
+    let mut view = secure_view(
+        TextView::markdown(element_id, shared_text.clone())
+            .style(style)
+            .markdown_extensions(markdown_extensions())
+            .motion(motion),
+        files.clone(),
+    )
+    .code_block_actions(move |block, window, cx| {
+        code_block_actions(&code_id, block, palette, window, cx)
+    });
+
+    if completed {
+        let table_id = id.to_string();
+        view = view.table_actions(move |table, window, cx| {
+            table::actions(
+                &table_id,
+                &shared_text,
+                table,
+                palette,
+                files.clone(),
+                window,
+                cx,
+            )
+        });
+    }
+
+    div()
+        .w_full()
+        .min_w_0()
+        .text_size(px(palette.chat_size))
+        .line_height(relative(READING_LINE_HEIGHT))
+        .text_color(palette.foreground)
+        .child(selection::attach(view, id, selection).w_full())
+        .into_any_element()
+}
+
+fn secure_view(view: TextView, files: Option<std::sync::Arc<FileLinks>>) -> TextView {
+    let workspace = files.as_ref().map(|files| files.workspace.clone());
+    view.link(move |link, _| {
+        (is_allowed_link(&link.url)
+            || workspace
+                .as_ref()
+                .is_some_and(|w| crate::links::reference(&link.url, w).is_some()))
+        .then(|| link.clone())
+    })
+    .on_link_click(move |url, _: &ClickEvent, window, cx| {
+        if is_allowed_link(url) {
+            cx.open_url(url);
+        } else if let Some(files) = &files
+            && let Some(reference) = crate::links::reference(url, &files.workspace)
+        {
+            (files.open)(reference, window, cx);
+        }
+    })
+    .image_source(blocked_image_source)
+}
+
+/// Keep the last `SharedString` handed to TextView so an unchanged message can
+/// be recognized by pointer without allocating or comparing its whole text.
+fn cached_text(id: &str, text: &str, window: &mut Window, cx: &mut App) -> SharedString {
+    let key = ElementId::Name(SharedString::from(format!("sphyrna.assistant.text/{id}")));
+    let slot = window.use_keyed_state(key, cx, |_, _| SharedString::from(text.to_string()));
+    let changed = {
+        let current = slot.read(cx);
+        current.as_str() != text
+    };
+    if changed {
+        let next = SharedString::from(text.to_string());
+        slot.update(cx, |slot, _| *slot = next);
+    }
+    slot.read(cx).clone()
+}
+
+fn tint(base: Hsla, color: Hsla, alpha: f32) -> Hsla {
+    base.blend(color.opacity(alpha))
+}
+
+fn message_style(palette: crate::theme::Palette, mono: SharedString) -> TextViewStyle {
+    let reading = tint(palette.background, palette.foreground, 0.94);
+    let code_text = tint(palette.background, palette.foreground, 0.88);
+    let inline_code_bg = palette
+        .foreground
+        .opacity(if palette.dark { 0.08 } else { 0.06 });
+    let link_hover = tint(palette.background, palette.accent, 0.8);
+    let body_size = px(palette.chat_size);
+    let code_size = px(palette.code_size);
+
+    let strong = HighlightStyle {
+        color: Some(palette.foreground),
+        font_weight: Some(FontWeight::SEMIBOLD),
+        ..Default::default()
+    };
+
+    let inline_code = HighlightStyle {
+        color: Some(code_text),
+        background_color: Some(inline_code_bg),
+        ..Default::default()
+    };
+    let inline_code_style =
+        StyleRefinementExt::inline_code(code_size, &mono, inline_code_bg, code_text);
+
+    let list_style = StyleRefinementExt::list(palette.muted);
+    let blockquote_style = StyleRefinementExt::blockquote(palette.muted, palette.border);
+
+    let mut code_block = StyleRefinementExt::code_block(&mono, code_size, code_text, palette.code);
+    code_block.overflow.x = Some(Overflow::Scroll);
+    code_block.text.white_space = Some(WhiteSpace::Nowrap);
+
+    let mut table = StyleRefinementExt::table(body_size, reading, palette.background);
+    table.overflow.x = Some(Overflow::Scroll);
+    let table_head = StyleRefinementExt::table_head(palette.background, palette.foreground);
+    let mut table_cell = StyleRefinementExt::table_cell(palette.background);
+    table_cell.text.white_space = Some(WhiteSpace::Nowrap);
+
+    TextViewStyle::default()
+        .with_foreground(reading)
+        .with_muted_foreground(palette.muted)
+        .with_link(palette.accent)
+        .with_link_hover(link_hover)
+        .with_selection(palette.selected)
+        .with_code_background(palette.code)
+        .with_border(palette.border)
+        .with_paragraph_gap(rems(1.0))
+        .with_strong(strong)
+        .with_heading(move |_| {
+            // Headings keep the reading size and line; hierarchy is weight,
+            // color and spacing (STYLEGUIDE, Chat surface).
+            StyleRefinementExt::heading(palette.foreground, body_size)
+        })
+        .with_inline_code(inline_code)
+        .with_inline_code_style(inline_code_style)
+        .with_list_style(list_style)
+        .with_blockquote_style(blockquote_style)
+        .with_code_block(code_block)
+        .with_table(table)
+        .with_table_head(table_head)
+        .with_table_cell(table_cell)
+        .with_dark(palette.dark)
+}
+
+/// Small constructors for the style refinements passed to TextViewStyle.
+struct StyleRefinementExt;
+
+impl StyleRefinementExt {
+    fn heading(color: Hsla, size: gpui::Pixels) -> gpui::StyleRefinement {
+        style_base()
+            .text_color(color)
+            .text_size(size)
+            .line_height(relative(READING_LINE_HEIGHT))
+            .font_weight(FontWeight::SEMIBOLD)
+            .pt(px(0.))
+            .pb(px(16.))
+    }
+
+    fn inline_code(
+        size: gpui::Pixels,
+        mono: &SharedString,
+        background: Hsla,
+        color: Hsla,
+    ) -> gpui::StyleRefinement {
+        style_base()
+            .font_family(mono.clone())
+            .text_size(size)
+            .text_color(color)
+            .bg(background)
+            .px(px(4.))
+            .py(px(1.))
+            .rounded(px(4.))
+    }
+
+    fn list(color: Hsla) -> gpui::StyleRefinement {
+        style_base().text_color(color)
+    }
+
+    fn blockquote(color: Hsla, border: Hsla) -> gpui::StyleRefinement {
+        style_base()
+            .text_color(color)
+            .border_color(border)
+            .pl(px(12.))
+    }
+
+    fn code_block(
+        mono: &SharedString,
+        size: gpui::Pixels,
+        color: Hsla,
+        surface: Hsla,
+    ) -> gpui::StyleRefinement {
+        style_base()
+            .font_family(mono.clone())
+            .text_size(size)
+            .line_height(relative(CODE_LINE_HEIGHT))
+            .text_color(color)
+            .bg(surface)
+            .border_0()
+            .rounded(px(12.))
+            .px(px(12.))
+            .pt(px(40.))
+            .pb(px(8.))
+    }
+
+    fn table(size: gpui::Pixels, color: Hsla, surface: Hsla) -> gpui::StyleRefinement {
+        style_base()
+            .text_size(size)
+            .line_height(relative(READING_LINE_HEIGHT))
+            .text_color(color)
+            .bg(surface)
+            .border_0()
+            .rounded(px(0.))
+    }
+
+    fn table_head(surface: Hsla, color: Hsla) -> gpui::StyleRefinement {
+        style_base()
+            .bg(surface)
+            .text_color(color)
+            .font_weight(FontWeight::SEMIBOLD)
+    }
+
+    fn table_cell(surface: Hsla) -> gpui::StyleRefinement {
+        style_base()
+            .px(px(12.))
+            .py(px(8.))
+            .border_color(surface.opacity(0.0))
+    }
+}
+
+fn style_base() -> gpui::StyleRefinement {
+    gpui::StyleRefinement::default()
+}
+
+/// Code block actions: the language sits beside Copy in the top-right corner
+/// that TextView reserves for a block's actions.
+fn code_block_actions(
+    message_id: &str,
+    block: &CodeBlock,
+    palette: crate::theme::Palette,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let code = block.code().to_string();
+    let copy = copy_button(
+        message_id, "code", code, "Copy", "Copied", palette, window, cx,
+    );
+    let mut row = div().flex().flex_row().items_center().gap(px(8.));
+    if let Some(lang) = block.lang().filter(|lang| !lang.is_empty()) {
+        row = row.child(
+            div()
+                .text_size(px((palette.ui_size - 2.0).max(10.0)))
+                .line_height(relative(CODE_LINE_HEIGHT))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(palette.muted)
+                .child(lang),
+        );
+    }
+    row.child(copy).into_any_element()
+}
+
+#[derive(Default)]
+struct CopyFeedback {
+    copied: bool,
+}
+
+fn copy_key(message_id: &str, kind: &str, value: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    message_id.hash(&mut hasher);
+    kind.hash(&mut hasher);
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn copy_button(
+    message_id: &str,
+    kind: &'static str,
+    value: String,
+    label: &'static str,
+    copied_label: &'static str,
+    palette: crate::theme::Palette,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let key = copy_key(message_id, kind, &value);
+    let state: Entity<CopyFeedback> =
+        window.use_keyed_state(("sphyrna.assistant.copy", key), cx, |_, _| {
+            CopyFeedback::default()
+        });
+    let copied = state.read(cx).copied;
+    let text_color = if copied {
+        palette.success
+    } else {
+        palette.muted
+    };
+    let hover_bg = palette.hover;
+    let hover_fg = palette.foreground;
+    let success = palette.success;
+    let value_for_click = value;
+
+    div()
+        .id(("sphyrna.assistant.copy-button", key))
+        .flex()
+        .flex_row()
+        .items_center()
+        .h(px(24.))
+        .px(px(8.))
+        .rounded(px(6.))
+        .cursor_pointer()
+        .text_size(px((palette.ui_size - 2.0).max(10.0)))
+        .line_height(relative(CODE_LINE_HEIGHT))
+        .text_color(text_color)
+        .aria_label(if copied { copied_label } else { label })
+        .when(copied, move |this| this.text_color(success))
+        .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            if state.read(cx).copied {
+                return;
+            }
+            cx.write_to_clipboard(ClipboardItem::new_string(value_for_click.clone()));
+            state.update(cx, |feedback, cx| {
+                feedback.copied = true;
+                cx.notify();
+            });
+            let reset = state.clone();
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(COPY_FEEDBACK).await;
+                _ = reset.update(cx, |feedback, cx| {
+                    feedback.copied = false;
+                    cx.notify();
+                });
+            })
+            .detach();
+        })
+        .child(if copied { copied_label } else { label })
+        .into_any_element()
+}
+
+fn is_allowed_link(url: &str) -> bool {
+    if url
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+    {
+        return false;
+    }
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return false;
+    };
+    if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
+        return false;
+    }
+    if rest.starts_with('/') {
+        return false;
+    }
+    reqwest::Url::parse(url)
+        .is_ok_and(|url| url.has_host() && url.username().is_empty() && url.password().is_none())
+}
+
+/// Block every image load, including HTTP, file and inline data URLs.
+fn blocked_image_source(_: &gpui::SharedUri) -> ImageSource {
+    ImageSource::from(|_: &mut Window, _: &mut App| None)
+}
+
+fn table_markdown(table: &TableData) -> String {
+    if !table.markdown.is_empty() {
+        return table.markdown.clone();
+    }
+    let escape = |cell: &str| cell.trim().replace('\n', " ").replace('|', "\\|");
+    let header = table
+        .headers
+        .iter()
+        .map(|cell| escape(cell))
+        .collect::<Vec<_>>();
+    let mut lines = vec![
+        format!("| {} |", header.join(" | ")),
+        format!("| {} |", vec!["---"; table.headers.len()].join(" | ")),
+    ];
+    for row in &table.rows {
+        let cells = row.iter().map(|cell| escape(cell)).collect::<Vec<_>>();
+        lines.push(format!("| {} |", cells.join(" | ")));
+    }
+    lines.join("\n")
+}
+
+fn export_table_csv(table: &TableData) -> String {
+    let mut lines = Vec::with_capacity(table.rows.len() + 1);
+    lines.push(
+        table
+            .headers
+            .iter()
+            .map(|cell| csv_field(cell))
+            .collect::<Vec<_>>()
+            .join(","),
+    );
+    for row in &table.rows {
+        lines.push(
+            row.iter()
+                .map(|cell| csv_field(cell))
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+    }
+    lines.join("\r\n")
+}
+
+fn csv_field(value: &str) -> String {
+    let prefix = if !is_decimal(value.trim()) && starts_formula(value) {
+        "'"
+    } else {
+        ""
+    };
+    let escaped = value.replace('"', "\"\"");
+    format!("\"{prefix}{escaped}\"")
+}
+
+/// Spreadsheet formula guard matching the desktop table export.
+fn starts_formula(value: &str) -> bool {
+    value
+        .chars()
+        .find(|ch| !ch.is_whitespace() && !is_format_char(*ch))
+        .is_some_and(|ch| matches!(ch, '=' | '+' | '-' | '@' | '＝' | '＋' | '＠' | '－'))
+}
+
+fn is_format_char(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x00AD
+            | 0x0600..=0x0605
+            | 0x061C
+            | 0x06DD
+            | 0x070F
+            | 0x0890..=0x0891
+            | 0x08E2
+            | 0x180E
+            | 0x200B..=0x200F
+            | 0x202A..=0x202E
+            | 0x2060..=0x2064
+            | 0x2066..=0x206F
+            | 0xFEFF
+            | 0xFFF9..=0xFFFB
+            | 0x110BD
+            | 0x110CD
+            | 0x13430..=0x1343F
+            | 0x1BCA0..=0x1BCA3
+            | 0x1D173..=0x1D17A
+            | 0xE0001
+            | 0xE0020..=0xE007F
+    )
+}
+
+fn is_decimal(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    let mut index = 0;
+    if matches!(bytes[index], b'+' | b'-') {
+        index += 1;
+    }
+    let mut digits = 0;
+    while index < bytes.len() && bytes[index].is_ascii_digit() {
+        index += 1;
+        digits += 1;
+    }
+    if index < bytes.len() && bytes[index] == b'.' {
+        index += 1;
+        while index < bytes.len() && bytes[index].is_ascii_digit() {
+            index += 1;
+            digits += 1;
+        }
+    }
+    if digits == 0 {
+        return false;
+    }
+    if index < bytes.len() && matches!(bytes[index], b'e' | b'E') {
+        index += 1;
+        if index < bytes.len() && matches!(bytes[index], b'+' | b'-') {
+            index += 1;
+        }
+        let exponent_start = index;
+        while index < bytes.len() && bytes[index].is_ascii_digit() {
+            index += 1;
+        }
+        if index == exponent_start {
+            return false;
+        }
+    }
+    index == bytes.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_explicit_safe_links_are_allowed() {
+        assert!(is_allowed_link("https://example.com/docs?q=1#top"));
+        assert!(is_allowed_link("http://localhost:3000"));
+        assert!(!is_allowed_link("mailto:someone@example.com"));
+        assert!(!is_allowed_link("file:///etc/passwd"));
+        assert!(!is_allowed_link("javascript:alert(1)"));
+        assert!(!is_allowed_link("data:text/html,hi"));
+        assert!(!is_allowed_link("src/pty/reader.rs"));
+        assert!(!is_allowed_link("//example.com/path"));
+        assert!(!is_allowed_link("https://"));
+        assert!(!is_allowed_link("https://example.com/a b"));
+    }
+
+    #[test]
+    fn csv_export_quotes_and_guards_formulas() {
+        let table = TableData {
+            headers: vec!["Case".into(), "Before".into(), "After".into()],
+            rows: vec![
+                vec!["1 MiB burst".into(), "1.2 GB".into(), "70 MB".into()],
+                vec!["=SUM(A1)".into(), "-3.5".into(), "say \"hi\"".into()],
+            ],
+            markdown: String::new(),
+            span: None,
+        };
+        let csv = export_table_csv(&table);
+        assert_eq!(
+            csv,
+            "\"Case\",\"Before\",\"After\"\r\n\"1 MiB burst\",\"1.2 GB\",\"70 MB\"\r\n\"'=SUM(A1)\",\"-3.5\",\"say \"\"hi\"\"\""
+        );
+        assert_eq!(csv_field("=cmd|' /C calc'!A0"), "\"'=cmd|' /C calc'!A0\"");
+        assert_eq!(csv_field("=1+2"), "\"'=1+2\"");
+    }
+
+    #[test]
+    fn markdown_table_fallback_escapes_cells() {
+        let table = TableData {
+            headers: vec!["A".into(), "B".into()],
+            rows: vec![vec!["x|y".into(), "line\nbreak".into()]],
+            markdown: String::new(),
+            span: None,
+        };
+        assert_eq!(
+            table_markdown(&table),
+            "| A | B |\n| --- | --- |\n| x\\|y | line break |"
+        );
+    }
+}

@@ -1,0 +1,593 @@
+//! Keep navigation separate from loaded content. A background file keeps its
+//! viewport and presentation choices, never the text, bitmap or player.
+mod overview;
+pub(crate) mod saved;
+mod strip;
+use super::*;
+use gpui_component::input::InputState;
+use std::collections::{HashMap, VecDeque};
+
+const MAX_FILES: usize = 32;
+const MAX_SESSIONS: usize = 32;
+const NEW: Key = Key::Tool(Tab::New);
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Key {
+    SideChat,
+    Tool(Tab),
+    File(String),
+}
+
+fn transient(path: &str) -> bool {
+    path.starts_with(['/', '\\'])
+        || path.as_bytes().get(1) == Some(&b':')
+        || path.contains("://")
+        || path.contains('\0')
+        || path.split(['/', '\\']).any(|c| c == "..")
+}
+
+impl Key {
+    fn file(path: &str) -> Self {
+        if transient(path) {
+            return Key::File(path.into());
+        }
+        let path = if cfg!(windows) {
+            path.replace('\\', "/")
+        } else {
+            path.to_owned()
+        };
+        Self::File(
+            path.split('/')
+                .filter(|c| !matches!(*c, "" | "."))
+                .collect::<Vec<_>>()
+                .join("/"),
+        )
+    }
+    // Identity only. The engine still receives the original reference and
+    // rechecks the actual workspace confinement, binding and revision.
+    fn workspace_file(path: &str, workspace: &str) -> Self {
+        let root = std::path::Path::new(workspace);
+        if root.is_absolute()
+            && let Ok(relative) = std::path::Path::new(path).strip_prefix(root)
+            && let Some(relative) = relative.to_str()
+            && !relative.is_empty()
+            && !transient(relative)
+        {
+            return Self::file(relative);
+        }
+        Self::file(path)
+    }
+    fn temporary(&self) -> bool {
+        matches!(self,Self::File(path) if transient(path))
+    }
+    fn title(&self) -> &str {
+        match self {
+            Self::SideChat => "Side chat",
+            Self::Tool(t) => t.label(),
+            Self::File(path) => path,
+        }
+    }
+    fn location(&self) -> Option<Location> {
+        Some(match self {
+            Self::SideChat => return None,
+            Self::Tool(t) => Location::Root(*t),
+            Self::File(path) => Location::File {
+                path: path.clone(),
+                line: None,
+                column: None,
+            },
+        })
+    }
+}
+
+struct Position {
+    screen: Screen,
+    back: Vec<Screen>,
+}
+
+struct Deck {
+    order: Vec<Key>,
+    current: Key,
+    positions: HashMap<Key, Position>,
+    // A paged source window is not a new conversation link.
+    links: HashMap<Key, (u32, Option<u32>)>,
+    binding: Option<String>,
+    limited: bool,
+    changed_paths: Vec<String>,
+    summary: Option<String>,
+    tree: files::TreeAnchor,
+}
+
+impl Default for Deck {
+    fn default() -> Self {
+        Self {
+            order: vec![NEW],
+            current: NEW,
+            positions: Default::default(),
+            links: Default::default(),
+            binding: None,
+            limited: false,
+            changed_paths: Vec::new(),
+            summary: None,
+            tree: Default::default(),
+        }
+    }
+}
+
+impl Deck {
+    fn can_show(&self, key: &Key) -> bool {
+        !matches!(key, Key::File(_))
+            || self.order.contains(key)
+            || key.temporary()
+            || self
+                .order
+                .iter()
+                .filter(|k| matches!(k, Key::File(_)) && !k.temporary())
+                .count()
+                < MAX_FILES
+    }
+    fn show(&mut self, key: Key) {
+        if key.temporary() {
+            self.order.retain(|k| !k.temporary() || k == &key);
+            self.positions.retain(|k, _| !k.temporary() || k == &key);
+            self.links.retain(|k, _| !k.temporary() || k == &key);
+        }
+        let existing = self.order.contains(&key);
+        if self.current == NEW && key != NEW {
+            let i = self.order.iter().position(|k| k == &NEW).unwrap();
+            if existing {
+                self.order.remove(i);
+            } else {
+                self.order[i] = key.clone();
+            }
+            self.positions.remove(&NEW);
+        } else if !existing {
+            self.order.push(key.clone());
+        }
+        self.current = key;
+        self.limited = false;
+    }
+
+    // Returns true only when closing the sole Open page.
+    fn close(&mut self, key: &Key) -> bool {
+        let Some(index) = self.order.iter().position(|k| k == key) else {
+            return false;
+        };
+        self.positions.remove(key);
+        self.links.remove(key);
+        if matches!(key, Key::File(_)) {
+            self.limited = false;
+        }
+        if key == &Key::Tool(Tab::Files) {
+            self.tree = Default::default();
+        }
+        if self.order.len() == 1 {
+            let hide = key == &NEW;
+            self.order[0] = NEW;
+            self.current = NEW;
+            return hide;
+        }
+        self.order.remove(index);
+        if key == &self.current {
+            self.current = self.order[index.min(self.order.len() - 1)].clone();
+        }
+        false
+    }
+    fn reorder(&mut self, from: usize, to: usize) {
+        if from < self.order.len() && to < self.order.len() && from != to {
+            let item = self.order.remove(from);
+            self.order.insert(to, item);
+        }
+    }
+    fn forget_files(&mut self) {
+        self.links.clear();
+        self.positions
+            .retain(|k, _| !matches!(k, Key::File(_) | Key::Tool(Tab::Files)));
+        self.order.retain(|k| !matches!(k, Key::File(_)));
+        self.binding = None;
+        self.tree = Default::default();
+        self.summary = None;
+        self.changed_paths.clear();
+        self.limited = false;
+        if !self.order.contains(&self.current) {
+            self.show(NEW);
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Tabs {
+    deck: Deck,
+    saved: VecDeque<(String, String, Deck)>,
+    strip: gpui::ScrollHandle,
+    overflow: bool,
+    tools: bool,
+    side_status: &'static str,
+    overview: overview::Overview,
+    search: Option<Entity<InputState>>,
+    cursor: usize,
+    pub(super) refresh: bool,
+}
+
+pub(super) fn clear_body(screen: &mut Screen) {
+    screen.release_document();
+    let page = &mut screen.page;
+    *page = Page {
+        preview_markdown: page.preview_markdown,
+        zoom: page.zoom,
+        ..Default::default()
+    };
+}
+fn trim(screen: &mut Screen) {
+    clear_body(screen);
+    if let Location::Diff(file) = &mut screen.location {
+        let file = Arc::make_mut(file);
+        file.patch = None;
+        file.message = None;
+    }
+}
+
+impl Inspector {
+    pub fn changes_selected(&self) -> bool {
+        self.visible && self.tabs.deck.current == Key::Tool(Tab::Changes)
+    }
+    pub fn set_tools(
+        &mut self,
+        side_chat: bool,
+        side_status: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tabs.tools != side_chat || self.tabs.side_status != side_status {
+            self.tabs.side_status = side_status;
+            self.tabs.tools = side_chat;
+            cx.notify();
+        }
+    }
+    pub fn reset_panels(&mut self, cx: &mut Context<Self>) {
+        self.hide(cx);
+        self.suspend_editor();
+        self.session = None;
+        self.tabs.saved.clear();
+        self.tabs.deck = Deck::default();
+    }
+    pub fn forget_session(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.tabs.saved.retain(|(key, _, _)| key != id);
+        self.suspended.retain(|(key, _), _| key != id);
+        if self.session.as_ref().is_some_and(|s| s.id == id) {
+            self.hide(cx);
+            self.session = None;
+            self.editor = None;
+            self.tabs.deck = Deck::default();
+        }
+    }
+
+    pub(super) fn save_panel(&mut self, cx: &mut Context<Self>) {
+        if self.visible {
+            self.park(cx);
+        }
+        if let Some(s) = &self.session {
+            let mut deck = std::mem::take(&mut self.tabs.deck);
+            if let Some(key) = deck.order.iter().find(|k| k.temporary()).cloned() {
+                deck.close(&key);
+            }
+            deck.changed_paths.clear();
+            deck.tree.files.clear();
+            self.tabs
+                .saved
+                .push_front((s.id.clone(), s.workspace.clone(), deck));
+            self.tabs.saved.truncate(MAX_SESSIONS);
+        }
+    }
+    pub(super) fn restore_panel(&mut self, s: &SessionSummary) {
+        if let Some(i) = self.tabs.saved.iter().position(|(id, _, _)| id == &s.id)
+            && let Some((_, workspace, deck)) = self.tabs.saved.remove(i)
+            && workspace == s.workspace
+        {
+            self.tabs.deck = deck;
+        }
+    }
+    fn park(&mut self, cx: &mut Context<Self>) {
+        self.tasks.leave();
+        self.invalidate(cx);
+        self.tabs.search = None;
+        self.tabs.overview = Default::default();
+        let mut screen = std::mem::replace(&mut self.screen, Screen::new(Location::Root(Tab::New)));
+        let mut back = std::mem::take(&mut self.back);
+        if self.tabs.deck.current == NEW || self.side_selected() {
+            return;
+        }
+        if matches!(screen.location, Location::Root(Tab::Files)) && screen.page.binding.is_some() {
+            self.tabs.deck.tree = files::TreeAnchor::capture(&screen.page);
+        }
+        trim(&mut screen);
+        for prior in &mut back {
+            trim(prior);
+        }
+        self.tabs
+            .deck
+            .positions
+            .insert(self.tabs.deck.current.clone(), Position { screen, back });
+    }
+    pub(super) fn hide_panel(&mut self, cx: &mut Context<Self>) {
+        self.park(cx);
+        self.visible = false;
+        cx.notify();
+    }
+    fn reveal_tab(&mut self) {
+        let d = &self.tabs.deck;
+        self.tabs.cursor = d
+            .order
+            .iter()
+            .position(|k| k == &d.current)
+            .unwrap_or_default();
+        self.tabs.strip.scroll_to_item(self.tabs.cursor);
+    }
+    pub(super) fn resume_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reveal_tab();
+        let d = &mut self.tabs.deck;
+        if let Some(pos) = d.positions.remove(&d.current) {
+            self.screen = pos.screen;
+            self.back = pos.back;
+        } else {
+            let Some(location) = d.current.location() else {
+                // Desktop owns the side conversation. Leave the inspector parked.
+                cx.notify();
+                return;
+            };
+            self.screen = Screen::new(location);
+            self.back.clear();
+        }
+        if d.current == NEW {
+            self.start_search(window, cx);
+        }
+        self.reload(window, cx);
+    }
+    pub(super) fn side_selected(&self) -> bool {
+        self.tabs.deck.current == Key::SideChat
+    }
+    fn request_side(&self, cx: &mut Context<Self>) {
+        if self.visible
+            && self.tabs.tools
+            && let Some(s) = self.session.as_ref().filter(|s| !s.archived)
+        {
+            cx.emit(InspectorEvent::SideChat(s.id.clone()));
+        }
+    }
+    fn switch_tab(&mut self, key: Key, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.visible || !self.tabs.deck.order.contains(&key) {
+            return;
+        }
+        if key == Key::SideChat {
+            self.request_side(cx);
+            return;
+        }
+        if self.tabs.deck.current == key {
+            self.reveal_tab();
+            cx.notify();
+            return;
+        }
+        self.park(cx);
+        self.tabs.deck.current = key;
+        self.resume_panel(w, cx);
+        self.panel_changed(cx);
+    }
+    fn close_tab(&mut self, key: Key, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.visible || !self.tabs.deck.order.contains(&key) {
+            return;
+        }
+        if key == Key::SideChat {
+            if let Some(s) = self.session.as_ref().filter(|s| !s.archived) {
+                cx.emit(InspectorEvent::CloseSideChat(s.id.clone()));
+            }
+            return;
+        }
+        let active = key == self.tabs.deck.current;
+        if active {
+            self.park(cx);
+        }
+        if self.tabs.deck.close(&key) {
+            cx.emit(InspectorEvent::Close);
+            return;
+        } else if active {
+            if self.side_selected() && !self.tabs.tools {
+                self.tabs.deck.show(NEW);
+            }
+            self.resume_panel(w, cx);
+        } else {
+            self.reveal_tab();
+            cx.notify();
+        }
+        self.panel_changed(cx);
+        if active && self.side_selected() {
+            self.request_side(cx);
+        }
+    }
+    pub(super) fn show_tab(&mut self, location: Location, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.session.as_ref().filter(|_| self.visible) else {
+            return;
+        };
+        let key = match &location {
+            Location::Root(t) => Key::Tool(*t),
+            Location::File { path, .. } => Key::workspace_file(path, &session.workspace),
+            _ => return,
+        };
+        if !self.tabs.deck.can_show(&key) {
+            self.tabs.deck.limited = true;
+            cx.notify();
+            return;
+        }
+        let positioned = matches!(location, Location::File { line: Some(_), .. });
+        if self.tabs.deck.current == key && !positioned {
+            self.reveal_tab();
+            cx.notify();
+            return;
+        }
+        self.park(cx);
+        self.tabs.deck.show(key.clone());
+        if let Location::File {
+            line: Some(line),
+            column,
+            ..
+        } = &location
+        {
+            self.tabs.deck.links.insert(key.clone(), (*line, *column));
+        }
+        if positioned
+            || (!self.tabs.deck.positions.contains_key(&key)
+                && matches!(location, Location::File { .. }))
+        {
+            let mut screen = Screen::new(location);
+            screen.table_source = positioned;
+            screen.reveal = positioned;
+            self.tabs.deck.positions.insert(
+                key,
+                Position {
+                    screen,
+                    back: Vec::new(),
+                },
+            );
+        }
+        self.resume_panel(w, cx);
+        self.panel_changed(cx);
+    }
+    pub(super) fn tree_anchor(&self) -> files::TreeAnchor {
+        if matches!(self.screen.location, Location::Root(Tab::Files))
+            && self.screen.page.binding.is_some()
+        {
+            files::TreeAnchor::capture(&self.screen.page)
+        } else {
+            self.tabs.deck.tree.clone()
+        }
+    }
+    pub(super) fn binding(&self) -> Option<String> {
+        self.tabs.deck.binding.clone()
+    }
+    pub(super) fn remember_page(&mut self, page: &Page) {
+        let deck = &mut self.tabs.deck;
+        if let Some(binding) = &page.binding {
+            if deck.binding.as_ref().is_some_and(|old| old != binding) {
+                deck.forget_files();
+            }
+            deck.binding = Some(binding.clone());
+        }
+        if matches!(
+            self.screen.location,
+            Location::Root(Tab::Changes | Tab::New)
+        ) {
+            deck.summary = Some(page.title.clone());
+            deck.changed_paths = page
+                .rows
+                .iter()
+                .filter_map(|r| match &r.action {
+                    Some(Action::Open(Location::Diff(change))) => Some(change.path.clone()),
+                    _ => None,
+                })
+                .take(10_000)
+                .collect();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_replaces_its_slot_or_disappears_for_an_existing_tool() {
+        let mut deck = Deck::default();
+        let files = Key::Tool(Tab::Files);
+        let changes = Key::Tool(Tab::Changes);
+        deck.show(files.clone());
+        deck.show(NEW);
+        deck.show(changes.clone());
+        assert_eq!(deck.order, [files.clone(), changes.clone()]);
+        deck.show(NEW);
+        deck.show(files.clone());
+        assert_eq!(deck.current, files);
+        assert_eq!(deck.order, [files, changes]);
+    }
+
+    #[test]
+    fn close_follows_neighbours_and_hides_only_on_last_new() {
+        let mut deck = Deck::default();
+        for path in ["a", "b", "c", "d"] {
+            deck.show(Key::file(path));
+        }
+        deck.current = Key::file("b");
+        assert!(!deck.close(&Key::file("a")));
+        assert_eq!(deck.current, Key::file("b"));
+        deck.reorder(2, 1);
+        assert_eq!(deck.current, Key::file("b"));
+        assert!(!deck.close(&Key::file("b")));
+        assert_eq!(deck.current, Key::file("d"));
+        assert!(!deck.close(&Key::file("c")));
+        assert!(!deck.close(&Key::file("d")));
+        assert_eq!(deck.current, NEW);
+        assert!(deck.close(&NEW));
+    }
+
+    #[test]
+    fn absolute_links_match_only_the_exact_workspace_and_preserve_escape_attempts() {
+        let root = if cfg!(windows) { "C:/repo" } else { "/repo" };
+        assert_eq!(
+            Key::workspace_file(&format!("{root}/src/lib.rs"), root),
+            Key::file("src/lib.rs")
+        );
+        assert!(Key::workspace_file(&format!("{root}-copy/src/lib.rs"), root).temporary());
+        assert!(Key::workspace_file(&format!("{root}/../src/lib.rs"), root).temporary());
+    }
+
+    #[test]
+    fn limit_allows_refocus_and_one_transient_without_evicting_files() {
+        let mut deck = Deck::default();
+        for i in 0..32 {
+            deck.show(Key::file(&format!("src/{i}")));
+        }
+        assert!(deck.can_show(&Key::file("src/./2")));
+        assert!(!deck.can_show(&Key::file("extra")));
+        deck.show(Key::file("../first"));
+        deck.show(Key::file("/outside"));
+        assert_eq!(deck.order.len(), 33);
+        assert!(!deck.order.contains(&Key::file("../first")));
+        assert!(!deck.can_show(&Key::file("extra")));
+        deck.close(&Key::file("src/2"));
+        assert!(deck.can_show(&Key::file("extra")));
+    }
+
+    #[test]
+    fn workspace_replacement_forgets_file_tabs_but_not_tools() {
+        let mut deck = Deck::default();
+        deck.show(Key::Tool(Tab::Files));
+        deck.show(Key::Tool(Tab::Changes));
+        deck.show(Key::file("src/main.rs"));
+        deck.forget_files();
+        assert_eq!(
+            deck.order,
+            [Key::Tool(Tab::Files), Key::Tool(Tab::Changes), NEW]
+        );
+        assert_eq!(deck.current, NEW);
+    }
+
+    #[test]
+    fn parked_file_drops_source_and_preview_while_keeping_the_reading_anchor() {
+        let mut screen = Screen::new(Location::File {
+            path: "src/lib.rs".into(),
+            line: Some(42),
+            column: Some(5),
+        });
+        screen.page.source_line("source", "42".into());
+        screen.page.markdown = Some("body".into());
+        screen.page.preview_markdown = true;
+        trim(&mut screen);
+        assert!(screen.page.rows.is_empty() && screen.page.markdown.is_none());
+        assert!(screen.page.preview_markdown);
+        assert!(matches!(
+            screen.location,
+            Location::File {
+                line: Some(42),
+                column: Some(5),
+                ..
+            }
+        ));
+    }
+}

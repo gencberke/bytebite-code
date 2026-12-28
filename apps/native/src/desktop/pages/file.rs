@@ -1,0 +1,169 @@
+//! The inspector owns the source selection. The desktop owns all child
+//! browsers, timeouts, recovery records and the shared concurrency limit.
+use super::*;
+use crate::inspector::{HtmlFile, HtmlFrame};
+
+#[derive(Clone)]
+pub(in crate::desktop) struct Selection {
+    panel: EntityId,
+    epoch: String,
+    pub(super) target: HtmlFile,
+}
+
+impl Page {
+    pub(super) fn is_file(&self) -> bool {
+        matches!(self.origin, Origin::File(_))
+    }
+
+    pub(super) fn current_file(&self, tab: &Tab) -> bool {
+        let Origin::File(file) = &self.origin else {
+            return false;
+        };
+        self.session == file.target.session
+            && self.workspace == file.target.workspace
+            && self.path == file.target.path
+            && self.generation == tab.generation
+            && tab.session.as_ref() == Some(&self.session)
+            && tab.opening.is_none()
+            && tab.archive.is_none()
+            && tab.history.as_ref().is_some_and(|history| {
+                let control = &history.control;
+                control.session_id == self.session
+                    && control.summary.id == self.session
+                    && control.summary.workspace == self.workspace
+                    && control.summary.archive.is_none()
+            })
+    }
+}
+
+impl Cards {
+    pub(in crate::desktop) fn close_files(&mut self) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|_, card| !card.page.is_file());
+        self.validate();
+        before != self.entries.len()
+    }
+
+    // In a narrow split the inspector itself replaces the conversation.
+    pub(in crate::desktop) fn remove_replies(&mut self, key: TabId) {
+        self.entries
+            .retain(|_, card| card.page.tab != key || card.page.is_file());
+        self.validate();
+    }
+}
+
+impl Desktop {
+    pub(super) fn file_selected(&self, page: &Page, cx: &App) -> bool {
+        let Origin::File(file) = &page.origin else {
+            return false;
+        };
+        self.active == page.tab
+            && self.show_inspector
+            && self.online
+            && self.model.snapshot.epoch == file.epoch
+            && self.inspector.entity_id() == file.panel
+            && self.inspector.read(cx).html_id() == Some(page.id.as_str())
+            && self.inspector.read(cx).html_target().as_ref() == Some(&file.target)
+    }
+
+    pub(in crate::desktop) fn prune_file_pages(&mut self, cx: &mut Cx) {
+        let stale = self.pages.entries.iter().find_map(|(id, card)| {
+            (card.page.is_file() && !self.file_selected(&card.page, cx)).then(|| id.clone())
+        });
+        if let Some(id) = stale {
+            self.pages.entries.remove(&id);
+            self.pages.validate();
+            cx.notify();
+        }
+    }
+
+    pub(in crate::desktop) fn preview_file(
+        &mut self,
+        file: &HtmlFile,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
+        if !self.online
+            || !self.show_inspector
+            || !window.is_window_active()
+            || self.pages_covered(window, cx)
+            || self.pages.is_expanded()
+            || self.inspector.read(cx).html_target().as_ref() != Some(file)
+        {
+            return;
+        }
+        let Some(tab) = self.tabs.get(&self.active) else {
+            return;
+        };
+        let page = Page {
+            tab: self.active,
+            generation: tab.generation,
+            session: file.session.clone(),
+            workspace: file.workspace.clone(),
+            path: file.path.clone(),
+            label: file.path.clone(),
+            id: format!("file-{}", id()),
+            origin: Origin::File(Selection {
+                panel: self.inspector.entity_id(),
+                epoch: self.model.snapshot.epoch.clone(),
+                target: file.clone(),
+            }),
+        };
+        if !page.current_file(tab)
+            || !self.summary(self.active).is_some_and(|s| {
+                s.id == file.session && s.workspace == file.workspace && s.archive.is_none()
+            })
+        {
+            return;
+        }
+        self.prune_file_pages(cx);
+        // A double click must not replace a pending or running attempt.
+        if self
+            .pages
+            .entries
+            .values()
+            .any(|card| card.page.is_file() && card.error.is_none())
+        {
+            return;
+        }
+        if self.pages.live() >= 2 {
+            self.notice = Some("Two pages are already open. Scroll one out of view first.".into());
+            cx.notify();
+            return;
+        }
+        self.pages.close_files();
+        let weak = cx.weak_entity();
+        let key = page.id.clone();
+        self.inspector.update(cx, |panel, cx| {
+            panel.mount_html(
+                key.clone(),
+                move |cx| {
+                    let owner = weak.upgrade()?;
+                    let pages = &owner.read(cx).pages;
+                    let card = pages.entries.get(&key)?;
+                    Some(HtmlFrame {
+                        ready: card.ready,
+                        error: card.error.clone(),
+                        host: if pages.is_expanded() {
+                            None
+                        } else {
+                            card.host.as_ref().map(preview::PageHost::element)
+                        },
+                    })
+                },
+                cx,
+            );
+        });
+        self.start_page(page, true, window, cx);
+    }
+
+    pub(in crate::desktop) fn expand_file(&mut self, key: &str, window: &mut Window, cx: &mut Cx) {
+        let Some(card) = self.pages.entries.get(key) else {
+            return;
+        };
+        if card.ready && card.page.is_file() {
+            let page = card.page.clone();
+            self.activate_card(&page, window, cx);
+        }
+    }
+}

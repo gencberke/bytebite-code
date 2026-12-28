@@ -1,0 +1,247 @@
+//! Decode on a dedicated thread, including after a seek. The audio callback
+//! consumes only short, already decoded sample buffers, never workspace I/O.
+use super::{Engine, reader::Reader};
+use rodio::{Decoder, OutputStream, Sink, Source, buffer::SamplesBuffer};
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
+};
+
+// A previous worker can still be in a bounded read when another pane
+// claims playback. Only its successor may open the device after it drains.
+static DEVICE_ACCESS: Mutex<()> = Mutex::new(());
+static NEXT: AtomicU64 = AtomicU64::new(1);
+static OWNER: AtomicU64 = AtomicU64::new(0);
+static VOLUME: AtomicU32 = AtomicU32::new(100);
+// Held only while publishing or replacing a sink, never during file/device I/O.
+static OUTPUT: Mutex<Option<(u64, Arc<Sink>)>> = Mutex::new(None);
+const DEVICE: &str = "No audio output is available.";
+const DECODE: &str = "Could not play this file.";
+const STALE: &str = "The recording changed or is unavailable.";
+
+pub(super) fn current(owner: u64) -> bool {
+    OWNER.load(Ordering::Acquire) == owner
+}
+pub(super) fn volume() -> u32 {
+    VOLUME.load(Ordering::Relaxed)
+}
+pub(super) fn set_volume(value: u32) {
+    VOLUME.store(value.min(100), Ordering::Relaxed);
+    if let Some((_, sink)) = OUTPUT.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        sink.set_volume(volume() as f32 / 100.);
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Position {
+    pub seconds: f32,
+    pub duration: Option<f32>,
+}
+
+pub(super) enum Update {
+    Playing(Position),
+    End,
+    Error(&'static str),
+}
+
+pub(super) struct Player {
+    owner: u64,
+    paused: Arc<AtomicBool>,
+    seek: mpsc::Sender<Duration>,
+}
+
+fn release(id: u64) {
+    let mut output = OUTPUT.lock().unwrap_or_else(|e| e.into_inner());
+    if output.as_ref().is_some_and(|(owner, _)| *owner == id)
+        && let Some((_, sink)) = output.take()
+    {
+        sink.stop();
+    }
+    let _ = OWNER.compare_exchange(id, 0, Ordering::AcqRel, Ordering::Acquire);
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        release(self.owner);
+    }
+}
+
+impl Player {
+    pub fn start(
+        engine: Engine,
+        session: String,
+        path: String,
+    ) -> Result<(Self, async_channel::Receiver<Update>), &'static str> {
+        let owner = NEXT.fetch_add(1, Ordering::Relaxed);
+        {
+            let mut output = OUTPUT.lock().unwrap_or_else(|e| e.into_inner());
+            OWNER.store(owner, Ordering::Release);
+            if let Some((_, previous)) = output.take() {
+                previous.stop();
+            }
+        }
+        let runtime = tokio::runtime::Handle::current();
+        let (tx, rx) = async_channel::bounded(1);
+        let (seek, requests) = mpsc::channel();
+        let paused = Arc::new(AtomicBool::new(false));
+        let player = Self {
+            owner,
+            paused: paused.clone(),
+            seek,
+        };
+        std::thread::Builder::new()
+            .name("workspace-audio".into())
+            .spawn(move || {
+                let failed = Arc::new(AtomicBool::new(false));
+                let result = Reader::open(engine, runtime, session, path, owner, failed.clone())
+                    .and_then(|reader| stream(reader, owner, &paused, requests, &tx, &failed));
+                let update = match result {
+                    Err(error) if current(owner) => Update::Error(error),
+                    _ => Update::End,
+                };
+                release(owner);
+                let _ = tx.force_send(update);
+            })
+            .map_err(|_| "Could not start the audio worker.")?;
+        Ok((player, rx))
+    }
+
+    pub fn paused(&self) -> bool {
+        self.paused.load(Ordering::Acquire)
+    }
+
+    pub fn toggle(&self) {
+        let pause = !self.paused.fetch_xor(true, Ordering::AcqRel);
+        if let Some((id, sink)) = OUTPUT.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+            && *id == self.owner
+        {
+            if pause {
+                sink.pause();
+            } else {
+                sink.play();
+            }
+        }
+    }
+
+    pub fn seek(&self, seconds: f32) {
+        if let Ok(position) = Duration::try_from_secs_f32(seconds) {
+            let _ = self.seek.send(position);
+        }
+    }
+}
+
+fn stream(
+    reader: Reader,
+    owner: u64,
+    paused: &AtomicBool,
+    requests: mpsc::Receiver<Duration>,
+    updates: &async_channel::Sender<Update>,
+    failed: &AtomicBool,
+) -> Result<(), &'static str> {
+    if !current(owner) {
+        return Ok(());
+    }
+    let mut decoder = Decoder::new(reader).map_err(|_| DECODE)?;
+    let channels = decoder.channels();
+    let rate = decoder.sample_rate();
+    if !(1..=8).contains(&channels) || !(1_000..=192_000).contains(&rate) {
+        return Err(DECODE);
+    }
+    let duration = decoder
+        .total_duration()
+        .map(|d| d.as_secs_f32())
+        .filter(|s| s.is_finite() && *s > 0.);
+    if !current(owner) {
+        return Ok(());
+    }
+    let _exclusive = DEVICE_ACCESS.lock().unwrap_or_else(|e| e.into_inner());
+    if !current(owner) {
+        return Ok(());
+    }
+    let (_stream, handle) = OutputStream::try_default().map_err(|_| DEVICE)?;
+    let new_sink = || -> Result<Arc<Sink>, &'static str> {
+        let sink = Arc::new(Sink::try_new(&handle).map_err(|_| DEVICE)?);
+        let mut output = OUTPUT.lock().unwrap_or_else(|e| e.into_inner());
+        if !current(owner) {
+            return Err("Playback stopped.");
+        }
+        sink.set_volume(volume() as f32 / 100.);
+        if paused.load(Ordering::Acquire) {
+            sink.pause();
+        }
+        *output = Some((owner, sink.clone()));
+        Ok(sink)
+    };
+    let mut sink = new_sink()?;
+    let mut frames = 0u64;
+    let mut base = 0.;
+    let mut eof = false;
+    let mut last = None;
+    let mut next_update = Instant::now();
+    let chunk_frames = rate as usize / 25;
+    let count = chunk_frames * channels as usize;
+    while current(owner) {
+        if let Some(position) = requests.try_iter().last() {
+            sink.stop();
+            decoder
+                .try_seek(position)
+                .map_err(|_| "This recording cannot seek to that position.")?;
+            sink = new_sink()?;
+            base = position.as_secs_f32();
+            frames = 0;
+            eof = false;
+            last = None;
+        }
+        if failed.load(Ordering::Acquire) {
+            return Err(STALE);
+        }
+        let buffered = sink.len();
+        if eof && buffered == 0 {
+            return if frames == 0 && base == 0. {
+                Err(DECODE)
+            } else {
+                Ok(())
+            };
+        }
+        if Instant::now() >= next_update {
+            let played = frames.saturating_sub((buffered * chunk_frames) as u64);
+            if last != Some(played) {
+                let seconds = base + played as f32 / rate as f32;
+                let _ = updates.force_send(Update::Playing(Position { seconds, duration }));
+                last = Some(played);
+            }
+            next_update = Instant::now() + Duration::from_millis(125);
+        }
+        if paused.load(Ordering::Acquire) || eof || buffered >= 6 {
+            std::thread::sleep(Duration::from_millis(if paused.load(Ordering::Relaxed) {
+                60
+            } else {
+                15
+            }));
+            continue;
+        }
+        let samples = decoder.by_ref().take(count).collect::<Vec<_>>();
+        if failed.load(Ordering::Acquire) {
+            return Err(STALE);
+        }
+        if !current(owner) {
+            break;
+        }
+        eof = samples.len() < count;
+        if !samples.is_empty() {
+            frames += (samples.len() / channels as usize) as u64;
+            // Rodio resumes a stopped sink on append. Serialize this last
+            // ownership check with release() so a stopped clip stays stopped.
+            let _output = OUTPUT.lock().unwrap_or_else(|e| e.into_inner());
+            if !current(owner) {
+                break;
+            }
+            sink.append(SamplesBuffer::new(channels, rate, samples));
+        }
+    }
+    Ok(())
+}

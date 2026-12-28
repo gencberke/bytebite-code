@@ -127,7 +127,7 @@ impl EditorLocations {
 
     #[cfg(target_os = "linux")]
     fn of_this_system(search_path: Option<OsString>) -> Result<Self, String> {
-        use gtk::gio::{AppInfo, DesktopAppInfo, prelude::Cast};
+        use gio::{AppInfo, DesktopAppInfo, prelude::Cast};
         // Resolve the registered plain-text editor independently of the target file.
         // Opening the target via its own MIME association could execute it.
         let system_open = AppInfo::default_for_type("text/plain", false)

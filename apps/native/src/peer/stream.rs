@@ -1,0 +1,431 @@
+use super::*;
+use bytebite_code_contracts::SessionSummary;
+
+enum Overview {
+    Full(Box<Snapshot>),
+    Rows {
+        ids: Vec<String>,
+        rows: Vec<SessionSummary>,
+        sequence: u32,
+    },
+}
+
+impl Overview {
+    async fn fetch(
+        remote: &Remote,
+        peer: &Peer,
+        baseline: Option<(String, u32)>,
+        ids: Option<Vec<String>>,
+    ) -> Result<Self, String> {
+        if let (Some((epoch, sequence)), Some(ids)) = (baseline, ids)
+            && !ids.is_empty()
+            && ids.len() <= 32
+            && let Reply::SessionRows {
+                epoch: current,
+                sequence: next,
+                sessions,
+            } = remote
+                .agent(
+                    peer,
+                    Call::SessionRows {
+                        session_ids: ids.clone(),
+                    },
+                )
+                .await?
+            && current == epoch
+            && next >= sequence
+            && sessions
+                .iter()
+                .all(|row| ids.contains(&row.id) && row.archive.is_none())
+        {
+            return Ok(Self::Rows {
+                ids,
+                rows: sessions,
+                sequence: next,
+            });
+        }
+        remote.snapshot(peer).await.map(Box::new).map(Self::Full)
+    }
+
+    fn apply(self, snapshot: &mut Option<Snapshot>) -> Option<Vec<String>> {
+        match self {
+            Self::Full(next) => {
+                *snapshot = Some(*next);
+                None
+            }
+            Self::Rows {
+                ids,
+                rows,
+                sequence,
+            } => {
+                if let Some(snapshot) = snapshot {
+                    snapshot.sessions.retain(|s| !ids.contains(&s.id));
+                    snapshot.sessions.extend(rows);
+                    snapshot.sequence = sequence;
+                    snapshot.sessions.sort_by(|a, b| {
+                        b.last_activity_at_ms
+                            .total_cmp(&a.last_activity_at_ms)
+                            .then(a.id.cmp(&b.id))
+                    });
+                }
+                Some(ids)
+            }
+        }
+    }
+}
+
+impl PeerView {
+    fn disconnect(&mut self, cx: &mut Context<Self>) {
+        self.offline(cx);
+        self.schedule_retry(cx);
+    }
+
+    pub(super) fn stop_reconnecting(&mut self, cx: &mut Context<Self>) {
+        if self.snapshot.is_some() {
+            return;
+        }
+        self.offline(cx);
+        self.notice = Some("Reconnection stopped. No messages were replayed.".into());
+    }
+
+    fn schedule_retry(&mut self, cx: &mut Context<Self>) {
+        // Bound background work even if the route keeps reconnecting but
+        // the host repeatedly fails to provide a usable snapshot.
+        let Some(&seconds) = [2, 4, 8, 16, 30, 30].get(self.retry_count) else {
+            self.notice = Some("Still offline. Reconnect when this computer is available.".into());
+            return;
+        };
+        self.retry_count += 1;
+        self.lease = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_secs(seconds))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if !this.disconnected {
+                    return;
+                }
+                if this.sending {
+                    this.schedule_retry(cx);
+                    cx.notify();
+                } else {
+                    this.check_lease(true, cx);
+                }
+            });
+        }));
+    }
+
+    fn offline(&mut self, cx: &mut Context<Self>) {
+        self.lease = None;
+        self.watch = None;
+        self.loading = None;
+        self.reload_due = false;
+        if let Some(previous) = self.snapshot.take() {
+            self.reconnect_epoch = Some(previous.epoch);
+        }
+        self.search = None;
+        self.visit = Uuid::new_v4().to_string();
+        let terminal_open = self.terminal.is_some();
+        let starting = self.starting;
+        self.clear_reader(cx);
+        self.starting = starting;
+        self.disconnected = true;
+        self.notice = Some(if terminal_open {
+            format!(
+                "Disconnected. Reattach when {} is online. Pending input will not be replayed.",
+                self.label
+            )
+        } else {
+            "Connection lost or access ended. Reconnect or reopen this computer in Settings if permissions changed."
+                .into()
+        });
+        cx.notify();
+    }
+
+    pub(super) fn connect(&mut self, cx: &mut Context<Self>) {
+        if self.sending || !self.peer.permits(Scope::Read) {
+            return;
+        }
+        self.retry_count = 0;
+        self.disconnected = false;
+        self.notice = None;
+        self.check_lease(true, cx);
+        cx.notify();
+    }
+
+    // Lease renewal is independent of a pending long poll. Both tasks are
+    // dropped with this view and never start another request while hidden.
+    fn check_lease(&mut self, first: bool, cx: &mut Context<Self>) {
+        let remote = self.remote.clone();
+        let peer = self.peer.clone();
+        self.lease = Some(cx.spawn(async move |this, cx| {
+            if !first {
+                cx.background_executor().timer(Duration::from_secs(4)).await;
+            }
+            let result = owned_read(async move { remote.reader_cursor(&peer).await }).await;
+            let _ = this.update(cx, |this, cx| {
+                let cursor = match result {
+                    Ok(Ok(Some(cursor))) => cursor,
+                    Ok(Err(change)) => {
+                        this.offline(cx);
+                        this.stopping = None;
+                        this.stop_notice = None;
+                        // An identical grant can reconnect with fewer negotiated
+                        // tools. Keep parked local work bound to the original
+                        // Peer and epoch. No command can use the changed route.
+                        if change == crate::remote::AccessChange::Grant {
+                            this.retained = Default::default();
+                        }
+                        this.uncertain_change = None;
+                        this.starting = false;
+                        this.selected = None;
+                        this.archived = false;
+                        this.notice = Some(
+                            if change == crate::remote::AccessChange::Features && !this.retained.is_empty() {
+                                "Available tools changed. Unsaved work is kept in this window. Reconnect when the original permissions return.".into()
+                            } else {
+                                "Access changed or ended. Review this computer in Settings.".into()
+                            },
+                        );
+                        return;
+                    }
+                    _ => {
+                        this.disconnect(cx);
+                        return;
+                    }
+                };
+                if first {
+                    this.disconnected = false;
+                    this.notice = None;
+                    this.reload(None, cx);
+                    this.watch(cursor, cx);
+                }
+                this.check_lease(false, cx);
+            });
+        }));
+    }
+
+    fn watch(&mut self, cursor: String, cx: &mut Context<Self>) {
+        let remote = self.remote.clone();
+        let peer = self.peer.clone();
+        self.watch = Some(cx.spawn(async move |this, cx| {
+            // Also bound request frequency for immediately completing peers.
+            cx.background_executor()
+                .timer(Duration::from_millis(300))
+                .await;
+            let previous = cursor.clone();
+            let result = owned_read(async move { remote.wait(&peer, cursor).await }).await;
+            let _ = this.update(cx, |this, cx| {
+                let Ok(Ok((cursor, ids))) = result else {
+                    this.disconnect(cx);
+                    return;
+                };
+                if cursor != previous {
+                    this.reload(ids, cx);
+                }
+                this.watch(cursor, cx);
+            });
+        }));
+    }
+
+    pub(super) fn reload(&mut self, ids: Option<Vec<String>>, cx: &mut Context<Self>) {
+        if self.disconnected {
+            return;
+        }
+        // Coalesce concurrent change hints into one full reconciliation.
+        if self.loading.is_some() || self.sending {
+            self.reload_due = true;
+            cx.notify();
+            return;
+        }
+        self.reload_due = false;
+        let remote = self.remote.clone();
+        let peer = self.peer.clone();
+        let selected = self.selected.clone();
+        let archived = self.archived;
+        let expanded = self.starting && peer.profiles();
+        let known_catalogs = self
+            .session
+            .as_ref()
+            .filter(|_| ids.is_some())
+            .map(|s| (s.revision.clone(), s.catalogs.clone()));
+        let reconnect_epoch = self.reconnect_epoch.clone();
+        let baseline = self
+            .snapshot
+            .as_ref()
+            .map(|s| (s.epoch.clone(), s.sequence));
+        let latest = self.reading.is_none()
+            && self.items.is_none()
+            && self.chunk.is_none()
+            && !self.page.as_ref().is_some_and(|p| p.has_newer);
+        self.loading = Some(cx.spawn(async move |this, cx| {
+            let result = owned_read(async move {
+                let prior = baseline.as_ref().map(|(epoch, _)| epoch.clone());
+                let overview = Overview::fetch(&remote, &peer, baseline, ids).await?;
+                let epoch = match &overview {
+                    Overview::Full(s) => s.epoch.as_str(),
+                    Overview::Rows { .. } => prior.as_deref().unwrap_or_default(),
+                };
+                let mut detail = None;
+                let mut unavailable = false;
+                if let Some(id) = &selected
+                    && reconnect_epoch.as_deref().is_none_or(|e| e == epoch)
+                {
+                    let needed = match &overview {
+                        Overview::Full(s) => archived != s.sessions.iter().any(|row| &row.id == id),
+                        Overview::Rows { rows, ids, .. } => {
+                            if archived {
+                                ids.contains(id) && !rows.iter().any(|row| &row.id == id)
+                            } else {
+                                rows.iter().any(|row| &row.id == id)
+                            }
+                        }
+                    };
+                    if needed {
+                        match remote.control(&peer, id, epoch).await {
+                            Err(error) if error == "Session unavailable" => unavailable = true,
+                            Err(error) => return Err(error),
+                            Ok(view) if view.control.summary.archive.is_some() != archived => {
+                                unavailable = true
+                            }
+                            Ok(mut view) => {
+                                if !archived {
+                                    view.catalogs = match &known_catalogs {
+                                        Some((revision, catalogs))
+                                            if revision == &view.revision =>
+                                        {
+                                            catalogs.clone()
+                                        }
+                                        _ => {
+                                            remote
+                                                .catalogs(
+                                                    &peer,
+                                                    id,
+                                                    &view.control.summary.provider,
+                                                    &view.revision,
+                                                    expanded && view.template.is_some(),
+                                                )
+                                                .await
+                                        }
+                                    };
+                                }
+                                let page = if latest {
+                                    Some(remote.history(&peer, id, HistoryWindow::Latest).await?)
+                                } else {
+                                    None
+                                };
+                                detail = Some((view, page));
+                            }
+                        }
+                    }
+                }
+                Ok::<_, String>((overview, detail, selected, unavailable))
+            })
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                this.loading = None;
+                let Ok(Ok((overview, detail, selected, unavailable))) = result else {
+                    this.disconnect(cx);
+                    return;
+                };
+                let refreshed = this.files.as_ref().is_some_and(|_| {
+                    let rows = match &overview {
+                        Overview::Full(next) => &next.sessions,
+                        Overview::Rows { rows, .. } => rows,
+                    };
+                    rows.iter().any(|row| {
+                        !row.latest_turn_status.is_active()
+                            && this
+                                .snapshot
+                                .as_ref()
+                                .and_then(|s| s.sessions.iter().find(|s| s.id == row.id))
+                                .is_some_and(|old| {
+                                    old.latest_turn_status != row.latest_turn_status
+                                        || old.latest_turn_started_at_ms
+                                            != row.latest_turn_started_at_ms
+                                })
+                    })
+                });
+                let old_epoch = this
+                    .snapshot
+                    .as_ref()
+                    .map(|s| s.epoch.clone())
+                    .or_else(|| this.reconnect_epoch.take());
+                let refreshed_ids = overview.apply(&mut this.snapshot);
+                let Some(snapshot) = this.snapshot.as_ref() else {
+                    this.disconnect(cx);
+                    return;
+                };
+                this.retained
+                    .questions
+                    .reconcile_overview(snapshot, refreshed_ids.as_deref());
+                if old_epoch.as_ref().is_some_and(|e| e != &snapshot.epoch)
+                    || (unavailable && selected == this.selected && archived == this.archived)
+                    || this.selected.as_ref().is_some_and(|id| {
+                        this.archived == snapshot.sessions.iter().any(|r| r.id == *id)
+                    })
+                {
+                    if old_epoch.as_ref().is_some_and(|e| e != &snapshot.epoch) {
+                        this.search = None;
+                        this.visit = Uuid::new_v4().to_string();
+                    }
+                    let replaced = old_epoch.as_ref().is_some_and(|e| e != &snapshot.epoch);
+                    // The host no longer exposes this session. Do not park a
+                    // previously displayed prompt after the overview removed it.
+                    this.questions.clear();
+                    if let Some(id) = &this.selected {
+                        this.retained.questions.forget_session(id);
+                    }
+                    this.selected = None;
+                    this.archived = false;
+                    this.clear_reader(cx);
+                    if replaced {
+                        this.stopping = None;
+                        this.stop_notice = None;
+                        this.retained = Default::default();
+                        this.uncertain_change = None;
+                    }
+                    this.notice = Some("The remote session list changed. Choose a session.".into());
+                } else if selected == this.selected
+                    && archived == this.archived
+                    && let Some((view, page)) = detail
+                {
+                    if view.control.epoch != snapshot.epoch
+                        || page.as_ref().is_some_and(|p| p.epoch != snapshot.epoch)
+                    {
+                        this.disconnect(cx);
+                        return;
+                    }
+                    this.session = Some(view);
+                    this.reconcile_questions();
+                    this.restore_edit();
+                    if page.is_some()
+                        && this.items.is_none()
+                        && this.chunk.is_none()
+                        && this.reading.is_none()
+                        && this.page.as_ref().is_none_or(|p| !p.has_newer)
+                    {
+                        if this.page.is_none()
+                            || this.scroll.max_offset().y + this.scroll.offset().y < px(28.)
+                        {
+                            this.scroll.scroll_to_bottom();
+                        }
+                        this.page = page;
+                    }
+                }
+                if this.session.is_some()
+                    && this.page.is_some()
+                    && let Some(hit) = this.jump.take()
+                {
+                    this.open_match(hit, cx);
+                }
+                this.retry_count = 0;
+                this.sync_files(refreshed, cx);
+                if this.reload_due {
+                    this.reload(None, cx);
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+}

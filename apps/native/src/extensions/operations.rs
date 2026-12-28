@@ -1,0 +1,415 @@
+use super::*;
+use bytebite_code_provider::extensions::{endpoint, valid_server};
+use std::path::PathBuf;
+
+#[derive(Clone)]
+pub(super) struct Review {
+    pub title: String,
+    pub note: String,
+    pub operation: Operation,
+}
+
+#[derive(Clone)]
+pub(super) enum Operation {
+    Edit(Vec<ExtensionChange>, Option<ExtensionProposal>),
+    Decline(ExtensionProposal),
+    Plugin(MarketplaceRequest),
+    Folder(PathBuf),
+    Download {
+        repository: String,
+        commit: String,
+        path: String,
+    },
+    SignIn(ServerSignIn),
+}
+
+impl Operation {
+    pub fn proposal(&self) -> Option<&ExtensionProposal> {
+        match self {
+            Self::Edit(_, proposal) => proposal.as_ref(),
+            Self::Decline(proposal) => Some(proposal),
+            _ => None,
+        }
+    }
+
+    async fn run(self, engine: Engine, targets: Vec<String>) -> Result<String, String> {
+        match self {
+            Self::Edit(changes, proposal) => {
+                let count = changes.len();
+                // Skill permissions and links form an ordered sequence. A failed
+                // prerequisite must never be followed by the link itself.
+                let independent = changes.iter().all(|c| {
+                    matches!(
+                        &c.edit,
+                        ExtensionEdit::AddServer { .. }
+                            | ExtensionEdit::RemoveServer { .. }
+                            | ExtensionEdit::SetEnabled {
+                                extension: ExtensionKind::McpServer,
+                                ..
+                            }
+                    )
+                });
+                let mut failures = Vec::new();
+                for (index, change) in changes.into_iter().enumerate() {
+                    if let Some(proposal) = &proposal {
+                        let check = engine.clone();
+                        let id = proposal.session_id.clone();
+                        let current =
+                            tokio::task::spawn_blocking(move || check.read_session_control(&id))
+                                .await
+                                .map_err(|_| "Could not check the proposal.")?
+                                .map_err(|_| "The Session is unavailable.")?
+                                .extension_proposal;
+                        if current.as_ref() != Some(proposal) {
+                            return Err(format!(
+                                "The proposal changed after {index} of {count} attempts. Check the local configuration before continuing."
+                            ));
+                        }
+                    }
+                    if let Err(error) = engine.apply_extension(change).await {
+                        let target = targets.get(index).map_or("Configuration", String::as_str);
+                        failures.push(format!("{target} · {error}"));
+                        if !independent {
+                            break;
+                        }
+                    }
+                }
+                if !failures.is_empty() {
+                    return Err(format!(
+                        "{}\nOther changes may already have taken effect. Check the current configuration before retrying.",
+                        failures.join("\n")
+                    ));
+                }
+                if let Some(proposal) = proposal {
+                    resolve(engine, proposal, true).await?;
+                }
+                if count == 0 {
+                    return Ok("Request closed. The configuration was already in place.".into());
+                }
+                Ok("Configuration updated. Running Sessions may keep their current access.".into())
+            }
+            Self::Decline(proposal) => {
+                resolve(engine, proposal, false).await?;
+                Ok("Proposal declined. No configuration changed.".into())
+            }
+            Self::Plugin(request) => {
+                engine.plugin_marketplace(request).await.map_err(|e| format!("{e} The command may have made changes. Open the catalog again before retrying."))?;
+                Ok("The harness finished. Open its catalog again to check the result.".into())
+            }
+            Self::Folder(path) => {
+                let _ = tokio::task::spawn_blocking(move || engine.add_skill_folder(&path))
+                    .await
+                    .map_err(|_| "Could not link the Skill.")??;
+                Ok("Skill linked in the ByteBite library. Choose access in Installed.".into())
+            }
+            Self::Download {
+                repository,
+                commit,
+                path,
+            } => {
+                let (name, files) = sources::download(&repository, &commit, &path).await?;
+                let _ = tokio::task::spawn_blocking(move || engine.add_skill_files(&name, &files))
+                    .await
+                    .map_err(|_| "Could not save the Skill.")??;
+                Ok("Skill saved in the ByteBite library. Choose access in Installed.".into())
+            }
+            Self::SignIn(request) => {
+                engine.sign_in_to_server(request).await?;
+                Ok("The sign-in command finished. Check the account in your harness.".into())
+            }
+        }
+    }
+}
+
+async fn resolve(
+    engine: Engine,
+    proposal: ExtensionProposal,
+    accepted: bool,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        engine.resolve_extension_proposal(&proposal.session_id, &proposal.id, accepted)
+    })
+    .await
+    .map_err(|_| "Could not close the proposal.")?
+}
+
+pub(super) fn accepts_servers(file: &ExtensionFile) -> bool {
+    matches!(
+        file.writer,
+        Some(
+            ExtensionWriter::Codex
+                | ExtensionWriter::Servers
+                | ExtensionWriter::ProjectServers
+                | ExtensionWriter::UserServers
+        )
+    )
+}
+
+pub(super) fn change(file: &ExtensionFile, edit: ExtensionEdit) -> ExtensionChange {
+    ExtensionChange {
+        id: file.id.clone(),
+        revision: file.revision.clone(),
+        edit,
+        proposal: None,
+    }
+}
+
+impl Extensions {
+    pub(super) fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(review) = self.review.take() else {
+            return;
+        };
+        if self.writing || !self.visible || self.waiting.is_some() {
+            return;
+        }
+        let operation = review.operation;
+        if let Some(proposal) = operation.proposal()
+            && self.proposal.as_ref() != Some(proposal)
+        {
+            self.error = Some("This request has changed. Review the new proposal.".into());
+            cx.notify();
+            return;
+        }
+        let engine = self.engine.clone();
+        if matches!(operation, Operation::SignIn(_)) {
+            self.request(
+                "Waiting for sign-in…",
+                operation.run(engine, Vec::new()),
+                |view, message| {
+                    view.notice = Some(message);
+                },
+                window,
+                cx,
+            );
+            return;
+        }
+
+        // A confirmed write must outlive the view. Do not abort a CLI change
+        // halfway through, and do not resubmit after an uncertain response.
+        self.writing = true;
+        self.notice = None;
+        self.error = None;
+        let generation = self.generation;
+        let targets = match &operation {
+            Operation::Edit(changes, _) => changes
+                .iter()
+                .map(|change| {
+                    self.inventory
+                        .files
+                        .iter()
+                        .find(|f| f.id == change.id)
+                        .map_or_else(|| "Configuration".into(), |file| self.target(file))
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let task = tokio::spawn(operation.run(engine, targets));
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task
+                .await
+                .map_err(|_| {
+                    "The result is unknown. Check local settings before retrying.".to_owned()
+                })
+                .and_then(|v| v);
+            let _ = this.update_in(cx, |view, window, cx| {
+                view.writing = false;
+                if !view.visible {
+                    return;
+                }
+                view.reload(window, cx);
+                if generation + 1 == view.generation {
+                    match result {
+                        Ok(message) => view.notice = Some(message),
+                        Err(error) => view.error = Some(error),
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn prepare(&mut self, review: Review, cx: &mut Context<Self>) {
+        if self.writing || self.waiting.is_some() {
+            return;
+        }
+        self.notice = None;
+        self.error = None;
+        self.review = Some(review);
+        cx.notify();
+    }
+
+    pub(super) fn setup_server(
+        &mut self,
+        name: String,
+        url: String,
+        proposal: Option<ExtensionProposal>,
+        cx: &mut Context<Self>,
+    ) {
+        if name.len() > 40
+            || name.contains("--bb-")
+            || !url.is_ascii()
+            || !valid_server(&name, &url)
+        {
+            self.error = Some("Enter an ID of 1–40 letters, digits, underscores or hyphens and an HTTPS address without credentials, query parameters or fragments.".into());
+            cx.notify();
+            return;
+        }
+        let mut selected = BTreeSet::new();
+        if let Some(ExtensionProposal {
+            change: ProposedChange::AddServer { instances, .. },
+            ..
+        }) = proposal.as_ref()
+        {
+            let key = endpoint(&url);
+            let mut found = false;
+            for file in &self.inventory.files {
+                if file.project_id.is_none()
+                    && accepts_servers(file)
+                    && file.instances.iter().any(|p| instances.contains(p))
+                {
+                    found = true;
+                    if !file.entries.iter().any(|entry| entry.endpoint == key) {
+                        selected.insert(file.id.clone());
+                    }
+                }
+            }
+            if found && selected.is_empty() {
+                self.prepare(
+                    Review {
+                        title: format!("{name} is already added. Close the request?"),
+                        note: url,
+                        operation: Operation::Edit(Vec::new(), proposal),
+                    },
+                    cx,
+                );
+                return;
+            }
+        }
+        self.page = 0;
+        self.setup = Some(Setup {
+            name,
+            url,
+            proposal,
+            selected,
+        });
+        self.error = None;
+        self.notice = None;
+        cx.notify();
+    }
+
+    pub(super) fn review_setup(&mut self, cx: &mut Context<Self>) {
+        let Some(setup) = self.setup.as_ref() else {
+            return;
+        };
+        let changes = self
+            .inventory
+            .files
+            .iter()
+            .filter(|file| setup.selected.contains(&file.id) && accepts_servers(file))
+            .map(|file| {
+                let mut edit = change(
+                    file,
+                    ExtensionEdit::AddServer {
+                        name: setup.name.clone(),
+                        url: setup.url.clone(),
+                        enabled: true,
+                    },
+                );
+                edit.proposal = setup.proposal.as_ref().map(|p| p.id.clone());
+                edit
+            })
+            .collect::<Vec<_>>();
+        if changes.is_empty() {
+            return;
+        }
+        self.prepare(
+            Review {
+                title: format!("Add and turn on {}?", setup.name),
+                note: format!("{}\nThis server can receive data an agent sends to its tools. Claude may connect immediately if a prior rule allows it.", setup.url),
+                operation: Operation::Edit(changes, setup.proposal.clone()),
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn review_proposal(&mut self, cx: &mut Context<Self>) {
+        let Some(proposal) = self.proposal.clone() else {
+            return;
+        };
+        match &proposal.change {
+            ProposedChange::AddServer { name, url, .. } => {
+                self.setup_server(name.clone(), url.clone(), Some(proposal), cx);
+            }
+            ProposedChange::ChangeServer {
+                name,
+                action,
+                entries,
+            } => {
+                let mut changes = Vec::new();
+                for requested in entries {
+                    let Some(file) = self.inventory.files.iter().find(|file| {
+                        file.id == requested.file
+                            && file.project_id.is_none()
+                            && accepts_servers(file)
+                    }) else {
+                        self.error = Some("The requested profile is unavailable. Refresh and review the proposal.".into());
+                        cx.notify();
+                        return;
+                    };
+                    let Some(entry) = file.entries.iter().find(|entry| {
+                        entry.kind == ExtensionKind::McpServer && entry.name == requested.name
+                    }) else {
+                        if *action == ServerAction::Remove {
+                            continue;
+                        }
+                        self.error = Some("The requested server is no longer configured.".into());
+                        cx.notify();
+                        return;
+                    };
+                    let edit = match action {
+                        ServerAction::Remove => ExtensionEdit::RemoveServer {
+                            name: entry.name.clone(),
+                        },
+                        ServerAction::TurnOff | ServerAction::TurnOn => {
+                            let enabled = *action == ServerAction::TurnOn;
+                            if entry.enabled == Some(enabled) {
+                                continue;
+                            }
+                            if entry.enabled.is_none() {
+                                self.error =
+                                    Some("The harness no longer supports this change.".into());
+                                cx.notify();
+                                return;
+                            }
+                            ExtensionEdit::SetEnabled {
+                                name: entry.name.clone(),
+                                extension: ExtensionKind::McpServer,
+                                enabled,
+                            }
+                        }
+                    };
+                    changes.push(change(file, edit));
+                }
+                let verb = match action {
+                    ServerAction::Remove => "Remove",
+                    ServerAction::TurnOff => "Turn off",
+                    ServerAction::TurnOn => "Turn on",
+                };
+                self.prepare(
+                    Review {
+                        title: if changes.is_empty() {
+                            "Already configured. Close this request?".into()
+                        } else {
+                            format!("{verb} {name}?")
+                        },
+                        note: proposal.reason.clone().unwrap_or_default(),
+                        operation: Operation::Edit(changes, Some(proposal)),
+                    },
+                    cx,
+                );
+            }
+        }
+    }
+}

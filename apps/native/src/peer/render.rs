@@ -1,0 +1,400 @@
+use super::*;
+use bytebite_code_contracts::SettingsSnapshot;
+use std::collections::HashMap;
+
+impl PeerView {
+    pub(super) fn note(&self, text: impl Into<SharedString>) -> Div {
+        div()
+            .text_color(self.palette.muted)
+            .text_size(px((self.palette.ui_size - 1.).max(11.)))
+            .child(text.into())
+    }
+
+    fn sidebar(&self, cx: &Context<Self>) -> Div {
+        let p = self.palette;
+        let mut sidebar = div()
+            .flex()
+            .flex_col()
+            .h_full()
+            .min_h_0()
+            .w(px(258.))
+            .flex_shrink_0()
+            .bg(p.sidebar)
+            .border_r_1()
+            .border_color(p.border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .p_2()
+                    .child(
+                        Button::new("local")
+                            .small()
+                            .ghost()
+                            .label("This computer")
+                            .disabled(!self.can_close())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if this.can_close() {
+                                    cx.emit(PeerEvent::Close);
+                                }
+                            })),
+                    )
+                    .child(
+                        Button::new("settings")
+                            .small()
+                            .ghost()
+                            .label("Settings")
+                            .disabled(!self.can_close())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if this.can_close() {
+                                    cx.emit(PeerEvent::Settings);
+                                }
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .px_3()
+                    .py_2()
+                    .gap_1()
+                    .child(self.note("Remote computer"))
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(self.label.clone()),
+                    ),
+            );
+        let Some(snapshot) = &self.snapshot else {
+            return sidebar;
+        };
+        let mut tabs = div().flex().flex_wrap().gap_1().p_2();
+        for (activity, title) in [(false, "Projects"), (true, "Activity")] {
+            tabs = tabs.child(
+                Button::new(title)
+                    .small()
+                    .ghost()
+                    .label(title)
+                    .selected(self.search.is_none() && self.activity == activity)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.search = None;
+                        this.activity = activity;
+                        cx.notify();
+                    })),
+            );
+        }
+        tabs = tabs.child(
+            Button::new("remote-search")
+                .small()
+                .ghost()
+                .label("Search")
+                .selected(self.search.as_ref().is_some_and(|s| s.archive.is_none()))
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_search(false, window, cx))),
+        );
+        tabs = tabs.child(
+            Button::new("remote-archive")
+                .small()
+                .ghost()
+                .label("Archived")
+                .selected(self.search.as_ref().is_some_and(|s| s.archive.is_some()))
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_search(true, window, cx))),
+        );
+        sidebar = sidebar.child(tabs);
+        if let Some(search) = &self.search {
+            return sidebar.child(self.search_panel(search, snapshot, cx));
+        }
+        let mut list = div()
+            .id("remote-sidebar")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px_2();
+        let index: HashMap<_, _> = snapshot.sessions.iter().map(|s| (&s.id, s)).collect();
+        let settings = SettingsSnapshot {
+            sequence: 0,
+            settings: Vec::new(),
+        };
+        for group in crate::activity::groups(
+            snapshot,
+            &settings,
+            self.activity,
+            chrono::Utc::now().timestamp_millis(),
+        ) {
+            list = list.child(self.note(group.title).px_2().py_2().truncate());
+            for id in group.sessions {
+                let Some(row) = index.get(&id) else {
+                    continue;
+                };
+                let active = self.selected.as_ref() == Some(&id);
+                let mut entry = div()
+                    .id(format!("remote-row-{}-{id}", group.id))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .min_w_0()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .when(active, |d| d.bg(p.selected))
+                    .child(div().flex_1().min_w_0().truncate().child(row.title.clone()));
+                if row.pinned {
+                    entry = entry.child(self.note("Pinned"));
+                }
+                if row.pending_requests > 0 {
+                    entry = entry.child(self.note("Needs input").text_color(p.warning));
+                } else if row.latest_turn_status.is_active() {
+                    entry = entry.child(self.note("Working").text_color(p.success));
+                } else if row.unread {
+                    entry = entry.child(self.note("New").text_color(p.accent));
+                }
+                if self.can_close() {
+                    entry = entry
+                        .cursor_pointer()
+                        .hover(move |d| d.bg(p.hover))
+                        .on_click(cx.listener(move |this, _, _, cx| this.select(id.clone(), cx)));
+                }
+                list = list.child(entry);
+            }
+        }
+        sidebar.child(list)
+    }
+}
+
+impl Render for PeerView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette;
+        let mut main = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .h_full()
+            .overflow_hidden();
+        let title = self
+            .session
+            .as_ref()
+            .map(|s| s.control.summary.title.clone())
+            .unwrap_or_else(|| self.label.clone());
+        let mut header = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .px_4()
+            .py_2()
+            .border_b_1()
+            .border_color(p.border)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(title),
+            );
+        if self.snapshot.is_none() && self.lease.is_some() {
+            header = header
+                .child(self.note(if self.retry_count > 0 {
+                    "Reconnecting…"
+                } else {
+                    "Connecting…"
+                }))
+                .child(
+                    Button::new("cancel-remote-retry")
+                        .small()
+                        .ghost()
+                        .label("Cancel")
+                        .on_click(cx.listener(|this, _, _, cx| this.stop_reconnecting(cx))),
+                );
+        }
+        if self.disconnected {
+            header = header.child(
+                Button::new("reconnect")
+                    .small()
+                    .label("Reconnect")
+                    .disabled(self.sending)
+                    .on_click(cx.listener(|this, _, _, cx| this.connect(cx))),
+            );
+        } else if self.snapshot.is_some() {
+            header = header.child(
+                Button::new("refresh")
+                    .small()
+                    .ghost()
+                    .label("Refresh")
+                    .disabled(self.loading.is_some() || self.sending || self.reading.is_some())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.items = None;
+                        this.timeline_scroll = None;
+                        this.text_return = None;
+                        this.jump = None;
+                        this.chunk = None;
+                        this.highlight = None;
+                        this.page = None;
+                        this.notice = None;
+                        this.stop_notice = None;
+                        this.reload(None, cx);
+                    })),
+            );
+        }
+        if self.locating {
+            header = header.child(self.note("Finding message…")).child(
+                Button::new("cancel-hit")
+                    .small()
+                    .label("Cancel")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.locating {
+                            this.reading = None;
+                            this.locating = false;
+                            this.reload(None, cx);
+                        }
+                    })),
+            );
+        }
+        if self.session.is_some()
+            && self.files.is_none()
+            && self.terminal.is_none()
+            && self.chunk.is_none()
+        {
+            header = header.child(self.subagent_button(cx));
+        }
+        if self.files_allowed() {
+            header = header.child(
+                Button::new("remote-files")
+                    .small()
+                    .ghost()
+                    .label("Files")
+                    .selected(self.files.is_some())
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_files(cx))),
+            );
+        }
+        if !self.disconnected
+            && !self.archived
+            && self.session.is_some()
+            && self.peer.permits(Scope::Terminal)
+        {
+            header = header.child(
+                Button::new("terminal")
+                    .small()
+                    .ghost()
+                    .label("Terminal")
+                    .selected(self.terminal.is_some())
+                    .on_click(cx.listener(|this, _, w, cx| this.toggle_terminal(w, cx))),
+            );
+        }
+        if self.archived && self.session.is_some() {
+            header = header.child(self.note("Archived · Read only"));
+        }
+        if self.snapshot.is_some() && !self.disconnected && self.peer.permits(Scope::Operate) {
+            if let Some(button) = self.stop_button(cx) {
+                header = header.child(button);
+            }
+            header = header.child(
+                Button::new("deliveries")
+                    .small()
+                    .ghost()
+                    .label("Deliveries")
+                    .selected(self.deliveries.is_some())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.deliveries.take().is_none() {
+                            this.load_deliveries();
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        if let Some(button) = self.fork_button(None, cx) {
+            header = header.child(button);
+        }
+        if let Some(button) = self.management_button(cx) {
+            header = header.child(button);
+        }
+        main = main.child(header);
+        if let Some(panel) = self.fork_recovery_panel(cx) {
+            main = main.child(panel);
+        }
+        if let Some(panel) = self.management_panel(cx) {
+            main = main.child(panel);
+        }
+        if let Some(rows) = &self.deliveries {
+            main = main.child(self.delivery_panel(rows, cx));
+        }
+        if let Some(message) = self.stop_notice {
+            main = main.child(self.note(message).px_4().py_2().text_color(p.warning));
+        } else if self.stopping.is_some() && self.session.is_none() {
+            main = main.child(self.note("Stopping turn…").px_4().py_2());
+        }
+        if let Some(notice) = self.notice.as_ref() {
+            main = main.child(
+                self.note(notice.clone())
+                    .px_4()
+                    .py_2()
+                    .text_color(p.warning),
+            );
+        }
+        if let Some(files) = &self.files {
+            main = main.child(files.clone());
+        } else if let Some(terminal) = &self.terminal {
+            main = main.child(terminal.clone());
+        } else if !self.disconnected {
+            if self.session.is_some() {
+                let live = !self.archived
+                    && self.chunk.is_none()
+                    && self.items.is_none()
+                    && self.page.as_ref().is_some_and(|page| !page.has_newer);
+                let mut feed = div()
+                    .id("remote-history")
+                    .track_scroll(&self.scroll)
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(self.history(window, cx));
+                if live
+                    && !self.starting
+                    && let Some(card) = self.request_card(window, cx)
+                {
+                    feed = feed.child(div().p_4().child(card));
+                }
+                if live
+                    && !self.starting
+                    && let Some(queue) = self.queue(cx)
+                {
+                    feed = feed.child(queue);
+                }
+                main = main.child(feed);
+                if live {
+                    main = main.child(self.composer(window, cx));
+                }
+            } else {
+                let message = match &self.snapshot {
+                    None => "Connecting…",
+                    Some(_) if self.loading.is_some() => "Opening session…",
+                    Some(s) if s.sessions.is_empty() => "No active sessions on this computer.",
+                    _ => "Choose a remote session.",
+                };
+                main = main.child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .child(self.note(message)),
+                );
+            }
+        }
+        div()
+            .size_full()
+            .flex()
+            .min_h_0()
+            .min_w_0()
+            .bg(p.background)
+            .text_size(px(p.ui_size))
+            .text_color(p.foreground)
+            .child(self.sidebar(cx))
+            .child(main)
+    }
+}

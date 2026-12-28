@@ -1,0 +1,4 @@
+[
+  {"op":"wait","state":{"online":true,"onboarding":true,"sessions":0}},
+  {"op":"capture"}
+]

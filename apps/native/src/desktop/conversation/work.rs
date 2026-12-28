@@ -1,0 +1,1035 @@
+//! Fold consecutive tool calls into a quiet line. Keep the original call
+//! text and paged output behind it, including failures and interrupted calls.
+use super::*;
+use crate::history::{
+    display,
+    tools::{self, Target},
+};
+use bytebite_code_contracts::ToolActionKind::{
+    Command, Create, Edit, List, Mcp, Read, Search, Web,
+};
+use bytebite_code_contracts::{HistoryFileChange, HistoryWindow, ToolAction, ToolActionKind};
+
+pub(super) fn tool(item: &HistoryItem) -> bool {
+    item.child_item_id.is_none()
+        && item.work.is_some()
+        && matches!(
+            item.kind,
+            ItemKind::CommandExecution
+                | ItemKind::Tool
+                | ItemKind::WebSearch
+                | ItemKind::McpToolCall
+        )
+}
+
+fn family(item: &HistoryItem) -> ToolActionKind {
+    item.work
+        .as_ref()
+        .and_then(|w| w.action.as_ref())
+        .map(|a| a.kind)
+        .unwrap_or(match item.kind {
+            ItemKind::CommandExecution => Command,
+            ItemKind::WebSearch => Web,
+            ItemKind::FileChange => Edit,
+            _ => Mcp,
+        })
+}
+
+fn status(item: &HistoryItem, active: bool) -> WorkStatus {
+    if !active
+        && item
+            .work
+            .as_ref()
+            .is_some_and(|w| w.status == WorkStatus::Running)
+    {
+        return WorkStatus::Unconfirmed;
+    }
+    item.work
+        .as_ref()
+        .map(|w| w.status)
+        .unwrap_or(if item.completed {
+            WorkStatus::Unconfirmed
+        } else {
+            WorkStatus::Running
+        })
+}
+
+fn describe(kind: ToolActionKind, running: bool, n: usize) -> String {
+    let (active, finished, object) = match kind {
+        Command => ("Running", "Ran", "command"),
+        Read => ("Reading", "Read", "file"),
+        List => ("Listing", "Listed", "folder"),
+        Search => ("Searching", "Searched", "time"),
+        Edit => ("Editing", "Edited", "file"),
+        Create => ("Creating", "Created", "file"),
+        Web => ("Searching", "Searched", "the web"),
+        Mcp => ("Using", "Used", "tool"),
+    };
+    let verb = if running { active } else { finished };
+    match kind {
+        Command | Mcp if running && n == 1 => format!("{verb} a {object}"),
+        Web if running || n == 1 => format!("{verb} the web"),
+        Web => format!("{verb} the web {n} times"),
+        Search if running => verb.into(),
+        Search if n == 1 => format!("{verb} once"),
+        _ => format!("{verb} {n} {object}{}", if n > 1 { "s" } else { "" }),
+    }
+}
+
+fn summarize(items: &[HistoryItem], active: bool) -> String {
+    let mut groups = Vec::<(ToolActionKind, bool, usize)>::new();
+    let mut paths = HashSet::new();
+    let mut outcomes = Vec::<(WorkStatus, usize)>::new();
+    for item in items {
+        let kind = family(item);
+        let status = status(item, active);
+        let running = status == WorkStatus::Running;
+        if !running && status != WorkStatus::Succeeded {
+            if let Some((_, count)) = outcomes.iter_mut().find(|(s, _)| *s == status) {
+                *count += 1;
+            } else {
+                outcomes.push((status, 1));
+            }
+        }
+        if status == WorkStatus::Declined {
+            continue;
+        }
+        let action = item.work.as_ref().and_then(|w| w.action.as_ref());
+        if let Some(path) = action.and_then(|a| a.path.as_deref())
+            && !paths.insert((kind as u8, running, path))
+        {
+            continue;
+        }
+        let added = action
+            .filter(|_| kind == Read)
+            .map_or(1, |a| a.target.split(", ").count());
+        if let Some((_, _, n)) = groups
+            .iter_mut()
+            .find(|(k, r, _)| *k == kind && *r == running)
+        {
+            *n += added;
+        } else {
+            groups.push((kind, running, added));
+        }
+    }
+    groups.sort_by_key(|(_, running, _)| *running);
+    let mut text = groups
+        .into_iter()
+        .enumerate()
+        .map(|(i, (kind, running, n))| {
+            let mut text = describe(kind, running, n);
+            if i > 0 {
+                text[..1].make_ascii_lowercase();
+            }
+            text
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    for (status, n) in outcomes {
+        let suffix = match status {
+            WorkStatus::Interrupted => "interrupted",
+            WorkStatus::Declined => "declined",
+            WorkStatus::Failed => "failed",
+            _ => "unconfirmed",
+        };
+        if !text.is_empty() {
+            text.push_str(" · ");
+        }
+        text.push_str(&format!("{n} {suffix}"));
+    }
+    text
+}
+
+fn activity(item: &HistoryItem) -> Option<String> {
+    let action = item.work.as_ref()?.action.as_ref()?;
+    let target = &action.target;
+    let intent = action.intent.as_deref().filter(|i| *i != target);
+    let label = [Some(target.as_str()), intent]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    (!label.is_empty()).then_some(label)
+}
+
+impl Desktop {
+    pub(super) fn tool_run(
+        &self,
+        key: TabId,
+        items: &[HistoryItem],
+        pref: SessionViewPreferences,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Div {
+        let p = transcript(self.palette);
+        let color = faint(p);
+        let id = format!("run-{key}-{}", items[0].id);
+        let expanded =
+            (pref.tool_calls == ToolDetail::Open) != self.tabs[&key].expanded.contains(&id);
+        let active = self.tabs[&key]
+            .history
+            .as_ref()
+            .and_then(|h| h.turns.iter().find(|t| t.id == items[0].turn_id))
+            .is_some_and(|t| t.status.is_active());
+        let running = items
+            .iter()
+            .rev()
+            .find(|i| status(i, active) == WorkStatus::Running);
+        let glyph = if items.iter().any(|i| matches!(family(i), Edit | Create)) {
+            "pencil"
+        } else if items
+            .iter()
+            .any(|i| matches!(family(i), Read | List | Search))
+        {
+            "search"
+        } else if items.iter().all(|i| family(i) == Command) {
+            "square-terminal"
+        } else if items.iter().all(|i| family(i) == Web) {
+            "globe"
+        } else {
+            "wrench"
+        };
+        let summary = summarize(items, active);
+        let heading = action(id.clone(), summary.clone(), p, cx, move |this, _, cx| {
+            this.fold(key, &id, cx)
+        })
+        .group("tool-run")
+        .max_w_full()
+        .self_start()
+        .h(px(28.))
+        .px(px(4.))
+        .gap(px(4.))
+        .text_size(px(p.ui_size))
+        .line_height(relative(1.5))
+        .text_color(color)
+        .child(
+            row()
+                .w(px(16.))
+                .justify_center()
+                .flex_shrink_0()
+                .child(mark(glyph, 14., color)),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .when(running.is_some(), |d| {
+                    d.text_color(p.background.blend(p.foreground.opacity(0.94)))
+                })
+                .child(summary),
+        )
+        .when_some(running.and_then(activity), |row, label| {
+            row.child(
+                div()
+                    .ml(px(4.))
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px((p.ui_size - 2.).max(10.)))
+                    .child(label),
+            )
+        })
+        .child(
+            mark(
+                if expanded {
+                    "chevron-down"
+                } else {
+                    "chevron-right"
+                },
+                14.,
+                color,
+            )
+            .when(!expanded, |svg| {
+                svg.opacity(0.).group_hover("tool-run", |s| s.opacity(1.))
+            }),
+        );
+        let mut body = column().w_full().child(heading);
+        if expanded {
+            let mut calls = column()
+                .ml(px(12.))
+                .pl(px(12.))
+                .border_l_1()
+                .border_color(p.border);
+            for item in items {
+                calls = calls.child(self.tool_line(key, item, pref, active, window, cx));
+            }
+            body = body.child(calls);
+        }
+        body
+    }
+
+    fn call_detail(
+        &self,
+        key: TabId,
+        item: &HistoryItem,
+        action: &ToolAction,
+        cx: &Cx,
+    ) -> Option<Div> {
+        let mut row = row().gap(px(6.)).flex_wrap();
+        let p = transcript(self.palette);
+        let mut any = false;
+        if let Some(ms) = action.duration_ms {
+            let elapsed = if ms < 1000 {
+                format!("{ms}ms")
+            } else if ms < 10000 {
+                format!("{}.{:01}s", ms / 1000, ms % 1000 / 100)
+            } else {
+                line::duration(u64::from(ms / 1000))
+            };
+            row = row.child(caption(elapsed, p));
+            any = true;
+        }
+        if let Some(code) = action.exit_code
+            && (code != 0 || action.kind == Command)
+        {
+            row = row.child(caption(format!("Exit {code}"), p));
+            any = true;
+        }
+        if item.work.as_ref().is_some_and(|w| w.change_count <= 1)
+            && matches!(action.kind, Read | Edit | Create)
+            && let Some(path) = action.path.as_deref().filter(|path| !path.contains("://"))
+            && let Some(summary) = self.summary(key).filter(|s| s.id == item.session_id)
+            && let Some(reference) = links::reference(path, &summary.workspace)
+        {
+            let session = item.session_id.clone();
+            row = row.child(button(
+                format!("open-call-file-{key}-{}", item.id),
+                "Open file",
+                p,
+                cx,
+                move |this, w, cx| this.file_link(key, &session, reference.clone(), w, cx),
+            ));
+            any = true;
+        }
+        any.then_some(row)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Command, Read, describe, segments};
+    #[test]
+    fn large_output_segments_keep_every_utf8_byte() {
+        let text = format!("a{}\n{}", "🦈".repeat(3100), "é".repeat(40000));
+        let mut edges = segments(&text);
+        edges.push(text.len());
+        assert!(edges.len() > 3);
+        for pair in edges.windows(2) {
+            assert!(text.is_char_boundary(pair[0]) && pair[1] - pair[0] <= 16384);
+        }
+    }
+    #[test]
+    fn tool_headings_distinguish_live_work_from_past_work() {
+        assert_eq!(describe(Command, true, 1), "Running a command");
+        assert_eq!(describe(Command, false, 2), "Ran 2 commands");
+        assert_eq!(describe(Read, true, 1), "Reading 1 file");
+    }
+}
+
+// A mounted disclosure owns its pending read. Unmounting drops the GPUI
+// task, and a blocking worker checks its weak lease between text chunks.
+#[derive(Default)]
+struct DetailRead {
+    lease: Arc<()>,
+    job: Option<Task<()>>,
+    error: Option<String>,
+}
+
+static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+impl Desktop {
+    fn start_tool_read(
+        &self,
+        key: TabId,
+        request: tools::Request,
+        state: &Entity<DetailRead>,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
+        let Some(tab) = self.tabs.get(&key) else {
+            return;
+        };
+        let generation = tab.generation;
+        if tab.opening.is_some()
+            || !tab
+                .history
+                .as_ref()
+                .is_some_and(|h| h.current_tool(&request))
+            || state.read(cx).job.is_some()
+        {
+            return;
+        }
+        let lease = Arc::downgrade(&state.read(cx).lease);
+        let weak = state.downgrade();
+        let engine = self.host.engine.clone();
+        let job = cx.spawn_in(window, async move |this, cx| {
+            let Ok(permit) = READS.acquire().await else {
+                return;
+            };
+            let read = request.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                read.read(&engine, || lease.upgrade().is_none())
+            })
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r);
+            let _ = this.update_in(cx, |this, _, cx| {
+                let Some(state) = weak.upgrade() else {
+                    return;
+                };
+                let Some(tab) = this
+                    .tabs
+                    .get_mut(&key)
+                    .filter(|t| t.generation == generation && t.opening.is_none())
+                else {
+                    return;
+                };
+                let Some(history) = tab.history.as_mut().filter(|h| h.current_tool(&request))
+                else {
+                    return;
+                };
+                let error = result
+                    .and_then(|response| history.install_tool(&request, response))
+                    .err();
+                state.update(cx, |s, _| {
+                    s.job = None;
+                    s.error = error;
+                });
+                cx.notify();
+            });
+        });
+        state.update(cx, |s, _| {
+            s.error = None;
+            s.job = Some(job);
+        });
+    }
+
+    fn tool_read(
+        &self,
+        key: TabId,
+        item: &HistoryItem,
+        target: Target,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Div {
+        let tab = &self.tabs[&key];
+        let Some(h) = tab.history.as_ref() else {
+            return div();
+        };
+        let Some(sequence) = h.item_sequence(&item.turn_id, &item.id) else {
+            return div();
+        };
+        let (suffix, label) = match &target {
+            Target::Field(value) => (format!("{:?}", value.text_ref), None),
+            Target::Files(HistoryWindow::First) => ("files".to_string(), None),
+            Target::Files(HistoryWindow::After { cursor }) => {
+                (format!("next-{cursor}"), Some("Next files"))
+            }
+            Target::Files(HistoryWindow::Before { cursor }) => {
+                (format!("previous-{cursor}"), Some("Previous files"))
+            }
+            _ => return div(),
+        };
+        let Some(request) = h.tool_request(item, target) else {
+            return div();
+        };
+        let id = format!(
+            "activity-{key}-{}-{}-{sequence}-{suffix}",
+            tab.generation, item.id
+        );
+        let state = window.use_keyed_state(id.clone(), cx, |_, _| DetailRead::default());
+        let p = transcript(self.palette);
+        let error = state.read(cx).error.clone();
+        if label.is_none() && error.is_none() && state.read(cx).job.is_none() {
+            self.start_tool_read(key, request.clone(), &state, window, cx);
+        }
+        if state.read(cx).job.is_some() {
+            return caption("Loading…", p);
+        }
+        let mut body = row().gap(px(6.));
+        let label = if let Some(error) = error {
+            body = body.child(caption(error, p).flex_1());
+            "Retry"
+        } else if let Some(label) = label {
+            label
+        } else {
+            return body;
+        };
+        body.child(button(
+            format!("read-{id}"),
+            label,
+            p,
+            cx,
+            move |s, w, cx| s.start_tool_read(key, request.clone(), &state, w, cx),
+        ))
+    }
+
+    pub(super) fn tool_line(
+        &self,
+        key: TabId,
+        item: &HistoryItem,
+        pref: SessionViewPreferences,
+        active: bool,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Div {
+        let Some(work) = &item.work else {
+            return div();
+        };
+        let p = transcript(self.palette);
+        let files = item.kind == ItemKind::FileChange;
+        if files && work.status == WorkStatus::Succeeded && work.change_count <= 1 {
+            return if work.change_count == 0 {
+                div()
+            } else {
+                self.saved_files(key, item, window, cx)
+            };
+        }
+        let input = tools::input(item);
+        let output = tools::output(item);
+        let deleted = work.output_deleted_at_ms.is_some();
+        let content = input.is_some() || output.is_some() || deleted || work.change_count > 0;
+        let id = format!("item-{key}-{}", item.id);
+        let open = content
+            && ((pref.command_output == ToolDetail::Open)
+                != self.tabs[&key].expanded.contains(&id));
+        let status = status(item, active);
+        let kind = family(item);
+        let action = work.action.as_ref();
+        let title = action
+            .and_then(|a| a.intent.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                let target = if files && work.change_count > 1 {
+                    format!("{} files", work.change_count)
+                } else if let Some(a) = action.filter(|a| !a.target.is_empty()) {
+                    a.target.clone()
+                } else if tools::command(item) {
+                    "command".into()
+                } else {
+                    work.title
+                        .preview
+                        .lines()
+                        .next()
+                        .unwrap_or("tool")
+                        .chars()
+                        .take(240)
+                        .collect()
+                };
+                format!("{} {target}", verb(kind, status))
+            });
+        let glyph = match kind {
+            Command => "square-terminal",
+            Read | List | Search => "search",
+            Edit | Create => "pencil",
+            Web => "globe",
+            Mcp => "wrench",
+        };
+        let color = if status == WorkStatus::Failed {
+            p.danger
+        } else {
+            faint(p)
+        };
+        let mut line = row().w_full().gap(px(5.));
+        let label = row()
+            .flex_1()
+            .gap(px(5.))
+            .child(mark(glyph, 14., color))
+            .child(div().min_w_0().truncate().child(title.clone()));
+        if content {
+            line = line.child(action_button(key, id, title, label, open, p, cx));
+        } else {
+            line = line.child(label);
+        }
+        let result = match status {
+            WorkStatus::Interrupted => Some("interrupted"),
+            WorkStatus::Declined => Some("declined"),
+            WorkStatus::Unconfirmed => Some("outcome unconfirmed"),
+            WorkStatus::Failed => Some("failed"),
+            WorkStatus::Running if action.is_some_and(|a| a.intent.is_some()) => Some("running"),
+            _ => None,
+        };
+        if let Some(result) = result {
+            line = line.child(caption(result, p).text_color(color));
+        }
+        if let Some(action) = action
+            && let Some(detail) = self.call_detail(key, item, action, cx)
+        {
+            line = line.child(detail);
+        }
+        let mut body = column().w_full().gap(px(4.)).child(line);
+        if !open {
+            return body;
+        }
+        let mut well = column()
+            .w_full()
+            .rounded(px(8.))
+            .bg(p.code)
+            .gap(px(4.))
+            .p(px(8.));
+        if let Some(value) = input {
+            let text = if tools::command(item) {
+                value.preview.clone()
+            } else {
+                display::readable_json(&value.preview).into_owned()
+            };
+            well = well.child(self.tool_text(
+                format!("input-{key}-{}", item.id),
+                &text,
+                p.foreground,
+                window,
+                cx,
+            ));
+            if !value.complete {
+                well =
+                    well.child(self.tool_read(key, item, Target::Field(value.clone()), window, cx));
+            }
+        }
+        if deleted {
+            well = well.child(caption("Output deleted to save space", p));
+        } else if let Some(value) = output {
+            let clean = display::terminal(&value.preview, tools::command(item));
+            let text = if item.completed && value.complete {
+                display::readable_json(&clean)
+            } else {
+                std::borrow::Cow::Borrowed(clean.as_ref())
+            };
+            let shown = format!("{}{text}", tools::output_prefix(work.output_dropped_bytes));
+            if value.complete {
+                well = well.child(self.copy_tool(key, item, None, cx).self_end());
+            } else {
+                well =
+                    well.child(self.tool_read(key, item, Target::Field(value.clone()), window, cx));
+            }
+            well = well.child(self.tool_text(
+                format!("output-{key}-{}", item.id),
+                &shown,
+                color,
+                window,
+                cx,
+            ));
+        }
+        if input.is_some() || output.is_some() || deleted {
+            body = body.child(well);
+        }
+        if work.change_count > 0 {
+            body = body.child(self.saved_files(key, item, window, cx));
+        }
+        body
+    }
+}
+
+fn action_button(
+    key: TabId,
+    id: String,
+    title: String,
+    label: Div,
+    open: bool,
+    p: Palette,
+    cx: &Cx,
+) -> Stateful<Div> {
+    action(id.clone(), title, p, cx, move |s, _, cx| {
+        s.fold(key, &id, cx)
+    })
+    .flex_1()
+    .flex_shrink(1.)
+    .px(px(4.))
+    .text_size(px(p.ui_size))
+    .child(label)
+    .child(mark(
+        if open {
+            "chevron-down"
+        } else {
+            "chevron-right"
+        },
+        12.,
+        faint(p),
+    ))
+}
+
+fn verb(kind: ToolActionKind, status: WorkStatus) -> String {
+    let (active, done, base) = match kind {
+        Command => ("Running", "Ran", "run"),
+        Read => ("Reading", "Read", "read"),
+        List => ("Listing", "Listed", "list"),
+        Search | Web => ("Searching", "Searched", "search"),
+        Edit => ("Editing", "Edited", "edit"),
+        Create => ("Creating", "Created", "create"),
+        Mcp => ("Using", "Used", "use"),
+    };
+    match status {
+        WorkStatus::Running => active.into(),
+        WorkStatus::Failed => format!("Tried to {base}"),
+        WorkStatus::Declined => format!("Did not {base}"),
+        WorkStatus::Unconfirmed => "Outcome unconfirmed".into(),
+        _ => done.into(),
+    }
+}
+
+impl Desktop {
+    /// A multi-megabyte reply or diff must not create millions of native
+    /// text layouts. The pager is local to the mounted, expanded field.
+    fn tool_text(
+        &self,
+        id: String,
+        text: &str,
+        color: Hsla,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Div {
+        let p = transcript(self.palette);
+        let starts = segments(text);
+        let page = window.use_keyed_state(format!("page-{id}"), cx, |_, _| 0usize);
+        let index = (*page.read(cx)).min(starts.len() - 1);
+        let slice = &text[starts[index]..starts.get(index + 1).copied().unwrap_or(text.len())];
+        let mut block = column().w_full().child(
+            div()
+                .id(format!("text-{id}-{index}"))
+                .w_full()
+                .overflow_scroll()
+                .max_h(px(256.))
+                .text_size(px(p.code_size))
+                .text_color(color)
+                .font_family(
+                    theme::Fonts::from_settings(&self.model.settings)
+                        .code
+                        .families[0],
+                )
+                .child(slice.to_owned()),
+        );
+        if starts.len() > 1 {
+            block = block.child(pager(&id, page, index, starts.len(), p, cx));
+        }
+        block
+    }
+
+    fn copy_tool(
+        &self,
+        key: TabId,
+        item: &HistoryItem,
+        file: Option<&HistoryFileChange>,
+        cx: &Cx,
+    ) -> Stateful<Div> {
+        let Some(work) = &item.work else {
+            unreachable!()
+        };
+        let turn = item.turn_id.clone();
+        let id = item.id.clone();
+        let session = item.session_id.clone();
+        let generation = self.tabs[&key].generation;
+        let sequence = self.tabs[&key]
+            .history
+            .as_ref()
+            .and_then(|h| h.item_sequence(&turn, &id));
+        let field = file.map_or(&work.output, |f| &f.diff).text_ref.clone();
+        let file_id = file.map(|f| f.id.clone());
+        let dropped = work.output_dropped_bytes;
+        let label = if file.is_some() {
+            "Copy diff"
+        } else {
+            "Copy output"
+        };
+        let name = format!("copy-tool-{key}-{id}-{}", field.id);
+        icon(name, label, "copy", self.palette, cx, move |s, _, cx| {
+            if s.covered() || !s.visible_tabs().any(|k| k == key) {
+                return;
+            }
+            let Some(tab) = s.tabs.get(&key).filter(|t| {
+                t.generation == generation
+                    && t.session.as_ref() == Some(&session)
+                    && t.opening.is_none()
+            }) else {
+                return;
+            };
+            let Some(h) = tab.history.as_ref().filter(|h| {
+                h.control.session_id == session && h.item_sequence(&turn, &id) == sequence
+            }) else {
+                return;
+            };
+            let Some(row) = h.items.get(&turn).and_then(|rows| {
+                rows.iter()
+                    .find(|i| i.id == id && i.turn_id == turn && i.session_id == session)
+            }) else {
+                return;
+            };
+            let literal = if let Some(file_id) = &file_id {
+                let Some(file) = h.changes(&id).and_then(|p| {
+                    p.entries.iter().find(|f| {
+                        f.id == *file_id
+                            && f.diff.complete
+                            && f.change.complete
+                            && f.diff.text_ref == field
+                    })
+                }) else {
+                    return;
+                };
+                display::copy_diff(&file.change.preview, &file.diff.preview)
+            } else {
+                let Some(value) = tools::output(row).filter(|value| {
+                    value.complete
+                        && value.text_ref == field
+                        && row
+                            .work
+                            .as_ref()
+                            .is_some_and(|work| work.output_dropped_bytes == dropped)
+                }) else {
+                    return;
+                };
+                tools::output_prefix(dropped) + &value.preview
+            };
+            cx.write_to_clipboard(ClipboardItem::new_string(literal));
+        })
+        .size(px(22.))
+    }
+
+    fn saved_files(&self, key: TabId, item: &HistoryItem, window: &mut Window, cx: &mut Cx) -> Div {
+        let Some(page) = self.tabs[&key]
+            .history
+            .as_ref()
+            .and_then(|h| h.changes(&item.id))
+        else {
+            return self.tool_read(key, item, Target::Files(HistoryWindow::First), window, cx);
+        };
+        let mut body = column().w_full().gap(px(5.));
+        if page.has_older
+            && let Some(cursor) = &page.before_cursor
+        {
+            body = body.child(self.tool_read(
+                key,
+                item,
+                Target::Files(HistoryWindow::Before {
+                    cursor: cursor.clone(),
+                }),
+                window,
+                cx,
+            ));
+        }
+        for file in &page.entries {
+            let mut pending = false;
+            for field in [&file.path, &file.change, &file.diff] {
+                if !field.complete {
+                    pending = true;
+                    body = body.child(self.tool_read(
+                        key,
+                        item,
+                        Target::Field(field.clone()),
+                        window,
+                        cx,
+                    ));
+                }
+            }
+            if !pending {
+                body = body.child(self.saved_file(key, item, file, window, cx));
+            }
+        }
+        if page.has_newer
+            && let Some(cursor) = &page.after_cursor
+        {
+            body = body.child(self.tool_read(
+                key,
+                item,
+                Target::Files(HistoryWindow::After {
+                    cursor: cursor.clone(),
+                }),
+                window,
+                cx,
+            ));
+        }
+        body
+    }
+
+    fn saved_file(
+        &self,
+        key: TabId,
+        item: &HistoryItem,
+        file: &HistoryFileChange,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Div {
+        let p = transcript(self.palette);
+        let id = format!("patch-{key}-{}-{}", item.id, file.id);
+        let expanded = self.tabs[&key].expanded.contains(&id);
+        let path = &file.path.preview;
+        let kind = file.change.preview.as_str();
+        let (verb, glyph) = match kind {
+            "add" => ("Created", "file-pen"),
+            "delete" => ("Deleted", "trash-2"),
+            _ => ("Edited", "pencil"),
+        };
+        let label = format!("{verb} {path}");
+        let page = window.use_keyed_state(
+            format!("diff-{id}-{}", file.diff.text_ref.revision),
+            cx,
+            |_, _| 0usize,
+        );
+        let index = *page.read(cx);
+        const LINES: usize = 160;
+        let mut seen = 0;
+        let mut lines = Vec::new();
+        let summary = display::scan_diff(kind, &file.diff.preview, |sign, number, line| {
+            if expanded && seen / LINES == index {
+                let tone = match sign {
+                    '+' => p.success,
+                    '-' => p.danger,
+                    _ => p.muted,
+                };
+                let number = if sign == '…' {
+                    String::new()
+                } else {
+                    number.to_string()
+                };
+                lines.push(
+                    row()
+                        .w_full()
+                        .items_start()
+                        .when(matches!(sign, '+' | '-'), |el| el.bg(tone.opacity(0.09)))
+                        .child(
+                            div()
+                                .w(px(65.))
+                                .flex_shrink_0()
+                                .text_right()
+                                .text_color(tone)
+                                .child(format!("{number} {sign} ")),
+                        )
+                        .child(div().flex_1().min_w_0().child(line.to_owned())),
+                );
+            }
+            seen += 1;
+        });
+        let mut title = row()
+            .flex_1()
+            .gap(px(6.))
+            .child(mark(glyph, 14., p.muted))
+            .child(verb);
+        let name = folder(path);
+        if kind != "delete"
+            && !path.contains("://")
+            && let Some(summary) = self.summary(key).filter(|s| s.id == item.session_id)
+            && let Some(reference) = links::reference(path, &summary.workspace)
+        {
+            let session = item.session_id.clone();
+            title = title.child(
+                action(
+                    format!("open-{id}"),
+                    path.clone(),
+                    p,
+                    cx,
+                    move |s, w, cx| s.file_link(key, &session, reference.clone(), w, cx),
+                )
+                .flex_shrink(1.)
+                .child(div().min_w_0().truncate().child(name)),
+            );
+        } else {
+            title = title.child(div().min_w_0().truncate().child(name));
+        }
+        if summary.added > 0 {
+            title = title.child(caption(format!("+{}", summary.added), p).text_color(p.success));
+        }
+        if summary.removed > 0 {
+            title = title.child(caption(format!("−{}", summary.removed), p).text_color(p.danger));
+        }
+        let mut header = row().child(action_button(
+            key,
+            id.clone(),
+            label,
+            title,
+            expanded,
+            p,
+            cx,
+        ));
+        if summary.rows > 0 {
+            header = header.child(self.copy_tool(key, item, Some(file), cx));
+        }
+        let mut body = column().w_full().child(header);
+        if expanded {
+            if summary.rows == 0 {
+                body = body.child(caption(
+                    if kind == "update" && !file.diff.preview.is_empty() {
+                        "Line diff unavailable."
+                    } else {
+                        "No line changes to show."
+                    },
+                    p,
+                ));
+            } else {
+                body = body.child(
+                    column()
+                        .id(format!("lines-{id}-{index}"))
+                        .w_full()
+                        .max_h(px(256.))
+                        .overflow_scroll()
+                        .rounded(px(8.))
+                        .bg(p.code)
+                        .text_size(px(p.code_size))
+                        .font_family(
+                            theme::Fonts::from_settings(&self.model.settings)
+                                .code
+                                .families[0],
+                        )
+                        .children(lines),
+                );
+                if seen > LINES {
+                    body = body.child(pager(&id, page, index, seen.div_ceil(LINES), p, cx));
+                }
+            }
+        }
+        body
+    }
+}
+
+fn pager(id: &str, page: Entity<usize>, index: usize, count: usize, p: Palette, cx: &Cx) -> Div {
+    let mut controls = row().gap(px(6.)).justify_center();
+    if index > 0 {
+        let page = page.clone();
+        controls = controls.child(button(
+            format!("previous-{id}"),
+            "Previous",
+            p,
+            cx,
+            move |_, _, cx| {
+                page.update(cx, |n, cx| {
+                    *n = index - 1;
+                    cx.notify();
+                });
+            },
+        ));
+    }
+    controls = controls.child(caption(format!("{} of {count}", index + 1), p));
+    if index + 1 < count {
+        controls = controls.child(button(
+            format!("next-{id}"),
+            "Next",
+            p,
+            cx,
+            move |_, _, cx| {
+                page.update(cx, |n, cx| {
+                    *n = index + 1;
+                    cx.notify();
+                });
+            },
+        ));
+    }
+    controls
+}
+
+fn segments(text: &str) -> Vec<usize> {
+    let mut starts = vec![0];
+    let mut start = 0;
+    while text.len() - start > 16 * 1024 {
+        let mut end = start + 16 * 1024;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        if let Some(last) = text
+            .as_bytes()
+            .get(start + 8192..end)
+            .and_then(|s| s.iter().rposition(|b| *b == b'\n'))
+        {
+            end = start + 8192 + last + 1;
+        }
+        starts.push(end);
+        start = end;
+    }
+    starts
+}

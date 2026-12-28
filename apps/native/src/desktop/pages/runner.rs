@@ -1,0 +1,295 @@
+//! The child first proves isolation using trusted documents. Only then is
+//! one confined read allowed. Each continuation belongs to the same attempt.
+use super::*;
+
+const TIMEOUT: Duration = Duration::from_secs(12);
+const TIMEOUT_MESSAGE: &str = "Page timed out.";
+
+impl Desktop {
+    pub(super) fn start_page(
+        &mut self,
+        page: Page,
+        manual: bool,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
+        if !preview::SUPPORTED
+            || self.pages.entries.contains_key(&page.id)
+            || self.pages.live() >= 2
+            || self.pages.expanded.is_some()
+            || !self.page_wanted(&page, window, cx, true)
+        {
+            return;
+        }
+        let target = page.target();
+        if !manual && self.pages.recovery.held(&target) {
+            return;
+        }
+        let marker = self.pages.recovery.prepare(&target);
+        let (escape, events) = async_channel::bounded(1);
+        let (failure, failures) = async_channel::bounded(1);
+        let start = Instant::now();
+        let key = page.id.clone();
+        let stamp = id();
+        let card = Card {
+            page: page.clone(),
+            stamp: stamp.clone(),
+            host: None,
+            error: marker.as_ref().err().cloned(),
+            ready: false,
+            isolated: false,
+            reading: None,
+            pending: None,
+        };
+        self.pages.entries.insert(key.clone(), card);
+        cx.notify();
+        let Ok(marker) = marker else { return };
+
+        let escape_key = key.clone();
+        let ticket = stamp.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            while events.recv().await.is_ok() {
+                if this
+                    .update_in(cx, |this, window, cx| {
+                        if this.pages.get_mut(&escape_key, &ticket).is_some()
+                            && this.pages.expanded.as_ref() == Some(&escape_key)
+                        {
+                            this.pages.collapse();
+                            this.focus_editor(window, cx);
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        // WebKit/WebView2 or the sandbox worker may also exit after load.
+        let failed_key = key.clone();
+        let ticket = stamp.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            if failures.recv().await.is_ok() {
+                let _ = this.update_in(cx, |this, _, cx| {
+                    this.pages.fail(
+                        &failed_key,
+                        &ticket,
+                        "The isolated page stopped. Open the source or try again.".into(),
+                    );
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+
+        let engine = self.host.engine.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            // The native child may enter its own message loop while opening.
+            // Reserve and revalidate the attempt on both sides of that call.
+            let valid = |this: &mut Desktop, w: &mut Window, cx: &mut Cx| {
+                if !this
+                    .pages
+                    .get_mut(&key, &stamp)
+                    .is_some_and(|card| card.error.is_none())
+                {
+                    return false;
+                }
+                if this.page_wanted(&page, w, cx, true) {
+                    return true;
+                }
+                this.pages.entries.remove(&key);
+                this.pages.validate();
+                cx.notify();
+                false
+            };
+            if !matches!(this.update_in(cx, &valid), Ok(true)) {
+                return;
+            }
+            let host = preview::PageHost::open(cx, Some(failure), move || {
+                let _ = escape.try_send(());
+            });
+            let Ok(true) = this.update_in(cx, |this, w, cx| {
+                if !valid(this, w, cx) {
+                    return false;
+                }
+                match host {
+                    Ok(host) => {
+                        #[cfg(feature = "driver")]
+                        this.pages
+                            .observations
+                            .borrow_mut()
+                            .push(host.observe_child());
+                        this.pages
+                            .entries
+                            .get_mut(&key)
+                            .expect("verified attempt")
+                            .host = Some(host);
+                        cx.notify();
+                        true
+                    }
+                    Err(error) => {
+                        this.pages.fail(&key, &stamp, error);
+                        cx.notify();
+                        false
+                    }
+                }
+            }) else {
+                return;
+            };
+            let mut offered = false;
+            let result: Result<(), String> = loop {
+                if start.elapsed() >= TIMEOUT {
+                    break Err(TIMEOUT_MESSAGE.into());
+                }
+                let Ok(Some(status)) = this.update_in(cx, |this, w, cx| {
+                    if !this.running(&page, &stamp, w, cx, false) {
+                        return None;
+                    }
+                    let host = this.pages.get_mut(&key, &stamp)?.host.as_ref()?;
+                    Some(if offered {
+                        host.loaded()
+                    } else {
+                        host.isolated()
+                    })
+                }) else {
+                    return;
+                };
+                match status {
+                    Err(error) => break Err(error),
+                    Ok(true) if offered => break Ok(()),
+                    Ok(true) => {
+                        let Ok(Some(read)) = this.update_in(cx, |this, w, cx| {
+                            if !this.running(&page, &stamp, w, cx, true) {
+                                return None;
+                            }
+                            let card = this.pages.get_mut(&key, &stamp)?;
+                            card.isolated = true;
+                            let reader = engine.clone();
+                            let session = page.session.clone();
+                            let path = page.path.clone();
+                            let file = match &page.origin {
+                                Origin::File(selection) => Some(selection.target.clone()),
+                                Origin::Reply { .. } => None,
+                            };
+                            let marker = marker.clone();
+                            let read = tokio::spawn(async move {
+                                let remaining = TIMEOUT.saturating_sub(start.elapsed());
+                                tokio::time::timeout(remaining, async move {
+                                    if let Some(file) = &file {
+                                        file.verify_revision(&reader).await?;
+                                    }
+                                    let html = preview::read_page(&reader, session, path).await?;
+                                    if let Some(file) = file {
+                                        file.verify_content(&html)?;
+                                        file.verify_revision(&reader).await?;
+                                    }
+                                    let note = tokio::task::spawn_blocking(move || {
+                                        Pending::record(marker)
+                                    })
+                                    .await
+                                    .map_err(|_| "Could not protect this page on restart.")??;
+                                    Ok::<_, String>((html, note))
+                                })
+                                .await
+                                .unwrap_or_else(|_| Err(TIMEOUT_MESSAGE.into()))
+                            });
+                            card.reading = Some(read.abort_handle());
+                            Some(read)
+                        }) else {
+                            return;
+                        };
+                        let (html, note) = match read.await {
+                            Ok(Ok(data)) => data,
+                            Ok(Err(error)) => break Err(error),
+                            Err(_) => break Err("Could not read this workspace page.".into()),
+                        };
+                        let Ok(Some(show)) = this.update_in(cx, |this, w, cx| {
+                            if !this.running(&page, &stamp, w, cx, true) {
+                                return None;
+                            }
+                            let card = this.pages.get_mut(&key, &stamp)?;
+                            card.reading = None;
+                            if start.elapsed() >= TIMEOUT {
+                                return Some(Err(TIMEOUT_MESSAGE.into()));
+                            }
+                            card.pending = Some(note);
+                            let result = card.host.as_mut()?.show(html);
+                            cx.notify();
+                            Some(result)
+                        }) else {
+                            return;
+                        };
+                        if let Err(error) = show {
+                            break Err(error);
+                        }
+                        offered = true;
+                    }
+                    Ok(false) => {}
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(50))
+                    .await;
+            };
+            let Ok(true) = this.update_in(cx, |this, w, cx| {
+                if !this.running(&page, &stamp, w, cx, false) {
+                    return false;
+                }
+                if let Err(error) = result {
+                    this.pages.fail(&key, &stamp, error);
+                    cx.notify();
+                    return false;
+                }
+                let Some(card) = this.pages.get_mut(&key, &stamp) else {
+                    return false;
+                };
+                card.ready = true;
+                tokio::task::spawn_blocking(move || engine.set_page_previews(true));
+                cx.notify();
+                true
+            }) else {
+                return;
+            };
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let _ = this.update_in(cx, |this, w, cx| {
+                if !this.running(&page, &stamp, w, cx, false) {
+                    return;
+                }
+                if let Some(note) = this
+                    .pages
+                    .get_mut(&key, &stamp)
+                    .and_then(|card| card.pending.take())
+                {
+                    this.pages.recovery.responsive(&target, note);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn running(
+        &mut self,
+        page: &Page,
+        stamp: &str,
+        w: &mut Window,
+        cx: &mut Cx,
+        verify: bool,
+    ) -> bool {
+        if !self
+            .pages
+            .get_mut(&page.id, stamp)
+            .is_some_and(|card| card.host.is_some())
+        {
+            return false;
+        }
+        if self.page_wanted(page, w, cx, verify) {
+            return true;
+        }
+        self.pages.entries.remove(&page.id);
+        self.pages.validate();
+        cx.notify();
+        false
+    }
+}

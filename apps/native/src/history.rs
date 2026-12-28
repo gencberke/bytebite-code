@@ -1,0 +1,343 @@
+//! The connection owns event continuity and selection generations. Each engine
+//! read fences only the collection it returned, never the whole conversation.
+pub mod display;
+mod live;
+pub use live::control_event;
+#[cfg(test)]
+mod tests;
+mod text;
+pub mod tools;
+
+use bytebite_code_contracts::{
+    HistoryItem, HistoryItemCollection, HistoryPage, HistoryRequest, HistoryWindow, SessionControl,
+    TurnOverview,
+};
+use bytebite_code_engine::Engine;
+use std::collections::HashMap;
+
+const ENTRY_LIMIT: usize = 1_000;
+const BYTE_LIMIT: usize = 16 * 1024 * 1024;
+
+pub struct History {
+    pub control: SessionControl,
+    pub turns: Vec<TurnOverview>,
+    pub items: HashMap<String, Vec<HistoryItem>>,
+    pub requests: HashMap<String, Vec<HistoryRequest>>,
+    pub before: Option<String>,
+    pub item_before: HashMap<String, String>,
+    /// A jump into old work can leave a gap to the live end. Load latest to return.
+    pub has_newer: bool,
+    /// A bounded window may need a fresh anchored read to continue navigating.
+    pub limited: bool,
+    files: HashMap<String, HistoryPage<bytebite_code_contracts::HistoryFileChange>>,
+    fences: HashMap<String, Fences>,
+    item_reads: HashMap<String, u32>,
+    turn_sequence: u32,
+    through: u32,
+    // A change outside the resident window invalidates an older in-flight
+    // read. No fragment queue is retained for unloaded rows.
+    unseen: u32,
+    bytes: usize,
+}
+
+struct Fences {
+    items: u32,
+    requests: u32,
+    turns: u32,
+}
+
+pub struct Older {
+    cursor: Option<String>,
+    turns: HistoryPage<TurnOverview>,
+    children: Vec<(HistoryPage<HistoryItem>, HistoryPage<HistoryRequest>)>,
+}
+
+pub struct OlderItems {
+    cursor: String,
+    page: HistoryPage<HistoryItem>,
+}
+
+fn previous<T>(page: &HistoryPage<T>) -> Option<String> {
+    page.before_cursor.clone().filter(|_| page.has_older)
+}
+
+impl Older {
+    fn read(engine: &Engine, session: &str, window: HistoryWindow) -> Result<Self, String> {
+        let cursor = match &window {
+            HistoryWindow::Before { cursor } => Some(cursor.clone()),
+            _ => None,
+        };
+        let mut turns = engine
+            .read_session_history(session, window)
+            .map_err(|e| e.message)?;
+        let mut children = Vec::new();
+        let mut budget = text::OPEN_BUDGET;
+        for turn in turns.entries.iter_mut().rev() {
+            let mut items = engine
+                .read_turn_items(
+                    session,
+                    &turn.id,
+                    HistoryItemCollection::All,
+                    HistoryWindow::Latest,
+                )
+                .map_err(|e| e.message)?;
+            let requests = engine
+                .read_turn_requests(session, &turn.id, HistoryWindow::First)
+                .map_err(|e| e.message)?;
+            if items.epoch != turns.epoch
+                || requests.epoch != turns.epoch
+                || items.parent_id.as_deref() != Some(turn.id.as_str())
+                || requests.parent_id.as_deref() != Some(turn.id.as_str())
+                || turn.session_id != session
+                || items
+                    .entries
+                    .iter()
+                    .any(|i| i.session_id != session || i.turn_id != turn.id)
+                || items.session_id != session
+                || requests.session_id != session
+            {
+                return Err("History page identity changed during loading.".into());
+            }
+            text::open_messages(engine, &turns.epoch, turn, &mut items.entries, &mut budget)?;
+            children.push((items, requests));
+        }
+        children.reverse();
+        Ok(Self {
+            cursor,
+            turns,
+            children,
+        })
+    }
+}
+
+impl History {
+    pub fn load(engine: &Engine, session_id: &str) -> Result<Self, String> {
+        Self::open(engine, session_id, HistoryWindow::Latest)
+    }
+
+    pub fn jump(engine: &Engine, session_id: &str, position: u32) -> Result<Self, String> {
+        let target = engine
+            .read_session_history(session_id, HistoryWindow::AtTurn { position })
+            .map_err(|e| e.message)?
+            .entries
+            .into_iter()
+            .next()
+            .ok_or("Turn not found.")?;
+        Self::open(
+            engine,
+            session_id,
+            HistoryWindow::Around {
+                anchor_id: target.id,
+            },
+        )
+    }
+
+    fn open(engine: &Engine, session_id: &str, window: HistoryWindow) -> Result<Self, String> {
+        let page = Older::read(engine, session_id, window)?;
+        let control = engine
+            .read_session_control(session_id)
+            .map_err(|e| e.message)?;
+        if control.epoch != page.turns.epoch
+            || control.session_id != session_id
+            || page.turns.session_id != session_id
+            || (control.latest_turn.is_none() && control.summary.fork.is_none())
+        {
+            return Err("The Session changed while loading history.".into());
+        }
+        Ok(Self::from_page(control, page))
+    }
+
+    fn from_page(control: SessionControl, page: Older) -> Self {
+        let mut history = Self {
+            control,
+            turns: Vec::new(),
+            items: HashMap::new(),
+            requests: HashMap::new(),
+            before: None,
+            item_before: HashMap::new(),
+            has_newer: page.turns.has_newer,
+            limited: false,
+            files: HashMap::new(),
+            fences: HashMap::new(),
+            item_reads: HashMap::new(),
+            turn_sequence: page.turns.sequence,
+            through: 0,
+            unseen: 0,
+            bytes: 0,
+        };
+        history.install(page);
+        history
+    }
+
+    pub fn older(engine: &Engine, session_id: &str, cursor: String) -> Result<Older, String> {
+        Older::read(engine, session_id, HistoryWindow::Before { cursor })
+    }
+
+    fn accepts<T>(&self, page: &HistoryPage<T>) -> bool {
+        page.epoch == self.control.epoch
+            && page.session_id == self.control.session_id
+            && page.sequence >= self.unseen
+    }
+
+    pub fn prepend(&mut self, page: Older) -> usize {
+        if self.before.is_none()
+            || page.cursor != self.before
+            || !self.accepts(&page.turns)
+            || page
+                .turns
+                .entries
+                .last()
+                .zip(self.turns.first())
+                .is_some_and(|(a, b)| a.position >= b.position)
+        {
+            return 0;
+        }
+        self.install(page)
+    }
+
+    fn install(&mut self, page: Older) -> usize {
+        let count = page.turns.entries.len();
+        let added = count
+            + page
+                .children
+                .iter()
+                .map(|(i, r)| i.entries.len() + r.entries.len())
+                .sum::<usize>();
+        let bytes = encoded(&page.turns.entries) + encoded(&page.children);
+        if !self.admit(added, bytes) {
+            return 0;
+        }
+        self.before = previous(&page.turns);
+        for (turn, (items, requests)) in page.turns.entries.iter().zip(page.children) {
+            self.fences.insert(
+                turn.id.clone(),
+                Fences {
+                    items: items.sequence,
+                    requests: requests.sequence,
+                    turns: page.turns.sequence,
+                },
+            );
+            if let Some(cursor) = previous(&items) {
+                self.item_before.insert(turn.id.clone(), cursor);
+            }
+            self.items.insert(turn.id.clone(), items.entries);
+            self.requests.insert(turn.id.clone(), requests.entries);
+        }
+        self.turns.splice(0..0, page.turns.entries);
+        count
+    }
+
+    pub fn older_items(
+        engine: &Engine,
+        session_id: &str,
+        turn_id: &str,
+        cursor: String,
+    ) -> Result<OlderItems, String> {
+        let mut page = engine
+            .read_turn_items(
+                session_id,
+                turn_id,
+                HistoryItemCollection::All,
+                HistoryWindow::Before {
+                    cursor: cursor.clone(),
+                },
+            )
+            .map_err(|e| e.message)?;
+        if page.session_id != session_id
+            || page.parent_id.as_deref() != Some(turn_id)
+            || page
+                .entries
+                .iter()
+                .any(|i| i.session_id != session_id || i.turn_id != turn_id)
+        {
+            return Err("History page identity changed during loading.".into());
+        }
+        let mut budget = text::OPEN_BUDGET;
+        text::open_items(engine, &page.epoch, &mut page.entries, &mut budget)?;
+        Ok(OlderItems { cursor, page })
+    }
+
+    pub fn prepend_items(&mut self, older: OlderItems) -> usize {
+        let page = older.page;
+        let Some(turn) = page.parent_id.as_deref() else {
+            return 0;
+        };
+        if !self.accepts(&page)
+            || self.item_before.get(turn) != Some(&older.cursor)
+            || page
+                .entries
+                .iter()
+                .any(|i| i.session_id != page.session_id || i.turn_id != turn)
+        {
+            return 0;
+        }
+        let Some(items) = self.items.get(turn) else {
+            return 0;
+        };
+        if page
+            .entries
+            .last()
+            .zip(items.first())
+            .is_some_and(|(a, b)| a.position >= b.position)
+        {
+            return 0;
+        }
+        let count = page.entries.len();
+        if !self.admit(count, encoded(&page.entries)) {
+            return 0;
+        }
+        for item in &page.entries {
+            self.item_reads.insert(item.id.clone(), page.sequence);
+        }
+        self.item_before.remove(turn);
+        if let Some(cursor) = previous(&page) {
+            self.item_before.insert(turn.to_owned(), cursor);
+        }
+        self.items
+            .entry(turn.to_owned())
+            .or_default()
+            .splice(0..0, page.entries);
+        count
+    }
+
+    fn entries(&self) -> usize {
+        self.turns.len()
+            + self.items.values().map(Vec::len).sum::<usize>()
+            + self.requests.values().map(Vec::len).sum::<usize>()
+            + self.files.values().map(|p| p.entries.len()).sum::<usize>()
+    }
+
+    fn recount(&mut self) {
+        self.bytes = encoded(&self.turns)
+            + encoded(&self.items)
+            + encoded(&self.requests)
+            + encoded(&self.files);
+    }
+
+    fn admit(&mut self, entries: usize, bytes: usize) -> bool {
+        if self.bytes + bytes > BYTE_LIMIT {
+            self.recount()
+        }
+        if self.entries() + entries > ENTRY_LIMIT || self.bytes + bytes > BYTE_LIMIT {
+            self.limited = true;
+            return false;
+        }
+        self.bytes += bytes;
+        true
+    }
+}
+
+fn encoded(value: &impl serde::Serialize) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0 += b.len();
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut bytes = Count(0);
+    serde_json::to_writer(&mut bytes, value).map_or(BYTE_LIMIT + 1, |()| bytes.0)
+}

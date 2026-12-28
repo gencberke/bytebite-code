@@ -1,0 +1,647 @@
+//! Editable input, selections and explicitly granted attachment handles.
+use super::delivery::Mode;
+use super::*;
+use bytebite_code_contracts::{InteractionMode, PermissionLevel};
+use gpui_component::Sizable as _;
+
+impl Desktop {
+    pub(super) fn model_name(&self, key: TabId, narrow: bool) -> String {
+        let provider = self.check(key);
+        self.selection(key)
+            .map(|s| {
+                let label = provider
+                    .and_then(|c| c.availability.as_ref())
+                    .and_then(|a| a.models.iter().find(|m| m.id == s.model))
+                    .map_or(&s.model, |m| &m.label);
+                match s.effort.as_ref().filter(|e| !e.is_empty()) {
+                    Some(effort) if !narrow => {
+                        format!("{label} · {}", choices::model::effort_label(effort))
+                    }
+                    _ => label.clone(),
+                }
+            })
+            .unwrap_or_else(|| "Choose model".to_string())
+    }
+
+    fn composer_stopping(&self, turn: &TurnOverview) -> bool {
+        self.stops
+            .stopping_turn_id(&turn.session_id, turn)
+            .is_some()
+    }
+
+    pub(super) fn sync_composer_hint(&self, key: TabId, window: &mut Window, cx: &mut Cx) {
+        let tab = &self.tabs[&key];
+        if self.is_side(key) || tab.archive.is_some() {
+            return;
+        }
+        let hint = match tab.active_turn() {
+            None => "Message ByteBite Code",
+            Some(turn) if self.composer_stopping(turn) => "Queue a message, then choose Resume",
+            Some(_) if self.mode(key, false) == Mode::Steer => "Steer the current turn",
+            Some(_) => "Queue a message",
+        };
+        // set_placeholder notifies the view. Only a transition needs an update.
+        if tab.input.read(cx).presentation().placeholder().as_str() != hint {
+            tab.input
+                .update(cx, |input, cx| input.set_placeholder(hint, window, cx));
+        }
+    }
+
+    pub(super) fn composer(&self, key: TabId, narrow: bool, cx: &Cx) -> Div {
+        let p = self.palette;
+        if let Some(side) = self.side_composer(key, p, cx) {
+            return side;
+        }
+        let tab = &self.tabs[&key];
+        let surface = p
+            .background
+            .blend(p.foreground.opacity(if p.dark { 0.075 } else { 0.025 }));
+        let mut body = column()
+            .w_full()
+            .rounded(px(23.))
+            .bg(surface.opacity(self.style.composer_opacity))
+            .border_1()
+            .border_color(p.border)
+            .p(px(8.));
+        if !tab.draft.comments.is_empty()
+            || !tab.draft.attachment_ids.is_empty()
+            || !tab.draft.skills.is_empty()
+        {
+            let mut tray = row()
+                .id(format!("draft-tray-{key}-{}", tab.generation))
+                .w_full()
+                .max_h(px(184.))
+                .overflow_y_scroll()
+                .flex_wrap()
+                .gap(px(8.))
+                .py(px(6.))
+                .px(px(4.));
+            for (index, file) in tab.draft.attachment_ids.iter().enumerate() {
+                let label = tab
+                    .file_names
+                    .get(file)
+                    .cloned()
+                    .unwrap_or_else(|| format!("Attachment {}", index + 1));
+                let file = file.clone();
+                let remove = format!("Remove {label}");
+                let tile = self.draft_tile(key, &file, label.clone(), index + 1, p);
+                tray = tray.child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .child(
+                            tile.id(format!("draft-file-{key}-{file}"))
+                                .aria_label(label.clone())
+                                .tooltip(move |w, cx| {
+                                    gpui_component::tooltip::Tooltip::new(label.clone())
+                                        .build(w, cx)
+                                }),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .top(px(-5.))
+                                .right(px(-4.))
+                                .size(px(20.))
+                                .rounded_full()
+                                .bg(p.popover)
+                                .child(
+                                    icon(
+                                        format!("detach-{file}"),
+                                        remove,
+                                        "x",
+                                        p,
+                                        cx,
+                                        move |this, _, cx| this.detach_file(key, &file, cx),
+                                    )
+                                    .size(px(20.))
+                                    .rounded_full(),
+                                ),
+                        ),
+                );
+            }
+            for (index, comment) in tab.draft.comments.iter().enumerate() {
+                let label = match comment {
+                    drafts::ReviewComment::Diff { label, .. } => label.clone(),
+                    drafts::ReviewComment::Reply { quote, .. } => quote.clone(),
+                };
+                tray = tray.child(
+                    row()
+                        .pl(px(8.))
+                        .rounded(px(8.))
+                        .bg(p.code)
+                        .child(caption(label, p).max_w(px(220.)).truncate())
+                        .child(icon(
+                            format!("remove-review-{key}-{index}"),
+                            "Remove comment",
+                            "x",
+                            p,
+                            cx,
+                            move |this, _, cx| {
+                                if let Some(tab) = this.tabs.get_mut(&key)
+                                    && index < tab.draft.comments.len()
+                                {
+                                    tab.draft.comments.remove(index);
+                                    this.persist(key);
+                                    cx.notify();
+                                }
+                            },
+                        )),
+                );
+            }
+            for (index, skill) in tab.draft.skills.iter().enumerate() {
+                tray = tray.child(
+                    row()
+                        .pl(px(8.))
+                        .rounded(px(8.))
+                        .bg(p.code)
+                        .child(caption(skill.name.clone(), p))
+                        .child(icon(
+                            format!("remove-skill-{key}-{index}"),
+                            "Remove skill",
+                            "x",
+                            p,
+                            cx,
+                            move |this, _, cx| {
+                                if let Some(tab) = this.tabs.get_mut(&key)
+                                    && index < tab.draft.skills.len()
+                                {
+                                    tab.draft.skills.remove(index);
+                                    this.persist(key);
+                                    cx.notify();
+                                }
+                            },
+                        )),
+                );
+            }
+            body = body.child(tray);
+        }
+        let desktop = cx.weak_entity();
+        let reading = p.chat_size + 1.;
+        let line = reading * 1.4;
+        // The small editor supplies 8px horizontal and 2px vertical padding.
+        // Center the first line on the 36px track and reserve a second line.
+        let inset = ((36. - line) / 2. - 2.).max(0.);
+        body = body.child(
+            div()
+                .w_full()
+                .pt(px(4. + inset))
+                .pb(px(inset))
+                .min_h(px(40. + line))
+                .text_size(px(reading))
+                // The input already emitted PressEnter. Don't insert a second newline.
+                .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
+                .child(
+                    Textarea::new(&tab.input)
+                        .on_paste(move |item, w, cx| {
+                            desktop
+                                .update(cx, |this, cx| this.paste_attachments(key, item, w, cx))
+                                .unwrap_or(true)
+                        })
+                        .small()
+                        .aria_label("Message")
+                        .appearance(false)
+                        .bordered(false)
+                        .text_size(px(reading))
+                        .font_family(self.style.conversation.clone())
+                        .line_height(px(line))
+                        .when(p.dark && tab.draft.text.is_empty(), |input| {
+                            input.opacity(0.83)
+                        }),
+                ),
+        );
+        let selected = self.selection(key);
+        let provider = self.check(key);
+        let model_name = self.model_name(key, narrow);
+        let (permission, glyph, ink) = self
+            .work_modes(key)
+            .and_then(|modes| {
+                let catalog = provider?.work_mode_catalog.as_ref()?;
+                if modes.interaction_mode == InteractionMode::Plan {
+                    return Some((
+                        catalog.plan_runtime_label.as_deref().unwrap_or("Plan"),
+                        "hand-raised",
+                        p.foreground,
+                    ));
+                }
+                let mode = catalog
+                    .runtime_modes
+                    .iter()
+                    .find(|entry| entry.id == modes.runtime_mode)?;
+                let (glyph, color) = match mode.level {
+                    _ if mode.warning => ("exclamation-mark-circle", p.warning),
+                    PermissionLevel::ReadOnly => ("eye", p.foreground),
+                    PermissionLevel::Auto => ("shield-check", p.foreground),
+                    _ => ("hand-raised", p.foreground),
+                };
+                Some((mode.label.as_str(), glyph, color))
+            })
+            .unwrap_or(("Permissions", "hand-raised", p.foreground));
+        let provider = provider
+            .map(|check| check.provider.as_str())
+            .or_else(|| selected.map(|s| s.provider.as_str()))
+            .unwrap_or("");
+        let mut tools = row()
+            .gap(px(4.))
+            .w_full()
+            .h(px(36.))
+            .font_family(Theme::global(cx).font_family.clone())
+            .text_size(px(p.ui_size))
+            .text_color(p.foreground)
+            .child(
+                action(
+                    format!("attach-{key}"),
+                    "Attach file",
+                    p,
+                    cx,
+                    move |this, w, cx| this.pick_attachments(key, w, cx),
+                )
+                .size(px(36.))
+                .rounded_full()
+                .justify_center()
+                .child(mark("plus", 18., p.foreground)),
+            )
+            .child(
+                menu_action(
+                    format!("permissions-{key}"),
+                    format!("Permissions: {permission}"),
+                    p,
+                    cx,
+                    move |this, w, cx| this.toggle(Popover::Permissions(key), w, cx),
+                )
+                .px(px(6.))
+                .rounded_full()
+                .text_color(ink)
+                .child(mark(glyph, 14., ink))
+                .when(!narrow, |el| el.child(permission.to_owned())),
+            )
+            .child(fill())
+            .child(
+                menu_action(
+                    format!("model-{key}"),
+                    format!("Model and options, {}", provider_label(provider)),
+                    p,
+                    cx,
+                    move |this, w, cx| this.toggle(Popover::Model(key), w, cx),
+                )
+                .flex_shrink(1.)
+                .min_w_0()
+                .px(px(8.))
+                .mr(px(8.))
+                .rounded_full()
+                .child(sidebar::provider_mark(
+                    provider,
+                    self.style.preferences.provider_colors,
+                    p,
+                ))
+                .child(div().truncate().min_w_0().child(model_name)),
+            );
+        let has_message = tab.intake.preparing()
+            || !tab.draft.text.trim().is_empty()
+            || !tab.draft.attachment_ids.is_empty()
+            || !tab.draft.comments.is_empty()
+            || !tab.draft.skills.is_empty();
+        let blocked = self.configuration.blocked(tab.session.as_deref());
+        let primary = |enabled| Palette {
+            hover: p.accent.opacity(if enabled { 0.9 } else { 0.5 }),
+            ..p
+        };
+        let disabled_ink = surface.blend(p.accent_text.opacity(0.5));
+        if let Some(turn) = tab.active_turn() {
+            let stopping = self.composer_stopping(turn);
+            let turn_id = turn.id.clone();
+            if self.escape.as_ref().is_some_and(|(target, t, time)| {
+                *target == key && t == &turn_id && time.elapsed() < Duration::from_secs(2)
+            }) {
+                tools = tools.child(caption("Esc again to stop", p));
+            }
+            let stop = action(
+                format!("stop-{key}"),
+                if stopping {
+                    "Stopping…"
+                } else {
+                    "Stop the agent"
+                },
+                primary(!stopping),
+                cx,
+                move |this, w, cx| {
+                    if !stopping {
+                        this.interrupt(key, &turn_id, cx);
+                        if this.active == key {
+                            this.focus_editor(w, cx);
+                        }
+                    }
+                },
+            )
+            .rounded_full()
+            .size(px(36.))
+            .justify_center()
+            .bg(p.accent)
+            .child(if stopping {
+                mark("clock", 16., disabled_ink)
+            } else {
+                mark("stop", 20., p.accent_text)
+            })
+            .when(stopping, |el| {
+                el.bg(p.accent.opacity(0.5))
+                    .cursor_default()
+                    .tab_stop(false)
+            });
+            #[cfg(feature = "driver")]
+            let stop = stop.relative().child(super::acceptance::stop_target(key));
+            let stop = stop.when(!stopping && has_message, |el| {
+                let hint = if let Some(reason) = blocked {
+                    reason.to_string()
+                } else {
+                    let verb = |mode| match mode {
+                        Mode::Send => "send",
+                        Mode::Steer => "steer",
+                        Mode::Queue => "queue",
+                    };
+                    let mode = self.mode(key, false);
+                    let alternate = self.mode(key, true);
+                    let mut hint = format!("Enter to {}", verb(mode));
+                    if alternate != mode {
+                        hint.push_str(&format!(" · {} to {}", shortcut("Enter"), verb(alternate)));
+                    }
+                    hint
+                };
+                el.tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
+                })
+            });
+            tools = tools.child(stop);
+        } else {
+            let ready = self.online
+                && !self.closing
+                && blocked.is_none()
+                && has_message
+                && tab.sending.is_none()
+                && !tab.intake.waiting()
+                && (!tab.intake.busy() || tab.intake.preparing())
+                && tab.opening.is_none();
+            let label = if tab.sending.is_some() {
+                "Sending"
+            } else {
+                match self.mode(key, false) {
+                    Mode::Send => "Send",
+                    Mode::Steer => "Steer",
+                    Mode::Queue => "Queue",
+                }
+            };
+            let ink = if ready { p.accent_text } else { disabled_ink };
+            let send = action(
+                format!("send-{key}"),
+                label,
+                primary(ready),
+                cx,
+                move |this, w, cx| {
+                    if ready {
+                        this.submit(key, false, w, cx);
+                    }
+                },
+            )
+            .size(px(36.))
+            .rounded_full()
+            .bg(p.accent)
+            .justify_center()
+            .child(if tab.sending.is_some() {
+                mark("clock", 16., ink)
+            } else {
+                mark("arrow-up", 20., ink)
+            })
+            .when(!ready, |el| {
+                el.bg(p.accent.opacity(0.5))
+                    .cursor_default()
+                    .tab_stop(false)
+            });
+            tools = tools.child(send);
+        }
+        let mut outer = column().w_full().gap(px(6.));
+        if let Some(status) = blocked {
+            outer = outer.child(caption(status, p).px(px(8.)));
+        }
+        if let Some(fault) = &tab.fault {
+            outer = outer.child(
+                row()
+                    .gap(px(6.))
+                    .px(px(8.))
+                    .child(caption(fault.clone(), p).text_color(p.danger).flex_1())
+                    .child(icon(
+                        format!("dismiss-error-{key}"),
+                        "Dismiss",
+                        "x",
+                        p,
+                        cx,
+                        move |this, _, cx| {
+                            if let Some(t) = this.tabs.get_mut(&key) {
+                                t.fault = None;
+                            }
+                            cx.notify();
+                        },
+                    )),
+            );
+        }
+        if tab.uncertain && tab.sending.is_none() {
+            outer=outer.child(caption("Delivery is unconfirmed. Sending the original again retries it. A corrected message starts a new request.",p).px(px(8.)).text_color(p.warning));
+        }
+        if tab.intake.waiting() {
+            outer = outer.child(
+                row()
+                    .gap(px(8.))
+                    .px(px(8.))
+                    .child(caption("Sending after attachments are ready…", p))
+                    .child(button(
+                        "cancel-attachment-send",
+                        "Cancel send",
+                        p,
+                        cx,
+                        move |s, _, cx| s.cancel_file_send(key, cx),
+                    )),
+            );
+        } else if tab.intake.preparing() {
+            outer = outer.child(caption("Preparing attachments…", p).px(px(8.)));
+        }
+        if self.file_drag_over(key) {
+            body = body.border_color(p.accent).child(
+                caption("Drop files to attach", p)
+                    .text_color(p.accent)
+                    .px(px(8.)),
+            );
+        }
+        self.reference_target(key, outer.child(body.child(tools)), cx)
+    }
+
+    pub(super) fn welcome(&self, key: TabId, width: f32, window: &Window, cx: &Cx) -> Div {
+        let p = self.palette;
+        let draft = self.model.snapshot.draft.as_ref();
+        let place = draft
+            .and_then(|d| d.project_id.as_ref())
+            .and_then(|id| {
+                self.model
+                    .snapshot
+                    .projects
+                    .iter()
+                    .find(|proj| &proj.id == id)
+            })
+            .map(|pr| pr.name.clone())
+            .or_else(|| {
+                draft
+                    .filter(|d| !d.workspace.is_empty())
+                    .map(|d| folder(&d.workspace))
+            })
+            .or_else(|| choices::workspace::managed().then(|| "without a project".to_owned()));
+        let waiting: Vec<_> = self
+            .model
+            .snapshot
+            .sessions
+            .iter()
+            .filter(|s| s.pending_requests > 0)
+            .collect();
+        let greeting = if let Some(next) = waiting.first() {
+            let label = if waiting.len() == 1 {
+                "1 session needs you".into()
+            } else {
+                format!("{} sessions need you", waiting.len())
+            };
+            let session_id = next.id.clone();
+            button("waiting", label, p, cx, move |this, w, cx| {
+                this.open(Some(session_id.clone()), false, w, cx)
+            })
+            .into_any_element()
+        } else {
+            div()
+                .text_size(px(p.ui_size))
+                .line_height(px(20.))
+                .text_color(p.muted)
+                .child("Welcome back")
+                .into_any_element()
+        };
+        let title_font = p.ui_size + if width < 570. { 4. } else { 6. };
+        let mut title = row()
+            .justify_center()
+            .flex_wrap()
+            .text_size(px(title_font))
+            .line_height(px(28.))
+            .font_weight(FontWeight::MEDIUM)
+            .child(if place.is_none() {
+                "What should we work on?"
+            } else if draft.is_none_or(|d| d.workspace.is_empty()) {
+                "What should we work on "
+            } else {
+                "What should we work on in "
+            });
+        let selected = place.is_some();
+        if let Some(place) = place {
+            title = title.child(
+                menu_action(
+                    format!("headline-place-{key}"),
+                    "Choose workspace",
+                    p,
+                    cx,
+                    move |this, w, cx| this.toggle(Popover::Workspace(key), w, cx),
+                )
+                .max_w(px(width * 0.64))
+                .rounded(px(4.))
+                .child(
+                    div()
+                        .truncate()
+                        .border_b_1()
+                        .border_color(p.muted)
+                        .child(place),
+                ),
+            );
+            if let Some(checkout) = draft.and_then(|d| d.checkout.as_ref()) {
+                let branch = self.tabs[&key]
+                    .pending_branch
+                    .as_ref()
+                    .map_or(&checkout.label, |v| &v.branch);
+                title = title.child(
+                    action(
+                        "select-branch",
+                        "Choose branch",
+                        p,
+                        cx,
+                        move |this, w, cx| this.branch(key, false, w, cx),
+                    )
+                    .h(px(34.))
+                    .text_color(p.muted)
+                    .font_weight(FontWeight::NORMAL)
+                    .child(" on ")
+                    .child(div().underline().child(branch.to_string())),
+                );
+            }
+            title = title.child("?");
+        }
+        let mut input = column().w_full().gap(px(8.));
+        if !selected {
+            input = input.child(
+                row().justify_center().child(
+                    menu_action(
+                        format!("choose-workspace-{key}"),
+                        "Choose folder",
+                        p,
+                        cx,
+                        move |this, w, cx| this.toggle(Popover::Workspace(key), w, cx),
+                    )
+                    .px(px(9.))
+                    .child("Choose folder")
+                    .child(mark("chevron-down", 13., p.muted)),
+                ),
+            );
+        }
+        let narrow = width < 470.;
+        if self.active == key && self.suggestions.read(cx).is_open() {
+            input = input.child(self.suggestions.clone());
+        }
+        input = input.child(self.composer(key, narrow, cx)).child(
+            row().justify_center().child(
+                menu_action(
+                    format!("environment-{key}"),
+                    "Environment, This computer",
+                    p,
+                    cx,
+                    |s, w, cx| s.environments(w, cx),
+                )
+                .h(px(24.))
+                .px(px(8.))
+                .gap(px(4.))
+                .text_size(px(p.ui_size - 2.))
+                .font_weight(FontWeight::MEDIUM)
+                .when(self.popover == Some(Popover::Environment), |el| {
+                    el.bg(p.hover)
+                })
+                .child(mark("desktop", 14., p.foreground))
+                .child("This computer"),
+            ),
+        );
+        if let Some(error) = draft.and_then(|d| d.error.as_ref()) {
+            input = input.child(caption(error.clone(), p).px(px(14.)).text_color(p.warning));
+        }
+        let compact = window.viewport_size().height < px(640.);
+        column()
+            .flex_1()
+            .min_h_0()
+            .relative()
+            .overflow_hidden()
+            .items_center()
+            .justify_center()
+            .child(self.scene.clone())
+            .child(
+                column()
+                    .w_full()
+                    .px(px(18.))
+                    .max_w(px(932.))
+                    .gap(px(if compact { 18. } else { 32. }))
+                    .when(!compact, |el| el.pt(px(146.)))
+                    .child(
+                        column()
+                            .items_center()
+                            .gap(px(2.))
+                            .child(greeting)
+                            .child(title),
+                    )
+                    .child(input),
+            )
+    }
+}

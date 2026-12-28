@@ -1,0 +1,648 @@
+use super::*;
+use bytebite_code_contracts::{
+    ArchiveBlocker, ArchiveDelegatedTasks, ArchiveWaitState, RunningDelegatedTask,
+};
+use gpui_component::input::{Input, InputState};
+
+mod deletion;
+use deletion::Deletion;
+
+pub(super) struct Edit {
+    session: String,
+    title: String,
+    epoch: String,
+    action: SessionAction,
+    pending: Option<String>,
+    error: Option<String>,
+}
+
+enum Submit {
+    Rename,
+    Delete { remove_worktree: bool },
+    Archive,
+    Resolve(ArchiveDelegatedTasks),
+}
+
+enum SessionAction {
+    Rename {
+        field: Entity<InputState>,
+        _listener: Subscription,
+    },
+    Delete(Deletion),
+    Archive(Vec<RunningDelegatedTask>),
+}
+
+impl Edit {
+    fn current(&self, model: &Model) -> bool {
+        self.epoch == model.snapshot.epoch
+            && model.session(&self.session).is_some_and(|s| {
+                s.archive.is_none()
+                    && self.title == s.title
+                    && match &self.action {
+                        SessionAction::Delete(d) => {
+                            d.path.as_deref() == s.worktree.as_ref().map(|w| w.path.as_str())
+                        }
+                        _ => true,
+                    }
+            })
+    }
+
+    fn resolve(&mut self, token: &str, result: &Result<CommandReceipt, String>) -> bool {
+        if self.pending.as_deref() != Some(token) {
+            return false;
+        }
+        self.pending = None;
+        let receipt = match result {
+            Err(message) => {
+                self.error = Some(message.clone());
+                return true;
+            }
+            Ok(r)
+                if r.command_id != token
+                    || r.session_id.as_ref().is_some_and(|id| id != &self.session) =>
+            {
+                self.error = Some(
+                    "Could not verify the archive request. Check the session before retrying."
+                        .into(),
+                );
+                return true;
+            }
+            Ok(r) => r,
+        };
+        if receipt.accepted {
+            self.error = None;
+            return true;
+        }
+        if let Some(ArchiveBlocker::DelegatedTasks { tasks }) = &receipt.archive_blocker
+            && !tasks.is_empty()
+            && receipt.session_id.as_ref() == Some(&self.session)
+        {
+            self.action = SessionAction::Archive(tasks.clone());
+            self.error = None;
+        } else {
+            self.error = Some(
+                receipt
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "Could not archive this session.".into()),
+            );
+        }
+        true
+    }
+}
+
+fn waiting(s: &SessionSummary) -> bool {
+    s.archive_wait
+        .as_ref()
+        .is_some_and(|w| w.state == ArchiveWaitState::Waiting)
+}
+
+impl Desktop {
+    pub(in crate::desktop) fn editing_session(&self) -> bool {
+        self.sidebar_state.session_edit.is_some()
+    }
+
+    fn begin_session_action(&mut self, session: &str, action: SessionAction, cx: &mut Cx) {
+        let Some(s) = self.model.session(session).filter(|s| s.archive.is_none()) else {
+            return;
+        };
+        if !matches!(&self.popover,Some(Popover::Session(id)) if id==session) {
+            return;
+        }
+        self.sidebar_state.session_edit = Some(Edit {
+            session: s.id.clone(),
+            title: s.title.clone(),
+            epoch: self.model.snapshot.epoch.clone(),
+            action,
+            pending: None,
+            error: None,
+        });
+        cx.notify();
+    }
+
+    fn submit_session_action(&mut self, choice: Submit, cx: &mut Cx) {
+        let Some(edit) = self.sidebar_state.session_edit.as_ref() else {
+            return;
+        };
+        if edit.pending.is_some()
+            || !edit.current(&self.model)
+            || !matches!(&self.popover,Some(Popover::Session(id)) if id==&edit.session)
+        {
+            return;
+        }
+        let session_id = edit.session.clone();
+        let command_id = id();
+        let command = match (&edit.action, choice) {
+            (SessionAction::Rename { field, .. }, Submit::Rename) => {
+                let title = field.read(cx).value().trim().to_owned();
+                if title.is_empty() {
+                    self.sidebar_state.session_edit.as_mut().unwrap().error =
+                        Some("Enter a session title.".into());
+                    cx.notify();
+                    return;
+                }
+                if title == edit.title {
+                    self.dismiss(cx);
+                    return;
+                }
+                Command::RenameSession {
+                    session_id,
+                    command_id,
+                    title,
+                }
+            }
+            (SessionAction::Delete(deletion), Submit::Delete { remove_worktree })
+                if remove_worktree == deletion.removing() =>
+            {
+                Command::DeleteSession {
+                    session_id,
+                    command_id,
+                    remove_worktree,
+                }
+            }
+            (SessionAction::Archive(tasks), Submit::Archive) if tasks.is_empty() => {
+                Command::ArchiveSession {
+                    session_id,
+                    command_id,
+                }
+            }
+            (SessionAction::Archive(running), Submit::Resolve(tasks)) if !running.is_empty() => {
+                Command::ArchiveWithDelegatedTasks {
+                    session_id,
+                    command_id,
+                    tasks,
+                }
+            }
+            _ => return,
+        };
+        let archive = matches!(edit.action, SessionAction::Archive(_));
+        let token = command.id().to_owned();
+        if self.send(command, cx) {
+            if archive {
+                let edit = self.sidebar_state.session_edit.as_mut().unwrap();
+                edit.pending = Some(token);
+                edit.error = None;
+            } else {
+                self.dismiss(cx);
+            }
+        } else if let Some(edit) = &mut self.sidebar_state.session_edit {
+            edit.error = self.notice.clone();
+        }
+    }
+
+    pub(in crate::desktop) fn session_action_receipt(
+        &mut self,
+        token: &str,
+        result: &Result<CommandReceipt, String>,
+        cx: &mut Cx,
+    ) -> bool {
+        let Some(edit) = self.sidebar_state.session_edit.as_mut() else {
+            return false;
+        };
+        if !edit.resolve(token, result) {
+            return false;
+        }
+        if edit.error.is_none() && result.as_ref().is_ok_and(|r| r.accepted) {
+            self.dismiss(cx);
+        }
+        cx.notify();
+        true
+    }
+
+    fn session_dialog(&self, edit: &Edit, p: Palette, cx: &Cx) -> Div {
+        let mut body = panel(p).w(px(420.)).p_4().gap_2();
+        let cancel = button(
+            "session-cancel",
+            if edit.pending.is_some() {
+                "Close"
+            } else {
+                "Cancel"
+            },
+            p,
+            cx,
+            |this, w, cx| {
+                this.dismiss(cx);
+                this.focus_editor(w, cx);
+            },
+        );
+        if !edit.current(&self.model) {
+            return body
+                .child("The session changed. Reopen the menu to review it.")
+                .child(cancel);
+        }
+        if edit.pending.is_some() {
+            return body.child("Requesting archive…").child(cancel);
+        }
+        let mut footer = row().flex_wrap().justify_end().gap_1().child(cancel);
+        match &edit.action {
+            SessionAction::Rename { field, .. } => {
+                body = body
+                    .child("Session title")
+                    .child(Input::new(field).aria_label("Session title"));
+                footer = footer.child(
+                    button("save-session", "Save", p, cx, |this, _, cx| {
+                        this.submit_session_action(Submit::Rename, cx)
+                    })
+                    .bg(p.accent)
+                    .text_color(p.accent_text),
+                );
+            }
+            SessionAction::Delete(deletion) => {
+                body = body
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(format!("Delete “{}”?", edit.title)),
+                    )
+                    .child(deletion.view(p, cx));
+                let remove_worktree = deletion.removing();
+                footer = footer.child(
+                    button(
+                        "confirm-session-delete",
+                        if deletion.removing() {
+                            "Delete and remove worktree"
+                        } else {
+                            "Delete"
+                        },
+                        p,
+                        cx,
+                        move |this, _, cx| {
+                            this.submit_session_action(Submit::Delete { remove_worktree }, cx)
+                        },
+                    )
+                    .text_color(p.danger),
+                );
+            }
+            SessionAction::Archive(tasks) => {
+                body = body.child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(format!("Archive “{}”?", edit.title)),
+                );
+                if !tasks.is_empty() {
+                    body=body.child("Delegated tasks are running. With either choice their results won’t be sent to this session’s agent.");
+                    if self.model.session(&edit.session).is_some_and(waiting) {
+                        body =
+                            body.child(caption("This session is already waiting to archive.", p));
+                    }
+                    let mut rows = column()
+                        .id("archive-tasks")
+                        .max_h(px(124.))
+                        .overflow_y_scroll();
+                    for task in tasks {
+                        rows = rows.child(
+                            row()
+                                .gap_2()
+                                .child(caption(provider_label(&task.provider).to_owned(), p))
+                                .child(div().truncate().child(task.title.clone())),
+                        );
+                    }
+                    body = body.child(rows);
+                    footer = footer
+                        .child(
+                            button(
+                                "stop-and-archive",
+                                "Stop and archive",
+                                p,
+                                cx,
+                                |this, _, cx| {
+                                    this.submit_session_action(
+                                        Submit::Resolve(ArchiveDelegatedTasks::StopThem),
+                                        cx,
+                                    )
+                                },
+                            )
+                            .text_color(p.danger),
+                        )
+                        .child(
+                            button(
+                                "archive-after",
+                                if tasks.len() == 1 {
+                                    "Archive when it ends"
+                                } else {
+                                    "Archive when they end"
+                                },
+                                p,
+                                cx,
+                                |this, _, cx| {
+                                    this.submit_session_action(
+                                        Submit::Resolve(ArchiveDelegatedTasks::AfterTheyEnd),
+                                        cx,
+                                    )
+                                },
+                            )
+                            .bg(p.accent)
+                            .text_color(p.accent_text),
+                        );
+                }
+            }
+        }
+        if let Some(error) = &edit.error {
+            body = body.child(caption(error.clone(), p).text_color(p.danger));
+        }
+        body.child(footer)
+    }
+    fn rename_session_input(&mut self, target: &str, w: &mut Window, cx: &mut Cx) {
+        let Some(s) = self.model.session(target) else {
+            return;
+        };
+        let field = cx.new(|cx| InputState::new(w, cx).default_value(s.title.clone()));
+        let listener = cx.subscribe(&field, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.submit_session_action(Submit::Rename, cx);
+            }
+        });
+        field.update(cx, |input, cx| {
+            input.focus(w, cx);
+            input.select_all(w, cx);
+        });
+        self.begin_session_action(
+            target,
+            SessionAction::Rename {
+                field,
+                _listener: listener,
+            },
+            cx,
+        );
+    }
+
+    pub(in crate::desktop) fn palette_session_dialog(
+        &mut self,
+        session: &str,
+        action: &crate::search::PaletteAction,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        use crate::search::PaletteAction;
+        match action {
+            PaletteAction::Rename => self.rename_session_input(session, w, cx),
+            PaletteAction::Delete => self.begin_deletion(session, w, cx),
+            PaletteAction::Archive => {
+                self.focus.focus(w, cx);
+                self.begin_session_action(session, SessionAction::Archive(Vec::new()), cx);
+                self.submit_session_action(Submit::Archive, cx);
+            }
+            _ => {}
+        }
+    }
+    pub(in crate::desktop) fn session_menu(&self, session: &str, p: Palette, cx: &Cx) -> Div {
+        if let Some(edit) = &self.sidebar_state.session_edit {
+            return self.session_dialog(edit, p, cx);
+        }
+        let from_tab = self
+            .menu_trigger
+            .as_ref()
+            .is_some_and(|id| id.starts_with("tab-actions-"));
+        let menu_width = if from_tab {
+            (214. * p.ui_size / 14.).max(208.)
+        } else {
+            244.
+        };
+        let mut menu = panel(p)
+            .w(px(menu_width))
+            .gap_0()
+            .p(px(4.))
+            .font_weight(FontWeight::NORMAL);
+        let Some(s) = self.model.session(session) else {
+            return menu.child(caption("Session unavailable", p));
+        };
+        let target = s.id.clone();
+        menu = menu.child(
+            action("session-rename", "Rename", p, cx, move |this, w, cx| {
+                this.rename_session_input(&target, w, cx);
+            })
+            .w_full()
+            .px_2()
+            .gap_2()
+            .h(px(28.))
+            .child(mark("pencil", 16., p.muted))
+            .child("Rename"),
+        );
+        let target = s.id.clone();
+        let pinned = s.pinned;
+        menu = menu.child(
+            menu_item(
+                "session-pin",
+                if pinned { "Unpin" } else { "Pin" },
+                if pinned { "unpin" } else { "pin" },
+                p,
+                cx,
+                move |this, _, cx| {
+                    this.send(
+                        Command::PinSession {
+                            command_id: id(),
+                            session_id: target.clone(),
+                            pinned: !pinned,
+                        },
+                        cx,
+                    );
+                },
+            )
+            .h(px(28.)),
+        );
+        let target = s.id.clone();
+        let unread = s.unread;
+        menu = menu.child(
+            menu_item(
+                "session-mark",
+                if unread {
+                    "Mark as read"
+                } else {
+                    "Mark as unread"
+                },
+                "mail",
+                p,
+                cx,
+                move |this, _, cx| {
+                    this.send(
+                        Command::MarkSession {
+                            command_id: id(),
+                            session_id: target.clone(),
+                            unread: !unread,
+                        },
+                        cx,
+                    );
+                },
+            )
+            .h(px(28.)),
+        );
+
+        let key = self.active;
+        if !self.covered()
+            && self.summary(key).is_some_and(|row| row.id == session)
+            && let Some(point) = self.fork_point(key, None)
+        {
+            let source = s.id.clone();
+            menu = menu.child(
+                menu_item(
+                    "session-fork",
+                    "Fork",
+                    "branch-alt",
+                    p,
+                    cx,
+                    move |this, _, cx| this.create_fork(key, &source, &point, false, cx),
+                )
+                .h(px(28.)),
+            );
+        }
+        if !from_tab {
+            let target = s.id.clone();
+            menu = menu.child(
+                menu_item(
+                    "open-tab",
+                    "Open in new tab",
+                    "panels-top-left",
+                    p,
+                    cx,
+                    move |this, w, cx| {
+                        this.open(Some(target.clone()), true, w, cx);
+                    },
+                )
+                .h(px(28.)),
+            );
+        }
+        if s.project_id.is_none() {
+            let target = s.id.clone();
+            let folder = s.workspace.clone();
+            menu = menu.child(
+                menu_item(
+                    "session-promote",
+                    "Make this folder a project",
+                    "folder-plus",
+                    p,
+                    cx,
+                    move |this, _, cx| {
+                        if this
+                            .model
+                            .session(&target)
+                            .is_some_and(|s| s.project_id.is_none() && s.workspace == folder)
+                        {
+                            this.send(
+                                Command::PromoteFolder {
+                                    command_id: id(),
+                                    folder: folder.clone(),
+                                },
+                                cx,
+                            );
+                        } else {
+                            this.notice =
+                                Some("The session’s project changed. Reopen its menu.".into());
+                        }
+                    },
+                )
+                .h(px(28.)),
+            );
+        }
+        menu = menu.child(separator(p).my(px(4.)).mx(px(-4.)));
+        for (key, label, value) in [
+            ("copy-session", "Copy session ID", Some(&s.id)),
+            (
+                "copy-thread",
+                "Copy thread ID",
+                s.provider_conversation_reference.as_ref(),
+            ),
+        ] {
+            if let Some(value) = value.filter(|id| !id.is_empty()).cloned() {
+                menu = menu.child(
+                    menu_item(key, label, "copy", p, cx, move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(value.clone()))
+                    })
+                    .h(px(28.)),
+                );
+            }
+        }
+        menu = menu.child(separator(p).my(px(4.)).mx(px(-4.)));
+        if waiting(s) {
+            let session_id = s.id.clone();
+            menu = menu.child(
+                menu_item(
+                    "cancel-archive",
+                    "Cancel archive",
+                    "archive-restore",
+                    p,
+                    cx,
+                    move |this, _, cx| {
+                        this.send(
+                            Command::CancelArchiveWait {
+                                command_id: id(),
+                                session_id: session_id.clone(),
+                            },
+                            cx,
+                        );
+                    },
+                )
+                .h(px(28.)),
+            );
+        }
+        let target = s.id.clone();
+        let delete = s.id.clone();
+        menu.child(
+            action("session-archive", "Archive", p, cx, move |this, w, cx| {
+                this.focus.focus(w, cx);
+                this.begin_session_action(&target, SessionAction::Archive(Vec::new()), cx);
+                this.submit_session_action(Submit::Archive, cx);
+            })
+            .w_full()
+            .px_2()
+            .gap_2()
+            .h(px(28.))
+            .child(mark("archive", 16., p.muted))
+            .child("Archive"),
+        )
+        .child(
+            action("session-delete", "Delete…", p, cx, move |this, w, cx| {
+                this.begin_deletion(&delete, w, cx)
+            })
+            .w_full()
+            .px_2()
+            .gap_2()
+            .h(px(28.))
+            .text_color(p.danger)
+            .child(mark("trash", 16., p.danger))
+            .child("Delete…"),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ArchiveBlocker, CommandReceipt, Edit, RunningDelegatedTask, SessionAction};
+    #[test]
+    fn only_the_requested_archive_can_offer_to_stop_tasks() {
+        let mut edit = Edit {
+            session: "parent".into(),
+            title: "Example".into(),
+            epoch: "one".into(),
+            pending: Some("request".into()),
+            action: SessionAction::Archive(vec![]),
+            error: None,
+        };
+        let receipt = |session: &str| {
+            Ok(CommandReceipt {
+                provider_profile_id: None,
+                project_id: None,
+                command_id: "request".into(),
+                accepted: false,
+                session_id: Some(session.into()),
+                turn_id: None,
+                error: Some("Tasks are running".into()),
+                archive_blocker: Some(ArchiveBlocker::DelegatedTasks {
+                    tasks: vec![RunningDelegatedTask {
+                        task_id: "child".into(),
+                        title: "Review".into(),
+                        provider: "codex".into(),
+                        started_at_ms: 0.,
+                    }],
+                }),
+            })
+        };
+        assert!(!edit.resolve("old", &receipt("parent")));
+        assert!(edit.resolve("request", &receipt("elsewhere")));
+        assert!(edit.error.is_some());
+        assert!(matches!(&edit.action,SessionAction::Archive(tasks) if tasks.is_empty()));
+        edit.pending = Some("request".into());
+        assert!(edit.resolve("request", &receipt("parent")));
+        assert!(matches!(&edit.action,SessionAction::Archive(tasks) if tasks[0].title=="Review"));
+        assert!(!edit.resolve("request", &receipt("parent")));
+    }
+}

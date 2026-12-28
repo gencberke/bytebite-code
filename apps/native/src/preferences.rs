@@ -1,0 +1,629 @@
+//! First run and Settings share one set of controlled inputs. Engine events
+//! provide the saved values, including after a refused write or a reconnect.
+mod account;
+mod appearance;
+mod controls;
+mod general;
+mod notifications;
+mod onboarding;
+mod pairing;
+mod providers;
+mod work;
+
+use crate::{
+    connection::Model,
+    remote::Remote,
+    scene::Scene,
+    theme::{Palette, appearance_from_settings},
+};
+use async_channel::Sender;
+use bytebite_code_contracts::{
+    AppearancePreferences, Command, ProviderCheck, ProviderProfile, ProviderUpdates,
+    ProviderUsageLimits, RemovedProvider, Setting, SettingsSnapshot,
+};
+use gpui::{prelude::*, *};
+use gpui_component::{
+    Disableable, Selectable, Sizable,
+    button::{Button, ButtonVariants},
+    input::{Input, InputState},
+    switch::Switch,
+};
+use gpui_kit_assets::IconName;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+pub enum PreferencesEvent {
+    SigningOut,
+    Close,
+    OpenArchive(bytebite_code_contracts::ArchivedSession),
+    OpenPeer(crate::remote::Peer, String),
+}
+
+impl EventEmitter<PreferencesEvent> for Preferences {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    General,
+    Appearance,
+    Sidebar,
+    Scene,
+    Notifications,
+    Remote,
+    Sessions,
+    Transcript,
+    Archive,
+    Providers,
+    Usage,
+}
+
+impl Page {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Appearance => "Appearance",
+            Self::Sidebar => "Sidebar",
+            Self::Scene => "Scene",
+            Self::Notifications => "Notifications",
+            Self::Remote => "Remote access",
+            Self::Sessions => "Sessions",
+            Self::Transcript => "Transcript",
+            Self::Archive => "Archive",
+            Self::Providers => "Providers",
+            Self::Usage => "Usage",
+        }
+    }
+
+    fn icon(self) -> IconName {
+        match self {
+            Self::General => IconName::SlidersHorizontal,
+            Self::Appearance => IconName::Palette,
+            Self::Sidebar => IconName::PanelLeft,
+            Self::Scene => IconName::Image,
+            Self::Notifications => IconName::Bell,
+            Self::Remote => IconName::Globe,
+            Self::Sessions => IconName::MessagesSquare,
+            Self::Transcript => IconName::Eye,
+            Self::Archive => IconName::Archive,
+            Self::Providers => IconName::Plug,
+            Self::Usage => IconName::ChartColumn,
+        }
+    }
+}
+
+const NAVIGATION: &[(&str, &[Page])] = &[
+    (
+        "App",
+        &[
+            Page::General,
+            Page::Appearance,
+            Page::Sidebar,
+            Page::Scene,
+            Page::Notifications,
+            Page::Remote,
+        ],
+    ),
+    ("Work", &[Page::Sessions, Page::Transcript, Page::Archive]),
+    ("Agents", &[Page::Providers, Page::Usage]),
+];
+
+pub struct Preferences {
+    panel_width: f32,
+    look: appearance::Look,
+    dispatch: Sender<Command>,
+    scene: Entity<Scene>,
+    focus: FocusHandle,
+    palette: Palette,
+    settings: SettingsSnapshot,
+    appearance: AppearancePreferences,
+    checks: Vec<ProviderCheck>,
+    profiles: Vec<ProviderProfile>,
+    provider_sessions: std::collections::HashMap<String, usize>,
+    removed: Vec<RemovedProvider>,
+    updates: Option<ProviderUpdates>,
+    usage: Vec<ProviderUsageLimits>,
+    general_state: general::GeneralState,
+    notification_state: notifications::State,
+    account: account::Account,
+    profile_form: Option<providers::ProfileForm>,
+    page: Page,
+    step: onboarding::Step,
+    visible: bool,
+    onboarding: bool,
+    notice: Option<String>,
+}
+
+fn id() -> String {
+    Uuid::new_v4().to_string()
+}
+
+impl Preferences {
+    #[cfg(feature = "driver")]
+    pub fn active_page(&self) -> &'static str {
+        self.page.label()
+    }
+    pub fn new(
+        host: &crate::host::Host,
+        remote: Remote,
+        dispatch: Sender<Command>,
+        scene: Entity<Scene>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.enter_scene(cx);
+            }
+        })
+        .detach();
+        cx.subscribe(
+            &scene,
+            |this, _, _: &crate::scene::SceneCatalogChanged, cx| {
+                if this.visible && this.page == Page::Scene {
+                    this.look.invalidate_stills();
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
+        Self {
+            panel_width: 1000.,
+            look: Default::default(),
+            general_state: general::GeneralState::new(host),
+            notification_state: Default::default(),
+            dispatch,
+            scene,
+            focus: cx.focus_handle(),
+            palette: Palette::new(false, false),
+            settings: SettingsSnapshot {
+                sequence: 0,
+                settings: Vec::new(),
+            },
+            appearance: AppearancePreferences::default(),
+            checks: Vec::new(),
+            profiles: Vec::new(),
+            provider_sessions: Default::default(),
+            removed: Vec::new(),
+            updates: None,
+            usage: Vec::new(),
+            account: account::Account::new(remote, window, cx),
+            profile_form: None,
+            page: Page::General,
+            step: onboarding::Step::Welcome,
+            visible: false,
+            onboarding: false,
+            notice: None,
+        }
+    }
+
+    pub fn sync(
+        &mut self,
+        model: &Model,
+        palette: Palette,
+        onboarding: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let opening = !self.visible || self.onboarding != onboarding;
+        let changed = self.settings != model.settings;
+        let dark_changed = self.palette.dark != palette.dark;
+        self.palette = palette;
+        self.visible = true;
+        self.onboarding = onboarding;
+        if changed {
+            self.settings.clone_from(&model.settings);
+            self.appearance = appearance_from_settings(&self.settings);
+        }
+        let snapshot = &model.snapshot;
+        let mut redraw = opening || changed || dark_changed;
+        if self.checks != snapshot.provider_checks {
+            self.checks.clone_from(&snapshot.provider_checks);
+            redraw = true;
+        }
+        if self.profiles != snapshot.provider_profiles || self.removed != snapshot.removed_providers
+        {
+            // A refresh invalidates a removal confirmation, never an account draft.
+            if !matches!(
+                self.profile_form,
+                Some(providers::ProfileForm::Configure { .. })
+            ) {
+                self.profile_form = None;
+            }
+            self.profiles.clone_from(&snapshot.provider_profiles);
+            self.removed.clone_from(&snapshot.removed_providers);
+            redraw = true;
+        }
+        let mut counts = std::collections::HashMap::<&str, usize>::new();
+        for session in &snapshot.sessions {
+            if session.archive.is_none() && session.side_chat_parent_id.is_none() {
+                *counts.entry(&session.provider_instance).or_default() += 1;
+            }
+        }
+        if counts.len() != self.provider_sessions.len()
+            || counts
+                .iter()
+                .any(|(key, n)| self.provider_sessions.get(*key) != Some(n))
+        {
+            self.provider_sessions = counts
+                .into_iter()
+                .map(|(key, n)| (key.to_owned(), n))
+                .collect();
+            redraw = true;
+        }
+        if self.updates.as_ref() != Some(&snapshot.provider_updates) {
+            self.updates = Some(snapshot.provider_updates.clone());
+            redraw = true;
+        }
+        if self.usage != snapshot.usage_limits {
+            self.usage.clone_from(&snapshot.usage_limits);
+            redraw = true;
+        }
+        if opening {
+            self.enter_scene(cx);
+            window.focus(&self.focus, cx);
+            self.account.register = onboarding;
+            self.refresh_account_if_visible(cx);
+            self.refresh_notifications(cx);
+        }
+        if opening || changed || dark_changed {
+            self.configure_scene(cx);
+        }
+        self.sync_archive(model, cx);
+        if redraw {
+            self.sync_limits(model);
+            cx.notify();
+        }
+    }
+
+    fn configure_scene(&self, cx: &mut Context<Self>) {
+        let preview = !self.onboarding && self.page == Page::Scene;
+        let visible = self.onboarding
+            || self.page == Page::Appearance
+            || (preview && (!self.look.session || self.appearance.scene_in_sessions));
+        self.scene.update(cx, |scene, cx| {
+            scene.configure(&self.settings, self.palette.dark, visible, cx);
+            if preview && visible {
+                scene.set_preview(self.look.session, cx);
+            }
+        });
+    }
+
+    pub fn can_close(&self) -> bool {
+        !self.account.locked()
+    }
+
+    pub fn hide(&mut self, _cx: &mut Context<Self>) {
+        if !self.visible {
+            return;
+        }
+        self.visible = false;
+        self.account.pause();
+        self.general_state.dismiss();
+        self.look = Default::default();
+        self.profile_form = None;
+        self.notice = None;
+    }
+
+    pub fn open_remote(&mut self, cx: &mut Context<Self>) {
+        self.select(Page::Remote, cx);
+    }
+
+    pub fn open_providers(&mut self, cx: &mut Context<Self>) {
+        self.select(Page::Providers, cx);
+    }
+
+    pub fn select(&mut self, page: Page, cx: &mut Context<Self>) {
+        if !self.can_close() || self.page == page {
+            return;
+        }
+        self.account.pause();
+        self.general_state.dismiss();
+        self.look = Default::default();
+        self.profile_form = None;
+        self.notice = None;
+        self.page = page;
+        if self.visible {
+            self.enter_scene(cx);
+            self.configure_scene(cx);
+            self.refresh_account_if_visible(cx);
+            self.refresh_notifications(cx);
+            self.refresh_archive(cx);
+        }
+        cx.notify();
+    }
+
+    fn send(&mut self, command: Command, cx: &mut Context<Self>) {
+        let tracked = self.track_change(&command);
+        self.notice = match self.dispatch.try_send(command) {
+            Ok(()) => None,
+            Err(_) => {
+                if let Some(token) = tracked {
+                    self.general_state.forget(&token);
+                }
+                Some("The application is busy. Your change was not sent. Try again.".into())
+            }
+        };
+        cx.notify();
+    }
+
+    fn save(&mut self, key: &'static str, value: Value, cx: &mut Context<Self>) {
+        self.send(
+            Command::SaveSetting {
+                command_id: id(),
+                setting: Setting {
+                    key: key.into(),
+                    value,
+                },
+            },
+            cx,
+        );
+    }
+
+    fn value(&self, key: &str) -> &Value {
+        self.settings
+            .settings
+            .iter()
+            .find(|item| item.key == key)
+            .map(|item| &item.value)
+            .unwrap_or(&Value::Null)
+    }
+
+    fn navigation(&self, cx: &Context<Self>) -> AnyElement {
+        let p = self.palette;
+        let mut nav = div()
+            .id("preferences-navigation")
+            .flex()
+            .flex_col()
+            .w(px(208.))
+            .flex_shrink_0()
+            .h_full()
+            .overflow_y_scroll()
+            .px_2()
+            .pt_8()
+            .pb_12()
+            .gap_4();
+        for &(group, pages) in NAVIGATION {
+            let mut section = div().flex().flex_col().flex_shrink_0().gap_0p5().child(
+                self.note(group)
+                    .px_2()
+                    .pb_1()
+                    .font_weight(FontWeight::MEDIUM),
+            );
+            for &page in pages {
+                section = section.child(
+                    Button::new(page.label())
+                        .ghost()
+                        .small()
+                        .w_full()
+                        .h(px(32.))
+                        .px_2()
+                        .rounded(px(8.))
+                        .accessibility_label(page.label())
+                        .selected(self.page == page)
+                        .when(self.page == page, |button| button.bg(p.selected))
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .font_weight(FontWeight::NORMAL)
+                                .text_size(px(p.ui_size))
+                                .line_height(px(p.ui_size + 6.))
+                                .text_color(p.foreground)
+                                .child(
+                                    gpui_component::Icon::new(page.icon())
+                                        .size(px(16.))
+                                        .text_color(p.muted),
+                                )
+                                .child(page.label()),
+                        )
+                        .disabled(!self.can_close())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            window.focus(&this.focus, cx);
+                            this.select(page, cx);
+                        })),
+                );
+            }
+            nav = nav.child(section);
+        }
+        nav.into_any_element()
+    }
+
+    fn settings_page(&self, cx: &Context<Self>) -> Div {
+        let content = match self.page {
+            Page::General => self.general(cx),
+            Page::Appearance => self.appearance_page(cx),
+            Page::Sidebar => self.sidebar(cx),
+            Page::Scene => self.scene_page(cx),
+            Page::Notifications => self.notifications(cx),
+            Page::Remote => self.remote_page(cx),
+            Page::Sessions => self.sessions(cx),
+            Page::Transcript => self.transcript(cx),
+            Page::Archive => self.archive(cx),
+            Page::Providers => self.providers(cx),
+            Page::Usage => self.usage_page(cx),
+        };
+        let compact = self.panel_width < 672.;
+        let padding = if self.panel_width < 896. { 16. } else { 24. };
+        let heading = if compact {
+            let options = NAVIGATION
+                .iter()
+                .flat_map(|(_, pages)| pages.iter())
+                .map(|&p| (p, p.label().to_string(), true))
+                .collect();
+            self.select_control(
+                "Settings page",
+                224.,
+                self.page,
+                options,
+                cx,
+                |this, page, cx| this.select(page, cx),
+            )
+        } else {
+            self.heading(self.page.label()).into_any_element()
+        };
+        let status = matches!(
+            self.page,
+            Page::General | Page::Appearance | Page::Scene | Page::Sessions | Page::Transcript
+        );
+        let width = self.panel_width;
+        let weak = cx.weak_entity();
+        let appearance = self.page == Page::Appearance;
+        let scroll_handle = self.look.scroll.clone();
+        let pinned = appearance && self.look.pinned;
+        let heading_height = if compact {
+            28.
+        } else {
+            self.palette.ui_size + 14.
+        };
+        let measure = canvas(
+            |_, _, _| (),
+            move |bounds, _, window, cx| {
+                let next = f32::from(bounds.size.width);
+                // Match Appearance's tall-screen sticky picture. Observe the actual
+                // offset so keyboard- and focus-driven scrolls pin it as well.
+                let pin = appearance
+                    && window.viewport_size().height >= px(720.)
+                    && scroll_handle.offset().y <= -px(32. + heading_height + 24.);
+                if next > 0. && ((next - width).abs() > 0.5 || pin != pinned) {
+                    window.defer(cx, move |_, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            this.panel_width = next;
+                            if this.page == Page::Appearance && appearance {
+                                this.look.pinned = pin;
+                            }
+                            cx.notify();
+                        });
+                    });
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
+        .size_full();
+        let scroll = div()
+            .id(("preferences-page", self.page as usize))
+            .when(appearance, |scroll| scroll.track_scroll(&self.look.scroll))
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .mx_auto()
+                    .w_full()
+                    .max_w(px(784.))
+                    .px(px(padding))
+                    .pt_8()
+                    .pb_12()
+                    .gap_6()
+                    .child(heading)
+                    .child(content),
+            );
+        let pane = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .relative()
+            .child(scroll)
+            .when(pinned, |pane| {
+                pane.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w_full()
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .w(px(self.content_width() + 16.))
+                                .px_2()
+                                .bg(self.palette.panel)
+                                .block_mouse_except_scroll()
+                                .child(self.app_picture()),
+                        ),
+                )
+            })
+            .when_some(self.notice.clone(), |pane, message| {
+                pane.child(self.error(message).px(px(padding)).py_2())
+            })
+            .when(status && self.notice.is_none(), |pane| {
+                pane.child(
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .h(px(41.))
+                        .border_t_1()
+                        .border_color(self.palette.border)
+                        .px(px(padding))
+                        .child(self.note(if self.general_state.saving_settings() {
+                            "Saving…"
+                        } else {
+                            "All changes saved"
+                        })),
+                )
+            });
+        div()
+            .size_full()
+            .relative()
+            .flex()
+            .child(measure)
+            .when(!compact, |root| root.child(self.navigation(cx)))
+            .child(pane)
+    }
+}
+
+impl Render for Preferences {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.account_visible() {
+            self.account.ensure_field(window, cx);
+        }
+        if self.page == Page::Appearance
+            && !self.onboarding
+            && self.look.needs_fields(&self.appearance, window)
+        {
+            self.sync_fields(window, cx);
+        }
+        if self.page == Page::Scene && !self.onboarding {
+            self.ensure_stills(cx);
+        }
+        let p = self.palette;
+        let body = if self.onboarding {
+            self.first_run(cx)
+        } else {
+            self.settings_page(cx)
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .bg(p.panel)
+            .text_color(p.foreground)
+            .text_size(px(p.ui_size))
+            .line_height(px(p.ui_size + 6.))
+            .font_weight(FontWeight::NORMAL)
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" && !this.onboarding && this.can_close() {
+                    cx.stop_propagation();
+                    if this.dismiss_general() || this.profile_form.take().is_some() {
+                        cx.notify();
+                    } else {
+                        cx.emit(PreferencesEvent::Close);
+                    }
+                }
+            }))
+            .child(div().flex_1().min_h_0().child(body))
+            .when_some(
+                self.notice.clone().filter(|_| self.onboarding),
+                |root, message| root.child(self.error(message).px_6().py_2()),
+            )
+    }
+}

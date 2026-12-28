@@ -1,0 +1,304 @@
+//! A separate remote workspace. Only the palette and the account transport
+//! cross the desktop boundary. No Engine, local tabs or file handlers here.
+mod actions;
+mod attachments;
+mod delivery;
+mod files;
+mod forks;
+mod history;
+mod launch;
+mod lifecycle;
+mod locate;
+mod models;
+mod queue;
+mod render;
+mod requests;
+mod retention;
+mod search;
+mod stream;
+
+use crate::{
+    remote::{DraftKey, Peer, Remote, SessionView},
+    theme::Palette,
+};
+use bytebite_code_contracts::{
+    HistoryItem, HistoryItemCollection, HistoryPage, HistoryTextChunk, HistoryTextValue,
+    HistoryTextWindow, HistoryWindow, RemoteAgentCall as Call, RemoteAgentReply as Reply,
+    RemoteScope as Scope, RemoteSendStatus, Snapshot, TurnOverview, TurnStatus,
+};
+use gpui::{prelude::*, *};
+use gpui_component::{
+    Disableable, Selectable, Sizable,
+    button::{Button, ButtonVariants},
+    input::{Input, InputEvent, InputState, Textarea, TextareaState},
+};
+pub use retention::Retained;
+use std::time::Duration;
+use uuid::Uuid;
+
+// Dropping a Tokio JoinHandle detaches its job. Keep remote read chains
+// owned by their GPUI task, including while changing computers or cancelling.
+async fn owned_read<T: Send + 'static>(
+    read: impl Future<Output = T> + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    struct AbortRead(tokio::task::AbortHandle);
+    impl Drop for AbortRead {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let job = tokio::spawn(read);
+    let _abort = AbortRead(job.abort_handle());
+    job.await
+}
+
+pub enum PeerEvent {
+    Close,
+    Settings,
+}
+
+pub struct PeerView {
+    remote: Remote,
+    files: Option<Entity<files::Files>>,
+    terminal: Option<Entity<crate::terminal::Terminal>>,
+    peer: Peer,
+    label: String,
+    palette: Palette,
+    // Namespace markdown caches, input and scroll state separately per visit.
+    visit: String,
+    snapshot: Option<Snapshot>,
+    selected: Option<String>,
+    reconnect_epoch: Option<String>,
+    retry_count: usize,
+    archived: bool,
+    session: Option<SessionView>,
+    page: Option<HistoryPage<TurnOverview>>,
+    items: Option<history::Activity>,
+    timeline_scroll: Option<ScrollHandle>,
+    text_return: Option<ScrollHandle>,
+    search: Option<search::Search>,
+    jump: Option<bytebite_code_contracts::SessionMessageMatch>,
+    chunk: Option<HistoryTextChunk>,
+    highlight: Option<std::ops::Range<usize>>,
+    locating: bool,
+    composer: Option<actions::Composer>,
+    upload: Option<attachments::Upload>,
+    retained: retention::Retained,
+    deliveries: Option<delivery::Deliveries>,
+    management: Option<lifecycle::Menu>,
+    fork_recovery: Option<forks::Recovery>,
+    uncertain_change: Option<lifecycle::Request>,
+    stopping: Option<Task<()>>,
+    stop_notice: Option<&'static str>,
+    edit: Option<queue::Edit>,
+    request_id: Option<String>,
+    questions: std::collections::HashMap<String, requests::Form>,
+    starting: bool,
+    notice: Option<String>,
+    disconnected: bool,
+    sending: bool,
+    activity: bool,
+    scroll: ScrollHandle,
+    lease: Option<Task<()>>,
+    watch: Option<Task<()>>,
+    loading: Option<Task<()>>,
+    reading: Option<Task<()>>,
+    reload_due: bool,
+}
+
+impl EventEmitter<PeerEvent> for PeerView {}
+
+impl PeerView {
+    pub fn new(
+        remote: Remote,
+        peer: Peer,
+        label: String,
+        p: Palette,
+        retained: Retained,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut view = Self {
+            files: None,
+            terminal: None,
+            remote,
+            peer,
+            label,
+            palette: p,
+            visit: Uuid::new_v4().to_string(),
+            snapshot: None,
+            selected: None,
+            reconnect_epoch: retained.key().map(|k| k.epoch.clone()),
+            retry_count: 0,
+            archived: false,
+            session: None,
+            page: None,
+            items: None,
+            timeline_scroll: None,
+            text_return: None,
+            search: None,
+            jump: None,
+            chunk: None,
+            highlight: None,
+            locating: false,
+            composer: None,
+            upload: None,
+            retained,
+            deliveries: None,
+            management: None,
+            fork_recovery: None,
+            uncertain_change: None,
+            stopping: None,
+            stop_notice: None,
+            edit: None,
+            request_id: None,
+            questions: Default::default(),
+            starting: false,
+            notice: None,
+            disconnected: false,
+            sending: false,
+            activity: false,
+            scroll: ScrollHandle::new(),
+            lease: None,
+            watch: None,
+            loading: None,
+            reading: None,
+            reload_due: false,
+        };
+        view.connect(cx);
+        view
+    }
+
+    fn close_terminal(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.terminal.take() {
+            view.update(cx, |v, cx| v.hide(cx));
+            cx.notify();
+        }
+    }
+
+    pub fn can_close(&self) -> bool {
+        !self.sending && self.stopping.is_none()
+    }
+
+    fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.terminal.is_some() {
+            self.close_terminal(cx);
+            return;
+        }
+        self.close_files(cx);
+        let Some(session) = self.session.as_ref().map(|s| &s.control.session_id) else {
+            return;
+        };
+        if self.disconnected
+            || self.archived
+            || self.selected.as_ref() != Some(session)
+            || !self.peer.permits(Scope::Terminal)
+        {
+            return;
+        }
+        let terminal = cx.new(|cx| {
+            crate::terminal::Terminal::new(
+                self.remote.clone(),
+                self.peer.clone(),
+                self.label.clone(),
+                self.palette,
+                cx,
+            )
+        });
+        cx.subscribe(
+            &terminal,
+            |this, _, _: &crate::terminal::TerminalEvent, cx| this.close_terminal(cx),
+        )
+        .detach();
+        terminal.update(cx, |view, cx| {
+            view.sync(Some(session), true, self.palette, window, cx)
+        });
+        self.terminal = Some(terminal);
+        cx.notify();
+    }
+
+    fn clear_reader(&mut self, cx: &mut Context<Self>) {
+        self.close_terminal(cx);
+        self.close_files(cx);
+        self.reading = None;
+        self.park_edit();
+        self.park_questions(cx);
+        self.session = None;
+        self.page = None;
+        self.scroll = ScrollHandle::new();
+        self.items = None;
+        self.timeline_scroll = None;
+        self.text_return = None;
+        self.jump = None;
+        self.chunk = None;
+        self.highlight = None;
+        self.locating = false;
+        if let Some(upload) = self.upload.take() {
+            upload.cancel();
+        }
+        self.park_composer();
+        // Stop owns its original target and may outlive a transient reader reset.
+        self.deliveries = None;
+        self.management = None;
+        self.fork_recovery = None;
+        self.edit = None;
+        self.request_id = None;
+        self.starting = false;
+    }
+
+    fn select(&mut self, id: String, cx: &mut Context<Self>) {
+        if !self.can_close() || self.disconnected {
+            return;
+        }
+        if !self.snapshot.as_ref().is_some_and(|s| {
+            s.sessions
+                .iter()
+                .any(|row| row.id == id && row.archive.is_none())
+        }) {
+            return;
+        }
+        let resume_start = self.starting && self.selected.as_ref() == Some(&id);
+        self.clear_reader(cx);
+        self.notice = None;
+        self.stop_notice = None;
+        self.archived = false;
+        self.starting = resume_start;
+        self.selected = Some(id);
+        self.reload(None, cx);
+    }
+
+    fn can_act(&self) -> bool {
+        self.can_close()
+            && !self.disconnected
+            && !self.archived
+            && self.jump.is_none()
+            && self.peer.permits(Scope::Read)
+            && self.files.is_none()
+            && self.terminal.is_none()
+            && self.loading.is_none()
+            && self.reading.is_none()
+            && self.items.is_none()
+            && self.chunk.is_none()
+            && self.session.as_ref().is_some_and(|s| {
+                self.page.as_ref().is_some_and(|p| {
+                    !p.has_newer
+                        && p.session_id == s.control.session_id
+                        && p.epoch == s.control.epoch
+                        && p.entries.last().map(|turn| (&turn.id, turn.status))
+                            == s.control
+                                .latest_turn
+                                .as_ref()
+                                .map(|turn| (&turn.id, turn.status))
+                }) && !s.revision.is_empty()
+                    && s.control.summary.archive.is_none()
+                    && Some(&s.control.session_id) == self.selected.as_ref()
+            })
+    }
+}
+
+impl Drop for PeerView {
+    fn drop(&mut self) {
+        if let Some(upload) = self.upload.take() {
+            upload.cancel();
+        }
+    }
+}

@@ -1,0 +1,1208 @@
+//! A virtual list mounts only the Turns next to the viewport. Unfinished
+//! messages never promote Markdown references to live child views.
+use super::*;
+use crate::links::{self, Block};
+use bytebite_code_contracts::{ReasoningDetail, SessionViewPreferences, ToolDetail, WorkStatus};
+
+mod archive;
+mod attachments;
+pub(super) use attachments::size_label;
+mod line;
+mod queue;
+pub(super) mod quote;
+pub(super) mod restart;
+mod selection;
+mod stopped;
+mod work;
+use line::{faint, timestamp};
+
+#[derive(Default)]
+pub(super) struct ConversationState {
+    passage: Option<selection::Passage>,
+    attachment: Option<attachments::Viewer>,
+    gallery: GalleryOrder,
+    live_turn: Option<String>,
+    queue: queue::Tray,
+    copied: Option<(String, Instant)>,
+}
+
+// GPUI visits a virtual list in layout order. Image navigation instead follows
+// completed replies in history order, including turns represented by a summary.
+#[derive(Default)]
+struct GalleryOrder {
+    workspace: String,
+    images: HashMap<String, (String, Vec<String>)>,
+}
+
+impl GalleryOrder {
+    fn paths(&mut self, history: &History, workspace: &str) -> Vec<String> {
+        if self.workspace != workspace {
+            self.workspace = workspace.to_owned();
+            self.images.clear();
+        }
+        let mut ordered = Vec::new();
+        let mut seen = HashSet::new();
+        for turn in &history.turns {
+            let items = history
+                .items
+                .get(&turn.id)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            if let Some(item) = answer(turn, items)
+                .filter(|item| can_enhance(&history.control.session_id, turn, item))
+            {
+                let reference = &item.text.text_ref;
+                seen.insert(reference.id.as_str());
+                if !self
+                    .images
+                    .get(&reference.id)
+                    .is_some_and(|(v, _)| v == &reference.revision)
+                {
+                    let mut paths = Vec::new();
+                    if item.text.preview.contains(']') {
+                        paths = links::blocks(&item.text.preview, workspace)
+                            .into_iter()
+                            .filter_map(|b| match b {
+                                Block::Image { path, .. } => Some(path),
+                                _ => None,
+                            })
+                            .take(512)
+                            .collect();
+                    }
+                    self.images
+                        .insert(reference.id.clone(), (reference.revision.clone(), paths));
+                }
+                for path in &self.images[&reference.id].1 {
+                    if ordered.len() == 512 {
+                        break;
+                    }
+                    if !ordered.contains(path) {
+                        ordered.push(path.clone());
+                    }
+                }
+            }
+        }
+        self.images.retain(|id, _| seen.contains(id.as_str()));
+        ordered
+    }
+}
+
+pub(super) const COLUMN: f32 = 736.;
+
+// The conversation has its own base step. Reading prose is one pixel
+// larger, and code keeps the configured monospace size (main.css).
+fn transcript(p: Palette) -> Palette {
+    Palette {
+        ui_size: p.chat_size,
+        chat_size: p.chat_size + 1.,
+        ..p
+    }
+}
+
+fn answer<'a>(turn: &'a TurnOverview, items: &'a [HistoryItem]) -> Option<&'a HistoryItem> {
+    if turn.status.is_active() {
+        return None;
+    }
+    // Prefer an expanded revision over the bounded overview, but never
+    // substitute another message for an explicitly identified final answer.
+    if let Some(last) = &turn.final_assistant_message {
+        return Some(
+            items
+                .iter()
+                .find(|item| {
+                    item.id == last.id
+                        && item.text.text_ref == last.text.text_ref
+                        && item.text.complete
+                })
+                .unwrap_or(last),
+        );
+    }
+    items
+        .iter()
+        .rev()
+        .find(|i| i.kind == ItemKind::AssistantMessage && i.child_item_id.is_none())
+}
+
+fn disclosure(key: TabId, turn: &str) -> String {
+    format!("turn-work-{key}-{turn}")
+}
+
+// An item can finish before the provider settles the turn. Only the engine's
+// explicit final answer is a source of live pages, media or visual fences.
+fn can_enhance(session: &str, turn: &TurnOverview, item: &HistoryItem) -> bool {
+    !turn.status.is_active()
+        && turn.session_id == session
+        && item.kind == ItemKind::AssistantMessage
+        && item.session_id == session
+        && item.turn_id == turn.id
+        && item.completed
+        && item.text.complete
+        && item.child_item_id.is_none()
+        && turn.final_assistant_message.as_ref().is_some_and(|last| {
+            last.id == item.id
+                && last.turn_id == turn.id
+                && last.session_id == session
+                && last.kind == ItemKind::AssistantMessage
+                && last.completed
+                && last.child_item_id.is_none()
+                && last.text.text_ref == item.text.text_ref
+        })
+}
+
+impl ConversationState {
+    pub(super) fn current_reply<'a>(
+        &self,
+        tab: &'a Tab,
+        page: &pages::Page,
+    ) -> Option<&'a HistoryItem> {
+        if tab.archive.is_some()
+            || tab.generation != page.generation
+            || tab.opening.is_some()
+            || tab.session.as_ref() != Some(&page.session)
+        {
+            return None;
+        }
+        let history = tab.history.as_ref()?;
+        if history.control.session_id != page.session
+            || history.control.summary.id != page.session
+            || history.control.summary.workspace != page.workspace
+        {
+            return None;
+        }
+        let pages::Origin::Reply {
+            turn,
+            item: expected,
+            reference,
+            ..
+        } = &page.origin
+        else {
+            return None;
+        };
+        let turn = history.turns.iter().find(|t| &t.id == turn)?;
+        let items = history
+            .items
+            .get(&turn.id)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        answer(turn, items).filter(|item| {
+            can_enhance(&page.session, turn, item)
+                && &item.id == expected
+                && &item.text.text_ref == reference
+        })
+    }
+}
+
+impl Desktop {
+    pub(super) fn conversation(
+        &mut self,
+        key: TabId,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Div {
+        let p = self.palette;
+        let weak = cx.weak_entity();
+        if self.tabs[&key].archive.is_some() {
+            return self.archive_timeline(key, cx);
+        }
+        self.reconcile_queue(key, window, cx);
+        // A settled turn folds its interim replies even without scrolling.
+        // Retire any embedded host hidden by that transition.
+        let tab = self.tabs.get_mut(&key).unwrap();
+        let live = tab.active_turn().map(|t| t.id.clone());
+        let settled = tab.conversation.live_turn.is_some() && tab.conversation.live_turn != live;
+        tab.conversation.live_turn = live;
+        if settled {
+            self.prune_pages(key, cx);
+        }
+        let request = self.request_card(key, window, cx);
+        if let Some(tab) = self.tabs.get_mut(&key)
+            && let Some(history) = tab.history.as_ref()
+            && let Some(session) = tab.session.as_deref().and_then(|id| self.model.session(id))
+            && history.control.session_id == session.id
+        {
+            let paths = tab.conversation.gallery.paths(history, &session.workspace);
+            tab.media.update(cx, |media, _| media.order(paths));
+        }
+        let inherited = if self.tabs[&key]
+            .history
+            .as_ref()
+            .is_some_and(|h| h.turns.is_empty())
+        {
+            self.inherited_view(key, p, window, cx)
+        } else {
+            None
+        };
+        let from_fork = inherited.is_some();
+        let tab = &self.tabs[&key];
+        let mut area = column()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_hidden()
+            .relative();
+        if let Some(view) = inherited {
+            area = area.child(view);
+        }
+        if let Some(history) = &tab.history {
+            if history.turns.is_empty() {
+                area = area.child(fill().flex().items_center().justify_center().child(caption(
+                    if from_fork {
+                        "Send a message to continue this fork."
+                    } else {
+                        "No messages yet."
+                    },
+                    p,
+                )));
+            } else {
+                let timeline = list(tab.list.clone(), move |index, window, cx| {
+                    weak.update(cx, |this, cx| this.turn(key, index, window, cx))
+                        .unwrap_or_else(|_| div().into_any_element())
+                })
+                .w_full()
+                .flex_1()
+                .min_h_0();
+                area = area.child(timeline);
+            }
+            if history.has_newer || !tab.list.is_scrolled_to_end().unwrap_or(true) {
+                let reload = history.has_newer;
+                area = area.child(
+                    row()
+                        .absolute()
+                        .bottom(px(6.))
+                        .w_full()
+                        .justify_center()
+                        .child(
+                            icon(
+                                format!("latest-{key}"),
+                                "Jump to latest",
+                                "arrow-down",
+                                p,
+                                cx,
+                                move |this, w, cx| {
+                                    if reload {
+                                        this.load(key, None, w, cx);
+                                    } else if let Some(tab) = this.tabs.get(&key) {
+                                        tab.list.set_follow_mode(FollowMode::Tail);
+                                        tab.list.scroll_to_end();
+                                        cx.notify();
+                                    }
+                                },
+                            )
+                            .bg(p.panel)
+                            .border_1()
+                            .border_color(p.border)
+                            .rounded_full()
+                            .shadow_sm(),
+                        ),
+                );
+            }
+        } else if tab.opening.is_some() {
+            area = area
+                .justify_center()
+                .items_center()
+                .child(caption("Opening session…", p));
+        } else {
+            area = area.justify_center().items_center().child(button(
+                format!("retry-open-{key}"),
+                "Retry opening session",
+                p,
+                cx,
+                move |this, window, cx| this.load(key, None, window, cx),
+            ));
+        }
+        let mut foot = column()
+            .w_full()
+            .max_w(px(COLUMN + 24.))
+            .px(px(12.))
+            .gap(px(6.))
+            .pb(px(12.))
+            .flex_shrink_0();
+        if let Some(queue) = self.queue_view(key, cx) {
+            foot = foot.child(queue);
+        }
+        if let Some(request) = request {
+            foot = foot.child(request);
+        }
+        if let Some(control) = tab.history.as_ref().map(|h| &h.control) {
+            if control.extension_proposal.is_some() {
+                foot = foot.child(button(
+                    format!("extension-request-{key}"),
+                    "Review in Extensions",
+                    p,
+                    cx,
+                    move |this, w, cx| {
+                        this.activate(key, w, cx);
+                        this.show_extensions(None, w, cx);
+                    },
+                ));
+            }
+        }
+        if let Some(reason) = self
+            .summary(key)
+            .and_then(|s| s.continuation_unavailable_reason.as_ref())
+        {
+            foot = foot.child(caption(reason.clone(), p).text_color(p.warning));
+        }
+        if self.active == key && self.suggestions.read(cx).is_open() {
+            foot = foot.child(self.suggestions.clone());
+        }
+        if let Some(bar) = self.passage_bar(key, cx) {
+            foot = foot.child(bar);
+        }
+        foot = foot.child(self.composer(key, width < 470., cx));
+        if let Some(edit) = self.edit_stopped(key, cx) {
+            foot = foot.child(edit);
+        }
+        column()
+            .size_full()
+            .min_h_0()
+            .items_center()
+            .child(area)
+            .child(foot)
+    }
+
+    fn turn(&self, key: TabId, index: usize, window: &mut Window, cx: &mut Cx) -> AnyElement {
+        let Some(tab) = self.tabs.get(&key) else {
+            return div().into_any_element();
+        };
+        let Some(h) = tab.history.as_ref() else {
+            return div().into_any_element();
+        };
+        let Some(turn) = h.turns.get(index) else {
+            return div().into_any_element();
+        };
+        let p = transcript(self.palette);
+        let mut body = column()
+            .w_full()
+            .max_w(px(COLUMN))
+            .gap(px(12.))
+            .text_size(px(p.chat_size))
+            .line_height(relative(1.6));
+        if index == 0
+            && turn.position == 0
+            && h.before.is_none()
+            && let Some(inherited) = self.inherited_view(key, p, window, cx)
+        {
+            body = body.child(inherited);
+        }
+        if index == 0 && h.before.is_some() {
+            body = body.child(row().justify_center().child(button(
+                format!("earlier-{key}"),
+                if tab.paging {
+                    "Loading…"
+                } else {
+                    "Load earlier messages"
+                },
+                p,
+                cx,
+                move |this, w, cx| this.older(key, w, cx),
+            )));
+        }
+        if turn.origin == bytebite_code_contracts::TurnOrigin::Provider
+            && let Some(task_id) = turn.background_task_id.clone()
+            && let Some(session_id) = tab.session.clone()
+            && session_id == h.control.summary.id
+        {
+            body = body.child(
+                button(
+                    format!("background-task-{key}-{}", turn.id),
+                    "View background task",
+                    p,
+                    cx,
+                    move |this, w, cx| {
+                        if this.peer.is_some()
+                            || this.tabs.get(&key).and_then(|t| t.session.as_ref())
+                                != Some(&session_id)
+                        {
+                            return;
+                        }
+                        this.activate(key, w, cx);
+                        if this.active != key {
+                            return;
+                        }
+                        this.show_inspector = true;
+                        this.sync_surface(w, cx);
+                        this.inspector
+                            .update(cx, |view, cx| view.show_task(&session_id, &task_id, w, cx));
+                    },
+                )
+                .self_start(),
+            );
+        }
+        if index == 0 && h.limited {
+            body = body.child(caption(
+                "Only part of this history is loaded. Search to jump to an earlier message.",
+                p,
+            ));
+        }
+        if let Some(day) = line::day_label(h, index) {
+            body = body.child(
+                row()
+                    .w_full()
+                    .justify_center()
+                    .child(caption(day, p).text_color(faint(p))),
+            );
+        }
+        let items = h.items.get(&turn.id).map(Vec::as_slice).unwrap_or_default();
+        let user = turn
+            .user_message
+            .as_ref()
+            .map(|first| items.iter().find(|i| i.id == first.id).unwrap_or(first))
+            .or_else(|| items.iter().find(|i| i.kind == ItemKind::UserMessage));
+        if let Some(message) = user {
+            body = body.child(self.user_bubble(key, message, window, cx));
+        }
+        if let Some(notice) = &turn.opening_notice {
+            body = body.child(caption(notice.text.preview.clone(), p));
+        }
+        let pref = SessionViewPreferences::from_setting(self.model.setting("sessionView"));
+        let live = turn.status.is_active();
+        let fold = disclosure(key, &turn.id);
+        let expanded = tab.expanded.contains(&fold);
+        let final_message = answer(turn, items);
+        let automatic =
+            turn.compaction.is_some_and(|c| c.is_automatic()) && turn.opening_notice.is_some();
+        if !automatic {
+            body = body.child(self.turn_line(key, turn, fold, expanded, window, cx));
+        }
+        if (live || expanded) && !automatic {
+            let mut work = column().w_full().gap(px(4.));
+            if let Some(cursor) = h.item_before.get(&turn.id) {
+                let cursor = cursor.clone();
+                let turn_id = turn.id.clone();
+                work = work.child(
+                    button(
+                        format!("items-{key}-{turn_id}"),
+                        "Load earlier activity",
+                        p,
+                        cx,
+                        move |this, w, cx| {
+                            this.older_items(key, turn_id.clone(), cursor.clone(), w, cx)
+                        },
+                    )
+                    .self_start(),
+                );
+            }
+            let mut offset = 0;
+            while offset < items.len() {
+                let item = &items[offset];
+                if item.kind == ItemKind::FileChange
+                    && item.work.is_some()
+                    && item.child_item_id.is_none()
+                {
+                    offset += 1;
+                    work = work.child(self.tool_line(key, item, pref, live, window, cx));
+                    continue;
+                }
+                if work::tool(item) {
+                    let start = offset;
+                    while offset < items.len() && work::tool(&items[offset]) {
+                        offset += 1;
+                    }
+                    work = work.child(self.tool_run(key, &items[start..offset], pref, window, cx));
+                    continue;
+                }
+                offset += 1;
+                if user.is_some_and(|u| u.id == item.id)
+                    || item.child_item_id.is_some()
+                    || matches!(item.kind, ItemKind::Notice | ItemKind::Plan)
+                    || final_message.is_some_and(|last| last.id == item.id)
+                {
+                    continue;
+                }
+                if let Some(el) = self.item(key, item, pref, window, cx) {
+                    work = work.child(el);
+                }
+            }
+            if let Some(requests) = h.requests.get(&turn.id) {
+                for r in requests
+                    .iter()
+                    .filter(|r| r.status != bytebite_code_contracts::RequestStatus::Pending)
+                {
+                    let result = r
+                        .selected_option_label
+                        .as_ref()
+                        .map_or_else(|| format!("{:?}", r.status), |value| value.preview.clone());
+                    work = work.child(caption(format!("{} · {result}", r.title.preview), p));
+                }
+            }
+            if let Some(tasks) = turn.progress.as_ref().and_then(|p| p.tasks.as_ref()) {
+                for step in &tasks.steps {
+                    use bytebite_code_contracts::TaskStatus::*;
+                    let glyph = match step.status {
+                        Completed => "circle-check",
+                        InProgress => "circle-dot",
+                        Pending => "circle",
+                    };
+                    work = work.child(
+                        row()
+                            .gap(px(6.))
+                            .child(mark(glyph, 14., faint(p)))
+                            .child(caption(step.text.clone(), p)),
+                    );
+                }
+            }
+            if !live
+                && turn.changes.is_some()
+                && !matches!(
+                    &turn.changes,
+                    Some(bytebite_code_contracts::TurnChanges::Measured { .. })
+                )
+            {
+                work = work.child(
+                    button(
+                        format!("show-changes-{key}-{}", turn.id),
+                        "View changes",
+                        p,
+                        cx,
+                        move |this, w, cx| {
+                            this.activate(key, w, cx);
+                            this.show_inspector = true;
+                            this.sync_surface(w, cx);
+                            this.inspector
+                                .update(cx, |view, cx| view.show_changes(w, cx));
+                        },
+                    )
+                    .self_start(),
+                );
+            }
+            body = body.child(work);
+        }
+        for item in items.iter().filter(|i| {
+            matches!(i.kind, ItemKind::Notice | ItemKind::Plan)
+                && i.child_item_id.is_none()
+                && !turn.opening_notice.as_ref().is_some_and(|n| n.id == i.id)
+        }) {
+            if let Some(el) = self.item(key, item, pref, window, cx) {
+                body = body.child(el);
+            }
+        }
+        let recovery = self.recovery_notice(key, turn, window, cx);
+        let shows_limit = turn.limit.is_some() && recovery.is_some();
+        body = body.children(recovery);
+        if !shows_limit && let Some(error) = &turn.error {
+            body = body.child(div().text_color(p.danger).child(error.preview.clone()));
+        }
+        if let Some(last) = final_message
+            && let Some(reply) = self.render_item(key, last, pref, Some(turn), window, cx)
+        {
+            let mut actions = row()
+                .h(px(24.))
+                .ml(px(-4.))
+                .gap(px(4.))
+                .text_size(px((p.ui_size - 2.).max(10.)))
+                .text_color(faint(p));
+            if last.text.complete {
+                actions = actions.child(self.message_copy(key, last, "Copy reply", "", cx));
+            }
+            let actions = actions.child(timestamp(last.created_at_ms));
+            let actions = actions.when_some(self.quote_reply(key, last, cx), |row, button| {
+                row.child(button)
+            });
+            body = body.child(
+                column()
+                    .group("reply")
+                    .w_full()
+                    .gap(px(4.))
+                    .child(reply)
+                    .child(
+                        actions.child(
+                            self.turn_branches(key, turn, p, cx)
+                                .opacity(0.)
+                                .group_hover("reply", |s| s.opacity(1.)),
+                        ),
+                    ),
+            );
+        } else if !live {
+            body = body.child(self.turn_branches(key, turn, p, cx));
+        }
+        if !live
+            && let Some(bytebite_code_contracts::TurnChanges::Measured {
+                file_count,
+                additions,
+                deletions,
+                files,
+                ..
+            }) = &turn.changes
+            && (*file_count > 0 || !files.is_empty() || *additions > 0 || *deletions > 0)
+        {
+            let count = *file_count as usize + files.len();
+            let title = format!(
+                "{count} {} changed",
+                if count == 1 { "file" } else { "files" }
+            );
+            body = body.child(
+                action(
+                    format!("show-changes-{key}-{}", turn.id),
+                    "View changes",
+                    p,
+                    cx,
+                    move |this, w, cx| {
+                        this.activate(key, w, cx);
+                        this.show_inspector = true;
+                        this.sync_surface(w, cx);
+                        this.inspector
+                            .update(cx, |view, cx| view.show_changes(w, cx));
+                    },
+                )
+                .self_start()
+                .text_size(px(p.ui_size))
+                .child(title)
+                .child(div().text_color(p.success).child(format!("+{additions}")))
+                .child(div().text_color(p.danger).child(format!("−{deletions}")))
+                .child(mark("chevron-right", 14., faint(p))),
+            );
+        }
+        column()
+            .id(format!("turn-{key}-{}", turn.id))
+            .w_full()
+            .items_center()
+            .px(px(12.))
+            .pt(px(if index == 0 { 32. } else { 0. }))
+            .pb(px(if index + 1 == h.turns.len() { 40. } else { 24. }))
+            .child(body)
+            .into_any_element()
+    }
+
+    fn message_copy(
+        &self,
+        key: TabId,
+        item: &HistoryItem,
+        label: &'static str,
+        skills: &str,
+        cx: &Cx,
+    ) -> Stateful<Div> {
+        let p = transcript(self.palette);
+        let name = format!("copy-{key}-{}", item.id);
+        let copied = self.tabs[&key]
+            .conversation
+            .copied
+            .as_ref()
+            .is_some_and(|(id, _)| id == &name);
+        let turn_id = item.turn_id.clone();
+        let item_id = item.id.clone();
+        let revision = item.text.text_ref.clone();
+        let skills = skills.to_owned();
+        let color = if copied { p.success } else { faint(p) };
+        action(name.clone(), label, p, cx, move |this, _, cx| {
+            let Some(tab) = this.tabs.get_mut(&key) else {
+                return;
+            };
+            // Copy only the still-mounted revision, without retaining a
+            // second copy of every potentially long reply in a listener.
+            let Some(history) = tab.history.as_ref() else {
+                return;
+            };
+            let Some(turn) = history.turns.iter().find(|t| t.id == turn_id) else {
+                return;
+            };
+            let Some(item) = history
+                .items
+                .get(&turn_id)
+                .into_iter()
+                .flatten()
+                .chain(&turn.user_message)
+                .chain(&turn.final_assistant_message)
+                .find(|i| i.id == item_id && i.text.complete && i.text.text_ref == revision)
+            else {
+                return;
+            };
+            let text = if skills.is_empty() {
+                item.text.preview.clone()
+            } else if item.text.preview.is_empty() {
+                skills.clone()
+            } else {
+                format!("{skills}\n{}", item.text.preview)
+            };
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            let at = Instant::now();
+            tab.conversation.copied = Some((name.clone(), at));
+            cx.notify();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(1200))
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(tab) = this.tabs.get_mut(&key)
+                        && tab
+                            .conversation
+                            .copied
+                            .as_ref()
+                            .is_some_and(|(_, stamp)| *stamp == at)
+                    {
+                        tab.conversation.copied = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        })
+        .size(px(24.))
+        .justify_center()
+        .child(mark(if copied { "check" } else { "copy" }, 14., color))
+        .tooltip(move |w, cx| {
+            gpui_component::tooltip::Tooltip::new(if copied { "Copied" } else { label })
+                .build(w, cx)
+        })
+    }
+
+    fn user_bubble(
+        &self,
+        key: TabId,
+        item: &HistoryItem,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> AnyElement {
+        let p = transcript(self.palette);
+        let uid = format!("user-{key}-{}", item.id);
+        let long = item.text.preview.lines().count() > 7
+            || item.text.preview.chars().take(601).count() > 600;
+        let collapsed = long && !self.tabs[&key].expanded.contains(&uid);
+        let mut root = column()
+            .group("user-message")
+            .w_full()
+            .items_end()
+            .gap(px(4.));
+        if let Some(files) = self.sent_attachments(key, item, p, window, cx) {
+            root = root.child(files);
+        }
+        let skills = item
+            .skills
+            .iter()
+            .flatten()
+            .map(|s| format!("/{}", s.name))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut inner = column()
+            .px(px(12.))
+            .py(px(8.))
+            .max_w(relative(0.8))
+            .bg(p.user_message)
+            .rounded(px(16.))
+            .text_color(p.foreground);
+        if !skills.is_empty() {
+            inner = inner.child(
+                caption(skills.clone(), p)
+                    .text_size(px(p.code_size))
+                    .font_family(
+                        theme::Fonts::from_settings(&self.model.settings)
+                            .code
+                            .families[0],
+                    ),
+            );
+        }
+        let text = &item.text.preview;
+        if !text.is_empty() {
+            let content = div().when(collapsed, |el| el.max_h(px(176.)).overflow_hidden());
+            inner = inner.child(if text.contains(['*', '`', '[', '\n', '_']) {
+                content.child(message::assistant(&uid, text, true, p, window, cx))
+            } else {
+                content.child(text.clone())
+            });
+        }
+        if long {
+            inner = inner.child(
+                button(
+                    uid.clone(),
+                    if collapsed {
+                        "Show full message"
+                    } else {
+                        "Show less"
+                    },
+                    p,
+                    cx,
+                    move |this, _, cx| this.fold(key, &uid, cx),
+                )
+                .self_start()
+                .text_color(p.muted),
+            );
+        }
+        if !item.text.complete {
+            inner = inner.child(self.more_text(key, &item.text, cx));
+        }
+        if !skills.is_empty() || !text.is_empty() || !item.text.complete {
+            root = root.child(inner);
+        }
+        let mut actions = row()
+            .h(px(24.))
+            .gap(px(4.))
+            .text_size(px((p.ui_size - 2.).max(10.)))
+            .text_color(faint(p));
+        if item.text.complete && (!skills.is_empty() || !text.is_empty()) {
+            actions = actions.child(
+                self.message_copy(key, item, "Copy message", &skills, cx)
+                    .opacity(0.)
+                    .group_hover("user-message", |s| s.opacity(1.))
+                    .focus(|s| s.opacity(1.)),
+            );
+        }
+        root.child(
+            actions.child(
+                div()
+                    .opacity(0.)
+                    .group_hover("user-message", |s| s.opacity(1.))
+                    .child(timestamp(item.created_at_ms)),
+            ),
+        )
+        .into_any_element()
+    }
+
+    fn item(
+        &self,
+        key: TabId,
+        item: &HistoryItem,
+        pref: SessionViewPreferences,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Option<AnyElement> {
+        self.render_item(key, item, pref, None, window, cx)
+    }
+
+    fn render_item(
+        &self,
+        key: TabId,
+        item: &HistoryItem,
+        pref: SessionViewPreferences,
+        final_turn: Option<&TurnOverview>,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Option<AnyElement> {
+        let p = transcript(self.palette);
+        let tab = &self.tabs[&key];
+        let id = format!("item-{key}-{}", item.id);
+        let mut body = column().w_full().gap(px(5.));
+        match item.kind {
+            ItemKind::UserMessage => return Some(self.user_bubble(key, item, window, cx)),
+            ItemKind::AssistantMessage => {
+                let text = &item.text.preview;
+                let rich = final_turn.is_some_and(|turn| can_enhance(&item.session_id, turn, item))
+                    && tab.session.as_ref() == Some(&item.session_id)
+                    && tab.opening.is_none()
+                    && tab.history.as_ref().is_some_and(|h| {
+                        h.control.session_id == item.session_id
+                            && h.control.summary.id == item.session_id
+                            && self
+                                .summary(key)
+                                .is_some_and(|s| s.workspace == h.control.summary.workspace)
+                    });
+                if !rich {
+                    body = body.child(message::assistant(&id, text, item.completed, p, window, cx));
+                    if !item.text.complete {
+                        body = body.child(self.more_text(key, &item.text, cx));
+                    }
+                    return Some(body.into_any_element());
+                }
+                let selection = self.passage_handler(key, item, cx);
+                if text.contains(']') {
+                    let workspace = self.summary(key)?.workspace.as_str();
+                    for (index, block) in links::blocks(text, workspace).into_iter().enumerate() {
+                        let node = format!(
+                            "{id}-{}-{}-{index}",
+                            tab.generation, item.text.text_ref.revision
+                        );
+                        let audio = matches!(&block, Block::Audio { .. });
+                        body = body.child(match block {
+                            Block::Markdown(text) => {
+                                let files =
+                                    self.message_files(key, &item.session_id, workspace, cx);
+                                message::reply(
+                                    &node,
+                                    &text,
+                                    p,
+                                    files,
+                                    selection.clone(),
+                                    window,
+                                    cx,
+                                )
+                            }
+                            Block::Page { label, path } => self.page_link(
+                                pages::Page {
+                                    tab: key,
+                                    generation: tab.generation,
+                                    origin: pages::Origin::Reply {
+                                        turn: item.turn_id.clone(),
+                                        item: item.id.clone(),
+                                        reference: item.text.text_ref.clone(),
+                                        index,
+                                    },
+                                    session: item.session_id.clone(),
+                                    workspace: workspace.to_owned(),
+                                    id: node,
+                                    label,
+                                    path,
+                                },
+                                window,
+                                cx,
+                            ),
+                            Block::Audio { label, path } | Block::Image { label, path } => {
+                                let session = tab.session.as_deref()?;
+                                let card = tab.media.update(cx, |media, cx| {
+                                    media.render_item(session, &path, &label, audio, p, window, cx)
+                                });
+                                div().id(node).w_full().child(card).into_any_element()
+                            }
+                            Block::File { label, path } => {
+                                let session = item.session_id.clone();
+                                button(node, label, p, cx, move |this, w, cx| {
+                                    this.file_link(
+                                        key,
+                                        &session,
+                                        links::FileReference::at_path(path.clone()),
+                                        w,
+                                        cx,
+                                    )
+                                })
+                                .text_color(p.accent)
+                                .into_any_element()
+                            }
+                        });
+                    }
+                } else {
+                    body = body.child(message::reply(&id, text, p, None, selection, window, cx));
+                }
+            }
+            ItemKind::Notice => body = body.child(caption(item.text.preview.clone(), p)),
+            _ => {
+                let reasoning = item.kind == ItemKind::Reasoning;
+                if reasoning && pref.reasoning == ReasoningDetail::Hidden {
+                    return None;
+                }
+                let visible = if reasoning {
+                    pref.reasoning == ReasoningDetail::Open
+                } else {
+                    if item.kind == ItemKind::CommandExecution {
+                        pref.command_output == ToolDetail::Open
+                    } else {
+                        pref.tool_calls == ToolDetail::Open
+                            || item.kind == ItemKind::Plan
+                            || !item.completed
+                    }
+                };
+                let open = visible != tab.expanded.contains(&id);
+                let (glyph, label) = match item.kind {
+                    ItemKind::Reasoning => ("brain", "Thinking"),
+                    ItemKind::Tool | ItemKind::McpToolCall => ("wrench", "Tool call"),
+                    ItemKind::WebSearch => ("globe", "Web search"),
+                    ItemKind::Plan => ("list-checks", "Plan"),
+                    ItemKind::FileChange => ("file-pen", "Changes"),
+                    ItemKind::Subagent => ("users", "Subagent"),
+                    _ => ("terminal", "Command"),
+                };
+                let title = item
+                    .work
+                    .as_ref()
+                    .map(|w| w.title.preview.as_str())
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or(label);
+                let color = if item
+                    .work
+                    .as_ref()
+                    .is_some_and(|w| w.status == WorkStatus::Failed)
+                {
+                    p.danger
+                } else {
+                    p.muted
+                };
+                body = body.child(
+                    action(id.clone(), title.to_owned(), p, cx, move |this, _, cx| {
+                        this.fold(key, &id, cx)
+                    })
+                    .gap(px(7.))
+                    .w_full()
+                    .px(px(4.))
+                    .text_size(px(p.ui_size - 1.))
+                    .text_color(color)
+                    .child(mark(glyph, 14., color))
+                    .child(div().truncate().min_w_0().child(title.to_owned()))
+                    .child(mark(
+                        if open {
+                            "chevron-down"
+                        } else {
+                            "chevron-right"
+                        },
+                        12.,
+                        p.muted,
+                    )),
+                );
+                if open {
+                    let output = item
+                        .work
+                        .as_ref()
+                        .map(|w| &w.output)
+                        .filter(|v| !v.preview.is_empty())
+                        .unwrap_or(&item.text);
+                    body = body.child(
+                        div()
+                            .id(format!("output-{key}-{}", item.id))
+                            .overflow_y_scroll()
+                            .max_h(px(280.))
+                            .px(px(12.))
+                            .py(px(9.))
+                            .rounded(px(8.))
+                            .bg(p.code)
+                            .text_size(px(p.code_size))
+                            .font_family(
+                                theme::Fonts::from_settings(&self.model.settings)
+                                    .code
+                                    .families[0],
+                            )
+                            .child(output.preview.clone()),
+                    );
+                    if !output.complete && output.text_ref != item.text.text_ref {
+                        body = body.child(self.more_text(key, output, cx));
+                    }
+                }
+            }
+        }
+        if !item.text.complete {
+            body = body.child(self.more_text(key, &item.text, cx));
+        }
+        Some(body.into_any_element())
+    }
+
+    fn fold(&mut self, key: TabId, id: &str, cx: &mut Cx) {
+        if let Some(tab) = self.tabs.get_mut(&key) {
+            if !tab.expanded.remove(id) {
+                tab.expanded.insert(id.to_owned());
+            }
+            if id.starts_with("turn-work-") {
+                self.prune_pages(key, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    fn more_text(&self, key: TabId, text: &HistoryTextValue, cx: &Cx) -> Stateful<Div> {
+        let value = text.clone();
+        button(
+            format!(
+                "read-{key}-{}-{:?}",
+                text.text_ref.id, text.text_ref.revision
+            ),
+            "Show full text",
+            self.palette,
+            cx,
+            move |this, w, cx| {
+                this.expand_text(key, value.clone(), w, cx);
+            },
+        )
+    }
+
+    fn expand_text(&mut self, key: TabId, value: HistoryTextValue, window: &Window, cx: &mut Cx) {
+        let Some(tab) = self.tabs.get(&key) else {
+            return;
+        };
+        let Some(session) = tab.session.clone() else {
+            return;
+        };
+        let generation = tab.generation;
+        let epoch = self.model.snapshot.epoch.clone();
+        let engine = self.host.engine.clone();
+        let read =
+            tokio::task::spawn_blocking(move || History::expand(&engine, &epoch, &session, &value));
+        cx.spawn_in(window, async move |this, cx| {
+            let result = read.await.map_err(|e| e.to_string()).and_then(|x| x);
+            let _ = this.update_in(cx, |this, _, cx| {
+                if let Some(tab) = this
+                    .tabs
+                    .get_mut(&key)
+                    .filter(|t| t.generation == generation)
+                    && let Some(h) = tab.history.as_mut()
+                {
+                    match result {
+                        Ok(value) => {
+                            if !h.install_text(&value) {
+                                tab.fault = Some("This text changed. Reopen the message.".into());
+                            }
+                        }
+                        Err(error) => tab.fault = Some(error),
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn older_items(
+        &mut self,
+        key: TabId,
+        turn: String,
+        cursor: String,
+        window: &Window,
+        cx: &mut Cx,
+    ) {
+        let Some(tab) = self.tabs.get(&key) else {
+            return;
+        };
+        let Some(session) = tab.session.clone() else {
+            return;
+        };
+        let generation = tab.generation;
+        let engine = self.host.engine.clone();
+        let read = tokio::task::spawn_blocking(move || {
+            History::older_items(&engine, &session, &turn, cursor)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = read.await.map_err(|e| e.to_string()).and_then(|x| x);
+            let _ = this.update_in(cx, |this, _, cx| {
+                if let Some(tab) = this
+                    .tabs
+                    .get_mut(&key)
+                    .filter(|t| t.generation == generation)
+                    && let Some(h) = tab.history.as_mut()
+                {
+                    match result {
+                        Ok(page) => {
+                            h.prepend_items(page);
+                        }
+                        Err(error) => tab.fault = Some(error),
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+#[cfg(test)]
+mod final_reply_tests {
+    use super::{HistoryItem, TurnOverview, TurnStatus, answer, can_enhance};
+    use serde_json::json;
+
+    #[test]
+    fn only_the_settled_same_session_message_can_promote_a_page_or_visual() {
+        let text = json!({"preview":"[Report](report.html)","complete":true,"byteLength":"21","textRef":{"id":"output","revision":"3"}});
+        let mut message: HistoryItem = serde_json::from_value(json!({
+            "id":"a","turnId":"t","sessionId":"s","position":1,
+            "kind":"assistantMessage","completed":true,"createdAtMs":2,"text":text
+        }))
+        .unwrap();
+        let mut turn: TurnOverview = serde_json::from_value(json!({
+            "id":"t","sessionId":"s","position":1,"origin":"user","status":"working",
+            "startedAtMs":1,"modelProvider":text,"modelId":text,"runtimeMode":text,
+            "itemCount":2,"requestCount":0,"noticeCount":0,"planCount":0,
+            "hasUnfinishedContent":false,"hasUnfinishedMessageContent":false
+        }))
+        .unwrap();
+        turn.final_assistant_message = Some(message.clone());
+        assert!(!can_enhance("s", &turn, &message));
+        turn.status = TurnStatus::Completed;
+        assert!(can_enhance("s", &turn, &message));
+        assert!(!can_enhance("another", &turn, &message));
+        message.child_item_id = Some("child".into());
+        assert!(!can_enhance("s", &turn, &message));
+        message.child_item_id = None;
+        message.text.complete = false;
+        assert!(!can_enhance("s", &turn, &message));
+        message.text.complete = true;
+        message.text.text_ref.revision = "4".into();
+        assert!(!can_enhance("s", &turn, &message));
+        turn.final_assistant_message = None;
+        let items = [message];
+        let fallback = answer(&turn, &items).expect("readable fallback");
+        assert!(!can_enhance("s", &turn, fallback));
+    }
+}

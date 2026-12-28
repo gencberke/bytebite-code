@@ -1,0 +1,444 @@
+//! Focus ownership for transient views. Only a visible surface may subscribe to
+//! live usage, offer suggestions or continue a pending branch switch.
+use super::*;
+
+pub(super) const REMOTE_LOSS: &str = "Remote attachments, unsent answers, unsaved draft text and queue edits kept only in this window will be lost.";
+
+impl Desktop {
+    pub(super) fn leave_peer(&mut self, cx: &mut Cx) -> bool {
+        if self.closing || self.switching_peer {
+            return false;
+        }
+        if let Some(peer) = &self.peer {
+            if !peer.read(cx).can_close() {
+                return false;
+            }
+            self.remote_drafts = peer.update(cx, |view, cx| view.leave(cx));
+            self.peer = None;
+        }
+        true
+    }
+
+    pub(super) fn covered(&self) -> bool {
+        self.settings
+            || self.onboarding()
+            || self.library
+            || self.search.is_some()
+            || self.peer.is_some()
+    }
+
+    pub(super) fn dismiss(&mut self, cx: &mut Cx) -> bool {
+        if self
+            .checkout
+            .as_ref()
+            .is_some_and(|v| !v.read(cx).can_close())
+        {
+            return false;
+        }
+        self.dismiss_attachment(cx);
+        self.sidebar_state.dismiss();
+        self.menu_trigger = None;
+        self.preparing = None;
+        self.checkout = None;
+        match self.popover.take() {
+            Some(Popover::Detail) => self.details = None,
+            Some(Popover::Model(_)) => self.model_picker = None,
+            Some(Popover::Workspace(_)) => self.close_workspace_picker(),
+            Some(Popover::Environment) => {
+                self.environment.dismiss();
+            }
+            Some(Popover::Usage | Popover::Resources) => self.sync_usage_watch(cx),
+            Some(Popover::Archive) => {
+                self.archives = None;
+                self.archive_generation += 1;
+            }
+            None => return true,
+            _ => {}
+        }
+        cx.notify();
+        true
+    }
+
+    pub(super) fn toggle(&mut self, which: Popover, window: &mut Window, cx: &mut Cx) {
+        let closing = self.popover.as_ref() == Some(&which);
+        if !self.dismiss(cx) {
+            return;
+        }
+        if closing {
+            self.focus_editor(window, cx);
+            return;
+        }
+        self.pages.cover();
+        self.suggestions.update(cx, |v, cx| v.hide(cx));
+        match which {
+            Popover::Detail => self.read_details(cx),
+            Popover::Workspace(_) => self.open_workspace_picker(window, cx),
+            _ => {}
+        }
+        self.menu_anchor = Bounds::new(window.mouse_position(), Size::default());
+        self.popover = Some(which);
+        self.sync_usage_watch(cx);
+        cx.notify();
+    }
+
+    pub(super) fn open_peer(
+        &mut self,
+        peer: crate::remote::Peer,
+        label: String,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
+        if self.closing
+            || self.switching_peer
+            || self.peer.is_some()
+            || !self.dismiss(cx)
+            || !self.preferences.read(cx).can_close()
+        {
+            return;
+        }
+        let Some(retained) = self.remote_drafts.take_for(&peer) else {
+            self.switching_peer = true;
+            let answer = window.prompt(
+                PromptLevel::Warning,
+                "Discard unsaved work from the previous remote connection?",
+                Some(REMOTE_LOSS),
+                &[
+                    PromptButton::cancel("Cancel"),
+                    PromptButton::new("Discard and switch"),
+                ],
+                cx,
+            );
+            cx.spawn_in(window, async move |this, cx| {
+                let discard = answer.await == Ok(1);
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.switching_peer = false;
+                    if discard && !this.closing && this.preferences.read(cx).can_close() {
+                        this.remote_drafts = Retained::default();
+                        this.enter_peer(peer, label, Retained::default(), window, cx);
+                    }
+                });
+            })
+            .detach();
+            return;
+        };
+        self.enter_peer(peer, label, retained, window, cx);
+    }
+
+    fn enter_peer(
+        &mut self,
+        peer: crate::remote::Peer,
+        label: String,
+        retained: Retained,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
+        self.settings = false;
+        self.library = false;
+        self.search = None;
+        let view = cx
+            .new(|cx| PeerView::new(self.remote.clone(), peer, label, self.palette, retained, cx));
+        cx.subscribe_in(
+            &view,
+            window,
+            |this, source, event: &PeerEvent, window, cx| {
+                if this.peer.as_ref() != Some(source) || !this.leave_peer(cx) {
+                    return;
+                }
+                match event {
+                    PeerEvent::Close => {
+                        this.sync_surface(window, cx);
+                        this.focus_editor(window, cx);
+                    }
+                    PeerEvent::Settings => this.show_settings(false, window, cx),
+                }
+            },
+        )
+        .detach();
+        self.peer = Some(view);
+        self.focus.focus(window, cx);
+        self.sync_surface(window, cx);
+    }
+
+    pub(super) fn show_extensions(
+        &mut self,
+        filter: Option<(&str, &str, &str, bool)>,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
+        if !self.dismiss(cx)
+            || self.onboarding()
+            || self.settings && !self.preferences.read(cx).can_close()
+            || !self.leave_peer(cx)
+        {
+            return;
+        }
+        self.library = true;
+        self.track_section(chrome::Section::Extensions);
+        self.settings = false;
+        self.search = None;
+        self.focus.focus(window, cx);
+        self.sync_surface(window, cx);
+        if let Some((instance, workspace, query, no_match)) = filter {
+            self.extensions.update(cx, |view, cx| {
+                view.show_commands(instance, workspace, query, no_match, window, cx)
+            });
+        }
+    }
+
+    pub(super) fn extension_event(
+        &mut self,
+        event: &ExtensionsEvent,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
+        self.library = false;
+        match event {
+            ExtensionsEvent::OpenSession(session) => {
+                self.open(Some(session.clone()), false, window, cx)
+            }
+            ExtensionsEvent::Ask(text) => {
+                self.open(None, true, window, cx);
+                if let Some(tab) = self
+                    .tabs
+                    .get_mut(&self.active)
+                    .filter(|t| t.session.is_none())
+                {
+                    tab.draft.append_text(text);
+                    tab.input.update(cx, |input, cx| {
+                        input.set_value(navigation::editor_text(&tab.draft.text), window, cx)
+                    });
+                    self.persist(self.active);
+                }
+            }
+        }
+        self.sync_surface(window, cx);
+        self.focus_editor(window, cx);
+    }
+
+    pub(super) fn suggest(&self, window: &mut Window, cx: &mut Cx) {
+        let editor = self
+            .tabs
+            .get(&self.active)
+            .filter(|_| {
+                !self.covered()
+                    && !self.is_side(self.active)
+                    && !self.side_focused(window, cx)
+                    && self.popover.is_none()
+            })
+            .and_then(|tab| {
+                let input = tab.input.read(cx);
+                (!input.is_composing() && input.selected_range().is_empty())
+                    .then_some((&tab.draft.text, input.cursor()))
+            });
+        self.suggestions.update(cx, |list, cx| match editor {
+            Some((text, cursor)) => list.sync(
+                &self.model,
+                self.summary(self.active),
+                text,
+                cursor,
+                self.palette,
+                window,
+                cx,
+            ),
+            None => list.hide(cx),
+        });
+    }
+
+    pub(super) fn command_event(
+        &mut self,
+        event: &CommandsEvent,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
+        if self.covered() {
+            return;
+        }
+        match event {
+            CommandsEvent::Close => {}
+            CommandsEvent::Replace {
+                expected,
+                text,
+                cursor_byte,
+                skill,
+            } => {
+                let Some(tab) = self.tabs.get_mut(&self.active) else {
+                    return;
+                };
+                if &tab.draft.text != expected || !text.is_char_boundary(*cursor_byte) {
+                    return;
+                }
+                if let Some(skill) = skill {
+                    tab.draft.skills.retain(|s| s.name != skill.name);
+                    tab.draft.skills.push(skill.clone());
+                }
+                tab.draft.text = text.clone();
+                tab.input.update(cx, |input, cx| {
+                    input.set_value(navigation::editor_text(text), window, cx);
+                    input.set_selected_range(*cursor_byte..*cursor_byte, cx);
+                });
+                self.persist(self.active);
+            }
+            CommandsEvent::Manage {
+                instance,
+                workspace,
+                query,
+                no_match,
+            } => {
+                self.show_extensions(Some((instance, workspace, query, *no_match)), window, cx);
+                return;
+            }
+        }
+        self.focus_editor(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn branch(&mut self, key: TabId, prepare: bool, window: &mut Window, cx: &mut Cx) {
+        if !self.dismiss(cx) || self.covered() {
+            return;
+        }
+        let Some(tab) = self.tabs.get(&key) else {
+            return;
+        };
+        let target = tab
+            .session
+            .clone()
+            .map(|session_id| BranchTarget::Session { session_id })
+            .unwrap_or(BranchTarget::Draft);
+        let revision = if tab.session.is_none() {
+            self.model
+                .snapshot
+                .draft
+                .as_ref()
+                .map(|d| d.work_mode_revision.clone())
+        } else {
+            None
+        };
+        let request = if prepare {
+            let (Some(request), Some(revision)) = (tab.pending_branch.clone(), revision.clone())
+            else {
+                return;
+            };
+            self.preparing = Some((key, tab.draft.clone(), revision));
+            Some(request)
+        } else {
+            None
+        };
+        let editor = cx.new(|cx| {
+            Checkout::new(
+                self.host.engine.clone(),
+                target,
+                revision,
+                self.palette,
+                window,
+                cx,
+            )
+        });
+        cx.subscribe_in(
+            &editor,
+            window,
+            move |this, source, event: &CheckoutEvent, window, cx| {
+                if this.checkout.as_ref() != Some(&source) {
+                    return;
+                }
+                let prepared = this.preparing.take();
+                this.checkout = None;
+                this.popover = None;
+                match event {
+                    CheckoutEvent::Close => {}
+                    CheckoutEvent::Choose(command) => {
+                        this.send(command.as_ref().clone(), cx);
+                    }
+                    CheckoutEvent::Notice(message) => this.notice = Some(message.clone()),
+                    CheckoutEvent::Pending(request) => {
+                        if let Some(tab) = this.tabs.get_mut(&key) {
+                            tab.pending_branch = request.clone();
+                        }
+                    }
+                    CheckoutEvent::Ready => {
+                        if let Some(tab) = this.tabs.get_mut(&key) {
+                            tab.pending_branch = None;
+                        }
+                        if prepared.is_some_and(|(id, draft, revision)| {
+                            id == key
+                                && this.active == key
+                                && this
+                                    .tabs
+                                    .get(&key)
+                                    .is_some_and(|tab| tab.session.is_none() && tab.draft == draft)
+                                && this
+                                    .model
+                                    .snapshot
+                                    .draft
+                                    .as_ref()
+                                    .is_some_and(|d| d.work_mode_revision == revision)
+                        }) {
+                            this.submit(key, false, window, cx);
+                        } else {
+                            this.notice =
+                                Some("The draft changed. Check the branch and send again.".into());
+                        }
+                    }
+                }
+                this.focus_editor(window, cx);
+                cx.notify();
+            },
+        )
+        .detach();
+        self.pages.cover();
+        self.popover = Some(Popover::Checkout);
+        self.checkout = Some(editor.clone());
+        if let Some(request) = request {
+            editor.update(cx, |v, cx| v.prepare(request, cx));
+        }
+        cx.notify();
+    }
+
+    pub(super) fn open_archive(
+        &mut self,
+        cursor: Option<String>,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
+        if cursor.is_none() {
+            self.toggle(Popover::Archive, window, cx);
+            if self.popover != Some(Popover::Archive) {
+                return;
+            }
+        }
+        self.archive_generation += 1;
+        let generation = self.archive_generation;
+        let engine = self.host.engine.clone();
+        let job = tokio::task::spawn_blocking(move || {
+            engine.read_archived_sessions(bytebite_code_contracts::ArchivedSessionQuery {
+                cursor,
+                limit: Some(40),
+            })
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = job
+                .await
+                .unwrap_or_else(|_| Err("Failed to open the archive.".into()));
+            let _ = this.update_in(cx, |this, _, cx| {
+                if generation != this.archive_generation || this.popover != Some(Popover::Archive) {
+                    return;
+                }
+                match result {
+                    Ok(page) => {
+                        if let Some(old) = &mut this.archives {
+                            old.sessions.extend(page.sessions);
+                            old.next_cursor = page.next_cursor;
+                        } else {
+                            this.archives = Some(page);
+                        }
+                    }
+                    Err(error) => {
+                        this.dismiss(cx);
+                        this.notice = Some(error);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}

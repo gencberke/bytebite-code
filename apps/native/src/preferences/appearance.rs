@@ -1,0 +1,347 @@
+mod colors;
+mod previews;
+mod scenes;
+use super::{
+    controls::{actions, button, column},
+    *,
+};
+use bytebite_code_contracts::{
+    APPEARANCE_SETTING_KEY, AppearanceMode, CODE_FONT_SIZES, CONVERSATION_FONT_SIZES, CodeFont,
+    ColorTheme, ConversationFont, InterfaceFont, MotionPreference, NewSessionScene,
+    SceneBehindText, SceneMovement, SceneStrength, Translucency, UI_FONT_SIZES,
+};
+use std::ops::RangeInclusive;
+
+#[derive(Default)]
+pub(super) struct Look {
+    pub(super) scroll: ScrollHandle,
+    pub(super) pinned: bool,
+    fields: Option<colors::Fields>,
+    field_state: Option<(AppearancePreferences, WindowAppearance)>,
+    stills: Vec<Entity<Scene>>,
+    stills_settings: Option<(AppearancePreferences, bool)>,
+    pub(super) session: bool,
+    copied: bool,
+}
+impl Look {
+    pub(super) fn invalidate_stills(&mut self) {
+        self.stills_settings = None;
+    }
+    pub(super) fn needs_fields(&self, value: &AppearancePreferences, window: &Window) -> bool {
+        self.field_state
+            .as_ref()
+            .is_none_or(|(a, mode)| a != value || *mode != window.appearance())
+    }
+}
+
+const MODES: [(AppearanceMode, &str); 3] = [
+    (AppearanceMode::System, "System"),
+    (AppearanceMode::Light, "Light"),
+    (AppearanceMode::Dark, "Dark"),
+];
+
+const THEMES: [(ColorTheme, &str); 8] = [
+    (ColorTheme::Neutral, "Neutral"),
+    (ColorTheme::Graphite, "Graphite"),
+    (ColorTheme::Warm, "Warm"),
+    (ColorTheme::Cool, "Cool"),
+    (ColorTheme::Midnight, "Midnight"),
+    (ColorTheme::Forest, "Forest"),
+    (ColorTheme::Ember, "Ember"),
+    (ColorTheme::Orchid, "Orchid"),
+];
+
+fn preset(value: &mut AppearancePreferences, theme: ColorTheme, dark: bool) {
+    value.color_theme = theme;
+    if dark {
+        value.dark_colors = None;
+    } else {
+        value.light_colors = None;
+    }
+}
+
+impl Preferences {
+    fn appearance_change(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut AppearancePreferences),
+    ) {
+        let mut value =
+            AppearancePreferences::from_setting(self.editing_value(APPEARANCE_SETTING_KEY));
+        let before = value.clone();
+        change(&mut value);
+        if value != before {
+            self.save(APPEARANCE_SETTING_KEY, json!(value), cx);
+        }
+    }
+
+    pub(super) fn basics(&self, cx: &Context<Self>) -> Div {
+        let choices = [
+            (ColorTheme::Neutral, "Neutral"),
+            (ColorTheme::Warm, "Warm"),
+            (ColorTheme::Cool, "Cool"),
+        ];
+        self.card()
+            .child(self.choices(
+                "Theme",
+                "",
+                self.appearance.mode,
+                &MODES,
+                cx,
+                |this, mode, cx| this.appearance_change(cx, |a| a.mode = mode),
+            ))
+            .child(self.choices(
+                "Color theme",
+                "",
+                self.appearance.color_theme,
+                &choices,
+                cx,
+                |this, theme, cx| this.appearance_change(cx, |a| a.color_theme = theme),
+            ))
+            .child(self.editor(cx))
+    }
+
+    fn swatches(&self, cx: &Context<Self>) -> Div {
+        let dark = self.shown_dark();
+        let custom = if dark {
+            self.appearance.dark_colors.is_some()
+        } else {
+            self.appearance.light_colors.is_some()
+        };
+        let mut tiles = div().flex().flex_wrap().px_3().py(px(9.));
+        for (index, (theme, name)) in THEMES
+            .into_iter()
+            .map(|(t, n)| (Some(t), n))
+            .chain(custom.then_some((None, "Custom")))
+            .enumerate()
+        {
+            let colors = theme.map_or(self.palette, |t| {
+                Palette::from_theme(t, dark, self.appearance.contrast)
+            });
+            let chosen = theme == (!custom).then_some(self.appearance.color_theme);
+            let tile = Button::new(("appearance-preset", index))
+                .ghost()
+                .w_full()
+                .h(px(92.))
+                .px(px(7.))
+                .rounded(px(8.))
+                .selected(chosen)
+                .when(chosen, |b| {
+                    b.bg(self.palette.foreground.opacity(0.15))
+                        .border_1()
+                        .border_color(self.palette.border)
+                })
+                .accessibility_label(name)
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_1p5()
+                        .child(previews::swatch(colors))
+                        .child(
+                            self.note(name)
+                                .text_color(if chosen {
+                                    self.palette.foreground
+                                } else {
+                                    self.palette.muted
+                                })
+                                .font_weight(FontWeight::MEDIUM),
+                        ),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(theme) = theme {
+                        this.appearance_change(cx, |a| preset(a, theme, dark));
+                    }
+                }));
+            tiles = tiles.child(
+                div()
+                    .w(relative(if self.panel_width < 576. { 0.5 } else { 0.25 }))
+                    .p(px(1.))
+                    .child(tile),
+            );
+        }
+        tiles
+    }
+
+    fn area<T: Copy + PartialEq + 'static>(
+        &self,
+        title: &'static str,
+        detail: &'static str,
+        range: RangeInclusive<u8>,
+        size: fn(&mut AppearancePreferences) -> &mut u8,
+        font: fn(&mut AppearancePreferences) -> &mut T,
+        fonts: &[(T, &str)],
+        cx: &Context<Self>,
+    ) -> Div {
+        let mut value = self.appearance.clone();
+        let current = *size(&mut value);
+        let font_choice = self.select_control(
+            title,
+            144.,
+            *font(&mut value),
+            fonts
+                .iter()
+                .map(|(f, n)| (*f, n.to_string(), true))
+                .collect(),
+            cx,
+            move |this, new, cx| this.appearance_change(cx, |a| *font(a) = new),
+        );
+        let control = actions().child(font_choice).child(
+            actions()
+                .gap_0()
+                .bg(self.palette.code)
+                .rounded_md()
+                .child(
+                    button((title, 0usize), "−", cx, move |this, _, cx| {
+                        this.appearance_change(cx, |a| *size(a) = current.saturating_sub(1))
+                    })
+                    .ghost()
+                    .w(px(28.))
+                    .px_0()
+                    .disabled(current <= *range.start())
+                    .accessibility_label(format!("Smaller {} text", title.to_lowercase())),
+                )
+                .child(
+                    div()
+                        .w(px(44.))
+                        .text_center()
+                        .child(format!("{current} px")),
+                )
+                .child(
+                    button((title, 1usize), "+", cx, move |this, _, cx| {
+                        this.appearance_change(cx, |a| *size(a) = current.saturating_add(1))
+                    })
+                    .ghost()
+                    .w(px(28.))
+                    .px_0()
+                    .disabled(current >= *range.end())
+                    .accessibility_label(format!("Larger {} text", title.to_lowercase())),
+                ),
+        );
+        self.row(title, detail, control)
+    }
+
+    pub(super) fn appearance_page(&self, cx: &Context<Self>) -> Div {
+        use Translucency::*;
+        let mac = cfg!(target_os = "macos");
+        let opacity = match (mac, self.appearance.translucency) {
+            (false, Min) => Low,
+            (false, MediumLow) => Medium,
+            (_, v) => v,
+        };
+        let levels = [
+            (Off, "Off"),
+            (Min, "10%"),
+            (Low, "20%"),
+            (MediumLow, "30%"),
+            (Medium, "40%"),
+            (High, "60%"),
+            (Max, "80%"),
+        ]
+        .into_iter()
+        .filter(|(v, _)| mac || !matches!(v, Min | MediumLow))
+        .collect::<Vec<_>>();
+        let theme = self
+            .card()
+            .child(self.swatches(cx))
+            .child(self.choices(
+                "Mode",
+                "",
+                self.appearance.mode,
+                &MODES,
+                cx,
+                |this, mode, cx| this.appearance_change(cx, |a| a.mode = mode),
+            ))
+            .child(self.choices(
+                "Transparency",
+                "Shows the desktop through the window. Conversations stay more opaque.",
+                opacity,
+                &levels,
+                cx,
+                |this, v, cx| this.appearance_change(cx, |a| a.translucency = v),
+            ))
+            .child(self.choices(
+                "Motion",
+                "Reduced turns off animations and shows replies as they arrive.",
+                self.appearance.motion,
+                &[
+                    (MotionPreference::System, "System"),
+                    (MotionPreference::Full, "Full"),
+                    (MotionPreference::Reduced, "Reduced"),
+                ],
+                cx,
+                |this, v, cx| this.appearance_change(cx, |a| a.motion = v),
+            ));
+        let text = self
+            .card()
+            .child(self.area(
+                "Sidebar",
+                "Sessions, tabs, menus and settings.",
+                UI_FONT_SIZES,
+                |a| &mut a.ui_font_size,
+                |a| &mut a.font,
+                &[
+                    (InterfaceFont::System, "System"),
+                    (InterfaceFont::Geist, "Geist"),
+                ],
+                cx,
+            ))
+            .child(self.area(
+                "Conversation",
+                "Messages, tool lines and the composer.",
+                CONVERSATION_FONT_SIZES,
+                |a| &mut a.conversation_font_size,
+                |a| &mut a.conversation_font,
+                &[
+                    (ConversationFont::System, "System"),
+                    (ConversationFont::Geist, "Geist"),
+                    (ConversationFont::Serif, "Serif"),
+                ],
+                cx,
+            ))
+            .child(self.area(
+                "Code",
+                "Code blocks, diffs and command output.",
+                CODE_FONT_SIZES,
+                |a| &mut a.code_font_size,
+                |a| &mut a.code_font,
+                &[
+                    (CodeFont::System, "System mono"),
+                    (CodeFont::Classic, "Classic mono"),
+                ],
+                cx,
+            ));
+        column()
+            .child(if self.look.pinned {
+                div()
+                    .h(px(500. * self.content_width() / 1240. + 8.))
+                    .flex_shrink_0()
+            } else {
+                self.app_picture()
+            })
+            .child(self.section("Theme", theme))
+            .child(self.color_panel(cx))
+            .child(self.section("Text", text))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[::core::prelude::v1::test]
+    fn changing_a_dark_preset_keeps_light_customizations_and_scene_preferences() {
+        let mut preferences = AppearancePreferences::from_setting(&json!({
+            "lightColors": {"accent":"#336699", "background":"#ffffff", "text":"#000000"},
+            "darkColors": {"accent":"#996633", "background":"#000000", "text":"#ffffff"},
+            "sceneMovement":"slow"
+        }));
+        let light = preferences.light_colors.clone();
+        preset(&mut preferences, ColorTheme::Orchid, true);
+        assert!(light.is_some());
+        assert_eq!(preferences.light_colors, light);
+        assert!(preferences.dark_colors.is_none());
+        assert_eq!(preferences.scene_movement, SceneMovement::Slow);
+    }
+}

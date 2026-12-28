@@ -1,0 +1,152 @@
+use super::*;
+use bytebite_code_contracts::{HistoryWindow, SubagentOrigin};
+
+#[derive(Default)]
+pub(super) struct Overview {
+    pub agents: String,
+    pub additions: u64,
+    pub deletions: u64,
+}
+
+fn agents(engine: Engine, id: String) -> Result<String, String> {
+    let items = engine
+        .read_session_subagent_list(&id, HistoryWindow::Latest)
+        .map_err(|e| e.message)?;
+    let mut seen = std::collections::HashSet::new();
+    let (mut active, mut done) = (0, 0);
+    for child in items
+        .entries
+        .into_iter()
+        .rev()
+        .filter_map(|item| item.subagent)
+    {
+        if child.origin == Some(SubagentOrigin::Delegated)
+            && let Some(session) = child.child_session_id
+            && !seen.insert(session)
+        {
+            continue;
+        }
+        if child.state.is_terminal() {
+            done += 1
+        } else {
+            active += 1
+        }
+    }
+    let counts = match (active, done) {
+        (0, 0) => return Ok(String::new()),
+        (0, done) => format!("{done} done"),
+        (active, 0) => format!("{active} active"),
+        _ => format!("{active} active · {done} done"),
+    };
+    Ok(if items.has_older {
+        format!("Recent: {counts}")
+    } else {
+        counts
+    })
+}
+
+impl Inspector {
+    pub fn agent_summary(engine: Engine, session: String) -> Result<String, String> {
+        agents(engine, session)
+    }
+
+    pub async fn workspace_summary(
+        engine: Engine,
+        id: String,
+        workspace: String,
+    ) -> Result<String, String> {
+        let deadline = Instant::now() + Engine::WORKSPACE_CHANGES_LIMIT;
+        let page = changes::load(engine, id, workspace, deadline, changes::Read::Summary).await?;
+        Ok(if page.subtitle.is_empty() {
+            page.title
+        } else {
+            format!("{}   {}", page.title, page.subtitle)
+        })
+    }
+
+    pub fn changes_summary(&self, session: &SessionSummary) -> Option<&str> {
+        let current = self.session.as_ref()?;
+        if !self.visible
+            || current.id != session.id
+            || current.workspace != session.workspace
+            || !matches!(self.tabs.deck.current, Key::Tool(Tab::Changes | Tab::New))
+        {
+            return None;
+        }
+        Some(self.overview_label())
+    }
+
+    pub(super) fn overview_label(&self) -> &str {
+        if self.loading {
+            "Loading changes…"
+        } else if self.error.is_some() {
+            "Changes unavailable"
+        } else {
+            self.tabs
+                .deck
+                .summary
+                .as_deref()
+                .unwrap_or("Changes unavailable")
+        }
+    }
+
+    pub(in crate::inspector) fn read_overview(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = &self.session else { return };
+        let id = session.id.clone();
+        let workspace = session.workspace.clone();
+        let engine = self.engine.clone();
+        let deadline = Instant::now() + Engine::WORKSPACE_CHANGES_LIMIT;
+        self.tabs.overview = Default::default();
+        self.run(
+            window,
+            cx,
+            async move {
+                // The launcher needs names and counts only. Never retain patch bodies or
+                // expand the user's parked folder tree just to seed its search field.
+                let counts = changes::load(
+                    engine.clone(),
+                    id.clone(),
+                    workspace,
+                    deadline,
+                    changes::Read::Summary,
+                );
+                let files = files::root(engine.clone(), id.clone(), Default::default());
+                let (counts, files, children) =
+                    tokio::join!(counts, files, worker(move || agents(engine, id)));
+                Ok((counts, files, children))
+            },
+            |this, (counts, files, children)| {
+                if let Ok(root) = files {
+                    let names = files::TreeAnchor::capture(&root).files;
+                    if this.tabs.deck.binding.is_some() && this.tabs.deck.binding != root.binding {
+                        this.tabs.deck.forget_files();
+                    }
+                    this.tabs.deck.binding = root.binding;
+                    let paths = &mut this.tabs.deck.tree.files;
+                    paths.retain(|path| path.contains('/'));
+                    paths.extend(names);
+                }
+                let changes = counts.unwrap_or_else(|_| Page::new("Changes unavailable"));
+                this.remember_page(&changes);
+                let overview = &mut this.tabs.overview;
+                overview.agents = children.unwrap_or_default();
+                if !changes.subtitle.is_empty() {
+                    for row in changes.rows {
+                        if let Style::Change {
+                            additions,
+                            deletions,
+                        } = row.style
+                        {
+                            overview.additions += u64::from(additions);
+                            overview.deletions += u64::from(deletions);
+                        }
+                    }
+                }
+            },
+        );
+    }
+}

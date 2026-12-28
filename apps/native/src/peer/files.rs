@@ -1,0 +1,451 @@
+//! A file panel belongs to one live remote session. No transfer, picker,
+//! confirmation or preview state is shared across grants or persisted.
+mod local;
+mod protocol;
+mod render;
+
+use super::*;
+pub(super) use local::message_bytes;
+use local::{Picked, Staged};
+use protocol::{Page, Route, Transfer, Upload};
+use std::sync::Arc;
+
+impl PeerView {
+    pub(super) fn files_allowed(&self) -> bool {
+        !self.disconnected
+            && self.peer.permits(Scope::Read)
+            && (self.peer.permits(Scope::FileRead) || self.peer.permits(Scope::FileWrite))
+            && self.session.as_ref().is_some_and(|s| {
+                Some(&s.control.session_id) == self.selected.as_ref()
+                    && s.control.summary.archive.is_none()
+                    && self
+                        .snapshot
+                        .as_ref()
+                        .is_some_and(|snap| snap.epoch == s.control.epoch)
+            })
+    }
+
+    pub(super) fn toggle_files(&mut self, cx: &mut Context<Self>) {
+        if self.files.is_some() {
+            self.close_files(cx);
+            return;
+        }
+        if !self.files_allowed() {
+            return;
+        }
+        self.close_terminal(cx);
+        let Some(view) = &self.session else { return };
+        let route = Route {
+            remote: self.remote.clone(),
+            peer: self.peer.clone(),
+            session: view.control.session_id.clone(),
+            epoch: view.control.epoch.clone(),
+            workspace: view.control.summary.workspace.clone(),
+        };
+        self.files = Some(cx.new(|cx| Files::new(route, self.palette, cx)));
+        cx.notify();
+    }
+
+    pub(super) fn close_files(&mut self, cx: &mut Context<Self>) {
+        if let Some(files) = self.files.take() {
+            if files.read(cx).committing {
+                self.notice = Some(
+                    "Upload confirmation pending. Check the remote folder before retrying.".into(),
+                );
+            }
+            files.update(cx, |panel, cx| {
+                panel.closed = true;
+                panel.cancel(cx);
+            });
+            cx.notify();
+        }
+    }
+
+    pub(super) fn sync_files(&mut self, settled: bool, cx: &mut Context<Self>) {
+        let Some(panel) = &self.files else { return };
+        let route = &panel.read(cx).route;
+        if !self.files_allowed()
+            || route.peer != self.peer
+            || Some(&route.session) != self.selected.as_ref()
+            || self.session.as_ref().is_none_or(|s| {
+                s.control.epoch != route.epoch || s.control.summary.workspace != route.workspace
+            })
+        {
+            self.close_files(cx);
+        } else if settled {
+            panel.update(cx, |files, cx| files.invalidate(cx));
+        }
+    }
+}
+
+enum View {
+    Browse,
+    Upload {
+        local: Picked,
+        destination: Entity<InputState>,
+    },
+    Replace {
+        path: String,
+        size: u64,
+        upload: Upload,
+    },
+    Preview {
+        path: String,
+        content: Vec<SharedString>,
+        detail: String,
+    },
+    Download {
+        path: String,
+        bytes: Arc<Vec<u8>>,
+    },
+    Paused(Transfer),
+}
+
+pub(super) struct Files {
+    route: Route,
+    palette: Palette,
+    folder: String,
+    page: Option<Page>,
+    after: Option<String>,
+    view: View,
+    task: Option<Task<()>>,
+    progress: String,
+    notice: Option<String>,
+    pausable: bool,
+    pause: bool,
+    committing: bool,
+    stale: bool,
+    closed: bool,
+}
+
+impl Files {
+    fn new(route: Route, palette: Palette, cx: &mut Context<Self>) -> Self {
+        let mut panel = Self {
+            route,
+            palette,
+            folder: String::new(),
+            page: None,
+            after: None,
+            view: View::Browse,
+            task: None,
+            progress: String::new(),
+            notice: None,
+            pausable: false,
+            pause: false,
+            committing: false,
+            stale: false,
+            closed: false,
+        };
+        panel.refresh(cx);
+        panel
+    }
+    fn clear_task(&mut self) {
+        self.task = None;
+        self.progress.clear();
+        self.pausable = false;
+        self.pause = false;
+        self.committing = false;
+    }
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        let transfer = self.pausable || matches!(self.view, View::Paused(_));
+        self.clear_task();
+        self.view = View::Browse;
+        self.notice = transfer.then(|| {
+            "Stopped locally. The host discards unconfirmed transfers after 15 minutes of inactivity.".into()
+        });
+        if self.stale && !self.closed {
+            self.refresh(cx);
+        }
+        cx.notify();
+    }
+    fn invalidate(&mut self, cx: &mut Context<Self>) {
+        if self.task.is_none() && matches!(self.view, View::Browse | View::Preview { .. }) {
+            self.view = View::Browse;
+            self.refresh(cx);
+        } else {
+            self.stale = true;
+            cx.notify();
+        }
+    }
+
+    fn job<T: 'static>(
+        &mut self,
+        label: &str,
+        cx: &mut Context<Self>,
+        operation: impl Future<Output = protocol::Result<T>> + 'static,
+        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    ) {
+        if self.closed || self.task.is_some() {
+            return;
+        }
+        self.notice = None;
+        self.progress = label.into();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let outcome = operation.await;
+            let _ = this.update(cx, |files, cx| {
+                files.clear_task();
+                if files.closed {
+                    return;
+                }
+                match outcome {
+                    Ok(value) => done(files, value, cx),
+                    Err(error) => files.notice = Some(error),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.open(self.folder.clone(), None, cx);
+    }
+    fn open(&mut self, folder: String, after: Option<String>, cx: &mut Context<Self>) {
+        if self.closed || self.task.is_some() || !self.route.peer.permits(Scope::FileRead) {
+            return;
+        }
+        self.stale = false;
+        let route = self.route.clone();
+        let (path, cursor) = (folder.clone(), after.clone());
+        self.job(
+            "Reading folder…",
+            cx,
+            async move { route.list(path, cursor).await },
+            move |files, page, _| {
+                files.folder = folder;
+                files.after = after;
+                files.page = Some(page);
+            },
+        );
+    }
+
+    fn choose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.closed || self.task.is_some() || !self.route.peer.permits(Scope::FileWrite) {
+            return;
+        }
+        let pick = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Choose file to upload".into()),
+        });
+        self.progress = "Choosing a file…".into();
+        self.notice = None;
+        self.task = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = match pick.await {
+                Ok(Ok(Some(mut paths))) if paths.len() == 1 => {
+                    let path = paths.remove(0);
+                    tokio::task::spawn_blocking(move || Picked::open(path))
+                        .await
+                        .unwrap_or_else(|_| Err("Could not open the selected file.".into()))
+                        .map(Some)
+                }
+                Ok(Ok(None)) => Ok(None),
+                _ => Err("Could not choose the file.".into()),
+            };
+            let _ = this.update_in(cx, |files, window, cx| {
+                files.clear_task();
+                if files.closed {
+                    return;
+                }
+                match result {
+                    Ok(Some(local)) => {
+                        let initial = protocol::join(&files.folder, &local.name);
+                        let destination =
+                            cx.new(|cx| InputState::new(window, cx).default_value(initial));
+                        files.view = View::Upload { local, destination };
+                    }
+                    Ok(None) => (),
+                    Err(e) => files.notice = Some(e),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn upload(&mut self, cx: &mut Context<Self>) {
+        let View::Upload { destination, .. } = &self.view else {
+            return;
+        };
+        let path = destination.read(cx).value().to_string();
+        if let Err(error) = protocol::validate(&path) {
+            self.notice = Some(error);
+            cx.notify();
+            return;
+        }
+        let View::Upload { local, .. } = std::mem::replace(&mut self.view, View::Browse) else {
+            return;
+        };
+        let route = self.route.clone();
+        let target = path.clone();
+        self.job(
+            "Checking file and destination…",
+            cx,
+            async move {
+                let upload = tokio::task::spawn_blocking(move || local.read())
+                    .await
+                    .map_err(|_| "Could not read the file.")??;
+                let current = route.inspect(&target).await?;
+                Ok((upload, current))
+            },
+            move |files, (mut upload, current), cx| {
+                if let Some((version, size)) = current {
+                    upload.version = Some(version);
+                    files.view = View::Replace { path, size, upload };
+                } else {
+                    files.begin(path, Some(upload), false, cx);
+                }
+            },
+        );
+    }
+
+    fn begin(
+        &mut self,
+        path: String,
+        upload: Option<Upload>,
+        preview: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let route = self.route.clone();
+        self.job(
+            "Checking transfer…",
+            cx,
+            route.begin(path, upload, preview),
+            |files, transfer, cx| files.drive(transfer, false, cx),
+        );
+    }
+
+    fn drive(&mut self, mut transfer: Transfer, resume: bool, cx: &mut Context<Self>) {
+        if self.closed || self.task.is_some() {
+            return;
+        }
+        let label = if transfer.upload() {
+            "Uploading"
+        } else if transfer.preview {
+            "Reading preview"
+        } else {
+            "Downloading"
+        };
+        self.pausable = !transfer.preview;
+        self.progress = format!("{label}…");
+        self.notice = None;
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let operation = async {
+                if resume {
+                    transfer.resume().await?;
+                }
+                while transfer.more() {
+                    transfer.step().await?;
+                    let pause = this
+                        .update(cx, |files, cx| {
+                            files.progress =
+                                format!("{label} · {} / {} bytes", transfer.offset, transfer.size);
+                            cx.notify();
+                            files.pause
+                        })
+                        .map_err(|_| "Files closed.")?;
+                    if pause {
+                        return Ok(View::Paused(transfer));
+                    }
+                }
+                let path = transfer.path.clone();
+                let writing = transfer.upload();
+                this.update(cx, |files, cx| {
+                    files.pausable = false;
+                    files.committing = writing;
+                    files.progress = if writing {
+                        "Committing upload…"
+                    } else {
+                        "Verifying file…"
+                    }
+                    .into();
+                    cx.notify();
+                })
+                .map_err(|_| "Files closed.")?;
+                if writing {
+                    transfer.commit().await?;
+                    return Ok(View::Browse);
+                }
+                let (preview, size) = (transfer.preview, transfer.size);
+                let bytes = transfer.verified().await?;
+                if preview {
+                    let (content, detail) = render::preview(bytes, size);
+                    Ok(View::Preview {
+                        path,
+                        content,
+                        detail,
+                    })
+                } else {
+                    Ok(View::Download {
+                        path,
+                        bytes: Arc::new(bytes),
+                    })
+                }
+            };
+            let result: protocol::Result<View> = operation.await;
+            let _ = this.update(cx, |files, cx| {
+                files.clear_task();
+                if files.closed {
+                    return;
+                }
+                match result {
+                    Ok(View::Browse) => {
+                        files.refresh(cx);
+                        files.notice = Some("Upload complete.".into());
+                    }
+                    Ok(view) => files.view = view,
+                    Err(error) => files.notice = Some(error),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let View::Download { bytes, .. } = &self.view else {
+            return;
+        };
+        if self.closed || self.task.is_some() {
+            return;
+        }
+        let Some(directory) = dirs::download_dir().or_else(dirs::home_dir) else {
+            self.notice = Some("Could not locate the Downloads folder.".into());
+            cx.notify();
+            return;
+        };
+        let pick = cx.prompt_for_new_path(&directory, Some("download"));
+        let bytes = bytes.clone();
+        let route = self.route.clone();
+        self.job(
+            "Saving file…",
+            cx,
+            async move {
+                let Some(path) = pick
+                    .await
+                    .map_err(|_| "Save dialog closed.")?
+                    .map_err(|_| "Could not choose a destination.")?
+                else {
+                    return Ok(None);
+                };
+                route.check().await?;
+                let stage = tokio::task::spawn_blocking(move || Staged::prepare(path, &bytes))
+                    .await
+                    .map_err(|_| "Could not save file.")??;
+                Ok(Some(stage))
+            },
+            |files, stage, cx| {
+                if let Some(stage) = stage {
+                    match stage.publish() {
+                        Ok(()) => {
+                            files.cancel(cx);
+                            files.notice = Some("Saved file.".into());
+                        }
+                        Err(error) => files.notice = Some(error),
+                    }
+                }
+            },
+        );
+    }
+}

@@ -1,0 +1,252 @@
+use super::*;
+
+impl Desktop {
+    pub(super) fn side_settings(&self, key: TabId, p: Palette) -> Div {
+        let Some(s) = self.summary(key) else {
+            return div();
+        };
+        let active = s.latest_turn_status.is_active();
+        let check = self.check(key);
+        let catalog = check.and_then(|c| c.work_mode_catalog.as_ref());
+        let modes = if active {
+            self.tabs[&key]
+                .active_turn()
+                .and_then(|t| t.work_modes.as_ref())
+        } else {
+            s.next_work_modes.as_ref()
+        };
+        let label = if active && self.tabs[&key].active_turn().is_none() {
+            "Checking permissions…".into()
+        } else {
+            modes
+                .or_else(|| catalog.map(|c| &c.default_modes))
+                .map(|m| {
+                    catalog
+                        .and_then(|c| c.label(m))
+                        .unwrap_or_else(|| m.runtime_mode.clone())
+                })
+                .unwrap_or_else(|| "Provider defaults".into())
+        };
+        let model = if active {
+            &s.latest_model_selection
+        } else {
+            s.next_model_selection
+                .as_ref()
+                .unwrap_or(&s.latest_model_selection)
+        };
+        let name = check
+            .and_then(|c| c.availability.as_ref())
+            .and_then(|a| a.models.iter().find(|m| m.id == model.model))
+            .map_or(&model.model, |m| &m.label);
+        let name = model
+            .effort
+            .as_ref()
+            .map_or_else(|| name.clone(), |effort| format!("{name} · {effort}"));
+        row()
+            .gap(px(6.))
+            .flex_wrap()
+            .child(
+                caption(label, p)
+                    .truncate()
+                    .rounded_full()
+                    .bg(p.hover)
+                    .px(px(7.))
+                    .py(px(3.)),
+            )
+            .child(
+                caption(name, p)
+                    .truncate()
+                    .rounded_full()
+                    .bg(p.hover)
+                    .px(px(7.))
+                    .py(px(3.)),
+            )
+    }
+
+    pub(in crate::desktop) fn side_card(
+        &mut self,
+        key: TabId,
+        width: f32,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> Div {
+        let p = self.palette;
+        let Some(parent) = self.summary(key).map(|s| s.id.clone()) else {
+            return div();
+        };
+        let mut card = column()
+            .size_full()
+            .min_h_0()
+            .relative()
+            .overflow_hidden()
+            .bg(p.background)
+            .font_family(self.style.conversation.clone());
+        if let Some(focus) = self.branches.cards.focus.get(&parent) {
+            card = card.track_focus(focus);
+        }
+        let child = self.side_key(&parent);
+        if let Some(inspector) = self.strip_for(key) {
+            card = card.child(inspector.update(cx, |view, cx| view.tabs(cx)));
+        }
+        if let Some(op) = self.branches.pending(&parent, false) {
+            let mut info = column().px(px(12.)).pt(px(8.)).gap(px(8.));
+            if let Command::StartSideChat { text, .. } = &op.command {
+                info = info.child(div().truncate().child(text.clone()));
+            }
+            if op.sending || op.destination.is_some() {
+                info = info.child(caption("Opening side chat…", p));
+            } else if let Some(block) = self.configuration.blocked(Some(&parent)) {
+                info = info.child(caption(block, p));
+            } else {
+                let token = op.command.id().to_owned();
+                info=info.child(caption("Delivery is unknown. Retry checks the original message and sends it if it was not received.",p)).child(button(
+                    format!("retry-side-{key}"),"Retry original message",p,cx,move|s,_,cx|{
+                        if s.side_shown(key){s.send_launch(key,&token,cx);}
+                    }));
+            }
+            card = card.child(info.flex_shrink_0());
+            if child.is_none() {
+                return card;
+            }
+        }
+        if let Some(child) = child {
+            let time = self
+                .summary(child)
+                .and_then(|s| chrono::DateTime::from_timestamp_millis(s.created_at_ms as i64))
+                .map(|date| {
+                    date.with_timezone(&chrono::Local)
+                        .format("%-I:%M %p")
+                        .to_string()
+                })
+                .unwrap_or_default();
+            card = card.child(
+                caption(
+                    format!("Recent messages copied at {time}. Newer messages aren’t included."),
+                    p,
+                )
+                .px(px(12.))
+                .py(px(8.))
+                .flex_shrink_0(),
+            );
+            return card.child(
+                fill()
+                    .min_h_0()
+                    .child(self.conversation(child, width, w, cx)),
+            );
+        }
+        if self.side_row(&parent, false).is_some() {
+            return card.child(button(
+                format!("reload-side-{key}"),
+                "Open side chat",
+                p,
+                cx,
+                move |s, w, cx| s.open_side(key, w, cx),
+            ));
+        }
+        let introduction=column().id(format!("intro-{key}")).flex_1().min_h_0().overflow_y_scroll()
+            .gap(px(4.)).px(px(16.)).pt(px(8.)).pb(px(24.)).child(fill())
+            .child(div().font_weight(FontWeight::MEDIUM).child("Ask without interrupting this Session"))
+            .child(caption("Your first message brings in recent messages from this Session. Side chat uses the same folder, model and permissions for edits and commands.",p));
+        card.child(introduction).child(
+            column()
+                .px(px(12.))
+                .pb(px(12.))
+                .flex_shrink_0()
+                .child(self.first_side_composer(key, &parent, p, cx)),
+        )
+    }
+}
+
+impl Desktop {
+    pub(in crate::desktop) fn side_status(&self, key: TabId) -> &'static str {
+        let Some(row) = self.summary(key) else {
+            return "New";
+        };
+        let parent = &row.id;
+        let child = self.side_row(parent, false);
+        let draft = if let Some(chat) = child {
+            self.tabs
+                .values()
+                .find(|t| t.session.as_ref() == Some(&chat.id))
+                .map(|t| &t.draft)
+        } else {
+            self.branches.cards.drafts.get(parent).map(|e| &e.draft)
+        };
+        match child {
+            Some(chat) if chat.pending_requests > 0 => "Needs reply",
+            Some(chat) if chat.latest_turn_status == TurnStatus::Stopping => "Stopping",
+            Some(chat) if chat.latest_turn_status == TurnStatus::Working => "Working",
+            _ if self.branches.pending(parent, false).is_some() => "Checking send",
+            _ if draft.is_some_and(|d| *d != Draft::default()) => "Draft",
+            Some(chat) if chat.latest_turn_status == TurnStatus::Interrupted => "Stopped",
+            Some(chat) if chat.latest_turn_status == TurnStatus::Failed => "Failed",
+            Some(_) => "Done",
+            None => "New",
+        }
+    }
+
+    pub(in crate::desktop) fn side_detail(
+        &self,
+        key: TabId,
+        p: Palette,
+        cx: &Cx,
+    ) -> Option<Stateful<Div>> {
+        let parent = &self.summary(key)?.id;
+        let child = self.side_row(parent, false);
+        let opening = self.branches.pending(parent, false);
+        let draft = if let Some(chat) = child {
+            self.tabs
+                .values()
+                .find(|t| t.session.as_ref() == Some(&chat.id))
+                .map(|t| &t.draft)
+        } else {
+            self.branches.cards.drafts.get(parent).map(|e| &e.draft)
+        };
+        if draft.is_none() && child.is_none() && opening.is_none() {
+            return None;
+        }
+        let status = self.side_status(key);
+        let preview = draft
+            .and_then(|d| {
+                if !d.text.trim().is_empty() {
+                    Some(d.text.as_str())
+                } else if let Some(drafts::ReviewComment::Reply { quote, .. }) = d.comments.first()
+                {
+                    Some(quote.as_str())
+                } else {
+                    None
+                }
+            })
+            .or_else(|| child?.latest_turn_preview.as_deref())
+            .unwrap_or("Ask a side question");
+        let preview = preview
+            .chars()
+            .take(160)
+            .collect::<String>()
+            .replace(['\n', '\r'], " ");
+        Some(
+            action(
+                format!("side-details-{key}"),
+                "Open side chat",
+                p,
+                cx,
+                move |s, w, cx| s.open_side(key, w, cx),
+            )
+            .w_full()
+            .h(px(48.))
+            .px(px(6.))
+            .child(mark("message-circle", 15., p.muted))
+            .child(
+                column()
+                    .flex_1()
+                    .child(
+                        row()
+                            .child("Side chat")
+                            .child(fill())
+                            .child(caption(status, p)),
+                    )
+                    .child(caption(preview, p).truncate()),
+            ),
+        )
+    }
+}

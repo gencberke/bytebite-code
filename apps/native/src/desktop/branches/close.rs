@@ -1,0 +1,426 @@
+//! A reversible close is a distinct action from hiding the tab. Stop only
+//! the confirmed work. Never close after a failure, a timeout or a new turn.
+use super::*;
+
+#[derive(PartialEq)]
+enum Phase {
+    Confirm,
+    Stopping,
+    Closing,
+    Restoring,
+}
+
+pub(super) struct Closing {
+    key: TabId,
+    parent: String,
+    chat: String,
+    turn: Option<String>,
+    background: bool,
+    failed: bool,
+    phase: Phase,
+    waiting: HashSet<String>,
+    ticket: String,
+    deadline: Instant,
+}
+
+impl Desktop {
+    #[cfg(feature = "driver")]
+    pub(in crate::desktop) fn side_confirming(&self) -> bool {
+        self.summary(self.active)
+            .and_then(|row| self.branches.closing.get(&row.id))
+            .is_some_and(|job| job.phase == Phase::Confirm)
+    }
+
+    pub(super) fn restoring_side(&self, parent: &str) -> bool {
+        self.branches
+            .closing
+            .get(parent)
+            .is_some_and(|job| job.phase == Phase::Restoring)
+    }
+
+    fn side_background(&self, id: &str) -> bool {
+        self.model
+            .snapshot
+            .background_task_sessions
+            .iter()
+            .flatten()
+            .any(|session| session == id)
+    }
+
+    pub(super) fn closing_side(&self, id: &str) -> bool {
+        self.branches.closing.values().any(|job| job.chat == id)
+    }
+
+    pub(super) fn ask_close_side(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
+        if !self.active_conversation(key) || self.covered() || !self.online || self.closing {
+            return;
+        }
+        let Some(row) = self.summary(key) else { return };
+        let Some(parent) = row.side_chat_parent_id.clone() else {
+            return;
+        };
+        if self.branches.closing.contains_key(&parent) {
+            self.notice = Some("Finish the previous side chat action first.".into());
+            cx.notify();
+            return;
+        }
+        let tab = &self.tabs[&key];
+        if tab.sending.is_some()
+            || tab.uncertain
+            || row.side_chat_expires_at_ms.is_some()
+            || self.branches.pending(&parent, false).is_some()
+        {
+            return;
+        }
+        let Some(turn) = self.side_turn(key) else {
+            self.read_side_control(key, window, cx);
+            self.notice = Some("Checking this side chat. Review its status before closing.".into());
+            cx.notify();
+            return;
+        };
+        let background = self.side_background(&row.id);
+        let confirm = row.latest_turn_status.is_active()
+            || background
+            || row.pending_requests > 0
+            || tab.draft != Draft::default();
+        let job = Closing {
+            key,
+            parent,
+            chat: row.id.clone(),
+            turn: Some(turn.id.clone()),
+            background,
+            failed: row.latest_turn_status == TurnStatus::Failed,
+            phase: Phase::Confirm,
+            waiting: HashSet::new(),
+            ticket: id(),
+            deadline: Instant::now(),
+        };
+        // The detached editor stays alive through the engine's Undo deadline.
+        self.branches.closing.insert(job.parent.clone(), job);
+        if !confirm {
+            self.confirm_close_side(key, window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn close_controls(&self, key: TabId, p: Palette, cx: &Cx) -> Div {
+        let Some(job) = self.branches.closing.values().find(|j| j.key == key) else {
+            return div();
+        };
+        if job.phase != Phase::Confirm {
+            return caption(
+                if job.phase == Phase::Stopping {
+                    "Waiting for side work to stop…"
+                } else {
+                    "Updating side chat…"
+                },
+                p,
+            );
+        }
+        let busy = job.background
+            || self
+                .summary(key)
+                .is_some_and(|row| row.latest_turn_status.is_active() || row.pending_requests > 0);
+        let label = if busy {
+            "Stop and close"
+        } else {
+            "Discard and close"
+        };
+        column()
+            .gap(px(5.))
+            .child(caption(
+                "This chat and its draft will be deleted after 10 seconds.",
+                p,
+            ))
+            .child(
+                row()
+                    .gap(px(5.))
+                    .child(button(
+                        format!("cancel-close-{key}"),
+                        "Cancel",
+                        p,
+                        cx,
+                        move |this, _, cx| {
+                            this.branches
+                                .closing
+                                .retain(|_, job| job.key != key || job.phase != Phase::Confirm);
+                            cx.notify();
+                        },
+                    ))
+                    .child(
+                        button(
+                            format!("confirm-close-{key}"),
+                            label,
+                            p,
+                            cx,
+                            move |this, w, cx| this.confirm_close_side(key, w, cx),
+                        )
+                        .text_color(p.danger),
+                    ),
+            )
+    }
+
+    fn confirm_close_side(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
+        if !self.active_conversation(key) || self.covered() {
+            return;
+        }
+        let Some(parent) = self
+            .summary(key)
+            .and_then(|row| row.side_chat_parent_id.clone())
+        else {
+            return;
+        };
+        let Some(job) = self.branches.closing.get(&parent) else {
+            return;
+        };
+        if job.phase != Phase::Confirm || job.key != key {
+            return;
+        }
+        let mut job = self.branches.closing.remove(&parent).unwrap();
+        let Some(row) = self
+            .summary(key)
+            .filter(|s| s.id == job.chat && s.side_chat_expires_at_ms.is_none())
+        else {
+            return;
+        };
+        let tab = &self.tabs[&key];
+        let current = self.side_turn(key);
+        let background = self.side_background(&job.chat);
+        if current.map(|t| &t.id) != job.turn.as_ref()
+            || (background && !job.background)
+            || tab.sending.is_some()
+            || tab.uncertain
+            || (row.latest_turn_status == TurnStatus::Failed && !job.failed)
+        {
+            self.notice = Some("Side chat changed. Review it before closing.".into());
+            cx.notify();
+            return;
+        }
+        if let Some(turn) = current.filter(|t| t.status == TurnStatus::Working) {
+            if self.stops.stopping_turn_id(&job.chat, turn).is_some() {
+                self.notice = Some(
+                    "Stop is already in progress. Close the side chat when it finishes.".into(),
+                );
+                cx.notify();
+                return;
+            }
+            let expected = turn.id.clone();
+            let Some(command_id) = self.request_interrupt(key, &expected, cx) else {
+                return;
+            };
+            job.waiting.insert(command_id);
+        }
+        if background {
+            let command_id = id();
+            job.waiting.insert(command_id.clone());
+            if !self.send(
+                Command::StopAllBackgroundTasks {
+                    command_id,
+                    session_id: job.chat.clone(),
+                },
+                cx,
+            ) {
+                return;
+            }
+        }
+        job.phase = Phase::Stopping;
+        self.track_close(job, window, cx);
+    }
+
+    pub(super) fn restore_side(
+        &mut self,
+        key: TabId,
+        chat: &str,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
+        if self.active != key || self.covered() {
+            return;
+        }
+        let Some(parent) = self.summary(key).map(|s| s.id.clone()) else {
+            return;
+        };
+        if self.branches.closing.contains_key(&parent) || !self.can_undo_side(&parent, chat) {
+            return;
+        }
+        let command_id = id();
+        if !self.send(
+            Command::SetSideChatClosed {
+                command_id: command_id.clone(),
+                session_id: chat.into(),
+                closed: false,
+            },
+            cx,
+        ) {
+            return;
+        }
+        self.dismiss(cx);
+        self.track_close(
+            Closing {
+                key,
+                parent,
+                chat: chat.into(),
+                turn: None,
+                background: false,
+                failed: false,
+                phase: Phase::Restoring,
+                waiting: HashSet::from([command_id]),
+                ticket: id(),
+                deadline: Instant::now(),
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn track_close(&mut self, mut job: Closing, window: &mut Window, cx: &mut Cx) {
+        let timeout = Duration::from_secs(10);
+        job.deadline = Instant::now() + timeout;
+        let ticket = job.ticket.clone();
+        let parent = job.parent.clone();
+        self.branches.closing.insert(parent.clone(), job);
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(timeout).await;
+            let _ = this.update_in(cx, |this, _, cx| {
+                if this
+                    .branches
+                    .closing
+                    .get(&parent)
+                    .is_some_and(|job| job.ticket == ticket)
+                {
+                    this.branches.closing.remove(&parent);
+                    this.notice = Some(
+                        "Side chat did not finish updating. Check its status before trying again."
+                            .into(),
+                    );
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        self.sync_close(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn close_receipt(
+        &mut self,
+        token: &str,
+        result: &Result<CommandReceipt, String>,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> bool {
+        let Some(job) = self
+            .branches
+            .closing
+            .values_mut()
+            .find(|job| job.waiting.contains(token))
+        else {
+            return false;
+        };
+        job.waiting.remove(token);
+        if matches!(result,Ok(r) if r.command_id==token && r.accepted) {
+            self.sync_close(window, cx);
+        } else {
+            let parent = job.parent.clone();
+            self.branches.closing.remove(&parent);
+            self.notice = Some(
+                result
+                    .as_ref()
+                    .ok()
+                    .and_then(|r| r.error.clone())
+                    .unwrap_or_else(|| {
+                        "Could not confirm the side chat action. Check its status.".into()
+                    }),
+            );
+        }
+        cx.notify();
+        true
+    }
+
+    pub(super) fn sync_close(&mut self, window: &mut Window, cx: &mut Cx) {
+        // Closing A cannot consume the ten-second undo interval for B.
+        let parents = self.branches.closing.keys().cloned().collect::<Vec<_>>();
+        for parent in parents {
+            if let Some(job) = self.branches.closing.remove(&parent) {
+                self.advance_close(job, window, cx);
+            }
+        }
+    }
+
+    fn advance_close(&mut self, mut job: Closing, window: &mut Window, cx: &mut Cx) {
+        let Some(row) = self
+            .model
+            .session(&job.chat)
+            .filter(|s| s.side_chat_parent_id.as_ref() == Some(&job.parent))
+        else {
+            return;
+        };
+        if job.phase == Phase::Confirm {
+            if self.active_conversation(job.key) && row.side_chat_expires_at_ms.is_none() {
+                self.branches.closing.insert(job.parent.clone(), job);
+            }
+            return;
+        }
+        if !job.waiting.is_empty() || Instant::now() >= job.deadline {
+            self.branches.closing.insert(job.parent.clone(), job);
+            return;
+        }
+        match job.phase {
+            Phase::Stopping => {
+                let current = self
+                    .tabs
+                    .get(&job.key)
+                    .filter(|tab| tab.session.as_ref() == Some(&job.chat))
+                    .and_then(|tab| tab.control())
+                    .and_then(|control| control.latest_turn.as_ref());
+                if current.map(|t| &t.id) != job.turn.as_ref()
+                    || (row.latest_turn_status == TurnStatus::Failed && !job.failed)
+                    || row.side_chat_expires_at_ms.is_some()
+                    || (!job.background && self.side_background(&job.chat))
+                {
+                    self.notice =
+                        Some("Side chat changed while stopping. Check it before closing.".into());
+                    return;
+                }
+                if !row.latest_turn_status.is_active()
+                    && !current.is_some_and(|t| t.status.is_active())
+                    && row.pending_requests == 0
+                    && !self.side_background(&job.chat)
+                    && row.queue.entries.is_empty()
+                    && row.running_delegated_tasks.is_none()
+                {
+                    let command_id = id();
+                    job.waiting.insert(command_id.clone());
+                    if !self.send(
+                        Command::SetSideChatClosed {
+                            command_id,
+                            session_id: job.chat.clone(),
+                            closed: true,
+                        },
+                        cx,
+                    ) {
+                        return;
+                    }
+                    job.phase = Phase::Closing;
+                }
+            }
+            Phase::Closing if row.side_chat_expires_at_ms.is_some() => {
+                if self.branches.cards.represents(&job.parent, &job.chat) {
+                    self.side_closed(&job.parent, window, cx);
+                }
+                return;
+            }
+            Phase::Restoring if row.side_chat_expires_at_ms.is_none() => {
+                if self.active == job.key
+                    && !self.covered()
+                    && self.summary(job.key).is_some_and(|s| s.id == job.parent)
+                {
+                    self.open_side(job.key, window, cx);
+                }
+                return;
+            }
+            _ => {}
+        }
+        self.branches.closing.insert(job.parent.clone(), job);
+    }
+}

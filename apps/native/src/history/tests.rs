@@ -1,0 +1,409 @@
+use super::*;
+use bytebite_code_contracts::{
+    ContentField, EngineEvent, EngineUpdate, HistoryTextRef, HistoryTextValue, RequestStatus,
+    TurnStatus,
+};
+use serde_json::json;
+
+fn value(text: &str, revision: &str) -> HistoryTextValue {
+    let mut end = text.len().min(512);
+    while !text.is_char_boundary(end) {
+        end -= 1
+    }
+    HistoryTextValue {
+        preview: text[..end].to_owned(),
+        complete: end == text.len(),
+        byte_length: text.len().to_string(),
+        text_ref: HistoryTextRef {
+            id: "field".into(),
+            revision: revision.into(),
+        },
+    }
+}
+
+fn turn(position: u32) -> TurnOverview {
+    let text = value("test", "1");
+    serde_json::from_value(json!({
+        "id":format!("turn-{position}"),"sessionId":"s","position":position,
+        "origin":"user","status":"working","startedAtMs":1,
+        "modelProvider":text,"modelId":text,"runtimeMode":text,
+        "itemCount":1,"requestCount":0,"noticeCount":0,"planCount":0,
+        "hasUnfinishedContent":true,"hasUnfinishedMessageContent":true
+    }))
+    .unwrap()
+}
+
+fn page<T>(parent: Option<String>, entries: Vec<T>, sequence: u32) -> HistoryPage<T> {
+    HistoryPage {
+        epoch: "engine".into(),
+        sequence,
+        session_id: "s".into(),
+        parent_id: parent,
+        collection_revision: None,
+        entries,
+        before_cursor: None,
+        after_cursor: None,
+        has_older: false,
+        has_newer: false,
+    }
+}
+
+fn view() -> History {
+    let turn = turn(1);
+    let control:SessionControl = serde_json::from_value(json!({
+        "epoch":"engine","sequence":15,"sessionId":"s",
+        "summary":{
+            "id":"s","title":"Current","workspace":"/test","provider":"test","providerInstance":"test",
+            "createdAtMs":0,"lastActivityAtMs":0,"latestTurnStatus":"working",
+            "latestModelSelection":{"provider":"test","model":"test"},"pendingRequests":0
+        },
+        "latestTurn": turn, "runtimePresent":true, "pendingRequests":[]
+    })).unwrap();
+    let item: HistoryItem = serde_json::from_value(json!({
+        "id":"reply","sessionId":"s","turnId":"turn-1","position":1,
+        "kind":"assistantMessage","completed":false,"createdAtMs":1,
+        "text":value(&"a".repeat(512),"1")
+    }))
+    .unwrap();
+    let mut turns = page(None, vec![turn], 10);
+    turns.before_cursor = Some("edge".into());
+    turns.has_older = true;
+    History::from_page(
+        control,
+        Older {
+            cursor: None,
+            turns,
+            children: vec![(
+                page(Some("turn-1".into()), vec![item], 12),
+                page(Some("turn-1".into()), vec![], 14),
+            )],
+        },
+    )
+}
+
+#[test]
+fn buffered_fragment_uses_item_fence_and_keeps_a_matching_final_answer() {
+    let mut view = view();
+    let full = format!("{}🦈", "a".repeat(512));
+    let mut event = EngineEvent {
+        sequence: 12,
+        update: EngineUpdate::ContentAppended {
+            session_id: "s".into(),
+            item_id: "reply".into(),
+            field: ContentField::Text,
+            previous_revision: "1".into(),
+            value: value(&full, "2"),
+            fragment: "🦈".into(),
+            trim_start_bytes: 0,
+            output_dropped_bytes: None,
+        },
+    };
+    view.apply(&event);
+    assert_eq!(view.items["turn-1"][0].text.preview.len(), 512);
+    event.sequence = 13;
+    view.apply(&event);
+    view.apply(&event);
+    assert_eq!(view.items["turn-1"][0].text.preview, full);
+    let mut answer = view.items["turn-1"][0].clone();
+    answer.completed = true;
+    answer.text = value(&full, "2");
+    view.apply(&EngineEvent {
+        sequence: 16,
+        update: EngineUpdate::ItemChanged {
+            session_id: "s".into(),
+            item: Box::new(answer.clone()),
+        },
+    });
+    let mut settled = turn(1);
+    settled.status = TurnStatus::Completed;
+    settled.final_assistant_message = Some(answer);
+    view.apply(&EngineEvent {
+        sequence: 17,
+        update: EngineUpdate::TurnChanged {
+            session_id: "s".into(),
+            turn: Box::new(settled),
+        },
+    });
+    assert_eq!(
+        view.turns[0]
+            .final_assistant_message
+            .as_ref()
+            .unwrap()
+            .text
+            .preview,
+        full
+    );
+    assert_eq!(
+        view.control.latest_turn.unwrap().status,
+        TurnStatus::Completed
+    );
+}
+
+#[test]
+fn older_page_cannot_demote_control_or_restore_a_closed_request() {
+    let mut view = view();
+    let request = serde_json::from_value(json!({
+        "id":"request","turnId":"turn-1","providerReference":"provider",
+        "title":"Approve","subject":"operation","isCommand":false,"reason":"","scope":"",
+        "details":"","options":[],"status":"pending","responseSubmitted":false,"uncertain":false
+    }))
+    .unwrap();
+    let mut history:HistoryRequest = serde_json::from_value(json!({
+        "id":"request","turnId":"turn-1","position":0,"status":"pending",
+        "isQuestion":false,"hasSelectedOption":false,"responseSubmitted":false,"uncertain":false,
+        "title":value("approve","1"),"subject":value("operation","1"),"questionCount":0,"hasAnswers":false
+    })).unwrap();
+    let pending = EngineEvent {
+        sequence: 16,
+        update: EngineUpdate::RequestChanged {
+            session_id: "s".into(),
+            history: Box::new(history.clone()),
+            request: Some(Box::new(request)),
+        },
+    };
+    view.apply(&pending);
+    assert_eq!(view.control.pending_requests.len(), 1);
+    history.status = RequestStatus::Resolved;
+    view.apply(&EngineEvent {
+        sequence: 17,
+        update: EngineUpdate::RequestChanged {
+            session_id: "s".into(),
+            history: Box::new(history),
+            request: None,
+        },
+    });
+    view.apply(&pending);
+    let older = || Older {
+        cursor: Some("edge".into()),
+        turns: page(None, vec![turn(0)], 15),
+        children: vec![(
+            page(Some("turn-0".into()), vec![], 15),
+            page(Some("turn-0".into()), vec![], 15),
+        )],
+    };
+    let mut expired = older();
+    expired.turns.epoch = "previous".into();
+    assert_eq!(view.prepend(expired), 0);
+    assert_eq!(view.prepend(older()), 1);
+    assert_eq!(view.prepend(older()), 0);
+    assert!(view.control.pending_requests.is_empty());
+    assert_eq!(view.requests["turn-1"][0].status, RequestStatus::Resolved);
+    assert_eq!(view.control.latest_turn.unwrap().position, 1);
+    assert_eq!(view.turns[0].position, 0);
+}
+
+#[test]
+fn trimmed_utf8_and_mismatched_revisions_never_join_unrelated_content() {
+    let tail = "b".repeat(509);
+    let mut body = value(&format!("é{tail}"), "1");
+    let expected = format!("{tail}🦈");
+    text::append(&mut body, "1", &value(&expected, "2"), "🦈", 2);
+    assert_eq!(body.preview, expected);
+    assert!(body.complete);
+    let replacement = value(&"c".repeat(600), "4");
+    text::append(&mut body, "missing", &replacement, "tail", 0);
+    assert_eq!(body, replacement);
+    assert!(!body.complete);
+}
+
+fn call() -> HistoryItem {
+    let mut item: HistoryItem = serde_json::from_value(json!({
+        "id":"call","sessionId":"s","turnId":"turn-1","position":0,
+        "kind":"tool","completed":true,"createdAtMs":1,
+        "text":value(r#"{"path":"src/main.rs"}"#,"input"),
+        "work":{
+            "title":value("cat src/main.rs\ncat src/lib.rs","command"),
+            "status":"succeeded","output":value(&"b".repeat(640),"output"),
+            "outputDroppedBytes":42,"changeCount":2,
+            "action":{"kind":"command","target":"cat src/main.rs…","intent":"Check source"}
+        }
+    }))
+    .unwrap();
+    item.text.text_ref.id = "input".into();
+    let work = item.work.as_mut().unwrap();
+    work.output.text_ref.id = "output".into();
+    work.title.text_ref.id = "title".into();
+    item
+}
+
+fn older_call() -> History {
+    let mut h = view();
+    h.item_before.insert("turn-1".into(), "older".into());
+    let mut wrong = call();
+    wrong.turn_id = "turn-0".into();
+    for (item, expected) in [(wrong, 0), (call(), 1)] {
+        assert_eq!(
+            h.prepend_items(OlderItems {
+                cursor: "older".into(),
+                page: page(Some("turn-1".into()), vec![item], 19),
+            }),
+            expected
+        );
+    }
+    h
+}
+
+#[test]
+fn old_tool_reads_show_original_input_and_cannot_resurrect_deleted_output() {
+    use tools::{Loaded, Target};
+    let mut h = older_call();
+    let item = h.items["turn-1"][0].clone();
+    assert_eq!(
+        tools::input(&item).unwrap().preview,
+        "cat src/main.rs\ncat src/lib.rs"
+    );
+    let output = tools::output(&item).unwrap();
+    let request = h
+        .tool_request(&item, Target::Field(output.clone()))
+        .unwrap();
+    let full = HistoryTextValue {
+        preview: "b".repeat(640),
+        complete: true,
+        ..output.clone()
+    };
+    h.install_tool(&request, Loaded::Field(full.clone()))
+        .unwrap();
+    assert_eq!(tools::output(&h.items["turn-1"][0]), Some(&full));
+    assert!(!h.current_tool(&request));
+
+    let mut deleted = item;
+    let work = deleted.work.as_mut().unwrap();
+    work.action = None;
+    work.output_deleted_at_ms = Some(110.);
+    h.apply(&EngineEvent {
+        sequence: 20,
+        update: EngineUpdate::ItemChanged {
+            session_id: "s".into(),
+            item: Box::new(deleted),
+        },
+    });
+    let row = &h.items["turn-1"][0];
+    assert_eq!(tools::input(row), Some(&row.text));
+    assert!(tools::output(row).is_none());
+    assert!(h.install_tool(&request, Loaded::Field(full)).is_err());
+    assert_eq!(
+        tools::output_prefix(u32::MAX),
+        "[Output truncated: at least 4294967295 bytes dropped]\n"
+    );
+}
+
+fn changes(
+    position: u32,
+    revision: &str,
+) -> HistoryPage<bytebite_code_contracts::HistoryFileChange> {
+    let mut page = page(
+        Some("call".into()),
+        vec![bytebite_code_contracts::HistoryFileChange {
+            id: format!("file-{position}"),
+            position,
+            path: value("src/main.rs", "path"),
+            change: value("add", "type"),
+            diff: value("recorded", "diff"),
+        }],
+        20,
+    );
+    page.collection_revision = Some(revision.into());
+    page.has_older = position != 0;
+    page.has_newer = position == 0;
+    page.before_cursor = Some("previous".into());
+    page.after_cursor = Some("next".into());
+    page
+}
+
+#[test]
+fn change_navigation_keeps_one_page_and_rejects_swapped_revisions_and_old_results() {
+    use tools::{Loaded, Target};
+    let mut h = older_call();
+    let item = h.items["turn-1"][0].clone();
+    let first = h
+        .tool_request(&item, Target::Files(HistoryWindow::First))
+        .unwrap();
+    let mut foreign = changes(0, "a");
+    foreign.session_id = "another".into();
+    assert!(h.install_tool(&first, Loaded::Files(foreign)).is_err());
+    h.install_tool(&first, Loaded::Files(changes(0, "a")))
+        .unwrap();
+    let size = h.entries();
+    let next = h
+        .tool_request(
+            &item,
+            Target::Files(HistoryWindow::After {
+                cursor: "next".into(),
+            }),
+        )
+        .unwrap();
+    assert!(
+        h.install_tool(&next, Loaded::Files(changes(1, "b")))
+            .is_err()
+    );
+    assert_eq!(h.changes("call").unwrap().entries[0].position, 0);
+    h.install_tool(&next, Loaded::Files(changes(1, "a")))
+        .unwrap();
+    assert_eq!(h.entries(), size);
+    let back = h
+        .tool_request(
+            &item,
+            Target::Files(HistoryWindow::Before {
+                cursor: "previous".into(),
+            }),
+        )
+        .unwrap();
+    h.install_tool(&back, Loaded::Files(changes(0, "a")))
+        .unwrap();
+    assert_eq!(h.changes("call").unwrap().entries[0].position, 0);
+    h.apply(&EngineEvent {
+        sequence: 21,
+        update: EngineUpdate::ItemChanged {
+            session_id: "s".into(),
+            item: Box::new(item),
+        },
+    });
+    assert!(h.changes("call").is_none());
+    assert!(
+        h.install_tool(&next, Loaded::Files(changes(1, "a")))
+            .is_err()
+    );
+    assert!(
+        h.install_tool(&first, Loaded::Files(changes(0, "a")))
+            .is_err()
+    );
+}
+
+#[test]
+fn streamed_output_supersedes_in_flight_text_without_invalidating_file_pages() {
+    use tools::{Loaded, Target};
+    let mut h = older_call();
+    let item = h.items["turn-1"][0].clone();
+    let first = h
+        .tool_request(&item, Target::Files(HistoryWindow::First))
+        .unwrap();
+    h.install_tool(&first, Loaded::Files(changes(0, "a")))
+        .unwrap();
+    let before = tools::output(&item).unwrap();
+    let request = h
+        .tool_request(&item, Target::Field(before.clone()))
+        .unwrap();
+    let mut next = value("replacement", "new");
+    next.text_ref.id = before.text_ref.id.clone();
+    h.apply(&EngineEvent {
+        sequence: 21,
+        update: EngineUpdate::ContentAppended {
+            session_id: "s".into(),
+            item_id: item.id.clone(),
+            field: ContentField::Output,
+            previous_revision: before.text_ref.revision.clone(),
+            value: next.clone(),
+            fragment: next.preview.clone(),
+            trim_start_bytes: 640,
+            output_dropped_bytes: Some(682),
+        },
+    });
+    let call = &h.items["turn-1"][0];
+    assert_eq!(tools::output(call), Some(&next));
+    assert_eq!(call.work.as_ref().unwrap().output_dropped_bytes, 682);
+    assert!(!h.current_tool(&request));
+    assert_eq!(
+        h.changes("call").unwrap().entries[0].diff.preview,
+        "recorded"
+    );
+}

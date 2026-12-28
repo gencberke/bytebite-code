@@ -1,0 +1,130 @@
+//! Only successful client refreshes establish grant ownership. Lease presence
+//! and account preference versions say nothing about removal or reply order.
+use super::{Peer, RemoteClientStatus};
+use bytebite_code_contracts::{RemoteRole, RemoteScope};
+use std::collections::{HashMap, HashSet};
+
+type Binding = (String, String);
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Directory {
+    pub(super) origin: String,
+    pub(super) account: String,
+    pub(super) client: String,
+    bindings: HashMap<Binding, Vec<RemoteScope>>,
+    routes: HashSet<Binding>,
+    pub(super) removed: HashSet<Binding>,
+}
+
+impl Directory {
+    pub(crate) fn read(status: &RemoteClientStatus, previous: Option<&Self>) -> Option<Self> {
+        let origin = status.origin.as_ref()?;
+        let client = status.client_id.as_ref()?;
+        let previous = previous.filter(|p| p.origin == *origin && p.client == *client);
+        // Routes::sync_failed retains every known route on a network error.
+        // Only a definitive rejection clears them even without a snapshot.
+        // Never infer a removal for a route we have not observed ourselves.
+        if !status.available && status.snapshot.is_none() && status.message.is_some() {
+            let previous = previous?;
+            let mut next = previous.clone();
+            for key in &previous.routes {
+                if !status
+                    .connections
+                    .iter()
+                    .any(|c| c.host_id == key.0 && c.grant_id == key.1 && !c.ended)
+                {
+                    next.bindings.remove(key);
+                    next.routes.remove(key);
+                    next.removed.insert(key.clone());
+                }
+            }
+            // Failed SQLite cleanup also needs a retry if the client stays
+            // denied and no new route transitions can arrive.
+            return (!next.removed.is_empty()).then_some(next);
+        }
+        let snapshot = status.snapshot.as_ref()?;
+        let account = &snapshot.account_id;
+        if !status.available
+            || status.message.is_some()
+            || [origin, client, account]
+                .iter()
+                .any(|id| id.trim().is_empty())
+            || !snapshot.devices.iter().any(|device| {
+                device.role == RemoteRole::Client
+                    && device.endpoint_id == *client
+                    && !device.suspended
+                    && device.online
+            })
+        {
+            return None;
+        }
+        let mut bindings = HashMap::new();
+        for binding in &snapshot.bindings {
+            if binding.client_id.trim().is_empty()
+                || binding.host_id.trim().is_empty()
+                || binding.request_id.trim().is_empty()
+                || !RemoteScope::valid_set(&binding.scopes)
+            {
+                return None;
+            }
+            if binding.client_id == *client
+                && bindings
+                    .insert(
+                        (binding.host_id.clone(), binding.request_id.clone()),
+                        binding.scopes.clone(),
+                    )
+                    .is_some()
+            {
+                return None;
+            }
+        }
+        let mut routes = HashSet::new();
+        for connection in &status.connections {
+            let key = (connection.host_id.clone(), connection.grant_id.clone());
+            if connection.ended {
+                bindings.remove(&key);
+            } else if bindings.contains_key(&key) {
+                routes.insert(key);
+            }
+        }
+        let mut removed = HashSet::new();
+        if let Some(previous) = previous.filter(|old| old.account == *account) {
+            for key in previous.bindings.keys().chain(&previous.removed) {
+                if !bindings.contains_key(key) {
+                    // A contradictory pending entry cannot confirm removal.
+                    if snapshot.pending.iter().any(|r| {
+                        r.client_id == *client && r.host_id == key.0 && r.request_id == key.1
+                    }) {
+                        return None;
+                    }
+                    removed.insert(key.clone());
+                }
+            }
+        }
+        Some(Self {
+            origin: origin.clone(),
+            account: account.clone(),
+            client: client.clone(),
+            bindings,
+            routes,
+            removed,
+        })
+    }
+
+    pub(crate) fn revoked(&self, peer: &Peer) -> bool {
+        use RemoteScope::*;
+        peer.origin.as_ref() == Some(&self.origin)
+            && peer.account_id == self.account
+            && peer.client_id == self.client
+            && !self
+                .bindings
+                .get(&(peer.host_id.clone(), peer.grant_id.clone()))
+                .is_some_and(|scopes| {
+                    [
+                        Read, Operate, Respond, FileRead, FileWrite, Terminal, Import,
+                    ]
+                    .into_iter()
+                    .all(|scope| peer.permits(scope) == scopes.contains(&scope))
+                })
+    }
+}

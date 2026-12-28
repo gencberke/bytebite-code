@@ -1,0 +1,382 @@
+//! A receipt and its engine updates can arrive in either order. Keep the
+//! entire AddProject → SelectProvider → Configure chain under one draft guard.
+use bytebite_code_contracts::{Command, CommandReceipt};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Target {
+    pub workspace: String,
+    pub project_id: Option<String>,
+    pub instance: Option<String>,
+    pub model: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Step {
+    Added(Target),
+    Selected(Target),
+    Configured(Target),
+}
+
+#[derive(Default)]
+pub(in crate::desktop) struct Configuration {
+    changes: Vec<Change>,
+    // Consumed synchronously by Desktop::send. A project Configure can carry
+    // a suggested model, but it is still a target change, not a model edit.
+    workspace: Option<Step>,
+}
+
+struct Change {
+    session: Option<String>,
+    kind: Kind,
+    state: State,
+    step: Option<Step>,
+    provider: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+enum Kind {
+    Workspace,
+    Provider,
+    Model,
+    Permissions,
+    Checkout,
+}
+
+enum State {
+    Sent {
+        token: String,
+        add_folder: Option<String>,
+    },
+    Applied(u32),
+    Continuing,
+    Failed,
+}
+
+impl Kind {
+    fn from(command: &Command) -> Option<Self> {
+        Some(match command {
+            Command::Configure { model: None, .. } | Command::AddProject { .. } => Self::Workspace,
+            Command::Configure { .. } | Command::ConfigureSessionModel { .. } => Self::Model,
+            Command::ConfigureWorkModes { .. } => Self::Permissions,
+            Command::ChooseDraftWorkspace { .. } => Self::Checkout,
+            Command::SelectProvider { .. } => Self::Provider,
+            _ => return None,
+        })
+    }
+
+    fn failure(self) -> &'static str {
+        match self {
+            Self::Workspace => "Choose the project or folder again before sending.",
+            Self::Provider => "Choose the provider again before sending.",
+            Self::Model => "Choose the model again before sending.",
+            Self::Permissions => "Check permissions and choose again before sending.",
+            Self::Checkout => "Choose where to work again before sending.",
+        }
+    }
+}
+
+impl Configuration {
+    pub(super) fn stage(&mut self, step: Step) {
+        self.workspace = Some(step);
+    }
+
+    pub(in crate::desktop) fn blocked(&self, session: Option<&str>) -> Option<&'static str> {
+        let change = self
+            .changes
+            .iter()
+            .find(|c| c.session.as_deref() == session)?;
+        Some(match change.state {
+            State::Failed => change.kind.failure(),
+            _ if change.kind == Kind::Workspace => "Updating workspace…",
+            _ => "Updating work settings…",
+        })
+    }
+
+    pub(super) fn retry_provider(&self) -> bool {
+        self.changes.iter().any(|c| {
+            c.session.is_none()
+                && matches!(c.state, State::Failed)
+                && (c.kind == Kind::Provider || c.step.is_some())
+        })
+    }
+
+    pub(in crate::desktop) fn begin(&mut self, command: &Command) -> Result<(), &'static str> {
+        let Some(mut kind) = Kind::from(command) else {
+            return Ok(());
+        };
+        let session = command.session_id();
+        let mut step = self.workspace.take();
+        if step.is_some() {
+            kind = Kind::Workspace;
+        }
+        if let Some(active) = self
+            .changes
+            .iter()
+            .find(|c| c.session.as_deref() == session)
+        {
+            let switch = kind == Kind::Workspace && active.kind == Kind::Workspace;
+            let failed = matches!(active.state, State::Failed);
+            let retry = failed
+                && (active.kind == kind
+                    || (active.kind != Kind::Workspace
+                        && matches!(kind, Kind::Workspace | Kind::Provider)));
+            if failed
+                && kind == Kind::Provider
+                && let Command::SelectProvider {
+                    provider_instance, ..
+                } = command
+                && let Some(Step::Configured(target) | Step::Selected(target)) = &active.step
+            {
+                // Changing accounts cannot validate the old workspace. Retry
+                // the requested target on the newly selected account, without
+                // carrying the failed account's model across.
+                step = Some(Step::Selected(Target {
+                    instance: Some(provider_instance.clone()),
+                    model: None,
+                    ..target.clone()
+                }));
+                kind = Kind::Workspace;
+            } else if !switch && !retry {
+                return Err(if failed {
+                    active.kind.failure()
+                } else {
+                    "Wait for the previous selection to finish."
+                });
+            }
+            self.changes.retain(|c| c.session.as_deref() != session);
+        }
+        let add_folder = match command {
+            Command::AddProject { folder, .. } => Some(folder.clone()),
+            _ => None,
+        };
+        self.changes.push(Change {
+            session: session.map(str::to_owned),
+            kind,
+            state: State::Sent {
+                token: command.id().into(),
+                add_folder,
+            },
+            step,
+            provider: match command {
+                Command::SelectProvider {
+                    provider_instance, ..
+                } => Some(provider_instance.clone()),
+                _ => None,
+            },
+        });
+        Ok(())
+    }
+
+    fn pending(&mut self, token: &str) -> Option<&mut Change> {
+        self.changes
+            .iter_mut()
+            .find(|c| matches!(&c.state,State::Sent{token:id,..} if id==token))
+    }
+
+    pub(in crate::desktop) fn rejected(&mut self, token: &str) {
+        if let Some(change) = self.pending(token) {
+            change.state = State::Failed;
+        }
+    }
+
+    pub(in crate::desktop) fn receipt(
+        &mut self,
+        token: &str,
+        receipt: &Result<CommandReceipt, String>,
+        through: u32,
+    ) {
+        let Some(change) = self.pending(token) else {
+            return;
+        };
+        let Ok(value) = receipt else {
+            change.state = State::Failed;
+            return;
+        };
+        if !value.accepted || value.command_id != token {
+            change.state = State::Failed;
+            return;
+        }
+        if let State::Sent {
+            add_folder: Some(folder),
+            ..
+        } = &change.state
+        {
+            let Some(project_id) = value.project_id.as_ref().filter(|id| !id.is_empty()) else {
+                change.state = State::Failed;
+                return;
+            };
+            change.step = Some(Step::Added(Target {
+                workspace: folder.clone(),
+                project_id: Some(project_id.clone()),
+                instance: None,
+                model: None,
+            }));
+        }
+        change.state = State::Applied(through);
+    }
+
+    pub(super) fn observe(
+        &mut self,
+        sequence: u32,
+        draft: Option<(&str, Option<&str>, &str)>,
+    ) -> Option<Step> {
+        let mut next = None;
+        self.changes.retain_mut(|change| {
+            if !matches!(change.state,State::Applied(through) if through<=sequence) {
+                return true;
+            }
+            if let Some(expected) = &change.provider
+                && draft.is_none_or(|(instance, _, _)| instance != expected)
+            {
+                change.state = State::Failed;
+                return true;
+            }
+            let Some(step) = &change.step else {
+                return false;
+            };
+            let confirmed = match step {
+                Step::Added(_) => true,
+                Step::Selected(target) | Step::Configured(target) => {
+                    draft.is_some_and(|(instance, project, path)| {
+                        target
+                            .instance
+                            .as_deref()
+                            .is_none_or(|expected| expected == instance)
+                            && (matches!(step, Step::Selected(_))
+                                || (project == target.project_id.as_deref()
+                                    && (project.is_some() || path == target.workspace)))
+                    })
+                }
+            };
+            if !confirmed {
+                change.state = State::Failed;
+                return true;
+            }
+            next = Some(step.clone());
+            change.state = State::Continuing;
+            !matches!(step, Step::Configured(_))
+        });
+        next
+    }
+
+    pub(in crate::desktop) fn remove(&mut self, session: &str) {
+        self.changes
+            .retain(|c| c.session.as_deref() != Some(session));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Command, CommandReceipt, Configuration, Step, Target};
+    fn receipt(token: &str, accepted: bool) -> Result<CommandReceipt, String> {
+        Ok(CommandReceipt {
+            command_id: token.into(),
+            provider_profile_id: None,
+            project_id: Some("project".into()),
+            accepted,
+            session_id: None,
+            turn_id: None,
+            error: None,
+            archive_blocker: None,
+        })
+    }
+    fn choose(id: &str) -> Command {
+        Command::Configure {
+            command_id: id.into(),
+            workspace: "/chosen".into(),
+            project_id: Some("project".into()),
+            model: None,
+            effort: None,
+        }
+    }
+    fn provider() -> Command {
+        Command::SelectProvider {
+            command_id: "provider".into(),
+            provider_instance: "codex".into(),
+        }
+    }
+    fn add(state: &mut Configuration) {
+        state
+            .begin(&Command::AddProject {
+                command_id: "add".into(),
+                folder: "/chosen".into(),
+            })
+            .unwrap();
+    }
+    #[test]
+    fn new_project_can_recover_by_switching_accounts_without_unlocking_the_old_folder() {
+        let mut state = Configuration::default();
+        add(&mut state);
+        state.receipt("add", &receipt("add", true), 17);
+        assert!(state.observe(16, None).is_none());
+        let Some(Step::Added(target)) = state.observe(17, None) else {
+            panic!()
+        };
+        assert_eq!(target.project_id.as_deref(), Some("project"));
+        state.stage(Step::Configured(target.clone()));
+        state.begin(&choose("set")).unwrap();
+        assert!(state.begin(&provider()).is_err());
+        state.receipt("set", &receipt("set", false), 0);
+        assert!(state.blocked(None).is_some());
+        assert!(state.blocked(Some("existing")).is_none());
+        state.begin(&provider()).unwrap();
+        let old = Some(("codex", Some("old"), "/old"));
+        assert!(state.observe(19, old).is_none());
+        state.receipt("provider", &receipt("provider", true), 20);
+        assert!(state.observe(19, old).is_none());
+        let Some(Step::Selected(retry)) = state.observe(20, old) else {
+            panic!()
+        };
+        assert_eq!(
+            retry,
+            Target {
+                instance: Some("codex".into()),
+                ..target
+            }
+        );
+        assert!(state.blocked(None).is_some());
+        state.stage(Step::Configured(retry));
+        state.begin(&choose("retry")).unwrap();
+        state.receipt("retry", &receipt("retry", true), 22);
+        state.observe(21, old);
+        assert!(state.blocked(None).is_some());
+        state.observe(22, Some(("codex", Some("project"), "/chosen")));
+        assert!(state.blocked(None).is_none());
+    }
+    #[test]
+    fn rejected_or_superseded_selection_never_enables_the_old_folder() {
+        let mut state = Configuration::default();
+        add(&mut state);
+        state.begin(&choose("later")).unwrap();
+        state.receipt("add", &receipt("add", true), 20);
+        assert!(state.observe(20, None).is_none());
+        state.receipt("later", &receipt("later", false), 22);
+        state.observe(23, None);
+        assert!(state.blocked(None).is_some());
+        assert!(state.begin(&provider()).is_err());
+        state.begin(&choose("retry")).unwrap();
+        state.observe(24, None);
+        assert!(state.blocked(None).is_some());
+        state.receipt("retry", &receipt("retry", true), 24);
+        state.observe(24, None);
+        assert!(state.blocked(None).is_none());
+    }
+    #[test]
+    fn a_matching_receipt_cannot_confirm_a_different_account() {
+        let mut state = Configuration::default();
+        state.stage(Step::Selected(Target {
+            instance: Some("codex".into()),
+            workspace: "/chosen".into(),
+            project_id: Some("project".into()),
+            model: Some("model".into()),
+        }));
+        state.begin(&provider()).unwrap();
+        state.receipt("provider", &receipt("provider", true), 24);
+        assert!(
+            state
+                .observe(24, Some(("other", Some("project"), "/chosen")))
+                .is_none()
+        );
+        assert!(state.blocked(None).is_some());
+    }
+}

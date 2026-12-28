@@ -1,0 +1,467 @@
+use super::*;
+use base64::Engine as _;
+use bytebite_code_contracts::WorkspaceFileContent;
+use gpui::{Image, ImageFormat, ObjectFit, Role, StyledImage, img, px};
+use gpui_component::{
+    IconName, Sizable,
+    button::{Button, ButtonVariants},
+    slider::Slider,
+    tooltip::Tooltip,
+};
+
+const IMAGE_BUDGET: u64 = 64 * 1024 * 1024;
+const PICTURES: usize = 24;
+
+impl Media {
+    pub(super) fn link(
+        &self,
+        path: &str,
+        label: &str,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let generation = self.generation;
+        let file = path.to_owned();
+        let tip = file.clone();
+        div()
+            .id(format!("media-file-{path}"))
+            .role(Role::Link)
+            .cursor_pointer()
+            .truncate()
+            .text_color(p.accent)
+            .hover(|el| el.underline())
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .on_click(cx.listener(move |view, _, _, cx| {
+                cx.stop_propagation();
+                if generation == view.generation
+                    && let Some(session_id) = &view.session
+                {
+                    if view.selection.take().is_some() {
+                        cx.notify();
+                    }
+                    cx.emit(MediaEvent::OpenFile {
+                        session_id: session_id.clone(),
+                        path: file.clone(),
+                    });
+                }
+            }))
+            .child(label.to_owned())
+            .into_any_element()
+    }
+
+    pub(super) fn image_card(
+        &mut self,
+        path: &str,
+        label: &str,
+        p: Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self.order.len() < 512 && !self.order.iter().any(|p| p == path) {
+            self.order.push(path.into());
+        }
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap_1()
+            .min_w_0()
+            .max_w_full()
+            .my_2();
+        let generation = self.generation;
+        let key = path.to_owned();
+        if let Some(picture) = self.pictures.get(path) {
+            let height = (picture.height as f32).min(240.);
+            let width = height * picture.width as f32 / picture.height as f32;
+            body = body.child(
+                div()
+                    .id(format!("media-image-{path}"))
+                    .role(Role::Button)
+                    .aria_label(format!("Open image {label}"))
+                    .w(px(width))
+                    .max_w_full()
+                    .h(px(height))
+                    .rounded_lg()
+                    .overflow_hidden()
+                    .cursor_pointer()
+                    .bg(p.code)
+                    .hover(|el| el.opacity(0.9))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        cx.stop_propagation();
+                        if generation == view.generation && view.pictures.contains_key(&key) {
+                            view.selection = Some(gallery::Selection::new(key.clone()));
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        img(picture.data.clone())
+                            .size_full()
+                            .object_fit(ObjectFit::Contain),
+                    ),
+            );
+        } else {
+            if self.loading.len() < 2
+                && self.attempted.len() < PICTURES
+                && !self.attempted.contains(path)
+                && self.selection.is_none()
+            {
+                self.load_picture(path, window, cx);
+            }
+            if self.loading.len() < 2 && !self.loading.contains_key(path) {
+                let failed = self.failed.get(path).copied();
+                if let Some(reason) = failed {
+                    body = body.child(div().text_color(p.muted).child(reason));
+                }
+                body = body.child(
+                    Button::new(format!("show-image-{path}"))
+                        .small()
+                        .ghost()
+                        .label(if failed.is_some() {
+                            "Retry preview"
+                        } else {
+                            "Show preview"
+                        })
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            cx.stop_propagation();
+                            if generation == view.generation {
+                                view.load_picture(&key, window, cx);
+                                cx.notify();
+                            }
+                        })),
+                );
+            }
+        }
+        body.child(self.link(path, label, p, cx)).into_any_element()
+    }
+
+    fn load_picture(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        if self.loading.len() >= 2 || self.loading.contains_key(path) {
+            return;
+        }
+        let engine = self.engine.clone();
+        let key = path.to_owned();
+        let generation = self.generation;
+        let renderer = cx.svg_renderer();
+        if self.attempted.len() < PICTURES {
+            self.attempted.insert(key.clone());
+        }
+        self.failed.remove(path);
+        let task = cx.spawn_in(window, async move |this, cx| {
+            let read = engine.read_workspace_file(request(&session, &key)).await;
+            let result = tokio::task::spawn_blocking(move || {
+                if read.session_id != session
+                    || read.workspace_binding.is_none()
+                    || read.revision.is_none()
+                {
+                    return Err("The image is unavailable.");
+                }
+                let WorkspaceFileContent::Image {
+                    width,
+                    height,
+                    mime_type,
+                    data_base64,
+                    animated,
+                    ..
+                } = read.content
+                else {
+                    return Err("Could not preview this image.");
+                };
+                if width == 0 || height == 0 || u64::from(width) * u64::from(height) > 16_000_000 {
+                    return Err("The image exceeds the preview limit.");
+                }
+                let format = match mime_type.as_str() {
+                    "image/png" => ImageFormat::Png,
+                    "image/jpeg" => ImageFormat::Jpeg,
+                    "image/webp" => ImageFormat::Webp,
+                    "image/gif" => ImageFormat::Gif,
+                    _ => return Err("Unsupported image format."),
+                };
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(data_base64)
+                    .map_err(|_| "Could not decode the preview.")?;
+                let data = Image::from_bytes(format, bytes)
+                    .to_image_data(renderer)
+                    .map_err(|_| "Could not decode the preview.")?;
+                Ok(Picture {
+                    data,
+                    width,
+                    height,
+                    animated,
+                    inserted: 0,
+                })
+            })
+            .await
+            .unwrap_or(Err("Could not decode the preview."));
+            let _ = this.update_in(cx, |view, window, cx| {
+                if generation != view.generation {
+                    return;
+                }
+                view.loading.remove(&key);
+                match result {
+                    Ok(mut picture) => {
+                        let mut size = view.pictures.values().map(Picture::bytes).sum::<u64>()
+                            + picture.bytes();
+                        while size > IMAGE_BUDGET || view.pictures.len() >= PICTURES {
+                            let oldest = view
+                                .pictures
+                                .iter()
+                                .filter(|(path, _)| {
+                                    view.selection
+                                        .as_ref()
+                                        .is_none_or(|s| s.path.as_str() != path.as_str())
+                                })
+                                .min_by_key(|(_, picture)| picture.inserted)
+                                .map(|(path, _)| path.clone());
+                            let Some(old) = oldest.and_then(|path| view.pictures.remove(&path))
+                            else {
+                                break;
+                            };
+                            size -= old.bytes();
+                            cx.drop_image(old.data, Some(window));
+                        }
+                        if size <= IMAGE_BUDGET {
+                            view.inserted += 1;
+                            picture.inserted = view.inserted;
+                            view.pictures.insert(key, picture);
+                        }
+                    }
+                    Err(reason) => {
+                        if view.failed.len() >= PICTURES {
+                            view.failed.clear();
+                        }
+                        view.failed.insert(key, reason);
+                    }
+                }
+                cx.notify();
+            });
+        });
+        self.loading.insert(path.to_owned(), task);
+    }
+
+    pub(super) fn audio_card(
+        &self,
+        path: &str,
+        label: &str,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let active = self.audio.as_ref().filter(|a| a.path == path);
+        let failed = self
+            .error
+            .as_ref()
+            .filter(|(name, _)| name == path)
+            .map(|(_, message)| *message);
+        let playing = active.is_some_and(|a| !a.player.paused());
+        let key = path.to_owned();
+        let generation = self.generation;
+        let mut line = div()
+            .flex()
+            .items_center()
+            .min_w_0()
+            .gap_1()
+            .p_1()
+            .rounded_lg()
+            .bg(p.code)
+            .child(
+                Button::new(format!("play-{path}"))
+                    .small()
+                    .ghost()
+                    .icon(if playing {
+                        IconName::Pause
+                    } else {
+                        IconName::Play
+                    })
+                    .tooltip(if playing { "Pause" } else { "Play" })
+                    .accessibility_label(format!(
+                        "{} {label}",
+                        if playing { "Pause" } else { "Play" }
+                    ))
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        cx.stop_propagation();
+                        if generation == view.generation {
+                            view.toggle_audio(&key, window, cx);
+                        }
+                    })),
+            );
+        if let Some(active) = active {
+            let at = active.held.unwrap_or(active.position.seconds);
+            let time = if !active.ready {
+                "Opening…".into()
+            } else if let Some(length) = active.position.duration {
+                format!("{} / {}", clock(at), clock(length))
+            } else {
+                clock(at)
+            };
+            line = line.child(time);
+            if active.position.duration.is_some() {
+                line = line.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Slider::new(&self.seek).accessibility_label("Playback position")),
+                );
+            } else {
+                line = line.child(div().flex_1());
+            }
+            let muted = audio::volume() == 0;
+            line = line
+                .child(
+                    Button::new(format!("mute-{path}"))
+                        .small()
+                        .ghost()
+                        .label(if muted { "Unmute" } else { "Mute" })
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            cx.stop_propagation();
+                            if view.generation != generation {
+                                return;
+                            }
+                            let level = if audio::volume() == 0 {
+                                view.audible
+                            } else {
+                                0
+                            };
+                            audio::set_volume(level);
+                            view.volume.update(cx, |slider, cx| {
+                                slider.set_value(level as f32, window, cx)
+                            });
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    div()
+                        .w(px(62.))
+                        .child(Slider::new(&self.volume).accessibility_label("Volume")),
+                )
+                .child(
+                    Button::new(format!("stop-{path}"))
+                        .small()
+                        .ghost()
+                        .icon(IconName::Square)
+                        .tooltip("Stop")
+                        .accessibility_label("Stop playback")
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            cx.stop_propagation();
+                            if generation == view.generation {
+                                view.audio = None;
+                                cx.notify();
+                            }
+                        })),
+                );
+        } else if let Some(reason) = failed {
+            line = line.child(div().text_color(p.danger).child(reason));
+        } else {
+            line = line.child("0:00");
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .my_2()
+            .w_full()
+            .max_w(px(490.))
+            .min_w_0()
+            .text_size(px((p.ui_size - 2.).max(11.)))
+            .text_color(p.foreground)
+            .child(self.link(path, label, p, cx))
+            .child(line)
+            .into_any_element()
+    }
+
+    fn toggle_audio(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        if let Some(active) = self.audio.as_ref().filter(|a| a.path == path) {
+            active.player.toggle();
+            cx.notify();
+            return;
+        }
+        self.audio = None;
+        self.error = None;
+        let key = path.to_owned();
+        let generation = self.generation;
+        let (player, updates) =
+            match audio::Player::start(self.engine.clone(), session, key.clone()) {
+                Ok(started) => started,
+                Err(error) => {
+                    self.error = Some((key, error));
+                    cx.notify();
+                    return;
+                }
+            };
+        self.volume.update(cx, |slider, cx| {
+            slider.set_value(audio::volume() as f32, window, cx)
+        });
+        let watch = cx.spawn_in(window, async move |this, cx| {
+            loop {
+                let update = updates
+                    .recv()
+                    .await
+                    .unwrap_or(audio::Update::Error("The audio player stopped."));
+                let done = !matches!(update, audio::Update::Playing(_));
+                if this
+                    .update_in(cx, |view, window, cx| {
+                        if view.generation != generation {
+                            return;
+                        }
+                        let Some(active) = view.audio.as_mut().filter(|a| a.path == key) else {
+                            return;
+                        };
+                        match update {
+                            audio::Update::Playing(position) => {
+                                active.ready = true;
+                                active.position = position;
+                                if let Some(length) = position.duration
+                                    && active.held.is_none()
+                                {
+                                    view.seek.update(cx, |slider, cx| {
+                                        if slider.max_value() != length {
+                                            slider.set_max(length, window, cx);
+                                        }
+                                        slider.set_value(position.seconds.min(length), window, cx);
+                                    });
+                                }
+                            }
+                            audio::Update::End => view.audio = None,
+                            audio::Update::Error(error) => {
+                                view.audio = None;
+                                view.error = Some((key.clone(), error));
+                            }
+                        }
+                        cx.notify();
+                    })
+                    .is_err()
+                    || done
+                {
+                    break;
+                }
+            }
+        });
+        self.audio = Some(Playback {
+            path: path.into(),
+            player,
+            position: Default::default(),
+            ready: false,
+            held: None,
+            _watch: watch,
+        });
+        cx.notify();
+    }
+}
+
+fn clock(seconds: f32) -> String {
+    let whole = seconds as u64;
+    if whole >= 3600 {
+        format!(
+            "{}:{:02}:{:02}",
+            whole / 3600,
+            (whole / 60) % 60,
+            whole % 60
+        )
+    } else {
+        format!("{}:{:02}", whole / 60, whole % 60)
+    }
+}

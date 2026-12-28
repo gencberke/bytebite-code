@@ -1,0 +1,417 @@
+//! Plan usage limits as the status bar's Usage popover shows them
+//! (`screens/usage-limits-mapping.ts`, `components/usage/usage-limits-wording.ts`).
+
+use std::collections::{BTreeSet, HashMap};
+
+use bytebite_code_contracts::{
+    ProviderUsageLimits, Snapshot, UsageLimitsUnavailable, UsageWindowKind,
+};
+
+use crate::usage::instances::{Instance, InstanceStatus, instances};
+
+const MINUTE_MS: f64 = 60_000.0;
+
+#[derive(Clone, Debug)]
+pub(crate) struct UsageView {
+    pub providers: Vec<ProviderUsage>,
+    pub updated_label: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ProviderUsage {
+    pub provider: String,
+    pub plan: Option<String>,
+    pub windows: Vec<UsageWindow>,
+    pub unavailable: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct UsageWindow {
+    pub label: String,
+    pub meters: Vec<UsageMeter>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct UsageMeter {
+    pub label: Option<String>,
+    pub awaiting_refresh: bool,
+    pub left: f64,
+    pub reset_label: Option<String>,
+}
+
+struct MeterDraft {
+    label: Option<String>,
+    bucket: Option<String>,
+    awaiting_refresh: bool,
+    left: f64,
+    reset_label: Option<String>,
+}
+
+struct WindowCard {
+    order: u8,
+    meters: Vec<MeterDraft>,
+}
+
+/// The plan limits of the providers ByteBite Code runs (GEN-113), from the
+/// engine's usage limits and the snapshot's provider checks/profiles.
+pub(crate) fn view(snapshot: &Snapshot, now_ms: f64) -> UsageView {
+    let known = instances(snapshot);
+    let checks: HashMap<&str, &Instance> = known
+        .iter()
+        .map(|instance| (instance.id.as_str(), instance))
+        .collect();
+    let reports: HashMap<&str, &ProviderUsageLimits> = snapshot
+        .usage_limits
+        .iter()
+        .map(|report| (report.provider_instance.as_str(), report))
+        .collect();
+
+    // Checks, profiles and reports together, sorted by instance ID, as usageView does.
+    let mut ids: BTreeSet<&str> = BTreeSet::new();
+    ids.extend(checks.keys().copied());
+    ids.extend(reports.keys().copied());
+
+    // Group by provider name, keeping the first provider's place in the sorted ID order.
+    let mut by_provider: Vec<(String, Vec<&str>)> = Vec::new();
+    for id in ids {
+        let provider = checks
+            .get(id)
+            .map(|instance| instance.provider.clone())
+            .or_else(|| reports.get(id).map(|report| report.provider.clone()));
+        let Some(provider) = provider else {
+            continue;
+        };
+        if let Some((_, accounts)) = by_provider
+            .iter_mut()
+            .find(|(name, _)| name.as_str() == provider.as_str())
+        {
+            accounts.push(id);
+        } else {
+            by_provider.push((provider, vec![id]));
+        }
+    }
+
+    let mut incomplete = false;
+    let providers = by_provider
+        .into_iter()
+        .map(|(provider, accounts)| {
+            let several = accounts.len() > 1;
+            let mut windows: Vec<(String, WindowCard)> = Vec::new();
+            let mut notices: Vec<String> = Vec::new();
+            let mut plans: Vec<String> = Vec::new();
+
+            for id in accounts {
+                let check = checks.get(id).copied();
+                let account = reports.get(id).copied();
+                let name = check
+                    .map(|instance| instance.name.clone())
+                    .unwrap_or_else(|| id.to_owned());
+
+                let Some(account) = account else {
+                    if let Some(instance) = check {
+                        let label = limit_check_label(&provider, instance.status);
+                        push_notice(&mut notices, several, &name, &label, None);
+                    }
+                    continue;
+                };
+
+                if let Some(plan) = account.plan.as_deref().filter(|plan| !plan.is_empty()) {
+                    let plan = plan_label(plan);
+                    if !plans.contains(&plan) {
+                        plans.push(plan);
+                    }
+                }
+
+                let blocked = check.and_then(|instance| match instance.status {
+                    InstanceStatus::Ready
+                    | InstanceStatus::Checking
+                    | InstanceStatus::Unsupported => None,
+                    status => Some(limit_check_label(&provider, status)),
+                });
+                let problem = account.unavailable.as_ref();
+                let failure = blocked.clone().or_else(|| match problem {
+                    Some(UsageLimitsUnavailable::Unsupported) => {
+                        Some("No plan limits for this account.".to_owned())
+                    }
+                    Some(UsageLimitsUnavailable::ReadFailed { message }) => Some(message.clone()),
+                    None => None,
+                });
+                let failed_read =
+                    matches!(problem, Some(UsageLimitsUnavailable::ReadFailed { .. }));
+                if failure.is_some() {
+                    if blocked.is_some() || failed_read {
+                        incomplete = true;
+                    }
+                    let age = if account.windows.is_empty() {
+                        None
+                    } else {
+                        usage_updated_label(false, account.checked_at_ms.unwrap_or(0.0), now_ms)
+                    };
+                    if let Some(failure) = failure.as_deref() {
+                        push_notice(&mut notices, several, &name, failure, age);
+                    }
+                } else if account.reading && account.windows.is_empty() {
+                    push_notice(&mut notices, several, &name, reading_limits_label(), None);
+                }
+
+                for window in &account.windows {
+                    let label = usage_window_label(window.kind, window.window_duration_mins);
+                    // Past its reset the window has refilled; the next read brings its
+                    // new numbers. Until then it reads full and never as nearly spent.
+                    let resets = window.resets_at_ms.filter(|at| *at > now_ms);
+                    let expired = window.resets_at_ms.is_some() && resets.is_none();
+                    // A failed provider read cannot confirm a new allowance.
+                    if expired && failure.is_some() {
+                        continue;
+                    }
+                    let mut parts: Vec<&str> = Vec::new();
+                    if several {
+                        parts.push(name.as_str());
+                    }
+                    if let Some(scope) = window.scope.as_deref().filter(|scope| !scope.is_empty()) {
+                        parts.push(scope);
+                    }
+                    let meter_label = if parts.is_empty() {
+                        None
+                    } else {
+                        Some(parts.join(" · "))
+                    };
+                    let draft = MeterDraft {
+                        label: meter_label,
+                        bucket: window.scope.as_ref().map(|_| window.id.clone()),
+                        awaiting_refresh: expired,
+                        left: if expired {
+                            1.0
+                        } else {
+                            1.0 - window.used_percent / 100.0
+                        },
+                        reset_label: resets.map(|at| refill_label(at, now_ms)),
+                    };
+                    if let Some((_, card)) = windows
+                        .iter_mut()
+                        .find(|(name, _)| name.as_str() == label.as_str())
+                    {
+                        card.meters.push(draft);
+                    } else {
+                        windows.push((
+                            label,
+                            WindowCard {
+                                order: kind_order(window.kind),
+                                meters: vec![draft],
+                            },
+                        ));
+                    }
+                }
+            }
+
+            windows.sort_by_key(|(_, card)| card.order);
+            let windows = windows
+                .into_iter()
+                .map(|(label, card)| {
+                    let count = card.meters.len();
+                    let meters = card
+                        .meters
+                        .iter()
+                        .enumerate()
+                        .map(|(index, meter)| {
+                            let label = if count == 1 {
+                                meter.label.clone()
+                            } else {
+                                let base = meter
+                                    .label
+                                    .clone()
+                                    .unwrap_or_else(|| all_models_label().to_owned());
+                                let duplicate =
+                                    card.meters.iter().enumerate().any(|(other_index, other)| {
+                                        other_index != index
+                                            && other.label == meter.label
+                                            && other.bucket != meter.bucket
+                                    });
+                                let label = match (&meter.bucket, duplicate) {
+                                    (Some(bucket), true) => format!("{base} · {bucket}"),
+                                    _ => base,
+                                };
+                                Some(label)
+                            };
+                            UsageMeter {
+                                label,
+                                awaiting_refresh: meter.awaiting_refresh,
+                                left: meter.left,
+                                reset_label: meter.reset_label.clone(),
+                            }
+                        })
+                        .collect();
+                    UsageWindow { label, meters }
+                })
+                .collect();
+
+            ProviderUsage {
+                provider,
+                plan: if plans.is_empty() {
+                    None
+                } else {
+                    Some(plans.join(", "))
+                },
+                windows,
+                unavailable: if notices.is_empty() {
+                    None
+                } else {
+                    Some(notices.join(" · "))
+                },
+            }
+        })
+        .collect::<Vec<_>>();
+
+    let reading = snapshot.usage_limits.iter().any(|limit| limit.reading);
+    let times: Vec<f64> = snapshot
+        .usage_limits
+        .iter()
+        .filter(|limit| !matches!(limit.unavailable, Some(UsageLimitsUnavailable::Unsupported)))
+        .filter_map(|limit| limit.checked_at_ms.filter(|at| *at != 0.0))
+        .collect();
+    let checked = if times.is_empty() {
+        0.0
+    } else {
+        times
+            .into_iter()
+            .fold(f64::INFINITY, |left, right| left.min(right))
+    };
+    let updated_label = if incomplete && !reading {
+        Some("Refresh incomplete".to_owned())
+    } else {
+        usage_updated_label(reading, checked, now_ms)
+    };
+
+    UsageView {
+        providers,
+        updated_label,
+    }
+}
+
+fn push_notice(
+    notices: &mut Vec<String>,
+    several: bool,
+    name: &str,
+    detail: &str,
+    age: Option<String>,
+) {
+    let mut parts: Vec<&str> = Vec::new();
+    if several && !name.is_empty() {
+        parts.push(name);
+    }
+    if !detail.is_empty() {
+        parts.push(detail);
+    }
+    if let Some(age) = age.as_deref().filter(|age| !age.is_empty()) {
+        parts.push(age);
+    }
+    notices.push(parts.join(" · "));
+}
+
+fn kind_order(kind: UsageWindowKind) -> u8 {
+    match kind {
+        UsageWindowKind::Session => 0,
+        UsageWindowKind::Weekly => 1,
+        UsageWindowKind::Monthly => 2,
+        UsageWindowKind::Other => 3,
+    }
+}
+
+fn limit_check_label(provider: &str, status: InstanceStatus) -> String {
+    match status {
+        InstanceStatus::Unchecked => "Provider not checked yet.".into(),
+        InstanceStatus::Checking => "Checking provider…".into(),
+        InstanceStatus::Ready => "Waiting for plan limits…".into(),
+        InstanceStatus::Missing => "CLI not found. Check Settings → Providers.".into(),
+        InstanceStatus::SignedOut => {
+            if provider == "Antigravity" {
+                "Sign in to Antigravity in a terminal.".into()
+            } else {
+                "Sign in from Settings → Providers.".into()
+            }
+        }
+        InstanceStatus::Incompatible => "Incompatible CLI. Check Settings → Providers.".into(),
+        InstanceStatus::Unsupported => "Unsupported CLI. Check Settings → Providers.".into(),
+        InstanceStatus::Failed => "Provider check failed. Retry in Settings → Providers.".into(),
+    }
+}
+
+pub(crate) fn reading_limits_label() -> &'static str {
+    "Reading plan limits…"
+}
+
+pub(crate) fn no_provider_limits_label() -> &'static str {
+    "No provider has reported plan limits yet."
+}
+
+pub(crate) fn awaiting_refresh_label() -> &'static str {
+    "Awaiting refresh"
+}
+
+pub(crate) fn all_models_label() -> &'static str {
+    "All models"
+}
+
+pub(crate) fn plan_label(plan: &str) -> String {
+    let mut chars = plan.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+/// A share from 0 to 1 as a whole percentage.
+pub(crate) fn percent(share: f64) -> i64 {
+    (share.clamp(0.0, 1.0) * 100.0).round() as i64
+}
+
+/// How long until `at_ms`, compactly: "3d 9h", "1h 38m", "12m".
+pub(crate) fn refill_label(at_ms: f64, now_ms: f64) -> String {
+    let minutes = ((at_ms - now_ms) / MINUTE_MS).ceil().max(0.0) as i64;
+    let days = minutes / 1440;
+    let hours = (minutes % 1440) / 60;
+    if days > 0 {
+        format!("{days}d {hours}h")
+    } else if hours > 0 {
+        format!("{hours}h {}m", minutes % 60)
+    } else {
+        format!("{minutes}m")
+    }
+}
+
+/// A plan window by its kind, or by its length when the provider gives no kind.
+pub(crate) fn usage_window_label(kind: UsageWindowKind, duration_mins: Option<u32>) -> String {
+    match kind {
+        UsageWindowKind::Session => "Session".into(),
+        UsageWindowKind::Weekly => "Weekly".into(),
+        UsageWindowKind::Monthly => "Monthly".into(),
+        UsageWindowKind::Other => match duration_mins.filter(|minutes| *minutes > 0) {
+            None => "Limit".into(),
+            Some(minutes) if minutes % 1440 == 0 => format!("{}-day", minutes / 1440),
+            Some(minutes) if minutes % 60 == 0 => format!("{}-hour", minutes / 60),
+            Some(minutes) => format!("{minutes}-minute"),
+        },
+    }
+}
+
+/// When the limits were last read, or that a read is running.
+pub(crate) fn usage_updated_label(
+    reading: bool,
+    checked_at_ms: f64,
+    now_ms: f64,
+) -> Option<String> {
+    if reading {
+        return Some("Updating".into());
+    }
+    if checked_at_ms == 0.0 {
+        return None;
+    }
+    if now_ms - checked_at_ms < MINUTE_MS {
+        Some("Updated just now".into())
+    } else {
+        Some(format!(
+            "Updated {} ago",
+            refill_label(now_ms, checked_at_ms)
+        ))
+    }
+}

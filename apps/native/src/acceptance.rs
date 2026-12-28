@@ -1,0 +1,705 @@
+//! Explicit, one-shot driver for the real desktop and its scripted peer.
+//! Input goes through the GPUI window, never the OS event queue or clipboard.
+#![cfg(feature = "driver")]
+
+#[cfg(target_os = "linux")]
+#[path = "acceptance/x11.rs"]
+mod x11;
+
+use super::{Desktop, ItemKind, TabId};
+use anyhow::{Context as _, Result, ensure};
+use gpui::{
+    App, AsyncWindowContext, Entity, Focusable, Global, IntoElement, Keystroke, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Styled, WeakEntity,
+    Window, canvas, px, size,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    env,
+    fs::{self, File},
+    io::{Read, Write},
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+const PROTOCOL: &str = if cfg!(debug_assertions) {
+    "BYTEBITE_CODE_NATIVE_DEBUG_DRIVER_V1"
+} else {
+    "BYTEBITE_CODE_NATIVE_RELEASE_DRIVER_V1"
+};
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Step {
+    Wait {
+        state: serde_json::Map<String, Value>,
+    },
+    Resize {
+        width: u16,
+        height: u16,
+    },
+    Text {
+        text: String,
+    },
+    Key {
+        key: Key,
+    },
+    Action {
+        action: Action,
+    },
+    Mark {
+        name: String,
+    },
+    Sleep {
+        ms: u64,
+    },
+    AwaitSignal {
+        name: String,
+    },
+    Scroll {
+        x: u16,
+        y: u16,
+        delta: i16,
+    },
+    Input {
+        target: InputTarget,
+        text: String,
+        #[serde(default)]
+        submit: bool,
+    },
+    ClickStop,
+    Click {
+        x: u16,
+        y: u16,
+    },
+    Capture,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum InputTarget {
+    Side,
+    Search,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Key {
+    Enter,
+    Escape,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Action {
+    NewSession,
+    NewTab,
+    PreviousTab,
+    NextTab,
+    CloseTab,
+    Split,
+    Settings,
+    Search,
+    Find,
+    TogglePanel,
+    ToggleSidebar,
+}
+
+pub(crate) struct Plan {
+    steps: Vec<Step>,
+    directory: PathBuf,
+    log: File,
+}
+
+impl Plan {
+    pub(crate) fn from_args() -> Result<Option<Self>> {
+        let mut args = env::args_os().skip(1);
+        if args.next().as_deref() != Some("--acceptance-steps".as_ref()) {
+            return Ok(None);
+        }
+        let path = PathBuf::from(args.next().context("missing steps path")?);
+        ensure!(
+            args.next().is_none() && path.is_absolute(),
+            "expected one absolute steps path"
+        );
+        let root = path
+            .parent()
+            .context("missing scratch directory")?
+            .canonicalize()?;
+        let temp = env::temp_dir().canonicalize()?;
+        ensure!(
+            root != temp && root.starts_with(temp),
+            "driver requires a temporary scratch directory"
+        );
+        let meta = path.symlink_metadata()?;
+        ensure!(
+            meta.is_file()
+                && meta.len() <= 65536
+                && path.canonicalize()?.parent() == Some(root.as_path()),
+            "invalid steps file"
+        );
+        for (key, name) in [
+            ("BYTEBITE_CODE_DATA_DIR", "store"),
+            ("BYTEBITE_CODE_WORKSPACE", "workspace"),
+            ("BYTEBITE_CODE_CODEX_CONTROL_DIR", "control"),
+            ("BYTEBITE_CODE_CODEX_TRACE_DIR", "trace"),
+        ] {
+            let value = env::var_os(key);
+            if name == "trace" && value.is_none() {
+                continue;
+            }
+            let dir = PathBuf::from(value.with_context(|| format!("missing {key}"))?);
+            if name == "store"
+                && !dir.try_exists()?
+                && dir.is_absolute()
+                && dir.file_name() == Some(name.as_ref())
+                && dir
+                    .parent()
+                    .context("missing store parent")?
+                    .canonicalize()?
+                    == root
+            {
+                // Host::open creates a new private store and pins its inode.
+                continue;
+            }
+            ensure!(
+                dir.is_absolute() && dir.is_dir() && dir.canonicalize()? == root.join(name),
+                "{key} must point to scratch/{name}"
+            );
+        }
+        ensure!(
+            env::var_os("BYTEBITE_CODE_TEST_NPM").is_none(),
+            "unexpected scripted update directory"
+        );
+        let steps: Vec<Step> = serde_json::from_reader(File::open(path)?.take(65537))?;
+        ensure!((1..=128).contains(&steps.len()), "expected 1–128 steps");
+        ensure!(
+            steps.iter().filter(|s| matches!(s, Step::Capture)).count() <= 32,
+            "too many frames"
+        );
+        let directory = root.join("evidence");
+        let output = &mut fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            output.mode(0o700);
+        }
+        output.create(&directory)?;
+        let log = File::create_new(directory.join("events.jsonl"))?;
+        Ok(Some(Self {
+            steps,
+            directory,
+            log,
+        }))
+    }
+
+    pub(crate) fn start(mut self, desktop: &Entity<Desktop>, window: &mut Window, cx: &mut App) {
+        let desktop = desktop.downgrade();
+        window.spawn(cx, async move |cx| {
+            let result = self.run(&desktop, cx).await;
+            let record = match result {
+                Ok(()) => json!({"kind":"native_driver","result":"passed"}),
+                Err(error) => json!({"kind":"native_driver","result":"failed","error":format!("{error:#}")}),
+            };
+            eprintln!("{record}");
+            if let Err(error) = writeln!(self.log, "{record}") {
+                eprintln!("native_driver: {error}");
+            }
+            // The application's normal quit observer owns provider cleanup.
+            gpui::AsyncApp::update(cx, |cx| cx.quit());
+        }).detach();
+    }
+
+    async fn run(
+        &mut self,
+        desktop: &WeakEntity<Desktop>,
+        cx: &mut AsyncWindowContext,
+    ) -> Result<()> {
+        cx.update(|window, cx| -> Result<()> {
+            ensure!(
+                cx.graphical_environment().is_some(),
+                "headless GPUI session"
+            );
+            raw_window_handle::HasWindowHandle::window_handle(window)
+                .ok()
+                .context("no native window")?;
+            Ok(())
+        })??;
+        let start = Instant::now();
+        for (index, step) in self.steps.iter().enumerate() {
+            let deadline =
+                (Instant::now() + Duration::from_secs(15)).min(start + Duration::from_secs(240));
+            let op = serde_json::to_value(step)?["op"].clone();
+            ensure!(
+                Instant::now() < deadline,
+                "driver exceeded total time limit"
+            );
+            // A wait crosses an actual frame before checking state. A pointer
+            // interaction requires a current hit map. Observation markers and
+            // timers must not force a paint or add a frame of their own.
+            if index == 0
+                || matches!(
+                    step,
+                    Step::Wait { .. }
+                        | Step::Capture
+                        | Step::Click { .. }
+                        | Step::Scroll { .. }
+                        | Step::Text { .. }
+                        | Step::Input { .. }
+                        | Step::Key { .. }
+                )
+            {
+                frame(cx, deadline, index == 0)
+                    .await
+                    .with_context(|| format!("before step {index}"))?;
+            }
+            let mut capture = None;
+            match step {
+                Step::Mark { name } => ensure!(valid_marker(name), "invalid marker"),
+                Step::Sleep { ms } => {
+                    ensure!(
+                        *ms <= 65000
+                            && start.elapsed() + Duration::from_millis(*ms)
+                                <= Duration::from_secs(240),
+                        "sleep exceeds the observation window"
+                    );
+                    cx.background_executor()
+                        .timer(Duration::from_millis(*ms))
+                        .await;
+                }
+                Step::AwaitSignal { name } => {
+                    ensure!(valid_marker(name), "invalid signal");
+                    let path = self
+                        .directory
+                        .parent()
+                        .context("scratch root")?
+                        .join("control")
+                        .join(name);
+                    let until = (Instant::now() + Duration::from_secs(30))
+                        .min(start + Duration::from_secs(240));
+                    while !path
+                        .symlink_metadata()
+                        .is_ok_and(|metadata| metadata.is_file())
+                    {
+                        ensure!(Instant::now() < until, "signal {name} did not arrive");
+                        pause(cx).await;
+                    }
+                }
+                Step::Wait { state } => {
+                    ensure!(!state.is_empty(), "empty wait");
+                    loop {
+                        let actual =
+                            cx.update(|w, cx| desktop.read_with(cx, |d, cx| snapshot(d, w, cx)))??;
+                        if state.iter().all(|(key, val)| actual.get(key) == Some(val)) {
+                            break;
+                        }
+                        ensure!(
+                            Instant::now() < deadline,
+                            "step {index} timed out waiting for {state:?}, observed {actual}"
+                        );
+                        pause(cx).await;
+                    }
+                }
+                Step::Resize { width, height } => {
+                    ensure!(
+                        (800..=1920).contains(width) && (600..=1200).contains(height),
+                        "resize outside limits"
+                    );
+                    cx.update(|w, _| w.resize(size(px(*width as f32), px(*height as f32))))?;
+                }
+                Step::Capture => {
+                    #[cfg(target_os = "linux")]
+                    let (image, source) = cx.update(|w, _| x11::capture(w))??;
+                    #[cfg(not(target_os = "linux"))]
+                    let (image, source) = {
+                        let image = cx.update(|w, _| w.render_to_image())??;
+                        let source =
+                            json!({"source":"gpui","width":image.width(),"height":image.height()});
+                        (image, source)
+                    };
+                    capture = Some(source);
+                    let first = image.pixels().next().context("empty frame")?;
+                    ensure!(image.pixels().any(|p| p != first), "uniform frame");
+                    let path = self.directory.join(format!("{index:03}.png"));
+                    let mut file = File::create_new(path)?;
+                    cx.background_executor()
+                        .spawn(async move { image.write_to(&mut file, image::ImageFormat::Png) })
+                        .await?;
+                }
+                Step::ClickStop | Step::Click { .. } => {
+                    let point = if let Step::Click { x, y } = step {
+                        let point = gpui::point(px(*x as f32), px(*y as f32));
+                        let viewport = cx.update(|w, _| w.viewport_size())?;
+                        ensure!(
+                            point.x < viewport.width && point.y < viewport.height,
+                            "click outside test window"
+                        );
+                        point
+                    } else {
+                        let key = cx.update(|_, cx| desktop.read_with(cx, |d, _| d.active))??;
+                        cx.update(|window, cx| {
+                            cx.set_global(StopTarget {
+                                window: window.window_handle(),
+                                key,
+                                center: None,
+                            })
+                        })?;
+                        frame(cx, deadline, true).await?;
+                        cx.update(|_, cx| -> Result<Point<Pixels>> {
+                            let point = cx
+                                .remove_global::<StopTarget>()
+                                .center
+                                .context("Stop was not painted")?;
+                            let enabled = desktop.read_with(cx, |d, _| {
+                                d.active == key
+                                    && !d.settings
+                                    && !d.onboarding()
+                                    && d.search.is_none()
+                                    && d.popover.is_none()
+                                    && d.tabs.get(&key).and_then(|t| t.active_turn()).is_some_and(
+                                        |turn| turn.status == super::TurnStatus::Working,
+                                    )
+                            })?;
+                            ensure!(enabled, "Stop unavailable");
+                            Ok(point)
+                        })??
+                    };
+                    cx.update(|w, cx| -> Result<()> {
+                        w.dispatch_event(
+                            PlatformInput::MouseMove(MouseMoveEvent {
+                                position: point,
+                                ..Default::default()
+                            }),
+                            cx,
+                        );
+                        w.dispatch_event(
+                            PlatformInput::MouseDown(MouseDownEvent {
+                                position: point,
+                                button: MouseButton::Left,
+                                click_count: 1,
+                                ..Default::default()
+                            }),
+                            cx,
+                        );
+                        w.dispatch_event(
+                            PlatformInput::MouseUp(MouseUpEvent {
+                                position: point,
+                                button: MouseButton::Left,
+                                click_count: 1,
+                                ..Default::default()
+                            }),
+                            cx,
+                        );
+                        Ok(())
+                    })??;
+                }
+                Step::Scroll { x, y, delta } => cx.update(|w, cx| -> Result<()> {
+                    let position = gpui::point(px(*x as f32), px(*y as f32));
+                    let viewport = w.viewport_size();
+                    ensure!(
+                        position.x < viewport.width
+                            && position.y < viewport.height
+                            && delta.unsigned_abs() <= 2048,
+                        "invalid scroll"
+                    );
+                    w.dispatch_event(
+                        PlatformInput::MouseMove(MouseMoveEvent {
+                            position,
+                            ..Default::default()
+                        }),
+                        cx,
+                    );
+                    w.dispatch_event(
+                        PlatformInput::Scroll(gpui::ScrollEvent {
+                            position,
+                            delta: gpui::ScrollDelta::Pixels(gpui::point(
+                                px(0.),
+                                px(f32::from(*delta)),
+                            )),
+                            ..Default::default()
+                        }),
+                        cx,
+                    );
+                    Ok(())
+                })??,
+                Step::Input {
+                    target,
+                    text,
+                    submit,
+                } => cx.update(|w, cx| -> Result<()> {
+                    ensure!(
+                        text.len() <= 1024 && !text.contains(char::is_control),
+                        "unexpected field input"
+                    );
+                    let valid = |w: &Window, cx: &App| {
+                        desktop
+                            .read_with(cx, |d, cx| match target {
+                                InputTarget::Side => d.driver_side_editor(w, cx),
+                                InputTarget::Search => d
+                                    .search
+                                    .as_ref()
+                                    .is_some_and(|s| s.read(cx).driver_focused(w, cx)),
+                            })
+                            .unwrap_or(false)
+                    };
+                    ensure!(valid(w, cx), "test field is not focused");
+                    for ch in text.chars() {
+                        ensure!(valid(w, cx), "test field lost focus");
+                        let key = if ch == ' ' {
+                            "space".into()
+                        } else {
+                            ch.to_string()
+                        };
+                        ensure!(
+                            w.dispatch_keystroke(
+                                Keystroke {
+                                    key,
+                                    key_char: Some(ch.to_string()),
+                                    modifiers: Default::default()
+                                },
+                                cx
+                            ),
+                            "field input ignored"
+                        );
+                    }
+                    if *submit {
+                        ensure!(valid(w, cx), "submission target changed");
+                        w.dispatch_keystroke(Keystroke::parse("enter")?, cx);
+                    }
+                    Ok(())
+                })??,
+                Step::Text { text } => {
+                    ensure!(
+                        !text.is_empty() && text.len() <= 1024 && !text.contains(char::is_control),
+                        "expected short printable text"
+                    );
+                    cx.update(|window, cx| -> Result<()> {
+                        require_editor(desktop, window, cx)?;
+                        for ch in text.chars() {
+                            let key = if ch == ' ' {
+                                "space".to_owned()
+                            } else {
+                                ch.to_string()
+                            };
+                            let stroke = Keystroke {
+                                key,
+                                key_char: Some(ch.to_string()),
+                                modifiers: Default::default(),
+                            };
+                            ensure!(
+                                window.dispatch_keystroke(stroke, cx),
+                                "text was not handled"
+                            );
+                        }
+                        Ok(())
+                    })??;
+                }
+                Step::Key { key } => cx.update(|w, cx| -> Result<()> {
+                    let name = match key {
+                        Key::Enter => {
+                            require_editor(desktop, w, cx)?;
+                            "enter"
+                        }
+                        Key::Escape => "escape",
+                    };
+                    w.dispatch_keystroke(Keystroke::parse(name)?, cx);
+                    Ok(())
+                })??,
+                Step::Action { action } => cx.update(|w, cx| {
+                    let action: Box<dyn gpui::Action> = match action {
+                        Action::NewSession => Box::new(crate::NewSession),
+                        Action::NewTab => Box::new(crate::NewTab),
+                        Action::PreviousTab => Box::new(crate::PreviousTab),
+                        Action::NextTab => Box::new(crate::NextTab),
+                        Action::CloseTab => Box::new(crate::CloseTab),
+                        Action::Split => Box::new(crate::Split),
+                        Action::Settings => Box::new(crate::Settings),
+                        Action::Search => Box::new(crate::Search),
+                        Action::Find => Box::new(crate::Find),
+                        Action::TogglePanel => Box::new(crate::TogglePanel),
+                        Action::ToggleSidebar => Box::new(crate::ToggleSidebar),
+                    };
+                    w.dispatch_action(action, cx);
+                })?,
+            }
+            let state =
+                cx.update(|window, cx| desktop.read_with(cx, |d, cx| snapshot(d, window, cx)))??;
+            writeln!(
+                self.log,
+                "{}",
+                json!({"kind":"native_driver","protocol":PROTOCOL,"index":index,"op":op,"state":state,"capture":capture,
+                    "at":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64,
+                    "name":match step {Step::Mark{name}|Step::AwaitSignal{name}=>Some(name),_=>None}})
+            )?;
+        }
+        Ok(())
+    }
+}
+
+// Fail a transcript read before the collection is touched. Engine control,
+// dispatch, provider I/O and receipts still use the real application paths.
+pub(super) fn side_history_fault() -> bool {
+    env::var_os("BYTEBITE_CODE_CODEX_CONTROL_DIR").is_some_and(|dir| {
+        PathBuf::from(dir)
+            .join("unavailable-side-history")
+            .is_file()
+    })
+}
+
+fn valid_marker(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+fn require_editor(desktop: &WeakEntity<Desktop>, w: &Window, cx: &App) -> Result<()> {
+    ensure!(
+        desktop.read_with(cx, |d, cx| editor_focused(d, w, cx))?,
+        "composer is not focused"
+    );
+    Ok(())
+}
+
+fn editor_focused(d: &Desktop, w: &Window, cx: &App) -> bool {
+    !d.settings
+        && !d.onboarding()
+        && d.search.is_none()
+        && d.popover.is_none()
+        && d.tabs
+            .get(&d.active)
+            .is_some_and(|t| t.input.focus_handle(cx).is_focused(w))
+}
+
+fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
+    let tab = d.tabs.get(&d.active);
+    let history = tab.and_then(|t| t.history.as_ref());
+    let side = d.side_of(d.active).and_then(|key| d.tabs.get(&key));
+    let turn = history.and_then(|h| h.control.latest_turn.as_ref());
+    let replies = history.zip(turn).and_then(|(h, t)| h.items.get(&t.id));
+    let text_bytes: usize = replies
+        .into_iter()
+        .flatten()
+        .filter(|item| item.kind == ItemKind::AssistantMessage)
+        .map(|item| item.text.preview.len())
+        .sum();
+    let viewport = w.viewport_size();
+    let mut state = json!({
+        "visible":w.is_visible(),"active_window":w.is_window_active(),"scale":w.scale_factor(),"dark":d.palette.dark,
+        "reduce_motion":crate::theme::motion_reduced_from_settings(&d.model.settings,cx.reduce_motion()),
+        "renders":d.render_count, "scene":d.scene.read(cx).measurements(), "activity":d.activity,
+        "sidebar_rows":d.sidebar_rows.len(),"pages":d.pages.evidence(),
+        "target_blocked":d.configuration.blocked(tab.and_then(|tab|tab.session.as_deref())).is_some(),
+        "project_selected":d.model.snapshot.draft.as_ref().is_some_and(|draft|draft.project_id.is_some()),
+        "projects":d.model.snapshot.projects.len(),
+        "model_ready":d.selection(d.active).is_some() && d.check(d.active).is_some_and(|c|c.availability.is_some()),
+        "width":f32::from(viewport.width).round() as u32,
+        "height":f32::from(viewport.height).round() as u32,
+        "online":d.online,"onboarding":d.onboarding(),"settings":d.settings,
+        "settings_page":d.settings.then(||d.preferences.read(cx).active_page()),
+        "menu":d.popover.as_ref().map(|menu|match menu{
+            super::Popover::Model(_)=>"model",super::Popover::Permissions(_)=>"permissions",
+            super::Popover::Workspace(_)=>"workspace",super::Popover::Session(_)=>"session",
+            super::Popover::Project(_)=>"project",
+            super::Popover::Detail=>"detail",super::Popover::Usage=>"usage",super::Popover::Resources=>"resources",
+            super::Popover::Updates=>"updates",super::Popover::Activity=>"activity",super::Popover::Archive=>"archive",
+            super::Popover::Shortcuts=>"shortcuts",super::Popover::Awake=>"awake",
+            super::Popover::Checkout=>"checkout",super::Popover::Environment=>"environment",
+        }),
+    });
+    let panel = d.inspector.read(cx).driver_state();
+    let details = json!({
+        "side_editor":d.driver_side_editor(w,cx),
+        "side_history":side.is_some_and(|t|t.history.is_some()),
+        "side_status":side.and_then(|t|t.control()?.latest_turn.as_ref().map(|turn|turn.status)),
+        "details_ready":d.details_ready(), "attachment_open":d.attachment_open(),
+        "panel":panel, "panel_kind":panel["kind"], "panel_loaded":panel["loaded"],
+        "side_confirm":d.side_confirming(), "side_undo":d.side_undo_available(),
+        "search_field":d.search.as_ref().is_some_and(|s|s.read(cx).driver_focused(w,cx)),
+        "inspector":d.show_inspector,"side_chat":d.side_shown(d.active),
+        "side_loaded":side.is_some(),"side_focus":d.side_focused(w,cx),"extensions":d.library,
+        "search":d.search.is_some(),"sidebar":d.sidebar,"editor":editor_focused(d,w,cx),
+        "sessions":d.model.snapshot.sessions.len(),"tabs":d.tabs.len(),"panes":d.visible_tabs().count(),
+        "active":d.active,"session":tab.is_some_and(|t| t.session.is_some()),
+        "draft_bytes":tab.map(|t| t.draft.text.len()),
+        "history":history.is_some(),"turns":history.map(|h| h.turns.len()),
+        "status":turn.map(|t| t.status),"reply_bytes":text_bytes,"reply":text_bytes > 0,
+        "fault":d.notice.is_some() || tab.is_some_and(|t| t.fault.is_some()),
+    });
+    if let (Value::Object(base), Value::Object(rest)) = (&mut state, details) {
+        base.extend(rest);
+    }
+    state
+}
+
+// Measure only the real active Stop control during the requested frame.
+// This absolute canvas has no hitbox, layout contribution or visible content.
+struct StopTarget {
+    window: gpui::AnyWindowHandle,
+    key: TabId,
+    center: Option<Point<Pixels>>,
+}
+impl Global for StopTarget {}
+
+pub(super) fn stop_target(key: TabId) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, cx| {
+            if cx.has_global::<StopTarget>() {
+                let target = cx.global_mut::<StopTarget>();
+                if target.window == window.window_handle() && target.key == key {
+                    target.center = Some(bounds.center());
+                }
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+async fn pause(cx: &AsyncWindowContext) {
+    cx.background_executor()
+        .timer(Duration::from_millis(25))
+        .await;
+}
+
+async fn frame(cx: &mut AsyncWindowContext, deadline: Instant, refresh: bool) -> Result<()> {
+    // A hidden real window has no display link. A separate opt-in mode can
+    // inspect that window's rendered scene and exercise input while occluded.
+    // Its frames are never evidence of presentation or timing.
+    if env::var_os("BYTEBITE_CODE_NATIVE_OCCLUDED").as_deref() == Some("1".as_ref())
+        && !cx.update(|w, _| w.is_visible())?
+    {
+        pause(cx).await;
+        if !cx.update(|w, _| w.is_visible())? {
+            cx.update(|w, cx| {
+                w.refresh();
+                w.draw(cx).clear(cx);
+            })?;
+            return Ok(());
+        }
+    }
+    // GPUI runs next-frame callbacks before the draw. The following
+    // callback crosses that draw without a polling timer on the UI thread.
+    let (done, rendered) = async_channel::bounded(1);
+    cx.update(|w, _| {
+        if refresh {
+            w.refresh();
+        }
+        w.on_next_frame(move |w, _| {
+            w.on_next_frame(move |_, _| {
+                let _ = done.try_send(());
+            })
+        });
+    })?;
+    tokio::select! {
+        result = rendered.recv() => result.context("window stopped during frame"),
+        _ = cx.background_executor().timer(deadline.saturating_duration_since(Instant::now())) => {
+            let (visible,active)=cx.update(|w,_|(w.is_visible(),w.is_window_active()))?;
+            anyhow::bail!("no GPUI frame arrived (visible={visible}, active={active})");
+        }
+    }
+}

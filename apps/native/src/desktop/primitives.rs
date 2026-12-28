@@ -1,0 +1,228 @@
+use super::*;
+
+pub(super) fn row() -> Div {
+    div().flex().items_center().min_w_0()
+}
+pub(super) fn column() -> Div {
+    div().flex().flex_col().min_w_0()
+}
+pub(super) fn fill() -> Div {
+    div().flex_1().min_w_0()
+}
+pub(super) fn mark(name: &'static str, size: f32, color: Hsla) -> Svg {
+    svg()
+        .path(format!("icons/{name}.svg"))
+        .size(px(size))
+        .flex_shrink_0()
+        .text_color(color)
+}
+
+pub(super) fn caption(text: impl Into<SharedString>, p: Palette) -> Div {
+    div()
+        .text_size(px((p.ui_size - 2.).max(10.)))
+        .text_color(p.muted)
+        .child(text.into())
+}
+
+pub(super) fn action(
+    name: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    p: Palette,
+    cx: &Cx,
+    handler: impl Fn(&mut Desktop, &mut Window, &mut Cx) + 'static,
+) -> Stateful<Div> {
+    let handler = std::rc::Rc::new(handler);
+    let pressed = handler.clone();
+    row()
+        .id(name.into())
+        .role(Role::Button)
+        .aria_label(label.into())
+        .tab_index(0)
+        .cursor_pointer()
+        .rounded(px(7.))
+        .gap(px(6.))
+        .h(px(28.))
+        .flex_shrink_0()
+        .hover(move |style| style.bg(p.hover))
+        .focus_visible(move |style| style.border_1().border_color(p.accent))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            handler(this, window, cx)
+        }))
+        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+            if matches!(event.keystroke.key.as_str(), "enter" | "space") && !event.is_held {
+                cx.stop_propagation();
+                pressed(this, window, cx);
+            }
+        }))
+}
+
+/// Anchor menus to the painted control, including when invoked by keyboard.
+/// Only controls that actually open a menu carry this measurement.
+pub(super) fn menu_action(
+    name: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    p: Palette,
+    cx: &Cx,
+    handler: impl Fn(&mut Desktop, &mut Window, &mut Cx) + 'static,
+) -> Stateful<Div> {
+    let name = name.into();
+    let trigger = name.clone();
+    let bounds = std::rc::Rc::new(std::cell::Cell::new(Bounds::default()));
+    let current = bounds.clone();
+    let weak = cx.weak_entity();
+    action(name.clone(), label, p, cx, move |this, w, cx| {
+        handler(this, w, cx);
+        if this.popover.is_some() {
+            this.menu_anchor = current.get();
+            this.menu_trigger = Some(trigger.clone());
+        }
+    })
+    .relative()
+    .child(
+        canvas(
+            |_, _, _| (),
+            move |area, _, window, cx| {
+                bounds.set(area);
+                if weak
+                    .read_with(cx, |this, _| {
+                        this.menu_trigger.as_ref() == Some(&name) && this.menu_anchor != area
+                    })
+                    .unwrap_or(false)
+                {
+                    window.defer(cx, move |_, cx| {
+                        let _ = weak.update(cx, |this, cx| {
+                            if this.menu_trigger.as_ref() == Some(&name) && this.menu_anchor != area
+                            {
+                                this.menu_anchor = area;
+                                cx.notify();
+                            }
+                        });
+                    });
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
+        .size_full(),
+    )
+}
+
+pub(super) fn menu_icon(
+    name: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    glyph: &'static str,
+    p: Palette,
+    cx: &Cx,
+    handler: impl Fn(&mut Desktop, &mut Window, &mut Cx) + 'static,
+) -> Stateful<Div> {
+    let label = label.into();
+    menu_action(name, label.clone(), p, cx, handler)
+        .w(px(28.))
+        .justify_center()
+        .text_color(p.muted)
+        .child(mark(glyph, 16., p.muted))
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+        })
+}
+
+pub(super) fn icon(
+    name: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    glyph: &'static str,
+    p: Palette,
+    cx: &Cx,
+    handler: impl Fn(&mut Desktop, &mut Window, &mut Cx) + 'static,
+) -> Stateful<Div> {
+    let label = label.into();
+    action(name, label.clone(), p, cx, handler)
+        .w(px(28.))
+        .justify_center()
+        .text_color(p.muted)
+        .child(mark(glyph, 16., p.muted))
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+        })
+}
+pub(super) fn button(
+    name: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    p: Palette,
+    cx: &Cx,
+    handler: impl Fn(&mut Desktop, &mut Window, &mut Cx) + 'static,
+) -> Stateful<Div> {
+    let text = label.into();
+    action(name, text.clone(), p, cx, handler)
+        .px(px(9.))
+        .text_size(px(p.ui_size))
+        .child(text)
+}
+
+pub(super) fn panel(p: Palette) -> Div {
+    column()
+        .p(px(6.))
+        .bg(p.popover)
+        .rounded(px(12.))
+        .border_1()
+        .border_color(p.border)
+        .shadow_lg()
+        .gap(px(2.))
+        .text_color(p.foreground)
+        .text_size(px(p.ui_size))
+}
+
+pub(super) fn menu_item(
+    key: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    glyph: &'static str,
+    p: Palette,
+    cx: &Cx,
+    handler: impl Fn(&mut Desktop, &mut Window, &mut Cx) + 'static,
+) -> Stateful<Div> {
+    let label = label.into();
+    action(key, label.clone(), p, cx, move |this, window, cx| {
+        if !this.dismiss(cx) {
+            return;
+        }
+        handler(this, window, cx);
+        cx.notify();
+    })
+    .w_full()
+    .px(px(8.))
+    .h(px(30.))
+    .gap(px(8.))
+    .child(mark(glyph, 15., p.muted))
+    .child(div().min_w_0().flex_1().truncate().child(label))
+}
+
+pub(super) fn separator(p: Palette) -> Div {
+    div().h(px(1.)).bg(p.border).my(px(3.)).flex_shrink_0()
+}
+
+pub(super) fn shortcut(key: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("⌘{key}")
+    } else {
+        format!("Ctrl+{key}")
+    }
+}
+
+pub(super) fn folder(path: &str) -> String {
+    path.trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|v| !v.is_empty())
+        .unwrap_or(path)
+        .to_string()
+}
+
+pub(super) fn provider_label(provider: &str) -> &str {
+    match provider {
+        "codex" => "Codex",
+        "claude" | "claude-code" => "Claude Code",
+        "opencode" => "OpenCode",
+        "antigravity" => "Antigravity",
+        _ => provider,
+    }
+}
