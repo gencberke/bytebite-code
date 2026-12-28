@@ -1,0 +1,13 @@
+Package: @PACKAGE@
+Version: @VERSION@
+Architecture: amd64
+Maintainer: ByteBite Code <noreply@bytebite.code>
+Installed-Size: @INSTALLED_SIZE@
+Depends: @DEPENDS@
+Section: devel
+Priority: optional
+Homepage: https://github.com/gencberke/bytebite-code
+Description: Test build of the native ByteBite Code workspace for coding agents
+ Separate test-channel package for the native Rust desktop candidate.
+ It uses its own identity and paths, does not replace bytebite-code and
+ does not perform automatic updates.

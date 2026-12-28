@@ -1,0 +1,10 @@
+[Desktop Entry]
+Categories=Development;
+Comment=Test build of the native ByteBite Code workspace for coding agents (no automatic updates)
+Exec=/usr/bin/bytebite-code-native
+StartupWMClass=bytebite-code-native
+Icon=bytebite-code-native
+Name=ByteBite Code Native
+Terminal=false
+Type=Application
+X-ByteBite-Channel=test

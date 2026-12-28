@@ -94,9 +94,9 @@ static NSDictionary *samplePid(pid_t pid) {
 static pid_t findChildContaining(pid_t parent, const char *needle) {
     if (parent <= 0) return 0;
     pid_t children[128];
-    int bytes = proc_listchildpids(parent, children, sizeof(children));
-    int count = bytes > 0 ? bytes / (int)sizeof(pid_t) : 0;
-    for (int i = 0; i < count; i++) {
+    // proc_listchildpids returns the number of elements, unlike proc_listpids.
+    int count = proc_listchildpids(parent, children, sizeof(children));
+    for (int i = 0; i < count && i < (int)(sizeof(children) / sizeof(children[0])); i++) {
         char name[128] = {0};
         proc_name(children[i], name, sizeof(name));
         if (strstr(name, needle) != NULL) return children[i];

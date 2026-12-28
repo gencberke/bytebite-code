@@ -1,0 +1,11 @@
+pkgname = @PACKAGE@
+pkgbase = @PACKAGE@
+pkgver = @PKGVER@
+pkgdesc = Test build of the native ByteBite Code workspace for coding agents; no automatic updates
+url = https://github.com/gencberke/bytebite-code
+builddate = @BUILDDATE@
+packager = ByteBite Code
+size = @SIZE@
+arch = x86_64
+license = MIT
+@DEPENDS@

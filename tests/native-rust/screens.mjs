@@ -1,0 +1,92 @@
+// Keep both desktop drivers on the same beta surfaces. Captures use real
+// input, native menus and engine state in a disposable workspace.
+export const pages = [
+  'General',
+  'Appearance',
+  'Sidebar',
+  'Scene',
+  'Notifications',
+  'Remote access',
+  'Sessions',
+  'Transcript',
+  'Archive',
+  'Providers',
+  'Usage'
+]
+
+export const stream = { totalBytes: 448, fragments: 64, perTick: 1, intervalMs: 75 }
+
+const steps = []
+const frames = {}
+const click = (x, y) => steps.push({ op: 'click', x, y })
+const wait = (state) => steps.push({ op: 'wait', state })
+const key = (key) => steps.push({ op: 'key', key })
+const shot = (name) => {
+  frames[steps.length] = name
+  steps.push({ op: 'capture' })
+}
+const resize = (width, height) => {
+  steps.push({ op: 'resize', width, height })
+  wait({ width, height })
+}
+const menu = (id, x, y, name = 'menu-' + id) => {
+  click(x, y)
+  wait(id === 'search' ? { search: true, search_field: true } : { menu: id })
+  if (id === 'detail') wait({ details_ready: true })
+  shot(name)
+  key('escape')
+  wait({ menu: null, search: false })
+}
+
+wait({ online: true, onboarding: false, model_ready: true, editor: true, sessions: 0 })
+resize(1280, 850)
+shot('welcome')
+menu('permissions', 409, 572)
+menu('model', 1063, 572)
+menu('workspace', 862, 438)
+menu('environment', 780, 619)
+menu('updates', 46, 832)
+menu('usage', 208, 832)
+menu('resources', 234, 832)
+menu('awake', 260, 832)
+menu('search', 258, 54)
+click(580, 518)
+wait({ editor: true })
+steps.push({ op: 'text', text: 'Acceptance flow' })
+wait({ draft_bytes: 15 })
+shot('typed')
+key('enter')
+wait({ sessions: 1, status: 'working', reply: true, draft_bytes: 0 })
+steps.push({ op: 'sleep', ms: 850 })
+shot('working')
+steps.push({ op: 'click_stop' })
+wait({ status: 'interrupted', turns: 1 })
+shot('interrupted')
+menu('detail', 1228, 18, 'session-detail')
+menu('session', 475, 18, 'session-actions')
+click(1257, 18)
+wait({ inspector: true, panel_kind: 'new', panel_loaded: true })
+shot('inspector')
+click(1257, 18)
+wait({ inspector: false })
+click(98, 168)
+wait({ activity: true })
+shot('activity')
+click(36, 168)
+wait({ activity: false })
+click(20, 831)
+const positions = [106, 140, 174, 208, 242, 276, 346, 380, 414, 484, 518]
+for (const [index, label] of pages.entries()) {
+  if (index) click(384, positions[index])
+  wait({ settings_page: label })
+  shot('settings-' + label.toLowerCase().replaceAll(' ', '-'))
+}
+key('escape')
+wait({ settings: false })
+resize(960, 700)
+shot('narrow')
+resize(1280, 850)
+click(140, 126)
+wait({ extensions: true })
+shot('extensions')
+export const screens = { steps, frames, stream }

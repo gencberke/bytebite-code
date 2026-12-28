@@ -1,0 +1,165 @@
+// Extend the existing macOS counter executable in scratch. It reads counters
+// synchronously for one sample, with no server, screenshots or system changes.
+import { execFile } from 'node:child_process'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+
+const run = promisify(execFile)
+const source = String.raw`
+#define main originalMeasurementMain
+#include "measurement-macos.m"
+#undef main
+#import <AppKit/AppKit.h>
+#import <IOKit/ps/IOPowerSources.h>
+
+static void collect(NSMutableDictionary *rows, pid_t pid, NSString *role) {
+    if (rows[@(pid)]) return;
+    NSMutableDictionary *row = [samplePid(pid) mutableCopy];
+    struct proc_bsdinfo info = {0};
+    if (!row || proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != sizeof(info)) {
+        rows[@(pid)] = @{@"pid": @(pid), @"missing": @YES, @"role": role};
+        return;
+    }
+    row[@"startUs"] = @(info.pbi_start_tvsec * 1000000ULL + info.pbi_start_tvusec);
+    row[@"role"] = role;
+    rows[@(pid)] = row;
+    pid_t children[256];
+    // libproc's dedicated child query already returns a count of PIDs.
+    const int capacity = (int)(sizeof(children) / sizeof(children[0]));
+    int count = proc_listchildpids(pid, children, sizeof(children));
+    if (count < 0 || count >= capacity) row[@"incomplete"] = @YES;
+    for (int i = 0; i < count && i < capacity; i++) {
+        pid_t child = children[i];
+        if (child <= 0) continue;
+        char path[PROC_PIDPATHINFO_MAXSIZE] = {0};
+        proc_pidpath(child, path, sizeof(path));
+        NSString *name = [NSString stringWithUTF8String:path].lastPathComponent;
+        BOOL provider = [role isEqual:@"provider"] || [name isEqual:@"bytebite-code-scripted-codex"] ||
+                        [name isEqual:@"bytebite-code-launcher"];
+        collect(rows, child, provider ? @"provider" : @"helper");
+    }
+}
+
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        if (argc != 3) return 2;
+        pid_t pid = atoi(argv[1]);
+        char path[PROC_PIDPATHINFO_MAXSIZE] = {0};
+        if (pid < 2 || !proc_pidpath(pid, path, sizeof(path)) || strcmp(path, argv[2])) return 3;
+        NSMutableDictionary *rows = [NSMutableDictionary dictionary];
+        uint64_t owner = resourceCoalition(pid);
+        pid_t pids[8192];
+        int count = proc_listallpids(pids, sizeof(pids));
+        BOOL complete = owner && count > 0 && count < 8192;
+        // The runtime also starts the benchmark peer via launchd (ppid 1).
+        // Bind it to the unique disposable staging directory. The result
+        // validator separately requires the peer's recorded PID while streaming.
+        NSString *staging = [NSString stringWithUTF8String:path].stringByDeletingLastPathComponent;
+        NSString *scripted = [staging stringByAppendingPathComponent:@"bytebite-code-scripted-codex"];
+        // WebKit XPC services belong to this host's resource coalition.
+        if (complete) for (int i = 0; i < count; i++) {
+            char name[128] = {0};
+            if (pids[i] <= 0 || !proc_name(pids[i], name, sizeof(name))) continue;
+            if (!strncmp(name, "bytebite-code-", 14)) {
+                char candidate[PROC_PIDPATHINFO_MAXSIZE] = {0};
+                if (proc_pidpath(pids[i], candidate, sizeof(candidate)) &&
+                    !strcmp(candidate, scripted.fileSystemRepresentation)) {
+                    collect(rows, pids[i], @"provider");
+                }
+                continue;
+            }
+            if (strncmp(name, "com.apple.WebKit.", 17) || resourceCoalition(pids[i]) != owner) continue;
+            collect(rows, pids[i], [NSString stringWithUTF8String:name]);
+        }
+        collect(rows, pid, @"host");
+        CFTypeRef info = IOPSCopyPowerSourcesInfo();
+        NSString *power = info ? (__bridge NSString *)IOPSGetProvidingPowerSourceType(info) : nil;
+        NSDictionary *result = @{
+            @"at": @((long long)(NSDate.date.timeIntervalSince1970 * 1000)),
+            @"active": @(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == pid),
+            @"power": power ?: @"unknown",
+            @"thermal": @(NSProcessInfo.processInfo.thermalState),
+            @"coalition": @(owner), @"complete": @(complete), @"rows": rows.allValues
+        };
+        NSData *json = [NSJSONSerialization dataWithJSONObject:result options:0 error:nil];
+        if (info) CFRelease(info);
+        if (!json) return 1;
+        fwrite(json.bytes, 1, json.length, stdout);
+    }
+    return 0;
+}
+`
+
+export async function compileCounters(root) {
+  const input = join(root, 'counters.m')
+  const binary = join(root, 'counters')
+  await writeFile(input, source, { flag: 'wx' })
+  await run(
+    '/usr/bin/xcrun',
+    [
+      'clang',
+      '-fobjc-arc',
+      '-I',
+      fileURLToPath(new URL('../native/', import.meta.url)),
+      '-framework',
+      'CoreGraphics',
+      '-framework',
+      'AppKit',
+      '-framework',
+      'IOKit',
+      '-framework',
+      'Foundation',
+      input,
+      '-o',
+      binary
+    ],
+    { timeout: 60000 }
+  )
+  return async (pid, host) => JSON.parse((await run(binary, [String(pid), host], { timeout: 4000 })).stdout)
+}
+
+export function monitor(record, counter, pid, host) {
+  let pending
+  let timer
+  const tick = () => {
+    if (pending) return
+    pending = counter(pid, host)
+      .then(async (sample) => {
+        // A short-lived launchctl may exit between enumeration and rusage.
+        // Retain the failed attempt and resample the whole snapshot once.
+        // Never compose totals from different instants or relax coverage.
+        if (
+          sample.complete &&
+          sample.rows.some((r) => r.role === 'helper' && r.missing) &&
+          sample.rows.every((r) => !r.incomplete && (!r.missing || r.role === 'helper'))
+        ) {
+          const next = await counter(pid, host)
+          if (
+            sample.rows.some(
+              (r) =>
+                r.role.startsWith('com.apple.WebKit.') &&
+                !next.rows.some((x) => x.pid === r.pid && x.startUs === r.startUs)
+            )
+          ) {
+            record.samples.push(sample)
+            return
+          }
+          next.retriedAfterExit = sample
+          sample = next
+        }
+        record.samples.push(sample)
+      })
+      .catch((error) => record.sampleErrors.push({ at: Date.now(), message: error.message }))
+      .finally(() => {
+        pending = undefined
+      })
+  }
+  tick()
+  timer = setInterval(tick, 500)
+  return async () => {
+    clearInterval(timer)
+    await pending
+  }
+}

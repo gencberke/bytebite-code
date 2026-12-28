@@ -1,0 +1,173 @@
+// Run an explicit GPUI acceptance build with a fresh profile and the scripted
+// peer. Capture the app's own content. Never read other windows or profiles.
+import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { once } from 'node:events'
+import { constants, createReadStream } from 'node:fs'
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { journeys, checkDelivery } from './journeys.mjs'
+
+const { values } = parseArgs({
+  options: {
+    bin: { type: 'string' },
+    steps: { type: 'string' },
+    case: { type: 'string' },
+    occluded: { type: 'boolean', default: false },
+    'first-run': { type: 'boolean', default: false },
+    reply: { type: 'string' }
+  }
+})
+const windows = process.platform === 'win32'
+assert.ok(windows || process.platform === 'darwin', 'use linux-flow.sh for a private X11 display')
+assert.ok(values.bin, 'pass the directory containing a driver build and scripted peer')
+assert.ok(!values.case || (!values.steps && !values.reply && !values['first-run']), 'use --case on its own')
+const name = values.case ?? (values.steps || values.reply || values['first-run'] ? 'custom' : 'main')
+assert.ok(!values.case || values.case === 'main' || Object.hasOwn(journeys, name), 'unknown journey')
+const journey = Object.hasOwn(journeys, name) ? journeys[name] : {}
+const reply = journey.reply ?? values.reply
+const program =
+  journey.steps ?? JSON.parse(await readFile(resolve(values.steps ?? 'apps/native/src/acceptance/steps.json'), 'utf8'))
+const temp = windows ? join(process.env.LOCALAPPDATA, 'Temp') : tmpdir()
+const root = await realpath(await mkdtemp(join(temp, 'byte-rust-')))
+const path = (name) => join(root, name)
+console.log(root)
+const directory = path('bin')
+for (const sub of ['bin', 'trace', 'control', 'template']) await mkdir(path(sub), { mode: 0o700 })
+const binary = (part) => 'bytebite-code-' + part + (windows ? '.exe' : '')
+const host = join(directory, binary('native'))
+const peer = join(directory, binary('scripted-codex'))
+const hashes = {}
+let protocol = null
+for (const part of windows ? ['native', 'scripted-codex'] : ['native', 'scripted-codex', 'launcher']) {
+  const name = binary(part)
+  const output = join(directory, name)
+  await copyFile(resolve(values.bin, name), output, constants.COPYFILE_FICLONE)
+  const digest = createHash('sha256')
+  let suffix = Buffer.alloc(0)
+  for await (const bytes of createReadStream(output)) {
+    digest.update(bytes)
+    if (part !== 'native' || protocol) continue
+    const data = Buffer.concat([suffix, bytes])
+    for (const kind of ['DEBUG', 'RELEASE']) {
+      const marker = 'BYTEBITE_CODE_NATIVE_' + kind + '_DRIVER_V1'
+      if (data.includes(marker)) protocol = marker
+    }
+    suffix = data.subarray(-64)
+  }
+  hashes[name] = digest.digest('hex')
+}
+assert.ok(protocol, 'refusing to launch an ordinary desktop build')
+const workspace = path('workspace')
+const steps = path('steps.json')
+const control = path('control')
+const trace = path('trace')
+const env = Object.fromEntries(
+  Object.entries(process.env).filter(([k]) => !/^(?:GIT_|BYTEBITE_CODE_|CODEX_|OPENAI_|ANTHROPIC_)/i.test(k))
+)
+Object.assign(env, {
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: windows ? 'NUL' : '/dev/null',
+  TEMP: temp,
+  TMP: temp,
+  BYTEBITE_CODE_DATA_DIR: path('store'),
+  BYTEBITE_CODE_WORKSPACE: workspace,
+  BYTEBITE_CODE_CODEX_EXECUTABLE: peer,
+  BYTEBITE_CODE_CODEX_CONTROL_DIR: control,
+  BYTEBITE_CODE_CODEX_TRACE_DIR: trace,
+  BYTEBITE_CODE_CODEX_SCENARIO: reply ? 'measure-reply' : journey.stream ? 'measure-stream' : 'streamed',
+  CODEX_HOME: path('store/codex-home'),
+  RUST_BACKTRACE: '1'
+})
+if (values.occluded) env.BYTEBITE_CODE_NATIVE_OCCLUDED = '1'
+if (values['first-run']) env.BYTEBITE_CODE_NATIVE_FIRST_RUN = '1'
+const git = (...args) => execFileSync('git', args, { env, cwd: root, windowsHide: true })
+git('init', '-q', '-b', 'main', '--template=' + path('template'), workspace)
+git(
+  '-C',
+  workspace,
+  '-c',
+  'user.name=QA',
+  '-c',
+  'user.email=local@example.invalid',
+  '-c',
+  'commit.gpgsign=false',
+  'commit',
+  '-q',
+  '--allow-empty',
+  '-m',
+  'initial'
+)
+if (journey.stream) await writeFile(join(control, 'measure-stream.json'), JSON.stringify(journey.stream))
+if (journey.html) await writeFile(join(workspace, 'report.html'), journey.html, { flag: 'wx' })
+await writeFile(steps, JSON.stringify(program))
+await writeFile(
+  path('run.json'),
+  JSON.stringify(
+    { protocol, hashes, options: values, platform: process.platform, arch: process.arch, frames: journey.frames },
+    null,
+    2
+  )
+)
+for (const flag of ['more', 'interrupt-terminal']) await writeFile(join(control, flag), '')
+if (journey.unavailableSideHistory) await writeFile(join(control, 'unavailable-side-history'), '')
+if (reply) {
+  await writeFile(join(control, 'measure-stream.json'), JSON.stringify({ reply, fragments: 1, perTick: 1 }))
+  await writeFile(join(control, 'continue'), '')
+}
+const child = spawn(host, ['--acceptance-steps', steps], {
+  cwd: root,
+  env,
+  stdio: ['ignore', 'ignore', 'pipe']
+})
+const exit = once(child, 'close')
+let stderr = ''
+child.stderr.setEncoding('utf8').on('data', (chunk) => {
+  stderr = (stderr + chunk).slice(-16384)
+})
+const soft = setTimeout(() => child.kill('SIGTERM'), 245000)
+const hard = setTimeout(() => child.kill('SIGKILL'), 250000)
+const lines = async (file) => (await readFile(path(file), 'utf8')).trim().split(/\r?\n/).filter(Boolean).map(JSON.parse)
+try {
+  const [code, signal] = await exit
+  await writeFile(path('stderr.log'), stderr)
+  assert.equal(signal, null, stderr)
+  assert.equal(code, 0, stderr)
+  const events = await lines('evidence/events.jsonl')
+  const result = events.pop()
+  assert.equal(result?.result, 'passed', result?.error ?? stderr)
+  assert.equal(events.length, program.length)
+  assert.ok(events.every((e, i) => e.index === i && e.protocol === protocol && e.op === program[i].op))
+  if (journey.html) {
+    assert.ok(
+      events.every(({ state: { pages: p } }) => p.hosts <= 1 && p.children <= 1 && p.failed === 0),
+      'overlapping or failed preview'
+    )
+  } else {
+    assert.ok(
+      events.every((e) => e.state.pages.hosts === 0 && e.state.pages.children === 0),
+      'unexpected web content in an ordinary flow'
+    )
+  }
+  const trace = await lines('trace/codex.jsonl').catch((err) => {
+    if (err.code === 'ENOENT' && name === 'custom') return []
+    throw err
+  })
+  const providerDispatches = checkDelivery(name, trace)
+  console.log(
+    JSON.stringify({
+      result: 'passed',
+      steps: events.length,
+      captures: events.filter((e) => e.capture).length,
+      protocol,
+      providerDispatches
+    })
+  )
+} finally {
+  clearTimeout(soft)
+  clearTimeout(hard)
+  if (child.exitCode !== null || child.signalCode !== null) await rm(directory, { recursive: true })
+}
