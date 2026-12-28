@@ -486,6 +486,59 @@ export const journeys = {
   },
   'offline-stop': { steps: disconnectedStop(true) },
   'offline-first-stop': { steps: disconnectedStop(false) },
+  'offline-selection': {
+    reply: 'Completed',
+    steps: [
+      ...completedSession(),
+      wait({ can_go_back: true }),
+      // Fill the ordinary lane with real tab changes while a read is stalled.
+      { op: 'hold_ordinary' },
+      { op: 'action', action: 'new_tab' },
+      wait({ session: false, tabs: 2 }),
+      ...Array.from({ length: 31 }, (_, i) => [
+        { op: 'action', action: 'next_tab' },
+        wait({ session: i % 2 === 0 })
+      ]).flat(),
+      wait({ session: true, status: 'completed', fault: false }),
+      { op: 'subscription_gaps' },
+      wait({ online: false, history: true }),
+      capture,
+      { op: 'action', action: 'next_tab' },
+      wait({ online: false, session: false, editor: true }),
+      { op: 'text', text: unsent },
+      click(1220, 18),
+      wait({ online: true, session: false }),
+      { op: 'release_dispatch' },
+      wait({ can_go_back: true, fault: false }),
+      { op: 'check_draft', text: unsent, new_session: true },
+      capture,
+      click(228, 18),
+      wait({ session: true, history: true, status: 'completed', can_go_forward: true }),
+      capture,
+      click(258, 18),
+      wait({ session: false, can_go_back: true, can_go_forward: false }),
+      { op: 'check_draft', text: unsent, new_session: true }
+    ]
+  },
+  'offline-history': {
+    reply: 'Completed',
+    restoreTranscript: true,
+    steps: [
+      wait({ online: true, model_ready: true, onboarding: false, editor: true }),
+      { op: 'resize', width: 1280, height: 850 },
+      wait({ width: 1280, height: 850 }),
+      { op: 'text', text: question },
+      press('enter'),
+      wait({ status: 'completed', history: false, fault: true, draft_bytes: 0 }),
+      capture,
+      { op: 'mark', name: 'read-failed' },
+      { op: 'await_signal', name: 'read-available' },
+      { op: 'subscription_gaps' },
+      wait({ online: false }),
+      wait({ online: true, history: true, turns: 1, status: 'completed', reply_bytes: 9, fault: false }),
+      capture
+    ]
+  },
   'offline-recovery': {
     reply: 'Completed',
     steps: [
@@ -699,12 +752,19 @@ export function checkDelivery(name, trace, events, beforeRetry) {
         assert.equal(frame.turn_id, running.turn_id, 'original turn changed')
       }
     }
-    if (name === 'offline-recovery') {
+    if (name === 'offline-history') {
+      const [before, after] = events.filter((e) => e.capture).map((e) => e.state)
+      assert.ok(before.session_id && before.turn_id)
+      assert.equal(before.session_id, after.session_id)
+      assert.equal(before.turn_id, after.turn_id)
+    }
+    if (name === 'offline-recovery' || name === 'offline-selection') {
       assert.equal(params('turn/steer').length, 0)
-      const [before, offline, reconnected, draft, returned] = events.filter((e) => e.capture).map((e) => e.state)
+      const [before, offline, ...rest] = events.filter((e) => e.capture).map((e) => e.state)
+      const [draft, returned] = rest.splice(-2)
       assert.ok(before.session_id && before.turn_id)
       assert.equal(draft.session, false)
-      for (const frame of [offline, reconnected, returned]) {
+      for (const frame of [offline, ...rest, returned]) {
         assert.equal(frame.session_id, before.session_id)
         assert.equal(frame.turn_id, before.turn_id)
       }

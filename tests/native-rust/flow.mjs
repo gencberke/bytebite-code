@@ -128,7 +128,8 @@ await writeFile(
   )
 )
 for (const flag of ['more', 'interrupt-terminal']) await writeFile(join(control, flag), '')
-if (journey.unavailableMainHistory) await writeFile(join(control, 'unavailable-main-history'), '')
+if (journey.unavailableMainHistory || journey.restoreTranscript)
+  await writeFile(join(control, 'unavailable-main-history'), '')
 if (journey.unavailableSideHistory) await writeFile(join(control, 'unavailable-side-history'), '')
 if (reply) {
   await writeFile(join(control, 'measure-stream.json'), JSON.stringify({ reply, fragments: 1, perTick: 1 }))
@@ -148,36 +149,31 @@ const soft = setTimeout(() => child.kill('SIGTERM'), 245000)
 const hard = setTimeout(() => child.kill('SIGKILL'), 250000)
 const parseLines = (bytes) => bytes.toString('utf8').trim().split(/\r?\n/).filter(Boolean).map(JSON.parse)
 const lines = async (file) => parseLines(await readFile(path(file)))
-try {
-  if (journey.retry) {
-    // Hold the second response until the working turn and the unsent draft
-    // have both been observed. The first failure needs no release.
-    while (child.exitCode === null && child.signalCode === null) {
-      const log = await readFile(path('evidence/events.jsonl'), 'utf8').catch((err) => {
-        if (err.code !== 'ENOENT') throw err
-        return ''
-      })
-      if (log.includes('"name":"release-retry"')) {
-        await writeFile(join(control, 'continue'), '', { flag: 'wx' })
-        break
-      }
-      await delay(50)
-    }
+async function observed(file, marker) {
+  while (child.exitCode === null && child.signalCode === null) {
+    const log = await readFile(file, 'utf8').catch((err) => {
+      if (err.code !== 'ENOENT') throw err
+      return ''
+    })
+    if (log.includes(marker)) return true
+    await delay(50)
   }
-  if (journey.unavailableMainHistory) {
-    // Working can precede provider dispatch. With no transcript, use the
-    // scripted peer's streaming acknowledgement to gate the real Stop click.
-    while (child.exitCode === null && child.signalCode === null) {
-      const journal = await readFile(join(control, 'peer.jsonl'), 'utf8').catch((err) => {
-        if (err.code !== 'ENOENT') throw err
-        return ''
-      })
-      if (journal.includes('"stage":"streamed-more"')) {
-        await writeFile(join(control, 'provider-streaming'), '')
-        break
-      }
-      await delay(50)
-    }
+  return false
+}
+try {
+  // Hold the second response until both the working turn and draft are visible.
+  const eventsFile = path('evidence/events.jsonl')
+  if (journey.retry && (await observed(eventsFile, '"name":"release-retry"'))) {
+    await writeFile(join(control, 'continue'), '', { flag: 'wx' })
+  }
+  // Release only the read fault. No new engine event should be necessary.
+  if (journey.restoreTranscript && (await observed(eventsFile, '"name":"read-failed"'))) {
+    await rm(join(control, 'unavailable-main-history'))
+    await writeFile(join(control, 'read-available'), '', { flag: 'wx' })
+  }
+  // Working can precede provider dispatch. Gate Stop on the scripted peer.
+  if (journey.unavailableMainHistory && (await observed(join(control, 'peer.jsonl'), '"stage":"streamed-more"'))) {
+    await writeFile(join(control, 'provider-streaming'), '')
   }
   const [code, signal] = await exit
   await writeFile(path('stderr.log'), stderr)

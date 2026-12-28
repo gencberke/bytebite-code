@@ -365,7 +365,8 @@ impl Desktop {
             while let Ok((token, result)) = results.recv().await {
                 if this
                     .update_in(cx, |this, window, cx| {
-                        this.received(&token, result, window, cx)
+                        this.received(&token, result, window, cx);
+                        this.flush_selection(cx);
                     })
                     .is_err()
                 {

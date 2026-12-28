@@ -442,7 +442,11 @@ impl Desktop {
     }
 
     pub(super) fn flush_selection(&mut self, cx: &mut Cx) {
-        if self.navigation.deferred_selection && self.navigation.pending.is_none() {
+        if self.online
+            && !self.closing()
+            && self.navigation.deferred_selection
+            && self.navigation.pending.is_none()
+        {
             self.reselect_active(cx);
         }
     }
@@ -480,28 +484,27 @@ impl Desktop {
         destination: Option<usize>,
         cx: &mut Cx,
     ) {
-        if !self.online {
-            if destination.is_none() {
-                self.navigation.pending = None;
-                self.navigation.deferred_selection = true;
-            }
-            return;
-        }
-        self.navigation.deferred_selection = false;
         let token = id();
-        let sent = self.send(
-            Command::SelectSession {
-                command_id: token.clone(),
-                session_id,
-            },
-            cx,
-        );
+        let command = Command::SelectSession {
+            command_id: token.clone(),
+            session_id,
+        };
+        // A tab switch already happened locally. Coalesce unsent selections
+        // and retry only the current one when the ordinary lane has room.
+        // Back and Forward still require admission before moving the cursor.
+        let sent = if destination.is_none() {
+            self.online && !self.closing() && self.dispatch.send(command)
+        } else {
+            self.send(command, cx)
+        };
+        self.navigation.deferred_selection = !sent && destination.is_none();
         let traversal = destination.map(|index| Traversal {
             origin: self.active,
             index,
             superseded: false,
         });
         self.navigation.pending = sent.then_some((token, traversal));
+        cx.notify();
     }
 
     pub(super) fn selection_receipt(
@@ -524,6 +527,7 @@ impl Desktop {
             .ok()
             .filter(|r| r.command_id == token && r.accepted);
         if self.closing() {
+            self.navigation.deferred_selection = true;
             return;
         }
         if let Some(Traversal {
@@ -589,7 +593,12 @@ impl Desktop {
     pub(super) fn navigation_target(&self, back: bool) -> Option<usize> {
         let nav = &self.navigation;
         let current = self.tabs.get(&self.active)?;
-        if !self.online || nav.pending.is_some() || self.closing() || self.covered() {
+        if !self.online
+            || nav.deferred_selection
+            || nav.pending.is_some()
+            || self.closing()
+            || self.covered()
+        {
             return None;
         }
         let eligible =

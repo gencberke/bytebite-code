@@ -26,6 +26,7 @@ pub(in crate::desktop) struct Loading {
 
 #[derive(Default)]
 struct Replay {
+    retry_on_error: bool,
     incomplete: bool,
     dropped_control: u32,
     events: VecDeque<EngineEvent>,
@@ -237,6 +238,7 @@ impl Desktop {
         // An event subscription failure does not invalidate a bounded read
         // from this same local engine. Admission and answers remain offline.
         let valid = self.model.snapshot.epoch == intent.epoch;
+        let can_retry = self.online && !self.closing();
         let destination_valid = intent
             .destination
             .as_ref()
@@ -260,6 +262,16 @@ impl Desktop {
             return;
         }
         if destination_valid && tab.generation == intent.generation {
+            if replay.retry_on_error && result.is_err() && can_retry {
+                // This read began before reconnect. A valid result is usable,
+                // but one failure must not strand the tab on that old read.
+                if intent.refresh {
+                    self.schedule_catch_up(key, window, cx);
+                } else {
+                    self.load_destination(key, intent.position, intent.destination, window, cx);
+                }
+                return;
+            }
             match result {
                 Ok(history) => {
                     if let Err(message) = tab.publish_history(intent, history, replay) {
@@ -279,6 +291,40 @@ impl Desktop {
             }
         }
         cx.notify();
+        self.schedule_catch_up(key, window, cx);
+    }
+
+    // An overflow can complete offline, or its scheduled wake can expire
+    // before we reconnect. An unchanged summary cannot fill either gap.
+    pub(in crate::desktop) fn resume_incomplete_history(&mut self, window: &Window, cx: &mut Cx) {
+        let pending: Vec<_> = self
+            .tabs
+            .iter_mut()
+            .filter_map(|(&key, tab)| {
+                if tab.session.is_none() || (tab.history.is_some() && !tab.loading.behind) {
+                    return None;
+                }
+                if let Some(read) = tab.loading.replay.as_mut() {
+                    // Superseding a read discards its replay, including this flag.
+                    read.retry_on_error = true;
+                    return None;
+                }
+                Some((key, tab.history.is_none()))
+            })
+            .collect();
+        for (key, missing) in pending {
+            if missing {
+                self.load(key, None, window, cx);
+            } else {
+                self.schedule_catch_up(key, window, cx);
+            }
+        }
+    }
+
+    fn schedule_catch_up(&mut self, key: TabId, window: &Window, cx: &mut Cx) {
+        let Some(tab) = self.tabs.get_mut(&key) else {
+            return;
+        };
         if !tab.loading.behind || !self.online || tab.history.is_none() {
             return;
         }

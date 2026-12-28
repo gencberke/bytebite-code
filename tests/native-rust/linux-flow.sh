@@ -39,7 +39,8 @@ case "$journey" in
     scenario=measure-stream
     printf '%s' '{"totalBytes":448,"fragments":64,"perTick":1,"intervalMs":75}' >"$root/control/measure-stream.json"
     ;;
-  history-race|offline-followup|offline-recovery)
+  history-race|offline-followup|offline-recovery|offline-history|offline-selection)
+    if [[ $journey == offline-history ]]; then touch "$root/control/unavailable-main-history"; fi
     scenario=measure-reply
     printf '%s' '{"reply":"Completed","fragments":1,"perTick":1}' >"$root/control/measure-stream.json"
     touch "$root/control/continue"
@@ -99,18 +100,28 @@ export BYTEBITE_CODE_CODEX_TRACE_DIR="$root/trace" BYTEBITE_CODE_CODEX_CONTROL_D
 export BYTEBITE_CODE_CODEX_SCENARIO="$scenario"
 export RUST_BACKTRACE=1
 cd "$root"
-if [[ $journey == main-stop ]]; then
-  # Working may precede dispatch. Release await_signal only after this peer streams.
+if [[ $journey == main-stop || $journey == offline-history ]]; then
   (
+    if [[ $journey == main-stop ]]; then
+      # Working can precede provider dispatch. Wait for the peer to stream.
+      journal=control/peer.jsonl
+      marker='"stage":"streamed-more"'
+      signal=provider-streaming
+    else
+      journal=evidence/events.jsonl
+      marker='"name":"read-failed"'
+      signal=read-available
+    fi
     deadline=$((SECONDS + 245))
     while (( SECONDS < deadline )); do
-      if [[ -f control/peer.jsonl ]] && grep -Fq '"stage":"streamed-more"' control/peer.jsonl; then
-        touch control/provider-streaming
+      if [[ -f $journal ]] && grep -Fq "$marker" "$journal"; then
+        if [[ $journey == offline-history ]]; then rm -- control/unavailable-main-history; fi
+        touch "control/$signal"
         exit 0
       fi
       sleep 0.05
     done
-    echo 'Timed out waiting for the scripted provider to stream.' >&2
+    echo "Timed out waiting for $signal." >&2
     exit 1
   ) &
   watcher=$!

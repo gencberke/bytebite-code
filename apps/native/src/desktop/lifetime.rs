@@ -70,6 +70,9 @@ impl Desktop {
             // A cancelled prompt or a rejected final close check can leave
             // the window offline. Re-arm a delay, not an immediate attempt.
             self.schedule_reconnect(window, cx);
+            // Confirmation also passes through Open on the way to Quit.
+            // Only reconcile a drained queue if the editor stays open.
+            cx.defer_in(window, |this, _, cx| this.flush_selection(cx));
         }
         self.sync_usage_watch(cx);
         cx.notify();

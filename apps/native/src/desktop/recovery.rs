@@ -147,6 +147,8 @@ impl Desktop {
         {
             self.reconcile_branch(next);
         }
+        let was_offline = !self.online;
+        let settings_changed = self.model.settings.sequence != model.settings.sequence;
         self.model = model;
         self.awake.sync(&self.model.settings, &self.model.snapshot);
         self.connect_panels(cx);
@@ -155,9 +157,11 @@ impl Desktop {
         // A fresh subscription can carry later settings even when the
         // transcript revision is unchanged. Preserve the pending read,
         // scroll anchor and live page in that case.
+        if reload_history || settings_changed {
+            self.rebuild_sidebar();
+        }
         if reload_history {
             self.pages.clear();
-            self.rebuild_sidebar();
             for key in self.tabs.keys().copied().collect::<Vec<_>>() {
                 if let Some(tab) = self.tabs.get_mut(&key)
                     && tab.session.is_some()
@@ -181,6 +185,8 @@ impl Desktop {
                     self.load(key, None, window, cx);
                 }
             }
+        } else if was_offline {
+            self.resume_incomplete_history(window, cx);
         }
         self.sync_branches(window, cx);
         self.sync_surface(window, cx);
