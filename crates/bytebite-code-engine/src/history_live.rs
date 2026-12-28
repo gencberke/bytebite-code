@@ -230,12 +230,13 @@ impl Engine {
         self.read_control_with_checkout(session_id, super::draft::checkout_for)
     }
 
-    pub(super) fn read_control_with_checkout(
+    /// Read live controls independently of the workspace filesystem. This
+    /// lets the client offer Stop while the transcript waits for a checkout.
+    pub fn read_session_activity(
         &self,
         session_id: &str,
-        inspect: impl Fn(&str) -> Option<bytebite_code_contracts::WorkspaceCheckout>,
     ) -> Result<SessionControl, HistoryReadError> {
-        let mut control = self.history_read(session_id, |state, store| {
+        self.history_read(session_id, |state, store| {
             let session = state.sessions.get(session_id).ok_or_else(|| {
                 HistoryStore::read_error(
                     session_id,
@@ -274,7 +275,15 @@ impl Engine {
                 waiting_for_background_tasks: Some(state.waiting_for_background_tasks(session_id)),
                 pending_requests: session.detail.requests.clone(),
             })
-        })?;
+        })
+    }
+
+    pub(super) fn read_control_with_checkout(
+        &self,
+        session_id: &str,
+        inspect: impl Fn(&str) -> Option<bytebite_code_contracts::WorkspaceCheckout>,
+    ) -> Result<SessionControl, HistoryReadError> {
+        let mut control = self.read_session_activity(session_id)?;
         control.checkout = inspect(&control.summary.workspace);
         self.history_read(session_id, |state, _| {
             match state.sessions.get(session_id) {

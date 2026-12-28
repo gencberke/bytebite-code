@@ -206,6 +206,7 @@ async fn a_stalled_checkout_read_allows_stop_in_another_session() {
         .unwrap();
     let (entered, waiting) = std::sync::mpsc::channel();
     let (release, blocked) = std::sync::mpsc::channel();
+    let opening = session.clone();
     let read = std::thread::spawn({
         let engine = engine.clone();
         move || {
@@ -217,6 +218,17 @@ async fn a_stalled_checkout_read_allows_stop_in_another_session() {
         }
     });
     waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+    let activity = tokio::task::spawn_blocking({
+        let engine = engine.clone();
+        move || engine.read_session_activity(&opening)
+    });
+    let control = timeout(Duration::from_secs(1), activity)
+        .await
+        .expect("activity should not wait for the transcript checkout")
+        .unwrap()
+        .unwrap();
+    assert!(control.checkout.is_none());
+    assert_eq!(control.latest_turn.unwrap().session_id, control.session_id);
     let command = tokio::task::spawn_blocking({
         let engine = engine.clone();
         let session = working_session.clone();
