@@ -93,6 +93,19 @@ pub(super) fn message(error: Error) -> String {
 }
 
 impl Directory {
+    #[cfg(test)]
+    pub(super) fn test_gateway(address: std::net::SocketAddr) -> Self {
+        assert!(address.ip().is_loopback());
+        let mut directory = Self::new("https://gateway.invalid").unwrap();
+        directory.origin = format!("http://{address}");
+        directory.http = Client::builder()
+            .no_proxy()
+            .timeout(REQUEST_LIMIT)
+            .build()
+            .unwrap();
+        directory
+    }
+
     pub fn new(input: &str) -> Result<Self, String> {
         let url = gateway_url(input)?;
         let host = url.host_str().ok_or(OFFLINE)?;

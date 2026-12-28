@@ -326,6 +326,7 @@ impl Route {
         }
     }
     fn disconnect(&mut self) {
+        self.dialing = None;
         if let Some(peer) = self.peer.take() {
             peer.close()
         }
@@ -355,6 +356,7 @@ impl Route {
 }
 
 pub(super) struct Dial {
+    pub generation: u64,
     pub binding: Binding,
     pub id: u64,
 }
@@ -363,13 +365,32 @@ pub(super) struct Dial {
 /// fails or refuses never touches another. The directory lease covers them all.
 #[derive(Default)]
 pub(super) struct Routes {
-    pub generation: u64,
+    generation: u64,
+    pub sign_outs: usize,
     dials: u64,
     lease: Option<Lease>,
     routes: HashMap<String, Route>,
 }
 
 impl Routes {
+    /// A snapshot belongs to the account that requested it. Sign-out
+    /// invalidates the request before waiting for the account lock.
+    pub fn active_generation(&self) -> Result<u64, String> {
+        if self.sign_outs == 0 {
+            Ok(self.generation)
+        } else {
+            Err(CHANGED.into())
+        }
+    }
+
+    pub fn ensure_current(&self, generation: u64) -> Result<(), String> {
+        if self.active_generation()? == generation {
+            Ok(())
+        } else {
+            Err(CHANGED.into())
+        }
+    }
+
     /// Forgets everything. A dial already under way can no longer publish.
     pub fn clear(&mut self) {
         self.generation = self.generation.wrapping_add(1);
@@ -389,7 +410,7 @@ impl Routes {
             self.disconnect();
         }
     }
-    fn leased(&self) -> bool {
+    pub(super) fn leased(&self) -> bool {
         self.lease.as_ref().is_some_and(Lease::valid)
     }
     fn live(&self, route: &Route) -> Option<Arc<Peer>> {
@@ -481,6 +502,7 @@ impl Routes {
             self.dials += 1;
             route.dialing = Some(self.dials);
             due.push(Dial {
+                generation: self.generation,
                 binding: binding.clone(),
                 id: self.dials,
             });
@@ -651,6 +673,18 @@ mod tests {
         assert!(routes.refresh(&snapshot(vec![other]), "client").is_empty());
         assert!(routes.status().is_empty());
     }
+    #[test]
+    fn an_offline_computer_discards_the_previous_dial_before_coming_online() {
+        let mut routes = Routes::default();
+        let mut one = snapshot(vec![grant("server", "a")]);
+        let stale = routes.refresh(&one, "client").remove(0);
+        one.bindings[0].active = false;
+        assert!(routes.refresh(&one, "client").is_empty());
+        routes.settle(&stale, Err(DENIED.into()));
+        one.bindings[0].active = true;
+        assert_eq!(hosts(&routes.refresh(&one, "client")), ["server"]);
+    }
+
     #[test]
     fn a_late_dial_cannot_publish_after_removal_sign_out_or_a_newer_dial() {
         let mut routes = Routes::default();

@@ -1,6 +1,9 @@
 //! Foreground-only client. Status drives lease renewal and starts a dial to each
 //! computer that is due, without waiting for it: an unreachable computer must
 //! not hold back the lease the others depend on.
+#[cfg(test)]
+mod tests;
+
 use super::{
     access::now_ms,
     client_peer::{CHANGED, Dial, Dialer, Greeting, INTERRUPTED, Line, Peer, Routes},
@@ -38,6 +41,18 @@ struct Owner {
     line: AsyncMutex<Option<Arc<Line>>>,
     settled: Notify,
 }
+// More than one caller can request sign-out. Cancellation or a timeout
+// retires only that caller's barrier, never a concurrent one.
+struct SignOut<'a>(&'a RemoteClient);
+
+impl Drop for SignOut<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut routes) = self.0.routes() {
+            routes.sign_outs -= 1;
+        }
+    }
+}
+
 struct Google {
     origin: String,
     secret: Zeroizing<String>,
@@ -71,18 +86,38 @@ impl RemoteClient {
         self.0.routes.lock().map_err(|_| CHANGED.into())
     }
 
+    async fn lock(&self) -> Result<tokio::sync::MutexGuard<'_, State>, String> {
+        timeout(Duration::from_secs(45), self.0.control.lock())
+            .await
+            .map_err(|_| BUSY.into())
+    }
+
+    async fn control(&self) -> Result<tokio::sync::MutexGuard<'_, State>, String> {
+        let generation = self.routes()?.active_generation()?;
+        let state = self.lock().await?;
+        self.routes()?.ensure_current(generation)?;
+        Ok(state)
+    }
+
+    fn revoke(&self) -> Result<SignOut<'_>, String> {
+        let mut routes = self.routes()?;
+        routes.sign_outs += 1;
+        routes.clear();
+        drop(routes);
+        self.0.settled.notify_waiters();
+        Ok(SignOut(self))
+    }
+
     /// Dials in the background. The next status reports the result.
-    fn start(&self, dialer: Dialer, due: Vec<Dial>) -> Result<(), String> {
-        let generation = self.routes()?.generation;
+    fn start(&self, dialer: Dialer, due: Vec<Dial>) {
         for dial in due {
             let client = self.clone();
             let dialer = dialer.clone();
             tokio::spawn(async move {
-                let result = client.reach(&dialer, &dial, generation).await;
+                let result = client.reach(&dialer, &dial).await;
                 client.settle(&dial, result).await;
             });
         }
-        Ok(())
     }
 
     async fn settle(&self, dial: &Dial, result: Result<Greeting, String>) {
@@ -99,18 +134,11 @@ impl RemoteClient {
         self.0.settled.notify_waiters();
     }
 
-    async fn reach(
-        &self,
-        dialer: &Dialer,
-        dial: &Dial,
-        generation: u64,
-    ) -> Result<Greeting, String> {
+    async fn reach(&self, dialer: &Dialer, dial: &Dial) -> Result<Greeting, String> {
         let line = {
             let mut slot = self.0.line.lock().await;
             // Signing out clears the line after the generation. Bind no new one.
-            if self.routes()?.generation != generation {
-                return Err(CHANGED.into());
-            }
+            self.routes()?.ensure_current(dial.generation)?;
             match slot.as_ref().filter(|line| !line.closed()) {
                 Some(line) => line.clone(),
                 None => slot.insert(dialer.bind().await?).clone(),
@@ -125,9 +153,7 @@ impl RemoteClient {
         }
         let public = {
             let mut slot = self.0.line.lock().await;
-            if self.routes()?.generation != generation {
-                return Err(CHANGED.into());
-            }
+            self.routes()?.ensure_current(dial.generation)?;
             match slot
                 .as_ref()
                 .filter(|next| !Arc::ptr_eq(next, &line) && !next.closed())
@@ -180,14 +206,18 @@ impl RemoteClient {
                 let response = self.routes()?.finish(&peer, result)?;
                 return Ok(Outcome::Response { response });
             }
-            Action::SignOut => self.routes()?.clear(),
+            Action::SignOut => {
+                let _revocation = self.revoke()?;
+                let mut state = self.lock().await?;
+                self.hang_up().await;
+                return self.sign_out(&mut state).await;
+            }
             _ => {}
         }
-        let mut state = timeout(Duration::from_secs(45), self.0.control.lock())
-            .await
-            .map_err(|_| BUSY)?;
+        let mut state = self.control().await?;
         match action {
             Action::Status => {
+                let generation = self.routes()?.active_generation()?;
                 let mut status = Status::default();
                 if let Some(p) = &state.profile {
                     status.origin = Some(p.origin.clone());
@@ -197,7 +227,7 @@ impl RemoteClient {
                         Ok((account, due)) => {
                             status.snapshot = Some(account.member.snapshot.clone());
                             status.available = true;
-                            self.start(Dialer::new(account), due)?;
+                            self.start(Dialer::new(account), due);
                         }
                         Err(message) => status.message = Some(message),
                     }
@@ -210,13 +240,20 @@ impl RemoteClient {
                     status.label = Some(p.label.clone());
                 }
                 self.rest().await;
-                status.connections = self.routes()?.status();
+                let routes = self.routes()?;
+                // Waiting for the line can yield after a successful Sync.
+                // Nothing from the old account may cross sign-out.
+                if routes.sign_outs > 0
+                    || (status.available && routes.ensure_current(generation).is_err())
+                {
+                    status = Status {
+                        message: Some(CHANGED.into()),
+                        ..Default::default()
+                    };
+                } else {
+                    status.connections = routes.status();
+                }
                 Ok(Outcome::Status { status })
-            }
-            Action::SignOut => {
-                self.routes()?.clear();
-                self.hang_up().await;
-                self.sign_out(&mut state).await
             }
             Action::Connect { host_id, grant_id } => {
                 self.routes()?.retry(&host_id, &grant_id);
@@ -351,18 +388,19 @@ impl RemoteClient {
                 self.enable(&mut state, directory, label, call).await
             }
             Action::Join => Err(SIGN_IN.into()),
-            Action::Exchange { .. } => unreachable!(),
+            Action::Exchange { .. } | Action::SignOut => unreachable!(),
         }
     }
     /// A refresh whose caller only needs the account. The dials it finds due
     /// still start, or their routes would wait for them forever.
     async fn synced<'a>(&self, state: &'a mut State) -> Result<&'a Account, String> {
         let (account, due) = self.refresh(state).await?;
-        self.start(Dialer::new(account), due)?;
+        self.start(Dialer::new(account), due);
         Ok(account)
     }
 
     async fn refresh<'a>(&self, state: &'a mut State) -> Result<(&'a Account, Vec<Dial>), String> {
+        let generation = self.routes()?.active_generation()?;
         let profile = state.profile.as_mut().ok_or(SIGN_IN)?;
         let update = Account::refresh(profile, state.account.as_ref(), || {
             self.routes()?.disconnect();
@@ -370,6 +408,7 @@ impl RemoteClient {
         })
         .await
         .and_then(|mut account| {
+            self.routes()?.ensure_current(generation)?;
             if let Err(message) = profile.reconcile(&self.0.store, &mut account.member.snapshot) {
                 // An authoritative change that could not be persisted is
                 // not a network outage. Stop using the previous permissions.
@@ -380,12 +419,14 @@ impl RemoteClient {
         });
         match update {
             Ok(account) => {
+                // Validate and publish under one lock, never across the network
+                // or the profile write. A late reply cannot restore a lease.
+                let mut routes = self.routes()?;
+                routes.ensure_current(generation)?;
                 let account = state.account.insert(account);
                 // Every authoritative snapshot can end an existing grant,
                 // including those fetched before redeeming a different code.
-                let due = self
-                    .routes()?
-                    .refresh(&account.member.snapshot, &profile.client_id);
+                let due = routes.refresh(&account.member.snapshot, &profile.client_id);
                 Ok((account, due))
             }
             Err(message) => {
@@ -487,9 +528,7 @@ impl RemoteClient {
     /// Open other computers with the sign-in this one already accepts
     /// connections with. It grants no access to any of them.
     pub async fn join(&self, host: &super::RemoteHost) -> Result<Outcome, String> {
-        let mut state = timeout(Duration::from_secs(45), self.0.control.lock())
-            .await
-            .map_err(|_| BUSY)?;
+        let mut state = self.control().await?;
         if state.profile.is_some() || state.issue.is_some() {
             return Err("Sign out before changing accounts.".into());
         }
@@ -498,9 +537,7 @@ impl RemoteClient {
     }
 
     pub(super) async fn companion(&self) -> Result<Companion, String> {
-        let mut state = timeout(Duration::from_secs(45), self.0.control.lock())
-            .await
-            .map_err(|_| BUSY)?;
+        let mut state = self.control().await?;
         let label = state.profile.as_ref().ok_or(SIGN_IN)?.label.clone();
         let account = self.synced(&mut state).await?;
         account

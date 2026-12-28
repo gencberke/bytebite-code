@@ -230,7 +230,6 @@ impl Remote {
 
     pub async fn sign_out(&self) -> Result<(), String> {
         let _revocation = self.status_order.signing_out();
-        self.drafts.suspend_lists();
         let clear = self.drafts.clear();
         // Either local key must be retired even if the other cannot be removed.
         let (incoming, outgoing) = tokio::join!(

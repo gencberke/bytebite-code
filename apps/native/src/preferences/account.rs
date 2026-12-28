@@ -235,7 +235,9 @@ impl Account {
     }
 
     pub(super) fn locked(&self) -> bool {
-        self.recovery.is_some() || self.busy == Some(Busy::Enrollment) || self.checking_reset
+        self.recovery.is_some()
+            || matches!(self.busy, Some(Busy::Enrollment | Busy::SigningOut))
+            || self.checking_reset
     }
 
     pub(super) fn busy(&self) -> bool {

@@ -401,6 +401,9 @@ impl Drafts {
     }
 
     pub(super) fn clear(&self) -> Result<(), String> {
+        // Retire in-memory access even if SQLite cannot erase the rows.
+        self.directory
+            .send_if_modified(|last| last.as_mut().is_some_and(Directory::sign_out));
         let mut db = self.db()?;
         let mut clear = || -> rusqlite::Result<()> {
             let tx = db.transaction()?;
@@ -438,6 +441,29 @@ mod tests {
             }
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn sign_out_forgets_grants_and_keeps_a_late_editor_from_recreating_its_draft() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Drafts::open(dir.path());
+        let mut original = key();
+        original.peer.origin = Some("server".into());
+        let status = directory();
+        db.reconcile(&status);
+        db.edit(&original, &message()).unwrap();
+        let mut updates = db.directory.subscribe();
+        assert!(updates.borrow().as_ref().unwrap().has_read_grant());
+        db.clear().unwrap();
+        assert!(updates.has_changed().unwrap());
+        assert!(!updates.borrow_and_update().as_ref().unwrap().has_bindings());
+        assert!(db.edit(&original, &message()).is_err());
+        assert_eq!(db.load(&original).unwrap().text, "");
+        // A new proof must be able to wake Activity even for the same account.
+        db.reconcile(&status);
+        assert!(updates.has_changed().unwrap());
+        assert!(updates.borrow().as_ref().unwrap().has_read_grant());
+        db.edit(&original, &message()).unwrap();
     }
 
     #[test]

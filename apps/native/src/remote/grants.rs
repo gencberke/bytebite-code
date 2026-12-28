@@ -154,6 +154,17 @@ impl Directory {
         !self.readable.is_empty()
     }
 
+    /// Keep the owner so that a late edit for this account stays revoked.
+    /// A fresh directory can establish grants again, including the same ones.
+    pub(super) fn sign_out(&mut self) -> bool {
+        let changed =
+            !self.bindings.is_empty() || !self.readable.is_empty() || !self.routes.is_empty();
+        self.bindings.clear();
+        self.routes.clear();
+        self.readable.clear();
+        changed
+    }
+
     pub(super) fn suspend(&mut self) -> bool {
         let changed = !self.readable.is_empty();
         self.readable.clear();
