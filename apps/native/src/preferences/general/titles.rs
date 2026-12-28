@@ -48,7 +48,7 @@ fn effort_label(effort: &str) -> String {
 }
 
 impl Preferences {
-    pub(in crate::preferences) fn permission_detail(&self) -> String {
+    pub(in crate::preferences) fn permission_detail(&self, description: &str) -> Div {
         let level = match self.value("general.defaultRuntimeMode").as_str() {
             Some("read-only") => Some(PermissionLevel::ReadOnly),
             Some("approval-required" | "auto-accept-edits") => {
@@ -58,7 +58,7 @@ impl Preferences {
             Some("full-access") => Some(PermissionLevel::FullAccess),
             _ => None,
         };
-        let mut lines = vec!["You can still change them in the composer.".to_owned()];
+        let mut lines = column().gap_1().child(self.note(description.to_owned()));
         let modes = ["Codex", "Claude", "Antigravity", "OpenCode"]
             .into_iter()
             .filter_map(|provider| {
@@ -85,12 +85,12 @@ impl Preferences {
             })
             .collect::<Vec<_>>();
         if !modes.is_empty() {
-            lines.push(modes.join(" · "));
+            lines = lines.child(self.note(modes.join(" · ")));
         }
         if level == Some(PermissionLevel::FullAccess) {
-            lines.push("Agents edit files and run commands without asking first. Use it only for workspaces you trust.".into());
+            lines = lines.child(self.note("Agents edit files and run commands without asking first. Use it only for workspaces you trust.").text_color(self.palette.warning));
         }
-        lines.join("\n")
+        lines
     }
 
     fn title_name(&self, check: &ProviderCheck, model: &str) -> String {

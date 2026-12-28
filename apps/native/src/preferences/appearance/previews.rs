@@ -145,11 +145,26 @@ impl Preferences {
             .when(!bottom, |row| row.child(mark()))
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
                     .when(index == 1, |t| t.font_weight(FontWeight::MEDIUM))
-                    .child(example.title),
+                    .child(example.title)
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .right_0()
+                            .w(px(10. * scale))
+                            .bg(linear_gradient(
+                                90.,
+                                linear_color_stop(p.sidebar.opacity(0.), 0.),
+                                linear_color_stop(p.sidebar, 1.),
+                            )),
+                    ),
             )
             .when(compact, |row| {
                 row.when(device, |d| d.child(computer())).child(glyph(

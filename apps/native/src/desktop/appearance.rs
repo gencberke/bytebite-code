@@ -100,6 +100,8 @@ impl Style {
             t.colors.popover = p.panel;
             t.colors.popover_foreground = p.foreground;
             t.colors.input = p.input;
+            // The beta scrim behind dialogs and sheets.
+            t.colors.overlay = black().opacity(if p.dark { 0.56 } else { 0.36 });
         });
         let material = if value.translucency == Translucency::Off {
             WindowBackgroundAppearance::Opaque

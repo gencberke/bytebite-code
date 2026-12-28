@@ -45,30 +45,30 @@ impl Preferences {
             .map_or(if unknown_editor { "" } else { options[0].0 }, |(id, _)| {
                 *id
             });
-        self.choices(
-            title,
-            if unknown_editor {
-                "The saved editor is unrecognized. Choose an editor."
+        let control = self.choice_control(title, selected, options, cx, move |this, next, cx| {
+            if key == PERMISSIONS && next == "provider" {
+                this.send(
+                    Command::ClearSetting {
+                        command_id: id(),
+                        key: key.into(),
+                    },
+                    cx,
+                );
             } else {
-                detail
-            },
-            selected,
-            options,
-            cx,
-            move |this, next, cx| {
-                if key == PERMISSIONS && next == "provider" {
-                    this.send(
-                        Command::ClearSetting {
-                            command_id: id(),
-                            key: key.into(),
-                        },
-                        cx,
-                    );
-                } else {
-                    this.save(key, replace_field(this.editing_value(key), path, next), cx);
-                }
-            },
-        )
+                this.save(key, replace_field(this.editing_value(key), path, next), cx);
+            }
+        });
+        if key == PERMISSIONS {
+            self.row_with_detail(title, Some(self.permission_detail(detail)), control)
+        } else if unknown_editor {
+            self.row(
+                title,
+                "The saved editor is unrecognized. Choose an editor.",
+                control,
+            )
+        } else {
+            self.row(title, detail, control)
+        }
     }
 
     pub(super) fn editor(&self, cx: &Context<Self>) -> Div {
@@ -122,15 +122,28 @@ impl Preferences {
                 "compact" => 76.,
                 _ => 98.,
             };
+            let selected = layout == id;
             cards = cards.child(
                 Button::new(id)
                     .ghost()
                     .w_full()
                     .h(px(height))
                     .px_2()
+                    .border_1()
+                    .border_color(if selected {
+                        self.palette.border
+                    } else {
+                        transparent_black()
+                    })
                     .accessibility_label(label)
-                    .selected(layout == id)
-                    .when(layout == id, |button| button.bg(self.palette.selected))
+                    .selected(selected)
+                    .when(selected, |button| {
+                        button.bg(if self.palette.dark {
+                            self.palette.foreground.opacity(0.15)
+                        } else {
+                            self.palette.background
+                        })
+                    })
                     .child(
                         div()
                             .flex()
@@ -138,7 +151,11 @@ impl Preferences {
                             .gap_1p5()
                             .w_full()
                             .min_w_0()
-                            .child(self.note(label).pl_1().text_color(self.palette.foreground))
+                            .child(self.note(label).pl_1().text_color(if selected {
+                                self.palette.foreground
+                            } else {
+                                self.palette.muted
+                            }))
                             .child(self.layout_tile(id)),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -202,7 +219,7 @@ impl Preferences {
     pub(super) fn sessions(&self, cx: &Context<Self>) -> Div {
         let new = self.card().child(self.setting_choices(
             "Default permissions",
-            &self.permission_detail(),
+            "You can still change them in the composer.",
             PERMISSIONS,
             &[],
             &[
@@ -218,7 +235,7 @@ impl Preferences {
             .card()
             .child(self.setting_choices(
                 "Messages sent while the agent works",
-                if cfg!(target_os="macos") { "Queue for the next turn or steer the current one. ⌘Enter does the other for one message when available." } else { "Queue for the next turn or steer the current one. Ctrl+Enter does the other for one message when available." },
+                if cfg!(target_os="macos") { "Queue for the next turn or steer the current one. ⌘Enter does the other for one message." } else { "Queue for the next turn or steer the current one. Ctrl+Enter does the other for one message." },
                 "general.followUpBehavior",
                 &[],
                 &[("queue", "Queue"), ("steer", "Steer")],
@@ -243,7 +260,7 @@ impl Preferences {
                 self.value("general.keepRunning") != false, cx,
                 |this, enabled, cx| this.save("general.keepRunning",enabled.into(),cx))))
             .child(self.toggle("Continue interrupted turns automatically",
-                "Starts a 10-second countdown for eligible turns already waiting. After each restart, the countdown starts even in unopened sessions. Open a session to cancel.",
+                "Turning this on starts a 10-second countdown for eligible turns already waiting. After each restart, the countdown starts even in unopened sessions. Open a session to cancel.",
                 self.value("general.autoContinue") == true, cx,
                 |this, enabled, cx| this.save("general.autoContinue", enabled.into(), cx)))
             .child(self.toggle("Resume after usage limits",

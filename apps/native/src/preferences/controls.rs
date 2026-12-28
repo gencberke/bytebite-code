@@ -103,6 +103,19 @@ impl Preferences {
         detail: &str,
         control: impl IntoElement,
     ) -> Div {
+        self.row_with_detail(
+            title,
+            (!detail.is_empty()).then(|| self.note(detail.to_owned())),
+            control,
+        )
+    }
+
+    pub(super) fn row_with_detail(
+        &self,
+        title: impl Into<SharedString>,
+        detail: Option<Div>,
+        control: impl IntoElement,
+    ) -> Div {
         let title: SharedString = title.into();
         div()
             .flex()
@@ -123,9 +136,7 @@ impl Preferences {
                     .min_w_0()
                     .gap_0p5()
                     .child(title)
-                    .when(!detail.is_empty(), |el| {
-                        el.child(self.note(detail.to_owned()))
-                    }),
+                    .children(detail),
             )
             .child(
                 div()
@@ -254,14 +265,25 @@ impl Preferences {
         cx: &Context<Self>,
         change: impl Fn(&mut Self, T, &mut Context<Self>) + Clone + 'static,
     ) -> Div {
+        self.row(
+            title,
+            detail,
+            self.choice_control(title, selected, choices, cx, change),
+        )
+    }
+
+    pub(super) fn choice_control<T: PartialEq + Clone + 'static>(
+        &self,
+        title: &'static str,
+        selected: T,
+        choices: &[(T, &'static str)],
+        cx: &Context<Self>,
+        change: impl Fn(&mut Self, T, &mut Context<Self>) + Clone + 'static,
+    ) -> AnyElement {
         let items = choices
             .iter()
             .map(|(value, label)| (value.clone(), label.to_string(), true))
             .collect();
-        self.row(
-            title,
-            detail,
-            self.select_control(title, 224., selected, items, cx, change),
-        )
+        self.select_control(title, 224., selected, items, cx, change)
     }
 }
