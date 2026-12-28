@@ -28,6 +28,8 @@ pub(crate) struct ProviderUsage {
 #[derive(Clone, Debug)]
 pub(crate) struct UsageWindow {
     pub label: String,
+    pub left: f64,
+    pub lowest: f64,
     pub meters: Vec<UsageMeter>,
 }
 
@@ -37,6 +39,7 @@ pub(crate) struct UsageMeter {
     pub awaiting_refresh: bool,
     pub left: f64,
     pub reset_label: Option<String>,
+    pub elapsed: Option<f64>,
 }
 
 struct MeterDraft {
@@ -45,11 +48,35 @@ struct MeterDraft {
     awaiting_refresh: bool,
     left: f64,
     reset_label: Option<String>,
+    elapsed: Option<f64>,
 }
 
 struct WindowCard {
     order: u8,
     meters: Vec<MeterDraft>,
+}
+
+impl WindowCard {
+    // Pool account-wide meters first. With only model limits, each stable
+    // bucket pools independently and the tightest pool sets the headline.
+    fn pooled_left(&self) -> Option<f64> {
+        if let [meter] = self.meters.as_slice() {
+            return Some(meter.left);
+        }
+        let mut buckets: HashMap<Option<&str>, (f64, usize)> = HashMap::new();
+        for meter in &self.meters {
+            let (sum, count) = buckets.entry(meter.bucket.as_deref()).or_default();
+            *sum += meter.left;
+            *count += 1;
+        }
+        if let Some((sum, count)) = buckets.remove(&None) {
+            return Some(sum / count as f64);
+        }
+        buckets
+            .into_values()
+            .map(|(sum, count)| sum / count as f64)
+            .reduce(f64::min)
+    }
 }
 
 /// The plan limits of the providers ByteBite Code runs (GEN-113), from the
@@ -186,6 +213,14 @@ pub(crate) fn view(snapshot: &Snapshot, now_ms: f64) -> UsageView {
                             1.0 - window.used_percent / 100.0
                         },
                         reset_label: resets.map(|at| refill_label(at, now_ms)),
+                        elapsed: resets
+                            .zip(window.window_duration_mins)
+                            .and_then(|(at, mins)| {
+                                (mins > 0).then(|| {
+                                    (1. - (at - now_ms) / (f64::from(mins) * MINUTE_MS))
+                                        .clamp(0., 1.)
+                                })
+                            }),
                     };
                     if let Some((_, card)) = windows
                         .iter_mut()
@@ -207,7 +242,13 @@ pub(crate) fn view(snapshot: &Snapshot, now_ms: f64) -> UsageView {
             windows.sort_by_key(|(_, card)| card.order);
             let windows = windows
                 .into_iter()
-                .map(|(label, card)| {
+                .filter_map(|(label, card)| {
+                    let left = card.pooled_left()?;
+                    let lowest = card
+                        .meters
+                        .iter()
+                        .map(|meter| meter.left)
+                        .reduce(f64::min)?;
                     let count = card.meters.len();
                     let meters = card
                         .meters
@@ -238,10 +279,16 @@ pub(crate) fn view(snapshot: &Snapshot, now_ms: f64) -> UsageView {
                                 awaiting_refresh: meter.awaiting_refresh,
                                 left: meter.left,
                                 reset_label: meter.reset_label.clone(),
+                                elapsed: meter.elapsed,
                             }
                         })
                         .collect();
-                    UsageWindow { label, meters }
+                    Some(UsageWindow {
+                        label,
+                        left,
+                        lowest,
+                        meters,
+                    })
                 })
                 .collect();
 
@@ -413,5 +460,135 @@ pub(crate) fn usage_updated_label(
             "Updated {} ago",
             refill_label(now_ms, checked_at_ms)
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn parse_snapshot(usage_limits: Value) -> Snapshot {
+        serde_json::from_value(json!({
+            "epoch": "test",
+            "sequence": 1,
+            "projects": [],
+            "sessions": [],
+            "providerUpdates": { "checksEnabled": false, "entries": [] },
+            "usageLimits": usage_limits
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn account_pool_and_lowest_model_balance_stay_distinct() {
+        let snapshot = parse_snapshot(json!([
+            { "provider": "Claude", "providerInstance": "personal", "reading": false,
+              "windows": [
+                { "id": "week", "kind": "weekly", "usedPercent": 62 },
+                { "id": "opus", "kind": "weekly", "scope": "Opus", "usedPercent": 95 },
+                { "id": "a", "kind": "session", "scope": "Family", "usedPercent": 80 },
+                { "id": "b", "kind": "session", "scope": "Family", "usedPercent": 40 }
+              ] },
+            { "provider": "Claude", "providerInstance": "work", "reading": false,
+              "windows": [
+                { "id": "week", "kind": "weekly", "usedPercent": 99, "resetsAtMs": 1000 },
+                { "id": "a", "kind": "session", "scope": "Family", "usedPercent": 20 }
+              ] }
+        ]));
+        let usage = view(&snapshot, 1000.);
+        let windows = &usage.providers[0].windows;
+        let week = windows.iter().find(|w| w.label == "Weekly").unwrap();
+        // The reset account is full. Opus still signals a warning separately.
+        assert_eq!(percent(week.left), 69);
+        assert_eq!(percent(week.lowest), 5);
+        let session = windows.iter().find(|w| w.label == "Session").unwrap();
+        // Same display name, two distinct pools. Averages are 50% and 60%.
+        assert_eq!(percent(session.left), 50);
+        assert_eq!(percent(session.lowest), 20);
+    }
+
+    #[test]
+    fn windows_follow_kind_order_and_missing_or_failed_reads_stay_honest() {
+        let now = 1_000_000.;
+        let snapshot = parse_snapshot(json!([
+            { "provider": "Zeta", "providerInstance": "z", "reading": false,
+              "windows": [
+                { "id": "m", "kind": "monthly", "usedPercent": 90 },
+                { "id": "s", "kind": "session", "usedPercent": 50,
+                  "resetsAtMs": now + 60_000., "windowDurationMins": 10 },
+                { "id": "w", "kind": "weekly", "usedPercent": 25,
+                  "resetsAtMs": now + 60_000., "windowDurationMins": 0 },
+                { "id": "o", "kind": "other", "usedPercent": 150 }
+              ] },
+            { "provider": "Alpha", "providerInstance": "a", "reading": false,
+              "checkedAtMs": now - 120_000.,
+              "unavailable": { "kind": "readFailed", "message": "Read failed" },
+              "windows": [
+                { "id": "expired", "kind": "session", "usedPercent": 99, "resetsAtMs": now },
+                { "id": "live", "kind": "weekly", "usedPercent": 40 }
+              ] }
+        ]));
+        let usage = view(&snapshot, now);
+        assert_eq!(usage.updated_label.as_deref(), Some("Refresh incomplete"));
+        let names: Vec<&str> = usage
+            .providers
+            .iter()
+            .map(|p| p.provider.as_str())
+            .collect();
+        assert_eq!(names, ["Alpha", "Zeta"]);
+        let alpha = &usage.providers[0];
+        assert_eq!(
+            alpha.unavailable.as_deref(),
+            Some("Read failed · Updated 2m ago")
+        );
+        assert_eq!(alpha.windows.len(), 1);
+        assert_eq!(alpha.windows[0].label, "Weekly");
+        assert_eq!(alpha.windows[0].meters[0].left, 0.6);
+
+        let zeta = &usage.providers[1];
+        let labels: Vec<&str> = zeta.windows.iter().map(|w| w.label.as_str()).collect();
+        assert_eq!(labels, ["Session", "Weekly", "Monthly", "Limit"]);
+        let session = &zeta.windows[0];
+        assert_eq!(session.left, 0.5);
+        assert_eq!(session.meters[0].reset_label.as_deref(), Some("1m"));
+        assert!((session.meters[0].elapsed.unwrap() - 0.9).abs() < 1e-9);
+        let weekly = &zeta.windows[1];
+        assert_eq!(weekly.left, 0.75);
+        assert_eq!(weekly.meters[0].elapsed, None);
+        let other = &zeta.windows[3];
+        assert_eq!(other.left, -0.5);
+        assert_eq!(percent(other.left), 0);
+        assert_eq!(other.meters[0].awaiting_refresh, false);
+        assert_eq!(other.meters[0].elapsed, None);
+        assert_eq!(other.meters[0].reset_label, None);
+
+        let reading = parse_snapshot(json!([
+            { "provider": "Beta", "providerInstance": "b", "reading": true, "windows": [] }
+        ]));
+        let reading = view(&reading, now);
+        assert_eq!(reading.updated_label.as_deref(), Some("Updating"));
+        assert_eq!(
+            reading.providers[0].unavailable.as_deref(),
+            Some("Reading plan limits…")
+        );
+        assert!(reading.providers[0].windows.is_empty());
+    }
+
+    #[test]
+    fn duplicate_scope_labels_keep_independent_buckets_apart() {
+        let snapshot = parse_snapshot(json!([
+            { "provider": "Claude", "providerInstance": "solo", "reading": false,
+              "windows": [
+                { "id": "a", "kind": "session", "scope": "Family", "usedPercent": 80 },
+                { "id": "b", "kind": "session", "scope": "Family", "usedPercent": 40 }
+              ] }
+        ]));
+        let usage = view(&snapshot, 1000.);
+        let window = &usage.providers[0].windows[0];
+        assert_eq!(window.meters[0].label.as_deref(), Some("Family · a"));
+        assert_eq!(window.meters[1].label.as_deref(), Some("Family · b"));
+        assert!((window.left - 0.2).abs() < 1e-9);
+        assert!((window.lowest - 0.2).abs() < 1e-9);
     }
 }

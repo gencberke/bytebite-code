@@ -116,18 +116,3 @@ pub(crate) fn display_name(provider: &str) -> String {
         provider.to_owned()
     }
 }
-
-/// A compact text stand-in for the provider mark asset.
-pub(crate) fn initials(provider: &str) -> String {
-    match provider {
-        "Codex" => "Cx".into(),
-        "Claude" | "Claude Code" => "Cl".into(),
-        "Antigravity" => "Ag".into(),
-        "OpenCode" => "Oc".into(),
-        other => other
-            .chars()
-            .next()
-            .map(|first| first.to_uppercase().collect())
-            .unwrap_or_default(),
-    }
-}

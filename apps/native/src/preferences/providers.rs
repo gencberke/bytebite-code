@@ -853,10 +853,12 @@ impl Preferences {
             .child(controls);
         let mut page = column().child(div().flex().flex_col().gap_2().child(header).child(rows));
         if let Some(updates) = &self.updates {
-            let switch = Switch::new("provider-update-checks")
-                .accessibility_label("Check for provider updates")
-                .checked(updates.checks_enabled)
-                .color(self.palette.accent)
+            let switch = self
+                .switch(
+                    "provider-update-checks",
+                    "Check for provider updates",
+                    updates.checks_enabled,
+                )
                 .disabled(cfg!(feature = "acceptance"))
                 .on_change(cx.listener(|this, enabled: &bool, _, cx| {
                     if !cfg!(feature = "acceptance") {
@@ -882,23 +884,7 @@ impl Preferences {
     }
 
     pub(super) fn settings_provider_mark(&self, name: &str) -> Div {
-        let bytes: &[u8] = match name {
-            "Codex" => include_bytes!("../../../desktop/src/assets/provider-marks/openai.svg"),
-            "Claude" => include_bytes!("../../../desktop/src/assets/provider-marks/claude.svg"),
-            "Antigravity" => {
-                include_bytes!("../../../desktop/src/assets/provider-marks/antigravity.svg")
-            }
-            "OpenCode" => include_bytes!("../../../desktop/src/assets/provider-marks/opencode.svg"),
-            _ => return div(),
-        };
-        let color = if name == "Claude" && self.appearance.provider_colors {
-            Hsla::from(rgb(0xd97757))
-        } else {
-            self.palette.foreground
-        };
-        div()
-            .size(px(14.))
-            .child(svg().data(bytes).size_full().text_color(color))
+        crate::provider_mark::provider_mark(name, self.appearance.provider_colors, self.palette)
     }
 }
 

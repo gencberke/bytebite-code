@@ -150,13 +150,9 @@ impl Preferences {
         self.row(
             title,
             detail,
-            Switch::new(title)
-                .accessibility_label(title)
-                .checked(checked)
-                .color(self.palette.accent)
-                .on_change(
-                    cx.listener(move |this, checked: &bool, _, cx| change(this, *checked, cx)),
-                ),
+            self.switch(title, title, checked).on_change(
+                cx.listener(move |this, checked: &bool, _, cx| change(this, *checked, cx)),
+            ),
         )
     }
 

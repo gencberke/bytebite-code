@@ -969,15 +969,16 @@ impl Preferences {
             self.row(
                 "Allow connections to this computer",
                 &mode,
-                Switch::new("allow-connections")
-                    .checked(allowed)
-                    .small()
-                    .color(self.palette.accent)
-                    .accessibility_label("Allow connections to this computer")
-                    .disabled(a.busy() && (!allowed || a.busy == Some(Busy::Disabling)))
-                    .on_change(cx.listener(move |this, _, _, cx| {
-                        this.run_remote(Request::Incoming(change.clone()), cx)
-                    })),
+                self.switch(
+                    "allow-connections",
+                    "Allow connections to this computer",
+                    allowed,
+                )
+                .small()
+                .disabled(a.busy() && (!allowed || a.busy == Some(Busy::Disabling)))
+                .on_change(cx.listener(move |this, _, _, cx| {
+                    this.run_remote(Request::Incoming(change.clone()), cx)
+                })),
             ),
         );
         page = page.child(self.section("This computer", account));

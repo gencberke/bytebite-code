@@ -173,24 +173,6 @@ fn text_button(
     button.role(Role::Button).aria_label(text)
 }
 
-/// A small text stand-in for the provider's mark asset.
-fn provider_mark(provider: &str, p: Palette) -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(14.))
-        .rounded_full()
-        .bg(p.code)
-        .border_1()
-        .border_color(p.border)
-        .text_size(px(8.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(p.muted)
-        .child(crate::usage::instances::initials(provider))
-}
-
 fn status_icon(icon: IconName, color: Hsla) -> Icon {
     Icon::new(icon).with_size(px(14.)).text_color(color)
 }
@@ -210,7 +192,13 @@ fn balance_bar(left: f64, p: Palette) -> Div {
         )
 }
 
-fn provider_heading(provider: &str, plan: Option<&str>, p: Palette, fill: bool) -> Div {
+fn provider_heading(
+    provider: &str,
+    plan: Option<&str>,
+    p: Palette,
+    fill: bool,
+    colors: bool,
+) -> Div {
     let mut row = div()
         .flex()
         .flex_row()
@@ -220,7 +208,7 @@ fn provider_heading(provider: &str, plan: Option<&str>, p: Palette, fill: bool) 
         .text_size(row_size(p))
         .font_weight(FontWeight::MEDIUM)
         .text_color(p.foreground)
-        .child(provider_mark(provider, p))
+        .child(crate::provider_mark::provider_mark(provider, colors, p))
         .child(div().truncate().child(provider.to_owned()));
     if let Some(plan) = plan.filter(|plan| !plan.is_empty()) {
         row = row.child(
@@ -240,12 +228,7 @@ fn provider_heading(provider: &str, plan: Option<&str>, p: Palette, fill: bool) 
     row
 }
 
-pub(crate) fn usage_panel(
-    model: &Model,
-    p: Palette,
-    dispatch: &Dispatch,
-    cx: &mut App,
-) -> AnyElement {
+pub(crate) fn usage_panel(model: &Model, p: Palette, dispatch: &Dispatch) -> AnyElement {
     let usage = limits::view(&model.snapshot, now_ms());
     let mut header = div()
         .flex()
@@ -269,7 +252,7 @@ pub(crate) fn usage_panel(
     let dispatch_refresh = dispatch.clone();
     let refresh = icon_button(
         ("usage-refresh", 0usize),
-        IconName::RefreshCw,
+        IconName::RotateCw,
         "Refresh usage limits",
         p.muted,
         false,
@@ -301,8 +284,9 @@ pub(crate) fn usage_panel(
             .into_any_element()
     } else {
         let mut list = div().mx(px(4.)).flex().flex_col();
+        let colors = crate::theme::appearance_from_settings(&model.settings).provider_colors;
         for (index, entry) in usage.providers.iter().enumerate() {
-            list = list.child(provider_balance(index, entry, p, cx));
+            list = list.child(provider_balance(index, entry, p, colors));
         }
         list.into_any_element()
     };
@@ -322,7 +306,7 @@ pub(crate) fn usage_panel(
         .into_any_element()
 }
 
-fn provider_balance(index: usize, entry: &ProviderUsage, p: Palette, _cx: &mut App) -> AnyElement {
+fn provider_balance(index: usize, entry: &ProviderUsage, p: Palette, colors: bool) -> AnyElement {
     let provider = entry.provider.clone();
     let expanded = is_expanded(&provider);
     let mut lowest: Option<(&UsageWindow, &UsageMeter)> = None;
@@ -356,6 +340,7 @@ fn provider_balance(index: usize, entry: &ProviderUsage, p: Palette, _cx: &mut A
                         entry.plan.as_deref(),
                         p,
                         false,
+                        colors,
                     ))
                     .child(
                         div().text_color(p.muted).child(
@@ -380,6 +365,7 @@ fn provider_balance(index: usize, entry: &ProviderUsage, p: Palette, _cx: &mut A
             entry.plan.as_deref(),
             p,
             true,
+            colors,
         ))
         .child(
             div()
@@ -542,6 +528,7 @@ pub(crate) fn updates_panel(
     _cx: &mut App,
 ) -> AnyElement {
     let view = updates::view(&model.snapshot);
+    let colors = crate::theme::appearance_from_settings(&model.settings).provider_colors;
     let checking = updates::checking(&view);
     let busy = updates::busy(&view);
     let message = updates::check_message(&view);
@@ -555,7 +542,7 @@ pub(crate) fn updates_panel(
         if checking {
             IconName::LoaderCircle
         } else {
-            IconName::RefreshCw
+            IconName::RotateCw
         },
         "Refresh provider updates",
         p.muted,
@@ -629,7 +616,7 @@ pub(crate) fn updates_panel(
         })
         .collect();
     if !first.is_empty() {
-        root = root.child(update_entries(first, p));
+        root = root.child(update_entries(first, p, colors));
     }
 
     if settled {
@@ -697,7 +684,7 @@ pub(crate) fn updates_panel(
             })
             .collect();
         if !remaining.is_empty() {
-            root = root.child(update_entries(remaining, p));
+            root = root.child(update_entries(remaining, p, colors));
         }
     }
 
@@ -767,15 +754,15 @@ pub(crate) fn updates_panel(
     root.into_any_element()
 }
 
-fn update_entries(entries: Vec<(usize, &UpdateEntry)>, p: Palette) -> Div {
+fn update_entries(entries: Vec<(usize, &UpdateEntry)>, p: Palette, colors: bool) -> Div {
     let mut list = div().flex().flex_col().gap(px(16.)).px(px(12.));
     for (index, entry) in entries {
-        list = list.child(update_entry(index, entry, p));
+        list = list.child(update_entry(index, entry, p, colors));
     }
     list
 }
 
-fn update_entry(index: usize, entry: &UpdateEntry, p: Palette) -> Div {
+fn update_entry(index: usize, entry: &UpdateEntry, p: Palette, colors: bool) -> Div {
     let mut item = div()
         .flex()
         .flex_col()
@@ -787,7 +774,11 @@ fn update_entry(index: usize, entry: &UpdateEntry, p: Palette) -> Div {
                 .flex_row()
                 .items_center()
                 .gap(px(8.))
-                .child(provider_mark(&entry.provider_kind, p))
+                .child(crate::provider_mark::provider_mark(
+                    &entry.provider_kind,
+                    colors,
+                    p,
+                ))
                 .child(
                     div()
                         .flex_1()
@@ -973,6 +964,7 @@ pub(crate) fn resources_panel(
     _cx: &mut App,
 ) -> AnyElement {
     let view = model.resources.as_deref().map(resources::view);
+    let colors = crate::theme::appearance_from_settings(&model.settings).provider_colors;
     let mut header = div()
         .flex()
         .flex_row()
@@ -1055,7 +1047,11 @@ pub(crate) fn resources_panel(
                 .rounded_lg()
                 .cursor_pointer()
                 .hover(|style| style.bg(p.hover))
-                .child(provider_mark(&session.provider, p))
+                .child(crate::provider_mark::provider_mark(
+                    &session.provider,
+                    colors,
+                    p,
+                ))
                 .child(
                     div()
                         .flex_1()
@@ -1093,7 +1089,11 @@ pub(crate) fn resources_panel(
                     .rounded_lg()
                     .px(px(8.))
                     .py(px(6.))
-                    .child(div().mt(px(2.)).child(provider_mark(&runtime.provider, p)))
+                    .child(div().mt(px(2.)).child(crate::provider_mark::provider_mark(
+                        &runtime.provider,
+                        colors,
+                        p,
+                    )))
                     .child(
                         div()
                             .flex()

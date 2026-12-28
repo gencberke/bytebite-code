@@ -8,6 +8,7 @@ mod notifications;
 mod onboarding;
 mod pairing;
 mod providers;
+mod switch;
 mod work;
 
 use crate::dispatch::Dispatch;
@@ -26,7 +27,6 @@ use gpui_component::{
     Disableable, Selectable, Sizable,
     button::{Button, ButtonVariants},
     input::{Input, InputState},
-    switch::Switch,
 };
 use gpui_kit_assets::IconName;
 use serde_json::{Value, json};

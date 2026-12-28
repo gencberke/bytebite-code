@@ -72,11 +72,13 @@ impl Preferences {
         for &scope in request.scopes.iter().filter(|item| **item != Scope::Read) {
             let request_id = request.request_id.clone();
             let prior = selected.clone();
-            let toggle = Switch::new(format!("permission-{scope:?}"))
+            let toggle = self
+                .switch(
+                    format!("permission-{scope:?}"),
+                    label(scope),
+                    prior.contains(&scope),
+                )
                 .small()
-                .color(self.palette.accent)
-                .checked(prior.contains(&scope))
-                .accessibility_label(label(scope))
                 .disabled(busy || scope == Scope::Import && !prior.contains(&Scope::Operate))
                 .on_change(cx.listener(move |this, on: &bool, _, cx| {
                     this.account.permissions =
@@ -229,10 +231,13 @@ impl Preferences {
                 .disabled(busy),
             );
             if grant.scopes.contains(&Scope::Operate) {
-                let toggle = Switch::new(format!("manage-{}", device.id))
+                let toggle = self
+                    .switch(
+                        format!("manage-{}", device.id),
+                        "Manage sessions on this computer",
+                        grant.session_controls == Some(true),
+                    )
                     .small()
-                    .checked(grant.session_controls == Some(true))
-                    .accessibility_label("Manage sessions on this computer")
                     .disabled(busy)
                     .on_change(cx.listener(move |this, allow: &bool, _, cx| {
                         this.run_remote(

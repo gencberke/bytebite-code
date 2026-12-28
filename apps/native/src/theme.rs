@@ -39,13 +39,14 @@ pub const DEFAULT_CONTRAST: u8 = 50;
 /// | `hover` | `--accent` (the general hover/current wash) |
 /// | `selected` | `--sidebar-row-current` (the persistent current-row wash) |
 /// | `accent`, `accent_text` | `--primary`/`--theme-accent`, `--primary-foreground`/`--theme-on-accent` |
+/// | `ring` | `--theme-ring`, with text as the low-contrast fallback |
 /// | `input` | `--input` (`--border` in light, 15% foreground in dark) |
 /// | `success`, `danger`, `warning` | `--status-success`, `--destructive`, `--status-warning` |
 /// | `user_message` | `--chat-user-surface` (`--theme-bubble` or the foreground wash) |
 /// | `code` | `--chat-code-surface` (`--inset` well behind code) |
 ///
 /// The sidebar's own text overrides (`--theme-sidebar-text`), the warning text step
-/// (`--status-warning-text`) and the ring/link colors are not represented in this compact
+/// (`--status-warning-text`) and link colors are not represented in this compact
 /// palette; derive them from these tokens when the sidebar or those states are built.
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
@@ -60,6 +61,7 @@ pub struct Palette {
     pub selected: Hsla,
     pub accent: Hsla,
     pub accent_text: Hsla,
+    pub ring: Hsla,
     pub input: Hsla,
     pub success: Hsla,
     pub danger: Hsla,
@@ -215,6 +217,11 @@ impl Palette {
             selected: wash(if dark { 0.10 } else { 0.08 }),
             accent: opaque(accent),
             accent_text: opaque(accent_text),
+            ring: opaque(if contrast_ratio(accent, background) >= 3.0 {
+                accent
+            } else {
+                foreground
+            }),
             input: if dark {
                 wash(0.15)
             } else {

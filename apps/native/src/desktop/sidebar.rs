@@ -70,43 +70,7 @@ pub(super) fn activity_view(model: &Model) -> bool {
         .is_some_and(|s| s["view"] == "activity")
 }
 
-// Use the same vector artwork and Claude color as the beta session list.
-// Provider names stay part of the accessible row label.
-pub(super) fn provider_mark(provider: &str, colors: bool, p: Palette) -> Div {
-    let frame = div().size(px(14.)).flex_shrink_0();
-    let provider = provider.to_ascii_lowercase();
-    let provider = provider.as_str();
-    let bytes: &[u8] = match provider {
-        "codex" => include_bytes!("../../../desktop/src/assets/provider-marks/openai.svg"),
-        "claude" | "claude-code" => {
-            include_bytes!("../../../desktop/src/assets/provider-marks/claude.svg")
-        }
-        "opencode" => include_bytes!("../../../desktop/src/assets/provider-marks/opencode.svg"),
-        "antigravity" if colors => {
-            static ART: std::sync::OnceLock<Arc<Image>> = std::sync::OnceLock::new();
-            let source = ART.get_or_init(|| {
-                Arc::new(Image::from_bytes(
-                    ImageFormat::Svg,
-                    include_bytes!(
-                        "../../../desktop/src/assets/provider-marks/antigravity-color.svg"
-                    )
-                    .to_vec(),
-                ))
-            });
-            return frame.child(img(source.clone()).size_full());
-        }
-        "antigravity" => {
-            include_bytes!("../../../desktop/src/assets/provider-marks/antigravity.svg")
-        }
-        _ => return div(),
-    };
-    let tint = if colors && matches!(provider, "claude" | "claude-code") {
-        Hsla::from(rgb(0xd97757))
-    } else {
-        p.foreground
-    };
-    frame.child(svg().data(bytes).size_full().text_color(tint))
-}
+pub(super) use bytebite_code_native::provider_mark::provider_mark;
 
 fn kept(session: &SessionSummary, background: bool) -> bool {
     use SessionState::*;

@@ -229,11 +229,13 @@ impl Preferences {
     fn name_computer(&self, cx: &Context<Self>) -> Div {
         let a = &self.account;
         let busy = a.busy();
-        let toggle = Switch::new("setup-allow")
+        let toggle = self
+            .switch(
+                "setup-allow",
+                "Allow connections to this computer",
+                a.setup_allow,
+            )
             .small()
-            .checked(a.setup_allow)
-            .color(self.palette.accent)
-            .accessibility_label("Allow connections to this computer")
             .disabled(busy)
             .on_change(cx.listener(|this, on: &bool, _, cx| {
                 this.account.setup_allow = *on;

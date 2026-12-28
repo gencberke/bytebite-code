@@ -52,6 +52,34 @@ fn amount(metric: Metric, cost: Option<f64>, tokens: f64) -> String {
     )
 }
 
+fn limit_bar(share: i64, elapsed: Option<f64>, color: Hsla, p: Palette) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            // GPUI's slash shader measures horizontal runs in device pixels.
+            let scale = window.scale_factor() * std::f32::consts::SQRT_2;
+            let hatch = pattern_slash(p.muted.opacity(0.32), 2. * scale, 3. * scale);
+            window.paint_quad(gpui::fill(bounds, hatch).corner_radii(px(3.)));
+            if share > 0 {
+                let width = bounds.size.width * (share as f32 / 100.);
+                let fill = Bounds::new(bounds.origin, size(width, bounds.size.height));
+                window.paint_quad(gpui::fill(fill, color).corner_radii(px(3.).min(width / 2.)));
+            }
+            if let Some(elapsed) = elapsed {
+                let x =
+                    bounds.origin.x + bounds.size.width * (limits::percent(elapsed) as f32 / 100.);
+                let tick = Bounds::new(
+                    point(x - px(1.), bounds.origin.y - px(2.)),
+                    size(px(2.), px(10.)),
+                );
+                window.paint_quad(gpui::fill(tick, p.foreground).corner_radii(px(1.)));
+            }
+        },
+    )
+    .w_full()
+    .h(px(6.))
+}
+
 impl Preferences {
     pub fn showing_limits(&self) -> bool {
         self.visible
@@ -111,23 +139,48 @@ impl Preferences {
         cx: &Context<Self>,
         change: impl Fn(&mut Self, T, &mut Context<Self>) + Copy + 'static,
     ) -> Div {
-        let mut group = actions()
-            .gap_0p5()
-            .p_0p5()
-            .bg(self.palette.code)
-            .rounded_md();
+        let p = self.palette;
+        let mut group = actions().gap_0p5().p_0p5().bg(p.code).rounded(px(12.));
         for (index, &(value, label)) in choices.iter().enumerate() {
+            let selected = value == current;
             group = group.child(
-                button((title, index), label, cx, move |this, _, cx| {
-                    if value != current {
-                        change(this, value, cx)
-                    }
-                })
-                .ghost()
-                .h(px(24.))
-                .px_3()
-                .selected(value == current)
-                .when(value == current, |b| b.bg(self.palette.panel)),
+                Button::new((title, index))
+                    .small()
+                    .ghost()
+                    .h(px(24.))
+                    .px_3()
+                    .rounded(px(8.))
+                    .selected(selected)
+                    .accessibility_label(label)
+                    .text_color(if selected { p.foreground } else { p.muted })
+                    .when(selected, |b| {
+                        b.border_1()
+                            .border_color(p.border)
+                            .bg(if p.dark {
+                                p.foreground.opacity(0.15)
+                            } else {
+                                p.background
+                            })
+                            .shadow(vec![
+                                BoxShadow::new(
+                                    px(0.),
+                                    px(1.),
+                                    hsla(0., 0., 0., if p.dark { 0.35 } else { 0.05 }),
+                                )
+                                .blur_radius(px(1.)),
+                            ])
+                    })
+                    .child(
+                        div()
+                            .text_size(px((p.ui_size - 2.).max(10.)))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(label),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if value != current {
+                            change(this, value, cx)
+                        }
+                    })),
             );
         }
         group
@@ -190,7 +243,7 @@ impl Preferences {
                 .small()
                 .ghost()
                 .size(px(28.))
-                .icon(IconName::RefreshCw)
+                .icon(IconName::RotateCw)
                 .accessibility_label(if limits {
                     "Refresh usage limits"
                 } else {
@@ -269,59 +322,70 @@ impl Preferences {
                 entry = entry.child(self.note(reason.clone()));
             }
             for window in &provider.windows {
-                let left = window
-                    .meters
-                    .iter()
-                    .map(|m| m.left)
-                    .reduce(f64::min)
-                    .unwrap_or(0.);
-                let mut card = self.card().p_3().gap_3().rounded(px(8.)).child(
-                    actions()
+                let card = self.card().p_3().gap_3().child(
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .gap_1p5()
                         .child(self.note(window.label.clone()).flex_1())
                         .child(
                             div()
                                 .text_size(px(p.ui_size + 6.))
+                                .line_height(px(p.ui_size + 6.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .when(left <= 0.1, |e| e.text_color(p.danger))
-                                .child(format!("{}%", limits::percent(left))),
+                                .when(window.lowest <= 0.1, |e| e.text_color(p.danger))
+                                .child(format!("{}%", limits::percent(window.left))),
                         )
                         .child(self.note("left")),
                 );
+                let mut meters = div()
+                    .grid()
+                    .grid_cols(if window.meters.len() > 1 { 2 } else { 1 })
+                    .gap_x_4()
+                    .gap_y_3();
                 for meter in &window.meters {
                     let share = limits::percent(meter.left);
                     let color = if meter.left <= 0.1 { p.danger } else { p.muted };
-                    let refill = meter.reset_label.clone().or_else(|| {
-                        meter
-                            .awaiting_refresh
-                            .then(|| limits::awaiting_refresh_label().to_string())
-                    });
-                    card = card.child(
-                        column()
-                            .gap_1p5()
-                            .child(
-                                actions()
-                                    .when_some(meter.label.clone(), |row, label| {
-                                        row.child(
-                                            self.note(label).truncate().text_color(p.foreground),
-                                        )
-                                    })
-                                    .child(self.note(format!("{share}%")).text_color(color))
-                                    .when_some(refill, |row, time| {
-                                        row.child(self.note(time).ml_auto())
-                                    }),
+                    let mut row = div()
+                        .flex()
+                        .items_baseline()
+                        .gap_1p5()
+                        .when_some(meter.label.clone(), |row, label| {
+                            row.child(
+                                self.note(label)
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(p.foreground),
                             )
-                            .child(
-                                div().h(px(6.)).rounded_full().bg(p.hover).child(
-                                    div()
-                                        .h_full()
-                                        .rounded_full()
-                                        .w(relative(share as f32 / 100.))
-                                        .bg(color),
-                                ),
-                            ),
-                    );
+                        })
+                        .child(self.note(format!("{share}%")).flex_none().text_color(color));
+                    if let Some(reset) = &meter.reset_label {
+                        row = row.child(
+                            div()
+                                .ml_auto()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    svg()
+                                        .path("icons/arrow-rotate-cw.svg")
+                                        .size(px(12.))
+                                        .text_color(p.muted),
+                                )
+                                .child(self.note(reset.clone())),
+                        );
+                    } else if meter.awaiting_refresh {
+                        row = row.child(self.note(limits::awaiting_refresh_label()).ml_auto());
+                    }
+                    meters = meters.child(column().gap_1p5().child(row).child(limit_bar(
+                        share,
+                        meter.elapsed,
+                        color,
+                        p,
+                    )));
                 }
-                entry = entry.child(card);
+                entry = entry.child(card.child(meters));
             }
             grid = grid.child(entry);
         }

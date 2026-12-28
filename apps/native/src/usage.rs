@@ -40,7 +40,7 @@ pub fn panel(
 ) -> AnyElement {
     let _ = window;
     match which {
-        Panel::Usage => ui::usage_panel(model, p, &dispatch, cx),
+        Panel::Usage => ui::usage_panel(model, p, &dispatch),
         Panel::Updates => ui::updates_panel(model, p, &dispatch, cx),
         Panel::Resources => ui::resources_panel(model, p, &dispatch, cx),
     }

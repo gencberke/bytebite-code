@@ -135,11 +135,8 @@ impl Preferences {
             ""
         };
         let switch = |title: &'static str, checked: bool, disabled: bool| {
-            Switch::new(title)
+            self.switch(title, title, checked)
                 .small()
-                .accessibility_label(title)
-                .checked(checked)
-                .color(self.palette.accent)
                 .disabled(disabled)
         };
         let categories_off = !options.enabled || denied || unavailable;
@@ -147,20 +144,37 @@ impl Preferences {
             self.card()
                 .child(self.row("Notifications", description, div()))
         } else {
+            let pending = state.enabling.then(|| {
+                gpui_component::Icon::new(IconName::Clock)
+                    .with_size(px(14.))
+                    .text_color(self.palette.muted)
+            });
             self.card()
-                .child(self.row(
-                    "Notifications",
-                    description,
-                    switch("Notifications", options.enabled, state.enabling).on_change(
-                        cx.listener(|this, enabled: &bool, _, cx| {
-                            if *enabled {
-                                this.read_permission(true, cx);
-                            } else {
-                                this.save_notification(|options| options.enabled = false, cx);
-                            }
-                        }),
+                .child(
+                    self.row(
+                        "Notifications",
+                        description,
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .when_some(pending, |row, icon| row.child(icon))
+                            .child(
+                                switch("Notifications", options.enabled, state.enabling).on_change(
+                                    cx.listener(|this, enabled: &bool, _, cx| {
+                                        if *enabled {
+                                            this.read_permission(true, cx);
+                                        } else {
+                                            this.save_notification(
+                                                |options| options.enabled = false,
+                                                cx,
+                                            );
+                                        }
+                                    }),
+                                ),
+                            ),
                     ),
-                ))
+                )
                 .child(self.row(
                     "Work completes",
                     "A turn finishes or fails.",
