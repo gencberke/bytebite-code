@@ -3,8 +3,16 @@
 Status: active
 
 [GEN-410](https://linear.app/gencberke/issue/GEN-410) ·
+[28 December checkpoint and restart order](../reference/native-rust-checkpoint-2026-12-28.md) ·
 [Preliminary findings](../reference/native-rust-findings.md) ·
 [Surface designs](../design/surfaces.md) · [Behavior](../specs/README.md)
+
+**Checkpoint, 28 December 2026.** Work is paused at the owner's request.
+Resume only on explicit instruction. The private branch
+`gen-410-native-rust` has code through `2b125ca4`. The initial measurement
+supported continuing the experiment. The installed beta remains the working
+product. The [run record](../reference/native-rust-checkpoint-2026-12-28.md) separates
+source, app evidence, visual differences, unmerged drafts and remaining gates.
 
 **Goal.** Preserve 100% of the screens and interactions in ByteBite Code
 `0.4.1-beta.1`. Run the native Rust UI and engine in one desktop process.
@@ -120,13 +128,17 @@ Keep publication separate under the [release workflow](../workflows/release.md).
 
 ## Implementation review
 
-- **State:** findings open
-- **Last review:** Independent Codex QA agent `uzak_mesajlari_denetle`,
-  2026-12-28, native `peer`, `remote`, `desktop` and `preferences` modules at
-  `ba06baa4`. The follow-up found races in remote session removal, a
-  delayed Send after the target changed and work arriving during Quit.
-  See `ae7bf6ac` and `bbaa4068` for the corresponding source changes.
+- **State:** review required
+- **Last review:** Independent Codex QA agent `arsivi_incele`, 28 December
+  2026, checked archive, Find, navigation and subscription recovery on
+  `768ac0ba` plus the `src74c` delta
+  `163c7419a9a51066d5f7708c69789ccc544eedd6b8af70d5d4f653693d8707ae`.
+  Its four earlier source findings were cleared. The remaining changes in
+  `2b125ca4` verified the replacement draft before a driver action and
+  disambiguated a test import. The earlier `uzak_mesajlari_denetle` review
+  at `ba06baa4` led to `ae7bf6ac` and `bbaa4068` for remote recovery,
+  attachment dispatch and Quit.
 - **Open findings:** [GEN-410](https://linear.app/gencberke/issue/GEN-410).
-  Verify those changes on the assembled candidate. Keep Stop available and
-  bound to the intended Turn during failed or superseded history reads.
-  Repeat independent review before handoff.
+  Repeat independent review of the full integrated path, including pending
+  commands, remote access, paged output and work at Quit. See the
+  [prioritized checks and acceptance criteria](../reference/native-rust-checkpoint-2026-12-28.md#remaining-work-in-dependency-order).
